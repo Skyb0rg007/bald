@@ -6,6 +6,7 @@ use bald_output as output;
 use rayon::prelude::*;
 
 pub fn check_and_compress(
+    input_context: &bald_input_load::InputContext<'_>,
     args: &LinkArgs<'_>,
     files: &[bald_input_types::FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -142,7 +143,7 @@ pub fn check_and_compress(
                 })
             })
             .collect();
-        check_shlib_undefined(args, dsos, resolution, &retained)?;
+        check_shlib_undefined(input_context, args, dsos, resolution, &retained)?;
     }
 
     // A script's NOCROSSREFS: check it now that every section has an output

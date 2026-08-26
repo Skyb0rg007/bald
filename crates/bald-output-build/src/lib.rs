@@ -67,7 +67,7 @@ pub fn compress_sections(
         }
         scheme
     };
-    let (all_jobs, spans) = build_jobs(files, layout, false, false);
+    let (all_jobs, spans) = build_jobs(None, files, layout, false, false);
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
     for &(sec, start, len) in &spans {
@@ -226,13 +226,14 @@ pub fn compress_sections(
 /// The 4-core-era note that this loop was not worth parallelizing was true
 /// there and is not true on a many-core host.
 pub fn build_jobs(
+    cache_session: cache::CacheRef<'_>,
     files: &[FileRef],
     layout: &Layout,
     record: bool,
     in_place_cursors: bool,
 ) -> (Vec<Job>, Vec<(u32, u32, u32)>) {
     let nsec = layout.outsecs.len();
-    let record = record && cache::enabled();
+    let record = record && cache_session.is_some();
     #[derive(Clone, Copy)]
     struct StagedJob {
         shndx: u32,
@@ -300,7 +301,7 @@ pub fn build_jobs(
                 }
             }
             if record && !file_jobs.is_empty() {
-                cache::record_jobs(obj.name, file_jobs);
+                cache::record_jobs(cache_session, obj.name, file_jobs);
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.

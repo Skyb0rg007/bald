@@ -6,3 +6,4 @@ edition.workspace = true
 [dependencies]
 bald-args-common = { path = "../bald-args-common" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }

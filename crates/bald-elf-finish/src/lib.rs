@@ -13,12 +13,14 @@ use bald_elf_memory::{
 };
 use bald_elf_post::post_process_debug;
 use bald_elf_reports::write_symbol_counts;
+use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_output as output;
 use bald_resolve as resolve;
 use bald_timing::Timer;
 
 pub fn finish_link_expanded(
+    input_context: &InputContext<'_>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     prepared: PreparedLink,
@@ -70,8 +72,13 @@ pub fn finish_link_expanded(
                 return None;
             }
             let r = match gc_pipeline {
-                Some(pipeline) => bald_gc::precompute_pipelined(&files, &file_indices, pipeline),
-                None => bald_gc::precompute(&files),
+                Some(pipeline) => bald_gc::precompute_pipelined(
+                    input_context.cache(),
+                    &files,
+                    &file_indices,
+                    pipeline,
+                ),
+                None => bald_gc::precompute(input_context.cache(), &files),
             };
             Some(r)
         },
@@ -118,19 +125,22 @@ pub fn finish_link_expanded(
         mut resolution,
         merge_roots,
         pre_core,
-    } = resolution::run(resolution::ResolutionRequest {
-        args,
-        timer,
-        files: &files,
-        dsos: &dsos,
-        undefined: &undefined,
-        file_indices: &file_indices,
-        merge_pipeline: merge_pipeline.as_ref(),
-        opts: &opts,
-        phase1,
-        discarded,
-        gc_pre,
-    })?;
+    } = resolution::run(
+        input_context,
+        resolution::ResolutionRequest {
+            args,
+            timer,
+            files: &files,
+            dsos: &dsos,
+            undefined: &undefined,
+            file_indices: &file_indices,
+            merge_pipeline: merge_pipeline.as_ref(),
+            opts: &opts,
+            phase1,
+            discarded,
+            gc_pre,
+        },
+    )?;
     let icf_folds = post_resolution::apply(post_resolution::PostResolutionRequest {
         args,
         timer,
@@ -154,6 +164,7 @@ pub fn finish_link_expanded(
         }
         // -r keeps relocations, so nothing is relaxed.
         let bin = bald_layout_bin::bin_sections(
+            input_context.cache(),
             &files,
             &resolution,
             &discarded,
@@ -216,6 +227,7 @@ pub fn finish_link_expanded(
     }
     drop(early_sparse_prepopulate);
     let mut layout = layout::compute(
+        input_context.cache(),
         layout::LayoutInputs {
             files: &files,
             dsos: &dsos,
@@ -230,6 +242,7 @@ pub fn finish_link_expanded(
     timer.phase("layout");
 
     let debug_blobs = bald_elf_diagnostics::check_and_compress(
+        input_context,
         args,
         &files,
         &dsos,
@@ -249,6 +262,7 @@ pub fn finish_link_expanded(
         });
     let write = || {
         output::write(output::WriteRequest {
+            cache: input_context.cache(),
             path: &args.common.output,
             files: &files,
             resolution: &resolution,

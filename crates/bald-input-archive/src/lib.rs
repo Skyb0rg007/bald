@@ -30,14 +30,16 @@ pub struct ExpandedArchive {
 }
 
 pub fn parse_archive(
+    context: &bald_input_load::InputContext<'_>,
     archive_path: &'static str,
     data: &'static [u8],
     thin: bool,
 ) -> Result<Vec<Member>> {
-    parse_archive_with_stats(archive_path, data, thin).map(|archive| archive.members)
+    parse_archive_with_stats(context, archive_path, data, thin).map(|archive| archive.members)
 }
 
 pub fn parse_archive_with_stats(
+    context: &bald_input_load::InputContext<'_>,
     archive_path: &'static str,
     data: &'static [u8],
     thin: bool,
@@ -145,7 +147,7 @@ pub fn parse_archive_with_stats(
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .join(&*name);
-            bald_input_load::mmap_input_meta(&member_path)
+            bald_input_load::mmap_input_meta(context, &member_path)
                 .with_context(|| format!("{archive_name}: thin archive member"))?
                 .0
         } else {

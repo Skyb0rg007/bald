@@ -257,6 +257,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
+ "bald-input-load",
  "bald-input-types",
  "bald-layout",
  "bald-layout-bin",
@@ -286,6 +287,7 @@ dependencies = [
  "bald-gc",
  "bald-icf",
  "bald-input",
+ "bald-input-load",
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-types",
@@ -366,6 +368,7 @@ dependencies = [
  "bald-elf-reports",
  "bald-gc",
  "bald-icf",
+ "bald-input-load",
  "bald-input-types",
  "bald-layout",
  "bald-layout-bin",
@@ -450,6 +453,7 @@ dependencies = [
  "bald-fast-relink-cache",
  "bald-fast-relink-commit",
  "bald-fast-relink-probe",
+ "bald-input-cache-state",
  "bald-output",
  "bald-timing",
 ]
@@ -489,6 +493,7 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-fast-relink-cache",
+ "bald-input-cache-state",
 ]
 
 [[package]]
@@ -691,6 +696,7 @@ dependencies = [
  "bald-coff",
  "bald-elf",
  "bald-input-archive",
+ "bald-input-load",
  "bald-macho",
  "bald-macho-input",
  "bald-macho-lto",
@@ -795,6 +801,7 @@ dependencies = [
  "bald-dynamic",
  "bald-eh-frame",
  "bald-elf",
+ "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-assign",
  "bald-layout-bin",
@@ -900,7 +907,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input-cache",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-types",
@@ -917,6 +923,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf",
+ "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-bin-attrs",
  "bald-layout-bin-classify",
@@ -972,6 +979,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-env",
+ "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-classify",
@@ -1406,6 +1414,7 @@ dependencies = [
  "bald-fast-relink-commit",
  "bald-fast-relink-probe",
  "bald-input-cache",
+ "bald-input-load",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-load",
  "bald-macho-icf",
@@ -1939,6 +1948,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply",
@@ -2018,6 +2028,7 @@ name = "bald-output-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply",

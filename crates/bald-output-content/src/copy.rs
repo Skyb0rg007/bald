@@ -16,6 +16,7 @@ use crate::digest::{hash_and_discard_chunks, hash_missing_chunks};
 const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
 
 pub(super) struct CopyContext<'a> {
+    pub cache: cache::CacheRef<'a>,
     pub files: &'a [FileRef],
     pub resolution: &'a Resolution,
     pub layout: &'a Layout,
@@ -238,7 +239,7 @@ impl CopyContext<'_> {
 
     fn run_fresh(&self, overlap_merge: bool) {
         let run = || {
-            let record = cache::enabled();
+            let record = self.cache.is_some();
             let run_file = |file_index: usize, object: FileRef| {
                 let mut file_jobs = Vec::new();
                 for (shndx, section) in object.sections.iter().enumerate() {
@@ -276,7 +277,7 @@ impl CopyContext<'_> {
                     self.run_job(&job, None);
                 }
                 if record && !file_jobs.is_empty() {
-                    cache::record_jobs(object.name, file_jobs);
+                    cache::record_jobs(self.cache, object.name, file_jobs);
                 }
             };
             let heavy = (self.files.len() >= 64)

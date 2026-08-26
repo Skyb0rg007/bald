@@ -12,6 +12,7 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bytemuck.workspace = true
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }

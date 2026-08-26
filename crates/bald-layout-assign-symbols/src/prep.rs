@@ -31,6 +31,7 @@ pub struct GlobalPrepRequest<'a, 'opts> {
     pub common_offsets: &'a [(u32, u64)],
     pub order: &'a [u32],
     pub tls: Option<TlsInfo>,
+    pub incremental_recording: bool,
 }
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
@@ -47,6 +48,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         common_offsets,
         order,
         tls,
+        incremental_recording,
     } = request;
     let arch = opts.arch;
     // --- Compute values for globals.
@@ -126,8 +128,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // The per-local input indices: the incremental patcher needs them to
     // repair a symbol in place, and --emit-relocs needs them to rewrite a
     // relocation against the output's symbol table.
-    let record_origins =
-        emit_symtab && (bald_input_cache::incremental_recording() || opts.emit_relocs);
+    let record_origins = emit_symtab && (incremental_recording || opts.emit_relocs);
     let mut sec_shndx = Vec::new();
     if emit_symtab {
         sec_shndx.resize(outsecs.len(), 0u16);

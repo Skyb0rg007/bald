@@ -15,8 +15,8 @@ use bald_args_common::{Input, InputKind};
 use bald_args_elf::LinkArgs;
 pub use bald_gcc_lto_route::*;
 use bald_input::{
-    LazySym, RawInput, expand_inputs, mmap_input, parse_object, parse_relocatable_lto_object,
-    scan_lazy_symbols,
+    InputContext, LazySym, RawInput, expand_inputs, mmap_input, parse_object,
+    parse_relocatable_lto_object, scan_lazy_symbols,
 };
 use bald_lto::{
     InputFdPolicy, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPO_DYN,
@@ -192,6 +192,7 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
 /// Parse code-generated objects and materialize non-relocatable pass-through
 /// libraries into the final raw input stream.
 fn integrate_generated(
+    input_context: &InputContext<'_>,
     mut kept: Vec<RawInput>,
     objects: Vec<std::path::PathBuf>,
     libraries: Vec<String>,
@@ -199,7 +200,7 @@ fn integrate_generated(
     args: &LinkArgs<'_>,
 ) -> Result<Vec<RawInput>> {
     let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput> {
-        let data = mmap_input(path)
+        let data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
         let name = String::leak(path.display().to_string());
         Ok(RawInput::Object(if args.common.relocatable {
@@ -235,7 +236,12 @@ fn integrate_generated(
                 lazy: false,
             })
             .collect::<Vec<_>>();
-        kept.extend(expand_inputs(&inputs, &library_dirs, args.static_mode)?);
+        kept.extend(expand_inputs(
+            input_context,
+            &inputs,
+            &library_dirs,
+            args.static_mode,
+        )?);
     }
     Ok(kept)
 }
@@ -474,6 +480,7 @@ fn claim_inputs<'a>(
 }
 
 pub fn run(
+    input_context: &InputContext<'_>,
     raw: Vec<RawInput>,
     args: &LinkArgs<'_>,
 ) -> Result<(Vec<RawInput>, Option<LtoPlugin>, ExcludedLtoSymbols)> {
@@ -538,7 +545,7 @@ pub fn run(
             resolution_path: res_path,
         },
     )?;
-    let out = integrate_generated(kept, objs, libs, extra_paths, args)?;
+    let out = integrate_generated(input_context, kept, objs, libs, extra_paths, args)?;
     // The plugin has finished reading the IR, and every generated object has
     // now been mapped. Under -save-temps GCC can place a generated
     // `.debug.temp.o` beside an extracted archive member, so deleting this

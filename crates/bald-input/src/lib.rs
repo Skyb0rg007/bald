@@ -41,20 +41,23 @@ use bald_elf::*;
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
 pub fn expand_inputs(
+    input_context: &InputContext<'_>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
-    expand_inputs_mode(inputs, lib_dirs, static_mode, false, false).map(|expanded| expanded.units)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, false)
+        .map(|expanded| expanded.units)
 }
 
 /// Expand inputs and retain their object-like byte volume for routing.
 pub fn expand_inputs_with_stats(
+    input_context: &InputContext<'_>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<ExpandedInputs> {
-    expand_inputs_mode(inputs, lib_dirs, static_mode, false, true)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, true)
 }
 
 /// Expansion variant for links whose sampled inputs are predominantly
@@ -62,20 +65,23 @@ pub fn expand_inputs_with_stats(
 /// size lookup and supplies that size to mmap, avoiding both the probe read
 /// and memmap2's otherwise-internal fstat.
 pub fn expand_inputs_known_lengths(
+    input_context: &InputContext<'_>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
-    expand_inputs_mode(inputs, lib_dirs, static_mode, true, false).map(|expanded| expanded.units)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, false)
+        .map(|expanded| expanded.units)
 }
 
 /// Known-length expansion variant that also retains routing statistics.
 pub fn expand_inputs_known_lengths_with_stats(
+    input_context: &InputContext<'_>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<ExpandedInputs> {
-    expand_inputs_mode(inputs, lib_dirs, static_mode, true, true)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, true)
 }
 
 #[derive(Clone, Copy)]
@@ -89,12 +95,14 @@ struct ExpansionPath {
 }
 
 struct ExpansionContext<'a> {
+    input: &'a InputContext<'a>,
     lib_dirs: &'a [PathBuf],
     static_mode: bool,
     prefer_known_len: bool,
 }
 
 fn expand_inputs_mode(
+    input_context: &InputContext<'_>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
@@ -111,7 +119,12 @@ fn expand_inputs_mode(
             let (p, dso_name): (&'static str, Option<&'static str>) = match &input.kind {
                 InputKind::File(p) => (p, None),
                 InputKind::Lib(name) => {
-                    let resolved = find_library(name, lib_dirs, static_mode || input.link_static)?;
+                    let resolved = find_library(
+                        input_context,
+                        name,
+                        lib_dirs,
+                        static_mode || input.link_static,
+                    )?;
                     // -lfoo and -l:filename name a searched library rather
                     // than directly naming the path found below a -L entry.
                     // If it is a DSO without DT_SONAME, GNU records
@@ -147,6 +160,7 @@ fn expand_inputs_mode(
         })
         .collect::<Result<_>>()?;
     let context = ExpansionContext {
+        input: input_context,
         lib_dirs,
         static_mode,
         prefer_known_len,
@@ -162,10 +176,10 @@ fn expand_inputs_mode(
         .par_iter()
         .map(|&input| {
             if input.binary {
-                return binary_input(input.path);
+                return binary_input(input_context, input.path);
             }
             if input.lazy {
-                return lazy_object_input(input.path, prefer_known_len);
+                return lazy_object_input(input_context, input.path, prefer_known_len);
             }
             expand_path(input, &context, 0)
         })
@@ -224,11 +238,12 @@ impl RawGroup {
 /// Resolve -l names against the search path, mmap every input, expand
 /// archives into their members, and parse everything in parallel.
 pub fn load_all(
+    input_context: &InputContext<'_>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<LoadedFile>> {
-    materialize_raw(expand_inputs(inputs, lib_dirs, static_mode)?)
+    materialize_raw(expand_inputs(input_context, inputs, lib_dirs, static_mode)?)
 }
 
 fn leak_path(p: PathBuf) -> &'static str {
@@ -246,8 +261,12 @@ fn leak_path(p: PathBuf) -> &'static str {
 /// invocations bracket rlib objects this way instead of building archives.
 /// Nothing downstream has to know: the extraction fixpoint already speaks in
 /// members.
-fn lazy_object_input(path: &'static str, prefer_known_len: bool) -> Result<RawGroup> {
-    let (data, _) = mmap_input_meta_mode(Path::new(path), prefer_known_len)?;
+fn lazy_object_input(
+    input_context: &InputContext<'_>,
+    path: &'static str,
+    prefer_known_len: bool,
+) -> Result<RawGroup> {
+    let (data, _) = mmap_input_meta_mode(input_context, Path::new(path), prefer_known_len)?;
     let (syms, meta, lto, summary_known) = scan_member_retained(path, data)?;
     let unit = if lto {
         RawInput::Lto(arena_box(LtoUnit {
@@ -269,8 +288,8 @@ fn lazy_object_input(path: &'static str, prefer_known_len: bool) -> Result<RawGr
 }
 
 /// One `-b binary` input: the file's bytes, wrapped in an object.
-fn binary_input(path: &'static str) -> Result<RawGroup> {
-    let data = mmap_input(Path::new(path))?;
+fn binary_input(input_context: &InputContext<'_>, path: &'static str) -> Result<RawGroup> {
+    let data = mmap_input(input_context, Path::new(path))?;
     let obj = binary_object(path, data);
     Ok(RawGroup::One(
         RawInput::Object(parse_object(path, obj)?),
@@ -455,11 +474,20 @@ fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
     Vec::leak(out)
 }
 
-fn expand_object(path: &'static str, data: &'static [u8], mtime_ns: u64) -> Result<RawGroup> {
+fn expand_object(
+    input_context: &InputContext<'_>,
+    path: &'static str,
+    data: &'static [u8],
+    mtime_ns: u64,
+) -> Result<RawGroup> {
     match parse_object_or_lto(
+        input_context.cache(),
         path,
         data,
-        cache::enabled().then_some(cache::Key { path, mtime_ns }),
+        input_context
+            .cache()
+            .is_some()
+            .then_some(cache::Key { path, mtime_ns }),
     )? {
         Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
         None => {
@@ -479,6 +507,7 @@ fn expand_object(path: &'static str, data: &'static [u8], mtime_ns: u64) -> Resu
 }
 
 fn expand_archive(
+    input_context: &InputContext<'_>,
     path: &'static str,
     data: &'static [u8],
     thin: bool,
@@ -487,7 +516,7 @@ fn expand_archive(
     let archive::ExpandedArchive {
         members,
         member_bytes,
-    } = archive::parse_archive_with_stats(path, data, thin)?;
+    } = archive::parse_archive_with_stats(input_context, path, data, thin)?;
     let min_len = if !thin
         && !members.is_empty()
         && rayon::current_num_threads() > 32
@@ -503,20 +532,22 @@ fn expand_archive(
         .with_min_len(min_len)
         .map(|member| {
             if whole_archive {
-                return Ok(match parse_object_or_lto(member.name, member.data, None)? {
-                    Some(object) => RawInput::Object(object),
-                    None => {
-                        let (symbols, metadata, _, summary_known) =
-                            scan_member_retained(member.name, member.data)?;
-                        RawInput::Lto(arena_box(LtoUnit {
-                            name: member.name,
-                            data: member.data,
-                            syms: summary_known.then_some(symbols),
-                            meta: metadata,
-                            lazy: false,
-                        }))
-                    }
-                });
+                return Ok(
+                    match parse_object_or_lto(None, member.name, member.data, None)? {
+                        Some(object) => RawInput::Object(object),
+                        None => {
+                            let (symbols, metadata, _, summary_known) =
+                                scan_member_retained(member.name, member.data)?;
+                            RawInput::Lto(arena_box(LtoUnit {
+                                name: member.name,
+                                data: member.data,
+                                syms: summary_known.then_some(symbols),
+                                meta: metadata,
+                                lazy: false,
+                            }))
+                        }
+                    },
+                );
             }
             if rust_rlib && member.name.ends_with("(lib.rmeta)") {
                 return Ok(RawInput::Member(arena_box(MemberUnit {
@@ -600,18 +631,18 @@ fn expand_input_script(
     let mut object_bytes = 0u64;
     for entry in entries {
         let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
-            find_library(lib, context.lib_dirs, context.static_mode)?
+            find_library(context.input, lib, context.lib_dirs, context.static_mode)?
         } else {
             let direct = PathBuf::from(&entry.path);
             if direct.is_absolute() {
-                probe(direct).unwrap_or_else(|path| path)
+                probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                probe(parent.join(&entry.path)).unwrap_or_else(|_| {
+                probe(context.input, parent.join(&entry.path)).unwrap_or_else(|_| {
                     context
                         .lib_dirs
                         .iter()
                         .map(|dir| dir.join(&entry.path))
-                        .find_map(|candidate| probe(candidate).ok())
+                        .find_map(|candidate| probe(context.input, candidate).ok())
                         .unwrap_or(direct)
                 })
             }
@@ -650,11 +681,11 @@ fn expand_path(
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
-    let (data, mtime_ns) = mmap_input_meta_mode(Path::new(path), prefer_known_len)?;
+    let (data, mtime_ns) = mmap_input_meta_mode(context.input, Path::new(path), prefer_known_len)?;
     match detect_kind(data) {
-        Kind::Object => expand_object(path, data, mtime_ns),
-        Kind::Archive => expand_archive(path, data, false, whole_archive),
-        Kind::ThinArchive => expand_archive(path, data, true, whole_archive),
+        Kind::Object => expand_object(context.input, path, data, mtime_ns),
+        Kind::Archive => expand_archive(context.input, path, data, false, whole_archive),
+        Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive),
         Kind::SharedObject => {
             expand_shared_object(path, dso_name, as_needed, data, context.static_mode)
         }
@@ -749,26 +780,31 @@ fn detect_kind(data: &[u8]) -> Kind {
 /// `exists`, with failed probes fed to the null-link ledger: `-l`
 /// resolution is a function of which candidate paths exist, so a file
 /// APPEARING at an earlier-probed path must defeat the null link.
-fn probe(path: PathBuf) -> std::result::Result<PathBuf, PathBuf> {
+fn probe(input_context: &InputContext<'_>, path: PathBuf) -> std::result::Result<PathBuf, PathBuf> {
     if path.exists() {
         Ok(path)
     } else {
         // --verbose: the misses are the interesting half — this is the trace
         // someone reads to find out why a -l did not resolve to the library
         // they meant.
-        if verbose_enabled() {
+        if input_context.verbose() {
             eprintln!("bald: attempt to open {} failed", path.display());
         }
-        cache::note_miss(&path);
+        cache::note_miss(input_context.cache(), &path);
         Err(path)
     }
 }
 
-fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathBuf> {
+fn find_library(
+    input_context: &InputContext<'_>,
+    name: &str,
+    dirs: &[PathBuf],
+    static_mode: bool,
+) -> Result<PathBuf> {
     // "-l:exact_filename" searches for the literal name.
     if let Some(exact) = name.strip_prefix(':') {
         for dir in dirs {
-            if let Ok(path) = probe(dir.join(exact)) {
+            if let Ok(path) = probe(input_context, dir.join(exact)) {
                 return Ok(path);
             }
         }
@@ -777,10 +813,10 @@ fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathB
     // GNU search order per directory: lib<name>.so then lib<name>.a
     // (reversed under -static, which forbids .so entirely).
     for dir in dirs {
-        if !static_mode && let Ok(so) = probe(dir.join(format!("lib{name}.so"))) {
+        if !static_mode && let Ok(so) = probe(input_context, dir.join(format!("lib{name}.so"))) {
             return Ok(so);
         }
-        if let Ok(a) = probe(dir.join(format!("lib{name}.a"))) {
+        if let Ok(a) = probe(input_context, dir.join(format!("lib{name}.a"))) {
             return Ok(a);
         }
     }

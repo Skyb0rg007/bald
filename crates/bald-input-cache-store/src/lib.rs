@@ -6,13 +6,13 @@ use bald_input_cache_fingerprint::{
     patch_blob_len, probe_hash,
 };
 use bald_input_cache_state::{
-    ENTRY_LEN, GcPreParts, HDR_ARGS, HDR_BID_KIND, HDR_BID_LEN, HDR_BID_OFF, HDR_EXE_ID,
+    CacheRef, ENTRY_LEN, GcPreParts, HDR_ARGS, HDR_BID_KIND, HDR_BID_LEN, HDR_BID_OFF, HDR_EXE_ID,
     HDR_INCREMENTAL, HDR_LEN, HDR_NOTES_LEN, HDR_NOTES_OFF, HDR_OUT_DEV, HDR_OUT_INO,
     HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, KEYS_LEN, Key, MAGIC, MergeScanSec, Note,
     PendingCacheData, Record, append_record_merge_scans, args_identity, build_id_record,
-    cache_stale, direct_inputs, enabled, exe_identity, fast_relink_committed, incremental_enabled,
+    cache_stale, direct_inputs, exe_identity, fast_relink_committed, incremental_enabled,
     loaded_cache, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
-    record_lookup_hit, session, set_recent_fast_relink, set_record_gcpre, stat_path, sync_output,
+    record_lookup_hit, set_recent_fast_relink, set_record_gcpre, stat_path, sync_output,
     take_pending_cache_data, write_at,
 };
 use bald_input_name::current_nh_keys;
@@ -21,15 +21,15 @@ use bald_input_types::GsymMeta;
 /// Record the freshly written output's identity in the cache header. Runs
 /// in the teardown child after every successful full link; when `persist`
 /// is about to rewrite the whole cache this is redundant but harmless.
-pub fn finalize_output() {
-    if fast_relink_committed() {
+pub fn finalize_output(cache: CacheRef<'_>) {
+    if fast_relink_committed(cache) {
         return;
     }
-    let Some(session) = session() else {
+    let Some(session) = cache else {
         return;
     };
     let (cache_path, out) = (session.cache_path(), session.output_path());
-    sync_output();
+    sync_output(cache);
     let Some((md, identity)) = stat_path(out) else {
         return;
     };
@@ -48,6 +48,7 @@ pub fn finalize_output() {
 }
 
 pub fn lookup(
+    cache: CacheRef<'_>,
     key: Key,
     size: u64,
     nsyms: u32,
@@ -55,7 +56,7 @@ pub fn lookup(
     strtab_len: u64,
     symtab_hash: u64,
 ) -> Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> {
-    let loaded = loaded_cache()?;
+    let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
         && e.mtime_ns == key.mtime_ns
@@ -65,7 +66,7 @@ pub fn lookup(
         && e.symtab_hash == symtab_hash
         && e.meta.len() == (nsyms - first_global) as usize)
         .then(|| {
-            record_lookup_hit();
+            record_lookup_hit(cache);
             e.validated.store(true, Ordering::Release);
             (e.meta, e.sig, e.seclens)
         })
@@ -74,8 +75,8 @@ pub fn lookup(
 /// The gc-precompute blob for a file that passed every validator during
 /// THIS run's parse. The Acquire pairing with lookup's Release makes the
 /// blob visible only after the validation that justifies it.
-pub fn gcpre(path: &str) -> Option<&'static [u8]> {
-    let loaded = loaded_cache()?;
+pub fn gcpre(cache: CacheRef<'_>, path: &str) -> Option<&'static [u8]> {
+    let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.gcpre.is_empty()).then_some(e.gcpre)
 }
@@ -83,24 +84,24 @@ pub fn gcpre(path: &str) -> Option<&'static [u8]> {
 /// Attach a file's gc-precompute tables to its pending cache record. A
 /// miss (freshly computed tables the cache didn't hold) marks the cache
 /// stale so the teardown child rewrites it.
-pub fn record_gcpre(path: &str, parts: GcPreParts, hit: bool) {
-    if !enabled() {
+pub fn record_gcpre(cache: CacheRef<'_>, path: &str, parts: GcPreParts, hit: bool) {
+    if cache.is_none() {
         return;
     }
-    if !set_record_gcpre(path, parts) {
+    if !set_record_gcpre(cache, path, parts) {
         // Not a cacheable file (archive member, DSO): no record, and no
         // staleness signal — a miss here recurs every link by design.
         return;
     }
     if !hit {
-        mark_cache_stale();
+        mark_cache_stale(cache);
     }
 }
 
 /// The merge-fragment scan blob for a file that passed every validator
 /// during THIS run's parse (same gate as the gc tables).
-pub fn mergescan(path: &str) -> Option<&'static [u8]> {
-    let loaded = loaded_cache()?;
+pub fn mergescan(cache: CacheRef<'_>, path: &str) -> Option<&'static [u8]> {
+    let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.mergescan.is_empty()).then_some(e.mergescan)
 }
@@ -116,12 +117,15 @@ pub fn mergescan(path: &str) -> Option<&'static [u8]> {
 /// default). Recording after the parallel pass also makes each file's
 /// section order deterministic — it was whatever order the workers
 /// happened to finish in.
-pub fn record_mergescan_batch<'a>(entries: impl Iterator<Item = (&'a str, MergeScanSec, bool)>) {
-    if !enabled() {
+pub fn record_mergescan_batch<'a>(
+    cache: CacheRef<'_>,
+    entries: impl Iterator<Item = (&'a str, MergeScanSec, bool)>,
+) {
+    if cache.is_none() {
         return;
     }
-    if append_record_merge_scans(entries) {
-        mark_cache_stale();
+    if append_record_merge_scans(cache, entries) {
+        mark_cache_stale(cache);
     }
 }
 
@@ -140,7 +144,7 @@ pub struct ParsedFileRecord {
 }
 
 /// Note a file's table (hit or miss) for the teardown write.
-pub fn record(input: &ParsedFileRecord) {
+pub fn record(cache: CacheRef<'_>, input: &ParsedFileRecord) {
     let &ParsedFileRecord {
         key,
         data,
@@ -153,40 +157,43 @@ pub fn record(input: &ParsedFileRecord) {
         seclens,
         hit,
     } = input;
-    if !enabled() {
+    if cache.is_none() {
         return;
     }
     if !hit {
-        mark_cache_stale();
+        mark_cache_stale(cache);
     }
-    push_record(Record {
-        path: key.path,
-        size: data.len() as u64,
-        mtime_ns: key.mtime_ns,
-        nsyms,
-        first_global,
-        strtab_len,
-        symtab_hash,
-        meta,
-        sig,
-        seclens,
-        gcpre: None,
-        mergescan: Vec::new(),
-        data,
-        jobs: Vec::new(),
-        sym_slots: Vec::new(),
-        fde_slots: Vec::new(),
-        dynsym_slots: Vec::new(),
-    });
+    push_record(
+        cache,
+        Record {
+            path: key.path,
+            size: data.len() as u64,
+            mtime_ns: key.mtime_ns,
+            nsyms,
+            first_global,
+            strtab_len,
+            symtab_hash,
+            meta,
+            sig,
+            seclens,
+            gcpre: None,
+            mergescan: Vec::new(),
+            data,
+            jobs: Vec::new(),
+            sym_slots: Vec::new(),
+            fde_slots: Vec::new(),
+            dynsym_slots: Vec::new(),
+        },
+    );
 }
 
 /// Write the cache if anything changed. Runs in the teardown child, after
 /// the parent has been released — never on a link's critical path. All
 /// I/O errors are swallowed: the cache is an accelerator, not state.
-pub fn persist() {
-    let Some(session) = session() else { return };
+pub fn persist(cache: CacheRef<'_>) {
+    let Some(session) = cache else { return };
     let path = session.cache_path();
-    if fast_relink_committed() {
+    if fast_relink_committed(cache) {
         // A null link changed nothing; try_null_link already refreshed the
         // output mtime field in place.
         return;
@@ -194,13 +201,13 @@ pub fn persist() {
     // Any full link disarms the repeated-warm route, including a full link
     // whose cache remains structurally reusable and therefore is not
     // rewritten below.
-    set_recent_fast_relink(false);
-    sync_output();
+    set_recent_fast_relink(cache, false);
+    sync_output(cache);
     let out_stat = stat_path(session.output_path())
         .filter(|(metadata, _)| metadata.is_file())
         .map(|(_, identity)| identity);
-    let (args_hash, rename_args_hash) = args_identity();
-    let eff_args = if null_allowed() && out_stat.is_some() {
+    let (args_hash, rename_args_hash) = args_identity(cache);
+    let eff_args = if null_allowed(cache) && out_stat.is_some() {
         args_hash
     } else {
         0
@@ -209,8 +216,8 @@ pub fn persist() {
     // A rewrite is due when any input changed, or the stored null-path
     // state (args hash, notes) doesn't describe this invocation. Otherwise
     // only the output's identity moved — patch it in place.
-    let stored = loaded_cache();
-    let needs_rewrite = cache_stale()
+    let stored = loaded_cache(cache);
+    let needs_rewrite = cache_stale(cache)
         || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0));
     if !needs_rewrite {
         // Nothing structural changed; finalize_output (called by teardown
@@ -221,7 +228,7 @@ pub fn persist() {
         records,
         mut notes,
         mut misses,
-    } = take_pending_cache_data();
+    } = take_pending_cache_data(cache);
     notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     notes.dedup_by(|a, b| a.path == b.path);
     misses.sort_unstable();
@@ -230,8 +237,8 @@ pub fn persist() {
         return;
     }
     let count = records.len();
-    let incremental = incremental_enabled();
-    let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables();
+    let incremental = incremental_enabled(cache);
+    let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables(cache);
     let paths_off = HDR_LEN + KEYS_LEN + count * ENTRY_LEN;
     let paths_len: usize = records.iter().map(|r| r.path.len()).sum();
     let mut meta_off = (paths_off + paths_len).next_multiple_of(align_of::<GsymMeta>());
@@ -264,8 +271,8 @@ pub fn persist() {
         meta_off = (pb + pb_len).next_multiple_of(8);
     }
     let notes_off = meta_off.next_multiple_of(8);
-    let direct_inputs = direct_inputs();
-    let notes_len = notes_encoded_len(&notes, &misses, direct_inputs);
+    let direct_inputs = direct_inputs(cache);
+    let notes_len = notes_encoded_len(&notes, &misses, &direct_inputs);
     let total = notes_off + notes_len;
     let mut buf = vec![0u8; total];
     buf[..8].copy_from_slice(MAGIC);
@@ -282,7 +289,7 @@ pub fn persist() {
     buf[HDR_OUT_DEV..HDR_OUT_DEV + 8].copy_from_slice(&odev.to_le_bytes());
     buf[HDR_NOTES_OFF..HDR_NOTES_OFF + 8].copy_from_slice(&(notes_off as u64).to_le_bytes());
     buf[HDR_NOTES_LEN..HDR_NOTES_LEN + 8].copy_from_slice(&(notes_len as u64).to_le_bytes());
-    let (build_id_offset, build_id_len, build_id_kind) = build_id_record();
+    let (build_id_offset, build_id_len, build_id_kind) = build_id_record(cache);
     buf[HDR_BID_OFF..HDR_BID_OFF + 8].copy_from_slice(&build_id_offset.to_le_bytes());
     buf[HDR_EXE_ID..HDR_EXE_ID + 8].copy_from_slice(&exe_identity().to_le_bytes());
     buf[HDR_BID_LEN..HDR_BID_LEN + 4].copy_from_slice(&build_id_len.to_le_bytes());
@@ -291,7 +298,7 @@ pub fn persist() {
     notes_encode_into(
         &notes,
         &misses,
-        direct_inputs,
+        &direct_inputs,
         &mut buf[notes_off..notes_off + notes_len],
     );
     // The keys the metas were hashed with (either loaded from the previous

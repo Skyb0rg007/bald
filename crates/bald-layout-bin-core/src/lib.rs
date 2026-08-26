@@ -16,6 +16,7 @@ use bald_layout_types::{Deletions, Options};
 /// final placements. Large ordinary links use the parallel implementation;
 /// small, relocatable, scripted, and `--unique` links use the serial one.
 pub fn bin_core(
+    cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
@@ -30,7 +31,7 @@ pub fn bin_core(
         bald_env::BinPath::Automatic => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
     };
     if !opts.relocatable && parallel && opts.unique.is_none() {
-        parallel::bin(files, discarded, opts, deletions, pre, prescanned)
+        parallel::bin(cache, files, discarded, opts, deletions, pre, prescanned)
     } else {
         serial::bin(files, discarded, opts, deletions)
     }

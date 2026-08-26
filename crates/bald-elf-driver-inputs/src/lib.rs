@@ -4,13 +4,17 @@ use bald_args_elf::LinkArgs;
 use bald_input as input;
 use bald_resolve as resolve;
 
-pub fn load_just_symbols(paths: &[String]) -> Result<Vec<(String, u64)>> {
+pub fn load_just_symbols(
+    input_context: &input::InputContext<'_>,
+    paths: &[String],
+) -> Result<Vec<(String, u64)>> {
     use bald_elf::*;
     use std::path::Path;
     let mut out = Vec::new();
     for path in paths {
         let p = Path::new(path);
-        let data = input::mmap_input(p).with_context(|| format!("--just-symbols {path}"))?;
+        let data = input::mmap_input(input_context, p)
+            .with_context(|| format!("--just-symbols {path}"))?;
         let ehdr: &Ehdr = bytemuck::from_bytes(
             data.get(..std::mem::size_of::<Ehdr>())
                 .with_context(|| format!("--just-symbols {path}: not an ELF file"))?,
@@ -59,7 +63,11 @@ pub fn load_just_symbols(paths: &[String]) -> Result<Vec<(String, u64)>> {
 /// Write the `--dependency-file` make rule: the output depends on every
 /// input, and every input depends on nothing — the empty rules are what
 /// keep `make` from failing when a header, object or library is deleted.
-pub fn write_dependency_file(path: &std::path::Path, output: &std::path::Path) -> Result<()> {
+pub fn write_dependency_file(
+    path: &std::path::Path,
+    output: &std::path::Path,
+    dependencies: &[std::path::PathBuf],
+) -> Result<()> {
     use std::fmt::Write as _;
     use std::path::Path;
     // Make's escaping: a space or a `#` in a path has to be escaped, and a
@@ -71,14 +79,13 @@ pub fn write_dependency_file(path: &std::path::Path, output: &std::path::Path) -
             .replace(' ', "\\ ")
             .replace('#', "\\#")
     };
-    let deps = bald_input::dependencies();
-    let mut text = String::with_capacity(64 * (deps.len() + 1));
+    let mut text = String::with_capacity(64 * (dependencies.len() + 1));
     let _ = write!(text, "{}:", escape(output));
-    for dep in &deps {
+    for dep in dependencies {
         let _ = write!(text, " \\\n  {}", escape(dep));
     }
     text.push('\n');
-    for dep in &deps {
+    for dep in dependencies {
         let _ = write!(text, "\n{}:\n", escape(dep));
     }
     std::fs::write(path, text)
@@ -98,6 +105,7 @@ pub fn write_dependency_file(path: &std::path::Path, output: &std::path::Path) -
 /// chain is what keeps the check from reporting things that are perfectly
 /// resolvable, and it is walked only when the check runs.
 pub fn check_shlib_undefined(
+    input_context: &input::InputContext<'_>,
     args: &LinkArgs<'_>,
     dsos: &[bald_dynamic::SharedObject],
     resolution: &resolve::Resolution,
@@ -226,7 +234,7 @@ pub fn check_shlib_undefined(
             ));
             continue;
         };
-        let Ok(data) = input::mmap_input(&path) else {
+        let Ok(data) = input::mmap_input(input_context, &path) else {
             continue;
         };
         let name = path.display().to_string();
@@ -392,6 +400,7 @@ pub fn dependent_library_inputs(
 /// Expand the `.deplibs` requests of the objects just read and append them,
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
 pub fn append_dependent_libraries(
+    input_context: &input::InputContext<'_>,
     args: &LinkArgs<'_>,
     raw: &mut Vec<input::RawInput>,
 ) -> Result<()> {
@@ -411,8 +420,13 @@ pub fn append_dependent_libraries(
     }
     // A library an object asked for and nobody can find is the same failure
     // as a `-l` nobody can find, said with the reason it was looked for.
-    let expanded = input::expand_inputs(&extra, &args.common.lib_dirs, args.static_mode)
-        .context("resolving a library an object asked for through .deplibs")?;
+    let expanded = input::expand_inputs(
+        input_context,
+        &extra,
+        &args.common.lib_dirs,
+        args.static_mode,
+    )
+    .context("resolving a library an object asked for through .deplibs")?;
     raw.extend(expanded);
     Ok(())
 }

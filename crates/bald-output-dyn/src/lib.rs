@@ -17,6 +17,7 @@ use bald_resolve::Resolution;
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
 /// the dynamic relocation tables, and .dynamic.
 pub fn write_dynamic(
+    cache: bald_input_cache_state::CacheRef<'_>,
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
@@ -26,7 +27,7 @@ pub fn write_dynamic(
     let Some(dynamic) = &layout.dynamic else {
         return Ok(());
     };
-    let dynamic_symbols = write_symbols(out, files, resolution, layout, interp_path);
+    let dynamic_symbols = write_symbols(cache, out, files, resolution, layout, interp_path);
     write_hash_tables(out, dynamic, layout, &dynamic_symbols);
     plt::write(out, layout, dynamic);
     relocs::write_iplt(out, layout, dynamic);

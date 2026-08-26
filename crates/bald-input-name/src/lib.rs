@@ -320,7 +320,7 @@ pub const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
 static NH_KEYS: std::sync::OnceLock<[u64; NH_KEY_WORDS]> = std::sync::OnceLock::new();
 
 /// Install the NH key material from a warm-relink cache, BEFORE any name
-/// is hashed (cache::init_for_output runs ahead of input expansion). The
+/// is hashed (the cache session opens ahead of input expansion). The
 /// cached confirm hashes are functions of these keys, so a warm run must
 /// hash with the same keys the cache was built with. Trust: an agent able
 /// to tamper with the cache file could already forge the cached hashes

@@ -27,7 +27,11 @@ pub struct Prescanned {
 /// this runs CONCURRENTLY with the gc mark. Its scan and initial dedup depend
 /// only on input contents; the completed mark is applied to those fragment
 /// maps later.
-pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
+pub fn prescan_merge(
+    cache_session: cache::CacheRef<'_>,
+    files: &[FileRef],
+    pre: &PreClass,
+) -> Result<Prescanned> {
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
@@ -36,8 +40,8 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
             }
         }
     }
-    let scanned = scan_merge_sections_dispatch(files, &merge_inputs)?;
-    let dedup = record_and_dedup(files, &merge_inputs, scanned);
+    let scanned = scan_merge_sections_dispatch(cache_session, files, &merge_inputs)?;
+    let dedup = record_and_dedup(cache_session, files, &merge_inputs, scanned);
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -47,6 +51,7 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
 /// `prescan_merge` using fragment scans prepared beside archive parsing when
 /// available. The global, order-sensitive dedup remains exactly where it was.
 pub fn prescan_merge_pipelined(
+    cache_session: cache::CacheRef<'_>,
     files: &[FileRef],
     pre: &PreClass,
     loaded_indices: &[usize],
@@ -60,9 +65,14 @@ pub fn prescan_merge_pipelined(
             }
         }
     }
-    let scanned =
-        scan_merge_sections_dispatch_pipelined(files, &merge_inputs, loaded_indices, pipeline)?;
-    let dedup = record_and_dedup(files, &merge_inputs, scanned);
+    let scanned = scan_merge_sections_dispatch_pipelined(
+        cache_session,
+        files,
+        &merge_inputs,
+        loaded_indices,
+        pipeline,
+    )?;
+    let dedup = record_and_dedup(cache_session, files, &merge_inputs, scanned);
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -74,24 +84,28 @@ pub fn prescan_merge_pipelined(
 /// `scan_merge_sections` funnels through here, so the recording is always
 /// the batched (single lock pair) form.
 fn record_and_strip<const OFFSETS: usize>(
+    cache_session: cache::CacheRef<'_>,
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
     scanned: ScannedSections<OFFSETS>,
 ) -> DedupScans<OFFSETS> {
-    cache::record_mergescan_batch(merge_inputs.iter().zip(scanned.sections.iter()).map(
-        |(&(file_idx, shndx), &(sec, hit))| {
-            (
-                files[file_idx as usize].name,
-                cache::MergeScanSec {
-                    shndx,
-                    nfrags: sec.0.len() as u32,
-                    offsets: bytemuck::cast_slice(&sec.1[..]),
-                    frags: bytemuck::cast_slice(sec.0),
-                },
-                hit,
-            )
-        },
-    ));
+    cache::record_mergescan_batch(
+        cache_session,
+        merge_inputs.iter().zip(scanned.sections.iter()).map(
+            |(&(file_idx, shndx), &(sec, hit))| {
+                (
+                    files[file_idx as usize].name,
+                    cache::MergeScanSec {
+                        shndx,
+                        nfrags: sec.0.len() as u32,
+                        offsets: bytemuck::cast_slice(&sec.1[..]),
+                        frags: bytemuck::cast_slice(sec.0),
+                    },
+                    hit,
+                )
+            },
+        ),
+    );
     DedupScans {
         sections: scanned.sections.into_iter().map(|(sec, _)| sec).collect(),
         representatives: scanned.representatives,
@@ -99,13 +113,14 @@ fn record_and_strip<const OFFSETS: usize>(
 }
 
 pub fn record_and_dedup(
+    cache_session: cache::CacheRef<'_>,
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
     scanned: ScannedSectionsAny,
 ) -> PreDedup {
     match scanned {
         ScannedSectionsAny::Small(scanned) => {
-            let scans = record_and_strip(files, merge_inputs, scanned);
+            let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
             PreDedup::Small(dedup_frags::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
                 files,
                 merge_inputs,
@@ -113,7 +128,7 @@ pub fn record_and_dedup(
             ))
         }
         ScannedSectionsAny::Large(scanned) => {
-            let scans = record_and_strip(files, merge_inputs, scanned);
+            let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
             PreDedup::Large(dedup_frags::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 files,
                 merge_inputs,

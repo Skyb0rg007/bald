@@ -10,6 +10,7 @@ rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-assign = { path = "../bald-layout-assign" }

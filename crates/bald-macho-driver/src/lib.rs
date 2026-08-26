@@ -5,6 +5,7 @@ use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
 use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_probe::{FastVerdict, cached_fast_relink};
+use bald_input_load::InputContext;
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
 use bald_macho_link as macho_layout;
@@ -29,7 +30,11 @@ pub struct LinkRequest<'a> {
     pub options: &'a MachoArgs,
 }
 
-pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
+pub fn link(
+    input_context: &InputContext<'_>,
+    request: LinkRequest<'_>,
+    timer: &mut Timer,
+) -> Result<()> {
     let LinkRequest {
         inputs,
         lib_dirs,
@@ -49,8 +54,8 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
         options: macho_args,
     } = request;
 
-    if let FastVerdict::Null(plan) = cached_fast_relink(inputs) {
-        commit_null(&plan);
+    if let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache(), inputs) {
+        commit_null(input_context.cache(), &plan);
         // chmod changes ctime, not the output identity used by the null-link
         // proof, so restore an accidentally cleared executable bit explicitly.
         #[cfg(unix)]
@@ -73,6 +78,7 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
         target_cputype,
         explicit_dylibs,
     } = load(
+        input_context,
         LoadRequest {
             inputs,
             lib_dirs,

@@ -23,6 +23,7 @@ use bald_elf_memory::{
 use bald_elf_reports::{loaded_unit_name, raw_unit_name, write_extraction_reports};
 use bald_fast_relink::{cached_fast_relink, complete_fast_relink, recent_fast_relink};
 use bald_input as input;
+use bald_input_load::InputContext;
 use bald_link_lto as lto;
 use bald_output as output;
 use bald_pool as pool;
@@ -57,6 +58,7 @@ fn two_stage_plan(
 }
 
 pub fn link(
+    input_context: &InputContext<'_>,
     args: &LinkArgs<'_>,
     defer_pool: bool,
     input_estimate: Option<InputEstimate>,
@@ -75,6 +77,7 @@ pub fn link(
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
     input::cache::set_incremental(
+        input_context.cache(),
         args.incremental && !args.common.relocatable && args.common.icf == IcfArg::None,
     );
 
@@ -85,7 +88,7 @@ pub fn link(
         || args.separate_debug_file.is_some()
         || args.gdb_index
     {
-        input::cache::veto_null();
+        input::cache::veto_null(input_context.cache());
     }
 
     // After one successful warm relink, a cached automatic route uses its
@@ -100,8 +103,16 @@ pub fn link(
         let defer_bootstrap = automatic_route.is_some()
             && route_bootstrap_workers.is_none()
             && pool::allows_automatic_route(args.common.threads)
-            && recent_fast_relink();
-        return link_full_two_stage(args, estimate, &mut timer, plan, true, defer_bootstrap);
+            && recent_fast_relink(input_context.cache());
+        return link_full_two_stage(
+            input_context,
+            args,
+            estimate,
+            &mut timer,
+            plan,
+            true,
+            defer_bootstrap,
+        );
     }
 
     // The fast-relink check: a null link when nothing changed (stat sweep +
@@ -111,7 +122,8 @@ pub fn link(
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
-        cached_fast_relink(&args.common.inputs),
+        input_context.cache(),
+        cached_fast_relink(input_context.cache(), &args.common.inputs),
         &args.common.output,
         args.common.stats,
         &mut timer,
@@ -140,7 +152,15 @@ pub fn link(
     };
     if let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)? {
         configure_compact_wide_arena(args, input_estimate, plan.bootstrap_workers);
-        return link_full_two_stage(args, input_estimate, &mut timer, plan, false, false);
+        return link_full_two_stage(
+            input_context,
+            args,
+            input_estimate,
+            &mut timer,
+            plan,
+            false,
+            false,
+        );
     }
     if defer_pool {
         pool::install_sized(
@@ -160,10 +180,15 @@ pub fn link(
     // Nested parallel operations can then enqueue directly from a worker
     // instead of injecting a fresh top-level job and blocking the main thread
     // at every phase.
-    rayon::scope(|_| link_full(args, input_estimate, &mut timer))
+    rayon::scope(|_| link_full(input_context, args, input_estimate, &mut timer))
 }
 
-fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
+fn link_full(
+    input_context: &InputContext<'_>,
+    args: &LinkArgs<'_>,
+    input_estimate: InputEstimate,
+    timer: &mut Timer,
+) -> Result<()> {
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
@@ -172,12 +197,14 @@ fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Tim
     let layout_prepopulate = start_layout_prepopulate(args, workers)?;
     let expanded = if input_estimate.prefer_known_len {
         input::expand_inputs_known_lengths_with_stats(
+            input_context,
             &args.common.inputs,
             &args.common.lib_dirs,
             args.static_mode,
         )?
     } else {
         input::expand_inputs_with_stats(
+            input_context,
             &args.common.inputs,
             &args.common.lib_dirs,
             args.static_mode,
@@ -185,7 +212,7 @@ fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Tim
     };
     timer.phase("expand");
     let mut raw = expanded.units;
-    append_dependent_libraries(args, &mut raw)?;
+    append_dependent_libraries(input_context, args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         args.common.threads,
         workers,
@@ -196,6 +223,7 @@ fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Tim
         let pool = build_primed_route_pool(post_workers)?;
         let result = pool.install(|| {
             let mut prepared = prepare_link_expanded(
+                input_context,
                 args,
                 timer,
                 raw,
@@ -210,12 +238,13 @@ fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Tim
             if let Some(record) = &mut prepared.route_record {
                 timer.exclude(|| record.observe_pool_refinement("expanded", Some(workers)));
             }
-            finish_link_expanded(args, timer, prepared)
+            finish_link_expanded(input_context, args, timer, prepared)
         });
         std::mem::forget(pool);
         result
     } else {
         let prepared = prepare_link_expanded(
+            input_context,
             args,
             timer,
             raw,
@@ -227,7 +256,7 @@ fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Tim
                 layout_prepopulate,
             },
         )?;
-        finish_link_expanded(args, timer, prepared)
+        finish_link_expanded(input_context, args, timer, prepared)
     }
 }
 
@@ -242,6 +271,7 @@ fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Tim
 /// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
 /// path.
 fn link_full_two_stage(
+    input_context: &InputContext<'_>,
     args: &LinkArgs<'_>,
     input_estimate: InputEstimate,
     timer: &mut Timer,
@@ -267,10 +297,14 @@ fn link_full_two_stage(
         let verdict = precreated_post_pool
             .as_ref()
             .expect("automatic deferred bootstrap requires a precreated post pool")
-            .install(|| cached_fast_relink(&args.common.inputs));
-        if let Some(result) =
-            complete_fast_relink(verdict, &args.common.output, args.common.stats, timer)
-        {
+            .install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
+        if let Some(result) = complete_fast_relink(
+            input_context.cache(),
+            verdict,
+            &args.common.output,
+            args.common.stats,
+            timer,
+        ) {
             if let Some(post_pool) = precreated_post_pool.take() {
                 std::mem::forget(post_pool);
             }
@@ -285,10 +319,15 @@ fn link_full_two_stage(
     // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
     if check_fast_relink && !defer_bootstrap {
-        let verdict = bootstrap_pool.install(|| cached_fast_relink(&args.common.inputs));
-        if let Some(result) =
-            complete_fast_relink(verdict, &args.common.output, args.common.stats, timer)
-        {
+        let verdict = bootstrap_pool
+            .install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
+        if let Some(result) = complete_fast_relink(
+            input_context.cache(),
+            verdict,
+            &args.common.output,
+            args.common.stats,
+            timer,
+        ) {
             // These are one-shot process resources. Teardown before the main
             // process notifies its caller would put an executor implementation
             // detail back on the null/patch critical path.
@@ -304,12 +343,14 @@ fn link_full_two_stage(
     let expanded = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths_with_stats(
+                input_context,
                 &args.common.inputs,
                 &args.common.lib_dirs,
                 args.static_mode,
             )
         } else {
             input::expand_inputs_with_stats(
+                input_context,
                 &args.common.inputs,
                 &args.common.lib_dirs,
                 args.static_mode,
@@ -365,6 +406,7 @@ fn link_full_two_stage(
     timer.phase("route-pool");
     let result = post_pool.install(|| {
         let mut prepared = prepare_link_expanded(
+            input_context,
             args,
             timer,
             raw,
@@ -381,13 +423,14 @@ fn link_full_two_stage(
         {
             timer.exclude(|| record.observe_pool_refinement(phase, intermediate_workers));
         }
-        finish_link_expanded(args, timer, prepared)
+        finish_link_expanded(input_context, args, timer, prepared)
     });
     std::mem::forget(post_pool);
     result
 }
 
 fn prepare_large_raw_archive(
+    cache: input::cache::CacheRef<'_>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
@@ -416,10 +459,10 @@ fn prepare_large_raw_archive(
         .then(|| bald_gc::GcPipeline::new(raw.len()));
     let analyze = |idx: usize, obj: &'static input::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(idx, obj);
+            mp.fill(cache, idx, obj);
         }
         if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(idx, obj);
+            gp.fill(cache, idx, obj);
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
@@ -453,7 +496,7 @@ fn prepare_large_raw_archive(
         rayon::join(select, || {
             raw.par_iter().enumerate().for_each(|(idx, unit)| {
                 if let input::RawInput::Object(obj) = unit {
-                    gp.fill(idx, obj);
+                    gp.fill(cache, idx, obj);
                 }
             })
         })
@@ -503,6 +546,7 @@ struct PrepareLinkPlan {
 }
 
 fn prepare_link_expanded(
+    input_context: &InputContext<'_>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
@@ -531,11 +575,11 @@ fn prepare_link_expanded(
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_expanded(&raw));
     }
-    let (raw, lto, excluded_lto_symbols) = lto::run(raw, args)?;
+    let (raw, lto, excluded_lto_symbols) = lto::run(input_context, raw, args)?;
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
-        input::cache::veto_null();
+        input::cache::veto_null(input_context.cache());
     }
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_post_lto(&raw));
@@ -558,7 +602,15 @@ fn prepare_link_expanded(
             .any(|unit| matches!(unit, input::RawInput::Lto(_)))
     {
         timer.phase("parse");
-        return prepare_large_raw_archive(args, timer, raw, lto, route_record, layout_prepopulate);
+        return prepare_large_raw_archive(
+            input_context.cache(),
+            args,
+            timer,
+            raw,
+            lto,
+            route_record,
+            layout_prepopulate,
+        );
     }
     let loaded = input::materialize_raw(raw)?;
     timer.phase("parse");
@@ -594,10 +646,10 @@ fn prepare_link_expanded(
         .then(|| bald_gc::GcPipeline::new(loaded.len()));
     let analyze = |idx: usize, obj: &'static input::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(idx, obj);
+            mp.fill(input_context.cache(), idx, obj);
         }
         if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(idx, obj);
+            gp.fill(input_context.cache(), idx, obj);
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
@@ -633,7 +685,7 @@ fn prepare_link_expanded(
         rayon::join(select, || {
             loaded.par_iter().enumerate().for_each(|(idx, f)| {
                 if let input::LoadedFile::Eager(obj) = f {
-                    gp.fill(idx, obj);
+                    gp.fill(input_context.cache(), idx, obj);
                 }
             })
         })

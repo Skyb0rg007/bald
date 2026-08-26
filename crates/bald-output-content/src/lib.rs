@@ -15,6 +15,7 @@ use bald_resolve::Resolution;
 use copy::CopyContext;
 
 pub struct ContentRequest<'a> {
+    pub cache: bald_input_cache::CacheRef<'a>,
     pub files: &'a [FileRef],
     pub resolution: &'a Resolution,
     pub layout: &'a Layout,
@@ -33,6 +34,7 @@ pub struct ContentRequest<'a> {
 
 pub fn write_content(request: ContentRequest<'_>, output: &mut [u8]) -> Result<()> {
     let ContentRequest {
+        cache,
         files,
         resolution,
         layout,
@@ -66,6 +68,7 @@ pub fn write_content(request: ContentRequest<'_>, output: &mut [u8]) -> Result<(
         },
         || -> Result<()> {
             let copy = CopyContext {
+                cache,
                 files,
                 resolution,
                 layout,

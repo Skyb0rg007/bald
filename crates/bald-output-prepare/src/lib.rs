@@ -24,6 +24,7 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
 }
 
 pub struct OpenPlanRequest<'a> {
+    pub cache: bald_input_cache_state::CacheRef<'a>,
     pub path: &'a Path,
     pub files: &'a [FileRef],
     pub layout: &'a Layout,
@@ -44,6 +45,7 @@ pub struct OpenPlan {
 
 pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
     let OpenPlanRequest {
+        cache,
         path,
         files,
         layout,
@@ -61,7 +63,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
     };
     let reused = matches!(&file, Ok((_, true)));
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {
-        build_jobs(files, layout, true, streaming_write && !giant_write)
+        build_jobs(cache, files, layout, true, streaming_write && !giant_write)
     } else {
         (Vec::new(), Vec::new())
     };

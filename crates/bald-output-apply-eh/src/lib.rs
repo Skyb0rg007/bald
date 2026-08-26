@@ -88,7 +88,12 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
     })
 }
 
-pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Result<()> {
+pub fn write_eh_frame(
+    cache_session: cache::CacheRef<'_>,
+    out: &mut [u8],
+    files: &[FileRef],
+    layout: &Layout,
+) -> Result<()> {
     let Some(eh_sec) = layout.eh_sec else {
         return Ok(());
     };
@@ -97,7 +102,7 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     // Incremental recording: remember where each FDE record landed in the
     // output so a later relink can copy a drifted FDE body (pc_range, CFI
     // deltas) in place.
-    let recording = cache::incremental_recording();
+    let recording = cache::incremental_enabled(cache_session);
     let mut fde_slots: Vec<Vec<(u32, u64)>> = if recording {
         vec![Vec::new(); files.len()]
     } else {
@@ -197,7 +202,7 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     if recording {
         for (i, slots) in fde_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_fde_slots(files[i].name, slots);
+                cache::record_fde_slots(cache_session, files[i].name, slots);
             }
         }
     }

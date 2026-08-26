@@ -37,6 +37,7 @@ use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
 pub fn bin_sections(
+    cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     resolution: &Resolution,
     discarded: &[Option<Vec<bool>>],
@@ -45,13 +46,14 @@ pub fn bin_sections(
     pre: Option<PreClass>,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
-    let core = bin_core(files, discarded, opts, deletions, pre, None)?;
-    bin_finish(files, resolution, opts, deletions, core, merge_roots)
+    let core = bin_core(cache, files, discarded, opts, deletions, pre, None)?;
+    bin_finish(cache, files, resolution, opts, deletions, core, merge_roots)
 }
 
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
 pub fn bin_finish(
+    cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     resolution: &Resolution,
     opts: &Options,
@@ -59,10 +61,11 @@ pub fn bin_finish(
     core: BinCore,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
-    finish_bin(files, resolution, opts, deletions, core, merge_roots)
+    finish_bin(cache, files, resolution, opts, deletions, core, merge_roots)
 }
 
 fn finish_bin(
+    cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     resolution: &Resolution,
     opts: &Options,
@@ -134,8 +137,8 @@ fn finish_bin(
         let pd: PreDedup = match prescanned {
             Some(pd) => pd,
             None => {
-                let scanned = scan_merge_sections_dispatch(files, &merge_inputs)?;
-                record_and_dedup(files, &merge_inputs, scanned)
+                let scanned = scan_merge_sections_dispatch(cache, files, &merge_inputs)?;
+                record_and_dedup(cache, files, &merge_inputs, scanned)
             }
         };
         let context = MergeDedupContext {

@@ -43,7 +43,6 @@ fn main() {
     // --verbose: the banner first, then every open the link attempts.
     if parsed.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
-        bald_input_load::verbose_opens();
     }
     // --print-output-format: the name of what this link would write.
     // -w/--no-warnings, before anything can warn.
@@ -53,14 +52,15 @@ fn main() {
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
-    if parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some() {
-        bald_input_load::record_dependencies();
-    }
+    let record_dependencies =
+        parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
     // --remap-inputs: installed before the first open, since that is what it
     // rewrites. The glob is the same matcher version scripts and
     // --compress-sections use, so one spelling of `*` serves the whole
     // command line.
-    if !parsed.remap_inputs.is_empty() {
+    let input_remap: Option<bald_input_load::Remap> = if parsed.remap_inputs.is_empty() {
+        None
+    } else {
         let rules: Vec<(bald_version_script::Pattern, std::path::PathBuf)> = parsed
             .remap_inputs
             .iter()
@@ -71,14 +71,14 @@ fn main() {
                 )
             })
             .collect();
-        bald_input_load::set_input_remap(Box::new(move |path: &std::path::Path| {
+        Some(Box::new(move |path: &std::path::Path| {
             let name = path.to_string_lossy();
             rules
                 .iter()
                 .find(|(from, _)| from.matches(name.as_bytes()))
                 .map(|(_, to)| to.clone())
-        }));
-    }
+        }))
+    };
     bald_args::set_error_limit(parsed.error_limit);
     // --time-trace: arm the phase recorder before any Timer is built.
     if parsed.common.time_trace.is_some() {
@@ -276,10 +276,19 @@ fn main() {
             estimate.small_dynamic_link,
         );
     }
-    if input_format != InputFormat::Coff {
-        bald_input_cache::init_for_output(&parsed.common.output, args_hash, rename_args_hash);
-    }
+    let cache_session = if input_format != InputFormat::Coff {
+        bald_input_cache::open_for_output(&parsed.common.output, args_hash, rename_args_hash)
+    } else {
+        None
+    };
+    let input_context = bald_input_load::InputContext::new(
+        cache_session.as_ref(),
+        record_dependencies,
+        parsed.verbose,
+        input_remap,
+    );
     match link(
+        &input_context,
         &parsed,
         input_format,
         defer_pool,
@@ -288,7 +297,8 @@ fn main() {
         automatic_route,
     ) {
         Ok(()) => {
-            if let Err(e) = write_side_reports(&parsed, &argv) {
+            let dependencies = input_context.dependencies();
+            if let Err(e) = write_side_reports(&parsed, &argv, &dependencies) {
                 eprintln!("bald: {e:#}");
                 std::process::exit(1);
             }
@@ -296,7 +306,11 @@ fn main() {
             // released so the build system finds it the moment the link is
             // reported done.
             if let Some(path) = &parsed.common.dependency_file
-                && let Err(e) = bald_elf_driver::write_dependency_file(path, &parsed.common.output)
+                && let Err(e) = bald_elf_driver::write_dependency_file(
+                    path,
+                    &parsed.common.output,
+                    &dependencies,
+                )
             {
                 eprintln!("bald: {e:#}");
                 std::process::exit(1);
@@ -324,8 +338,9 @@ fn main() {
             for p in output::take_deferred_unlinks() {
                 let _ = std::fs::remove_file(p);
             }
-            if bald_input_cache::needs_direct_inputs() {
+            if bald_input_cache::needs_direct_inputs(cache_session.as_ref()) {
                 bald_input_cache::set_direct_inputs(
+                    cache_session.as_ref(),
                     direct_input_paths(&parsed.common.inputs).collect(),
                 );
             }
@@ -333,15 +348,16 @@ fn main() {
             // child, so no link ever pays the write on its critical path.
             // persist() rewrites when inputs or args changed; otherwise it
             // just re-stamps the output's identity for the null-link path.
-            bald_input_cache::persist();
-            bald_input_cache::finalize_output();
+            bald_input_cache::persist(cache_session.as_ref());
+            bald_input_cache::finalize_output(cache_session.as_ref());
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
             // A link that failed is exactly the one worth reproducing
             // elsewhere, so the tar and the trace are written before the
             // error takes the process down.
-            if let Err(side) = write_side_reports(&parsed, &argv) {
+            let dependencies = input_context.dependencies();
+            if let Err(side) = write_side_reports(&parsed, &argv, &dependencies) {
                 eprintln!("bald: {side:#}");
             }
             for p in output::take_deferred_unlinks() {
@@ -353,6 +369,7 @@ fn main() {
 }
 
 fn link(
+    input_context: &bald_input_load::InputContext<'_>,
     args: &args::Args,
     input_format: InputFormat,
     defer_pool: bool,
@@ -390,6 +407,7 @@ fn link(
             // made --stats a silent no-op on Mach-O.
             let mut timer = Timer::new(args.common.stats, false, &bald_input_storage::ARENA_TOTAL);
             return bald_macho_driver::link(
+                input_context,
                 bald_macho_driver::LinkRequest {
                     inputs: &args.common.inputs,
                     lib_dirs: &args.common.lib_dirs,
@@ -440,6 +458,7 @@ fn link(
         );
     }
     bald_elf_driver::link(
+        input_context,
         &elf_args,
         defer_pool,
         input_estimate,
@@ -451,7 +470,11 @@ fn link(
 /// The reports that describe the link rather than change it: the phase trace
 /// and the reproduction tar. Both are written after the link, wherever it
 /// ended.
-fn write_side_reports(args: &args::Args, argv: &[&'static str]) -> Result<()> {
+fn write_side_reports(
+    args: &args::Args,
+    argv: &[&'static str],
+    dependencies: &[std::path::PathBuf],
+) -> Result<()> {
     if let Some(path) = &args.common.time_trace {
         bald_timing::write_time_trace(path, args.common.time_trace_granularity)?;
     }
@@ -460,7 +483,7 @@ fn write_side_reports(args: &args::Args, argv: &[&'static str]) -> Result<()> {
             path,
             &args.common.output,
             &args.common.aux_files,
-            bald_input_load::dependencies(),
+            dependencies.iter().cloned(),
             argv,
             env!("CARGO_PKG_VERSION"),
             |file, error| {

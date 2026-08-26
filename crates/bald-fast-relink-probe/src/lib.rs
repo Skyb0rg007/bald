@@ -3,6 +3,7 @@
 use bald_args_common::{Input, InputKind};
 pub use bald_fast_relink_cache::FastVerdict;
 use bald_fast_relink_cache::fast_relink;
+use bald_input_cache_state::CacheRef;
 
 pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str> + '_ {
     inputs
@@ -13,6 +14,6 @@ pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str
         })
 }
 
-pub fn cached_fast_relink(inputs: &[Input]) -> FastVerdict {
-    fast_relink(&|| direct_input_paths(inputs).collect())
+pub fn cached_fast_relink(cache: CacheRef<'_>, inputs: &[Input]) -> FastVerdict {
+    fast_relink(cache, &|| direct_input_paths(inputs).collect())
 }

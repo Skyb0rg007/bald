@@ -9,6 +9,7 @@ libc.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
 bald-output-build = { path = "../bald-output-build" }

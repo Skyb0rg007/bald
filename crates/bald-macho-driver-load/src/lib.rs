@@ -6,7 +6,7 @@ use bald_args_common::{Input, InputKind};
 use bald_args_macho::MachoArgs;
 use bald_input_archive as archive;
 use bald_input_cache as cache;
-use bald_input_load::{mmap_input, mmap_input_meta};
+use bald_input_load::{InputContext, mmap_input, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_macho as macho;
 use bald_macho_input as macho_input;
@@ -35,6 +35,7 @@ fn default_lto_library() -> Option<std::path::PathBuf> {
 
 /// Resolve `-l<name>` to a file, or None.
 fn find_lib(
+    input_context: &InputContext<'_>,
     name: &str,
     lib_dirs: &[std::path::PathBuf],
     syslibroot: &Option<std::path::PathBuf>,
@@ -55,7 +56,7 @@ fn find_lib(
             if p.exists() {
                 return Some(p);
             }
-            cache::note_miss(&p);
+            cache::note_miss(input_context.cache(), &p);
         }
     }
     None
@@ -63,6 +64,7 @@ fn find_lib(
 
 /// Resolve `-framework <name>` to a file, or None.
 fn find_framework(
+    input_context: &InputContext<'_>,
     name: &str,
     fw_dirs: &[std::path::PathBuf],
     syslibroot: &Option<std::path::PathBuf>,
@@ -88,7 +90,7 @@ fn find_framework(
             if cand.exists() {
                 return Some(cand);
             }
-            cache::note_miss(&cand);
+            cache::note_miss(input_context.cache(), &cand);
         }
     }
     None
@@ -304,14 +306,23 @@ struct LoadedState {
     bitcode_members: Vec<(String, &'static [u8])>,
 }
 
-pub fn load(request: LoadRequest<'_>, phase: &mut dyn FnMut(&str)) -> Result<LoadedInputs> {
-    let paths = resolve_input_paths(&request)?;
+pub fn load(
+    input_context: &InputContext<'_>,
+    request: LoadRequest<'_>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<LoadedInputs> {
+    let paths = resolve_input_paths(input_context, &request)?;
     let target_cputype = macho_target_cputype(request.options.arch.as_deref(), &paths);
-    let loaded = load_resolved_inputs(&paths, target_cputype, request.options.objc_load)?;
+    let loaded = load_resolved_inputs(
+        input_context,
+        &paths,
+        target_cputype,
+        request.options.objc_load,
+    )?;
     let mut state = partition_loaded_inputs(loaded);
     let explicit_dylibs = state.dylibs.len();
 
-    add_autolinked_dylibs(&mut state, &request)?;
+    add_autolinked_dylibs(input_context, &mut state, &request)?;
     phase("parse");
     run_lto(&mut state, &request, phase)?;
 
@@ -337,14 +348,23 @@ pub fn load(request: LoadRequest<'_>, phase: &mut dyn FnMut(&str)) -> Result<Loa
     })
 }
 
-fn resolve_input_paths(request: &LoadRequest<'_>) -> Result<Vec<(std::path::PathBuf, bool, bool)>> {
+fn resolve_input_paths(
+    input_context: &InputContext<'_>,
+    request: &LoadRequest<'_>,
+) -> Result<Vec<(std::path::PathBuf, bool, bool)>> {
     let mut paths = Vec::with_capacity(request.inputs.len());
     for input in request.inputs {
         let path = match &input.kind {
             InputKind::File(path) => std::path::PathBuf::from(path),
-            InputKind::Lib(name) => find_lib(name, request.lib_dirs, &request.options.syslibroot)
-                .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
+            InputKind::Lib(name) => find_lib(
+                input_context,
+                name,
+                request.lib_dirs,
+                &request.options.syslibroot,
+            )
+            .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
             InputKind::Framework(name) => find_framework(
+                input_context,
                 name,
                 &request.options.framework_dirs,
                 &request.options.syslibroot,
@@ -357,6 +377,7 @@ fn resolve_input_paths(request: &LoadRequest<'_>) -> Result<Vec<(std::path::Path
 }
 
 fn load_resolved_inputs(
+    input_context: &InputContext<'_>,
     paths: &[(std::path::PathBuf, bool, bool)],
     target_cputype: i32,
     objc_load: bool,
@@ -364,18 +385,26 @@ fn load_resolved_inputs(
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
     par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
-        load_resolved_input(path, *whole, *weak, target_cputype, objc_load)
+        load_resolved_input(
+            input_context,
+            path,
+            *whole,
+            *weak,
+            target_cputype,
+            objc_load,
+        )
     }))
 }
 
 fn load_resolved_input(
+    input_context: &InputContext<'_>,
     path: &std::path::Path,
     whole_archive: bool,
     weak: bool,
     target_cputype: i32,
     objc_load: bool,
 ) -> Result<LoadedInput> {
-    let data = mmap_input_meta(path)?.0;
+    let data = mmap_input_meta(input_context, path)?.0;
     let data = if macho_input::is_fat(data) {
         macho_input::fat_slice(&path.display().to_string(), data, target_cputype)?
     } else {
@@ -402,7 +431,7 @@ fn load_resolved_input(
         ));
     }
     if data.starts_with(archive::ARCHIVE_MAGIC) || data.starts_with(archive::THIN_MAGIC) {
-        return load_archive(path, data, whole_archive, objc_load);
+        return load_archive(input_context, path, data, whole_archive, objc_load);
     }
 
     Ok(LoadedInput::Object(macho_input::parse_bytes(
@@ -412,6 +441,7 @@ fn load_resolved_input(
 }
 
 fn load_archive(
+    input_context: &InputContext<'_>,
     path: &std::path::Path,
     data: &'static [u8],
     whole_archive: bool,
@@ -419,7 +449,7 @@ fn load_archive(
 ) -> Result<LoadedInput> {
     let thin = data.starts_with(archive::THIN_MAGIC);
     let name: &'static str = String::leak(path.display().to_string());
-    let members = archive::parse_archive(name, data, thin)?;
+    let members = archive::parse_archive(input_context, name, data, thin)?;
     let (bitcode, macho): (Vec<_>, Vec<_>) = members
         .into_iter()
         .partition(|member| bald_macho_lto::is_bitcode(member.data));
@@ -483,7 +513,11 @@ fn partition_loaded_inputs(loaded: Vec<LoadedInput>) -> LoadedState {
     state
 }
 
-fn add_autolinked_dylibs(state: &mut LoadedState, request: &LoadRequest<'_>) -> Result<()> {
+fn add_autolinked_dylibs(
+    input_context: &InputContext<'_>,
+    state: &mut LoadedState,
+    request: &LoadRequest<'_>,
+) -> Result<()> {
     let mut seen: rustc_hash::FxHashSet<String> = state
         .dylibs
         .iter()
@@ -500,14 +534,18 @@ fn add_autolinked_dylibs(state: &mut LoadedState, request: &LoadRequest<'_>) -> 
         let resolved = match option.split_first() {
             Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|name| {
                 find_framework(
+                    input_context,
                     name,
                     &request.options.framework_dirs,
                     &request.options.syslibroot,
                 )
             }),
-            Some((flag, _)) if flag.starts_with("-l") => {
-                find_lib(&flag[2..], request.lib_dirs, &request.options.syslibroot)
-            }
+            Some((flag, _)) if flag.starts_with("-l") => find_lib(
+                input_context,
+                &flag[2..],
+                request.lib_dirs,
+                &request.options.syslibroot,
+            ),
             _ => None,
         };
         let Some(path) = resolved else {
@@ -516,7 +554,7 @@ fn add_autolinked_dylibs(state: &mut LoadedState, request: &LoadRequest<'_>) -> 
         if !seen.insert(path.display().to_string()) {
             continue;
         }
-        let data = mmap_input(&path)?;
+        let data = mmap_input(input_context, &path)?;
         let kind = if macho_input::is_tbd(data) {
             DylibKind::Tbd
         } else {

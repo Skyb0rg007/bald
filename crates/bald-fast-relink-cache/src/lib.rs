@@ -11,22 +11,25 @@ mod stat_sweep;
 pub use bald_fast_relink_plan::FastVerdict;
 use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_patch::PatchPlan;
-use bald_input_cache_state::{Loaded, args_identity, session, stat_path};
+use bald_input_cache_state::{CacheRef, Loaded, args_identity, stat_path};
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
 /// returns `Full` without mutating the cache or output.
-pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> FastVerdict {
+pub fn fast_relink(
+    cache: CacheRef<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'static str>,
+) -> FastVerdict {
     use FastVerdict::Full;
 
-    let Some(session) = session() else {
+    let Some(session) = cache else {
         return Full;
     };
     let Some(loaded) = session.loaded() else {
         return Full;
     };
     let output = session.output_path();
-    let (args_hash, rename_args_hash) = args_identity();
+    let (args_hash, rename_args_hash) = args_identity(cache);
     let strict_args_match = args_hash != 0 && loaded.args_hash == args_hash;
     let rename_args_match = !strict_args_match
         && args_hash != 0
@@ -99,8 +102,8 @@ fn output_is_current(loaded: &Loaded, output: &std::path::Path) -> bool {
 /// The advisory hint lets the automatic router optimize repeated warm relinks
 /// while the first warm check after every full link retains the established
 /// full-link pool construction order.
-pub fn recent_fast_relink() -> bool {
-    session()
+pub fn recent_fast_relink(cache: CacheRef<'_>) -> bool {
+    cache
         .and_then(|session| session.loaded())
         .is_some_and(|loaded| loaded.recent_relink)
 }

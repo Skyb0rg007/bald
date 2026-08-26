@@ -60,7 +60,7 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
 fn object_parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
     validate_elf64_section_table(name, data)?;
     // The probe is off, so `parse_impl` never returns None.
-    Ok(object_parse_impl(name, data, false, false, None, None)?.unwrap())
+    Ok(object_parse_impl(None, name, data, false, false, None, None)?.unwrap())
 }
 
 /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
@@ -70,7 +70,8 @@ fn object_parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut 
 /// each caller two ~150-byte `ObjectFile` moves through the
 /// `Result<Option<Self>>` rewraps (measured per-file on the profile).
 #[derive(Clone, Copy)]
-struct ParseOptions {
+struct ParseOptions<'a> {
+    cache: cache::CacheRef<'a>,
     probe_lto: bool,
     allow_slim_lto: bool,
     cache_key: Option<cache::Key>,
@@ -184,7 +185,7 @@ fn parse_headers(name: &str, data: &'static [u8]) -> Result<Headers> {
 fn scan_sections(
     name: &str,
     headers: Headers,
-    options: ParseOptions,
+    options: ParseOptions<'_>,
 ) -> Result<Option<SectionScan>> {
     let mut symtab: Option<&Shdr> = None;
     let mut shndx_ext_hdr: Option<&Shdr> = None;
@@ -436,6 +437,7 @@ fn parse_compressed_sections(
 }
 
 fn lookup_cache(
+    cache_session: cache::CacheRef<'_>,
     headers: Headers,
     symbols: SymbolTables,
     cache_key: Option<cache::Key>,
@@ -458,6 +460,7 @@ fn lookup_cache(
         probe = cache::probe_hash(bytemuck::cast_slice(symbols.symbols))
             ^ cache::probe_hash(headers.shstrtab).rotate_left(1);
         tables = cache::lookup(
+            cache_session,
             key,
             headers.data.len() as u64,
             symbols.symbols.len() as u32,
@@ -625,6 +628,7 @@ fn section_name_lengths(headers: Headers, lookup: CacheLookup) -> &'static [u32]
 }
 
 fn record_cache(
+    cache_session: cache::CacheRef<'_>,
     key: Option<cache::Key>,
     headers: Headers,
     symbols: SymbolTables,
@@ -636,22 +640,26 @@ fn record_cache(
     if let Some(key) = key
         && symbols.symbols.len() > symbols.first_global
     {
-        cache::record(&cache::ParsedFileRecord {
-            key,
-            data: headers.data,
-            nsyms: symbols.symbols.len() as u32,
-            first_global: symbols.first_global as u32,
-            strtab_len: symbols.strtab.len() as u64,
-            symtab_hash: lookup.probe,
-            meta: globals,
-            sig: comdats.signatures,
-            seclens: section_name_lengths,
-            hit: lookup.tables.is_some(),
-        });
+        cache::record(
+            cache_session,
+            &cache::ParsedFileRecord {
+                key,
+                data: headers.data,
+                nsyms: symbols.symbols.len() as u32,
+                first_global: symbols.first_global as u32,
+                strtab_len: symbols.strtab.len() as u64,
+                symtab_hash: lookup.probe,
+                meta: globals,
+                sig: comdats.signatures,
+                seclens: section_name_lengths,
+                hit: lookup.tables.is_some(),
+            },
+        );
     }
 }
 
 fn object_parse_impl(
+    cache_session: cache::CacheRef<'_>,
     name: &'static str,
     data: &'static [u8],
     probe_lto: bool,
@@ -660,6 +668,7 @@ fn object_parse_impl(
     prehashed_globals: Option<&'static [GsymMeta]>,
 ) -> Result<Option<&'static mut ObjectFile>> {
     let options = ParseOptions {
+        cache: cache_session,
         probe_lto,
         allow_slim_lto,
         cache_key,
@@ -674,11 +683,12 @@ fn object_parse_impl(
     let (relas, alloc_rela_count) =
         parse_relocations(name, headers, symbols, scan.has_relocations)?;
     let decompressed = parse_compressed_sections(name, headers, scan.has_compressed)?;
-    let lookup = lookup_cache(headers, symbols, options.cache_key);
+    let lookup = lookup_cache(options.cache, headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(symbols, lookup, options.prehashed_globals);
     let comdats = parse_comdat_tables(name, headers, &scan, symbols, gsym_meta, lookup)?;
     let sec_name_lens = section_name_lengths(headers, lookup);
     record_cache(
+        options.cache,
         options.cache_key,
         headers,
         symbols,
@@ -799,6 +809,7 @@ fn c_str_static(strtab: &'static [u8], offset: u32) -> &'static [u8] {
 /// for the claim pass. One walk decides both — the separate `is_lto_bytes`
 /// pre-probe re-read every section header and name.
 pub fn parse_object_or_lto(
+    cache_session: cache::CacheRef<'_>,
     name: &'static str,
     data: &'static [u8],
     cache_key: Option<cache::Key>,
@@ -807,7 +818,7 @@ pub fn parse_object_or_lto(
         return Ok(None);
     }
     validate_elf64_section_table(name, data)?;
-    object_parse_impl(name, data, true, false, cache_key, None)
+    object_parse_impl(cache_session, name, data, true, false, cache_key, None)
         .with_context(|| format!("failed to parse {name}"))
 }
 
@@ -837,7 +848,7 @@ pub fn parse_relocatable_lto_object(
     data: &'static [u8],
 ) -> Result<&'static mut ObjectFile> {
     validate_elf64_section_table(name, data)?;
-    object_parse_impl(name, data, false, true, None, None)?
+    object_parse_impl(None, name, data, false, true, None, None)?
         .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
 
@@ -860,6 +871,6 @@ pub fn parse_object_prehashed(
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    object_parse_impl(name, data, false, false, None, Some(globals))?
+    object_parse_impl(None, name, data, false, false, None, Some(globals))?
         .with_context(|| format!("failed to parse {name}"))
 }

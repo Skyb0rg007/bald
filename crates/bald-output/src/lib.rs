@@ -134,6 +134,7 @@ fn binary_image_span(parts: &[(u64, u64, u64)]) -> Result<(u64, usize)> {
 
 /// Inputs for materializing a completed ELF layout.
 pub struct WriteRequest<'a> {
+    pub cache: cache::CacheRef<'a>,
     pub path: &'a Path,
     pub files: &'a [FileRef],
     pub resolution: &'a Resolution,
@@ -212,6 +213,7 @@ fn symbol_metadata(symtab: &SymtabPlan) -> SymbolMetadata {
 }
 
 struct ParallelWriteRequest<'a> {
+    cache: cache::CacheRef<'a>,
     out: &'a mut [u8],
     files: &'a [FileRef],
     resolution: &'a Resolution,
@@ -258,6 +260,7 @@ struct ParallelWriteResult {
 
 fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResult> {
     let ParallelWriteRequest {
+        cache,
         out,
         files,
         resolution,
@@ -314,8 +317,8 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
         let (ptr, len) = content_view.raw_parts();
         // SAFETY: this arm writes only synthetic dynamic and EH sections.
         let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
-        write_dynamic(out, files, resolution, layout, interp_path)?;
-        write_eh_frame(out, files, layout)
+        write_dynamic(cache, out, files, resolution, layout, interp_path)?;
+        write_eh_frame(cache, out, files, layout)
     };
     let content_side = || -> Result<()> {
         let (ptr, len) = content_view.raw_parts();
@@ -323,6 +326,7 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
         let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
         bald_output_content::write_content(
             bald_output_content::ContentRequest {
+                cache,
                 files,
                 resolution,
                 layout,
@@ -460,6 +464,7 @@ fn write_auxiliary_content(out: &mut [u8], layout: &Layout) {
 }
 
 struct BuildIdRequest<'a> {
+    cache: cache::CacheRef<'a>,
     out: &'a mut [u8],
     layout: &'a Layout,
     content_partials: &'a Option<Vec<DigestPartial>>,
@@ -470,6 +475,7 @@ struct BuildIdRequest<'a> {
 
 fn write_build_id(request: BuildIdRequest<'_>) {
     let BuildIdRequest {
+        cache,
         out,
         layout,
         content_partials,
@@ -490,7 +496,7 @@ fn write_build_id(request: BuildIdRequest<'_>) {
         .build_id
         .as_ref()
         .map_or(0, |id| id.len().min(bald_layout_types::BUILD_ID_LEN));
-    cache::record_build_id(descriptor as u64, len as u32, kind);
+    cache::record_build_id(cache, descriptor as u64, len as u32, kind);
     match &layout.build_id {
         Some(bald_args_elf::BuildId::Hex(bytes)) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
@@ -546,6 +552,7 @@ fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
 
 pub fn write(request: WriteRequest<'_>) -> Result<()> {
     let WriteRequest {
+        cache,
         path,
         files,
         resolution,
@@ -590,6 +597,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         || symbol_metadata(&layout.symtab),
         move || {
             open_and_plan(OpenPlanRequest {
+                cache,
                 path,
                 files,
                 layout,
@@ -637,8 +645,8 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // Patch support (--incremental): record where each input symbol's
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
-    if cache::incremental_recording() && !strip {
-        cache::record_symtab_base(symtab_off, layout.dynamic.is_some());
+    if cache::incremental_enabled(cache) && !strip {
+        cache::record_symtab_base(cache, symtab_off, layout.dynamic.is_some());
         let mut per_file: Vec<Vec<(u32, u32)>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
@@ -654,7 +662,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         }
         for (fi, slots) in per_file.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_symtab_slots(files[fi].name, slots);
+                cache::record_symtab_slots(cache, files[fi].name, slots);
             }
         }
     }
@@ -703,6 +711,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         tail_chunk,
         hash_id,
     } = write_parallel(ParallelWriteRequest {
+        cache,
         out,
         files,
         resolution,
@@ -748,6 +757,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // The descriptor is the final write because hash IDs cover everything
     // else in the finished output.
     write_build_id(BuildIdRequest {
+        cache,
         out,
         layout,
         content_partials: &content_partials,

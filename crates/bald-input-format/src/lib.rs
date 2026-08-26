@@ -46,7 +46,8 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
     let thin = data.starts_with(archive::THIN_MAGIC);
     let archive_path = String::leak(path.display().to_string());
     let data = Box::leak(data.into_boxed_slice());
-    if let Ok(members) = archive::parse_archive(archive_path, data, thin) {
+    let input_context = bald_input_load::InputContext::new(None, false, false, None);
+    if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
             if let Some(format) = recognized_input_format(member.data) {
                 return Some(format);
@@ -198,7 +199,7 @@ mod input_format_tests {
         let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg].into_iter()).unwrap();
         assert_eq!(
-            detect(&args.common.inputs, &args.pe.definitions),
+            detect(&args.common.inputs, &args.pe.definitions,),
             InputFormat::Coff
         );
 
@@ -209,7 +210,7 @@ mod input_format_tests {
         let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg, object_arg].into_iter()).unwrap();
         assert_eq!(
-            detect(&args.common.inputs, &args.pe.definitions),
+            detect(&args.common.inputs, &args.pe.definitions,),
             InputFormat::Coff
         );
     }

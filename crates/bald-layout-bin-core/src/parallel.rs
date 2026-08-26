@@ -18,6 +18,7 @@ const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
 
 pub(super) fn bin(
+    cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
@@ -174,12 +175,12 @@ pub(super) fn bin(
                     &mut sec_cache,
                 )
             },
-            || scan_merge_sections_dispatch(files, &merge_inputs),
+            || scan_merge_sections_dispatch(cache, files, &merge_inputs),
         );
         // Dedup here too: bin_core runs inside resolve's window on
         // non-gc links, so the whole content half of the merge phase
         // stays off layout's critical path.
-        prescanned = Some(record_and_dedup(files, &merge_inputs, r?));
+        prescanned = Some(record_and_dedup(cache, files, &merge_inputs, r?));
     }
 
     // Pass C: final placements per file (parallel scatter).

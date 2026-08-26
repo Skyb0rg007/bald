@@ -593,6 +593,7 @@ pub fn assign_addresses(
     opts: &Options,
     deletions: &Deletions,
     folds: &[SectionFold],
+    incremental_recording: bool,
 ) -> Result<Layout> {
     let Prepared {
         mut layout,
@@ -612,6 +613,7 @@ pub fn assign_addresses(
         common_offsets: &symbols.common_offsets,
         order: &layout.sections.order,
         tls: layout.synthetic.tls,
+        incremental_recording,
     });
     // Each global's value depends only on read-only shared state (placements,
     // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this

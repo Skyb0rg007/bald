@@ -146,11 +146,11 @@ impl GcPipeline {
         }
     }
 
-    pub fn fill(&self, idx: usize, obj: &'static ObjectFile) {
+    pub fn fill(&self, cache_session: cache::CacheRef<'_>, idx: usize, obj: &'static ObjectFile) {
         if self.slots[idx].get().is_some() {
             return;
         }
-        if let Ok(pre) = precompute_impl(std::slice::from_ref(&obj)) {
+        if let Ok(pre) = precompute_impl(cache_session, std::slice::from_ref(&obj)) {
             let _ = self.slots[idx].set(pre);
         }
     }
@@ -246,11 +246,11 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
     }
 }
 
-pub fn precompute(files: &[FileRef]) -> Result<GcPre> {
-    precompute_impl(files)
+pub fn precompute(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Result<GcPre> {
+    precompute_impl(cache_session, files)
 }
 
-fn precompute_impl(files: &[FileRef]) -> Result<GcPre> {
+fn precompute_impl(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Result<GcPre> {
     // Everything here is a pure function of ONE input file (edges are
     // fi-free, FDEs are a flat u32 stream, pinned roots are section
     // indices), so a file that passed the warm-relink cache's validators
@@ -269,7 +269,7 @@ fn precompute_impl(files: &[FileRef]) -> Result<GcPre> {
         merge_refs: Vec<MergeRef>,
     }
     let decode = |obj: &ObjectFile| -> Option<FilePre> {
-        let blob = cache::gcpre(obj.name)?;
+        let blob = cache::gcpre(cache_session, obj.name)?;
         let p =
             cache::GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
         // The cache file is input, not a soundness boundary. Validate the
@@ -297,6 +297,7 @@ fn precompute_impl(files: &[FileRef]) -> Result<GcPre> {
     let per_file: Vec<FilePre> = par_collect_ok(files.par_iter().map(|obj| -> Result<FilePre> {
         if let Some(fp) = decode(obj) {
             cache::record_gcpre(
+                cache_session,
                 obj.name,
                 cache::GcPreParts {
                     edges: fp.edges.0,
@@ -582,6 +583,7 @@ fn precompute_impl(files: &[FileRef]) -> Result<GcPre> {
             merge_refs,
         };
         cache::record_gcpre(
+            cache_session,
             obj.name,
             cache::GcPreParts {
                 edges: fp.edges.0,
@@ -643,6 +645,7 @@ fn precompute_impl(files: &[FileRef]) -> Result<GcPre> {
 /// A slot owns only leaked slices plus small descriptor vectors, so moving a
 /// completed piece never copies relocation or edge storage.
 pub fn precompute_pipelined(
+    cache_session: cache::CacheRef<'_>,
     files: &[FileRef],
     file_indices: &[usize],
     pipeline: GcPipeline,
@@ -660,7 +663,7 @@ pub fn precompute_pipelined(
             // Members below the parse-pipeline byte threshold, and any
             // speculative analysis that hit malformed data, retain the
             // ordinary final-pass behavior.
-            None => precompute(std::slice::from_ref(&obj))?,
+            None => precompute(cache_session, std::slice::from_ref(&obj))?,
         });
     }
     let pinned_count: usize = pieces.iter().map(|pre| pre.pinned.len()).sum();

@@ -8,6 +8,54 @@ use bald_input_cache as cache;
 use bald_input_name::metadata_identity;
 use bald_input_storage::{arena_alloc, arena_shrink_last, random_mmap_input};
 
+pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
+
+/// Per-invocation state needed specifically while opening inputs.
+pub struct InputContext<'a> {
+    cache: cache::CacheRef<'a>,
+    dependencies: std::sync::Mutex<Vec<PathBuf>>,
+    record_dependencies: bool,
+    verbose: bool,
+    remap: Option<Remap>,
+}
+
+impl<'a> InputContext<'a> {
+    pub fn new(
+        cache: cache::CacheRef<'a>,
+        record_dependencies: bool,
+        verbose: bool,
+        remap: Option<Remap>,
+    ) -> Self {
+        Self {
+            cache,
+            dependencies: std::sync::Mutex::new(Vec::new()),
+            record_dependencies,
+            verbose,
+            remap,
+        }
+    }
+
+    pub fn cache(&self) -> cache::CacheRef<'a> {
+        self.cache
+    }
+
+    /// Every path opened by this invocation, first occurrence only.
+    pub fn dependencies(&self) -> Vec<PathBuf> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.dependencies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|path| seen.insert((*path).clone()))
+            .cloned()
+            .collect()
+    }
+
+    pub fn verbose(&self) -> bool {
+        self.verbose
+    }
+}
+
 /// Files at or below this size are `read` into an arena instead of mmapped.
 /// mmap takes the process-wide mmap_lock in the kernel, so parallel mmaps of
 /// thousands of small objects serialize — and every byte the link later
@@ -33,72 +81,43 @@ const KNOWN_READ_LIMIT: usize = 16 * 1024;
 /// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
 /// links deliberately use it as their one size lookup; that size is passed
 /// to mmap so it never becomes a second statx.
-pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
-    mmap_input_meta_mode(path, false)
+pub fn mmap_input_meta(context: &InputContext<'_>, path: &Path) -> Result<(&'static [u8], u64)> {
+    mmap_input_meta_mode(context, path, false)
 }
 
-pub fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static [u8], u64)> {
-    let path = &*remapped(path);
+pub fn mmap_input_meta_mode(
+    context: &InputContext<'_>,
+    path: &Path,
+    prefer_known_len: bool,
+) -> Result<(&'static [u8], u64)> {
+    let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     // Cache-enabled links already need metadata for the identity ledger. A
     // large-file-shaped cold link may request it too: one fstat then chooses
     // exact-read vs mmap, and the known mmap length suppresses memmap2's own
     // fstat. Tiny-object links leave this unset and keep the stat-free probe.
-    let meta = (cache::enabled() || prefer_known_len)
+    let meta = (context.cache().is_some() || prefer_known_len)
         .then(|| file.metadata().ok())
         .flatten();
-    let mtime_ns = if cache::enabled() {
+    let mtime_ns = if context.cache().is_some() {
         meta.as_ref().map(|m| metadata_identity(m).1).unwrap_or(0)
     } else {
         0
     };
     let known_len = meta.and_then(|m| usize::try_from(m.len()).ok());
-    let data = mmap_opened(path, &file, known_len)?;
+    let data = mmap_opened(context, path, &file, known_len)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
-    cache::note_input(&path.to_string_lossy(), data, mtime_ns);
+    cache::note_input(context.cache(), &path.to_string_lossy(), data, mtime_ns);
     Ok((data, mtime_ns))
 }
 
-/// `--dependency-file`: the paths this link opened, in the order it opened
-/// them.
-///
-/// A build system re-runs the link when an input changed, and to do that it
-/// has to be told what the inputs were — including the ones only the linker
-/// knows, the archives and shared objects a `-l` resolved to. Recording is
-/// off unless the flag asked for it, so an ordinary link never takes the
-/// lock.
-static DEPS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-static RECORD_DEPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// `--verbose`: report every file the link opens, and every path it tried
-/// and did not find.
-pub fn verbose_opens() {
-    VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn verbose_enabled() -> bool {
-    VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// `--remap-inputs`: a rule set that rewrites an input path just before it is
-/// opened. Installed by the driver, which owns the glob matcher; the input
-/// layer only needs to know that every open goes through it.
-type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
-static REMAP: std::sync::OnceLock<Remap> = std::sync::OnceLock::new();
-
-pub fn set_input_remap(remap: Remap) {
-    let _ = REMAP.set(remap);
-}
-
-/// The path an open should actually use. Nothing is installed on an ordinary
-/// link, so this is one relaxed load and a branch.
-fn remapped(path: &Path) -> std::borrow::Cow<'_, Path> {
-    match REMAP.get().and_then(|remap| remap(path)) {
+/// opened.
+fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> std::borrow::Cow<'a, Path> {
+    match context.remap.as_ref().and_then(|remap| remap(path)) {
         Some(to) => {
-            if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+            if context.verbose {
                 eprintln!("bald: remapping {} to {}", path.display(), to.display());
             }
             std::borrow::Cow::Owned(to)
@@ -107,34 +126,26 @@ fn remapped(path: &Path) -> std::borrow::Cow<'_, Path> {
     }
 }
 
-pub fn record_dependencies() {
-    RECORD_DEPS.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Every path opened since recording began, first occurrence only.
-pub fn dependencies() -> Vec<PathBuf> {
-    let mut seen = rustc_hash::FxHashSet::default();
-    DEPS.lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .iter()
-        .filter(|p| seen.insert((*p).clone()))
-        .cloned()
-        .collect()
-}
-
-pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
-    let path = &*remapped(path);
+pub fn mmap_input(context: &InputContext<'_>, path: &Path) -> Result<&'static [u8]> {
+    let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    mmap_opened(path, &file, None)
+    mmap_opened(context, path, &file, None)
 }
 
-fn mmap_opened(path: &Path, file: &File, known_len: Option<usize>) -> Result<&'static [u8]> {
-    if RECORD_DEPS.load(std::sync::atomic::Ordering::Relaxed) {
-        DEPS.lock()
-            .unwrap_or_else(|p| p.into_inner())
+fn mmap_opened(
+    context: &InputContext<'_>,
+    path: &Path,
+    file: &File,
+    known_len: Option<usize>,
+) -> Result<&'static [u8]> {
+    if context.record_dependencies {
+        context
+            .dependencies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(path.to_path_buf());
     }
-    if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+    if context.verbose {
         eprintln!("bald: attempt to open {} succeeded", path.display());
     }
     let staged = match known_len {

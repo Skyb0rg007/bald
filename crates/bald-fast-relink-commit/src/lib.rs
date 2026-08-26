@@ -3,15 +3,15 @@
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{
-    CacheSession, HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, StatIdentity,
-    mark_fast_relink_committed, session, set_recent_fast_relink, stat_id, stat_path, sync_output,
+    CacheRef, CacheSession, HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, StatIdentity,
+    mark_fast_relink_committed, set_recent_fast_relink, stat_id, stat_path, sync_output,
     touch_modified, write_at,
 };
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
-pub fn commit_null(plan: &CacheUpdatePlan) {
-    let cache_file = session()
+pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) {
+    let cache_file = cache
         .map(CacheSession::cache_path)
         .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok());
     if let Some(file) = &cache_file {
@@ -21,20 +21,20 @@ pub fn commit_null(plan: &CacheUpdatePlan) {
         }
     }
 
-    if let Some(out) = session().map(CacheSession::output_path) {
+    if let Some(out) = cache.map(CacheSession::output_path) {
         touch_modified(out);
         if let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
             let (_, mtime_ns, _, _) = stat_id(&metadata);
             let _ = write_at(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME as u64);
         }
     }
-    mark_fast_relink_committed();
+    mark_fast_relink_committed(cache);
 }
 
 /// Commit cache metadata after the caller successfully patched the output.
-pub fn commit_patch(plan: &FastPatchPlan) {
-    mark_fast_relink_committed();
-    let Some(session) = session() else {
+pub fn commit_patch(cache: CacheRef<'_>, plan: &FastPatchPlan) {
+    mark_fast_relink_committed(cache);
+    let Some(session) = cache else {
         return;
     };
     let (cache_path, out) = (session.cache_path(), session.output_path());
@@ -43,7 +43,9 @@ pub fn commit_patch(plan: &FastPatchPlan) {
     // small-batch loop intact; the paired crossover sweep starts the mapped
     // route at 64 patched files.
     const MMAP_COMMIT_FILES: usize = 64;
-    if plan.output.files.len() >= MMAP_COMMIT_FILES && commit_patch_mapped(plan, cache_path, out) {
+    if plan.output.files.len() >= MMAP_COMMIT_FILES
+        && commit_patch_mapped(cache, plan, cache_path, out)
+    {
         return;
     }
     let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) else {
@@ -56,15 +58,15 @@ pub fn commit_patch(plan: &FastPatchPlan) {
     {
         return;
     }
-    sync_output();
+    sync_output(cache);
     if let Some((_, identity)) = stat_path(out) {
         let _ = write_at(&file, &encode_identity(identity), HDR_OUT_SIZE as u64);
     }
 }
 
 /// Arm the repeated-warm routing hint after a successful fast relink.
-pub fn mark_recent_fast_relink() {
-    set_recent_fast_relink(true);
+pub fn mark_recent_fast_relink(cache: CacheRef<'_>) {
+    set_recent_fast_relink(cache, true);
 }
 
 fn write_cache_repairs(file: &std::fs::File, plan: &CacheUpdatePlan) {
@@ -163,6 +165,7 @@ fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) {
 
 #[inline(never)]
 fn commit_patch_mapped(
+    cache_session: CacheRef<'_>,
     plan: &FastPatchPlan,
     cache_path: &std::path::Path,
     out: &std::path::Path,
@@ -252,7 +255,7 @@ fn commit_patch_mapped(
         fields_valid &= write_field(HDR_ARGS, &rename.args_hash.to_le_bytes());
         fields_valid &= write_field(HDR_RENAME_ARGS, &rename.rename_args_hash.to_le_bytes());
     }
-    sync_output();
+    sync_output(cache_session);
     if fields_valid && let Some((_, identity)) = stat_path(out) {
         // The output identity is the commit marker. Write it after every
         // per-input field so a rejected/truncated cache mapping leaves the

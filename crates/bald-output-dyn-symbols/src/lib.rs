@@ -7,6 +7,7 @@ use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_resolve::Resolution;
 
 pub fn write_symbols(
+    cache_session: cache::CacheRef<'_>,
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
@@ -45,7 +46,7 @@ pub fn write_symbols(
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
     // Incremental recording: every dynsym entry defined by a regular object
     // symbol gets an (input sym -> dynsym entry) slot.
-    let recording = cache::incremental_recording();
+    let recording = cache::incremental_enabled(cache_session);
     let mut dynsym_slots: Vec<Vec<(u32, u32)>> = if recording {
         vec![Vec::new(); files.len()]
     } else {
@@ -169,10 +170,10 @@ pub fn write_symbols(
     };
     out[dynsym.offset as usize..dynsym.offset as usize + bytes.len()].copy_from_slice(bytes);
     if recording {
-        cache::record_dynsym_base(dynsym.offset);
+        cache::record_dynsym_base(cache_session, dynsym.offset);
         for (i, slots) in dynsym_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_dynsym_slots(files[i].name, slots);
+                cache::record_dynsym_slots(cache_session, files[i].name, slots);
             }
         }
     }
