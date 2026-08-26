@@ -1431,19 +1431,59 @@ name = "bald-macho-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-macho-core",
+ "bald-macho-finish-dyld",
+ "bald-macho-finish-emit",
+ "bald-macho-finish-relocate",
+ "bald-macho-icf",
+ "bald-macho-input",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-finish-dyld"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-dyld",
- "bald-macho-icf",
+ "bald-macho-input",
+ "bald-macho-link-util",
+ "bald-macho-reloc",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-finish-emit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-finish-dyld",
  "bald-macho-input",
  "bald-macho-link-util",
  "bald-macho-map",
- "bald-macho-reloc",
  "bald-macho-sign",
- "bald-macho-unwind",
  "bald-macho-write",
- "bald-output-view",
  "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-finish-relocate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-icf",
+ "bald-macho-input",
+ "bald-macho-reloc",
+ "bald-macho-unwind",
+ "bald-macho-unwind-write",
+ "bald-output-view",
  "rayon",
  "rustc-hash",
 ]

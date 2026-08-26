@@ -1,0 +1,486 @@
+//! Build Mach-O dyld rebase, bind, export, chained-fixup, and function-start blobs.
+
+use anyhow::Result;
+use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
+use bald_macho_core::{Def, Imports, OutSec, Placement, SegOut};
+use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
+use bald_macho_input::MachoObject;
+use bald_macho_link_util::{RebaseInputs, collect_direct_binds, collect_rebases};
+use bald_macho_reloc::final_addr;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub struct DyldContext<'a, 'names> {
+    pub objects: &'a [MachoObject],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub import_ordinals: &'a FxHashMap<Vec<u8>, i64>,
+    pub weak_imports: &'a FxHashSet<Vec<u8>>,
+}
+
+pub struct DyldImage<'a> {
+    pub output: &'a mut [u8],
+    pub sections: &'a [OutSec],
+    pub data_segments: &'a [SegOut],
+    pub base: u64,
+    pub page: u64,
+    pub text_vmsize: u64,
+    pub data_fileoff: u64,
+    pub data_vmaddr: u64,
+    pub data_vmsize: u64,
+}
+
+pub struct DyldFixups<'a> {
+    pub imports: &'a Imports,
+    pub common_symbols: &'a [(Vec<u8>, u64, u8)],
+    pub local_got_rebases: &'a [u64],
+    pub tlvp_rebases: &'a [(u64, u64)],
+    pub tlvp_imports: &'a [(usize, Vec<u8>)],
+    pub got_names: &'a [Vec<u8>],
+    pub got_addr: u64,
+    pub tlvp_addr: u64,
+}
+
+pub struct DyldMode<'a> {
+    pub dylib: bool,
+    pub dynamic_executable: bool,
+    pub has_dyld: bool,
+    pub chained: bool,
+    pub arm64e: bool,
+    pub aliases: &'a [(String, String)],
+    pub exported_symbols: Option<&'a [String]>,
+    pub unexported_symbols: Option<&'a [String]>,
+}
+
+pub struct DyldInput<'a, 'names> {
+    pub context: DyldContext<'a, 'names>,
+    pub image: DyldImage<'a>,
+    pub fixups: DyldFixups<'a>,
+    pub mode: DyldMode<'a>,
+}
+
+pub struct DyldBlobs {
+    pub rebase: Vec<u8>,
+    pub bind: Vec<u8>,
+    pub export: Vec<u8>,
+    pub chained: Vec<u8>,
+    pub function_starts: Vec<u8>,
+    pub import_symbols: Vec<Vec<u8>>,
+    pub import_ordinals: FxHashMap<Vec<u8>, i64>,
+}
+
+pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
+    let DyldInput {
+        context:
+            DyldContext {
+                objects,
+                placements,
+                globals,
+                import_ordinals,
+                weak_imports,
+            },
+        image:
+            DyldImage {
+                output,
+                sections,
+                data_segments,
+                base,
+                page,
+                text_vmsize,
+                data_fileoff,
+                data_vmaddr,
+                data_vmsize,
+            },
+        fixups:
+            DyldFixups {
+                imports,
+                common_symbols,
+                local_got_rebases,
+                tlvp_rebases,
+                tlvp_imports,
+                got_names,
+                got_addr,
+                tlvp_addr,
+            },
+        mode:
+            DyldMode {
+                dylib,
+                dynamic_executable,
+                has_dyld,
+                chained,
+                arm64e,
+                aliases,
+                exported_symbols,
+                unexported_symbols,
+            },
+    } = input;
+
+    let text_segment = if dylib { 0u8 } else { 1 };
+    let segment_of = |address: u64| -> (u8, u64) {
+        for (index, segment) in data_segments.iter().enumerate() {
+            if address >= segment.vmaddr && address < segment.vmaddr + segment.vmsize {
+                return (text_segment + 1 + index as u8, segment.vmaddr);
+            }
+        }
+        (text_segment, base)
+    };
+    let import_set: FxHashMap<Vec<u8>, i64> = imports
+        .names
+        .iter()
+        .map(|name| {
+            (
+                name.clone(),
+                import_ordinals
+                    .get(name)
+                    .copied()
+                    .unwrap_or(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64),
+            )
+        })
+        .collect();
+
+    let function_starts = build_function_starts(objects, placements, sections, base);
+    let mut rebase_blob = Vec::new();
+    let mut bind_blob = Vec::new();
+    let mut export_blob = Vec::new();
+    let mut all_rebases: Vec<Rebase> = Vec::new();
+    let mut all_binds: Vec<Bind> = Vec::new();
+    let mut import_symbols: Vec<Vec<u8>> = Vec::new();
+    let mut seen_imports: FxHashSet<Vec<u8>> = FxHashSet::default();
+
+    if dylib || dynamic_executable {
+        let mut rebases = collect_rebases(&RebaseInputs {
+            out_sections: sections,
+            placements,
+            objects,
+            imports: &import_set,
+            text_segment_index: text_segment,
+            data_segments,
+            image_base: base,
+            text_vmsize,
+        })?;
+        for &(_, slot_address) in tlvp_rebases {
+            let (segment, segment_base) = segment_of(slot_address);
+            rebases.push(Rebase {
+                seg: segment,
+                seg_off: slot_address - segment_base,
+                auth: None,
+            });
+        }
+        for &slot_address in local_got_rebases {
+            let (segment, segment_base) = segment_of(slot_address);
+            rebases.push(Rebase {
+                seg: segment,
+                seg_off: slot_address - segment_base,
+                auth: None,
+            });
+        }
+        all_rebases = rebases.clone();
+        if !chained {
+            rebase_blob = macho_dyld::encode_rebase(rebases);
+        }
+    }
+
+    if dylib {
+        let mut exports = collect_exports(
+            objects,
+            placements,
+            sections,
+            globals,
+            common_symbols,
+            aliases,
+            base,
+        );
+        filter_exports(&mut exports, exported_symbols, unexported_symbols);
+        export_blob = macho_dyld::encode_exports(exports);
+    }
+
+    if has_dyld {
+        let mut binds = Vec::new();
+        for (index, name) in got_names.iter().enumerate() {
+            push_import(name, &mut import_symbols, &mut seen_imports);
+            let address = got_addr + (index * 8) as u64;
+            let (segment, segment_base) = segment_of(address);
+            binds.push(Bind {
+                seg: segment,
+                seg_off: address - segment_base,
+                auth: None,
+                dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
+                name: name.clone(),
+                addend: 0,
+                weak: weak_imports.contains(name),
+            });
+        }
+        for (index, name) in tlvp_imports {
+            push_import(name, &mut import_symbols, &mut seen_imports);
+            let address = tlvp_addr + (*index * 8) as u64;
+            let (segment, segment_base) = segment_of(address);
+            binds.push(Bind {
+                seg: segment,
+                seg_off: address - segment_base,
+                auth: None,
+                dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
+                name: name.clone(),
+                addend: 0,
+                weak: weak_imports.contains(name),
+            });
+        }
+        for bind in collect_direct_binds(
+            sections,
+            placements,
+            objects,
+            &import_set,
+            text_segment,
+            data_segments,
+            weak_imports,
+        )? {
+            push_import(&bind.name, &mut import_symbols, &mut seen_imports);
+            binds.push(bind);
+        }
+        all_binds = binds.clone();
+        if !chained {
+            bind_blob = macho_dyld::encode_bind(&binds);
+        }
+    }
+
+    let chained_blob = if chained {
+        build_chained(ChainedInput {
+            output,
+            binds: &all_binds,
+            rebases: &all_rebases,
+            data_segments,
+            text_segment,
+            base,
+            data_fileoff,
+            data_vmaddr,
+            data_vmsize,
+            text_vmsize,
+            page,
+            dylib,
+            arm64e,
+        })?
+    } else {
+        Vec::new()
+    };
+
+    Ok(DyldBlobs {
+        rebase: rebase_blob,
+        bind: bind_blob,
+        export: export_blob,
+        chained: chained_blob,
+        function_starts,
+        import_symbols,
+        import_ordinals: import_set,
+    })
+}
+
+fn build_function_starts(
+    objects: &[MachoObject],
+    placements: &[Vec<Option<Placement>>],
+    sections: &[OutSec],
+    base: u64,
+) -> Vec<u8> {
+    let mut starts = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_defined_sect() {
+                continue;
+            }
+            let section_index = object.sym_sect[symbol_index] as usize;
+            let Some(placement) = placements[object_index]
+                .get(section_index)
+                .copied()
+                .flatten()
+            else {
+                continue;
+            };
+            if sections[placement.out_sec].flags & S_ATTR_PURE_INSTRUCTIONS == 0
+                || object.sym_name(symbol).starts_with(b"L")
+            {
+                continue;
+            }
+            let input_section = &object.sections[section_index];
+            let address = sections[placement.out_sec].addr
+                + placement.offset
+                + (symbol.n_value - input_section.addr);
+            starts.push(address - base);
+        }
+    }
+    macho_dyld::encode_function_starts(starts)
+}
+
+fn collect_exports(
+    objects: &[MachoObject],
+    placements: &[Vec<Option<Placement>>],
+    sections: &[OutSec],
+    globals: &FxHashMap<&[u8], Def>,
+    common_symbols: &[(Vec<u8>, u64, u8)],
+    aliases: &[(String, String)],
+    base: u64,
+) -> Vec<Export> {
+    let mut exports = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || !symbol.is_defined_sect()
+                || symbol.is_private_ext()
+            {
+                continue;
+            }
+            let section_index = object.sym_sect[symbol_index] as usize;
+            let Some(placement) = placements[object_index]
+                .get(section_index)
+                .copied()
+                .flatten()
+            else {
+                continue;
+            };
+            let input_section = &object.sections[section_index];
+            let address = sections[placement.out_sec].addr
+                + placement.offset
+                + (symbol.n_value - input_section.addr);
+            exports.push(Export {
+                name: object.sym_name(symbol).to_vec(),
+                addr: address - base,
+                weak: symbol.is_weak_def(),
+            });
+        }
+    }
+    exports.extend(common_symbols.iter().map(|(name, address, _)| Export {
+        name: name.clone(),
+        addr: address - base,
+        weak: false,
+    }));
+    for (real_name, alias) in aliases {
+        if let Some(&definition) = globals.get(real_name.as_bytes()) {
+            exports.push(Export {
+                name: alias.as_bytes().to_vec(),
+                addr: final_addr(sections, placements, objects, definition) - base,
+                weak: false,
+            });
+        }
+    }
+    exports
+}
+
+fn filter_exports(
+    exports: &mut Vec<Export>,
+    exported: Option<&[String]>,
+    unexported: Option<&[String]>,
+) {
+    if let Some(patterns) = exported {
+        exports.retain(|export| matches_export_pattern(&export.name, patterns));
+    }
+    if let Some(patterns) = unexported {
+        exports.retain(|export| !matches_export_pattern(&export.name, patterns));
+    }
+}
+
+fn matches_export_pattern(name: &[u8], patterns: &[String]) -> bool {
+    let name = std::str::from_utf8(name).unwrap_or_default();
+    patterns
+        .iter()
+        .any(|pattern| match pattern.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == pattern,
+        })
+}
+
+fn push_import(name: &[u8], imports: &mut Vec<Vec<u8>>, seen: &mut FxHashSet<Vec<u8>>) {
+    if seen.insert(name.to_vec()) {
+        imports.push(name.to_vec());
+    }
+}
+
+struct ChainedInput<'a> {
+    output: &'a mut [u8],
+    binds: &'a [Bind],
+    rebases: &'a [Rebase],
+    data_segments: &'a [SegOut],
+    text_segment: u8,
+    base: u64,
+    data_fileoff: u64,
+    data_vmaddr: u64,
+    data_vmsize: u64,
+    text_vmsize: u64,
+    page: u64,
+    dylib: bool,
+    arm64e: bool,
+}
+
+fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
+    let ChainedInput {
+        output,
+        binds,
+        rebases,
+        data_segments,
+        text_segment,
+        base,
+        data_fileoff,
+        data_vmaddr,
+        data_vmsize,
+        text_vmsize,
+        page,
+        dylib,
+        arm64e,
+    } = input;
+    use macho_dyld::chained::{Fixup, FixupKind, Import, SegmentSpan};
+    let mut imports = Vec::new();
+    let mut import_indices: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    let mut fixups = Vec::new();
+    let segment_address = |segment: u8| -> (u64, u64) {
+        let index = (segment as usize).saturating_sub(text_segment as usize + 1);
+        data_segments
+            .get(index)
+            .map(|segment| (segment.vmaddr, segment.fileoff))
+            .unwrap_or((data_vmaddr, data_fileoff))
+    };
+    for bind in binds {
+        let import = *import_indices.entry(bind.name.clone()).or_insert_with(|| {
+            imports.push(Import {
+                name: bind.name.clone(),
+                lib_ordinal: bind.dylib_ordinal,
+                weak: bind.weak,
+            });
+            (imports.len() - 1) as u32
+        });
+        fixups.push(Fixup {
+            offset: segment_address(bind.seg).0 + bind.seg_off - base,
+            kind: FixupKind::Bind {
+                import,
+                addend: bind.addend,
+            },
+            auth: bind.auth,
+        });
+    }
+    for rebase in rebases {
+        let (segment_vmaddr, segment_fileoff) = segment_address(rebase.seg);
+        let file_offset = (segment_fileoff + rebase.seg_off) as usize;
+        let target = u64::from_le_bytes(output[file_offset..file_offset + 8].try_into().unwrap());
+        fixups.push(Fixup {
+            offset: segment_vmaddr + rebase.seg_off - base,
+            kind: FixupKind::Rebase {
+                target: target.saturating_sub(base),
+            },
+            auth: rebase.auth,
+        });
+    }
+
+    let mut spans = Vec::new();
+    if !dylib {
+        spans.push(SegmentSpan { offset: 0, size: 0 });
+    }
+    spans.push(SegmentSpan {
+        offset: 0,
+        size: text_vmsize,
+    });
+    spans.extend(data_segments.iter().map(|segment| SegmentSpan {
+        offset: segment.vmaddr - base,
+        size: segment.vmsize,
+    }));
+    spans.push(SegmentSpan {
+        offset: data_vmaddr - base + data_vmsize,
+        size: 0,
+    });
+    macho_dyld::chained::build(output, &spans, &mut fixups, &imports, page, arm64e)
+        .map_err(anyhow::Error::msg)
+}

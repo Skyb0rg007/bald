@@ -1,0 +1,210 @@
+//! Final Mach-O relocation, TLS descriptor, and unwind emission.
+
+use anyhow::{Result, bail};
+use bald_macho::{
+    S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
+};
+use bald_macho_core::{Arch, Def, Imports, OutSec, Placement};
+use bald_macho_input::MachoObject;
+use bald_macho_reloc::{
+    RelocContext, apply_optimization_hints_arm64, apply_relocs_arm64, apply_relocs_x86_64,
+};
+use rustc_hash::FxHashMap;
+
+pub struct RelocateInput<'a, 'names> {
+    pub output: &'a mut [u8],
+    pub sections: &'a [OutSec],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub objects: &'a [MachoObject],
+    pub folds: &'a bald_macho_icf::Folds,
+    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub imports: &'a Imports,
+    pub arch: Arch,
+    pub optimize_hints: bool,
+}
+
+pub fn relocate(input: RelocateInput<'_, '_>) -> Result<()> {
+    let RelocateInput {
+        output,
+        sections,
+        placements,
+        objects,
+        folds,
+        globals,
+        imports,
+        arch,
+        optimize_hints,
+    } = input;
+
+    // Each input section patches only its own output range, so the jobs can
+    // share the image while retaining disjoint writes.
+    {
+        use rayon::prelude::*;
+        let view = bald_output_view::SharedOutput::new(output);
+        let view = &view;
+        let mut jobs: Vec<(usize, usize, Placement)> = Vec::new();
+        for (object_index, object) in objects.iter().enumerate() {
+            for (section_index, section) in object.sections.iter().enumerate() {
+                let Some(placement) = placements[object_index][section_index] else {
+                    continue;
+                };
+                if sections[placement.out_sec].zerofill || section.relocs.is_empty() {
+                    continue;
+                }
+                // A folded atom shares its representative's bytes and must not
+                // schedule a second writer for that range.
+                if folds.contains_key(&(object_index, section_index)) {
+                    continue;
+                }
+                jobs.push((object_index, section_index, placement));
+            }
+        }
+        let context = RelocContext {
+            out_secs: sections,
+            placements,
+            objects,
+            globals,
+            imports,
+        };
+        jobs.into_par_iter().try_for_each(
+            |(object_index, section_index, placement)| -> Result<()> {
+                // SAFETY: every job owns its placement's non-overlapping range.
+                let (pointer, length) = view.raw_parts();
+                let output = unsafe { std::slice::from_raw_parts_mut(pointer, length) };
+                match arch {
+                    Arch::Arm64 => {
+                        apply_relocs_arm64(output, &context, object_index, section_index, placement)
+                    }
+                    Arch::X86_64 => apply_relocs_x86_64(
+                        output,
+                        &context,
+                        object_index,
+                        section_index,
+                        placement,
+                    ),
+                }
+            },
+        )?;
+    }
+
+    if optimize_hints && arch == Arch::Arm64 {
+        apply_optimization_hints_arm64(output, sections, placements, objects);
+    }
+    rewrite_tls_descriptor_offsets(output, sections)
+}
+
+/// Convert each TLS descriptor's linked address into an offset in the TLS
+/// template, rejecting foreign sections that overlap that template.
+fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Result<()> {
+    let Some(descriptors) = sections
+        .iter()
+        .position(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
+    else {
+        return Ok(());
+    };
+    let tls: Vec<(u64, u64)> = sections
+        .iter()
+        .filter(|section| {
+            matches!(
+                section.flags & SECTION_TYPE,
+                S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+            )
+        })
+        .map(|section| (section.addr, section.size))
+        .collect();
+    let Some(tls_base) = tls.iter().map(|&(address, _)| address).min() else {
+        return Ok(());
+    };
+    let tls_end = tls
+        .iter()
+        .map(|&(address, size)| address + size)
+        .max()
+        .unwrap();
+    if let Some(section) = sections.iter().find(|section| {
+        section.size > 0
+            && !matches!(
+                section.flags & SECTION_TYPE,
+                S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+            )
+            && section.addr < tls_end
+            && section.addr + section.size > tls_base
+    }) {
+        bail!(
+            "{},{} lies inside the thread-local span {:#x}..{:#x} — dyld copies \
+             that span into every thread's TLS block, so a variable past it \
+             would read this section's bytes",
+            section.segname,
+            section.sectname,
+            tls_base,
+            tls_end
+        );
+    }
+
+    let offset = sections[descriptors].offset as usize;
+    let size = sections[descriptors].size as usize;
+    // A tlv_descriptor is { thunk, key, offset }: three pointer-sized words.
+    for descriptor in (0..size).step_by(24) {
+        let field = offset + descriptor + 16;
+        if field + 8 > offset + size {
+            break;
+        }
+        let value = u64::from_le_bytes(output[field..field + 8].try_into().unwrap());
+        if value >= tls_base && value < tls_end {
+            output[field..field + 8].copy_from_slice(&(value - tls_base).to_le_bytes());
+        }
+    }
+    Ok(())
+}
+
+pub struct UnwindInput<'a> {
+    pub output: &'a mut [u8],
+    pub sections: &'a [OutSec],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub objects: &'a [MachoObject],
+    pub imports: &'a Imports,
+    pub personality_indices: &'a FxHashMap<Vec<u8>, usize>,
+    pub unwind_section: Option<usize>,
+    pub base: u64,
+}
+
+pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
+    let UnwindInput {
+        output,
+        sections,
+        placements,
+        objects,
+        imports,
+        personality_indices,
+        unwind_section,
+        base,
+    } = input;
+    let Some(unwind_section) = unwind_section else {
+        return Ok(());
+    };
+    // pc_begin is meaningful only after relocation, so read FDEs from the
+    // output __eh_frame section rather than the original objects.
+    let fde_offsets: FxHashMap<u64, u32> = sections
+        .iter()
+        .find(|section| section.sectname == "__eh_frame" && !section.zerofill)
+        .map(|section| {
+            let offset = section.offset as usize;
+            let size = section.size as usize;
+            bald_macho_unwind::fde_offsets(&output[offset..offset + size], section.addr)
+                .into_iter()
+                .collect()
+        })
+        .unwrap_or_default();
+    bald_macho_unwind_write::write_unwind_info(
+        output,
+        &bald_macho_unwind_write::UnwindInfoInputs {
+            unwind_sec: unwind_section,
+            out_secs: sections,
+            placements,
+            objects,
+            imports,
+            personality_indices,
+            fde_offsets: &fde_offsets,
+            base,
+        },
+    )
+}

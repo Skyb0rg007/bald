@@ -1,0 +1,17 @@
+[package]
+name = "bald-macho-finish-emit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+rustc-hash.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-finish-dyld = { path = "../bald-macho-finish-dyld" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-link-util = { path = "../bald-macho-link-util" }
+bald-macho-map = { path = "../bald-macho-map" }
+bald-macho-sign = { path = "../bald-macho-sign" }
+bald-macho-write = { path = "../bald-macho-write" }
