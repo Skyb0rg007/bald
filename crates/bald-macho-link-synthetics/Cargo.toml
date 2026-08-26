@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-link-synthetics"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-unwind = { path = "../bald-macho-unwind" }

@@ -1,0 +1,294 @@
+use rustc_hash::FxHashMap;
+
+use bald_macho::*;
+use bald_macho_core::*;
+
+pub const OBJC_STUB_SIZE: usize = 32;
+
+pub struct SyntheticRequest<'a, 'names> {
+    pub opts: &'a MachoOpts<'a>,
+    pub out_secs: &'a mut Vec<OutSec>,
+    pub tlvp_names: &'a [Vec<u8>],
+    pub objc_stub_names: &'a [Vec<u8>],
+    pub stub_names: &'a [Vec<u8>],
+    pub got_names: &'a [Vec<u8>],
+    pub local_got_names: &'a [Vec<u8>],
+    pub commons: &'a FxHashMap<&'names [u8], (u64, u32)>,
+    pub stub_size: usize,
+    pub cu_entry_count: usize,
+    pub cu_lsda_count: usize,
+    pub personality_count: usize,
+}
+
+pub struct SyntheticSections<'names> {
+    pub tlvp: Option<usize>,
+    pub sectcreate: Vec<usize>,
+    pub init: Option<usize>,
+    pub unwind: Option<usize>,
+    pub objc_methname: Option<usize>,
+    pub objc_methname_base: u64,
+    pub objc_stubs: Option<usize>,
+    pub objc_stubs_base: u64,
+    pub objc_selrefs: Option<usize>,
+    pub objc_selrefs_base: u64,
+    pub stubs: Option<usize>,
+    pub got: Option<usize>,
+    pub common: Option<usize>,
+    pub common_layout: Vec<(&'names [u8], u64)>,
+}
+
+pub fn add<'names>(request: SyntheticRequest<'_, 'names>) -> SyntheticSections<'names> {
+    let SyntheticRequest {
+        opts,
+        out_secs,
+        tlvp_names,
+        objc_stub_names,
+        stub_names,
+        got_names,
+        local_got_names,
+        commons,
+        stub_size,
+        cu_entry_count,
+        cu_lsda_count,
+        personality_count,
+    } = request;
+    let tlvp = add_section_if(
+        out_secs,
+        !tlvp_names.is_empty(),
+        OutSec {
+            segname: "__DATA".into(),
+            sectname: "__thread_ptrs".into(),
+            flags: S_THREAD_LOCAL_VARIABLE_POINTERS,
+            align_pow2: 3,
+            size: (tlvp_names.len() * 8) as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        },
+    );
+    let sectcreate = opts
+        .sectcreate
+        .iter()
+        .map(|(segment, section, data)| {
+            out_secs.push(OutSec {
+                segname: segment.clone(),
+                sectname: section.clone(),
+                flags: S_REGULAR,
+                align_pow2: 0,
+                size: data.len() as u64,
+                addr: 0,
+                offset: 0,
+                zerofill: false,
+                reserved1: 0,
+                reserved2: 0,
+                parts: Vec::new(),
+            });
+            out_secs.len() - 1
+        })
+        .collect();
+    let init = add_section_if(
+        out_secs,
+        opts.init.is_some(),
+        OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__init_offsets".into(),
+            flags: S_INIT_FUNC_OFFSETS,
+            align_pow2: 2,
+            size: 4,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        },
+    );
+    let unwind_size =
+        bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count);
+    let unwind = add_section_if(
+        out_secs,
+        unwind_size > 0,
+        OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__unwind_info".into(),
+            flags: S_REGULAR,
+            align_pow2: 2,
+            size: unwind_size as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        },
+    );
+    let objc_methname_size = objc_stub_names
+        .iter()
+        .map(|name| name.len() - b"_objc_msgSend$".len() + 1)
+        .sum::<usize>();
+    let (
+        (objc_methname, objc_methname_base),
+        (objc_stubs, objc_stubs_base),
+        (objc_selrefs, objc_selrefs_base),
+    ) = if objc_stub_names.is_empty() {
+        ((None, 0), (None, 0), (None, 0))
+    } else {
+        (
+            append_objc(
+                out_secs,
+                "__TEXT",
+                "__objc_methname",
+                S_CSTRING_LITERALS,
+                0,
+                objc_methname_size as u64,
+            ),
+            append_objc(
+                out_secs,
+                "__TEXT",
+                "__objc_stubs",
+                S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
+                5,
+                (objc_stub_names.len() * OBJC_STUB_SIZE) as u64,
+            ),
+            append_objc(
+                out_secs,
+                "__DATA",
+                "__objc_selrefs",
+                S_LITERAL_POINTERS | S_ATTR_NO_DEAD_STRIP,
+                3,
+                (objc_stub_names.len() * 8) as u64,
+            ),
+        )
+    };
+    let stubs = add_section_if(
+        out_secs,
+        !stub_names.is_empty(),
+        OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__stubs".into(),
+            flags: S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
+            align_pow2: 2,
+            size: (stub_names.len() * stub_size) as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: stub_size as u32,
+            parts: Vec::new(),
+        },
+    );
+    let got_slots = got_names.len() + local_got_names.len();
+    let got = add_section_if(
+        out_secs,
+        got_slots != 0,
+        OutSec {
+            segname: "__DATA".into(),
+            sectname: "__got".into(),
+            flags: S_NON_LAZY_SYMBOL_POINTERS,
+            align_pow2: 3,
+            size: (got_slots * 8) as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        },
+    );
+    let (common, common_layout) = add_common(out_secs, commons);
+    SyntheticSections {
+        tlvp,
+        sectcreate,
+        init,
+        unwind,
+        objc_methname,
+        objc_methname_base,
+        objc_stubs,
+        objc_stubs_base,
+        objc_selrefs,
+        objc_selrefs_base,
+        stubs,
+        got,
+        common,
+        common_layout,
+    }
+}
+
+fn add_section_if(out_secs: &mut Vec<OutSec>, condition: bool, section: OutSec) -> Option<usize> {
+    condition.then(|| {
+        out_secs.push(section);
+        out_secs.len() - 1
+    })
+}
+
+fn append_objc(
+    out_secs: &mut Vec<OutSec>,
+    segment: &str,
+    section: &str,
+    flags: u32,
+    align_pow2: u32,
+    size: u64,
+) -> (Option<usize>, u64) {
+    if let Some(index) = out_secs
+        .iter()
+        .position(|item| item.segname == segment && item.sectname == section)
+    {
+        let base = out_secs[index].size;
+        out_secs[index].size += size;
+        out_secs[index].flags |= flags;
+        out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
+        return (Some(index), base);
+    }
+    out_secs.push(OutSec {
+        segname: segment.into(),
+        sectname: section.into(),
+        flags,
+        align_pow2,
+        size,
+        addr: 0,
+        offset: 0,
+        zerofill: false,
+        reserved1: 0,
+        reserved2: 0,
+        parts: Vec::new(),
+    });
+    (Some(out_secs.len() - 1), 0)
+}
+
+fn add_common<'names>(
+    out_secs: &mut Vec<OutSec>,
+    commons: &FxHashMap<&'names [u8], (u64, u32)>,
+) -> (Option<usize>, Vec<(&'names [u8], u64)>) {
+    if commons.is_empty() {
+        return (None, Vec::new());
+    }
+    let mut names: Vec<&[u8]> = commons.keys().copied().collect();
+    names.sort();
+    let mut size = 0u64;
+    let mut max_align = 3u32;
+    let mut layout = Vec::with_capacity(names.len());
+    for name in names {
+        let (symbol_size, align_pow2) = commons[name];
+        max_align = max_align.max(align_pow2);
+        size = align_up(size, 1u64 << align_pow2);
+        layout.push((name, size));
+        size += symbol_size;
+    }
+    out_secs.push(OutSec {
+        segname: "__DATA".into(),
+        sectname: "__common".into(),
+        flags: S_ZEROFILL,
+        align_pow2: max_align,
+        size,
+        addr: 0,
+        offset: 0,
+        zerofill: true,
+        reserved1: 0,
+        reserved2: 0,
+        parts: Vec::new(),
+    });
+    (Some(out_secs.len() - 1), layout)
+}

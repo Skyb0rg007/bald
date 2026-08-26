@@ -1539,11 +1539,22 @@ dependencies = [
  "bald-macho-finish",
  "bald-macho-input",
  "bald-macho-layout",
+ "bald-macho-link-synthetics",
  "bald-macho-link-util",
  "bald-macho-prepare",
  "bald-macho-reloc",
  "bald-macho-unwind",
  "bald-macho-write",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-link-synthetics"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-unwind",
  "rustc-hash",
 ]
 

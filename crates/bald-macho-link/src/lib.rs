@@ -1,17 +1,13 @@
 //! The Mach-O link driver: lays out segments/sections, gathers
-//! imports, rebases, and bind records, and writes executables and
-//! dylibs.
+//! imports, rebases, and bind records, and writes executables and dylibs.
 
-//! `__unwind_info` table. Dylibs may themselves import from other dylibs
-//! (two-level or flat load-time lookup). Thread-local variables are supported
-//! via a `__thread_ptrs` table and `__tlv_bootstrap` binds. Modern arm64e
-//! outputs use dyld chained fixups.
+mod addresses;
+mod image;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
-use bald_macho::*;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_finish::{
     FinishConfig, FinishContext, FinishFixups, FinishImage, FinishInput, finish,
@@ -21,18 +17,14 @@ use bald_macho_layout::{ImageLayout, LayoutRequest, layout as layout_image};
 pub use bald_macho_link_util::collect_direct_binds;
 use bald_macho_prepare::{Prepared, prepare};
 
-/// Target architecture of the link (all inputs must agree).
 pub use bald_macho_core::*;
 use bald_macho_reloc::*;
 use bald_macho_write::*;
 
-/// Link Mach-O inputs into `output`.
-///
-/// `phase` is called as each internal stage completes, so `--stats` can report
-/// the backend's breakdown. It exists because this path had no instrumentation
-/// at all: the `--stats` flag was accepted and silently did nothing here, since
-/// the ELF timer is constructed after the Mach-O dispatch has already returned
-/// — and this is the backend whose serial stretches most need naming.
+use addresses::AddressRequest;
+use bald_macho_link_synthetics::SyntheticRequest;
+use image::{BuiltImage, ImageRequest};
+
 pub fn link(
     output: &Path,
     opts: &MachoOpts,
@@ -99,224 +91,20 @@ pub fn link(
         import_ordinal: &import_ordinal,
         flat_ok,
     });
-    let import_ord_of = |name: &[u8]| -> Option<i64> {
-        import_ordinal.get(name).copied().or(if flat_ok {
-            Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)
-        } else {
-            None
-        })
-    };
-    let tlvp_sec = (!tlvp_names.is_empty()).then(|| {
-        out_secs.push(OutSec {
-            segname: "__DATA".into(),
-            sectname: "__thread_ptrs".into(),
-            flags: S_THREAD_LOCAL_VARIABLE_POINTERS,
-            align_pow2: 3,
-            size: (tlvp_names.len() * 8) as u64,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        });
-        out_secs.len() - 1
+    let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
+        opts,
+        out_secs: &mut out_secs,
+        tlvp_names: &tlvp_names,
+        objc_stub_names: &objc_stub_names,
+        stub_names: &stub_names,
+        got_names: &got_names,
+        local_got_names: &local_got_names,
+        commons: &commons,
+        stub_size,
+        cu_entry_count,
+        cu_lsda_count,
+        personality_count: pers_names.len(),
     });
-
-    // -sectcreate sections: contents come from a file rather than from any
-    // input object, so they carry no relocations and no symbols. They are
-    // ordinary output sections in every other respect.
-    let sectcreate_secs: Vec<(usize, &[u8])> = opts
-        .sectcreate
-        .iter()
-        .map(|(seg, sect, data)| {
-            out_secs.push(OutSec {
-                segname: seg.clone(),
-                sectname: sect.clone(),
-                flags: S_REGULAR,
-                align_pow2: 0,
-                size: data.len() as u64,
-                addr: 0,
-                offset: 0,
-                zerofill: false,
-                reserved1: 0,
-                reserved2: 0,
-                parts: Vec::new(),
-            });
-            (out_secs.len() - 1, data.as_slice())
-        })
-        .collect();
-
-    // -init: run this symbol when the image loads. ld64 records it in
-    // `__TEXT,__init_offsets` — 32-bit offsets from the mach header rather
-    // than pointers, so the entry needs no rebase and the section can be
-    // read-only. dyld runs these exactly as it runs the ones a compiler emits
-    // for __attribute__((constructor)), which is how this was checked: the
-    // named function has to actually run, not merely be recorded.
-    //
-    // Laid out here as an ordinary output section; its four bytes are filled
-    // in below, once the symbol's address is known.
-    let init_sec = opts.init.map(|_| {
-        out_secs.push(OutSec {
-            segname: "__TEXT".into(),
-            sectname: "__init_offsets".into(),
-            flags: S_INIT_FUNC_OFFSETS,
-            align_pow2: 2,
-            size: 4,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        });
-        out_secs.len() - 1
-    });
-
-    let unwind_size =
-        bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, pers_names.len());
-    let unwind_sec = (unwind_size > 0).then(|| {
-        out_secs.push(OutSec {
-            segname: "__TEXT".into(),
-            sectname: "__unwind_info".into(),
-            flags: S_REGULAR,
-            align_pow2: 2,
-            size: unwind_size as u64,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        });
-        out_secs.len() - 1
-    });
-
-    const OBJC_STUB_SIZE: usize = 32;
-    let objc_methname_size: usize = objc_stub_names
-        .iter()
-        .map(|name| name.len() - b"_objc_msgSend$".len() + 1)
-        .sum();
-    let mut append_synthetic =
-        |segname: &str, sectname: &str, flags: u32, align_pow2: u32, size: u64| {
-            if objc_stub_names.is_empty() {
-                return (None, 0u64);
-            }
-            if let Some(index) = out_secs
-                .iter()
-                .position(|sec| sec.segname == segname && sec.sectname == sectname)
-            {
-                let base = out_secs[index].size;
-                out_secs[index].size += size;
-                out_secs[index].flags |= flags;
-                out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
-                return (Some(index), base);
-            }
-            out_secs.push(OutSec {
-                segname: segname.into(),
-                sectname: sectname.into(),
-                flags,
-                align_pow2,
-                size,
-                addr: 0,
-                offset: 0,
-                zerofill: false,
-                reserved1: 0,
-                reserved2: 0,
-                parts: Vec::new(),
-            });
-            (Some(out_secs.len() - 1), 0)
-        };
-    let (objc_methname_sec, objc_methname_base) = append_synthetic(
-        "__TEXT",
-        "__objc_methname",
-        S_CSTRING_LITERALS,
-        0,
-        objc_methname_size as u64,
-    );
-    let (objc_stubs_sec, objc_stubs_base) = append_synthetic(
-        "__TEXT",
-        "__objc_stubs",
-        S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
-        5,
-        (objc_stub_names.len() * OBJC_STUB_SIZE) as u64,
-    );
-    let (objc_selrefs_sec, objc_selrefs_base) = append_synthetic(
-        "__DATA",
-        "__objc_selrefs",
-        S_LITERAL_POINTERS | S_ATTR_NO_DEAD_STRIP,
-        3,
-        (objc_stub_names.len() * 8) as u64,
-    );
-
-    let stubs_sec = (!stub_names.is_empty()).then(|| {
-        out_secs.push(OutSec {
-            segname: "__TEXT".into(),
-            sectname: "__stubs".into(),
-            flags: S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
-            align_pow2: 2,
-            size: (stub_names.len() * stub_size) as u64,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: stub_size as u32,
-            parts: Vec::new(),
-        });
-        out_secs.len() - 1
-    });
-    // Import slots first, then the local ones, so the indirect symbol table
-    // (which is a flat parallel array over the section's slots) stays in step.
-    let got_slots = got_names.len() + local_got_names.len();
-    let got_sec = (got_slots != 0).then(|| {
-        out_secs.push(OutSec {
-            segname: "__DATA".into(),
-            sectname: "__got".into(),
-            flags: S_NON_LAZY_SYMBOL_POINTERS,
-            align_pow2: 3,
-            size: (got_slots * 8) as u64,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        });
-        out_secs.len() - 1
-    });
-
-    // __DATA,__common (zerofill) for the tentative definitions. Assign each an
-    // aligned offset; addresses are resolved once the section has one.
-    let mut common_layout: Vec<(&[u8], u64)> = Vec::new(); // (name, offset)
-    let common_sec = (!commons.is_empty()).then(|| {
-        let mut names: Vec<&[u8]> = commons.keys().copied().collect();
-        names.sort();
-        let mut size = 0u64;
-        let mut max_align = 3u32;
-        for name in names {
-            let (sz, al) = commons[name];
-            let align = 1u64 << al;
-            max_align = max_align.max(al);
-            size = align_up(size, align);
-            common_layout.push((name, size));
-            size += sz;
-        }
-        out_secs.push(OutSec {
-            segname: "__DATA".into(),
-            sectname: "__common".into(),
-            flags: S_ZEROFILL,
-            align_pow2: max_align,
-            size,
-            addr: 0,
-            offset: 0,
-            zerofill: true,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        });
-        out_secs.len() - 1
-    });
-
     let ImageLayout {
         text_out,
         data_out,
@@ -345,215 +133,58 @@ pub fn link(
         dynamic_exe,
         has_dyld,
     });
-    // --- Stub / GOT addresses and the import→address maps. -----------------
-    let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
-    let objc_stubs_addr = objc_stubs_sec
-        .map(|i| out_secs[i].addr + objc_stubs_base)
-        .unwrap_or(0);
-    let got_addr = got_sec.map(|i| out_secs[i].addr).unwrap_or(0);
-    let mut imports = Imports::default();
-    for (n, name) in stub_names.iter().enumerate() {
-        imports
-            .stub
-            .insert(name.clone(), stubs_addr + (n * stub_size) as u64);
-    }
-    for (n, name) in objc_stub_names.iter().enumerate() {
-        imports
-            .objc_stub
-            .insert(name.clone(), objc_stubs_addr + (n * OBJC_STUB_SIZE) as u64);
-    }
-    for (n, name) in got_names.iter().enumerate() {
-        imports.got.insert(name.clone(), got_addr + (n * 8) as u64);
-    }
-    // Local slots follow the import slots in the same section.
-    let local_got_base = got_addr + (got_names.len() * 8) as u64;
-    for (n, name) in local_got_names.iter().enumerate() {
-        imports
-            .local_got
-            .insert(name.clone(), local_got_base + (n * 8) as u64);
-    }
-    let tlvp_addr = tlvp_sec.map(|i| out_secs[i].addr).unwrap_or(0);
-    for (n, name) in tlvp_names.iter().enumerate() {
-        imports.tlv.insert(name.clone(), tlvp_addr + (n * 8) as u64);
-    }
-    imports.names = import_all;
-
-    // Common symbols are now defined at their __common address. Record their
-    // (name, address, section number) for the symbol table / exports too.
-    // Section numbers are positions in the order the segments emit their
-    // sections, which is these two lists back to back.
-    let sec_order: Vec<usize> = text_out.iter().chain(data_out.iter()).copied().collect();
-    let mut common_syms: Vec<(Vec<u8>, u64, u8)> = Vec::new();
-    if let Some(cs) = common_sec {
-        let base_addr = out_secs[cs].addr;
-        let nsect = out_sec_number(&sec_order, cs) as u8;
-        for (name, off) in &common_layout {
-            let addr = base_addr + off;
-            globals.insert(*name, Def::Common { addr });
-            common_syms.push((name.to_vec(), addr, nsect));
-        }
-    }
-    for (alias, target) in alias_common_targets {
-        let Some(Def::Common { addr }) = globals.get(&target).copied() else {
-            unreachable!("resolved common alias has no allocated target")
-        };
-        globals.insert(alias, Def::Common { addr });
-    }
-
-    // --- Resolve the entry symbol (executables only). ----------------------
-    let entry_addr = if dylib {
-        0
-    } else {
-        // Try `_<entry>`, then the Mach-O convention `_main`, then bare names.
-        let candidates = [
-            format!("_{}", opts.entry),
-            "_main".to_string(),
-            opts.entry.to_string(),
-            "main".to_string(),
-        ];
-        let entry_def = candidates
-            .iter()
-            .find_map(|c| globals.get(c.as_bytes()))
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("entry symbol `{}` (or _main) not found", opts.entry))?;
-        final_addr(&out_secs, &placements, &objects, entry_def)
-    };
-
-    // --- Build the output image. -------------------------------------------
-    // Backstop against a malformed object whose section sizes inflate the
-    // computed image past anything real: a huge value would either abort on a
-    // multi-terabyte allocation or stall for seconds zero-filling the buffer.
-    // 512 MiB is far beyond any debug-build link this linker targets, and small
-    // enough that the buffer allocation can never itself stall.
-    if linkedit_fileoff > (512u64 << 20) {
-        bail!("output image size {linkedit_fileoff} is implausibly large (malformed input?)");
-    }
-    let total_file = align_up(linkedit_fileoff, page);
-    let mut out = vec![0u8; total_file as usize];
-
-    // Copy section contents into place.
-    for os in &out_secs {
-        if os.zerofill {
-            continue;
-        }
-        for &(oi, si, off) in &os.parts {
-            let sec = &objects[oi].sections[si];
-            let bytes = objects[oi].section_bytes(sec);
-            let dst = os.offset as usize + off as usize;
-            out[dst..dst + bytes.len()].copy_from_slice(bytes);
-        }
-    }
-
-    for &(si, data) in &sectcreate_secs {
-        let at = out_secs[si].offset as usize;
-        out[at..at + data.len()].copy_from_slice(data);
-    }
-
-    if let (Some(si), Some(name)) = (init_sec, opts.init) {
-        let addr = match globals.get(name.as_bytes()) {
-            Some(&Def::Section { obj, sect, value }) => placements[obj][sect].map(|p| {
-                out_secs[p.out_sec].addr + p.offset + (value - objects[obj].sections[sect].addr)
-            }),
-            Some(&Def::Common { addr }) => Some(addr),
-            None => None,
-        };
-        // Refusing beats emitting an initialiser that jumps to zero, and ld64
-        // reports the same thing ("Undefined symbols ... referenced from:
-        // -init").
-        let Some(addr) = addr else {
-            bail!("-init symbol `{name}` is not defined in this link");
-        };
-        let at = out_secs[si].offset as usize;
-        write32(&mut out[..], at, (addr - base) as u32);
-    }
-
-    let mut local_got_rebases: Vec<u64> = Vec::new();
-
-    // Emit stub entries (arm64: adrp x16, got@page; ldr x16, [x16, off]; br x16).
-    if let Some(si) = stubs_sec {
-        let base_off = out_secs[si].offset as u64;
-        for (n, name) in stub_names.iter().enumerate() {
-            let stub_at = stubs_addr + (n * stub_size) as u64;
-            let slot = imports.got[name];
-            let field = (base_off + (n * stub_size) as u64) as usize;
-            write_stub(&mut out, arch, field, stub_at, slot);
-        }
-    }
-
-    if let (Some(mi), Some(si), Some(ri)) = (objc_methname_sec, objc_stubs_sec, objc_selrefs_sec) {
-        let mut meth_offset = 0usize;
-        for (n, name) in objc_stub_names.iter().enumerate() {
-            let selector = &name[b"_objc_msgSend$".len()..];
-            let meth_field =
-                out_secs[mi].offset as usize + objc_methname_base as usize + meth_offset;
-            out[meth_field..meth_field + selector.len()].copy_from_slice(selector);
-
-            let meth_addr = out_secs[mi].addr + objc_methname_base + meth_offset as u64;
-            let selref_addr = out_secs[ri].addr + objc_selrefs_base + (n * 8) as u64;
-            let selref_field = out_secs[ri].offset as usize + objc_selrefs_base as usize + n * 8;
-            out[selref_field..selref_field + 8].copy_from_slice(&meth_addr.to_le_bytes());
-            local_got_rebases.push(selref_addr);
-
-            let stub_addr = objc_stubs_addr + (n * OBJC_STUB_SIZE) as u64;
-            let stub_field =
-                out_secs[si].offset as usize + objc_stubs_base as usize + n * OBJC_STUB_SIZE;
-            write_objc_stub(
-                &mut out,
-                stub_field,
-                stub_addr,
-                selref_addr,
-                imports.got[b"_objc_msgSend".as_slice()],
-            );
-            meth_offset += selector.len() + 1;
-        }
-    }
-
-    // Fill the local GOT slots with their symbols' linked addresses. Like the
-    // __thread_ptrs slots below they hold in-image pointers, so each one needs
-    // a rebase — dyld has nothing to bind here.
-    if let Some(gi) = got_sec {
-        let base_off = out_secs[gi].offset as u64 + (got_names.len() * 8) as u64;
-        for (n, name) in local_got_names.iter().enumerate() {
-            let Some(def) = globals.get(name.as_slice()).copied().or(local_got_def[n]) else {
-                continue;
-            };
-            let addr = final_addr(&out_secs, &placements, &objects, def);
-            let field = (base_off + (n * 8) as u64) as usize;
-            out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
-            local_got_rebases.push(local_got_base + (n * 8) as u64);
-        }
-    }
-
-    // Fill __thread_ptrs slots with their TLV descriptor addresses, and record
-    // the slot locations to rebase (they hold in-image pointers).
-    let mut tlvp_rebases: Vec<(u64, u64)> = Vec::new(); // (slot file offset, slot vmaddr)
-    // (slot index, symbol) for thread-locals imported from another image.
-    let mut tlvp_imports: Vec<(usize, Vec<u8>)> = Vec::new();
-    if let Some(ti) = tlvp_sec {
-        let base_off = out_secs[ti].offset as u64;
-        let base_addr = out_secs[ti].addr;
-        for (n, name) in tlvp_names.iter().enumerate() {
-            let field = (base_off + (n * 8) as u64) as usize;
-            // Exported definition first, then the object-local one recorded
-            // when the slot was allocated. A slot left at zero is a null
-            // descriptor: dyld loads it, calls through it, and the process
-            // dies on the first access to that variable.
-            if let Some(def) = globals.get(name.as_slice()).copied().or(tlvp_local[n]) {
-                let addr = final_addr(&out_secs, &placements, &objects, def);
-                out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
-                tlvp_rebases.push((field as u64, base_addr + (n * 8) as u64));
-            } else if import_ord_of(name).is_some() {
-                // A thread-local defined in ANOTHER image. There is no address
-                // to write and nothing to rebase: dyld has to bind the slot to
-                // the descriptor over there, and the export is flagged
-                // per-thread so it knows what that means. Leaving it out is
-                // what the comment above warns of — the slot stays null, dyld
-                // calls through it, and the process dies on the first access.
-                tlvp_imports.push((n, name.clone()));
-            }
-        }
-    }
-
+    let addresses = addresses::resolve(AddressRequest {
+        opts,
+        dylib,
+        out_secs: &out_secs,
+        placements: &placements,
+        objects: &objects,
+        text_out: &text_out,
+        data_out: &data_out,
+        synthetic: &synthetic,
+        stub_names: &stub_names,
+        objc_stub_names: &objc_stub_names,
+        got_names: &got_names,
+        local_got_names: &local_got_names,
+        tlvp_names: &tlvp_names,
+        stub_size,
+        import_all,
+        alias_common_targets,
+        globals: &mut globals,
+    })?;
+    let BuiltImage {
+        output: image,
+        out_secs,
+        imports,
+        common_symbols,
+        section_order,
+        entry,
+        local_got_rebases,
+        tlvp_rebases,
+        tlvp_imports,
+    } = image::build(ImageRequest {
+        arch,
+        page,
+        base,
+        opts,
+        objects: &objects,
+        placements: &placements,
+        globals: &globals,
+        import_ordinal: &import_ordinal,
+        flat_ok,
+        synthetic: &synthetic,
+        stub_names: &stub_names,
+        objc_stub_names: &objc_stub_names,
+        got_names: &got_names,
+        local_got_names: &local_got_names,
+        local_got_def: &local_got_def,
+        tlvp_names: &tlvp_names,
+        tlvp_local: &tlvp_local,
+        stub_size,
+        linkedit_fileoff,
+        out_secs,
+        addresses,
+    })?;
     phase("macho-layout");
     finish(FinishInput {
         context: FinishContext {
@@ -590,24 +221,27 @@ pub fn link(
         },
         fixups: FinishFixups {
             imports,
-            common_syms,
+            common_syms: common_symbols,
             local_got_rebases,
             tlvp_rebases,
             tlvp_imports,
-            tlvp_sec,
-            unwind_sec,
-            stubs_sec,
-            got_sec,
-            got_addr,
-            tlvp_addr,
+            tlvp_sec: synthetic.tlvp,
+            unwind_sec: synthetic.unwind,
+            stubs_sec: synthetic.stubs,
+            got_sec: synthetic.got,
+            got_addr: synthetic.got.map(|index| out_secs[index].addr).unwrap_or(0),
+            tlvp_addr: synthetic
+                .tlvp
+                .map(|index| out_secs[index].addr)
+                .unwrap_or(0),
         },
         image: FinishImage {
-            out,
+            out: image,
             out_secs,
             text_out,
             data_out,
-            sec_order,
-            entry_addr,
+            sec_order: section_order,
+            entry_addr: entry,
             text_filesize,
             text_vmsize,
             data_fileoff,

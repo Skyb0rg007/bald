@@ -12,6 +12,7 @@ bald-macho-discover = { path = "../bald-macho-discover" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-finish = { path = "../bald-macho-finish" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
+bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-layout = { path = "../bald-macho-layout" }
 bald-macho-prepare = { path = "../bald-macho-prepare" }
 bald-macho-reloc = { path = "../bald-macho-reloc" }
