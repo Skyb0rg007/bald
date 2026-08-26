@@ -1,0 +1,110 @@
+use super::*;
+
+pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    arg: &'static str,
+    argv: &mut I,
+    state: &mut ParseState,
+) -> Result<bool> {
+    let mut next = |flag: &str| -> Result<&'static str> {
+        argv.next()
+            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+    };
+    match arg {
+        // --unique=PATTERN: every input section matching the pattern
+        // gets an output section of its own. (The bare form is about
+        // orphan sections, which mean something else without a default
+        // script — refused above rather than guessed at.)
+        s if s.starts_with("--unique=") => {
+            state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
+        }
+        // Bare --unique is about orphan sections: the ones no script
+        // named. It is not the same as `--unique=*`, which would give
+        // every `.text.foo` an output section of its own.
+        "--unique" => state.optimization.unique_orphans = true,
+        // ---- lld spellings that carry their value in the next
+        // argument. bald had the `=` forms; a build line written for lld
+        // may use either.
+        // lld's separated-value spellings of options bald had only with
+        // `=`, and its own name for the image base.
+        "--image-base" => {
+            state.common.image_base = Some(parse_address(next(arg)?)?);
+        }
+        s if s.starts_with("--image-base=") => {
+            state.common.image_base = Some(parse_address(&s["--image-base=".len()..])?);
+        }
+        // The separated spellings of options bald had only with `=`.
+        "--lto" => {
+            next(arg)?;
+        }
+        "--plugin-opt" | "-plugin-opt" => state.elf_link.plugin_opts.push(next(arg)?.to_string()),
+        // GNU's tuning knobs for tables and caches bald sizes itself.
+        "--hash-size" | "--max-cache-size" => {
+            next(arg)?;
+        }
+        s if s.starts_with("--max-cache-size=") => {}
+        "--remap-inputs-file" => {
+            let path = next(arg)?;
+            read_remap_file(
+                path,
+                &mut state.optimization.remap_inputs,
+                &mut state.common.aux_hash,
+            )?;
+        }
+        "-Ttext" | "-Tdata" | "-Tbss" => {
+            let addr = parse_address(next(arg)?)?;
+            state
+                .elf_layout
+                .section_start
+                .push((format!(".{}", &arg[2..]), addr));
+        }
+        s if s.starts_with("--no-lto-") => {}
+        "--hash-style" => state.elf_layout.hash_style = parse_hash_style(next(arg)?)?,
+        "--section-start" => state
+            .elf_layout
+            .section_start
+            .push(parse_section_start(next(arg)?)?),
+        "--unresolved-symbols" => state.elf_link.unresolved = parse_unresolved(next(arg)?)?,
+        "--undefined-glob" => state
+            .elf_dynamic
+            .undefined_glob
+            .push(next(arg)?.to_string()),
+        s if s.starts_with("--undefined-glob=") => state
+            .elf_dynamic
+            .undefined_glob
+            .push(s["--undefined-glob=".len()..].to_string()),
+        "--error-limit" => {
+            state.diagnostics.error_limit =
+                parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
+        }
+        s if s.starts_with("--error-limit=") => {
+            state.diagnostics.error_limit = parse_u64(&s["--error-limit=".len()..])
+                .map_err(|e| anyhow::anyhow!("--error-limit: {e}"))?
+                as usize
+        }
+        // ---- semantics bald can carry out
+        "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
+        "--no-nmagic" => state.elf_layout.magic = Magic::Normal,
+        "--dependent-libraries" => state.elf_link.dependent_libraries = true,
+        "--no-dependent-libraries" => state.elf_link.dependent_libraries = false,
+        "--gnu-unique" => state.elf_link.gnu_unique = true,
+        "--no-gnu-unique" => state.elf_link.gnu_unique = false,
+        "--use-android-relr-tags" => state.optimization.android_relr_tags = true,
+        "--no-use-android-relr-tags" => state.optimization.android_relr_tags = false,
+        "--android-memtag-heap" => state.optimization.memtag_heap = true,
+        "--no-android-memtag-heap" => state.optimization.memtag_heap = false,
+        "--android-memtag-stack" => state.optimization.memtag_stack = true,
+        "--no-android-memtag-stack" => state.optimization.memtag_stack = false,
+        "--android-memtag-mode" => {
+            state.optimization.memtag_mode = Some(parse_memtag_mode(next(arg)?)?)
+        }
+        s if s.starts_with("--android-memtag-mode=") => {
+            state.optimization.memtag_mode =
+                Some(parse_memtag_mode(&s["--android-memtag-mode=".len()..])?)
+        }
+        "--execute-only" => state.optimization.execute_only = true,
+        "--no-execute-only" => state.optimization.execute_only = false,
+        "--save-temps" => state.diagnostics.save_temps = true,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}

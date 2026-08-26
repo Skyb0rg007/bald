@@ -1,0 +1,157 @@
+use super::*;
+
+pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    arg: &'static str,
+    argv: &mut I,
+    state: &mut ParseState,
+) -> Result<bool> {
+    let mut next = |flag: &str| -> Result<&'static str> {
+        argv.next()
+            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+    };
+    match arg {
+            // -Bgroup: the loader resolves this object's references inside
+            // its own dependency group first.
+            "-Bgroup" => state.elf_link.z.flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
+            // A linker optimization level; bald has one setting, its best.
+            "-O" => {
+                next("-O")?;
+            }
+            s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {}
+            "--accept-unknown-input-arch" | "--no-accept-unknown-input-arch"
+            | "--enable-non-contiguous-regions-warnings" | "--disable-multiple-abs-defs" => {}
+            "--target-help" => {
+                println!("bald: no target-specific options; see --help");
+                std::process::exit(0);
+            }
+            "-w" | "--no-warnings" => state.common.no_warnings = true,
+            "--verbose" => state.elf_link.verbose = true,
+            s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
+            // --gc-sections normally keeps a shared library's exports alive;
+            // this asks for the same in an executable.
+            "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
+            "--ignore-unresolved-symbol" => {
+                state.elf_link.ignore_unresolved.push(next(arg)?.to_string())
+            }
+            s if s.starts_with("--ignore-unresolved-symbol=") => {
+                state.elf_link.ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
+            }
+            // -d/-dc/-dp: allocate commons even in a link that would leave
+            // them tentative. bald's own spelling is
+            // --force-common-allocation.
+            "--default-symver" => state.elf_link.default_symver = true,
+            "-d" | "-dc" | "-dp" | "--define-common" => state.elf_link.force_common = true,
+            "--no-define-common" => state.elf_link.inhibit_common = true,
+            // The default: locals are kept unless -X/-x says otherwise.
+            "--discard-none" => {}
+            // ld's other spelling for --dynamic-linker.
+            "-I" => state.elf_layout.dynamic_linker = next("-I")?.to_string(),
+            s if s.starts_with("-I") && s.len() > 2 => state.elf_layout.dynamic_linker = s[2..].to_string(),
+            // The format this link would write. bald takes the architecture
+            // from the objects, which are not open yet, so this is the
+            // default — the target it was built for — as ld's is.
+            "--print-output-format" => {
+                println!(
+                    "{}",
+                    if cfg!(target_arch = "aarch64") {
+                        "elf64-littleaarch64"
+                    } else if cfg!(target_arch = "riscv64") {
+                        "elf64-littleriscv"
+                    } else {
+                        "elf64-x86-64"
+                    }
+                );
+                std::process::exit(0);
+            }
+            "--print-sysroot" => {
+                println!("{}", state.elf_link.sysroot.as_deref().unwrap_or(Path::new("")).display());
+                std::process::exit(0);
+            }
+            "--print-gc-sections" => state.elf_link.print_gc_sections = true,
+            "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
+            "--fatal-warnings" => state.common.fatal_warnings = true,
+            "--no-fatal-warnings" => state.common.fatal_warnings = false,
+            "--retain-symbols-file" => state.elf_link.retain_symbols = Some(read_symbol_list(next(arg)?)?),
+            s if s.starts_with("--retain-symbols-file=") => {
+                state.elf_link.retain_symbols = Some(read_symbol_list(&s["--retain-symbols-file=".len()..])?)
+            }
+            s if s.starts_with("--package-metadata=") => {
+                let json = &s["--package-metadata=".len()..];
+                check_package_metadata(json)?;
+                state.elf_layout.package_metadata = Some(json.to_string());
+            }
+            "--package-metadata" => {
+                let json = next("--package-metadata")?.to_string();
+                check_package_metadata(&json)?;
+                state.elf_layout.package_metadata = Some(json);
+            }
+            "--eh-frame-hdr" => state.elf_layout.eh_frame_hdr = true,
+            "--no-eh-frame-hdr" => state.elf_layout.eh_frame_hdr = false,
+            "-nostdlib" => state.pe.no_default_libraries = true,
+            "--start-group" | "--end-group" | "-(" | "-)"
+            // -X/--discard-locals and -x/--discard-all prune compiler-temporary
+            // local symbols from the output symtab; accepted, not yet acted on.
+            // -X discards the compiler's temporary locals, which bald already
+            // never emits (`L`/`l`-prefixed names are filtered at the source).
+            | "-X" | "--discard-locals" | "-discard-locals" => {}
+            // -x discards ALL local symbols. That is a real change to the
+            // output and was being dropped: ld64 emitted 4 symbols where bald
+            // emitted 6 on the same link.
+            "-x" | "--discard-all" | "-discard-all" => state.macho.discard_locals = true,
+            // Linker emulation. bald infers the target from the input objects,
+            // so -m is only checked against the arches it supports (in either
+            // the `-m <emu>` or joined `-m<emu>` spelling).
+            "-m" => check_emulation(next("-m")?)?,
+            s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
+            "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
+            // Glued -z form (`-znoexecstack`) some drivers emit.
+            s if s.starts_with("-z") && s.len() > 2 => handle_z(&s[2..], &mut state.elf_link.z)?,
+            "--pack-dyn-relocs" => match next(arg)? {
+                "relr" => state.elf_link.z.pack_relative_relocs = true,
+                "none" => state.elf_link.z.pack_relative_relocs = false,
+                other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
+            },
+            s if s.starts_with("--pack-dyn-relocs=") => match &s["--pack-dyn-relocs=".len()..] {
+                "relr" => state.elf_link.z.pack_relative_relocs = true,
+                "none" => state.elf_link.z.pack_relative_relocs = false,
+                other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
+            },
+            "-u" | "--undefined" | "--require-defined" => state.elf_dynamic.undefined.push(next(arg)?.to_string()),
+            "--exclude-libs" => {
+                let v = next(arg)?;
+                state.elf_dynamic.exclude_libs.extend(v.split([',', ':']).map(str::to_string));
+            }
+            "-init" | "--init" => state.common.init = Some(next(arg)?.to_string()),
+            "-fini" | "--fini" => state.elf_link.fini = Some(next(arg)?.to_string()),
+            "--incremental" => state.elf_link.incremental = true,
+            "--no-incremental" | "--incremental-full" => state.elf_link.incremental = false,
+            "-Map" | "--Map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
+            "-M" | "--print-map" => state.diagnostics.print_map = true,
+            // ld64 and GNU ld both spell "name each input as it is read" -t.
+            "-t" | "--trace" => state.common.trace = true,
+            // ld64: name the symbol that pulled each archive member in.
+            "-why_load" | "-whyload" => state.macho.why_load = true,
+            "-r" | "--relocatable" | "-i" => state.common.relocatable = true,
+            "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
+            "--defsym" => match parse_defsym(next(arg)?)? {
+                (n, DefsymRhs::Abs(v)) => state.elf_dynamic.defsyms.push((n, v)),
+                (n, DefsymRhs::Alias(a)) => state.elf_dynamic.defsym_aliases.push((n, a)),
+            },
+            "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
+            "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
+            "-dynamic-linker" | "--dynamic-linker" => state.elf_layout.dynamic_linker = next(arg)?.to_string(),
+            // Relaxation, on by default on riscv64 and off everywhere else
+            // because nothing else relaxes.
+            "--relax" => state.optimization.relax = true,
+            "--no-relax" => state.optimization.relax = false,
+            "--relax-gp" => state.optimization.relax_gp = true,
+            "--no-relax-gp" => state.optimization.relax_gp = false,
+            "--as-needed" => state.input.as_needed = true,
+            "--no-as-needed" => state.input.as_needed = false,
+            "--whole-archive" => state.input.whole_archive = true,
+            "--no-whole-archive" => state.input.whole_archive = false,
+            "--push-state" | "--pop-state" | "--fix-cortex-a53-843419" | "-EL" => {}
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
