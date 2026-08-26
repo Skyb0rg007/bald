@@ -5,17 +5,31 @@ use bald_elf_reports::{render_map, report_symbol_uses};
 use bald_output_build::compress_sections;
 use rayon::prelude::*;
 
+pub struct PostLayoutChecks<'a, 'args> {
+    pub input_context: &'a bald_input_load::InputContext<'a>,
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
+    pub args: &'a LinkArgs<'args>,
+    pub files: &'a [bald_input_types::FileRef],
+    pub discarded: &'a [Option<Vec<bool>>],
+    pub dsos: &'a [bald_dynamic::SharedObject],
+    pub resolution: &'a bald_resolve_types::Resolution,
+    pub options: &'a bald_layout_options::Options<'args>,
+}
+
 pub fn check_and_compress(
-    input_context: &bald_input_load::InputContext<'_>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    args: &LinkArgs<'_>,
-    files: &[bald_input_types::FileRef],
-    discarded: &[Option<Vec<bool>>],
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &bald_resolve_types::Resolution,
+    checks: PostLayoutChecks<'_, '_>,
     layout: &mut bald_layout_types::Layout,
-    opts: &bald_layout_options::Options<'_>,
 ) -> Result<Vec<(u32, Vec<u8>)>> {
+    let PostLayoutChecks {
+        input_context,
+        diagnostics,
+        args,
+        files,
+        discarded,
+        dsos,
+        resolution,
+        options: opts,
+    } = checks;
     // -y/--trace-symbol and --cref: who defines a name and who reaches for
     // it. Both are one walk over the input symbol tables, taken only when
     // asked for, so a link that wants neither pays nothing.

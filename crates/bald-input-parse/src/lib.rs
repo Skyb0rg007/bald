@@ -631,37 +631,6 @@ fn section_name_lengths(headers: Headers, lookup: CacheLookup) -> &'static [u32]
     }
 }
 
-fn record_cache(
-    cache_session: CacheRef<'_>,
-    key: Option<Key>,
-    headers: Headers,
-    symbols: SymbolTables,
-    lookup: CacheLookup,
-    globals: &'static [GsymMeta],
-    comdats: &ComdatTables,
-    section_name_lengths: &'static [u32],
-) {
-    if let Some(key) = key
-        && symbols.symbols.len() > symbols.first_global
-    {
-        record(
-            cache_session,
-            &ParsedFileRecord {
-                key,
-                data: headers.data,
-                nsyms: symbols.symbols.len() as u32,
-                first_global: symbols.first_global as u32,
-                strtab_len: symbols.strtab.len() as u64,
-                symtab_hash: lookup.probe,
-                meta: globals,
-                sig: comdats.signatures,
-                seclens: section_name_lengths,
-                hit: lookup.tables.is_some(),
-            },
-        );
-    }
-}
-
 fn object_parse_impl(
     cache_session: CacheRef<'_>,
     name: &'static str,
@@ -691,16 +660,25 @@ fn object_parse_impl(
     let gsym_meta = global_symbol_metadata(symbols, lookup, options.prehashed_globals);
     let comdats = parse_comdat_tables(name, headers, &scan, symbols, gsym_meta, lookup)?;
     let sec_name_lens = section_name_lengths(headers, lookup);
-    record_cache(
-        options.cache,
-        options.cache_key,
-        headers,
-        symbols,
-        lookup,
-        gsym_meta,
-        &comdats,
-        sec_name_lens,
-    );
+    if let Some(key) = options.cache_key
+        && symbols.symbols.len() > symbols.first_global
+    {
+        record(
+            options.cache,
+            &ParsedFileRecord {
+                key,
+                data: headers.data,
+                nsyms: symbols.symbols.len() as u32,
+                first_global: symbols.first_global as u32,
+                strtab_len: symbols.strtab.len() as u64,
+                symtab_hash: lookup.probe,
+                meta: gsym_meta,
+                sig: comdats.signatures,
+                seclens: sec_name_lens,
+                hit: lookup.tables.is_some(),
+            },
+        );
+    }
 
     Ok(Some(arena_box(ObjectFile {
         name,

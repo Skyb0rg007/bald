@@ -249,15 +249,17 @@ pub fn finish_link_expanded(
     timer.phase("layout");
 
     let debug_blobs = bald_elf_diagnostics::check_and_compress(
-        input_context,
-        diagnostics,
-        args,
-        &files,
-        &discarded,
-        &dsos,
-        &resolution,
+        bald_elf_diagnostics::PostLayoutChecks {
+            input_context,
+            diagnostics,
+            args,
+            files: &files,
+            discarded: &discarded,
+            dsos: &dsos,
+            resolution: &resolution,
+            options: &opts,
+        },
         &mut layout,
-        &opts,
     )?;
     timer.phase("compress-debug");
 
