@@ -1613,6 +1613,7 @@ dependencies = [
  "bald-output-gdb-index",
  "bald-output-io",
  "bald-output-patch",
+ "bald-output-prepare",
  "bald-output-tail",
  "bald-output-view",
  "bald-resolve",
@@ -1838,6 +1839,21 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-output-prepare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bald-output-build",
+ "bald-output-io",
+ "libc",
+ "memmap2",
+ "rayon",
 ]
 
 [[package]]

@@ -27,6 +27,7 @@ bald-output-dyn = { path = "../bald-output-dyn" }
 bald-output-gdb-index = { path = "../bald-output-gdb-index" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
+bald-output-prepare = { path = "../bald-output-prepare" }
 bald-output-tail = { path = "../bald-output-tail" }
 bald-output-view = { path = "../bald-output-view" }
 bald-resolve = { path = "../bald-resolve" }

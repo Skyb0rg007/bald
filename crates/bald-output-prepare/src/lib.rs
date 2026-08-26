@@ -1,0 +1,275 @@
+//! Output-file opening, copy planning, mapping, and page preparation.
+
+use anyhow::{Context, Result};
+use memmap2::MmapMut;
+use rayon::prelude::*;
+#[cfg(target_os = "linux")]
+use std::os::unix::io::AsRawFd;
+use std::path::Path;
+
+use bald_input_types::FileRef;
+use bald_layout_types::Layout;
+use bald_output_apply::Job;
+use bald_output_build::build_jobs;
+use bald_output_io::{LayoutPrepopulate, open_output};
+
+const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
+
+#[inline]
+fn populate_write(_addr: *mut libc::c_void, _len: usize) {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::madvise(_addr, _len, libc::MADV_POPULATE_WRITE);
+    }
+}
+
+pub struct OpenPlanRequest<'a> {
+    pub path: &'a Path,
+    pub files: &'a [FileRef],
+    pub layout: &'a Layout,
+    pub prepared_output: Option<LayoutPrepopulate>,
+    pub ordered_chunk_bytes: Option<u64>,
+    pub streaming_write: bool,
+    pub giant_write: bool,
+    pub dbg: bool,
+}
+
+pub struct OpenPlan {
+    pub file: Result<(std::fs::File, bool)>,
+    pub prepared_map: Option<MmapMut>,
+    pub jobs: Vec<Job>,
+    pub spans: Vec<(u32, u32, u32)>,
+    pub job_gaps: Vec<(u32, u32)>,
+    pub upfront: Vec<(u64, u64)>,
+}
+
+pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
+    let OpenPlanRequest {
+        path,
+        files,
+        layout,
+        prepared_output,
+        ordered_chunk_bytes,
+        streaming_write,
+        giant_write,
+        dbg,
+    } = request;
+    let started = std::time::Instant::now();
+    let (file, prepared_map) = match prepared_output {
+        Some(prepared) => match prepared.finish() {
+            Ok((file, map)) => (Ok((file, false)), Some(map)),
+            Err(error) => (Err(error), None),
+        },
+        None => (open_output(path), None),
+    };
+    if dbg {
+        eprintln!(
+            "write.open: {:.3} ms",
+            started.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    let reused = matches!(&file, Ok((_, true)));
+    let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {
+        build_jobs(files, layout, true, streaming_write && !giant_write)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let mut job_gaps = Vec::with_capacity(jobs.len());
+    for &(section, start, len) in &spans {
+        let section_jobs = &mut jobs[start as usize..(start + len) as usize];
+        if section_jobs
+            .windows(2)
+            .any(|pair| pair[0].out_off > pair[1].out_off)
+        {
+            section_jobs.sort_unstable_by_key(|job| job.out_off);
+        }
+        if reused {
+            let output = &layout.outsecs[section as usize];
+            let mut previous_end = output.offset;
+            for job in section_jobs.iter() {
+                job_gaps.push(((job.out_off - previous_end) as u32, 0));
+                previous_end = job.out_off + job.size;
+            }
+            if let Some(last) = job_gaps.last_mut() {
+                last.1 = (output.offset + output.size - previous_end) as u32;
+            }
+        }
+    }
+    let mut upfront = Vec::new();
+    if reused {
+        let mut cursor = 0;
+        for &(section, _, _) in &spans {
+            let output = &layout.outsecs[section as usize];
+            if output.offset > cursor {
+                upfront.push((cursor, output.offset));
+            }
+            cursor = cursor.max(output.offset + output.size);
+        }
+        if layout.file_data_end > cursor {
+            upfront.push((cursor, layout.file_data_end));
+        }
+    }
+    if dbg {
+        eprintln!(
+            "write.open+jobs: {:.3} ms",
+            started.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    OpenPlan {
+        file,
+        prepared_map,
+        jobs,
+        spans,
+        job_gaps,
+        upfront,
+    }
+}
+
+pub struct MapRequest<'a> {
+    pub path: &'a Path,
+    pub file: &'a std::fs::File,
+    pub prepared_map: Option<MmapMut>,
+    pub total_size: u64,
+    pub symtab_off: u64,
+    pub reused: bool,
+    pub streaming_write: bool,
+    pub upfront: &'a [(u64, u64)],
+    pub dbg: bool,
+}
+
+pub struct Population {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Population {
+    pub fn stop(self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(handle) = self.handle {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub struct MappedOutput {
+    pub map: MmapMut,
+    pub prepared_covers_output: bool,
+    pub population: Population,
+}
+
+pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
+    let MapRequest {
+        path,
+        file,
+        prepared_map,
+        total_size,
+        symtab_off,
+        reused,
+        streaming_write,
+        upfront,
+        dbg,
+    } = request;
+    let prepared_covers_output = prepared_map
+        .as_ref()
+        .is_some_and(|map| map.len() >= total_size as usize);
+
+    #[cfg(target_os = "linux")]
+    const LATE_FALLOCATE_MIN_BYTES: u64 = 128 << 20;
+    #[cfg(target_os = "linux")]
+    if !reused
+        && !prepared_covers_output
+        && total_size >= LATE_FALLOCATE_MIN_BYTES
+        && !std::env::var_os("BALD_FALLOCATE").is_some_and(|value| value == "0")
+    {
+        let started = std::time::Instant::now();
+        let result = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
+        if dbg {
+            eprintln!(
+                "write.fallocate: {:.3} ms rc={result}",
+                started.elapsed().as_secs_f64() * 1e3
+            );
+        }
+    }
+
+    let mut map = match prepared_map {
+        Some(map) if prepared_covers_output => map,
+        Some(map) => {
+            drop(map);
+            unsafe { MmapMut::map_mut(file) }
+                .with_context(|| format!("cannot mmap output file {}", path.display()))?
+        }
+        None => unsafe { MmapMut::map_mut(file) }
+            .with_context(|| format!("cannot mmap output file {}", path.display()))?,
+    };
+    #[cfg(target_os = "linux")]
+    if streaming_write {
+        unsafe {
+            libc::madvise(
+                map.as_mut_ptr().cast::<libc::c_void>(),
+                map.len(),
+                libc::MADV_HUGEPAGE,
+            );
+            libc::madvise(
+                map.as_mut_ptr().cast::<libc::c_void>(),
+                map.len(),
+                libc::MADV_RANDOM,
+            );
+        }
+    }
+
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let populate = POPULATE_AVAILABLE
+        && !streaming_write
+        && !std::env::var_os("BALD_POPULATE").is_some_and(|value| value == "0");
+    let handle = populate.then(|| {
+        let base = map.as_mut_ptr() as usize;
+        let len = total_size as usize;
+        let content_len = symtab_off as usize;
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            const POP_CHUNK: usize = 2 << 20;
+            let run = |from: usize, to: usize| {
+                let mut offset = from;
+                while offset < to {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        return false;
+                    }
+                    let len = POP_CHUNK.min(to - offset);
+                    populate_write((base + offset) as *mut _, len);
+                    offset += len;
+                }
+                true
+            };
+            let page_floor = content_len & !4095;
+            if run(page_floor, len) {
+                run(0, page_floor);
+            }
+        })
+    });
+
+    if reused {
+        const ZERO_CHUNK: u64 = 2 << 20;
+        let pieces: Vec<(u64, u64)> = upfront
+            .iter()
+            .flat_map(|&(start, end)| {
+                (start..end)
+                    .step_by(ZERO_CHUNK as usize)
+                    .map(move |offset| (offset, (offset + ZERO_CHUNK).min(end)))
+            })
+            .collect();
+        let base = map.as_mut_ptr() as usize;
+        pieces.par_iter().for_each(|&(start, end)| unsafe {
+            std::ptr::write_bytes(
+                (base + start as usize) as *mut u8,
+                0,
+                (end - start) as usize,
+            );
+        });
+    }
+
+    Ok(MappedOutput {
+        map,
+        prepared_covers_output,
+        population: Population { stop, handle },
+    })
+}

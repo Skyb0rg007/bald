@@ -1,0 +1,15 @@
+[package]
+name = "bald-output-prepare"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply = { path = "../bald-output-apply" }
+bald-output-build = { path = "../bald-output-build" }
+bald-output-io = { path = "../bald-output-io" }
