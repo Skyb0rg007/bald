@@ -259,41 +259,34 @@ pub fn build_dynamic_shape(
         // partial sums merge trivially and order can't matter.
         let dyn_ref = dyn_info.as_ref();
         let abs64_ref = &abs64_sites;
-        let per_file: Vec<(u64, u64)> =
-            par_collect_ok(files.par_iter().enumerate().map(
-                |(fi, obj)| -> Result<(u64, u64)> {
-                    let (mut rel, mut sym) = (0u64, 0u64);
-                    // The scan collected these under exactly this pass's section
-                    // filter (placed, allocated, non-merge/eh) — walk the short
-                    // list instead of every relocation in the file.
-                    for &(shndx, ri) in &abs64_ref[fi] {
-                        let rela = &obj.relas_for(shndx as usize)?[ri as usize];
-                        let base_rel = base_relative_target_cached(
-                            fi as u32,
-                            obj,
-                            resolution,
-                            &global_flags,
-                            rela.sym(),
-                        );
-                        if pic && base_rel {
-                            rel += 1;
-                        } else if dyn_ref.is_some()
-                            && !base_rel
-                            && interposable_gidx(
-                                fi as u32,
-                                obj,
-                                resolution,
-                                &preemptible,
-                                rela.sym(),
-                            )
+        let per_file: Vec<(u64, u64)> = par_collect_ok(files.par_iter().enumerate().map(
+            |(fi, obj)| -> Result<(u64, u64)> {
+                let (mut rel, mut sym) = (0u64, 0u64);
+                // The scan collected these under exactly this pass's section
+                // filter (placed, allocated, non-merge/eh) — walk the short
+                // list instead of every relocation in the file.
+                for &(shndx, ri) in &abs64_ref[fi] {
+                    let rela = &obj.relas_for(shndx as usize)?[ri as usize];
+                    let base_rel = base_relative_target_cached(
+                        fi as u32,
+                        obj,
+                        resolution,
+                        &global_flags,
+                        rela.sym(),
+                    );
+                    if pic && base_rel {
+                        rel += 1;
+                    } else if dyn_ref.is_some()
+                        && !base_rel
+                        && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
                             .is_some()
-                        {
-                            sym += 1;
-                        }
+                    {
+                        sym += 1;
                     }
-                    Ok((rel, sym))
-                },
-            ))?;
+                }
+                Ok((rel, sym))
+            },
+        ))?;
         for (r, s) in per_file {
             relative_count += r;
             symbolic_count += s;
@@ -377,7 +370,7 @@ pub fn build_dynamic_shape(
         o.size = nsym * sym_bytes;
         d.dynstr_sec = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
         outsecs[d.dynstr_sec as usize].size = d.dynstr.len() as u64;
-        if hash_style != bald_args_types::HashStyle::Gnu {
+        if hash_style != bald_args_elf::HashStyle::Gnu {
             let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
             let o = &mut outsecs[hash as usize];
             o.align = word;
@@ -387,7 +380,7 @@ pub fn build_dynamic_shape(
         // .gnu.hash: header(16) + 1 bloom word(8) + 1 bucket(4) + chain per
         // export(4). One bucket keeps every export consecutive from the symbol
         // offset (no dynsym sort needed); still a valid, loader-usable table.
-        if hash_style != bald_args_types::HashStyle::Sysv {
+        if hash_style != bald_args_elf::HashStyle::Sysv {
             let gh = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
             let o = &mut outsecs[gh as usize];
             o.align = word;
@@ -577,7 +570,7 @@ pub fn build_dynamic_shape(
         // settled here at link time and the flag is dropped, as GNU ld drops
         // it. Emitting it anyway would make the loader bind the exceptions
         // locally too, which is the whole thing the list asks not to happen.
-        if shared && bsymbolic == bald_args_types::Bsymbolic::All && dynamic_list.is_none() {
+        if shared && bsymbolic == bald_args_elf::Bsymbolic::All && dynamic_list.is_none() {
             d.dt_flags |= DF_SYMBOLIC;
         }
         if shared
@@ -721,15 +714,15 @@ mod tests {
             b"_ZN4core3ptr42drop_in_place$LT$alloc..string..String$GT$".as_slice(),
         ] {
             assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_types::HashStyle::Both),
+                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Both),
                 (elf_hash(name), gnu_hash(name))
             );
             assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_types::HashStyle::Sysv),
+                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Sysv),
                 (elf_hash(name), 0)
             );
             assert_eq!(
-                dynamic_symbol_hashes(name, bald_args_types::HashStyle::Gnu),
+                dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Gnu),
                 (0, gnu_hash(name))
             );
         }

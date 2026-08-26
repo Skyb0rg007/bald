@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args",
+ "bald-args-elf",
  "bald-bumpalloc",
  "bald-elf-driver",
  "bald-fast-relink",
@@ -81,6 +82,15 @@ version = "0.1.0"
 [[package]]
 name = "bald-args-diagnostics"
 version = "0.1.0"
+
+[[package]]
+name = "bald-args-elf"
+version = "0.1.0"
+dependencies = [
+ "bald-args-common",
+ "bald-script",
+ "bald-version-script",
+]
 
 [[package]]
 name = "bald-args-macho"
@@ -157,10 +167,9 @@ name = "bald-args-types"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
- "bald-script",
- "bald-version-script",
 ]
 
 [[package]]
@@ -243,7 +252,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-driver-inputs",
@@ -263,7 +272,8 @@ name = "bald-elf-driver"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-common",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-driver-inputs",
@@ -301,8 +311,9 @@ name = "bald-elf-driver-inputs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input",
@@ -341,8 +352,9 @@ name = "bald-elf-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-elf-diagnostics",
  "bald-elf-driver-inputs",
@@ -370,7 +382,7 @@ name = "bald-elf-link-options"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
@@ -384,7 +396,8 @@ name = "bald-elf-memory"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-common",
+ "bald-args-elf",
  "bald-elf",
  "bald-elf-estimate",
  "bald-input-storage",
@@ -400,7 +413,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-input-storage",
  "bald-output",
 ]
@@ -414,7 +427,7 @@ name = "bald-elf-reports"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
@@ -499,7 +512,7 @@ dependencies = [
 name = "bald-gcc-lto-route"
 version = "0.1.0"
 dependencies = [
- "bald-args-types",
+ "bald-args-elf",
  "libc",
  "memmap2",
 ]
@@ -520,7 +533,7 @@ name = "bald-input"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-common",
  "bald-dynamic",
  "bald-elf",
  "bald-input-archive",
@@ -815,7 +828,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-input-types",
  "bald-layout-bin",
@@ -850,7 +863,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-input-types",
  "bald-layout-bin-attrs",
@@ -1027,7 +1040,7 @@ name = "bald-layout-dyn"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-storage",
@@ -1048,7 +1061,7 @@ dependencies = [
 name = "bald-layout-dyn-common"
 version = "0.1.0"
 dependencies = [
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "rustc-hash",
@@ -1075,7 +1088,7 @@ name = "bald-layout-dyn-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-storage",
@@ -1093,7 +1106,7 @@ name = "bald-layout-dyn-select"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
@@ -1127,7 +1140,7 @@ dependencies = [
 name = "bald-layout-options"
 version = "0.1.0"
 dependencies = [
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-script",
  "bald-version-script",
@@ -1207,7 +1220,7 @@ dependencies = [
 name = "bald-layout-types"
 version = "0.1.0"
 dependencies = [
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-layout-merge-types",
  "bald-layout-options",
@@ -1231,7 +1244,8 @@ name = "bald-link-lto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-common",
+ "bald-args-elf",
  "bald-gcc-lto-route",
  "bald-input",
  "bald-lto",
@@ -1585,7 +1599,7 @@ name = "bald-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-input-cache",
  "bald-input-types",
@@ -1691,7 +1705,7 @@ name = "bald-output-build"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-elf",
  "bald-elf",
  "bald-input-cache",
  "bald-input-storage",
@@ -2123,7 +2137,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-types",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-storage",
@@ -2158,7 +2172,8 @@ name = "bald-route"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-types",
+ "bald-args-common",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",

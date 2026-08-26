@@ -570,7 +570,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
     let hash_id = boundary_chunk > 1
         && layout.build_id_sec.is_some()
-        && matches!(&layout.build_id, Some(bald_args_types::BuildId::Hash(_)))
+        && matches!(&layout.build_id, Some(bald_args_elf::BuildId::Hash(_)))
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     let early_digest_discard = hash_id && streaming_write;
@@ -792,8 +792,8 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         // For the patch path: where the descriptor lives and whether it is
         // a content hash (which a patch must recompute).
         let kind = match &layout.build_id {
-            Some(bald_args_types::BuildId::Hash(_)) => 1u8,
-            Some(bald_args_types::BuildId::Hex(_)) => 2,
+            Some(bald_args_elf::BuildId::Hash(_)) => 1u8,
+            Some(bald_args_elf::BuildId::Hex(_)) => 2,
             None => 0,
         };
         let len = layout
@@ -804,10 +804,10 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         match &layout.build_id {
             // An explicit id is emitted verbatim; a hash id is a content hash
             // of the finished output, truncated to the style's length.
-            Some(bald_args_types::BuildId::Hex(bytes)) => {
+            Some(bald_args_elf::BuildId::Hex(bytes)) => {
                 out[desc..desc + bytes.len()].copy_from_slice(bytes);
             }
-            Some(bald_args_types::BuildId::Hash(n)) => {
+            Some(bald_args_elf::BuildId::Hash(n)) => {
                 let dt = std::time::Instant::now();
                 let nchunks = out.len().div_ceil(DIGEST_CHUNK);
                 let digest = match (&content_partials, &tail_partials) {

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-args-types = { path = "../bald-args-types" }
+bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 rustc-hash.workspace = true

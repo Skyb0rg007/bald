@@ -1,0 +1,490 @@
+use std::path::PathBuf;
+
+use bald_args_common::CommonArgs;
+
+/// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
+/// order of input sections inside their output section. A debugging aid —
+/// code that depends on an order nothing promised shows up as a program that
+/// behaves differently when the order changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SectionOrder {
+    /// The order the inputs were given in. The default, and the only one
+    /// that is reproducible by construction.
+    #[default]
+    Input,
+    Reverse,
+    /// Shuffled deterministically from this seed, so a link that misbehaves
+    /// under one shuffle can be run again exactly.
+    Shuffle(u64),
+}
+/// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
+/// standalone binary asks for one compact segment instead of page-separated
+/// text and data.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Magic {
+    /// Page-aligned segments, one per permission class. The default.
+    #[default]
+    Normal,
+    /// `-n`/`--nmagic`: one segment, but data still starts on a page.
+    NMagic,
+    /// `-N`/`--omagic`: one segment, nothing page-aligned inside it.
+    OMagic,
+}
+
+/// `--orphan-handling`: what to do about an output section a linker script
+/// never named.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OrphanHandling {
+    /// Place it by the ordinary rules, silently. ld's default and bald's.
+    #[default]
+    Place,
+    /// Place it, but say so — how a kernel build notices a section its
+    /// script does not account for.
+    Warn,
+    /// Refuse the link.
+    Error,
+    /// `discard`: drop it, as `/DISCARD/` would.
+    Discard,
+}
+
+/// What an undefined reference does to the link.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum UndefAction {
+    /// The link fails and writes nothing, which is the default.
+    #[default]
+    Fail,
+    /// `--warn-unresolved-symbols`: a warning, and the output is written
+    /// with the reference left at zero.
+    Warn,
+    /// `--noinhibit-exec`: reported as the error it is, but the output is
+    /// kept and the link succeeds — for the case where a partly-wrong
+    /// executable is more use than none.
+    ReportOnly,
+}
+
+/// The .note.gnu.build-id descriptor to emit.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BuildId {
+    /// A content hash of the output, this many bytes (sha1 => 20, md5/uuid
+    /// => 16). bald's hash is non-cryptographic — a build-id need only be a
+    /// stable, well-distributed identifier — so the style just sets the length.
+    Hash(usize),
+    /// An explicit descriptor supplied as `--build-id=0x<hex>`, emitted
+    /// verbatim (for reproducible builds that pin the id).
+    Hex(Vec<u8>),
+}
+
+/// Output debug-section compression, from `--compress-debug-sections`.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum DebugCompress {
+    /// Leave `.debug_*` sections uncompressed (the default, and the fallback
+    /// for `=none` and unsupported algorithms).
+    #[default]
+    None,
+    /// `SHF_COMPRESSED` with `ELFCOMPRESS_ZLIB` (`=zlib`, or the bare flag).
+    Zlib,
+    /// `SHF_COMPRESSED` with `ELFCOMPRESS_ZSTD` (`=zstd`).
+    Zstd,
+}
+
+impl BuildId {
+    /// Descriptor length in bytes.
+    pub fn len(&self) -> usize {
+        match self {
+            BuildId::Hash(n) => *n,
+            BuildId::Hex(b) => b.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+/// --unresolved-symbols=<mode>: which undefined references are errors.
+///
+/// Measured against GNU ld on a reference from a regular object: ignore-all
+/// and ignore-in-object-files link, report-all and ignore-in-shared-libs
+/// fail, and report-all fails even for a shared library, where undefined
+/// symbols are otherwise allowed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Unresolved {
+    #[default]
+    Default,
+    IgnoreAll,
+    ReportAll,
+    IgnoreInObjectFiles,
+    IgnoreInSharedLibs,
+}
+
+/// How a shared library binds references to its own exported symbols.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bsymbolic {
+    /// Default ELF semantics: exports are interposable (PLT/GOT-mediated).
+    Off,
+    /// -Bsymbolic-functions: function exports bind directly, data stays
+    /// interposable.
+    Functions,
+    /// -Bsymbolic: everything binds directly within the library.
+    All,
+    /// --Bsymbolic-non-weak: everything except a WEAK definition, which
+    /// stays interposable because being overridable is what weak means.
+    NonWeak,
+    /// --Bsymbolic-non-weak-functions: the same exemption, and data stays
+    /// interposable as under -Bsymbolic-functions.
+    NonWeakFunctions,
+}
+
+impl Bsymbolic {
+    /// Whether a weak definition keeps its interposable binding.
+    pub fn exempts_weak(self) -> bool {
+        matches!(self, Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions)
+    }
+}
+
+/// Loader symbol-hash tables requested by `--hash-style`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HashStyle {
+    Sysv,
+    Gnu,
+    #[default]
+    Both,
+}
+
+pub struct ElfArgs {
+    /// Discard unreferenced sections.
+    pub gc_sections: bool,
+    /// Forbid shared objects; prefer .a in -l search.
+    pub static_mode: bool,
+    /// PT_INTERP contents for dynamic executables.
+    pub dynamic_linker: String,
+    /// Produce a position-independent executable (ET_DYN, base 0).
+    pub pie: bool,
+    /// Executable stack: Some(true/false) forces it; None auto-detects from
+    /// input .note.GNU-stack sections (default non-executable).
+    pub execstack: Option<bool>,
+    /// What an undefined reference does: fail (the default),
+    /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
+    pub undef_action: UndefAction,
+    /// `-z nosectionheader`: write no section header table (and, since
+    /// nothing could reach them without one, none of the tables it would
+    /// have described).
+    pub no_section_headers: bool,
+    /// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb the order
+    /// of input sections within their output section.
+    pub section_order: SectionOrder,
+    /// `--compress-sections=<glob>=<scheme>`: which non-allocated output
+    /// sections to compress, and how. Later rules win over earlier ones.
+    pub compress_rules: Vec<(String, DebugCompress)>,
+    /// `--unique=PATTERN`: input sections matching the pattern each get an
+    /// output section of their own instead of being merged by name.
+    pub unique: Option<String>,
+    /// `--symbol-ordering-file=FILE`: the sections defining these symbols go
+    /// first in their output section, in this order — how a profile-driven
+    /// build puts the hot code together.
+    pub symbol_order: Vec<Vec<u8>>,
+    /// `--warn-symbol-ordering`: say when a name in that file went unused.
+    pub warn_symbol_ordering: bool,
+    /// `--print-icf-sections`: report each section folded into another.
+    pub print_icf_sections: bool,
+    /// `--keep-unique=SYM`: the section defining SYM is not folded.
+    pub keep_unique: Vec<String>,
+    /// `--spare-program-headers=N`: leave N unused entries in the program
+    /// header table for a post-link tool to fill in.
+    pub spare_program_headers: u64,
+    /// `--rosegment` (default) / `--no-rosegment`: whether read-only data
+    /// gets a LOAD segment of its own or shares the executable one.
+    pub rosegment: bool,
+    /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
+    pub magic: Magic,
+    /// `--verbose`: report the version and every file the link opens.
+    pub verbose: bool,
+    /// `--gc-keep-exported`: keep exported symbols alive under
+    /// `--gc-sections` even when the output is an executable.
+    pub gc_keep_exported: bool,
+    /// `--ignore-unresolved-symbol=SYM`: this name being undefined is not an
+    /// error and not a warning.
+    pub ignore_unresolved: Vec<String>,
+    /// Executable stack and RWX-segment diagnostics. Warning is the default,
+    /// as in ld; the error forms fail the link.
+    pub warn_execstack: bool,
+    pub error_execstack: bool,
+    pub warn_rwx_segments: bool,
+    pub error_rwx_segments: bool,
+    /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
+    /// and for its dependencies (DT_DEPAUDIT).
+    pub audit: Vec<String>,
+    pub depaudit: Vec<String>,
+    /// `--filter`/`--auxiliary`: objects the loader consults for a symbol
+    /// instead of (DT_FILTER) or before (DT_AUXILIARY) this one.
+    pub filter: Vec<String>,
+    pub auxiliary: Vec<String>,
+    /// `--print-archive-stats=FILE`: how many members each archive holds and
+    /// how many the link extracted.
+    pub print_archive_stats: Option<PathBuf>,
+    /// `--why-extract=FILE`: for each extracted archive member, the
+    /// reference and the symbol that pulled it in.
+    pub why_extract: Option<PathBuf>,
+    /// `--print-symbol-counts=FILE`: gold's per-file symbol accounting.
+    pub print_symbol_counts: Option<PathBuf>,
+    /// `--gdb-index`: build the `.gdb_index` section gdb reads instead of
+    /// scanning every compilation unit at startup.
+    pub gdb_index: bool,
+    /// `--separate-debug-file[=FILE]`: move the debug sections into a file
+    /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
+    /// the path defaults to `<output>.dbg`.
+    pub separate_debug_file: Option<PathBuf>,
+    /// `--orphan-handling`: what a section the script never named does.
+    pub orphan_handling: OrphanHandling,
+    /// `--print-gc-sections`: report each section `--gc-sections` removed.
+    pub print_gc_sections: bool,
+    /// The `-z` requests that carry a value: loader flag bits and the stack
+    /// size.
+    pub z_flags: ZFlags,
+    /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
+    /// program as absolute addresses, without linking any of its content.
+    pub just_symbols: Vec<String>,
+    /// `--allow-shlib-undefined`: do not check that the shared libraries on
+    /// the line can bind their own references. ld's default is to check for
+    /// an executable and to skip it for a shared library, and so is this.
+    pub allow_shlib_undefined: bool,
+    /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
+    /// file is read at parse time so a missing one fails the command line,
+    /// not the link.
+    pub retain_symbols: Option<Vec<Vec<u8>>>,
+    /// `--package-metadata=JSON`: emit a `.note.package` note carrying the
+    /// distribution's description of what built this binary. A crash handler
+    /// reads it out of the core dump to name the package to report against.
+    pub package_metadata: Option<String>,
+    /// Emit a .note.gnu.build-id note. `None` disables it; the style selects
+    /// the descriptor (a content hash of N bytes, or an explicit value).
+    pub build_id: Option<BuildId>,
+    /// Place RELRO sections in a PT_GNU_RELRO segment (read-only after
+    /// relocation). On by default, like modern distro linkers.
+    pub relro: bool,
+    /// Build `.eh_frame_hdr` and the PT_GNU_EH_FRAME segment that points at
+    /// it. On by default; `--no-eh-frame-hdr` drops both, which is what
+    /// freestanding images that supply their own unwinder ask for.
+    pub eh_frame_hdr: bool,
+    /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
+    /// too (full RELRO).
+    pub now: bool,
+    /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
+    /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
+    pub pack_relative_relocs: bool,
+    /// Dynamic symbol hash tables to emit (`--hash-style=sysv|gnu|both`).
+    pub hash_style: HashStyle,
+    /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
+    /// format. --compress-debug-sections=zlib|zstd.
+    pub compress_debug: DebugCompress,
+    /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
+    /// SEARCH_DIR entries using those spellings.
+    pub sysroot: Option<PathBuf>,
+    /// Export every defined global symbol into the dynamic symbol table of an
+    /// executable (-E / --export-dynamic), so a dlopen'd module or a DSO can
+    /// bind back to the main program. Always true for a shared library.
+    pub export_dynamic: bool,
+    /// Parsed --version-script: controls which defined globals are exported and
+    /// assigns them symbol versions.
+    pub version_script: Option<bald_version_script::VersionScript>,
+    /// Symbols named by --dynamic-list / --export-dynamic-symbol and their
+    /// variants: an executable adds them to .dynsym, and a shared library
+    /// keeps them interposable even under symbolic binding.
+    pub dynamic_list: Option<bald_version_script::DynamicList>,
+    /// Data symbols count as listed: --dynamic-list-data asks for it, and
+    /// -Bsymbolic-functions *is* symbolic binding with that same rule — but
+    /// only while no explicit list option is present, which replaces it.
+    pub dynamic_data: bool,
+    /// A --dynamic-list* option was given, as opposed to only an
+    /// --export-dynamic-symbol* one. In a shared library that means symbolic
+    /// binding with the list as its exception set: every unlisted export
+    /// binds directly, exactly as -Bsymbolic would.
+    pub dynamic_list_symbolic: bool,
+    /// --no-undefined-version: exact names in the version script that match
+    /// no defined symbol are errors (GNU semantics; rustc passes this).
+    pub no_undefined_version: bool,
+    /// Content hash of aux inputs read at parse time (version scripts):
+    /// folded into the null-link args hash so content edits re-link.
+    pub aux_hash: u64,
+    /// --wrap symbols: an undefined reference to `sym` resolves to
+    /// `__wrap_sym`, and `__real_sym` resolves to `sym`.
+    pub wrap: Vec<String>,
+    /// --defsym name=value: inject an absolute defined symbol.
+    pub defsyms: Vec<(String, u64)>,
+    /// --defsym name=other: define `name` as an alias of symbol `other`.
+    pub defsym_aliases: Vec<(String, String)>,
+    /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
+    pub bsymbolic: Bsymbolic,
+    /// -u/--undefined/--require-defined: enter these as strong undefined
+    /// references (forcing archive extraction; an unsatisfied one is an error).
+    pub undefined: Vec<String>,
+    /// --exclude-libs: archives whose symbols are not exported from a shared
+    /// library's dynsym ("ALL" covers every archive).
+    pub exclude_libs: Vec<String>,
+    /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
+    pub no_undefined: bool,
+    /// --section-start=NAME=ADDR, and the -Ttext/-Tdata/-Tbss spellings: an
+    /// explicit virtual address for one output section. GNU ld gives such a
+    /// section a LOAD segment of its own so the file offset stays compact
+    /// while the address jumps, and Bald does the same.
+    pub section_start: Vec<(String, u64)>,
+    /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
+    /// which post-link tools use to add tags without moving the section.
+    pub spare_dynamic_tags: u64,
+    /// --unresolved-symbols=<mode>.
+    pub unresolved: Unresolved,
+    /// -fini: symbol whose address DT_FINI carries.
+    pub fini: Option<String>,
+    /// --incremental: lay out .text-class sections with growth slack so
+    /// future size-drifting edits can be patched in place. Deterministic;
+    /// costs output size.
+    pub incremental: bool,
+    /// -M/--print-map: write the link map to stdout.
+    pub print_map: bool,
+    /// -z max-page-size=N: loadable-segment alignment.
+    pub max_page_size: Option<u64>,
+    /// `-T`/`--script`: the SECTIONS command of a linker script — which
+    /// output section each input section joins, in what order, at what
+    /// address (see `bald_script`), or, with INSERT, a block added to the
+    /// linker's own layout. The rest of the script is applied while parsing
+    /// the arguments: INPUT/GROUP entries join the input list, ENTRY()
+    /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
+    /// library path.
+    pub script_sections: Option<std::sync::Arc<bald_script::Sections>>,
+    /// `OUTPUT_FORMAT(...)` from a `-T` script: the target it was written
+    /// for. Checked against the architecture the objects turn out to be,
+    /// so a script for another machine is refused rather than half-applied.
+    pub script_format: Option<String>,
+    /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
+    pub force_common: bool,
+    /// `--why-live=<glob>`: for each matching symbol that survived
+    /// `--gc-sections`, the chain of references that kept it.
+    pub why_live: Vec<String>,
+    /// `--dependent-libraries` (the default): add the libraries an object
+    /// asks for in its `.deplibs` section, the way lld does.
+    pub dependent_libraries: bool,
+    /// `--no-gnu-unique`: write STB_GNU_UNIQUE symbols as ordinary globals,
+    /// for a loader (or a `dlclose`-heavy program) that does not want the
+    /// once-only semantics.
+    pub gnu_unique: bool,
+    /// `--use-android-relr-tags`: spell the RELR tags the way Android's
+    /// loader learned them, before the generic ABI adopted the feature.
+    pub android_relr_tags: bool,
+    /// `--android-memtag-mode=<none|sync|async>` and the heap/stack
+    /// switches: the `.note.android.memtag` note that tells Android's loader
+    /// to run this program with memory tagging.
+    pub memtag_mode: Option<MemtagMode>,
+    pub memtag_heap: bool,
+    pub memtag_stack: bool,
+    /// `--execute-only`: the text segment is executable and not readable.
+    pub execute_only: bool,
+    /// `--undefined-glob=<pattern>`: `-u` over a glob, extracting every
+    /// archive member that defines a matching symbol.
+    pub undefined_glob: Vec<String>,
+    /// `--error-limit=N`: how many of a list of errors to print (0: all).
+    pub error_limit: usize,
+    /// `--save-temps`: keep the LTO plugin's intermediate objects.
+    pub save_temps: bool,
+    /// `--call-graph-profile-sort`: order text sections by the call graph
+    /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
+    /// lld — a link whose inputs have no such section pays nothing.
+    pub call_graph_profile_sort: bool,
+    /// `--call-graph-ordering-file=FILE`: the same graph, given as
+    /// `<caller> <callee> <count>` lines instead of measured sections.
+    pub call_graph_order: Vec<(String, String, u64)>,
+    /// `--print-symbol-order=FILE`: write the order the call graph produced,
+    /// in the form `--symbol-ordering-file` reads back.
+    pub print_symbol_order: Option<PathBuf>,
+    /// `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=<file>`:
+    /// rewrite an input path just before it is opened, so a link can be
+    /// re-run against files that have moved.
+    pub remap_inputs: Vec<(String, String)>,
+    /// Bare `--unique`: every ORPHAN input section — one no linker script
+    /// names — gets an output section of its own.
+    pub unique_orphans: bool,
+    /// riscv64 linker relaxation (`--no-relax` turns it off), and its
+    /// gp-relative half on its own (`--no-relax-gp`). Both on by default, as
+    /// in GNU ld. ld splits the gp form out because an access rewritten to
+    /// read from `gp` is only correct if the program really does load that
+    /// register. Neither means anything on a target that does not relax.
+    pub relax: bool,
+    pub relax_gp: bool,
+    /// `--no-define-common` / `INHIBIT_COMMON_ALLOCATION`: do not give common
+    /// symbols addresses. Only meaningful for a shared library, where they
+    /// become imports the loader binds to whoever does define them — which is
+    /// why ld rejects the option for anything else, and so does this.
+    pub no_define_common: bool,
+    /// `NOCROSSREFS` groups from a script: (to_only, output section names).
+    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
+    /// `--oformat binary`: write the loadable image itself — no ELF headers,
+    /// sections laid out by load address — which is what a flash programmer
+    /// takes and what `objcopy -O binary` produces from an ELF.
+    pub oformat_binary: bool,
+    /// `--print-memory-usage`: report how much of each MEMORY region the
+    /// link spent.
+    pub print_memory_usage: bool,
+    /// `-y`/`--trace-symbol`: report every file that defines or references
+    /// these names.
+    pub trace_symbols: Vec<String>,
+    /// `--cref`: print the cross-reference table.
+    pub cref: bool,
+    /// `--emit-relocs`/`-q`: keep the relocations in the output, rewritten
+    /// against the output's sections and symbols. What the Linux kernel's
+    /// build reads to relocate itself, and what any tool that wants to know
+    /// where the linker patched needs.
+    pub emit_relocs: bool,
+    /// `--check-sections`: refuse an image whose allocated sections overlap.
+    /// On by default, as in GNU ld — a script places sections by hand, and
+    /// two of them landing on the same bytes is a mistake worth a name.
+    pub check_sections: bool,
+    /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
+    /// or LLVM's LLVMgold.so). collect2 passes this on every link.
+    pub plugin: Option<String>,
+    /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
+    pub plugin_opts: Vec<String>,
+}
+
+/// Borrowed argument view passed through the ELF linker pipeline.
+pub struct LinkArgs<'a> {
+    pub common: &'a CommonArgs,
+    pub elf: &'a ElfArgs,
+}
+
+impl std::ops::Deref for LinkArgs<'_> {
+    type Target = ElfArgs;
+
+    fn deref(&self) -> &Self::Target {
+        self.elf
+    }
+}
+
+/// `--android-memtag-mode`: how the kernel should report a tag mismatch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemtagMode {
+    None,
+    Sync,
+    Async,
+}
+
+impl MemtagMode {
+    /// The value the note carries, from Android's `NT_ANDROID_TYPE_MEMTAG`.
+    pub fn bits(self) -> u32 {
+        match self {
+            MemtagMode::None => 0,
+            MemtagMode::Async => 1,
+            MemtagMode::Sync => 2,
+        }
+    }
+}
+/// One -z keyword (spaced or glued form).
+/// The `-z` requests that are not simple booleans: bits for the loader and
+/// the stack size, gathered so `handle_z` keeps one parameter instead of
+/// three more.
+#[derive(Default)]
+pub struct ZFlags {
+    /// DT_FLAGS_1 bits asked for by name (`-z nodelete`, `-z interpose`, ...).
+    pub dt_flags_1: u64,
+    /// DT_FLAGS bits that come with them (`-z origin` sets DF_ORIGIN too).
+    pub dt_flags: u64,
+    /// `-z stack-size=N`: PT_GNU_STACK's p_memsz, the stack the loader
+    /// should give this program.
+    pub stack_size: Option<u64>,
+}

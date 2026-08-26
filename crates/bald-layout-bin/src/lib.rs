@@ -266,7 +266,7 @@ fn finish_bin(
     // promised and is re-derived after this; the constructor arrays are left
     // alone for the same reason — their order is a contract, not an
     // accident.
-    if opts.section_order != bald_args_types::SectionOrder::Input && !relocatable {
+    if opts.section_order != bald_args_elf::SectionOrder::Input && !relocatable {
         if opts.script.is_some() {
             bald_args_diagnostics::warn(format_args!(
                 "--reverse-sections/--shuffle-sections: the script's order governs, leaving it alone"
@@ -306,12 +306,12 @@ fn finish_bin(
                 let mut list = members.remove(&out_idx).unwrap();
                 list.sort_unstable();
                 match opts.section_order {
-                    bald_args_types::SectionOrder::Reverse => list.reverse(),
+                    bald_args_elf::SectionOrder::Reverse => list.reverse(),
                     // A seeded shuffle: the same seed gives the same link, so
                     // a program that misbehaves under one can be relinked
                     // exactly. splitmix64 over (seed, section, position) —
                     // no state to thread, and deterministic per element.
-                    bald_args_types::SectionOrder::Shuffle(seed) => {
+                    bald_args_elf::SectionOrder::Shuffle(seed) => {
                         let n = list.len();
                         for i in (1..n).rev() {
                             let j = (splitmix64(
@@ -320,7 +320,7 @@ fn finish_bin(
                             list.swap(i, j);
                         }
                     }
-                    bald_args_types::SectionOrder::Input => {}
+                    bald_args_elf::SectionOrder::Input => {}
                 }
                 let mut size = 0u64;
                 for &(_, fi, shndx) in &list {

@@ -576,19 +576,19 @@ pub fn select_dynamic_inputs(
     }
     let report_regular = opts.no_undefined
         || match opts.unresolved {
-            bald_args_types::Unresolved::Default => !shared,
-            bald_args_types::Unresolved::IgnoreAll
-            | bald_args_types::Unresolved::IgnoreInObjectFiles => false,
-            bald_args_types::Unresolved::ReportAll
-            | bald_args_types::Unresolved::IgnoreInSharedLibs => true,
+            bald_args_elf::Unresolved::Default => !shared,
+            bald_args_elf::Unresolved::IgnoreAll
+            | bald_args_elf::Unresolved::IgnoreInObjectFiles => false,
+            bald_args_elf::Unresolved::ReportAll
+            | bald_args_elf::Unresolved::IgnoreInSharedLibs => true,
         };
     let report_dso = !opts.allow_shlib_undefined
         && match opts.unresolved {
-            bald_args_types::Unresolved::Default => !shared,
-            bald_args_types::Unresolved::IgnoreAll
-            | bald_args_types::Unresolved::IgnoreInSharedLibs => false,
-            bald_args_types::Unresolved::ReportAll
-            | bald_args_types::Unresolved::IgnoreInObjectFiles => true,
+            bald_args_elf::Unresolved::Default => !shared,
+            bald_args_elf::Unresolved::IgnoreAll
+            | bald_args_elf::Unresolved::IgnoreInSharedLibs => false,
+            bald_args_elf::Unresolved::ReportAll
+            | bald_args_elf::Unresolved::IgnoreInObjectFiles => true,
         };
     let mut missing: Vec<_> = unresolved
         .iter()

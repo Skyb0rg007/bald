@@ -1,6 +1,6 @@
 //! GCC LTO partition and LTRANS process routing.
 
-use bald_args_types::Args;
+use bald_args_elf::LinkArgs;
 
 const GCC_LTO_ROUTE_MIN_CPUS: usize = 32;
 const GCC_LTO_ROUTE_MIN_UNITS: usize = 8;
@@ -150,7 +150,7 @@ impl Drop for GccLtransRoute {
 pub fn install_gcc_ltrans_route(
     is_gcc_plugin: bool,
     options_routed: bool,
-    args: &Args,
+    args: &LinkArgs<'_>,
     claimed_units: usize,
     claimed_bytes: usize,
 ) -> Option<GccLtransRoute> {

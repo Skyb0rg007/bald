@@ -14,7 +14,7 @@ pub struct Options<'a> {
     pub interp: &'a str,
     pub pie: bool,
     pub execstack: Option<bool>,
-    pub build_id: Option<bald_args_types::BuildId>,
+    pub build_id: Option<bald_args_elf::BuildId>,
     /// --package-metadata=JSON: the .note.package payload.
     pub package_metadata: Option<String>,
     /// --retain-symbols-file: the only names `.symtab` keeps.
@@ -22,7 +22,7 @@ pub struct Options<'a> {
     /// -z nosectionheader: emit no section header table.
     pub no_section_headers: bool,
     /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
-    pub magic: bald_args_types::Magic,
+    pub magic: bald_args_elf::Magic,
     /// `--no-rosegment`: read-only data shares the executable segment
     /// instead of taking one of its own.
     pub rosegment: bool,
@@ -31,7 +31,7 @@ pub struct Options<'a> {
     pub spare_program_headers: u64,
     /// `--reverse-sections`/`--shuffle-sections`: disturb the order of input
     /// sections within their output section.
-    pub section_order: bald_args_types::SectionOrder,
+    pub section_order: bald_args_elf::SectionOrder,
     /// `--unique=PATTERN`: input sections matching this get an output
     /// section each, rather than being merged by name.
     pub unique: Option<bald_version_script::Pattern>,
@@ -41,7 +41,7 @@ pub struct Options<'a> {
     pub warn_symbol_ordering: bool,
     /// `--call-graph-profile-sort` and `--call-graph-ordering-file`.
     /// `--android-memtag-*`: the note's descriptor, or None for no note.
-    pub memtag_mode: Option<bald_args_types::MemtagMode>,
+    pub memtag_mode: Option<bald_args_elf::MemtagMode>,
     pub memtag_heap: bool,
     pub memtag_stack: bool,
     /// `--use-android-relr-tags`: Android's spelling of the RELR tags.
@@ -55,7 +55,7 @@ pub struct Options<'a> {
     /// `--print-symbol-order`: where to write the order that came out.
     pub print_symbol_order: Option<std::path::PathBuf>,
     /// `--orphan-handling`: what a section the script never named does.
-    pub orphan_handling: bald_args_types::OrphanHandling,
+    pub orphan_handling: bald_args_elf::OrphanHandling,
     /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.
     pub dt_flags_1: u64,
     pub dt_flags: u64,
@@ -63,7 +63,7 @@ pub struct Options<'a> {
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
-    pub hash_style: bald_args_types::HashStyle,
+    pub hash_style: bald_args_elf::HashStyle,
     /// Out-of-band size hint (bytes) for `.relr.dyn`, threaded through layout
     /// without perturbing the hot-path signatures. 0 on pass 1 (the section is
     /// sized to nothing); pass 2 sets it to the exact encoded size. See
@@ -71,11 +71,11 @@ pub struct Options<'a> {
     /// across threads during concurrent pre-layout).
     pub relr_hint: std::sync::atomic::AtomicU64,
     /// Compress output `.debug_*` sections (SHF_COMPRESSED zlib/zstd).
-    pub compress_debug: bald_args_types::DebugCompress,
+    pub compress_debug: bald_args_elf::DebugCompress,
     /// `--compress-sections=<glob>=<scheme>`: the general form, for any
     /// non-allocated output section. Later rules win over earlier ones, and
     /// over `--compress-debug-sections`.
-    pub compress_sections: Vec<(bald_version_script::Pattern, bald_args_types::DebugCompress)>,
+    pub compress_sections: Vec<(bald_version_script::Pattern, bald_args_elf::DebugCompress)>,
     pub shared: bool,
     /// Original flattened-input ordinal for each entry in `files` and
     /// `dsos`. The materializer splits those kinds for downstream locality;
@@ -86,7 +86,7 @@ pub struct Options<'a> {
     /// of the materialized list, so their original positions are unavailable.
     /// Such links retain the conservative all-regular-input behavior.
     pub positional_input_order: bool,
-    pub unresolved: bald_args_types::Unresolved,
+    pub unresolved: bald_args_elf::Unresolved,
     pub no_undefined: bool,
     /// `--allow-shlib-undefined`: retained DSOs may leave strong imports for
     /// the runtime dependency graph to satisfy.
@@ -136,7 +136,7 @@ pub struct Options<'a> {
     /// incremental links stay byte-identical.
     pub incremental: bool,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
-    pub bsymbolic: bald_args_types::Bsymbolic,
+    pub bsymbolic: bald_args_elf::Bsymbolic,
     /// Symbols an --exclude-libs archive contributed as IR. The ordinary
     /// check matches the defining file's `archive.a(member.o)` name, which
     /// the plugin's regenerated objects no longer carry, so these names carry

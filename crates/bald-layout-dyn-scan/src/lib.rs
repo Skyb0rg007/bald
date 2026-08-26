@@ -382,7 +382,7 @@ pub fn scan_prepare(
     // exception list: -Bsymbolic has none, -Bsymbolic-functions exempts data,
     // a --dynamic-list* names its own, and the explicit list replaces the
     // implicit data one rather than adding to it (settled in `dynamic_data`).
-    let symbolic_all = bsymbolic != bald_args_types::Bsymbolic::Off || dynamic_list_symbolic;
+    let symbolic_all = bsymbolic != bald_args_elf::Bsymbolic::Off || dynamic_list_symbolic;
     let listed = |gidx: u32, is_data: bool| {
         (dynamic_data && is_data)
             || dynamic_list

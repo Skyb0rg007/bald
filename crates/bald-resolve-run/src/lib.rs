@@ -232,9 +232,7 @@ pub fn resolve_mid(
     // sequential in-place rebase pass.
     let mut file_globals: Vec<&'static mut [u32]> = files
         .par_iter()
-        .map(|o| {
-            arena_slice_zeroed::<u32>(o.symbols.len().saturating_sub(o.first_global))
-        })
+        .map(|o| arena_slice_zeroed::<u32>(o.symbols.len().saturating_sub(o.first_global)))
         .collect();
     struct FileGlobalsOut(Vec<(*mut u32, usize, usize)>); // (ptr, len, first_global)
     unsafe impl Sync for FileGlobalsOut {}
@@ -496,8 +494,8 @@ pub struct ResolveInputs<'a> {
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [String],
     pub no_undefined: bool,
-    pub unresolved: bald_args_types::Unresolved,
-    pub undef_action: bald_args_types::UndefAction,
+    pub unresolved: bald_args_elf::Unresolved,
+    pub undef_action: bald_args_elf::UndefAction,
     /// Names whose absence `--ignore-unresolved-symbol` suppresses.
     pub ignore_unresolved: &'a [String],
     /// `--just-symbols` names and addresses borrowed from another program.
@@ -771,8 +769,8 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
                 // shared library otherwise has: GNU ld fails such a link
                 // under either mode, which is where the second one stops
                 // being a no-op.
-                bald_args_types::Unresolved::ReportAll
-                    | bald_args_types::Unresolved::IgnoreInSharedLibs
+                bald_args_elf::Unresolved::ReportAll
+                    | bald_args_elf::Unresolved::IgnoreInSharedLibs
             )
         {
             // A shared library may leave symbols undefined; they become
@@ -903,8 +901,8 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
             // the link was told to require. ignore-in-shared-libs leaves them
             // alone, matching GNU ld, whose link still fails in that mode.
             let ignored = match unresolved {
-                bald_args_types::Unresolved::IgnoreAll => true,
-                bald_args_types::Unresolved::IgnoreInObjectFiles => file != FORCED_REF,
+                bald_args_elf::Unresolved::IgnoreAll => true,
+                bald_args_elf::Unresolved::IgnoreInObjectFiles => file != FORCED_REF,
                 _ => false,
                 // --ignore-unresolved-symbol names one symbol whose absence is
                 // neither an error nor a warning: the link knows something the
@@ -926,9 +924,9 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
             // zero either way, which is what makes the output "still usable"
             // in ld's phrase and no more than that.
             match undef_action {
-                bald_args_types::UndefAction::Fail => errors.push(text),
-                bald_args_types::UndefAction::Warn => warnings.push(text),
-                bald_args_types::UndefAction::ReportOnly => reports.push(text),
+                bald_args_elf::UndefAction::Fail => errors.push(text),
+                bald_args_elf::UndefAction::Warn => warnings.push(text),
+                bald_args_elf::UndefAction::ReportOnly => reports.push(text),
             }
         }
     }

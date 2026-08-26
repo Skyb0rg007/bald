@@ -4,6 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-args-types = { path = "../bald-args-types" }
+bald-args-elf = { path = "../bald-args-elf" }
 libc.workspace = true
 memmap2.workspace = true

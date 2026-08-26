@@ -1,0 +1,9 @@
+[package]
+name = "bald-args-elf"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-script = { path = "../bald-script" }
+bald-version-script = { path = "../bald-version-script" }

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
-use bald_args_types as args;
+use bald_args_common::{Input, InputKind};
+use bald_args_elf::LinkArgs;
 use bald_input as input;
 use bald_resolve as resolve;
 
@@ -97,7 +98,7 @@ pub fn write_dependency_file(path: &std::path::Path, output: &std::path::Path) -
 /// chain is what keeps the check from reporting things that are perfectly
 /// resolvable, and it is walked only when the check runs.
 pub fn check_shlib_undefined(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     dsos: &[bald_dynamic::SharedObject],
     resolution: &resolve::Resolution,
     retained: &rustc_hash::FxHashSet<&[u8]>,
@@ -265,7 +266,7 @@ pub fn check_shlib_undefined(
 /// works in hashes: it has no names to match against, and giving it some
 /// would cost every link that never asked.
 pub fn expand_undefined_globs(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     lazy_symbols: impl Iterator<Item = &'static [bald_input::LazySym]>,
 ) -> Vec<String> {
     let mut out = args.undefined.clone();
@@ -307,9 +308,9 @@ pub fn expand_undefined_globs(
 /// fixpoint's own answer — a loop lld guards with a work list and bald does
 /// not have; it says so rather than half-obeying.
 pub fn dependent_library_inputs(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     raw: &[input::RawInput],
-) -> Result<Vec<bald_args_types::Input>> {
+) -> Result<Vec<Input>> {
     if !args.dependent_libraries
         || !raw
             .iter()
@@ -358,26 +359,24 @@ pub fn dependent_library_inputs(
     // command line gave it.
     let already = |name: &str| -> bool {
         args.common.inputs.iter().any(|input| match &input.kind {
-            bald_args_types::InputKind::Lib(lib) => lib == name,
-            bald_args_types::InputKind::File(path) => {
-                std::path::Path::new(path).file_name().is_some_and(|f| {
-                    let f = f.to_string_lossy();
-                    f == name || f.starts_with(&format!("lib{name}."))
-                })
-            }
+            InputKind::Lib(lib) => lib == name,
+            InputKind::File(path) => std::path::Path::new(path).file_name().is_some_and(|f| {
+                let f = f.to_string_lossy();
+                f == name || f.starts_with(&format!("lib{name}."))
+            }),
             _ => false,
         })
     };
     Ok(named
         .into_iter()
         .filter(|name| !already(name))
-        .map(|name| bald_args_types::Input {
+        .map(|name| Input {
             // An absolute or relative path is used as given; anything else
             // is a `-l` name.
             kind: if name.contains('/') {
-                bald_args_types::InputKind::File(name)
+                InputKind::File(name)
             } else {
-                bald_args_types::InputKind::Lib(name.to_string())
+                InputKind::Lib(name.to_string())
             },
             direct: false,
             as_needed: false,
@@ -392,7 +391,10 @@ pub fn dependent_library_inputs(
 
 /// Expand the `.deplibs` requests of the objects just read and append them,
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
-pub fn append_dependent_libraries(args: &args::Args, raw: &mut Vec<input::RawInput>) -> Result<()> {
+pub fn append_dependent_libraries(
+    args: &LinkArgs<'_>,
+    raw: &mut Vec<input::RawInput>,
+) -> Result<()> {
     let extra = dependent_library_inputs(args, raw)?;
     if extra.is_empty() {
         return Ok(());
@@ -400,8 +402,8 @@ pub fn append_dependent_libraries(args: &args::Args, raw: &mut Vec<input::RawInp
     if args.verbose {
         for input in &extra {
             let what = match &input.kind {
-                bald_args_types::InputKind::Lib(name) => format!("-l{name}"),
-                bald_args_types::InputKind::File(path) => (*path).to_string(),
+                InputKind::Lib(name) => format!("-l{name}"),
+                InputKind::File(path) => (*path).to_string(),
                 _ => continue,
             };
             eprintln!("bald: adding {what}, asked for through .deplibs");

@@ -395,13 +395,17 @@ fn link(
     route_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<()> {
+    let elf_args = bald_args_elf::LinkArgs {
+        common: &args.common,
+        elf: &args.elf,
+    };
     if let Some(estimate) = input_estimate {
         let expansion_workers = route_bootstrap_workers
             .or_else(|| automatic_route.map(|route| route.bootstrap_workers))
             // Without a route the non-deferred pool was installed before
             // entering `link`, so this is a read rather than lazy creation.
             .unwrap_or_else(rayon::current_num_threads);
-        bald_elf_driver::configure_compact_wide_arena(args, estimate, expansion_workers);
+        bald_elf_driver::configure_compact_wide_arena(&elf_args, estimate, expansion_workers);
     }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
     // deferred pool has to be installed before handing either one off.
@@ -475,7 +479,7 @@ fn link(
         );
     }
     bald_elf_driver::link(
-        args,
+        &elf_args,
         defer_pool,
         input_estimate,
         route_bootstrap_workers,

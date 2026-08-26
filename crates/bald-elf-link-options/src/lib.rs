@@ -3,13 +3,13 @@
 use anyhow::Result;
 use rustc_hash::FxHashSet;
 
-use bald_args_types::{self as args, Args};
+use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
 use bald_layout_types::Options;
 
 pub struct LinkOptionsInputs<'a> {
-    pub args: &'a Args,
+    pub args: &'a LinkArgs<'a>,
     pub files: &'a [FileRef],
     pub dsos: &'a [SharedObject],
     pub file_indices: &'a [usize],
@@ -155,7 +155,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
         compress_debug: if args.common.relocatable || args.incremental {
-            args::DebugCompress::None
+            DebugCompress::None
         } else {
             args.compress_debug
         },

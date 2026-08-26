@@ -195,8 +195,7 @@ pub fn prepare(
             // could exist for them.
             if !matches!(
                 opts.orphan_handling,
-                bald_args_types::OrphanHandling::Place
-                    | bald_args_types::OrphanHandling::Discard
+                bald_args_elf::OrphanHandling::Place | bald_args_elf::OrphanHandling::Discard
             ) {
                 // Only sections an input section actually landed in: the
                 // rest are the linker's own (the `--emit-relocs` tables
@@ -210,7 +209,7 @@ pub fn prepare(
                     }
                 }
                 let orphans = script::orphans(sc, &outsecs, &fed);
-                let fatal = opts.orphan_handling == bald_args_types::OrphanHandling::Error;
+                let fatal = opts.orphan_handling == bald_args_elf::OrphanHandling::Error;
                 for name in &orphans {
                     let name = String::from_utf8_lossy(name);
                     // Every one of them, then the verdict: a script being
@@ -371,7 +370,7 @@ pub fn prepare(
     // -N/-n: one segment carrying everything allocated, with the union of
     // the permissions — which is the whole point of the mode, and why ld
     // warns about the RWX result exactly as bald does.
-    let one_segment = opts.magic != bald_args_types::Magic::Normal;
+    let one_segment = opts.magic != bald_args_elf::Magic::Normal;
     if script_plan.is_none() {
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
@@ -535,7 +534,7 @@ pub fn prepare(
                 // segment; -N is the mode that packs it right behind the
                 // text. Address and offset move together, so the file grows
                 // by the same padding — which is what ld writes too.
-                if opts.magic == bald_args_types::Magic::NMagic
+                if opts.magic == bald_args_elf::Magic::NMagic
                     && !wrote_writable
                     && outsecs[idx].flags & SHF_WRITE != 0
                 {

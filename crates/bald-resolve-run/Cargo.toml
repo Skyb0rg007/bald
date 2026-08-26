@@ -9,7 +9,7 @@ rayon.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-types = { path = "../bald-args-types" }
+bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }

@@ -56,11 +56,11 @@ pub fn is_version_lookup_key(name: &[u8], version: Option<&[u8]>) -> bool {
 
 /// Compute the requested loader-visible name hashes while `name` is hot.
 #[inline]
-pub fn dynamic_symbol_hashes(name: &[u8], style: bald_args_types::HashStyle) -> (u32, u32) {
+pub fn dynamic_symbol_hashes(name: &[u8], style: bald_args_elf::HashStyle) -> (u32, u32) {
     match style {
-        bald_args_types::HashStyle::Sysv => (elf_hash(name), 0),
-        bald_args_types::HashStyle::Gnu => (0, gnu_hash(name)),
-        bald_args_types::HashStyle::Both => {
+        bald_args_elf::HashStyle::Sysv => (elf_hash(name), 0),
+        bald_args_elf::HashStyle::Gnu => (0, gnu_hash(name)),
+        bald_args_elf::HashStyle::Both => {
             let mut elf: u32 = 0;
             let mut gnu: u32 = 5381;
             for &b in name {

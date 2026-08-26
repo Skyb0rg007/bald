@@ -1,5 +1,6 @@
 use anyhow::Result;
-use bald_args_types as args;
+use bald_args_common::IcfArg;
+use bald_args_elf::LinkArgs;
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
@@ -15,7 +16,7 @@ use bald_resolve as resolve;
 use bald_timing::{Timer, process_cpu_secs};
 
 pub fn finish_link_expanded(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     timer: &mut Timer,
     prepared: PreparedLink,
 ) -> Result<()> {
@@ -133,7 +134,7 @@ pub fn finish_link_expanded(
         && !args.common.relocatable
         && !args.incremental
         && !args.gc_sections
-        && args.common.icf == bald_args_types::IcfArg::None;
+        && args.common.icf == IcfArg::None;
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
@@ -230,7 +231,8 @@ pub fn finish_link_expanded(
     let (arm_a, pre_core) = rayon::join(
         || -> anyhow::Result<ArmA> {
             let a_t = std::time::Instant::now();
-            let mid = resolve::resolve_mid(&files, &discarded, phase1, args.common.allow_multiple_def);
+            let mid =
+                resolve::resolve_mid(&files, &discarded, phase1, args.common.allow_multiple_def);
             let t_mid = a_t.elapsed();
             if !fused_gc {
                 return Ok((Some(mid), None, None));
@@ -299,7 +301,7 @@ pub fn finish_link_expanded(
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
-            if args.gc_sections || args.common.icf != bald_args_types::IcfArg::None {
+            if args.gc_sections || args.common.icf != IcfArg::None {
                 // The merge-fragment scan+dedup is gc-invariant AND
                 // resolution-independent, so it also fits this arm's
                 // window; the staged gc keeps its own window for the mark.
@@ -432,9 +434,13 @@ pub fn finish_link_expanded(
                 "--why-live: nothing was collected, so everything is live (--gc-sections)"
             ));
         }
-        for chain in
-            bald_gc::why_live(&files, &resolution, &discarded, &args.common.entry, &args.why_live)?
-        {
+        for chain in bald_gc::why_live(
+            &files,
+            &resolution,
+            &discarded,
+            &args.common.entry,
+            &args.why_live,
+        )? {
             let place = |&(f, s): &(u32, u32)| {
                 let obj = &files[f as usize];
                 format!(
@@ -467,14 +473,14 @@ pub fn finish_link_expanded(
     // placement to the representative afterwards. x86-64 only for now
     // (relax/thunk re-layouts on other arches re-bin without fold state).
     let mut icf_folds: Vec<((u32, u32), (u32, u32))> = Vec::new();
-    if args.common.icf != bald_args_types::IcfArg::None
+    if args.common.icf != IcfArg::None
         && matches!(arch, bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64)
         && !args.common.relocatable
     {
         let mode = match args.common.icf {
-            bald_args_types::IcfArg::Safe => bald_icf::IcfMode::Safe,
-            bald_args_types::IcfArg::All => bald_icf::IcfMode::All,
-            bald_args_types::IcfArg::None => unreachable!(),
+            IcfArg::Safe => bald_icf::IcfMode::Safe,
+            IcfArg::All => bald_icf::IcfMode::All,
+            IcfArg::None => unreachable!(),
         };
         // --keep-unique: the sections defining those symbols keep their own
         // addresses, whatever they are identical to.
@@ -566,7 +572,14 @@ pub fn finish_link_expanded(
             None,
         )?;
         timer.phase("layout");
-        bald_output_rel::write(&args.common.output, &files, &resolution, &bin, arch, e_flags)?;
+        bald_output_rel::write(
+            &args.common.output,
+            &files,
+            &resolution,
+            &bin,
+            arch,
+            e_flags,
+        )?;
         timer.phase("write");
         if args.gdb_index || args.separate_debug_file.is_some() {
             post_process_debug(args)?;
@@ -619,8 +632,11 @@ pub fn finish_link_expanded(
     {
         layout_prepopulate = early_sparse_prepopulate.take();
         if layout_prepopulate.is_none() {
-            layout_prepopulate =
-                output::LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?;
+            layout_prepopulate = output::LayoutPrepopulate::start_sparse(
+                &args.common.output,
+                mib << 20,
+                sparse_workers,
+            )?;
         }
     }
     drop(early_sparse_prepopulate);

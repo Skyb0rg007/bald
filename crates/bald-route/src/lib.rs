@@ -6,7 +6,8 @@
 //! hidden hot-path telemetry. The normal automatic router shares the lifecycle
 //! vocabulary below but never enables recording.
 
-use bald_args_types::{Args, DebugCompress, IcfArg, InputKind};
+use bald_args_common::{IcfArg, InputKind};
+use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHT_NOBITS, SHT_RELA};
 use bald_input_types::{FileRef, LoadedFile, RawInput};
 use bald_timing::PhaseSample;
@@ -142,7 +143,7 @@ fn route_dir() -> Option<&'static Path> {
 
 impl WorkloadRecord {
     pub fn new(
-        args: &Args,
+        args: &LinkArgs<'_>,
         estimated_input_bytes: Option<u64>,
         pool_lifecycle: PoolLifecycle,
         bootstrap_workers: usize,

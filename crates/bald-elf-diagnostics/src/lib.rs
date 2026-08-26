@@ -1,12 +1,12 @@
 use anyhow::Result;
-use bald_args_types as args;
+use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{render_map, report_symbol_uses};
 use bald_output as output;
 use rayon::prelude::*;
 
 pub fn check_and_compress(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     files: &[bald_input_types::FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &bald_resolve::Resolution,
@@ -123,7 +123,11 @@ pub fn check_and_compress(
     // --no-allow-shlib-undefined (the default for an executable): a library
     // on the line that needs a symbol nobody defines would fail to bind at
     // load time, so it fails here instead.
-    if !args.allow_shlib_undefined && !args.common.shared && !args.common.relocatable && !dsos.is_empty() {
+    if !args.allow_shlib_undefined
+        && !args.common.shared
+        && !args.common.relocatable
+        && !dsos.is_empty()
+    {
         let retained: rustc_hash::FxHashSet<&[u8]> = layout
             .dynamic
             .iter()
@@ -159,7 +163,7 @@ pub fn check_and_compress(
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.
     let debug_blobs =
-        if opts.compress_debug == args::DebugCompress::None && opts.compress_sections.is_empty() {
+        if opts.compress_debug == DebugCompress::None && opts.compress_sections.is_empty() {
             Vec::new()
         } else {
             output::compress_sections(

@@ -11,7 +11,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 
-use bald_args_types::{Args, Input, InputKind};
+use bald_args_common::{Input, InputKind};
+use bald_args_elf::LinkArgs;
 pub use bald_gcc_lto_route::*;
 use bald_input::{
     LazySym, RawInput, expand_inputs, mmap_input, parse_object, parse_relocatable_lto_object,
@@ -72,7 +73,7 @@ fn excluded_archive(file_name: &str, exclude_libs: &[String]) -> bool {
 
 pub fn run(
     raw: Vec<RawInput>,
-    args: &Args,
+    args: &LinkArgs<'_>,
 ) -> Result<(Vec<RawInput>, Option<LtoPlugin>, ExcludedLtoSymbols)> {
     // A linker plugin should see only archive IR members selected by ordinary
     // symbol reachability. Offering every member makes GCC deserialize and

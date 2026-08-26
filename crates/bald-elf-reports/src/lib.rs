@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_args_types as args;
+use bald_args_elf::LinkArgs;
 use bald_input_types as input;
 use bald_layout as layout;
 use bald_resolve as resolve;
@@ -82,7 +82,7 @@ pub fn loaded_unit_name(file: &input::LoadedFile) -> &str {
 /// `--start-lib` object, lazy in exactly the same way, has no parentheses and
 /// belongs to no archive, so it is correctly left out.
 pub fn write_extraction_reports<'a>(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     live: &[bool],
     why: &[resolve::WhyExtract],
     units: usize,

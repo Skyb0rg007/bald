@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_args_types as args;
+use bald_args_elf::LinkArgs;
 use bald_output as output;
 
 fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -32,7 +32,7 @@ fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
 }
 
 /// Apply debug transformations which need the completed output image.
-pub fn post_process_debug(args: &args::Args) -> Result<()> {
+pub fn post_process_debug(args: &LinkArgs<'_>) -> Result<()> {
     let output = &args.common.output;
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;

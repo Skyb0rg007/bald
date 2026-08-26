@@ -1,7 +1,8 @@
 //! ELF linker-driver orchestration and shared backend dispatch.
 
 use anyhow::Result;
-use bald_args_types as args;
+use bald_args_common::IcfArg;
+use bald_args_elf::LinkArgs;
 pub use bald_elf_driver_inputs::write_dependency_file;
 use bald_elf_driver_inputs::{append_dependent_libraries, expand_undefined_globs};
 use bald_elf_driver_state::{PreparedLink, TwoStagePlan};
@@ -31,7 +32,7 @@ use bald_timing::Timer;
 use rayon::prelude::*;
 
 fn two_stage_plan(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     forced_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<Option<TwoStagePlan>> {
@@ -56,7 +57,7 @@ fn two_stage_plan(
 }
 
 pub fn link(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     defer_pool: bool,
     input_estimate: Option<InputEstimate>,
     route_bootstrap_workers: Option<usize>,
@@ -77,7 +78,7 @@ pub fn link(
     // cache is written by the teardown child after the parent is released.
     input::cache::init_for_output(&args.common.output);
     input::cache::set_incremental(
-        args.incremental && !args.common.relocatable && args.common.icf == bald_args_types::IcfArg::None,
+        args.incremental && !args.common.relocatable && args.common.icf == IcfArg::None,
     );
 
     // Side outputs make an invocation the null path can't reproduce by
@@ -132,7 +133,11 @@ pub fn link(
         && route_bootstrap_workers.is_none()
         && !input_estimate.small_dynamic_link
     {
-        pool::automatic_route(args.common.threads, args.common.inputs.len(), input_estimate.bytes)
+        pool::automatic_route(
+            args.common.threads,
+            args.common.inputs.len(),
+            input_estimate.bytes,
+        )
     } else {
         automatic_route
     };
@@ -161,7 +166,7 @@ pub fn link(
     rayon::scope(|_| link_full(args, input_estimate, &mut timer))
 }
 
-fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
+fn link_full(args: &LinkArgs<'_>, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
@@ -175,7 +180,11 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
             args.static_mode,
         )?
     } else {
-        input::expand_inputs_with_stats(&args.common.inputs, &args.common.lib_dirs, args.static_mode)?
+        input::expand_inputs_with_stats(
+            &args.common.inputs,
+            &args.common.lib_dirs,
+            args.static_mode,
+        )?
     };
     timer.phase("expand");
     let mut raw = expanded.units;
@@ -236,7 +245,7 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
 /// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
 /// path.
 fn link_full_two_stage(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     input_estimate: InputEstimate,
     timer: &mut Timer,
     plan: TwoStagePlan,
@@ -262,7 +271,9 @@ fn link_full_two_stage(
             .as_ref()
             .expect("automatic deferred bootstrap requires a precreated post pool")
             .install(|| cached_fast_relink(&args.common.inputs));
-        if let Some(result) = complete_fast_relink(verdict, &args.common.output, args.common.stats, timer) {
+        if let Some(result) =
+            complete_fast_relink(verdict, &args.common.output, args.common.stats, timer)
+        {
             if let Some(post_pool) = precreated_post_pool.take() {
                 std::mem::forget(post_pool);
             }
@@ -278,7 +289,9 @@ fn link_full_two_stage(
     timer.phase("bootstrap-pool");
     if check_fast_relink && !defer_bootstrap {
         let verdict = bootstrap_pool.install(|| cached_fast_relink(&args.common.inputs));
-        if let Some(result) = complete_fast_relink(verdict, &args.common.output, args.common.stats, timer) {
+        if let Some(result) =
+            complete_fast_relink(verdict, &args.common.output, args.common.stats, timer)
+        {
             // These are one-shot process resources. Teardown before the main
             // process notifies its caller would put an executor implementation
             // detail back on the null/patch critical path.
@@ -299,7 +312,11 @@ fn link_full_two_stage(
                 args.static_mode,
             )
         } else {
-            input::expand_inputs_with_stats(&args.common.inputs, &args.common.lib_dirs, args.static_mode)
+            input::expand_inputs_with_stats(
+                &args.common.inputs,
+                &args.common.lib_dirs,
+                args.static_mode,
+            )
         }
     })?;
     // Measure the fixed-width expansion itself before dropping its executor.
@@ -374,7 +391,7 @@ fn link_full_two_stage(
 }
 
 fn prepare_large_raw_archive(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
     lto: Option<bald_lto::LtoPlugin>,
@@ -390,7 +407,10 @@ fn prepare_large_raw_archive(
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(raw.len()));
     let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
-        bald_layout_bin::MergePipeline::new(raw.len(), args.common.strip_debug || args.common.strip_all)
+        bald_layout_bin::MergePipeline::new(
+            raw.len(),
+            args.common.strip_debug || args.common.strip_all,
+        )
     });
     let gc_pipeline = (pre.is_some()
         && args.gc_sections
@@ -497,7 +517,7 @@ struct PrepareLinkPlan {
 }
 
 fn prepare_link_expanded(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
     plan: PrepareLinkPlan,
@@ -582,7 +602,10 @@ fn prepare_link_expanded(
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
     let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
-        bald_layout_bin::MergePipeline::new(loaded.len(), args.common.strip_debug || args.common.strip_all)
+        bald_layout_bin::MergePipeline::new(
+            loaded.len(),
+            args.common.strip_debug || args.common.strip_all,
+        )
     });
     let gc_pipeline = (pre.is_some()
         && args.gc_sections

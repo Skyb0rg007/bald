@@ -1,5 +1,6 @@
 use anyhow::Result;
-use bald_args_types as args;
+use bald_args_common::InputKind;
+use bald_args_elf::LinkArgs;
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_storage as input_storage;
 use bald_input_types::FileRef;
@@ -9,7 +10,7 @@ use rayon::prelude::*;
 
 #[inline]
 pub fn configure_compact_wide_arena(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     estimate: InputEstimate,
     expansion_workers: usize,
 ) {
@@ -23,7 +24,7 @@ pub fn configure_compact_wide_arena(
 }
 
 pub fn start_layout_prepopulate(
-    args: &args::Args,
+    args: &LinkArgs<'_>,
     link_workers: usize,
 ) -> Result<Option<output::LayoutPrepopulate>> {
     input_storage::configure_random_mmap_input(false);
@@ -109,7 +110,8 @@ pub fn start_layout_prepopulate(
     } else {
         link_workers.min(8)
     };
-    let prepared = output::LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
+    let prepared =
+        output::LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
     input_storage::configure_random_mmap_input(streaming_write && prepared.is_some());
     Ok(prepared)
 }
@@ -120,7 +122,7 @@ pub fn start_layout_prepopulate(
 const COMPACT_GC_MAX_INPUTS: usize = 176;
 const COMPACT_ARCHIVE_MAX_INPUTS: usize = 100;
 
-pub fn compact_layout_prepopulate_mib(args: &args::Args) -> Option<usize> {
+pub fn compact_layout_prepopulate_mib(args: &LinkArgs<'_>) -> Option<usize> {
     const GENERAL_MIN_INPUTS: usize = 200;
     if args.common.inputs.len() >= GENERAL_MIN_INPUTS {
         return None;
@@ -145,7 +147,7 @@ pub fn compact_layout_prepopulate_mib(args: &args::Args) -> Option<usize> {
     // archives, the common shape shared by Doxygen, Cppcheck and Aria2. Path
     // checks are free of metadata traffic; only `.a` inputs are stat'd.
     let archive_bytes = args.common.inputs.iter().fold(0u64, |bytes, input| {
-        let bald_args_types::InputKind::File(path) = &input.kind else {
+        let InputKind::File(path) = &input.kind else {
             return bytes;
         };
         if !std::path::Path::new(path)
@@ -186,7 +188,7 @@ pub fn compact_gc_prepopulate_mib(inputs: usize, total_input_bytes: u64) -> Opti
 /// tightly, and their extraction/layout work is long enough to hide a bounded
 /// reservation. Keep this as a fallback after both established routes decline
 /// so it cannot resize an already-covered population.
-pub fn moderate_gc_prepopulate_mib(args: &args::Args) -> Option<usize> {
+pub fn moderate_gc_prepopulate_mib(args: &LinkArgs<'_>) -> Option<usize> {
     if !args.gc_sections {
         return None;
     }
@@ -195,9 +197,14 @@ pub fn moderate_gc_prepopulate_mib(args: &args::Args) -> Option<usize> {
         // The four compact misses have dense direct objects at the front;
         // nearby Delta/Kondo-sized links fail this endpoint without pricing
         // their remaining inputs.
-        let head = args.common.inputs.iter().take(64).fold(0u64, |total, input| {
-            total.saturating_add(input_size_estimate(input))
-        });
+        let head = args
+            .common
+            .inputs
+            .iter()
+            .take(64)
+            .fold(0u64, |total, input| {
+                total.saturating_add(input_size_estimate(input))
+            });
         if head < 96 << 20 {
             return None;
         }

@@ -12,7 +12,7 @@ memmap2.workspace = true
 miniz_oxide.workspace = true
 ruzstd.workspace = true
 rayon.workspace = true
-bald-args-types = { path = "../bald-args-types" }
+bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-version-script = { path = "../bald-version-script" }
 bald-input-cache = { path = "../bald-input-cache" }
