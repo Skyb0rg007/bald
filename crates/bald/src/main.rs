@@ -417,7 +417,27 @@ fn link(
                 false,
                 &bald_input_storage::ARENA_TOTAL,
             );
-            return bald_macho_driver::link(args, &mut timer);
+            return bald_macho_driver::link(
+                bald_macho_driver::LinkRequest {
+                    inputs: &args.inputs,
+                    lib_dirs: &args.lib_dirs,
+                    output: &args.output,
+                    entry: &args.entry,
+                    strip_all: args.strip_all,
+                    strip_debug: args.strip_debug,
+                    icf: args.icf,
+                    shared: args.shared,
+                    soname: args.soname.as_deref(),
+                    relocatable: args.relocatable,
+                    rpaths: &args.rpath,
+                    init: args.init.as_deref(),
+                    map_file: args.map_file.as_deref(),
+                    trace: args.trace,
+                    why_load: args.why_load,
+                    options: &args.macho,
+                },
+                &mut timer,
+            );
         }
         InputFormat::Coff => {
             if defer_pool {

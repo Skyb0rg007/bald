@@ -7,8 +7,9 @@ edition.workspace = true
 anyhow.workspace = true
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-types = { path = "../bald-args-types" }
-bald-fast-relink = { path = "../bald-fast-relink" }
+bald-args-common = { path = "../bald-args-common" }
+bald-args-macho = { path = "../bald-args-macho" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-input-load = { path = "../bald-input-load" }

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-pub use bald_args_common::{Input, InputKind};
+pub use bald_args_common::{IcfArg, Input, InputKind};
+pub use bald_args_macho::MachoArgs;
 pub use bald_args_pe::PeArgs;
 
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
@@ -141,14 +142,6 @@ impl Bsymbolic {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum IcfArg {
-    #[default]
-    None,
-    Safe,
-    All,
-}
-
 /// Loader symbol-hash tables requested by `--hash-style`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum HashStyle {
@@ -161,8 +154,6 @@ pub enum HashStyle {
 pub struct Args {
     pub inputs: Vec<Input>,
     pub lib_dirs: Vec<PathBuf>,
-    /// `-F`: where to look for `.framework` bundles, before the SDK defaults.
-    pub framework_dirs: Vec<PathBuf>,
     pub output: PathBuf,
     pub entry: String,
     /// Omit the output symbol table (-s; implies --strip-debug).
@@ -331,73 +322,10 @@ pub struct Args {
     pub shared: bool,
     /// DT_SONAME for a shared library (-soname / -h).
     pub soname: Option<String>,
-    /// ld64's `-arch`: what the compiler driver asked for. Only consulted to
-    /// pick a slice out of a universal ("fat") input, which must happen before
-    /// any object is parsed; the link's own target arch still comes from the
-    /// objects themselves.
-    pub arch: Option<String>,
-    /// ld64's `-dead_strip`: drop code nothing reaches.
-    pub dead_strip: bool,
-    /// ld64's `-bundle`: emit MH_BUNDLE rather than MH_DYLIB.
-    pub bundle: bool,
-    /// ld64's `-ObjC`: load archive members carrying Objective-C metadata
-    /// whether or not anything references them.
-    pub objc_load: bool,
-    /// `-x` / `--discard-all`: omit local symbols from the output table.
-    pub discard_locals: bool,
-    /// `-undefined dynamic_lookup` (or `-flat_namespace`): a symbol nothing
-    /// defines is bound by dyld at runtime instead of failing the link.
-    pub undefined_dynamic: bool,
-    /// `-flat_namespace`: resolve by name across all images rather than by
-    /// (image, name).
-    pub flat_namespace: bool,
-    /// `-compatibility_version` / `-current_version`, as the packed
-    /// `xxxx.yy.zz` LC_ID_DYLIB encoding. `None` keeps ld64's 1.0.0 default.
-    pub compatibility_version: Option<u32>,
-    pub current_version: Option<u32>,
-    /// `-dependency_info <path>`: where to write the file Xcode reads back to
-    /// decide what needs rebuilding.
-    pub dependency_info: Option<PathBuf>,
-    /// `-sectcreate <seg> <sect> <file>`: extra sections taken from files.
-    pub sectcreate: Vec<(String, String, PathBuf)>,
-    /// `-lto_library <path>`: the libLTO to compile bitcode inputs with.
-    pub lto_library: Option<PathBuf>,
-    /// `-alias <symbol> <alias>`: extra external names for existing symbols.
-    pub aliases: Vec<(String, String)>,
-    /// `-segprot <seg> <max> <init>`: protection overrides, as VM_PROT bits.
-    pub segprot: Vec<(String, i32, i32)>,
-    /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
-    pub sectalign: Vec<(String, String, u32)>,
-    /// `-order_file`: symbol names, in the order their code should be laid out.
-    pub order_file: Option<Vec<String>>,
-    /// `-unexported_symbols_list`: names that must not be external.
-    pub unexported_symbols: Option<Vec<String>>,
-    /// `-headerpad <hex>`: bytes to reserve after the load commands.
-    pub headerpad: Option<u64>,
-    /// `-headerpad_max_install_names`: reserve enough for every install name
-    /// in the image to be rewritten to a maximum-length path.
-    pub headerpad_max: bool,
-    /// ld64's `-syslibroot`: the SDK root that default library search paths
-    /// are taken relative to. The compiler driver passes this instead of an
-    /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
-    /// without it.
-    pub syslibroot: Option<PathBuf>,
+    pub macho: MachoArgs,
     /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
     /// SEARCH_DIR entries using those spellings.
     pub sysroot: Option<PathBuf>,
-    /// `-platform_version <platform> <min> <sdk>`, packed exactly as
-    /// LC_BUILD_VERSION stores it: (platform id, minimum OS, SDK).
-    pub platform_version: (u32, u32, u32),
-    /// ld64's `-no_fixup_chains`: fall back to the classic LC_DYLD_INFO
-    /// opcode streams. Chained fixups are the DEFAULT, as in ld64; this is the
-    /// escape hatch, and the only thing that still exercises the opcode
-    /// encoders.
-    pub no_fixup_chains: bool,
-    /// ld64's `-ignore_optimization_hints`: leave ARM64 LOH instruction
-    /// sequences unrelaxed.
-    pub ignore_optimization_hints: bool,
-    /// `-exported_symbols_list` contents: the only names to export.
-    pub exported_symbols: Option<Vec<String>>,
     /// Colon-joined DT_RUNPATH loader search paths (-rpath / -R).
     pub rpath: Vec<String>,
     /// Export every defined global symbol into the dynamic symbol table of an

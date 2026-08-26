@@ -366,7 +366,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     Ok(Args {
         inputs,
         lib_dirs,
-        framework_dirs,
         output,
         entry,
         // A section header table is the only way to reach `.symtab` and the
@@ -434,32 +433,35 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         compress_debug,
         shared,
         soname,
-        arch,
-        dead_strip,
-        undefined_dynamic,
-        flat_namespace,
-        compatibility_version,
-        current_version,
-        dependency_info,
-        sectcreate,
-        sectalign,
-        segprot,
-        aliases,
-        lto_library,
-        unexported_symbols,
-        order_file,
-        headerpad,
-        headerpad_max,
-        bundle,
-        objc_load,
-        discard_locals,
+        macho: bald_args_types::MachoArgs {
+            framework_dirs,
+            arch,
+            dead_strip,
+            bundle,
+            objc_load,
+            discard_locals,
+            undefined_dynamic,
+            flat_namespace,
+            compatibility_version,
+            current_version,
+            dependency_info,
+            sectcreate,
+            lto_library,
+            aliases,
+            segprot,
+            sectalign,
+            order_file,
+            unexported_symbols,
+            headerpad,
+            headerpad_max,
+            syslibroot,
+            platform_version,
+            no_fixup_chains,
+            ignore_optimization_hints,
+            exported_symbols,
+        },
         rpath,
-        no_fixup_chains,
-        ignore_optimization_hints,
-        exported_symbols,
-        syslibroot,
         sysroot,
-        platform_version,
         export_dynamic,
         version_script,
         dynamic_list,
@@ -633,6 +635,7 @@ mod tests {
         assert!(
             p(&["-ignore_optimization_hints", "a.o"])
                 .unwrap()
+                .macho
                 .ignore_optimization_hints
         );
     }
@@ -823,7 +826,7 @@ mod tests {
         assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
         assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
         let bundle = p(&["-bundle", "o.o"]).unwrap();
-        assert!(bundle.shared && bundle.bundle);
+        assert!(bundle.shared && bundle.macho.bundle);
         // Accepted no-ops don't error, including -X/-x (discard locals/all).
         assert!(
             p(&[
@@ -955,6 +958,7 @@ mod tests {
                 "o.o"
             ])
             .unwrap()
+            .macho
             .platform_version,
             (7, (17 << 16) | (2 << 8), (18 << 16) | (1 << 8) | 3)
         );

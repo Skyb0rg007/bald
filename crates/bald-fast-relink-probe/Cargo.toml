@@ -1,0 +1,9 @@
+[package]
+name = "bald-fast-relink-probe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-input-cache = { path = "../bald-input-cache" }
+

@@ -83,6 +83,10 @@ name = "bald-args-diagnostics"
 version = "0.1.0"
 
 [[package]]
+name = "bald-args-macho"
+version = "0.1.0"
+
+[[package]]
 name = "bald-args-parse-a"
 version = "0.1.0"
 dependencies = [
@@ -153,6 +157,7 @@ name = "bald-args-types"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-args-macho",
  "bald-args-pe",
  "bald-script",
  "bald-version-script",
@@ -423,10 +428,18 @@ name = "bald-fast-relink"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-common",
+ "bald-fast-relink-probe",
  "bald-input-cache",
  "bald-output",
  "bald-timing",
+]
+
+[[package]]
+name = "bald-fast-relink-probe"
+version = "0.1.0"
+dependencies = [
+ "bald-args-common",
+ "bald-input-cache",
 ]
 
 [[package]]
@@ -1304,9 +1317,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-archive-extract",
+ "bald-args-common",
  "bald-args-diagnostics",
- "bald-args-types",
- "bald-fast-relink",
+ "bald-args-macho",
+ "bald-fast-relink-probe",
  "bald-input-archive",
  "bald-input-cache",
  "bald-input-load",

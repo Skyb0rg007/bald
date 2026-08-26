@@ -1,10 +1,11 @@
 //! Warm-relink cache entry points shared by linker backends.
 
 use anyhow::Result;
-use bald_args_common::{Input, InputKind};
 use bald_input_cache as cache;
 use bald_output as output;
 use bald_timing::Timer;
+
+pub use bald_fast_relink_probe::{cached_fast_relink, direct_input_paths};
 
 /// Finish a null/patch verdict, or return `None` when a full link is needed.
 pub fn complete_fast_relink(
@@ -36,17 +37,4 @@ pub fn complete_fast_relink(
         },
         cache::FastVerdict::Full => None,
     }
-}
-
-pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str> + '_ {
-    inputs
-        .iter()
-        .filter_map(|input| match (&input.kind, input.direct) {
-            (InputKind::File(path), true) => Some(*path),
-            _ => None,
-        })
-}
-
-pub fn cached_fast_relink(inputs: &[Input]) -> cache::FastVerdict {
-    cache::fast_relink(&|| direct_input_paths(inputs).collect())
 }

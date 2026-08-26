@@ -20,3 +20,11 @@ pub struct Input {
     pub binary: bool,
     pub link_static: bool,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum IcfArg {
+    #[default]
+    None,
+    Safe,
+    All,
+}

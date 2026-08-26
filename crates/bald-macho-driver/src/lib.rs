@@ -2,8 +2,9 @@
 
 use anyhow::Result;
 use bald_archive_extract as archive_extract;
-use bald_args_types as args;
-use bald_fast_relink::cached_fast_relink;
+use bald_args_common::{IcfArg, Input, InputKind};
+use bald_args_macho::MachoArgs;
+use bald_fast_relink_probe::cached_fast_relink;
 use bald_input_archive as archive;
 use bald_input_cache as cache;
 use bald_input_load::{mmap_input, mmap_input_meta};
@@ -159,13 +160,16 @@ fn tbd_for_install_name(
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool, bool)]) -> i32 {
+fn macho_target_cputype(
+    requested_arch: Option<&str>,
+    paths: &[(std::path::PathBuf, bool, bool)],
+) -> i32 {
     const HOST: i32 = if cfg!(target_arch = "aarch64") {
         macho::CPU_TYPE_ARM64
     } else {
         macho::CPU_TYPE_X86_64
     };
-    match args.arch.as_deref() {
+    match requested_arch {
         Some("arm64" | "arm64e") => return macho::CPU_TYPE_ARM64,
         Some("x86_64" | "x86_64h") => return macho::CPU_TYPE_X86_64,
         // An -arch we do not model says nothing useful; keep looking.
@@ -287,7 +291,44 @@ fn extract_archive_members(
     Ok(())
 }
 
-pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
+pub struct LinkRequest<'a> {
+    pub inputs: &'a [Input],
+    pub lib_dirs: &'a [std::path::PathBuf],
+    pub output: &'a std::path::Path,
+    pub entry: &'a str,
+    pub strip_all: bool,
+    pub strip_debug: bool,
+    pub icf: IcfArg,
+    pub shared: bool,
+    pub soname: Option<&'a str>,
+    pub relocatable: bool,
+    pub rpaths: &'a [String],
+    pub init: Option<&'a str>,
+    pub map_file: Option<&'a std::path::Path>,
+    pub trace: bool,
+    pub why_load: bool,
+    pub options: &'a MachoArgs,
+}
+
+pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
+    let LinkRequest {
+        inputs,
+        lib_dirs,
+        output,
+        entry,
+        strip_all,
+        strip_debug,
+        icf,
+        shared,
+        soname,
+        relocatable,
+        rpaths,
+        init,
+        map_file,
+        trace,
+        why_load,
+        options: macho_args,
+    } = request;
     // Null-link fast path. Relinking after a one-file edit is the action a
     // build performs most, and until now the Mach-O backend did the whole link
     // every time — 6.84 ms against the ELF path's 2.38 ms on the same corpus,
@@ -302,8 +343,8 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // Only the Null verdict is honoured. A Patch verdict describes an
     // ELF-shaped in-place edit of the output and there is no Mach-O patcher,
     // so it falls through to the full link.
-    cache::init_for_output(&args.output);
-    if matches!(cached_fast_relink(&args.inputs), cache::FastVerdict::Null) {
+    cache::init_for_output(output);
+    if matches!(cached_fast_relink(inputs), cache::FastVerdict::Null) {
         // The verdict rests on the output's size, mtime, inode and device —
         // none of which a `chmod` touches, since that moves ctime only. So an
         // output whose executable bit was cleared would be left that way, and
@@ -313,11 +354,11 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if let Ok(md) = std::fs::metadata(&args.output)
+            if let Ok(md) = std::fs::metadata(output)
                 && md.permissions().mode() & 0o111 != 0o111
             {
                 let _ =
-                    std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755));
+                    std::fs::set_permissions(output, std::fs::Permissions::from_mode(0o755));
             }
         }
         timer.phase("null-link");
@@ -344,28 +385,32 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // contribute every member instead of only the reachable ones, and that is
     // per-input, so the flag has to travel with the path.
     // (path, whole_archive, weak)
-    let mut paths: Vec<(std::path::PathBuf, bool, bool)> = Vec::with_capacity(args.inputs.len());
-    for input in &args.inputs {
+    let mut paths: Vec<(std::path::PathBuf, bool, bool)> = Vec::with_capacity(inputs.len());
+    for input in inputs {
         match &input.kind {
-            args::InputKind::File(path) => paths.push((
+            InputKind::File(path) => paths.push((
                 std::path::PathBuf::from(path),
                 input.whole_archive,
                 input.weak,
             )),
-            args::InputKind::Lib(name) => {
+            InputKind::Lib(name) => {
                 // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
                 // ld64 prefers a dylib over an archive of the same name, and
                 // an SDK ships .tbd stubs where the dylib itself is in the
                 // shared cache. Every probe that missed is recorded too: if
                 // `libfoo.dylib` did not exist last time and does now, the
                 // link genuinely changes and the null path must not fire.
-                match find_lib(name, &args.lib_dirs, &args.syslibroot) {
+                match find_lib(name, lib_dirs, &macho_args.syslibroot) {
                     Some(p) => paths.push((p, input.whole_archive, input.weak)),
                     None => anyhow::bail!("library -l{name} not found"),
                 }
             }
-            args::InputKind::Framework(name) => {
-                match find_framework(name, &args.framework_dirs, &args.syslibroot) {
+            InputKind::Framework(name) => {
+                match find_framework(
+                    name,
+                    &macho_args.framework_dirs,
+                    &macho_args.syslibroot,
+                ) {
                     Some(p) => paths.push((p, input.whole_archive, input.weak)),
                     None => anyhow::bail!("framework {name} not found"),
                 }
@@ -381,7 +426,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // the driver's -arch, then the first THIN Mach-O object on the line
     // (drivers pass thin objects and universal libraries, so this is almost
     // always input #1), then the host.
-    let target_cputype = macho_target_cputype(args, &paths);
+    let target_cputype = macho_target_cputype(macho_args.arch.as_deref(), &paths);
 
     enum Loaded {
         Object(macho_input::MachoObject),
@@ -466,7 +511,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     }
                     if *whole {
                         Ok(Loaded::WholeArchive(parsed))
-                    } else if args.objc_load {
+                    } else if macho_args.objc_load {
                         // -ObjC: a member carrying Objective-C metadata joins
                         // the link outright; the rest stay on-demand.
                         // Recognised by section, because a category defines no
@@ -549,9 +594,11 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
             let resolved = match opt.split_first() {
                 Some((flag, rest)) if flag == "-framework" => rest
                     .first()
-                    .and_then(|n| find_framework(n, &args.framework_dirs, &args.syslibroot)),
+                    .and_then(|n| {
+                        find_framework(n, &macho_args.framework_dirs, &macho_args.syslibroot)
+                    }),
                 Some((flag, _)) if flag.starts_with("-l") => {
-                    find_lib(&flag[2..], &args.lib_dirs, &args.syslibroot)
+                    find_lib(&flag[2..], lib_dirs, &macho_args.syslibroot)
                 }
                 // Anything else (e.g. -weak-l..., -needed_framework) is not
                 // modelled; skipping it can only cost a library, and an
@@ -579,7 +626,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // each input is read, is what allows the preserve set below to be
     // computed from the whole command line.
     if !bitcode.is_empty() || !bitcode_members.is_empty() {
-        let lib = args
+        let lib = macho_args
             .lto_library
             .clone()
             .or_else(default_lto_library)
@@ -606,11 +653,12 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         .collect::<Vec<_>>()
                 })
                 .collect();
-            if let Some(init) = &args.init {
+            if let Some(init) = init {
                 wanted.insert(init.as_bytes().to_vec());
             }
             wanted.extend(
-                args.aliases
+                macho_args
+                    .aliases
                     .iter()
                     .map(|(real, _)| real.as_bytes().to_vec()),
             );
@@ -660,17 +708,18 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 }
             }
         }
-        preserve.push(format!("_{}", args.entry).into_bytes());
+        preserve.push(format!("_{entry}").into_bytes());
         preserve.push(b"_main".to_vec());
-        if let Some(init) = &args.init {
+        if let Some(init) = init {
             preserve.push(init.as_bytes().to_vec());
         }
         preserve.extend(
-            args.aliases
+            macho_args
+                .aliases
                 .iter()
                 .map(|(real, _)| real.as_bytes().to_vec()),
         );
-        if args.shared {
+        if shared {
             for d in &bitcode {
                 preserve.extend(bald_macho_lto::module_defined_symbols(&lib, d)?);
             }
@@ -694,28 +743,28 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // whichever of them a program actually uses is a root here too. A dylib,
     // a bundle and -r start without entry roots, but `-init` and `-alias`
     // still name symbols the linker must pull from archives.
-    let mut link_roots: Vec<String> = if args.shared || args.bundle || args.relocatable {
+    let mut link_roots: Vec<String> = if shared || macho_args.bundle || relocatable {
         Vec::new()
     } else {
         vec![
-            format!("_{}", args.entry),
+            format!("_{entry}"),
             "_main".to_string(),
-            args.entry.clone(),
+            entry.to_string(),
             "main".to_string(),
         ]
     };
-    if let Some(init) = &args.init {
-        link_roots.push(init.clone());
+    if let Some(init) = init {
+        link_roots.push(init.to_string());
     }
-    link_roots.extend(args.aliases.iter().map(|(real, _)| real.clone()));
-    extract_archive_members(&mut objects, archive_members, args.why_load, &link_roots)?;
+    link_roots.extend(macho_args.aliases.iter().map(|(real, _)| real.clone()));
+    extract_archive_members(&mut objects, archive_members, why_load, &link_roots)?;
     timer.phase("extract");
 
     // -t: name each input as it is read. Printed after archive extraction so
     // the list is what the link actually TOOK, which is the question it is
     // usually asked to answer — an archive contributes only the members that
     // resolved something.
-    if args.trace {
+    if trace {
         for o in &objects {
             println!("{}", o.name);
         }
@@ -729,7 +778,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // MH_OBJECT emitted. That is a different output mode, not a variation on
     // the one below, so it takes over here — before any dylib is parsed, since
     // a partial link binds nothing and has no use for one.
-    if args.relocatable {
+    if relocatable {
         if explicit_dylibs > 0 {
             // What ld64 does, and worth saying: naming a dylib in a partial
             // link is almost always a command line meant for a final one.
@@ -737,7 +786,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 "-r ignores dynamic libraries on the command line"
             ));
         }
-        bald_macho_rel::write(&args.output, &mut objects, args.platform_version)?;
+        bald_macho_rel::write(output, &mut objects, macho_args.platform_version)?;
         timer.phase("write");
         return Ok(());
     }
@@ -849,7 +898,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                             continue;
                         }
                         budget -= 1;
-                        let Some(p) = tbd_for_install_name(&args.syslibroot, &install) else {
+                        let Some(p) = tbd_for_install_name(&macho_args.syslibroot, &install) else {
                             continue;
                         };
                         let parsed = if metadata_only {
@@ -870,7 +919,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     };
     // -sectcreate contents, read before the link so a missing file fails here
     // rather than half way through writing the output.
-    let sectcreate: Vec<(String, String, Vec<u8>)> = args
+    let sectcreate: Vec<(String, String, Vec<u8>)> = macho_args
         .sectcreate
         .iter()
         .map(|(seg, sect, path)| -> Result<_> {
@@ -887,42 +936,42 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
 
     let opts = macho_layout::MachoOpts {
-        kind: if args.bundle {
+        kind: if macho_args.bundle {
             macho_layout::OutputKind::Bundle
-        } else if args.shared {
+        } else if shared {
             macho_layout::OutputKind::Dylib
         } else {
             macho_layout::OutputKind::Executable
         },
-        entry: &args.entry,
-        platform_version: args.platform_version,
-        install_name: args.soname.as_deref(),
-        chained_fixups: !args.no_fixup_chains,
-        optimize_hints: !args.ignore_optimization_hints,
-        exported_symbols: args.exported_symbols.as_deref(),
-        unexported_symbols: args.unexported_symbols.as_deref(),
-        order_file: args.order_file.as_deref(),
-        rpaths: &args.rpath,
-        dead_strip: args.dead_strip,
-        undefined_dynamic: args.undefined_dynamic,
-        flat_namespace: args.flat_namespace,
-        compatibility_version: args.compatibility_version,
-        current_version: args.current_version,
+        entry,
+        platform_version: macho_args.platform_version,
+        install_name: soname,
+        chained_fixups: !macho_args.no_fixup_chains,
+        optimize_hints: !macho_args.ignore_optimization_hints,
+        exported_symbols: macho_args.exported_symbols.as_deref(),
+        unexported_symbols: macho_args.unexported_symbols.as_deref(),
+        order_file: macho_args.order_file.as_deref(),
+        rpaths,
+        dead_strip: macho_args.dead_strip,
+        undefined_dynamic: macho_args.undefined_dynamic,
+        flat_namespace: macho_args.flat_namespace,
+        compatibility_version: macho_args.compatibility_version,
+        current_version: macho_args.current_version,
         sectcreate: &sectcreate,
-        sectalign: &args.sectalign,
-        segprot: &args.segprot,
-        aliases: &args.aliases,
-        headerpad: args.headerpad,
-        headerpad_max: args.headerpad_max,
-        strip_debug: args.strip_debug || args.strip_all,
-        init: args.init.as_deref(),
-        map_file: args.map_file.as_deref(),
+        sectalign: &macho_args.sectalign,
+        segprot: &macho_args.segprot,
+        aliases: &macho_args.aliases,
+        headerpad: macho_args.headerpad,
+        headerpad_max: macho_args.headerpad_max,
+        strip_debug: strip_debug || strip_all,
+        init,
+        map_file,
         // -s implies dropping locals too.
-        discard_locals: args.discard_locals || args.strip_all,
-        icf: match args.icf {
-            bald_args_types::IcfArg::None => bald_macho_icf::IcfMode::None,
-            bald_args_types::IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
-            bald_args_types::IcfArg::All => bald_macho_icf::IcfMode::All,
+        discard_locals: macho_args.discard_locals || strip_all,
+        icf: match icf {
+            IcfArg::None => bald_macho_icf::IcfMode::None,
+            IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
+            IcfArg::All => bald_macho_icf::IcfMode::All,
         },
     };
     // Xcode passes -dependency_info on every link and reads the file back to
@@ -933,7 +982,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     //   0x10 an input that was found (0x11 marks one that was not; bald has
     //        already failed the link by then, so it never writes that)
     //   0x40 the output
-    if let Some(dep) = &args.dependency_info {
+    if let Some(dep) = &macho_args.dependency_info {
         let mut buf: Vec<u8> = Vec::new();
         let mut rec = |op: u8, path: &str| {
             buf.push(op);
@@ -947,7 +996,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
             let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
             rec(0x10, &abs.display().to_string());
         }
-        rec(0x40, &args.output.display().to_string());
+        rec(0x40, &output.display().to_string());
         std::fs::write(dep, &buf)
             .map_err(|e| anyhow::anyhow!("cannot write -dependency_info {}: {e}", dep.display()))?;
     }
@@ -955,7 +1004,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w, _)| *w).collect();
     macho_layout::link(
-        &args.output,
+        output,
         &opts,
         objects,
         dylibs,
