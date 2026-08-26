@@ -19,13 +19,13 @@ use bald_resolve::{Definition, Resolution};
 /// and its access pattern is random, so the working set's size decides
 /// how often it stalls — half a million sections is 500KB of AtomicBool
 /// bytes (cache-hostile) but ~60KB of bits (L2-resident).
-pub struct Live {
+struct Live {
     base: Vec<u32>,
     bits: Vec<std::sync::atomic::AtomicU64>,
 }
 
 impl Live {
-    pub fn new(files: &[FileRef]) -> Self {
+    fn new(files: &[FileRef]) -> Self {
         let mut base = Vec::with_capacity(files.len() + 1);
         let mut acc = 0u32;
         for f in files {
@@ -48,7 +48,7 @@ impl Live {
         (unsafe { *self.base.get_unchecked(f as usize) } + s) as usize
     }
     #[inline]
-    pub fn get(&self, f: u32, s: u32) -> bool {
+    fn get(&self, f: u32, s: u32) -> bool {
         let i = self.idx(f, s);
         debug_assert!(i >> 6 < self.bits.len());
         unsafe { self.bits.get_unchecked(i >> 6) }.load(Ordering::Relaxed) & (1u64 << (i & 63)) != 0
@@ -61,7 +61,7 @@ impl Live {
     /// live, where the plain load leaves the cache line shared instead of
     /// taking it exclusive on every one of ~800k edges across 12 workers.
     #[inline]
-    pub fn mark(&self, f: u32, s: u32) -> bool {
+    fn mark(&self, f: u32, s: u32) -> bool {
         let i = self.idx(f, s);
         let bit = 1u64 << (i & 63);
         debug_assert!(i >> 6 < self.bits.len());
@@ -77,7 +77,7 @@ impl Live {
 /// flags and usually its name after the parallel precompute had already made
 /// the exact same eligibility decision. Keeping only eligibility bits turns
 /// the required serial-after-mark work into liveness probes and bit sets.
-pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
+fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
     discarded
         .par_iter_mut()
         .zip(pre.collectable.par_iter())
@@ -105,7 +105,7 @@ pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [O
 /// selects a fragment) are local, so no global resolution is needed here.
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
-pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
+fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
     let mut roots = Vec::with_capacity(pre.merge_refs.iter().map(|refs| refs.len()).sum());
     for (fi, refs) in pre.merge_refs.iter().enumerate() {
         for merge_ref in refs {
@@ -182,7 +182,7 @@ where
 /// ordinary reachability nodes. Version scripts may hide additional names,
 /// but retaining those sections is a conservative size-only difference; GC
 /// must never turn a still-exported dynsym into SHN_ABS address zero.
-pub fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u32, u32)> {
+fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u32, u32)> {
     resolution
         .globals
         .par_iter()
@@ -213,27 +213,15 @@ pub struct GcEarly {
     fdes: ArmedFdes,
 }
 
-/// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
-/// build the packed symbol->section target table from the phase-2 view
-/// (object-file section definitions are FINAL there), mark the pinned and
-/// entry roots. Callers must gate on "no --defsym": a defsym can override
-/// a section definition after phase 2 (and an alias can copy one), which
-/// would invalidate this table — links carrying those take the monolithic
-/// `gc_sections` path instead. `__start_/__stop_` roots and a
-/// defsym-less entry re-check are applied exactly in `gc_finish`; marking
-/// is monotone, so late roots reach the same fixpoint as early ones.
-pub fn gc_early(
-    files: &[FileRef],
-    mid: &bald_resolve::ResolveMid,
-    pre: GcPre,
-    entry: &str,
-) -> GcEarly {
+fn prepare_gc<F>(files: &[FileRef], pre: GcPre, target_of: F) -> GcEarly
+where
+    F: Fn(usize, usize) -> Option<(u32, u32)> + Sync,
+{
     let live = Live::new(files);
-    let mut worklist: Vec<(u32, u32)> = Vec::new();
+    let mut worklist = Vec::new();
     // DENSE packed table (one slot per referenced global, in bit order —
-    // matching the dense indices the edge words carry), resolved through
-    // the phase-2 shard view. A couple of MB total, so the drain's random
-    // lookups stay cache-resident.
+    // matching the dense indices the edge words carry). A couple of MB total,
+    // so the drain's random lookups stay cache-resident.
     let targets: Vec<&'static [u64]> = files
         .par_iter()
         .enumerate()
@@ -246,12 +234,10 @@ pub fn gc_early(
                 while b != 0 {
                     let i = w * 64 + b.trailing_zeros() as usize;
                     b &= b - 1;
-                    if i >= obj.first_global
-                        && i < obj.symbols.len()
-                        && let Definition::Section(r) = *mid.peek_def(fi, i - obj.first_global)
-                        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+                    if i < obj.symbols.len()
+                        && let Some((target_file, target_section)) = target_of(fi, i)
                     {
-                        t[di] = (((r.file as u64) << 32) | x as u64) + 1;
+                        t[di] = (((target_file as u64) << 32) | target_section as u64) + 1;
                     }
                     di += 1;
                 }
@@ -265,12 +251,6 @@ pub fn gc_early(
             worklist.push((fi, si));
         }
     }
-    if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
-        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
-        && live.mark(r.file, x)
-    {
-        worklist.push((r.file, x));
-    }
     GcEarly {
         pre,
         live,
@@ -278,6 +258,44 @@ pub fn gc_early(
         targets,
         fdes: ArmedFdes::default(),
     }
+}
+
+fn definition_section(files: &[FileRef], def: Definition) -> Option<(u32, u32)> {
+    let Definition::Section(r) = def else {
+        return None;
+    };
+    files[r.file as usize]
+        .sym_real_shndx(r.sym as usize)
+        .map(|section| (r.file, section))
+}
+
+/// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
+/// build the packed symbol->section target table from the phase-2 view
+/// (object-file section definitions are final there), then mark the entry.
+/// Callers must gate on no options that can alter definitions during
+/// `resolve_finish`; those links initialize the same engine from the final
+/// resolution in [`collect_after_resolve`]. `__start_/__stop_` roots and an entry re-check
+/// are applied in `gc_finish`; marking is monotone, so late roots reach the
+/// same fixpoint as early ones.
+pub fn gc_early(
+    files: &[FileRef],
+    mid: &bald_resolve::ResolveMid,
+    pre: GcPre,
+    entry: &str,
+) -> GcEarly {
+    let mut early = prepare_gc(files, pre, |fi, sym| {
+        let obj = &files[fi];
+        (sym >= obj.first_global)
+            .then(|| mid.peek_def(fi, sym - obj.first_global))
+            .and_then(|def| definition_section(files, *def))
+    });
+    if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
+        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+        && early.live.mark(r.file, x)
+    {
+        early.worklist.push((r.file, x));
+    }
+    early
 }
 
 /// Expand one section's compact precomputed edge list, marking targets.
@@ -448,7 +466,7 @@ pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
     fde_fixpoint(pre, targets, live, fdes, worklist);
 }
 
-/// Inputs shared by the staged and monolithic garbage-collection routes.
+/// Inputs used to apply final-resolution roots and sweep the compact mark.
 pub struct GcInputs<'a> {
     pub files: &'a [FileRef],
     pub resolution: &'a Resolution,
@@ -457,6 +475,24 @@ pub struct GcInputs<'a> {
     pub undefined: &'a [String],
     pub keep_exported: bool,
     pub script: Option<&'a bald_script::Sections>,
+}
+
+/// Run the compact GC engine after symbol resolution for links whose options
+/// can change definitions during `resolve_finish` (`--defsym`, aliases, and
+/// `--just-symbols`). Ordinary links use [`gc_early`] to overlap the same
+/// engine's mark with the resolution tail.
+pub fn collect_after_resolve(pre: GcPre, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>> {
+    let files = inputs.files;
+    let resolution = inputs.resolution;
+    let mut early = prepare_gc(files, pre, |fi, sym| {
+        let obj = &files[fi];
+        let global = sym.checked_sub(obj.first_global)?;
+        let global_index = *resolution.file_globals.get(fi)?.get(global)?;
+        let def = resolution.globals.get(global_index as usize)?.def;
+        definition_section(files, def)
+    });
+    gc_drain(&mut early, files);
+    gc_finish(early, inputs)
 }
 
 /// Stage 3 of the staged gc, after `resolve_finish`: apply the roots only

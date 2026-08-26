@@ -1,13 +1,12 @@
 #[test]
-fn gc_sections_with_defsym_takes_monolithic_path() {
+fn gc_sections_with_absolute_defsym_uses_final_resolution() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
     // A --defsym can override a section definition after resolve phase 2,
-    // so links carrying one skip the fused resolve+gc arm and go through
-    // the monolithic post-resolve gc_sections path. Collection and symbol
-    // injection must both hold there.
+    // so links carrying one initialize GC's target table from final
+    // resolution. Collection and symbol injection must both hold there.
     let flags: Vec<&str> = PLAIN
         .iter()
         .copied()
@@ -31,7 +30,38 @@ void _start(void) {{ exit((long)&marker == 0x4242 ? used(41) : 9); }}"
         std::fs::metadata(&kept).unwrap().len(),
         std::fs::metadata(&gcd).unwrap().len(),
     );
-    assert!(g + 4096 <= k, "monolithic gc did not collect ({k} -> {g})");
+    assert!(g + 4096 <= k, "final-resolution gc did not collect ({k} -> {g})");
+}
+
+#[test]
+fn gc_sections_follows_defsym_aliases_from_final_resolution() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // The phase-2 view sees `alias` as undefined. resolve_finish redirects it
+    // to `target`; GC must use that final definition or it will collect the
+    // only implementation reached by the entry point.
+    let flags: Vec<&str> = PLAIN
+        .iter()
+        .copied()
+        .chain(["-ffunction-sections", "-fdata-sections"])
+        .collect();
+    let mut t = TestDir::new();
+    t.compile(
+        "entry.c",
+        &format!(
+            "{EXIT_HELPERS}\nextern int alias(void);\nvoid _start(void) {{ exit(alias()); }}"
+        ),
+        &flags,
+    );
+    t.compile(
+        "target.c",
+        "int target(void) { return 42; } int unused_alias_fodder(void) { return 9; }",
+        &flags,
+    );
+    let exe = t.link_ok(&["--gc-sections", "--defsym", "alias=target"]);
+    assert_eq!(run(&exe).status.code(), Some(42));
 }
 
 #[test]
@@ -1098,4 +1128,3 @@ void _start(void) {{ exit(sum_a() - sum_b() + sum_c() - 131); }}"
         "distinct-string-literal functions WRONGLY folded"
     );
 }
-

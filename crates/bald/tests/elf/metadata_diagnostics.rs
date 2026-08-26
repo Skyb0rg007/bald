@@ -401,7 +401,7 @@ fn just_symbols_borrows_another_programs_addresses() {
     let exe = t.path("user.out");
     let out = Command::new("gcc")
         .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
+        .args(["-no-pie", "-Wl,--gc-sections", "-o"])
         .arg(&exe)
         .arg(&user_src)
         .arg("-Xlinker")
@@ -1140,4 +1140,3 @@ fn android_relr_tags_are_androids_numbers() {
     assert!(line.contains("fffff00"), "{line}");
     assert!(line.split_whitespace().any(|f| f == "08"), "{line}");
 }
-
