@@ -14,6 +14,40 @@ pub struct ParseState {
     pub script: ScriptState,
     pub pe: PeState,
     pub optimization: OptimizationState,
+    pub input_stack: Vec<SavedInputState>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SavedInputState {
+    as_needed: bool,
+    whole_archive: bool,
+    link_static: bool,
+    binary_format: bool,
+    lazy_objects: bool,
+}
+
+impl ParseState {
+    pub fn push_input_state(&mut self) {
+        self.input_stack.push(SavedInputState {
+            as_needed: self.input.as_needed,
+            whole_archive: self.input.whole_archive,
+            link_static: self.input.link_static,
+            binary_format: self.input.binary_format,
+            lazy_objects: self.input.lazy_objects,
+        });
+    }
+
+    pub fn pop_input_state(&mut self) -> bool {
+        let Some(saved) = self.input_stack.pop() else {
+            return false;
+        };
+        self.input.as_needed = saved.as_needed;
+        self.input.whole_archive = saved.whole_archive;
+        self.input.link_static = saved.link_static;
+        self.input.binary_format = saved.binary_format;
+        self.input.lazy_objects = saved.lazy_objects;
+        true
+    }
 }
 
 #[derive(Default)]

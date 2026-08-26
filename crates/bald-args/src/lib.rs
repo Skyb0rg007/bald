@@ -609,6 +609,9 @@ fn build_elf_args(
 }
 
 fn finish_parse(diagnostics: &Diagnostics, mut state: ParseState) -> Result<Args> {
+    if !state.input_stack.is_empty() {
+        bail!("--push-state has no matching --pop-state");
+    }
     let FinalizedPaths {
         auxiliary_files: aux_files,
         separate_debug_file,
@@ -626,6 +629,7 @@ fn finish_parse(diagnostics: &Diagnostics, mut state: ParseState) -> Result<Args
         script,
         pe,
         optimization,
+        input_stack: _,
     } = state;
     let InputState {
         inputs,

@@ -172,9 +172,12 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             "--no-as-needed" => state.input.as_needed = false,
             "--whole-archive" => state.input.whole_archive = true,
             "--no-whole-archive" => state.input.whole_archive = false,
-            "--push-state" | "--pop-state" => bail!(
-                "{arg} is not implemented: positional linker state cannot be saved and restored"
-            ),
+            "--push-state" => state.push_input_state(),
+            "--pop-state" => {
+                if !state.pop_input_state() {
+                    bail!("--pop-state has no matching --push-state");
+                }
+            }
             "--fix-cortex-a53-843419" => bail!(
                 "--fix-cortex-a53-843419 is not implemented: it requires instruction rewriting for the Cortex-A53 erratum"
             ),
