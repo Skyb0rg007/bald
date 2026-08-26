@@ -11,4 +11,5 @@ bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-reloc-scan-x86-64 = { path = "../bald-reloc-scan-x86-64" }
 bald-resolve = { path = "../bald-resolve" }
