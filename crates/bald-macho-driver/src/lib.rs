@@ -4,6 +4,7 @@ use anyhow::Result;
 use bald_archive_extract as archive_extract;
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_macho::MachoArgs;
+use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_probe::{FastVerdict, cached_fast_relink};
 use bald_input_archive as archive;
 use bald_input_cache as cache;
@@ -344,7 +345,8 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
     // ELF-shaped in-place edit of the output and there is no Mach-O patcher,
     // so it falls through to the full link.
     cache::init_for_output(output);
-    if matches!(cached_fast_relink(inputs), FastVerdict::Null) {
+    if let FastVerdict::Null(plan) = cached_fast_relink(inputs) {
+        commit_null(&plan);
         // The verdict rests on the output's size, mtime, inode and device —
         // none of which a `chmod` touches, since that moves ctime only. So an
         // output whose executable bit was cleared would be left that way, and

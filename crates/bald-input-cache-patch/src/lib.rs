@@ -101,16 +101,6 @@ pub struct PatchPlan {
     /// Build-id descriptor (absolute output offset, length); present only
     /// for content-hash style ids, which must be recomputed after a patch.
     pub build_id: Option<(u64, u32)>,
-    pub rename: Option<CacheRenamePlan>,
-}
-
-/// Same-length cache-file path replacements for a positional rename hit.
-/// The relaxed header is invalidated first and restored last, so a torn
-/// update can only force a later full link.
-pub struct CacheRenamePlan {
-    pub writes: Vec<(usize, String)>,
-    pub args_hash: u64,
-    pub rename_args_hash: u64,
 }
 
 /// One decoded input-note record during the fast-relink sweep.

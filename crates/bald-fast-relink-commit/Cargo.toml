@@ -1,0 +1,10 @@
+[package]
+name = "bald-fast-relink-commit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+memmap2.workspace = true
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }

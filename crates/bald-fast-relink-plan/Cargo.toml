@@ -1,0 +1,7 @@
+[package]
+name = "bald-fast-relink-plan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }

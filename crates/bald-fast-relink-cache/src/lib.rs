@@ -1,31 +1,24 @@
 //! Cache-backed null-link and incremental patch transactions.
 //!
-//! This crate owns the proof that an existing output can be reused or patched,
-//! plus the cache commit that makes a successful fast relink durable. General
-//! parse-result caching remains in `bald-input-cache`.
+//! This crate only proves that an existing output can be reused or patched and
+//! returns an owned transaction plan. `bald-fast-relink-commit` owns every
+//! mutation, while general parse-result caching remains in `bald-input-cache`.
 
+pub use bald_fast_relink_plan::FastVerdict;
+use bald_fast_relink_plan::{CacheMtimeRepair, CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_fingerprint::probe_hash;
-use bald_input_cache_patch::{CacheRenamePlan, PatchFile, PatchMode, PatchPlan};
+use bald_input_cache_patch::{PatchFile, PatchPlan};
 use bald_input_cache_state::*;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
-pub enum FastVerdict {
-    /// Nothing usable: run the full link.
-    Full,
-    /// The output on disk is already correct; its mtime has been bumped.
-    Null,
-    /// Shape-preserving drift: apply this patch to the existing output
-    /// (bald-output::patch_output), then cache::commit_patch.
-    Patch(PatchPlan),
-}
 
 const NOTE_HDR: usize = 32;
 
-/// The fast-relink check. `Null` only when the previous link's stored
-/// state proves the current invocation would reproduce the output that is
-/// already on disk; `Patch` when changed inputs kept their link-visible
-/// shape and only drifted in relocation-free bytes (see the fingerprint
-/// section above). Every doubt returns `Full`.
+/// The fast-relink check. `Null` only when the previous link's stored state
+/// proves the current invocation would reproduce the output already on disk;
+/// `Patch` when changed inputs kept their link-visible shape and only drifted
+/// in relocation-free bytes. The caller must explicitly commit either plan.
+/// Every doubt returns `Full` without mutating the cache or output.
 pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> FastVerdict {
     use FastVerdict::Full as F;
     macro_rules! dbg {
@@ -501,60 +494,39 @@ pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> Fas
                 }
             }
         }
-        // Timestamp-only churn: repair the stored mtimes in place so the
-        // next check is a pure stat sweep again (one file open for the
-        // whole batch). A torn or raced write here can only produce a
-        // stale mtime, which re-triggers the content check — never a
-        // wrong verdict.
-        if let Some(cache_path) = WRITE_PATH.get()
-            && let Ok(f) = std::fs::OpenOptions::new().write(true).open(cache_path)
-        {
-            for c in &repairs {
-                if let Ok(md) = std::fs::metadata(c.path) {
-                    let (_, mt, _, _) = stat_id(&md);
-                    let _ = write_at(&f, &mt.to_le_bytes(), c.mtime_field_off as u64);
-                    if c.renamed
-                        && let Some(entry) = loaded.index.get(c.cache_path.as_bytes())
-                    {
-                        let _ = write_at(&f, &mt.to_le_bytes(), (entry.entry_off + 24) as u64);
-                    }
-                }
-            }
-            for &(c, mt) in &verified_repairs {
-                let _ = write_at(&f, &mt.to_le_bytes(), c.mtime_field_off as u64);
-                if c.renamed
-                    && let Some(entry) = loaded.index.get(c.cache_path.as_bytes())
-                {
-                    let _ = write_at(&f, &mt.to_le_bytes(), (entry.entry_off + 24) as u64);
-                }
-            }
-        }
     }
+    let mut cache_updates = CacheUpdatePlan {
+        repairs: Vec::with_capacity(repairs.len() + verified_repairs.len()),
+        rename: rename_plan,
+    };
+    let repair = |candidate: &Check, verified_mtime_ns| CacheMtimeRepair {
+        path: candidate.path.to_owned(),
+        note_mtime_off: candidate.mtime_field_off,
+        entry_mtime_off: candidate
+            .renamed
+            .then(|| loaded.index.get(candidate.cache_path.as_bytes()))
+            .flatten()
+            .map(|entry| entry.entry_off + 24),
+        verified_mtime_ns,
+    };
+    cache_updates
+        .repairs
+        .extend(repairs.into_iter().map(|candidate| repair(candidate, None)));
+    cache_updates.repairs.extend(
+        verified_repairs
+            .into_iter()
+            .map(|(candidate, mtime_ns)| repair(candidate, Some(mtime_ns))),
+    );
     if !patch_files.is_empty() {
-        // The caller applies the patch and then commit_patch; the output's
-        // stat header is refreshed there (the patch writes move its mtime).
-        NULL_HIT.store(true, Ordering::Relaxed);
-        return FastVerdict::Patch(PatchPlan {
-            files: patch_files,
-            build_id: (loaded.bid_kind == 1).then_some((loaded.bid_off, loaded.bid_len)),
-            rename: rename_plan,
+        return FastVerdict::Patch(FastPatchPlan {
+            output: PatchPlan {
+                files: patch_files,
+                build_id: (loaded.bid_kind == 1).then_some((loaded.bid_off, loaded.bid_len)),
+            },
+            cache: cache_updates,
         });
     }
-    if let Some(plan) = &rename_plan {
-        commit_cache_rename(plan);
-    }
-    // Proven: bump the output's mtime (observable "the link ran"), refresh
-    // the stored stat so the NEXT null link validates against it, and skip
-    // everything else this process would have done.
-    touch_modified(out);
-    if let Ok(md) = std::fs::metadata(out) {
-        let (_, mtime_ns, _, _) = stat_id(&md);
-        if let Some(cache_path) = WRITE_PATH.get() {
-            pwrite_u64(cache_path, HDR_OUT_MTIME, mtime_ns);
-        }
-    }
-    NULL_HIT.store(true, Ordering::Relaxed);
-    FastVerdict::Null
+    FastVerdict::Null(cache_updates)
 }
 
 /// Whether the previous invocation completed a null or patch relink.
@@ -568,55 +540,6 @@ pub fn recent_fast_relink() -> bool {
         .get()
         .and_then(|loaded| loaded.as_ref())
         .is_some_and(|loaded| loaded.recent_relink)
-}
-
-/// Arm the repeated-warm routing hint after the caller has successfully
-/// completed a null relink or committed an output patch.
-pub fn mark_recent_fast_relink() {
-    set_recent_fast_relink(true);
-}
-
-/// A patch verdict tentatively marks this process as a fast hit. If applying
-/// the output patch fails, restore full-link teardown and cache persistence.
-pub fn cancel_fast_relink() {
-    NULL_HIT.store(false, Ordering::Relaxed);
-}
-
-fn pwrite_u64(path: &std::path::Path, off: usize, v: u64) {
-    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
-        let _ = write_at(&f, &v.to_le_bytes(), off as u64);
-    }
-}
-
-fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bool {
-    // Invalidate the only route which could interpret a partly-renamed
-    // manifest. The strict hash still names the OLD command until every path
-    // field is in place, and the relaxed hash is restored as the final marker.
-    if write_at(file, &0u64.to_le_bytes(), HDR_RENAME_ARGS as u64).ok() != Some(8) {
-        return false;
-    }
-    for (off, path) in &plan.writes {
-        if write_at(file, path.as_bytes(), *off as u64).ok() != Some(path.len()) {
-            return false;
-        }
-    }
-    if write_at(file, &plan.args_hash.to_le_bytes(), HDR_ARGS as u64).ok() != Some(8) {
-        return false;
-    }
-    write_at(
-        file,
-        &plan.rename_args_hash.to_le_bytes(),
-        HDR_RENAME_ARGS as u64,
-    )
-    .ok()
-        == Some(8)
-}
-
-fn commit_cache_rename(plan: &CacheRenamePlan) {
-    let Some(path) = WRITE_PATH.get() else { return };
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
-        let _ = write_cache_rename_fields(&file, plan);
-    }
 }
 
 /// Content probe over a table's raw bytes: three interleaved FNV-1a lanes
@@ -666,156 +589,4 @@ fn build_patch_file(
         new_chash,
         verified_mtime_ns,
     )
-}
-pub fn commit_patch(plan: &PatchPlan) {
-    let (Some(cache_path), Some(out)) = (WRITE_PATH.get(), OUTPUT_PATH.get()) else {
-        return;
-    };
-    // A writable mapping wins once the commit contains hundreds of fields,
-    // but its setup is slower than a handful of pwrites. Keep the established
-    // small-batch loop intact; the paired crossover sweep starts the mapped
-    // route at 64 patched files.
-    const MMAP_COMMIT_FILES: usize = 64;
-    if plan.files.len() >= MMAP_COMMIT_FILES && commit_patch_mapped(plan, cache_path, out) {
-        return;
-    }
-    let Ok(f) = std::fs::OpenOptions::new().write(true).open(cache_path) else {
-        return;
-    };
-    for pf in &plan.files {
-        if let Ok(md) = std::fs::metadata(&pf.path) {
-            let (_, mt, _, _) = stat_id(&md);
-            let _ = write_at(&f, &mt.to_le_bytes(), pf.note_mtime_off as u64);
-            let _ = write_at(&f, &mt.to_le_bytes(), pf.entry_mtime_off as u64);
-        }
-        let _ = write_at(&f, &pf.new_chash.to_le_bytes(), pf.note_chash_off as u64);
-        // The note's stored SIZE moves with a drift patch (record layout:
-        // size sits 8 bytes before the mtime field).
-        let _ = write_at(
-            &f,
-            &(pf.data.len() as u64).to_le_bytes(),
-            (pf.note_mtime_off - 8) as u64,
-        );
-        for &(off, val) in &pf.symsize_commits {
-            let _ = write_at(&f, &val.to_le_bytes(), off as u64);
-        }
-        for s in &pf.secs {
-            let _ = write_at(&f, &s.new_sechash.to_le_bytes(), s.sechash_field_off as u64);
-            let _ = write_at(&f, &s.new_winhash.to_le_bytes(), s.winhash_field_off as u64);
-            if let PatchMode::Resize {
-                snapshot_file_off,
-                new_rela,
-                ..
-            } = &s.mode
-            {
-                // The stored snapshot must describe the CURRENT relocation
-                // offsets so the next drift transplants from the right
-                // places (equal length by the pairwise check). The stored
-                // per-section SIZE deliberately stays the layout-time size:
-                // the slot is anchored to it forever.
-                let _ = write_at(&f, new_rela, *snapshot_file_off as u64);
-            }
-        }
-    }
-    if let Some(rename) = &plan.rename
-        && !write_cache_rename_fields(&f, rename)
-    {
-        return;
-    }
-    sync_output();
-    if let Some((_, identity)) = stat_path(out) {
-        let (size, mtime_ns, ino, dev) = identity;
-        let mut buf = [0u8; 32];
-        buf[0..8].copy_from_slice(&size.to_le_bytes());
-        buf[8..16].copy_from_slice(&mtime_ns.to_le_bytes());
-        buf[16..24].copy_from_slice(&ino.to_le_bytes());
-        buf[24..32].copy_from_slice(&dev.to_le_bytes());
-        let _ = write_at(&f, &buf, HDR_OUT_SIZE as u64);
-    }
-}
-
-#[inline(never)]
-fn commit_patch_mapped(
-    plan: &PatchPlan,
-    cache_path: &std::path::Path,
-    out: &std::path::Path,
-) -> bool {
-    let Ok(f) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(cache_path)
-    else {
-        return false;
-    };
-    let Ok(mut cache) = (unsafe { memmap2::MmapMut::map_mut(&f) }) else {
-        return false;
-    };
-    let mut write_field = |off: usize, bytes: &[u8]| -> bool {
-        let Some(end) = off.checked_add(bytes.len()) else {
-            return false;
-        };
-        let Some(dst) = cache.get_mut(off..end) else {
-            return false;
-        };
-        dst.copy_from_slice(bytes);
-        true
-    };
-    let mut fields_valid = true;
-    for pf in &plan.files {
-        if let Some(mt) = pf.verified_mtime_ns {
-            fields_valid &= write_field(pf.note_mtime_off, &mt.to_le_bytes());
-            fields_valid &= write_field(pf.entry_mtime_off, &mt.to_le_bytes());
-        } else if let Ok(md) = std::fs::metadata(&pf.path) {
-            let (_, mt, _, _) = stat_id(&md);
-            fields_valid &= write_field(pf.note_mtime_off, &mt.to_le_bytes());
-            fields_valid &= write_field(pf.entry_mtime_off, &mt.to_le_bytes());
-        }
-        fields_valid &= write_field(pf.note_chash_off, &pf.new_chash.to_le_bytes());
-        if let Some(size_off) = pf.note_mtime_off.checked_sub(8) {
-            fields_valid &= write_field(size_off, &(pf.data.len() as u64).to_le_bytes());
-        } else {
-            fields_valid = false;
-        }
-        for &(off, val) in &pf.symsize_commits {
-            fields_valid &= write_field(off, &val.to_le_bytes());
-        }
-        for s in &pf.secs {
-            fields_valid &= write_field(s.sechash_field_off, &s.new_sechash.to_le_bytes());
-            fields_valid &= write_field(s.winhash_field_off, &s.new_winhash.to_le_bytes());
-            if let PatchMode::Resize {
-                snapshot_file_off,
-                new_rela,
-                ..
-            } = &s.mode
-            {
-                fields_valid &= write_field(*snapshot_file_off, new_rela);
-            }
-        }
-    }
-    if let Some(rename) = &plan.rename {
-        fields_valid &= write_field(HDR_RENAME_ARGS, &0u64.to_le_bytes());
-        for (off, path) in &rename.writes {
-            fields_valid &= write_field(*off, path.as_bytes());
-        }
-        fields_valid &= write_field(HDR_ARGS, &rename.args_hash.to_le_bytes());
-        fields_valid &= write_field(HDR_RENAME_ARGS, &rename.rename_args_hash.to_le_bytes());
-    }
-    sync_output();
-    if fields_valid && let Some((_, identity)) = stat_path(out) {
-        let (size, mtime_ns, ino, dev) = identity;
-        let mut buf = [0u8; 32];
-        buf[0..8].copy_from_slice(&size.to_le_bytes());
-        buf[8..16].copy_from_slice(&mtime_ns.to_le_bytes());
-        buf[16..24].copy_from_slice(&ino.to_le_bytes());
-        buf[24..32].copy_from_slice(&dev.to_le_bytes());
-        // The output identity is the commit marker. Write it after every
-        // per-input field so a rejected/truncated cache mapping leaves the
-        // old identity behind and forces a safe full link next time.
-        let _ = write_field(HDR_OUT_SIZE, &buf);
-    }
-    // No flush: readers of the cache observe coherent page-cache contents,
-    // and stale cache state after a crash only disables the fast path. This
-    // replaces hundreds of tiny pwrites for a large patch batch with stores
-    // into the already-hot cache pages.
-    true
 }

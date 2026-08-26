@@ -1,7 +1,7 @@
 //! Warm-relink cache entry points shared by linker backends.
 
 use anyhow::Result;
-use bald_fast_relink_cache as cache;
+use bald_fast_relink_commit as commit;
 use bald_output as output;
 use bald_timing::Timer;
 
@@ -16,20 +16,20 @@ pub fn complete_fast_relink(
     timer: &mut Timer,
 ) -> Option<Result<()>> {
     match verdict {
-        FastVerdict::Null => {
-            cache::mark_recent_fast_relink();
+        FastVerdict::Null(plan) => {
+            commit::commit_null(&plan);
+            commit::mark_recent_fast_relink();
             timer.phase("null-link");
             Some(Ok(()))
         }
-        FastVerdict::Patch(plan) => match output::patch_output(output_path, &plan) {
+        FastVerdict::Patch(plan) => match output::patch_output(output_path, &plan.output) {
             Ok(()) => {
-                cache::commit_patch(&plan);
-                cache::mark_recent_fast_relink();
+                commit::commit_patch(&plan);
+                commit::mark_recent_fast_relink();
                 timer.phase("patch-link");
                 Some(Ok(()))
             }
             Err(error) => {
-                cache::cancel_fast_relink();
                 if stats {
                     eprintln!("bald: patch fell back to full link: {error}");
                 }

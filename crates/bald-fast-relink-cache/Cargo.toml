@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
