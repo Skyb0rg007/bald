@@ -1,0 +1,325 @@
+//! Parallel classify/fold/scatter implementation.
+
+use anyhow::Result;
+use rayon::prelude::*;
+
+use bald_elf::*;
+use bald_input_storage::{arena_slice, arena_slice_zeroed, par_collect_ok};
+use bald_input_types::FileRef;
+use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
+use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
+use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
+use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
+use bald_layout_bin_script::{Contrib, apply_script_order};
+use bald_layout_bin_types::BinCore;
+use bald_layout_types::*;
+
+const SEC_CACHE_BITS: u32 = 6;
+const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
+
+pub(super) fn bin(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+    deletions: &Deletions,
+    pre: Option<PreClass>,
+    prescanned_in: Option<Prescanned>,
+) -> Result<BinCore> {
+    let strip_debug = opts.strip_debug;
+    let execstack = opts.execstack;
+    let script = opts.script;
+    let mut outsecs = OutSecs::default();
+    let mut merge_inputs = Vec::new();
+    let mut property_inputs = Vec::new();
+    let mut riscv_attribute_inputs = Vec::new();
+    let mut priority_inputs = Vec::new();
+    let mut link_order_inputs = Vec::new();
+    // --- Parallel binning. Pass A classifies every file independently,
+    // packing placed sections into per-file, per-output-name chunks with
+    // relative offsets. Pass B is a cheap serial fold in command-line
+    // order — intern each chunk's name, merge flags, align the chunk base
+    // — so output-section numbering and every offset are identical to a
+    // fully serial walk. Pass C scatters the final placements per file.
+    // A pre-computed classification (overlapped with resolve in main)
+    // is only valid for the un-relaxed, un-gc'd first layout pass —
+    // callers pass None otherwise.
+    let file_bins: Vec<&'static mut FileBin> = match pre {
+        // Pre-pass computed earlier (overlapped with resolve); only the
+        // cheap chunk packing runs here, against the CURRENT discard
+        // masks — which may now include gc-sections' additions.
+        Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
+            let pf = p.per_file[fi];
+            pack_file(
+                fi,
+                obj,
+                script,
+                pf,
+                discarded[fi].as_deref(),
+                deletions,
+                opts.incremental,
+            )
+        }))?,
+        None => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
+            classify_file(
+                fi,
+                obj,
+                discarded[fi].as_deref(),
+                strip_debug,
+                deletions,
+                opts.incremental,
+                script,
+            )
+        }))?,
+    };
+    let stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
+
+    // Merge inputs are known as soon as classification is (deterministic
+    // file order), so the heavy merge-section scan can run CONCURRENTLY
+    // with the serial chunk fold below — the fold reads none of it, and
+    // draining the workers through a serial stretch was measured idle
+    // time on every -g link.
+    for (fi, fb) in file_bins.iter().enumerate() {
+        for &shndx in fb.merge_secs {
+            merge_inputs.push((fi as u32, shndx));
+        }
+        priority_inputs.extend(fb.priority_secs.iter().map(|&shndx| (fi as u32, shndx)));
+        link_order_inputs.extend(fb.link_order_secs.iter().map(|&shndx| (fi as u32, shndx)));
+    }
+
+    // Serial fold: chunk bases, in file order. Chunk names are the
+    // canonical `output_name` constants for almost every section, so a
+    // pointer-identity cache resolves repeat names without touching
+    // the by_name hash map — with thousands of files, hashing the same
+    // dozen names per file was several percent of the link. The cache
+    // is a fixed direct-mapped table, NOT a growing list: non-canonical
+    // names (`.debug_*`, `.comment`, ...) have a distinct pointer per
+    // file that never recurs, and appending each one made the old
+    // linear scan quadratic — 15% of a 300-file C++ -g link.
+    let mut sec_cache: [(usize, usize, u32); SEC_CACHE_SLOTS] = [(0, 0, 0); SEC_CACHE_SLOTS];
+    let mut has_eh_frame = false;
+    let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
+    let fold = |outsecs: &mut OutSecs,
+                chunk_places: &mut Vec<&'static [(u32, u64)]>,
+                property_inputs: &mut Vec<(u32, u32)>,
+                riscv_attribute_inputs: &mut Vec<(u32, u32)>,
+                has_eh_frame: &mut bool,
+                sec_cache: &mut [(usize, usize, u32); SEC_CACHE_SLOTS]| {
+        for (fi, fb) in file_bins.iter().enumerate() {
+            let chunks = fb.chunks.as_slice();
+            let places = arena_slice_zeroed::<(u32, u64)>(chunks.len());
+            for (ci, c) in chunks.iter().enumerate() {
+                let key = (c.name.as_ptr() as usize, c.name.len());
+                let slot =
+                    key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
+                let e = &mut sec_cache[slot];
+                let idx = if (e.0, e.1) == key {
+                    e.2
+                } else {
+                    let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                    *e = (key.0, key.1, idx);
+                    idx
+                };
+                let osec = &mut outsecs[idx as usize];
+                osec.flags |= c.wx;
+                if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {
+                    osec.sh_type = c.sh_type;
+                }
+                osec.align = osec.align.max(c.align);
+                osec.size = align_up(osec.size, c.align);
+                places[ci] = (idx, osec.size);
+                osec.size += c.size;
+            }
+            chunk_places.push(places);
+            *has_eh_frame |= fb.has_eh_frame;
+            // Side-band inputs, still gathered in deterministic file
+            // order (merge inputs were collected before the fold).
+            for &shndx in fb.special_secs {
+                let shndx = shndx as usize;
+                match fb.classes[shndx] {
+                    SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
+                    SecClass::RiscvAttrs => {
+                        riscv_attribute_inputs.push((fi as u32, shndx as u32));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+    if let Some(ps) = &prescanned_in {
+        // Computed concurrently with the gc mark; both sides derive the
+        // merge-input list identically from the classification pre-pass.
+        // Fragment filtering happens only after this identity check.
+        debug_assert_eq!(ps.merge_inputs, merge_inputs);
+    }
+    let prescanned: Option<PreDedup>;
+    if let Some(ps) = prescanned_in {
+        fold(
+            &mut outsecs,
+            &mut chunk_places,
+            &mut property_inputs,
+            &mut riscv_attribute_inputs,
+            &mut has_eh_frame,
+            &mut sec_cache,
+        );
+        prescanned = Some(ps.dedup);
+    } else {
+        let ((), r) = rayon::join(
+            || {
+                fold(
+                    &mut outsecs,
+                    &mut chunk_places,
+                    &mut property_inputs,
+                    &mut riscv_attribute_inputs,
+                    &mut has_eh_frame,
+                    &mut sec_cache,
+                )
+            },
+            || scan_merge_sections_dispatch(files, &merge_inputs),
+        );
+        // Dedup here too: bin_core runs inside resolve's window on
+        // non-gc links, so the whole content half of the merge phase
+        // stays off layout's critical path.
+        prescanned = Some(record_and_dedup(files, &merge_inputs, r?));
+    }
+
+    // Pass C: final placements per file (parallel scatter).
+    let placements = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, _)| {
+            let fb = &file_bins[fi];
+            let places = &chunk_places[fi];
+            let out = arena_slice(
+                fb.classes.len(),
+                Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                },
+            );
+            let placement = |_shndx: usize, class: SecClass| match class {
+                SecClass::Dropped | SecClass::Property => Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                },
+                SecClass::Merge => Placement {
+                    out_sec: MERGE_SEC,
+                    offset: 0,
+                },
+                SecClass::EhFrame => Placement {
+                    out_sec: EH_FRAME_SEC,
+                    offset: 0,
+                },
+                SecClass::RiscvAttrs => Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                },
+                SecClass::Normal { chunk, rel } => {
+                    let (idx, base) = places[chunk as usize];
+                    Placement {
+                        out_sec: idx,
+                        offset: base + rel as u64,
+                    }
+                }
+            };
+            if let Some(active) = fb.active_secs {
+                for (shndx, _) in active.iter() {
+                    out[shndx] = placement(shndx, fb.classes[shndx]);
+                }
+            } else {
+                for (shndx, &class) in fb.classes.iter().enumerate() {
+                    out[shndx] = placement(shndx, class);
+                }
+            }
+            out
+        })
+        .collect();
+    // A script needs the contributions of the sections it named, in one
+    // list, to replay each output section's body over them. The per-file
+    // half is parallel; only the sort and the plan build are serial, and
+    // both are proportional to what the script actually claimed.
+    let script_plans = match script {
+        None => Vec::new(),
+        Some(sc) => {
+            let named: rustc_hash::FxHashSet<u32> = outsecs
+                .secs
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| sc.output(o.name).is_some())
+                .map(|(i, _)| i as u32)
+                .collect();
+            let per_file: Vec<Vec<Contrib>> = files
+                .par_iter()
+                .enumerate()
+                .map(|(fi, obj)| {
+                    let fb = &file_bins[fi];
+                    let places = &chunk_places[fi];
+                    let mut out = Vec::new();
+                    let mut visit = |shndx: usize| {
+                        let SecClass::Normal { chunk, .. } = fb.classes[shndx] else {
+                            return;
+                        };
+                        let (out_sec, _) = places[chunk as usize];
+                        if !named.contains(&out_sec) {
+                            return;
+                        }
+                        let c = &fb.chunks.as_slice()[chunk as usize];
+                        let shdr = &obj.sections[shndx];
+                        let (sec_size, align) = obj.section_geometry(shndx);
+                        let sec_size = sec_size - deletions.total(fi as u32, shndx as u32);
+                        let advance = if opts.incremental
+                            && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name)
+                        {
+                            incremental_slot(sec_size)
+                        } else {
+                            sec_size
+                        };
+                        out.push(Contrib {
+                            out_sec,
+                            rank: c.rank,
+                            name: obj.section_name(shdr),
+                            file: fi as u32,
+                            shndx: shndx as u32,
+                            align,
+                            advance,
+                        });
+                    };
+                    match fb.active_secs {
+                        Some(active) => {
+                            for (shndx, _) in active.iter() {
+                                visit(shndx);
+                            }
+                        }
+                        None => {
+                            for shndx in 0..fb.classes.len() {
+                                visit(shndx);
+                            }
+                        }
+                    }
+                    out
+                })
+                .collect();
+            // One allocation, one memcpy per file: `flatten().collect()`
+            // cannot know the total and regrows a megabyte-scale buffer
+            // several times on a link this size.
+            let total: usize = per_file.iter().map(|v| v.len()).sum();
+            let mut contribs: Vec<Contrib> = Vec::with_capacity(total);
+            for v in &per_file {
+                contribs.extend_from_slice(v);
+            }
+            apply_script_order(sc, &mut outsecs, &contribs, opts, files, &link_order_inputs)?
+        }
+    };
+    Ok(BinCore {
+        outsecs,
+        placements,
+        script_plans,
+        merge_inputs,
+        property_inputs,
+        riscv_attribute_inputs,
+        priority_inputs,
+        link_order_inputs,
+        stack_exec,
+        has_eh_frame,
+        prescanned,
+    })
+}
