@@ -1,4 +1,4 @@
-use bald_args_types as args;
+use bald_args_common::{Input, InputKind};
 use bald_pool as pool;
 
 /// Rough total size of the link's inputs, for sizing the worker pool, or
@@ -34,13 +34,13 @@ pub fn is_small_dynamic_link(
         && direct_file_bytes < SMALL_DYNAMIC_MAX_DIRECT_BYTES
 }
 
-pub fn input_size_estimate(input: &bald_args_types::Input) -> u64 {
+pub fn input_size_estimate(input: &Input) -> u64 {
     const LIB_NOMINAL: u64 = 2 << 20;
     match &input.kind {
-        bald_args_types::InputKind::File(path) => std::fs::metadata(path)
+        InputKind::File(path) => std::fs::metadata(path)
             .map(|metadata| metadata.len())
             .unwrap_or(LIB_NOMINAL),
-        bald_args_types::InputKind::Lib(_) | bald_args_types::InputKind::Framework(_) => LIB_NOMINAL,
+        InputKind::Lib(_) | InputKind::Framework(_) => LIB_NOMINAL,
     }
 }
 
@@ -78,7 +78,7 @@ pub fn archive_rescue_estimate(
     (endpoint_bytes >= pool::SMT_LINK_BYTES).then_some(endpoint_bytes)
 }
 
-pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputEstimate {
+pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> InputEstimate {
     // Price the link in bytes, stopping as soon as the answer is decided.
     //
     // This used to give up entirely past eight inputs, on the theory that the
@@ -105,9 +105,9 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     // milliseconds — on inodes `expand_inputs` is about to open anyway.
     const MAX_STATS: usize = 64;
     const ENDPOINT_INPUTS: usize = 32;
-    let two_direct_files = args.inputs.len() == 2
-        && matches!(args.inputs[0].kind, bald_args_types::InputKind::File(_))
-        && matches!(args.inputs[1].kind, bald_args_types::InputKind::File(_));
+    let two_direct_files = inputs.len() == 2
+        && matches!(inputs[0].kind, InputKind::File(_))
+        && matches!(inputs[1].kind, InputKind::File(_));
     // A compiler-driver link can name a handful of tiny objects followed by
     // many dynamic libraries. The generic estimate deliberately prices each
     // unresolved `-l` at 2 MiB, but that is a conservative search-cost proxy,
@@ -116,31 +116,29 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     // syntactic context to recognize this class after the real file bytes are
     // known. Static/whole-archive work is excluded by counting only ordinary
     // dynamic-library references.
-    let direct_files = args
-        .inputs
+    let direct_files = inputs
         .iter()
-        .filter(|input| matches!(input.kind, bald_args_types::InputKind::File(_)))
+        .filter(|input| matches!(input.kind, InputKind::File(_)))
         .count();
-    let dynamic_libraries = args
-        .inputs
+    let dynamic_libraries = inputs
         .iter()
         .filter(|input| {
             matches!(
                 input.kind,
-                bald_args_types::InputKind::Lib(_) | bald_args_types::InputKind::Framework(_)
+                InputKind::Lib(_) | InputKind::Framework(_)
             ) && !input.link_static
                 && !input.whole_archive
         })
         .count();
     let mut small_dynamic_link =
-        is_small_dynamic_link(args.inputs.len(), direct_files, dynamic_libraries, 0);
+        is_small_dynamic_link(inputs.len(), direct_files, dynamic_libraries, 0);
     let mut direct_file_bytes = 0u64;
     let mut total = 0u64;
     let mut head_bytes = 0u64;
     let mut priced = 0usize;
-    for input in &args.inputs {
+    for input in inputs {
         let bytes = input_size_estimate(input);
-        if matches!(input.kind, bald_args_types::InputKind::File(_)) {
+        if matches!(input.kind, InputKind::File(_)) {
             direct_file_bytes = direct_file_bytes.saturating_add(bytes);
             if direct_file_bytes >= SMALL_DYNAMIC_MAX_DIRECT_BYTES {
                 small_dynamic_link = false;
@@ -169,17 +167,17 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     // rather than report a total that is missing most of the inputs.
     let prefix_raw_bytes = total;
     let prefer_known_len = priced > 0 && total > priced as u64 * bald_input_load::SMALL_READ_LIMIT;
-    if priced > 0 && priced < args.inputs.len() {
-        total = total / priced as u64 * args.inputs.len() as u64;
+    if priced > 0 && priced < inputs.len() {
+        total = total / priced as u64 * inputs.len() as u64;
     }
     if allow_archive_rescue
         && let Some(endpoint_bytes) = archive_rescue_estimate(
-            args.inputs.len(),
+            inputs.len(),
             total,
             prefix_raw_bytes,
             head_bytes,
             priced.min(ENDPOINT_INPUTS),
-            |index| input_size_estimate(&args.inputs[index]),
+            |index| input_size_estimate(&inputs[index]),
         )
     {
         total = endpoint_bytes;
@@ -188,6 +186,6 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
         bytes: Some(total),
         prefer_known_len,
         two_direct_files,
-        small_dynamic_link: small_dynamic_link && priced == args.inputs.len(),
+        small_dynamic_link: small_dynamic_link && priced == inputs.len(),
     }
 }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-pub use bald_args_common::{IcfArg, Input, InputKind};
+pub use bald_args_common::{CommonArgs, IcfArg, Input, InputKind};
 pub use bald_args_macho::MachoArgs;
 pub use bald_args_pe::PeArgs;
 
@@ -152,34 +152,15 @@ pub enum HashStyle {
 }
 
 pub struct Args {
-    pub inputs: Vec<Input>,
-    pub lib_dirs: Vec<PathBuf>,
-    pub output: PathBuf,
-    pub entry: String,
-    /// Omit the output symbol table (-s; implies --strip-debug).
-    pub strip_all: bool,
-    /// Omit .debug_* sections but keep the symbol table (-S).
-    pub strip_debug: bool,
-    /// Print per-phase timing to stderr.
-    pub stats: bool,
+    pub common: CommonArgs,
     /// Discard unreferenced sections.
     pub gc_sections: bool,
-    /// --icf=all|safe|none: fold identical executable sections. "safe"
-    /// honors SHT_LLVM_ADDRSIG address-significance; "all" folds every
-    /// identical body (function-pointer identity may legally change).
-    pub icf: IcfArg,
     /// Forbid shared objects; prefer .a in -l search.
     pub static_mode: bool,
     /// PT_INTERP contents for dynamic executables.
     pub dynamic_linker: String,
     /// Produce a position-independent executable (ET_DYN, base 0).
     pub pie: bool,
-    /// Fork so the caller returns as soon as the output is written
-    /// (teardown happens in the orphaned child). On by default.
-    pub fork: bool,
-    /// Worker threads for the parallel phases (`--threads=N`, `--no-threads`).
-    /// `None` selects the default policy (see `bald::pool`).
-    pub threads: Option<usize>,
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,
@@ -231,8 +212,6 @@ pub struct Args {
     pub error_execstack: bool,
     pub warn_rwx_segments: bool,
     pub error_rwx_segments: bool,
-    /// `-w`/`--no-warnings`.
-    pub no_warnings: bool,
     /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
     /// and for its dependencies (DT_DEPAUDIT).
     pub audit: Vec<String>,
@@ -241,14 +220,6 @@ pub struct Args {
     /// instead of (DT_FILTER) or before (DT_AUXILIARY) this one.
     pub filter: Vec<String>,
     pub auxiliary: Vec<String>,
-    /// `--dependency-file=FILE`: write the make rule listing every input the
-    /// link read, so a build system can re-run it when one changes.
-    pub dependency_file: Option<PathBuf>,
-    /// `--time-trace[=FILE]`: write a Chrome trace of the link's phases.
-    /// `None` when off; the path defaults to `<output>.time-trace`.
-    pub time_trace: Option<PathBuf>,
-    /// `--time-trace-granularity=US`: drop trace events shorter than this.
-    pub time_trace_granularity: u64,
     /// `--print-archive-stats=FILE`: how many members each archive holds and
     /// how many the link extracted.
     pub print_archive_stats: Option<PathBuf>,
@@ -264,14 +235,6 @@ pub struct Args {
     /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
     /// the path defaults to `<output>.dbg`.
     pub separate_debug_file: Option<PathBuf>,
-    /// `--reproduce=FILE`: write a tar holding every input and a response
-    /// file, so the link can be re-run somewhere else.
-    pub reproduce: Option<PathBuf>,
-    /// Files read at parse time that are inputs to the link without being
-    /// objects: linker scripts, version scripts, `--dynamic-list`,
-    /// `--symbol-ordering-file`, `--retain-symbols-file`. `--reproduce` and
-    /// `--dependency-file` both have to name them.
-    pub aux_files: Vec<PathBuf>,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: OrphanHandling,
     /// `--print-gc-sections`: report each section `--gc-sections` removed.
@@ -286,8 +249,6 @@ pub struct Args {
     /// the line can bind their own references. ld's default is to check for
     /// an executable and to skip it for a shared library, and so is this.
     pub allow_shlib_undefined: bool,
-    /// `--fatal-warnings`: a link that warned did not succeed.
-    pub fatal_warnings: bool,
     /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
     /// file is read at parse time so a missing one fails the command line,
     /// not the link.
@@ -317,17 +278,10 @@ pub struct Args {
     /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
     /// format. --compress-debug-sections=zlib|zstd.
     pub compress_debug: DebugCompress,
-    /// Build a shared library (ET_DYN, no interpreter, exported dynsym,
-    /// undefined symbols permitted).
-    pub shared: bool,
-    /// DT_SONAME for a shared library (-soname / -h).
-    pub soname: Option<String>,
     pub macho: MachoArgs,
     /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
     /// SEARCH_DIR entries using those spellings.
     pub sysroot: Option<PathBuf>,
-    /// Colon-joined DT_RUNPATH loader search paths (-rpath / -R).
-    pub rpath: Vec<String>,
     /// Export every defined global symbol into the dynamic symbol table of an
     /// executable (-E / --export-dynamic), so a dlopen'd module or a DSO can
     /// bind back to the main program. Always true for a shared library.
@@ -357,9 +311,6 @@ pub struct Args {
     /// --wrap symbols: an undefined reference to `sym` resolves to
     /// `__wrap_sym`, and `__real_sym` resolves to `sym`.
     pub wrap: Vec<String>,
-    /// --allow-multiple-definition: keep the first definition of a duplicated
-    /// strong symbol instead of erroring.
-    pub allow_multiple_def: bool,
     /// --defsym name=value: inject an absolute defined symbol.
     pub defsyms: Vec<(String, u64)>,
     /// --defsym name=other: define `name` as an alias of symbol `other`.
@@ -384,25 +335,16 @@ pub struct Args {
     pub spare_dynamic_tags: u64,
     /// --unresolved-symbols=<mode>.
     pub unresolved: Unresolved,
-    /// -init/-fini: symbol whose address DT_INIT/DT_FINI carries.
-    pub init: Option<String>,
+    /// -fini: symbol whose address DT_FINI carries.
     pub fini: Option<String>,
     /// --incremental: lay out .text-class sections with growth slack so
     /// future size-drifting edits can be patched in place. Deterministic;
     /// costs output size.
     pub incremental: bool,
-    /// -Map <file>: write a link map.
-    pub map_file: Option<PathBuf>,
     /// -M/--print-map: write the link map to stdout.
     pub print_map: bool,
-    /// `-t`: name each input file as it is read.
-    pub trace: bool,
-    /// `-why_load`: name the symbol that caused each archive member to load.
-    pub why_load: bool,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
-    /// -Ttext-segment=<addr>: load address of the first segment (non-PIE).
-    pub image_base: Option<u64>,
     /// `-T`/`--script`: the SECTIONS command of a linker script — which
     /// output section each input section joins, in what order, at what
     /// address (see `bald_script`), or, with INSERT, a block added to the
@@ -498,14 +440,19 @@ pub struct Args {
     /// two of them landing on the same bytes is a mistake worth a name.
     pub check_sections: bool,
     pub pe: PeArgs,
-    /// -r/--relocatable: merge inputs into one relocatable object instead of
-    /// producing an executable image.
-    pub relocatable: bool,
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
     /// or LLVM's LLVMgold.so). collect2 passes this on every link.
     pub plugin: Option<String>,
     /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
     pub plugin_opts: Vec<String>,
+}
+
+impl std::ops::Deref for Args {
+    type Target = CommonArgs;
+
+    fn deref(&self) -> &Self::Target {
+        &self.common
+    }
 }
 
 /// `--android-memtag-mode`: how the kernel should report a tag mismatch.

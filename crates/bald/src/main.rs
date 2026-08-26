@@ -220,7 +220,7 @@ fn main() {
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
-    let input_format = detect_input_format(&parsed);
+    let input_format = detect_input_format(&parsed.inputs, &parsed.pe.definitions);
     let elf_input = input_format == InputFormat::Elf;
     // Mach-O only consumes this estimate while sizing the initial pool. If
     // the pool is explicit, or the machine has at most the four-worker floor,
@@ -239,7 +239,7 @@ fn main() {
         None
     } else {
         Some(bald_elf_driver::input_bytes_estimate(
-            &parsed,
+            &parsed.inputs,
             allow_archive_rescue,
         ))
     };
@@ -433,7 +433,7 @@ fn link(
                     init: args.init.as_deref(),
                     map_file: args.map_file.as_deref(),
                     trace: args.trace,
-                    why_load: args.why_load,
+                    why_load: args.macho.why_load,
                     options: &args.macho,
                 },
                 &mut timer,

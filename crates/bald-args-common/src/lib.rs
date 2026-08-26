@@ -28,3 +28,35 @@ pub enum IcfArg {
     Safe,
     All,
 }
+
+/// Arguments shared by multiple output formats or consumed by the top-level
+/// link coordinator.
+pub struct CommonArgs {
+    pub inputs: Vec<Input>,
+    pub lib_dirs: Vec<PathBuf>,
+    pub output: PathBuf,
+    pub entry: String,
+    pub strip_all: bool,
+    pub strip_debug: bool,
+    pub stats: bool,
+    pub icf: IcfArg,
+    pub fork: bool,
+    pub threads: Option<usize>,
+    pub fatal_warnings: bool,
+    pub no_warnings: bool,
+    pub dependency_file: Option<PathBuf>,
+    pub time_trace: Option<PathBuf>,
+    pub time_trace_granularity: u64,
+    pub reproduce: Option<PathBuf>,
+    pub aux_files: Vec<PathBuf>,
+    pub shared: bool,
+    pub soname: Option<String>,
+    pub rpath: Vec<String>,
+    pub allow_multiple_def: bool,
+    pub init: Option<String>,
+    pub map_file: Option<PathBuf>,
+    pub trace: bool,
+    pub image_base: Option<u64>,
+    pub relocatable: bool,
+}
+use std::path::PathBuf;

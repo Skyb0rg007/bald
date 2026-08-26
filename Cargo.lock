@@ -331,7 +331,7 @@ dependencies = [
 name = "bald-elf-estimate"
 version = "0.1.0"
 dependencies = [
- "bald-args-types",
+ "bald-args-common",
  "bald-input-load",
  "bald-pool",
 ]
@@ -633,7 +633,7 @@ name = "bald-input-format"
 version = "0.1.0"
 dependencies = [
  "bald-args",
- "bald-args-types",
+ "bald-args-common",
  "bald-coff",
  "bald-elf",
  "bald-input-archive",

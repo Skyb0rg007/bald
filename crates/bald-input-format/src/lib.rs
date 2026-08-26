@@ -1,6 +1,6 @@
 //! Object-format detection for linker backend dispatch.
 
-use bald_args_types as args;
+use bald_args_common::{Input, InputKind};
 use bald_coff as coff;
 use bald_input_archive as archive;
 use bald_macho_input as macho_input;
@@ -84,16 +84,16 @@ pub fn is_module_definition_input(
 /// Determine the backend once. Archives are skipped while looking for an
 /// ordinary object because the same `!<arch>` magic is used by every format;
 /// only an archive-only invocation needs the member fallback above.
-pub fn detect(args: &args::Args) -> InputFormat {
+pub fn detect(inputs: &[Input], pe_definitions: &[std::path::PathBuf]) -> InputFormat {
     let mut first_archive: Option<std::path::PathBuf> = None;
     let mut saw_module_definition = false;
-    for input in &args.inputs {
+    for input in inputs {
         let path = match &input.kind {
-            args::InputKind::Framework(_) => return InputFormat::Macho,
-            args::InputKind::Lib(_) => continue,
-            args::InputKind::File(path) => std::path::Path::new(path),
+            InputKind::Framework(_) => return InputFormat::Macho,
+            InputKind::Lib(_) => continue,
+            InputKind::File(path) => std::path::Path::new(path),
         };
-        if is_module_definition_input(&args.pe.definitions, path) {
+        if is_module_definition_input(pe_definitions, path) {
             saw_module_definition = true;
             continue;
         }
@@ -199,7 +199,7 @@ mod input_format_tests {
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
         let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg].into_iter()).unwrap();
-        assert_eq!(detect(&args), InputFormat::Coff);
+        assert_eq!(detect(&args.inputs, &args.pe.definitions), InputFormat::Coff);
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
@@ -207,6 +207,6 @@ mod input_format_tests {
         std::fs::write(&object, coff_header).unwrap();
         let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg, object_arg].into_iter()).unwrap();
-        assert_eq!(detect(&args), InputFormat::Coff);
+        assert_eq!(detect(&args.inputs, &args.pe.definitions), InputFormat::Coff);
     }
 }

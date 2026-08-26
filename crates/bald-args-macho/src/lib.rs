@@ -31,4 +31,6 @@ pub struct MachoArgs {
     pub no_fixup_chains: bool,
     pub ignore_optimization_hints: bool,
     pub exported_symbols: Option<Vec<String>>,
+    /// `-why_load`: report the symbol that selected each archive member.
+    pub why_load: bool,
 }

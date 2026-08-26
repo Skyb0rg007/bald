@@ -124,7 +124,7 @@ pub fn link(
     // cost from here on.
     let input_estimate = input_estimate.unwrap_or_else(|| {
         input_bytes_estimate(
-            args,
+            &args.inputs,
             route_bootstrap_workers.is_none() && pool::allows_automatic_route(args.threads),
         )
     });
