@@ -170,8 +170,6 @@ fn main() {
         }
         (strict ^ parsed.aux_hash, rename ^ parsed.aux_hash)
     };
-    bald_input_cache::set_args_hash(args_hash);
-    bald_input_cache::set_rename_identity(rename_args_hash);
     // Preserve the coordinator's startup resources before a measurement-enabled
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
     // deliberately starts at process entry. Without this offset the first
@@ -278,6 +276,9 @@ fn main() {
             estimate.two_direct_files,
             estimate.small_dynamic_link,
         );
+    }
+    if input_format != InputFormat::Coff {
+        bald_input_cache::init_for_output(&parsed.common.output, args_hash, rename_args_hash);
     }
     match link(
         &parsed,

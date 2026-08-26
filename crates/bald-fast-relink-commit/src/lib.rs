@@ -2,14 +2,17 @@
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
-use bald_input_cache_state::*;
-use std::sync::atomic::Ordering;
+use bald_input_cache_state::{
+    CacheSession, HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, StatIdentity,
+    mark_fast_relink_committed, session, set_recent_fast_relink, stat_id, stat_path, sync_output,
+    touch_modified, write_at,
+};
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
 pub fn commit_null(plan: &CacheUpdatePlan) {
-    let cache_file = WRITE_PATH
-        .get()
+    let cache_file = session()
+        .map(CacheSession::cache_path)
         .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok());
     if let Some(file) = &cache_file {
         write_cache_repairs(file, plan);
@@ -18,22 +21,23 @@ pub fn commit_null(plan: &CacheUpdatePlan) {
         }
     }
 
-    if let Some(out) = OUTPUT_PATH.get() {
+    if let Some(out) = session().map(CacheSession::output_path) {
         touch_modified(out);
         if let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
             let (_, mtime_ns, _, _) = stat_id(&metadata);
             let _ = write_at(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME as u64);
         }
     }
-    NULL_HIT.store(true, Ordering::Relaxed);
+    mark_fast_relink_committed();
 }
 
 /// Commit cache metadata after the caller successfully patched the output.
 pub fn commit_patch(plan: &FastPatchPlan) {
-    NULL_HIT.store(true, Ordering::Relaxed);
-    let (Some(cache_path), Some(out)) = (WRITE_PATH.get(), OUTPUT_PATH.get()) else {
+    mark_fast_relink_committed();
+    let Some(session) = session() else {
         return;
     };
+    let (cache_path, out) = (session.cache_path(), session.output_path());
     // A writable mapping wins once the commit contains hundreds of fields,
     // but its setup is slower than a handful of pwrites. Keep the established
     // small-batch loop intact; the paired crossover sweep starts the mapped

@@ -76,7 +76,6 @@ pub fn link(
     // hashes (validated per file — see bald_input::cache) so unchanged
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
-    input::cache::init_for_output(&args.common.output);
     input::cache::set_incremental(
         args.incremental && !args.common.relocatable && args.common.icf == IcfArg::None,
     );
@@ -548,7 +547,7 @@ fn prepare_link_expanded(
     if std::env::var_os("BALD_CACHE_STATS").is_some() {
         eprintln!(
             "cache: {} per-file table hits",
-            bald_input::cache::LOOKUP_HIT.load(std::sync::atomic::Ordering::Relaxed)
+            bald_input::cache::lookup_counts().0
         );
     }
     let (raw, lto, excluded_lto_symbols) = lto::run(raw, args)?;

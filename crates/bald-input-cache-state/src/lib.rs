@@ -3,7 +3,7 @@ use bald_input_name::file_identity;
 use bald_input_name::{NH_KEY_WORDS, install_nh_keys, metadata_identity};
 use bald_input_types::GsymMeta;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// The gc precompute's per-file tables, all pure functions of the input
@@ -232,13 +232,91 @@ pub struct MergeScanSec {
     pub frags: &'static [u8],
 }
 
-pub static WRITE_PATH: OnceLock<PathBuf> = OnceLock::new();
-pub static OUTPUT_PATH: OnceLock<PathBuf> = OnceLock::new();
-pub static LOADED: OnceLock<Option<Loaded>> = OnceLock::new();
-pub static RECORDS: Mutex<Vec<Record>> = Mutex::new(Vec::new());
-/// Index into RECORDS by path (records are append-only within a link).
-pub static RECORD_IDX: OnceLock<Mutex<rustc_hash::FxHashMap<&'static str, usize>>> =
-    OnceLock::new();
+/// Immutable cache context installed atomically at the beginning of a link.
+/// Keeping paths and the loaded mapping in one value makes a partially
+/// initialized cache state unrepresentable.
+pub struct CacheSession {
+    cache_path: PathBuf,
+    output_path: PathBuf,
+    loaded: Option<Loaded>,
+    records: Mutex<Vec<Record>>,
+    record_idx: Mutex<rustc_hash::FxHashMap<&'static str, usize>>,
+    notes: Mutex<Vec<Note>>,
+    /// Library-search probes that found nothing. A file appearing at one of
+    /// these paths re-routes `-l` resolution, so null relinks recheck them.
+    misses: Mutex<Vec<String>>,
+    args_hash: AtomicU64,
+    rename_args_hash: AtomicU64,
+    direct_inputs: OnceLock<Vec<&'static str>>,
+    null_allowed: AtomicBool,
+    lifecycle: AtomicU8,
+    cache_stale: AtomicBool,
+    build_id_offset: AtomicU64,
+    build_id_len: AtomicU32,
+    build_id_kind: AtomicU8,
+    incremental: AtomicBool,
+    symtab_offset: AtomicU64,
+    has_dynsym: AtomicBool,
+    dynsym_offset: AtomicU64,
+    lookup_hits: AtomicU64,
+    lookup_misses: AtomicU64,
+}
+
+impl CacheSession {
+    fn new(
+        cache_path: PathBuf,
+        output_path: PathBuf,
+        loaded: Option<Loaded>,
+        args_hash: u64,
+        rename_args_hash: u64,
+    ) -> Self {
+        Self {
+            cache_path,
+            output_path,
+            loaded,
+            records: Mutex::new(Vec::new()),
+            record_idx: Mutex::new(rustc_hash::FxHashMap::default()),
+            notes: Mutex::new(Vec::new()),
+            misses: Mutex::new(Vec::new()),
+            args_hash: AtomicU64::new(args_hash),
+            rename_args_hash: AtomicU64::new(rename_args_hash),
+            direct_inputs: OnceLock::new(),
+            null_allowed: AtomicBool::new(true),
+            lifecycle: AtomicU8::new(CacheLifecycle::Recording as u8),
+            cache_stale: AtomicBool::new(false),
+            build_id_offset: AtomicU64::new(0),
+            build_id_len: AtomicU32::new(0),
+            build_id_kind: AtomicU8::new(0),
+            incremental: AtomicBool::new(false),
+            symtab_offset: AtomicU64::new(0),
+            has_dynsym: AtomicBool::new(false),
+            dynsym_offset: AtomicU64::new(0),
+            lookup_hits: AtomicU64::new(0),
+            lookup_misses: AtomicU64::new(0),
+        }
+    }
+
+    pub fn cache_path(&self) -> &std::path::Path {
+        &self.cache_path
+    }
+
+    pub fn output_path(&self) -> &std::path::Path {
+        &self.output_path
+    }
+
+    pub fn loaded(&self) -> Option<&Loaded> {
+        self.loaded.as_ref()
+    }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CacheLifecycle {
+    Recording,
+    FastRelinkCommitted,
+}
+
+static SESSION: OnceLock<CacheSession> = OnceLock::new();
 /// Identity of the running bald binary: size and mtime of /proc/self/exe,
 /// mixed. The same stat-based standard the cache already applies to input
 /// files. 0 when unavailable, which simply never matches a stored id.
@@ -275,11 +353,6 @@ pub fn exe_identity() -> u64 {
     })
 }
 
-pub fn record_idx() -> &'static Mutex<rustc_hash::FxHashMap<&'static str, usize>> {
-    RECORD_IDX.get_or_init(|| Mutex::new(rustc_hash::FxHashMap::default()))
-}
-pub static ANY_MISS: AtomicBool = AtomicBool::new(false);
-
 /// Every file this link opened as input: path, size, mtime_ns, and the
 /// mapped bytes (so persist — in the teardown child, off every critical
 /// path — can record a content hash; see the null link's mtime-tolerant
@@ -291,31 +364,14 @@ pub struct Note {
     pub mtime_ns: u64,
     pub data: &'static [u8],
 }
-pub static NOTES: Mutex<Vec<Note>> = Mutex::new(Vec::new());
-/// Library-search probes that found NOTHING. A file appearing at one of
-/// these paths re-routes `-l` resolution, so the null path re-checks them.
-pub static MISSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// This run's expanded-command-line hash (0 until main sets it).
-pub static ARGS_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Command identity with direct positional input paths replaced by markers.
-pub static RENAME_ARGS_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Direct file tokens in expanded argv order. Script-discovered inputs are
-/// intentionally absent: their producing script remains part of the strict
-/// command/auxiliary-input identity.
-pub static DIRECT_INPUTS: OnceLock<Vec<&'static str>> = OnceLock::new();
-/// Cleared when this link does anything the null path can't reproduce
-/// (side outputs, an LTO plugin run). Persisted as args_hash = 0.
-pub static NULL_OK: AtomicBool = AtomicBool::new(true);
-/// Set when this run WAS a null link, so teardown skips persist entirely.
-pub static NULL_HIT: AtomicBool = AtomicBool::new(false);
-
 pub fn note_input(path: &str, data: &'static [u8], mtime_ns: u64) {
-    if enabled() {
+    if let Some(session) = session() {
         // Poison is not propagated here or anywhere else in this file: a poisoned
         // lock means another thread ALREADY panicked, and unwrapping would bury
         // that first failure under a second one. Take the guard and let the
         // original error surface.
-        NOTES
+        session
+            .notes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(Note {
@@ -328,25 +384,19 @@ pub fn note_input(path: &str, data: &'static [u8], mtime_ns: u64) {
 }
 
 pub fn note_miss(path: &std::path::Path) {
-    if enabled() {
-        MISSES
+    if let Some(session) = session() {
+        session
+            .misses
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(path.to_string_lossy().into_owned());
     }
 }
 
-pub fn set_args_hash(h: u64) {
-    // 0 means "disabled"; nudge a real hash that lands on 0.
-    ARGS_HASH.store(if h == 0 { 1 } else { h }, Ordering::Relaxed);
-}
-
-pub fn set_rename_identity(h: u64) {
-    RENAME_ARGS_HASH.store(if h == 0 { 1 } else { h }, Ordering::Relaxed);
-}
-
 pub fn set_direct_inputs(inputs: Vec<&'static str>) {
-    let _ = DIRECT_INPUTS.set(inputs);
+    if let Some(session) = session() {
+        let _ = session.direct_inputs.set(inputs);
+    }
 }
 
 /// Whether the successful full-link teardown is about to rewrite the cache
@@ -354,50 +404,102 @@ pub fn set_direct_inputs(inputs: Vec<&'static str>) {
 /// avoids allocating and filling a second many-object vector on every strict
 /// null link.
 pub fn needs_direct_inputs() -> bool {
-    if !enabled() || NULL_HIT.load(Ordering::Relaxed) {
+    let Some(session) = session() else {
+        return false;
+    };
+    if fast_relink_committed() {
         return false;
     }
-    let eff_args = if NULL_OK.load(Ordering::Relaxed) {
-        ARGS_HASH.load(Ordering::Relaxed)
+    let eff_args = if session.null_allowed.load(Ordering::Relaxed) {
+        session.args_hash.load(Ordering::Relaxed)
     } else {
         0
     };
-    let stored = LOADED.get().and_then(|loaded| loaded.as_ref());
-    ANY_MISS.load(Ordering::Relaxed)
+    let stored = session.loaded();
+    session.cache_stale.load(Ordering::Relaxed)
         || stored.is_none_or(|loaded| {
             loaded.args_hash != eff_args || (loaded.notes.is_empty() && eff_args != 0)
         })
 }
 
 pub fn veto_null() {
-    NULL_OK.store(false, Ordering::Relaxed);
+    if let Some(session) = session() {
+        session.null_allowed.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn args_identity() -> (u64, u64) {
+    session().map_or((0, 0), |session| {
+        (
+            session.args_hash.load(Ordering::Relaxed),
+            session.rename_args_hash.load(Ordering::Relaxed),
+        )
+    })
+}
+
+pub fn null_allowed() -> bool {
+    session().is_some_and(|session| session.null_allowed.load(Ordering::Relaxed))
+}
+
+pub fn mark_fast_relink_committed() {
+    if let Some(session) = session() {
+        session
+            .lifecycle
+            .store(CacheLifecycle::FastRelinkCommitted as u8, Ordering::Relaxed);
+    }
+}
+
+pub fn fast_relink_committed() -> bool {
+    session().is_some_and(|session| {
+        session.lifecycle.load(Ordering::Relaxed) == CacheLifecycle::FastRelinkCommitted as u8
+    })
+}
+
+pub fn mark_cache_stale() {
+    if let Some(session) = session() {
+        session.cache_stale.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn cache_stale() -> bool {
+    session().is_some_and(|session| session.cache_stale.load(Ordering::Relaxed))
 }
 
 /// The output's build-id descriptor placement, recorded by the write phase
 /// so a patch can recompute a content-hash id in place.
-pub static BID_OFF: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static BID_LEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-pub static BID_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
 /// The link laid out with --incremental slack; persisted so the patcher
 /// knows size drift can be sound, and so rela snapshots are recorded.
-pub static INCREMENTAL: AtomicBool = AtomicBool::new(false);
-
 pub fn set_incremental(on: bool) {
-    INCREMENTAL.store(on, Ordering::Relaxed);
+    if let Some(session) = session() {
+        session.incremental.store(on, Ordering::Relaxed);
+    }
 }
 
 pub fn record_build_id(desc_off: u64, len: u32, kind: u8) {
-    BID_OFF.store(desc_off, Ordering::Relaxed);
-    BID_LEN.store(len, Ordering::Relaxed);
-    BID_KIND.store(kind, Ordering::Relaxed);
+    if let Some(session) = session() {
+        session.build_id_offset.store(desc_off, Ordering::Relaxed);
+        session.build_id_len.store(len, Ordering::Relaxed);
+        session.build_id_kind.store(kind, Ordering::Relaxed);
+    }
+}
+
+pub fn build_id_record() -> (u64, u32, u8) {
+    session().map_or((0, 0, 0), |session| {
+        (
+            session.build_id_offset.load(Ordering::Relaxed),
+            session.build_id_len.load(Ordering::Relaxed),
+            session.build_id_kind.load(Ordering::Relaxed),
+        )
+    })
 }
 
 /// Output placements of one file's copied sections, recorded by the write
 /// phase for the patch path. Ignored for paths without a record (archive
 /// members, DSOs).
 pub fn record_jobs(path: &str, jobs: Vec<(u32, u64, u64)>) {
-    let idx = match record_idx()
+    let Some(session) = session() else { return };
+    let idx = match session
+        .record_idx
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(path)
@@ -405,7 +507,8 @@ pub fn record_jobs(path: &str, jobs: Vec<(u32, u64, u64)>) {
         Some(&i) => i,
         None => return,
     };
-    RECORDS
+    session
+        .records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())[idx]
         .jobs = jobs;
@@ -413,18 +516,27 @@ pub fn record_jobs(path: &str, jobs: Vec<(u32, u64, u64)>) {
 
 /// The output symtab's file offset and whether a dynsym exists (st_size
 /// drift of an EXPORTED symbol must repair its dynsym entry too).
-pub static SYMTAB_OFF: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static HAS_DYNSYM: AtomicBool = AtomicBool::new(false);
-/// The output dynsym's file offset (0 = none).
-pub static DYNSYM_OFF: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 pub fn record_symtab_base(off: u64, has_dynsym: bool) {
-    SYMTAB_OFF.store(off, Ordering::Relaxed);
-    HAS_DYNSYM.store(has_dynsym, Ordering::Relaxed);
+    if let Some(session) = session() {
+        session.symtab_offset.store(off, Ordering::Relaxed);
+        session.has_dynsym.store(has_dynsym, Ordering::Relaxed);
+    }
 }
 
 pub fn record_dynsym_base(off: u64) {
-    DYNSYM_OFF.store(off, Ordering::Relaxed);
+    if let Some(session) = session() {
+        session.dynsym_offset.store(off, Ordering::Relaxed);
+    }
+}
+
+pub fn output_symbol_tables() -> (u64, bool, u64) {
+    session().map_or((0, false, 0), |session| {
+        (
+            session.symtab_offset.load(Ordering::Relaxed),
+            session.has_dynsym.load(Ordering::Relaxed),
+            session.dynsym_offset.load(Ordering::Relaxed),
+        )
+    })
 }
 
 /// (input symbol index -> output DYNSYM entry index) for one file's
@@ -432,7 +544,9 @@ pub fn record_dynsym_base(off: u64) {
 /// every dynsym entry whose definition is a regular object symbol, so a
 /// drifted global ABSENT from this map is proven un-exported.
 pub fn record_dynsym_slots(path: &str, slots: Vec<(u32, u32)>) {
-    let idx = match record_idx()
+    let Some(session) = session() else { return };
+    let idx = match session
+        .record_idx
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(path)
@@ -440,7 +554,8 @@ pub fn record_dynsym_slots(path: &str, slots: Vec<(u32, u32)>) {
         Some(&i) => i,
         None => return,
     };
-    RECORDS
+    session
+        .records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())[idx]
         .dynsym_slots = slots;
@@ -449,7 +564,9 @@ pub fn record_dynsym_slots(path: &str, slots: Vec<(u32, u32)>) {
 /// (FDE input offset -> output file offset of the emitted record) for one
 /// file's .eh_frame contributions.
 pub fn record_fde_slots(path: &str, slots: Vec<(u32, u64)>) {
-    let idx = match record_idx()
+    let Some(session) = session() else { return };
+    let idx = match session
+        .record_idx
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(path)
@@ -457,7 +574,8 @@ pub fn record_fde_slots(path: &str, slots: Vec<(u32, u64)>) {
         Some(&i) => i,
         None => return,
     };
-    RECORDS
+    session
+        .records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())[idx]
         .fde_slots = slots;
@@ -465,7 +583,9 @@ pub fn record_fde_slots(path: &str, slots: Vec<(u32, u64)>) {
 
 /// (input symbol index -> output symtab entry index) for one file.
 pub fn record_symtab_slots(path: &str, slots: Vec<(u32, u32)>) {
-    let idx = match record_idx()
+    let Some(session) = session() else { return };
+    let idx = match session
+        .record_idx
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(path)
@@ -473,7 +593,8 @@ pub fn record_symtab_slots(path: &str, slots: Vec<(u32, u32)>) {
         Some(&i) => i,
         None => return,
     };
-    RECORDS
+    session
+        .records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())[idx]
         .sym_slots = slots;
@@ -482,17 +603,149 @@ pub fn record_symtab_slots(path: &str, slots: Vec<(u32, u32)>) {
 /// True when the write phase should spend effort recording patch-support
 /// state that only the --incremental patcher consumes.
 pub fn incremental_recording() -> bool {
-    enabled() && INCREMENTAL.load(Ordering::Relaxed)
+    session().is_some_and(|session| session.incremental.load(Ordering::Relaxed))
+}
+
+pub fn incremental_enabled() -> bool {
+    session().is_some_and(|session| session.incremental.load(Ordering::Relaxed))
+}
+
+pub fn loaded_cache() -> Option<&'static Loaded> {
+    session().and_then(CacheSession::loaded)
+}
+
+/// Attach cached gc-precompute data to a pending input record.
+/// Returns false for inputs that are intentionally not cacheable.
+pub fn set_record_gcpre(path: &str, parts: GcPreParts) -> bool {
+    let Some(session) = session() else {
+        return false;
+    };
+    let Some(&index) = session
+        .record_idx
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(path)
+    else {
+        return false;
+    };
+    session
+        .records
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())[index]
+        .gcpre = Some(parts);
+    true
+}
+
+/// Attach one pass's merge scans while taking each pending-record lock once.
+/// Returns whether at least one cacheable record missed.
+pub fn append_record_merge_scans<'a>(
+    entries: impl Iterator<Item = (&'a str, MergeScanSec, bool)>,
+) -> bool {
+    let Some(session) = session() else {
+        return false;
+    };
+    let index = session
+        .record_idx
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut records = session
+        .records
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut any_miss = false;
+    for (path, section, hit) in entries {
+        let Some(&record_index) = index.get(path) else {
+            continue;
+        };
+        any_miss |= !hit;
+        records[record_index].mergescan.push(section);
+    }
+    any_miss
+}
+
+/// Add a parsed input to the set written by the teardown child.
+pub fn push_record(record: Record) {
+    let Some(session) = session() else { return };
+    let path = record.path;
+    let mut records = session
+        .records
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    records.push(record);
+    let index = records.len() - 1;
+    drop(records);
+    session
+        .record_idx
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(path, index);
+}
+
+pub fn direct_inputs() -> &'static [&'static str] {
+    session()
+        .and_then(|session| session.direct_inputs.get())
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+/// Owned teardown payload. Taking it also clears the path index so no stale
+/// record address survives a persist transition.
+pub struct PendingCacheData {
+    pub records: Vec<Record>,
+    pub notes: Vec<Note>,
+    pub misses: Vec<String>,
+}
+
+pub fn take_pending_cache_data() -> PendingCacheData {
+    let Some(session) = session() else {
+        return PendingCacheData {
+            records: Vec::new(),
+            notes: Vec::new(),
+            misses: Vec::new(),
+        };
+    };
+    let records = std::mem::take(
+        &mut *session
+            .records
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    session
+        .record_idx
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    let notes = std::mem::take(
+        &mut *session
+            .notes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let misses = std::mem::take(
+        &mut *session
+            .misses
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    PendingCacheData {
+        records,
+        notes,
+        misses,
+    }
 }
 
 pub fn enabled() -> bool {
-    WRITE_PATH.get().is_some()
+    session().is_some()
+}
+
+pub fn session() -> Option<&'static CacheSession> {
+    SESSION.get()
 }
 
 /// Resolve the cache location for this link and load any existing cache.
 /// Call once, before input expansion. Never fails: a missing, torn, or
 /// mismatched cache file reads as absent.
-pub fn init_for_output(output: &std::path::Path) {
+pub fn init_for_output(output: &std::path::Path, args_hash: u64, rename_args_hash: u64) {
     let path = match std::env::var_os("BALD_CACHE") {
         Some(v) if v == "0" || v == "off" => return,
         Some(v) => PathBuf::from(v),
@@ -502,9 +755,23 @@ pub fn init_for_output(output: &std::path::Path) {
             PathBuf::from(s)
         }
     };
-    let _ = OUTPUT_PATH.set(output.to_path_buf());
-    let _ = WRITE_PATH.set(path.clone());
-    let _ = LOADED.set(load(&path));
+    let loaded = load(&path);
+    // Zero is the disabled sentinel in the on-disk format. Preserve real
+    // hashes that happen to land there by nudging them during the one setup
+    // transition rather than relying on later setter ordering.
+    let args_hash = if args_hash == 0 { 1 } else { args_hash };
+    let rename_args_hash = if rename_args_hash == 0 {
+        1
+    } else {
+        rename_args_hash
+    };
+    let _ = SESSION.set(CacheSession::new(
+        path,
+        output.to_path_buf(),
+        loaded,
+        args_hash,
+        rename_args_hash,
+    ));
 }
 
 pub fn rd_u64(b: &[u8], off: usize) -> u64 {
@@ -753,11 +1020,31 @@ pub fn read_stable_patch_candidate(
     Some((data, after.1))
 }
 
-pub static LOOKUP_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static LOOKUP_MISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn record_lookup_hit() {
+    if let Some(session) = session() {
+        session.lookup_hits.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn record_lookup_miss() {
+    if let Some(session) = session() {
+        session.lookup_misses.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn lookup_counts() -> (u64, u64) {
+    session().map_or((0, 0), |session| {
+        (
+            session.lookup_hits.load(Ordering::Relaxed),
+            session.lookup_misses.load(Ordering::Relaxed),
+        )
+    })
+}
 
 pub fn set_recent_fast_relink(value: bool) {
-    let Some(path) = WRITE_PATH.get() else { return };
+    let Some(path) = session().map(CacheSession::cache_path) else {
+        return;
+    };
     if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
         let _ = write_at(&f, &[value as u8], HDR_RECENT_RELINK as u64);
     }
@@ -772,7 +1059,7 @@ pub fn set_recent_fast_relink(value: bool) {
 /// mtime final. Errors are ignored: a failed sync just means the fast
 /// path re-arms on the next link.
 pub fn sync_output() {
-    if let Some(out) = OUTPUT_PATH.get()
+    if let Some(out) = session().map(CacheSession::output_path)
         && let Ok(f) = std::fs::File::open(out)
     {
         let _ = f.sync_data();

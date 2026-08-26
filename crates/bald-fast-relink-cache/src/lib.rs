@@ -19,8 +19,7 @@ mod stat_sweep;
 pub use bald_fast_relink_plan::FastVerdict;
 use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_patch::PatchPlan;
-use bald_input_cache_state::{ARGS_HASH, LOADED, Loaded, OUTPUT_PATH, RENAME_ARGS_HASH, stat_path};
-use std::sync::atomic::Ordering;
+use bald_input_cache_state::{Loaded, args_identity, session, stat_path};
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
@@ -32,12 +31,16 @@ pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> Fas
     if std::env::var_os("BALD_NULL").is_some_and(|value| value == "0") {
         return Full;
     }
-    let (Some(Some(loaded)), Some(output)) = (LOADED.get(), OUTPUT_PATH.get()) else {
+    let Some(session) = session() else {
         fast_debug!("no loaded cache or output path");
         return Full;
     };
-    let args_hash = ARGS_HASH.load(Ordering::Relaxed);
-    let rename_args_hash = RENAME_ARGS_HASH.load(Ordering::Relaxed);
+    let Some(loaded) = session.loaded() else {
+        fast_debug!("no loaded cache or output path");
+        return Full;
+    };
+    let output = session.output_path();
+    let (args_hash, rename_args_hash) = args_identity();
     let strict_args_match = args_hash != 0 && loaded.args_hash == args_hash;
     let rename_args_match = !strict_args_match
         && args_hash != 0
@@ -119,8 +122,7 @@ fn output_is_current(loaded: &Loaded, output: &std::path::Path) -> bool {
 /// while the first warm check after every full link retains the established
 /// full-link pool construction order.
 pub fn recent_fast_relink() -> bool {
-    LOADED
-        .get()
-        .and_then(|loaded| loaded.as_ref())
+    session()
+        .and_then(|session| session.loaded())
         .is_some_and(|loaded| loaded.recent_relink)
 }

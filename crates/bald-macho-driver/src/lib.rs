@@ -5,7 +5,6 @@ use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
 use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_probe::{FastVerdict, cached_fast_relink};
-use bald_input_cache as cache;
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
 use bald_macho_link as macho_layout;
@@ -50,7 +49,6 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
         options: macho_args,
     } = request;
 
-    cache::init_for_output(output);
     if let FastVerdict::Null(plan) = cached_fast_relink(inputs) {
         commit_null(&plan);
         // chmod changes ctime, not the output identity used by the null-link

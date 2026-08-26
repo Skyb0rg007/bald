@@ -5,7 +5,16 @@ use bald_input_cache_fingerprint::{
     Fingerprint, PatchBlobInputs, decode_patch_blob, eh_records, encode_patch_blob, fingerprint,
     patch_blob_len, probe_hash,
 };
-use bald_input_cache_state::*;
+use bald_input_cache_state::{
+    ENTRY_LEN, GcPreParts, HDR_ARGS, HDR_BID_KIND, HDR_BID_LEN, HDR_BID_OFF, HDR_EXE_ID,
+    HDR_INCREMENTAL, HDR_LEN, HDR_NOTES_LEN, HDR_NOTES_OFF, HDR_OUT_DEV, HDR_OUT_INO,
+    HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, KEYS_LEN, Key, MAGIC, MergeScanSec, Note,
+    PendingCacheData, Record, append_record_merge_scans, args_identity, build_id_record,
+    cache_stale, direct_inputs, enabled, exe_identity, fast_relink_committed, incremental_enabled,
+    loaded_cache, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
+    record_lookup_hit, session, set_recent_fast_relink, set_record_gcpre, stat_path, sync_output,
+    take_pending_cache_data, write_at,
+};
 use bald_input_name::current_nh_keys;
 use bald_input_types::GsymMeta;
 
@@ -13,12 +22,13 @@ use bald_input_types::GsymMeta;
 /// in the teardown child after every successful full link; when `persist`
 /// is about to rewrite the whole cache this is redundant but harmless.
 pub fn finalize_output() {
-    if NULL_HIT.load(Ordering::Relaxed) {
+    if fast_relink_committed() {
         return;
     }
-    let (Some(cache_path), Some(out)) = (WRITE_PATH.get(), OUTPUT_PATH.get()) else {
+    let Some(session) = session() else {
         return;
     };
+    let (cache_path, out) = (session.cache_path(), session.output_path());
     sync_output();
     let Some((md, identity)) = stat_path(out) else {
         return;
@@ -45,7 +55,7 @@ pub fn lookup(
     strtab_len: u64,
     symtab_hash: u64,
 ) -> Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> {
-    let loaded = LOADED.get()?.as_ref()?;
+    let loaded = loaded_cache()?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
         && e.mtime_ns == key.mtime_ns
@@ -55,7 +65,7 @@ pub fn lookup(
         && e.symtab_hash == symtab_hash
         && e.meta.len() == (nsyms - first_global) as usize)
         .then(|| {
-            LOOKUP_HIT.fetch_add(1, Ordering::Relaxed);
+            record_lookup_hit();
             e.validated.store(true, Ordering::Release);
             (e.meta, e.sig, e.seclens)
         })
@@ -65,7 +75,7 @@ pub fn lookup(
 /// THIS run's parse. The Acquire pairing with lookup's Release makes the
 /// blob visible only after the validation that justifies it.
 pub fn gcpre(path: &str) -> Option<&'static [u8]> {
-    let loaded = LOADED.get()?.as_ref()?;
+    let loaded = loaded_cache()?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.gcpre.is_empty()).then_some(e.gcpre)
 }
@@ -77,28 +87,20 @@ pub fn record_gcpre(path: &str, parts: GcPreParts, hit: bool) {
     if !enabled() {
         return;
     }
-    let Some(&i) = record_idx()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(path)
-    else {
+    if !set_record_gcpre(path, parts) {
         // Not a cacheable file (archive member, DSO): no record, and no
         // staleness signal — a miss here recurs every link by design.
         return;
-    };
-    if !hit {
-        ANY_MISS.store(true, Ordering::Relaxed);
     }
-    RECORDS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())[i]
-        .gcpre = Some(parts);
+    if !hit {
+        mark_cache_stale();
+    }
 }
 
 /// The merge-fragment scan blob for a file that passed every validator
 /// during THIS run's parse (same gate as the gc tables).
 pub fn mergescan(path: &str) -> Option<&'static [u8]> {
-    let loaded = LOADED.get()?.as_ref()?;
+    let loaded = loaded_cache()?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.mergescan.is_empty()).then_some(e.mergescan)
 }
@@ -118,20 +120,8 @@ pub fn record_mergescan_batch<'a>(entries: impl Iterator<Item = (&'a str, MergeS
     if !enabled() {
         return;
     }
-    let idx = record_idx()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut recs = RECORDS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut any_miss = false;
-    for (path, sec, hit) in entries {
-        let Some(&i) = idx.get(path) else { continue };
-        any_miss |= !hit;
-        recs[i].mergescan.push(sec);
-    }
-    if any_miss {
-        ANY_MISS.store(true, Ordering::Relaxed);
+    if append_record_merge_scans(entries) {
+        mark_cache_stale();
     }
 }
 
@@ -167,12 +157,9 @@ pub fn record(input: &ParsedFileRecord) {
         return;
     }
     if !hit {
-        ANY_MISS.store(true, Ordering::Relaxed);
+        mark_cache_stale();
     }
-    let mut records = RECORDS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    records.push(Record {
+    push_record(Record {
         path: key.path,
         size: data.len() as u64,
         mtime_ns: key.mtime_ns,
@@ -191,20 +178,15 @@ pub fn record(input: &ParsedFileRecord) {
         fde_slots: Vec::new(),
         dynsym_slots: Vec::new(),
     });
-    let idx = records.len() - 1;
-    drop(records);
-    record_idx()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(key.path, idx);
 }
 
 /// Write the cache if anything changed. Runs in the teardown child, after
 /// the parent has been released — never on a link's critical path. All
 /// I/O errors are swallowed: the cache is an accelerator, not state.
 pub fn persist() {
-    let Some(path) = WRITE_PATH.get() else { return };
-    if NULL_HIT.load(Ordering::Relaxed) {
+    let Some(session) = session() else { return };
+    let path = session.cache_path();
+    if fast_relink_committed() {
         // A null link changed nothing; try_null_link already refreshed the
         // output mtime field in place.
         return;
@@ -214,59 +196,42 @@ pub fn persist() {
     // rewritten below.
     set_recent_fast_relink(false);
     sync_output();
-    let out_stat = OUTPUT_PATH
-        .get()
-        .and_then(|o| stat_path(o))
+    let out_stat = stat_path(session.output_path())
         .filter(|(metadata, _)| metadata.is_file())
         .map(|(_, identity)| identity);
-    let eff_args = if NULL_OK.load(Ordering::Relaxed) && out_stat.is_some() {
-        ARGS_HASH.load(Ordering::Relaxed)
+    let (args_hash, rename_args_hash) = args_identity();
+    let eff_args = if null_allowed() && out_stat.is_some() {
+        args_hash
     } else {
         0
     };
-    let eff_rename_args = if eff_args != 0 {
-        RENAME_ARGS_HASH.load(Ordering::Relaxed)
-    } else {
-        0
-    };
+    let eff_rename_args = if eff_args != 0 { rename_args_hash } else { 0 };
     // A rewrite is due when any input changed, or the stored null-path
     // state (args hash, notes) doesn't describe this invocation. Otherwise
     // only the output's identity moved — patch it in place.
-    let stored = LOADED.get().and_then(|o| o.as_ref());
-    let needs_rewrite = ANY_MISS.load(Ordering::Relaxed)
+    let stored = loaded_cache();
+    let needs_rewrite = cache_stale()
         || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0));
     if !needs_rewrite {
         // Nothing structural changed; finalize_output (called by teardown
         // right after) re-stamps the output identity in place.
         return;
     }
-    let records = std::mem::take(
-        &mut *RECORDS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
-    record_idx()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
-    let mut notes = std::mem::take(
-        &mut *NOTES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
+    let PendingCacheData {
+        records,
+        mut notes,
+        mut misses,
+    } = take_pending_cache_data();
     notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     notes.dedup_by(|a, b| a.path == b.path);
-    let mut misses = std::mem::take(
-        &mut *MISSES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
     misses.sort_unstable();
     misses.dedup();
     if records.is_empty() && eff_args == 0 {
         return;
     }
     let count = records.len();
+    let incremental = incremental_enabled();
+    let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables();
     let paths_off = HDR_LEN + KEYS_LEN + count * ENTRY_LEN;
     let paths_len: usize = records.iter().map(|r| r.path.len()).sum();
     let mut meta_off = (paths_off + paths_len).next_multiple_of(align_of::<GsymMeta>());
@@ -292,14 +257,14 @@ pub fn persist() {
                 r.jobs.len(),
                 r.sym_slots.len(),
                 r.dynsym_slots.len(),
-                INCREMENTAL.load(Ordering::Relaxed),
+                incremental,
             )
         });
         entry_meta_offs.push((m, sg, sl, gp, gp_len, ms, ms_len, pb, pb_len));
         meta_off = (pb + pb_len).next_multiple_of(8);
     }
     let notes_off = meta_off.next_multiple_of(8);
-    let direct_inputs = DIRECT_INPUTS.get().map(Vec::as_slice).unwrap_or(&[]);
+    let direct_inputs = direct_inputs();
     let notes_len = notes_encoded_len(&notes, &misses, direct_inputs);
     let total = notes_off + notes_len;
     let mut buf = vec![0u8; total];
@@ -317,13 +282,12 @@ pub fn persist() {
     buf[HDR_OUT_DEV..HDR_OUT_DEV + 8].copy_from_slice(&odev.to_le_bytes());
     buf[HDR_NOTES_OFF..HDR_NOTES_OFF + 8].copy_from_slice(&(notes_off as u64).to_le_bytes());
     buf[HDR_NOTES_LEN..HDR_NOTES_LEN + 8].copy_from_slice(&(notes_len as u64).to_le_bytes());
-    buf[HDR_BID_OFF..HDR_BID_OFF + 8]
-        .copy_from_slice(&BID_OFF.load(Ordering::Relaxed).to_le_bytes());
+    let (build_id_offset, build_id_len, build_id_kind) = build_id_record();
+    buf[HDR_BID_OFF..HDR_BID_OFF + 8].copy_from_slice(&build_id_offset.to_le_bytes());
     buf[HDR_EXE_ID..HDR_EXE_ID + 8].copy_from_slice(&exe_identity().to_le_bytes());
-    buf[HDR_BID_LEN..HDR_BID_LEN + 4]
-        .copy_from_slice(&BID_LEN.load(Ordering::Relaxed).to_le_bytes());
-    buf[HDR_BID_KIND] = BID_KIND.load(Ordering::Relaxed);
-    buf[HDR_INCREMENTAL] = INCREMENTAL.load(Ordering::Relaxed) as u8;
+    buf[HDR_BID_LEN..HDR_BID_LEN + 4].copy_from_slice(&build_id_len.to_le_bytes());
+    buf[HDR_BID_KIND] = build_id_kind;
+    buf[HDR_INCREMENTAL] = incremental as u8;
     notes_encode_into(
         &notes,
         &misses,
@@ -381,11 +345,11 @@ pub fn persist() {
                     symtab_slots: &r.sym_slots,
                     dynsym_slots: &r.dynsym_slots,
                     fde_slots: &r.fde_slots,
-                    incremental: INCREMENTAL.load(Ordering::Relaxed),
+                    incremental,
                     data: r.data,
-                    has_dynsym: HAS_DYNSYM.load(Ordering::Relaxed),
-                    symtab_off: SYMTAB_OFF.load(Ordering::Relaxed),
-                    dynsym_off: DYNSYM_OFF.load(Ordering::Relaxed),
+                    has_dynsym,
+                    symtab_off,
+                    dynsym_off,
                 },
                 &mut buf[pboff..pboff + pblen],
             );
