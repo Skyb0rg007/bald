@@ -455,6 +455,186 @@ fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
     Vec::leak(out)
 }
 
+fn expand_object(path: &'static str, data: &'static [u8], mtime_ns: u64) -> Result<RawGroup> {
+    match parse_object_or_lto(
+        path,
+        data,
+        cache::enabled().then_some(cache::Key { path, mtime_ns }),
+    )? {
+        Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
+        None => {
+            let (symbols, metadata, _, summary_known) = scan_member_retained(path, data)?;
+            Ok(RawGroup::One(
+                RawInput::Lto(arena_box(LtoUnit {
+                    name: path,
+                    data,
+                    syms: summary_known.then_some(symbols),
+                    meta: metadata,
+                    lazy: false,
+                })),
+                data.len() as u64,
+            ))
+        }
+    }
+}
+
+fn expand_archive(
+    path: &'static str,
+    data: &'static [u8],
+    thin: bool,
+    whole_archive: bool,
+) -> Result<RawGroup> {
+    let archive::ExpandedArchive {
+        members,
+        member_bytes,
+    } = archive::parse_archive_with_stats(path, data, thin)?;
+    let min_len = if !thin
+        && !members.is_empty()
+        && rayon::current_num_threads() > 32
+        && data.len() / members.len() <= archive::TINY_MEMBER_BYTES
+    {
+        256
+    } else {
+        32
+    };
+    let scan_rmeta = std::env::var_os("BALD_SCAN_RMETA").is_some_and(|value| value == "1");
+    let rust_rlib = path.ends_with(".rlib");
+    members
+        .into_par_iter()
+        .with_min_len(min_len)
+        .map(|member| {
+            if whole_archive {
+                return Ok(match parse_object_or_lto(member.name, member.data, None)? {
+                    Some(object) => RawInput::Object(object),
+                    None => {
+                        let (symbols, metadata, _, summary_known) =
+                            scan_member_retained(member.name, member.data)?;
+                        RawInput::Lto(arena_box(LtoUnit {
+                            name: member.name,
+                            data: member.data,
+                            syms: summary_known.then_some(symbols),
+                            meta: metadata,
+                            lazy: false,
+                        }))
+                    }
+                });
+            }
+            if rust_rlib && !scan_rmeta && member.name.ends_with("(lib.rmeta)") {
+                return Ok(RawInput::Member(arena_box(MemberUnit {
+                    name: member.name,
+                    data: member.data,
+                    syms: &[],
+                    meta: &[],
+                })));
+            }
+            let (symbols, metadata, lto, summary_known) =
+                scan_member_retained(member.name, member.data)?;
+            if lto {
+                return Ok(RawInput::Lto(arena_box(LtoUnit {
+                    name: member.name,
+                    data: member.data,
+                    syms: summary_known.then_some(symbols),
+                    meta: metadata,
+                    lazy: true,
+                })));
+            }
+            Ok(RawInput::Member(arena_box(MemberUnit {
+                name: member.name,
+                data: member.data,
+                syms: symbols,
+                meta: metadata,
+            })))
+        })
+        .collect::<Result<_>>()
+        .map(|units| RawGroup::Many(units, member_bytes))
+}
+
+fn expand_shared_object(
+    path: &'static str,
+    dso_name: Option<&'static str>,
+    as_needed: bool,
+    data: &'static [u8],
+    static_mode: bool,
+) -> Result<RawGroup> {
+    if static_mode {
+        bail!("{path}: cannot link a shared object with -static");
+    }
+    let data = if elf32::is_elf32(data) {
+        elf32::widen(path, data)?
+    } else {
+        data
+    };
+    Ok(RawGroup::One(
+        RawInput::Dso(bald_dynamic::SharedObject::parse(
+            path.to_string(),
+            dso_name.unwrap_or(path),
+            data,
+            as_needed,
+        )?),
+        0,
+    ))
+}
+
+fn expand_input_script(
+    path: &'static str,
+    data: &'static [u8],
+    as_needed: bool,
+    whole_archive: bool,
+    context: &ExpansionContext<'_>,
+    depth: u32,
+) -> Result<RawGroup> {
+    let Some(script) = parse_input_script(data) else {
+        bail!("{path}: unrecognized file type");
+    };
+    if script.sections.is_some() {
+        bail!(
+            "{path}: this linker script has a SECTIONS command; pass it as \
+             `-T {path}` so its layout applies"
+        );
+    }
+    let entries = script.inputs.into_iter().map(|input| ScriptEntry {
+        path: input.path,
+        as_needed: input.as_needed,
+    });
+    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
+    let mut units = Vec::new();
+    let mut object_bytes = 0u64;
+    for entry in entries {
+        let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
+            find_library(lib, context.lib_dirs, context.static_mode)?
+        } else {
+            let direct = PathBuf::from(&entry.path);
+            if direct.is_absolute() {
+                probe(direct).unwrap_or_else(|path| path)
+            } else {
+                probe(parent.join(&entry.path)).unwrap_or_else(|_| {
+                    context
+                        .lib_dirs
+                        .iter()
+                        .map(|dir| dir.join(&entry.path))
+                        .find_map(|candidate| probe(candidate).ok())
+                        .unwrap_or(direct)
+                })
+            }
+        };
+        let group = expand_path(
+            ExpansionPath {
+                path: leak_path(resolved),
+                dso_name: None,
+                as_needed: as_needed || entry.as_needed,
+                whole_archive,
+                binary: false,
+                lazy: false,
+            },
+            context,
+            depth + 1,
+        )?;
+        object_bytes = object_bytes.saturating_add(group.object_bytes());
+        group.push_into(&mut units);
+    }
+    Ok(RawGroup::Many(units, object_bytes))
+}
+
 fn expand_path(
     input: ExpansionPath,
     context: &ExpansionContext<'_>,
@@ -467,144 +647,18 @@ fn expand_path(
         whole_archive,
         ..
     } = input;
-    let lib_dirs = context.lib_dirs;
-    let static_mode = context.static_mode;
     let prefer_known_len = context.prefer_known_len;
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
     let (data, mtime_ns) = mmap_input_meta_mode(Path::new(path), prefer_known_len)?;
     match detect_kind(data) {
-        // `.gnu.lto_*` objects defer to the plugin claim pass; everything
-        // else parses right here, while the just-read bytes are hot. The
-        // path IS the display name — no copy, no UTF-8 revalidation — and
-        // one fused walk both classifies and parses. Whole regular files
-        // carry a cache key (path + mtime); archive members don't — the
-        // warm-relink hash cache only covers standalone objects.
-        // The key is only worth carrying when the cache exists: the probe it
-        // gates hashes the whole symtab + shstrtab per file (both to serve
-        // cached tables AND to record fresh ones), which is pure waste under
-        // BALD_CACHE=0.
-        Kind::Object => match parse_object_or_lto(
-            path,
-            data,
-            cache::enabled().then_some(cache::Key { path, mtime_ns }),
-        )? {
-            Some(obj) => Ok(RawGroup::One(RawInput::Object(obj), data.len() as u64)),
-            None => Ok(RawGroup::One(
-                {
-                    let (syms, meta, _, summary_known) = scan_member_retained(path, data)?;
-                    RawInput::Lto(arena_box(LtoUnit {
-                        name: path,
-                        data,
-                        syms: summary_known.then_some(syms),
-                        meta,
-                        lazy: false,
-                    }))
-                },
-                data.len() as u64,
-            )),
-        },
-        Kind::Archive | Kind::ThinArchive => {
-            let thin = detect_kind(data) == Kind::ThinArchive;
-            // Per-member work (summary scan, or full parse under
-            // --whole-archive) fans out: a single big archive would otherwise
-            // hold one worker while the rest idle.
-            let archive::ExpandedArchive {
-                members,
-                member_bytes,
-            } = archive::parse_archive_with_stats(path, data, thin)?;
-            let min_len = if !thin
-                && !members.is_empty()
-                && rayon::current_num_threads() > 32
-                && data.len() / members.len() <= archive::TINY_MEMBER_BYTES
-            {
-                256
-            } else {
-                32
-            };
-            let scan_rmeta = std::env::var_os("BALD_SCAN_RMETA").is_some_and(|v| v == "1");
-            let rust_rlib = path.ends_with(".rlib");
-            members
-                .into_par_iter()
-                .with_min_len(min_len)
-                .map(|m| {
-                    if whole_archive {
-                        return Ok(match parse_object_or_lto(m.name, m.data, None)? {
-                            Some(obj) => RawInput::Object(obj),
-                            None => {
-                                let (syms, meta, _, summary_known) =
-                                    scan_member_retained(m.name, m.data)?;
-                                RawInput::Lto(arena_box(LtoUnit {
-                                    name: m.name,
-                                    data: m.data,
-                                    syms: summary_known.then_some(syms),
-                                    meta,
-                                    lazy: false,
-                                }))
-                            }
-                        });
-                    }
-                    // rustc puts one metadata-only ELF member named
-                    // `lib.rmeta` in every rlib. It has no global symbols and
-                    // SHF_EXCLUDE keeps its payload out of the link, so it can
-                    // never trigger archive extraction. Mise has 795 of these
-                    // (568 MB of payload in total); represent them by the same
-                    // empty lazy summary without walking their ELF headers.
-                    if rust_rlib && !scan_rmeta && m.name.ends_with("(lib.rmeta)") {
-                        return Ok(RawInput::Member(arena_box(MemberUnit {
-                            name: m.name,
-                            data: m.data,
-                            syms: &[],
-                            meta: &[],
-                        })));
-                    }
-                    // One header walk yields both the LTO verdict and the
-                    // extraction-fixpoint summary.
-                    let (syms, meta, lto, summary_known) = scan_member_retained(m.name, m.data)?;
-                    if lto {
-                        return Ok(RawInput::Lto(arena_box(LtoUnit {
-                            name: m.name,
-                            data: m.data,
-                            syms: summary_known.then_some(syms),
-                            meta,
-                            lazy: true,
-                        })));
-                    }
-                    Ok(RawInput::Member(arena_box(MemberUnit {
-                        name: m.name,
-                        data: m.data,
-                        syms,
-                        meta,
-                    })))
-                })
-                .collect::<Result<_>>()
-                .map(|units| RawGroup::Many(units, member_bytes))
-        }
+        Kind::Object => expand_object(path, data, mtime_ns),
+        Kind::Archive => expand_archive(path, data, false, whole_archive),
+        Kind::ThinArchive => expand_archive(path, data, true, whole_archive),
         Kind::SharedObject => {
-            if static_mode {
-                bail!("{path}: cannot link a shared object with -static");
-            }
-            // A 32-bit library is widened like a 32-bit object: the reader
-            // below wants a symbol table and a `.dynamic`, not a width.
-            let data = if elf32::is_elf32(data) {
-                elf32::widen(path, data)?
-            } else {
-                data
-            };
-            Ok(RawGroup::One(
-                RawInput::Dso(bald_dynamic::SharedObject::parse(
-                    path.to_string(),
-                    dso_name.unwrap_or(path),
-                    data,
-                    as_needed,
-                )?),
-                0,
-            ))
+            expand_shared_object(path, dso_name, as_needed, data, context.static_mode)
         }
-        // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
-        // so the linker plugin can claim it and hand back machine code. Only if
-        // no plugin claims it does `parse_object` reject it (in materialize).
         Kind::Bitcode => Ok(RawGroup::One(
             RawInput::Lto(arena_box(LtoUnit {
                 name: path,
@@ -615,73 +669,7 @@ fn expand_path(
             })),
             data.len() as u64,
         )),
-        Kind::Unknown => {
-            // glibc ships tiny ld scripts as .a stubs, e.g.
-            // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the
-            // GROUP/INPUT file-list subset; anything else is an error.
-            let Some(script) = parse_input_script(data) else {
-                bail!("{path}: unrecognized file type");
-            };
-            // A script that lays the image out has to be seen before layout
-            // runs, which means the command line has to say so. Reading it
-            // here and using only its file list would apply half of it.
-            if script.sections.is_some() {
-                bail!(
-                    "{path}: this linker script has a SECTIONS command; pass it as \
-                     `-T {path}` so its layout applies"
-                );
-            }
-            let entries: Vec<ScriptEntry> = script
-                .inputs
-                .into_iter()
-                .map(|i| ScriptEntry {
-                    path: i.path,
-                    as_needed: i.as_needed,
-                })
-                .collect();
-            let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
-            let mut out = Vec::new();
-            let mut object_bytes = 0u64;
-            for entry in entries {
-                let p = if let Some(lib) = entry.path.strip_prefix("-l") {
-                    find_library(lib, lib_dirs, static_mode)?
-                } else {
-                    let direct = PathBuf::from(&entry.path);
-                    if direct.is_absolute() {
-                        match probe(direct) {
-                            Ok(p) => p,
-                            Err(p) => p, // fails at open with the right error
-                        }
-                    } else {
-                        // Bare names resolve against the script's directory,
-                        // then the library search path (GNU ld semantics).
-                        match probe(parent.join(&entry.path)) {
-                            Ok(rel) => rel,
-                            Err(_) => lib_dirs
-                                .iter()
-                                .map(|d| d.join(&entry.path))
-                                .find_map(|p| probe(p).ok())
-                                .unwrap_or(direct),
-                        }
-                    }
-                };
-                let group = expand_path(
-                    ExpansionPath {
-                        path: leak_path(p),
-                        dso_name: None,
-                        as_needed: as_needed || entry.as_needed,
-                        whole_archive,
-                        binary: false,
-                        lazy: false,
-                    },
-                    context,
-                    depth + 1,
-                )?;
-                object_bytes = object_bytes.saturating_add(group.object_bytes());
-                group.push_into(&mut out);
-            }
-            Ok(RawGroup::Many(out, object_bytes))
-        }
+        Kind::Unknown => expand_input_script(path, data, as_needed, whole_archive, context, depth),
     }
 }
 
