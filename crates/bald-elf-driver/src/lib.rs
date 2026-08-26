@@ -112,7 +112,12 @@ pub fn link(
     // Both cost milliseconds where the full link costs tens to hundreds;
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
-    if let Some(result) = complete_fast_relink(cached_fast_relink(args), args, &mut timer) {
+    if let Some(result) = complete_fast_relink(
+        cached_fast_relink(&args.inputs),
+        &args.output,
+        args.stats,
+        &mut timer,
+    ) {
         return result;
     }
     // The fast path declined, so the link is real: the pool is worth its
@@ -256,8 +261,8 @@ fn link_full_two_stage(
         let verdict = precreated_post_pool
             .as_ref()
             .expect("automatic deferred bootstrap requires a precreated post pool")
-            .install(|| cached_fast_relink(args));
-        if let Some(result) = complete_fast_relink(verdict, args, timer) {
+            .install(|| cached_fast_relink(&args.inputs));
+        if let Some(result) = complete_fast_relink(verdict, &args.output, args.stats, timer) {
             if let Some(post_pool) = precreated_post_pool.take() {
                 std::mem::forget(post_pool);
             }
@@ -272,8 +277,8 @@ fn link_full_two_stage(
     // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
     if check_fast_relink && !defer_bootstrap {
-        let verdict = bootstrap_pool.install(|| cached_fast_relink(args));
-        if let Some(result) = complete_fast_relink(verdict, args, timer) {
+        let verdict = bootstrap_pool.install(|| cached_fast_relink(&args.inputs));
+        if let Some(result) = complete_fast_relink(verdict, &args.output, args.stats, timer) {
             // These are one-shot process resources. Teardown before the main
             // process notifies its caller would put an executor implementation
             // detail back on the null/patch critical path.

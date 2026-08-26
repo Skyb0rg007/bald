@@ -303,7 +303,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // ELF-shaped in-place edit of the output and there is no Mach-O patcher,
     // so it falls through to the full link.
     cache::init_for_output(&args.output);
-    if matches!(cached_fast_relink(args), cache::FastVerdict::Null) {
+    if matches!(cached_fast_relink(&args.inputs), cache::FastVerdict::Null) {
         // The verdict rests on the output's size, mtime, inode and device —
         // none of which a `chmod` touches, since that moves ctime only. So an
         // output whose executable bit was cleared would be left that way, and

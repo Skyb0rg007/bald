@@ -109,7 +109,7 @@ fn main() {
         let mut rename = strict;
         let hash_byte =
             |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
-        let mut direct_inputs = direct_input_paths(&parsed);
+        let mut direct_inputs = direct_input_paths(&parsed.inputs);
         let mut next_direct = direct_inputs.next();
         for a in &argv {
             // GCC's driver passes the LTO plugin a fresh temp path every
@@ -355,7 +355,7 @@ fn main() {
                 let _ = std::fs::remove_file(p);
             }
             if bald_input_cache::needs_direct_inputs() {
-                bald_input_cache::set_direct_inputs(direct_input_paths(&parsed).collect());
+                bald_input_cache::set_direct_inputs(direct_input_paths(&parsed.inputs).collect());
             }
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
