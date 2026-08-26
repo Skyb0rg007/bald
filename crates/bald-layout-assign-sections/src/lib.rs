@@ -91,6 +91,561 @@ pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     Ok(())
 }
 
+fn order_sections(
+    outsecs: &mut [OutputSection],
+    placements: &[&mut [Placement]],
+    opts: &Options<'_>,
+) -> Result<(Vec<u32>, Vec<i64>)> {
+    for osec in &mut *outsecs {
+        osec.rank = section_rank(osec.name, osec.flags, osec.sh_type);
+    }
+    let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
+    let mut script_anchors = Vec::new();
+    match opts.script {
+        // Script order, with the sections it never named slotted in by their
+        // ordinary rank (see `script::order_keys`).
+        Some(sc) if sc.insert().is_none() => {
+            report_orphans(sc, outsecs, placements, opts)?;
+            let keys = script::order_keys(sc, outsecs);
+            script_anchors = script::anchors(&keys);
+            order.sort_by_key(|&i| keys[i as usize]);
+        }
+        // An INSERT script only adds sections: rank the image as usual, then
+        // move the script's own sections to where its INSERT points.
+        script => {
+            order.sort_by_key(|&i| {
+                let s = &outsecs[i as usize];
+                (s.rank, s.name)
+            });
+            if let Some(sc) = script {
+                script::insert_order(sc, outsecs, &mut order);
+            }
+        }
+    }
+
+    // The TLS template image must start aligned to the whole segment's
+    // alignment (e.g. .tbss may be more aligned than .tdata), or TP-relative
+    // offsets computed from align_up(vaddr + memsz, align) would be wrong at
+    // runtime.
+    let tls_align = outsecs
+        .iter()
+        .filter(|s| s.flags & SHF_TLS != 0)
+        .map(|s| s.align)
+        .max();
+    if let Some(align) = tls_align
+        && let Some(&first) = order
+            .iter()
+            .find(|&&i| outsecs[i as usize].flags & SHF_TLS != 0)
+    {
+        let osec = &mut outsecs[first as usize];
+        osec.align = osec.align.max(align);
+    }
+    Ok((order, script_anchors))
+}
+
+fn report_orphans(
+    sc: &bald_script::Sections,
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+    opts: &Options<'_>,
+) -> Result<()> {
+    if matches!(
+        opts.orphan_handling,
+        bald_args_elf::OrphanHandling::Place | bald_args_elf::OrphanHandling::Discard
+    ) {
+        return Ok(());
+    }
+
+    // Only sections an input section actually landed in: the rest are the
+    // linker's own, which no script could have named.
+    let mut fed = vec![false; outsecs.len()];
+    for file in placements {
+        for p in file.iter() {
+            if let Some(slot) = fed.get_mut(p.out_sec as usize) {
+                *slot = true;
+            }
+        }
+    }
+    let orphans = script::orphans(sc, outsecs, &fed);
+    let fatal = opts.orphan_handling == bald_args_elf::OrphanHandling::Error;
+    for name in &orphans {
+        let name = String::from_utf8_lossy(name);
+        if fatal {
+            eprintln!("bald: error: orphan section `{name}' is not named by the script");
+        } else {
+            bald_args_diagnostics::warn(format_args!(
+                "orphan section `{name}' is not named by the script"
+            ));
+        }
+    }
+    if fatal && !orphans.is_empty() {
+        bail!(
+            "{} orphan section(s) the script does not name (--orphan-handling=error)",
+            orphans.len()
+        );
+    }
+    Ok(())
+}
+
+fn script_object_symbols(
+    sc: Option<&bald_script::Sections>,
+    resolution: &Resolution,
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+) -> FxHashMap<Vec<u8>, script::ObjSym> {
+    let Some(sc) = sc else {
+        return FxHashMap::default();
+    };
+    sc.symbol_refs()
+        .into_iter()
+        .filter_map(|name| {
+            let g = resolution.lookup(name.as_bytes())?;
+            let value = match g.def {
+                Definition::Absolute(value) => script::ObjSym::Abs(value),
+                Definition::Section(reference) => {
+                    let object = &files[reference.file as usize];
+                    let symbol = object.symbols.get(reference.sym as usize)?;
+                    if symbol.st_shndx == SHN_ABS {
+                        script::ObjSym::Abs(symbol.st_value)
+                    } else {
+                        let placement =
+                            placements[reference.file as usize].get(symbol.st_shndx as usize)?;
+                        if placement.out_sec >= MERGE_SEC {
+                            return None;
+                        }
+                        script::ObjSym::Sec {
+                            sec: placement.out_sec,
+                            off: placement.offset + symbol.st_value,
+                            file: reference.file,
+                            shndx: symbol.st_shndx as u32,
+                            val: symbol.st_value,
+                        }
+                    }
+                }
+                _ => return None,
+            };
+            Some((name.as_bytes().to_vec(), value))
+        })
+        .collect()
+}
+
+fn build_load_segments(
+    outsecs: &[OutputSection],
+    order: &[u32],
+    opts: &Options<'_>,
+    scripted: bool,
+) -> (Vec<Segment>, bool) {
+    let one_segment = opts.magic != bald_args_elf::Magic::Normal;
+    let mut segments: Vec<Segment> = Vec::new();
+    if !scripted {
+        for (pos, &i) in order.iter().enumerate() {
+            // Non-alloc sections (a strict suffix, by rank) join no segment.
+            if outsecs[i as usize].flags & SHF_ALLOC == 0 {
+                continue;
+            }
+            let perm = match outsecs[i as usize].perm() {
+                PF_R if !opts.rosegment => PF_R | PF_X,
+                p => p,
+            };
+            if one_segment {
+                match segments.last_mut() {
+                    Some(seg) => {
+                        seg.last = pos;
+                        seg.flags |= perm;
+                    }
+                    None => segments.push(empty_segment(perm, pos)),
+                }
+                continue;
+            }
+            // A section placed by hand starts its own LOAD segment even when
+            // its permissions match the previous one.
+            let placed = opts
+                .section_start
+                .iter()
+                .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name);
+            match segments.last_mut() {
+                Some(seg) if seg.flags == perm && !placed => seg.last = pos,
+                _ => segments.push(empty_segment(perm, pos)),
+            }
+        }
+    }
+
+    // The first LOAD carries the readable ELF and program headers. Any later
+    // executable LOAD can be made execute-only.
+    if opts.execute_only {
+        let mut demoted = false;
+        for (i, seg) in segments.iter_mut().enumerate() {
+            if i > 0 && seg.flags == PF_R | PF_X {
+                seg.flags = PF_X;
+                demoted = true;
+            }
+        }
+        if !demoted {
+            bald_args_diagnostics::warn(format_args!(
+                "--execute-only: the only executable segment also carries the ELF headers, \
+                 which the loader must read; it stays readable"
+            ));
+        }
+    }
+    (segments, one_segment)
+}
+
+fn empty_segment(flags: u32, pos: usize) -> Segment {
+    Segment {
+        flags,
+        first: pos,
+        last: pos,
+        vaddr: 0,
+        paddr: 0,
+        offset: 0,
+        filesz: 0,
+        memsz: 0,
+    }
+}
+
+fn validate_section_addresses(
+    outsecs: &[OutputSection],
+    order: &[u32],
+    opts: &Options<'_>,
+) -> Result<()> {
+    if !opts.check_sections {
+        return Ok(());
+    }
+    let mut placed: Vec<u32> = order
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let section = &outsecs[i as usize];
+            section.flags & SHF_ALLOC != 0
+                && section.size != 0
+                // A TLS NOBITS section is a thread-block image, not a range
+                // of the address space, so it overlaps by design.
+                && !(section.flags & SHF_TLS != 0 && section.is_nobits())
+        })
+        .collect();
+    placed.sort_by_key(|&i| outsecs[i as usize].addr);
+    let overlay_of = |i: u32| -> Option<u32> {
+        opts.script
+            .and_then(|sc| sc.output(outsecs[i as usize].name))
+            .and_then(|os| os.overlay)
+    };
+    for pair in placed.windows(2) {
+        let (a, b) = (&outsecs[pair[0] as usize], &outsecs[pair[1] as usize]);
+        if overlay_of(pair[0]).is_some() && overlay_of(pair[0]) == overlay_of(pair[1]) {
+            continue;
+        }
+        if a.addr + a.size > b.addr {
+            bail!(
+                "section {} VMA [{:016x},{:016x}] overlaps section {} VMA [{:016x},{:016x}]",
+                String::from_utf8_lossy(a.name),
+                a.addr,
+                a.addr + a.size - 1,
+                String::from_utf8_lossy(b.name),
+                b.addr,
+                b.addr + b.size - 1,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
+    if !outsecs.iter().any(|section| section.flags & SHF_TLS != 0) {
+        return (None, 0);
+    }
+    let mut tls = TlsInfo {
+        vaddr: u64::MAX,
+        offset: 0,
+        filesz: 0,
+        memsz: 0,
+        align: 1,
+    };
+    let mut filesz_end = 0;
+    let mut memsz_end = 0;
+    for section in outsecs.iter().filter(|s| s.flags & SHF_TLS != 0) {
+        if section.addr < tls.vaddr {
+            tls.vaddr = section.addr;
+            tls.offset = section.offset;
+        }
+        tls.align = tls.align.max(section.align);
+        memsz_end = memsz_end.max(section.addr + section.size);
+        if !section.is_nobits() {
+            filesz_end = filesz_end.max(section.addr + section.size);
+        }
+    }
+    tls.filesz = filesz_end.saturating_sub(tls.vaddr);
+    tls.memsz = memsz_end - tls.vaddr;
+    let tp_addr = match arch {
+        Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
+        Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
+        Arch::Riscv64 => tls.vaddr,
+    };
+    (Some(tls), tp_addr)
+}
+
+struct AddressInputs<'a, 'opts> {
+    opts: &'a Options<'opts>,
+    resolution: &'a Resolution,
+    order: &'a [u32],
+    script_dots: &'a [(u32, u32, u64)],
+    script_objsyms: &'a FxHashMap<Vec<u8>, script::ObjSym>,
+    base: u64,
+    page: u64,
+    headers_size: u64,
+    relro_enabled: bool,
+}
+
+struct AssignedAddresses {
+    segments: Vec<Segment>,
+    vaddr: u64,
+    file_data_end: u64,
+    common_sec_base: Option<(u32, u64)>,
+    script_writes: Vec<ScriptWrite>,
+    script_syms: FxHashMap<Vec<u8>, u64>,
+    script_phdrs: Option<Vec<Phdr>>,
+    script_regions: Vec<(String, u64, u64, u64)>,
+    relro_addr: u64,
+    relro_offset: u64,
+    relro_size: u64,
+}
+
+fn assign_addresses(
+    inputs: AddressInputs<'_, '_>,
+    outsecs: &mut [OutputSection],
+    placements: &mut [&'static mut [Placement]],
+    mut segments: Vec<Segment>,
+    script_plan: Option<script::Plan>,
+    mut script_data: Vec<(u32, u32, u64, u8)>,
+    mut script_fills: Vec<ScriptWrite>,
+) -> Result<AssignedAddresses> {
+    let AddressInputs {
+        opts,
+        resolution,
+        order,
+        script_dots,
+        script_objsyms,
+        base,
+        page,
+        headers_size,
+        relro_enabled,
+    } = inputs;
+    let mut vaddr = base + headers_size;
+    let mut off = headers_size;
+    let mut relro_start = None;
+    let mut relro_end = 0;
+    let mut script_phdrs = None;
+    let mut script_regions = Vec::new();
+    let mut script_relro = None;
+    let mut common_sec_base = None;
+
+    let script_syms = if let Some(plan) = script_plan {
+        segments = plan.segments;
+        off = plan.file_off;
+        vaddr = plan.image_end;
+        script_phdrs = plan.phdrs;
+        script_regions = plan.regions;
+        script_relro = plan.relro;
+        script_data = plan.replayed.data;
+        script_fills = plan.replayed.fills;
+        common_sec_base = plan.replayed.commons_base;
+        plan.symbols
+    } else {
+        layout_builtin_segments(BuiltinLayout {
+            outsecs,
+            order,
+            segments: &mut segments,
+            opts,
+            base,
+            page,
+            relro_enabled,
+            vaddr: &mut vaddr,
+            off: &mut off,
+            relro_start: &mut relro_start,
+            relro_end: &mut relro_end,
+        })?;
+        match opts.script {
+            Some(sc) => script::symbols(
+                script::ScriptLayoutInputs {
+                    sections: sc,
+                    order,
+                    script_dots,
+                    object_symbols: script_objsyms,
+                    provided_symbols: &provided_syms(sc, resolution),
+                    base,
+                    page,
+                },
+                outsecs,
+                placements,
+                headers_size,
+            )?,
+            None => Default::default(),
+        }
+    };
+
+    if let Some(sc) = opts.script {
+        script_fills.extend(script::data_writes(
+            sc,
+            outsecs,
+            &script_syms,
+            script_objsyms,
+            &script_data,
+            page,
+            headers_size,
+        )?);
+    }
+    let (relro_addr, relro_size) = match (script_relro, relro_start) {
+        (Some(region), _) => region,
+        (None, Some(start)) => (start, align_up(relro_end, page) - start),
+        (None, None) => (0, 0),
+    };
+    let relro_offset = outsecs
+        .iter()
+        .find(|section| {
+            section.flags & SHF_ALLOC != 0
+                && !section.is_nobits()
+                && section.addr <= relro_addr
+                && relro_addr < section.addr + section.size
+        })
+        .map(|section| section.offset + (relro_addr - section.addr))
+        .unwrap_or(relro_addr.saturating_sub(base));
+
+    layout_non_allocated_sections(outsecs, order, &mut off);
+    Ok(AssignedAddresses {
+        segments,
+        vaddr,
+        file_data_end: off,
+        common_sec_base,
+        script_writes: script_fills,
+        script_syms,
+        script_phdrs,
+        script_regions,
+        relro_addr,
+        relro_offset,
+        relro_size,
+    })
+}
+
+struct BuiltinLayout<'a, 'opts> {
+    outsecs: &'a mut [OutputSection],
+    order: &'a [u32],
+    segments: &'a mut [Segment],
+    opts: &'a Options<'opts>,
+    base: u64,
+    page: u64,
+    relro_enabled: bool,
+    vaddr: &'a mut u64,
+    off: &'a mut u64,
+    relro_start: &'a mut Option<u64>,
+    relro_end: &'a mut u64,
+}
+
+fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
+    let BuiltinLayout {
+        outsecs,
+        order,
+        segments,
+        opts,
+        base,
+        page,
+        relro_enabled,
+        vaddr,
+        off,
+        relro_start,
+        relro_end,
+    } = inputs;
+    for (seg_idx, seg) in segments.iter_mut().enumerate() {
+        if seg_idx > 0 {
+            *vaddr = align_up(*vaddr, page);
+            *off = align_up(*off, page);
+        }
+        let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
+            (name.as_bytes() == outsecs[order[seg.first] as usize].name).then_some(*addr)
+        });
+        if let Some(addr) = placed_addr {
+            if addr < *vaddr {
+                bail!(
+                    "--section-start: {} at {addr:#x} would overlap the layout \
+                     already assigned up to {vaddr:#x}",
+                    String::from_utf8_lossy(outsecs[order[seg.first] as usize].name),
+                );
+            }
+            *off = align_up(*off, page) + (addr & (page - 1));
+            *vaddr = addr;
+        }
+        let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
+            (base, 0)
+        } else {
+            (*vaddr, *off)
+        };
+        seg.vaddr = seg_vaddr;
+        seg.paddr = seg_vaddr;
+        seg.offset = seg_off;
+        let mut prev_relro = false;
+        let mut wrote_writable = false;
+        for &sec in &order[seg.first..=seg.last] {
+            let section = &mut outsecs[sec as usize];
+            if opts.magic == bald_args_elf::Magic::NMagic
+                && !wrote_writable
+                && section.flags & SHF_WRITE != 0
+            {
+                wrote_writable = true;
+                let aligned = align_up(*vaddr, page);
+                *off += aligned - *vaddr;
+                *vaddr = aligned;
+            }
+            let this_relro = relro_enabled && is_relro(section.name, opts.now);
+            if prev_relro && !this_relro {
+                let aligned = align_up(*vaddr, page);
+                *off += aligned - *vaddr;
+                *vaddr = aligned;
+                *relro_end = *vaddr;
+            }
+            prev_relro = this_relro;
+            if section.flags & SHF_TLS != 0 && section.is_nobits() {
+                section.addr = align_up(*vaddr, section.align);
+                section.lma = section.addr;
+                section.offset = *off;
+                continue;
+            }
+            let pad = align_up(*vaddr, section.align) - *vaddr;
+            *vaddr += pad;
+            section.addr = *vaddr;
+            section.lma = *vaddr;
+            if section.is_nobits() {
+                section.offset = *off;
+            } else {
+                *off += pad;
+                section.offset = *off;
+                *off += section.size;
+            }
+            *vaddr += section.size;
+            if this_relro {
+                relro_start.get_or_insert(section.addr);
+                *relro_end = *vaddr;
+            }
+        }
+        seg.filesz = *off - seg_off;
+        seg.memsz = *vaddr - seg_vaddr;
+    }
+    Ok(())
+}
+
+fn layout_non_allocated_sections(outsecs: &mut [OutputSection], order: &[u32], off: &mut u64) {
+    for &i in order {
+        let section = &mut outsecs[i as usize];
+        if section.flags & SHF_ALLOC != 0 {
+            continue;
+        }
+        if section.is_nobits() {
+            section.offset = *off;
+            continue;
+        }
+        *off = align_up(*off, section.align.max(1));
+        section.offset = *off;
+        *off += section.size;
+    }
+}
+
 pub fn prepare(
     files: &[FileRef],
     resolution: &Resolution,
@@ -103,7 +658,6 @@ pub fn prepare(
         arch,
         pie,
         relro,
-        now,
         shared,
         page_size,
         ..
@@ -136,8 +690,8 @@ pub fn prepare(
         link_order_targets,
         script_plans,
         script_dots,
-        mut script_data,
-        mut script_fills,
+        script_data,
+        script_fills,
         has_eh_frame: _,
         gnu_properties,
         gnu_property_sec,
@@ -177,95 +731,7 @@ pub fn prepare(
         deletions,
     )?;
 
-    // --- Order sections and group into segments.
-    for osec in &mut outsecs {
-        osec.rank = section_rank(osec.name, osec.flags, osec.sh_type);
-    }
-    let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
-    let mut script_anchors: Vec<i64> = Vec::new();
-    match opts.script {
-        // Script order, with the sections it never named slotted in by their
-        // ordinary rank (see `script::order_keys`).
-        Some(sc) if sc.insert().is_none() => {
-            // --orphan-handling: a section this script never named. Silent by
-            // default, as in ld; a build that wants its script to account for
-            // the whole image asks to hear about it.
-            // Under `discard` there is nothing left to report: the script
-            // dropped those sections at binning, before an output section
-            // could exist for them.
-            if !matches!(
-                opts.orphan_handling,
-                bald_args_elf::OrphanHandling::Place | bald_args_elf::OrphanHandling::Discard
-            ) {
-                // Only sections an input section actually landed in: the
-                // rest are the linker's own (the `--emit-relocs` tables
-                // among them), which no script could have named.
-                let mut fed = vec![false; outsecs.len()];
-                for file in placements.iter() {
-                    for p in file.iter() {
-                        if let Some(slot) = fed.get_mut(p.out_sec as usize) {
-                            *slot = true;
-                        }
-                    }
-                }
-                let orphans = script::orphans(sc, &outsecs, &fed);
-                let fatal = opts.orphan_handling == bald_args_elf::OrphanHandling::Error;
-                for name in &orphans {
-                    let name = String::from_utf8_lossy(name);
-                    // Every one of them, then the verdict: a script being
-                    // brought up to date wants the whole list, not the first
-                    // section that happens to sort early.
-                    if fatal {
-                        eprintln!(
-                            "bald: error: orphan section `{name}' is not named by the script"
-                        );
-                    } else {
-                        bald_args_diagnostics::warn(format_args!(
-                            "orphan section `{name}' is not named by the script"
-                        ));
-                    }
-                }
-                if fatal && !orphans.is_empty() {
-                    anyhow::bail!(
-                        "{} orphan section(s) the script does not name (--orphan-handling=error)",
-                        orphans.len()
-                    );
-                }
-            }
-            let keys = script::order_keys(sc, &outsecs);
-            script_anchors = script::anchors(&keys);
-            order.sort_by_key(|&i| keys[i as usize]);
-        }
-        // An INSERT script only adds sections: rank the image as usual, then
-        // move the script's own sections to where its INSERT points.
-        script => {
-            order.sort_by_key(|&i| {
-                let s = &outsecs[i as usize];
-                (s.rank, s.name)
-            });
-            if let Some(sc) = script {
-                script::insert_order(sc, &outsecs, &mut order);
-            }
-        }
-    }
-
-    // The TLS template image must start aligned to the whole segment's
-    // alignment (e.g. .tbss may be more aligned than .tdata), or TP-relative
-    // offsets computed from align_up(vaddr + memsz, align) would be wrong at
-    // runtime.
-    let tls_align = outsecs
-        .iter()
-        .filter(|s| s.flags & SHF_TLS != 0)
-        .map(|s| s.align)
-        .max();
-    if let Some(align) = tls_align
-        && let Some(&first) = order
-            .iter()
-            .find(|&&i| outsecs[i as usize].flags & SHF_TLS != 0)
-    {
-        let osec = &mut outsecs[first as usize];
-        osec.align = osec.align.max(align);
-    }
+    let (order, script_anchors) = order_sections(&mut outsecs, &placements, opts)?;
 
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
     // RELRO is a page-granular region the linker inserts padding to create.
@@ -306,40 +772,7 @@ pub fn prepare(
     // are captured as (output section, offset) so every pass of the walk
     // reads the address that pass assigned, and the values converge with the
     // layout instead of lagging one iteration behind it.
-    let script_objsyms: FxHashMap<Vec<u8>, script::ObjSym> = match opts.script {
-        None => FxHashMap::default(),
-        Some(sc) => sc
-            .symbol_refs()
-            .into_iter()
-            .filter_map(|name| {
-                let g = resolution.lookup(name.as_bytes())?;
-                let v = match g.def {
-                    Definition::Absolute(v) => script::ObjSym::Abs(v),
-                    Definition::Section(r) => {
-                        let obj = &files[r.file as usize];
-                        let sym = obj.symbols.get(r.sym as usize)?;
-                        if sym.st_shndx == SHN_ABS {
-                            script::ObjSym::Abs(sym.st_value)
-                        } else {
-                            let p = placements[r.file as usize].get(sym.st_shndx as usize)?;
-                            if p.out_sec >= MERGE_SEC {
-                                return None;
-                            }
-                            script::ObjSym::Sec {
-                                sec: p.out_sec,
-                                off: p.offset + sym.st_value,
-                                file: r.file,
-                                shndx: sym.st_shndx as u32,
-                                val: sym.st_value,
-                            }
-                        }
-                    }
-                    _ => return None,
-                };
-                Some((name.as_bytes().to_vec(), v))
-            })
-            .collect(),
-    };
+    let script_objsyms = script_object_symbols(opts.script, resolution, files, &placements);
     // A SECTIONS command owns the allocated image: which sections exist, in
     // what order, at what address, in which segments, and what the symbols
     // it assigns are worth.
@@ -364,89 +797,8 @@ pub fn prepare(
         None => None,
     };
 
-    let mut segments: Vec<Segment> = Vec::new();
-    // A replacing script built its own segments from the addresses it chose;
-    // otherwise a run of sections sharing one permission set is one segment.
-    // -N/-n: one segment carrying everything allocated, with the union of
-    // the permissions — which is the whole point of the mode, and why ld
-    // warns about the RWX result exactly as bald does.
-    let one_segment = opts.magic != bald_args_elf::Magic::Normal;
-    if script_plan.is_none() {
-        for (pos, &i) in order.iter().enumerate() {
-            // Non-alloc sections (a strict suffix, by rank) join no segment.
-            if outsecs[i as usize].flags & SHF_ALLOC == 0 {
-                continue;
-            }
-            // --no-rosegment: read-only data joins the executable segment
-            // rather than taking a page range of its own, which is what an
-            // image counting its segments asks for.
-            let perm = match outsecs[i as usize].perm() {
-                PF_R if !opts.rosegment => PF_R | PF_X,
-                p => p,
-            };
-            if one_segment {
-                match segments.last_mut() {
-                    Some(seg) => {
-                        seg.last = pos;
-                        seg.flags |= perm;
-                    }
-                    None => segments.push(Segment {
-                        flags: perm,
-                        first: pos,
-                        last: pos,
-                        vaddr: 0,
-                        paddr: 0,
-                        offset: 0,
-                        filesz: 0,
-                        memsz: 0,
-                    }),
-                }
-                continue;
-            }
-            // A section placed by hand starts its own LOAD segment even when
-            // the permissions would let it share the previous one: that is
-            // what keeps the file offset compact while the address jumps,
-            // instead of padding the file across the gap.
-            let placed = opts
-                .section_start
-                .iter()
-                .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name);
-            match segments.last_mut() {
-                Some(seg) if seg.flags == perm && !placed => seg.last = pos,
-                _ => segments.push(Segment {
-                    flags: perm,
-                    first: pos,
-                    last: pos,
-                    vaddr: 0,
-                    paddr: 0,
-                    offset: 0,
-                    filesz: 0,
-                    memsz: 0,
-                }),
-            }
-        }
-    }
-
-    // --execute-only: code is executable and NOT readable, so an attacker
-    // cannot read the instructions it wants to reuse. The first LOAD carries
-    // the ELF and program headers, which the loader must be able to read, so
-    // it keeps PF_R — and a program whose only allocated content is code
-    // (nothing read-only at all) has nowhere to put the headers but there.
-    if opts.execute_only {
-        let mut demoted = false;
-        for (i, seg) in segments.iter_mut().enumerate() {
-            if i > 0 && seg.flags == PF_R | PF_X {
-                seg.flags = PF_X;
-                demoted = true;
-            }
-        }
-        if !demoted {
-            bald_args_diagnostics::warn(format_args!(
-                "--execute-only: the only executable segment also carries the ELF headers, \
-                 which the loader must read; it stays readable"
-            ));
-        }
-    }
+    let (segments, one_segment) =
+        build_load_segments(&outsecs, &order, opts, script_plan.is_some());
     let phnum = match &script_plan {
         Some(p) => p.phnum,
         None => segments.len() as u64 + extra_phdrs,
@@ -459,245 +811,43 @@ pub fn prepare(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
-    let mut vaddr = base + headers_size;
-    let mut off = headers_size;
-
-    // RELRO region: the leading run of RELRO sections in the writable segment,
-    // ending on a page boundary so the loader can mprotect whole pages.
-    let mut relro_start: Option<u64> = None;
-    let mut relro_end: u64 = 0;
-
-    // The script path already assigned every allocated address, offset and
-    // segment; the built-in path does it here, packing sections into the
-    // segments built above.
-    let mut script_phdrs = None;
-    let mut script_regions: Vec<(String, u64, u64, u64)> = Vec::new();
-    let mut script_relro: Option<(u64, u64)> = None;
-    let mut common_sec_base: Option<(u32, u64)> = None;
-    let script_syms: rustc_hash::FxHashMap<Vec<u8>, u64> = if let Some(p) = script_plan {
-        segments = p.segments;
-        off = p.file_off;
-        vaddr = p.image_end;
-        script_phdrs = p.phdrs;
-        script_regions = p.regions;
-        if let Some((addr, size)) = p.relro {
-            script_relro = Some((addr, size));
-        }
-        // The replay at the final addresses replaces binning's provisional
-        // one: same body, real offsets. (Its symbol marks were consumed by
-        // the walk that produced them; only the bytes outlive it.)
-        script_data = p.replayed.data;
-        script_fills = p.replayed.fills;
-        if let Some((sec, base)) = p.replayed.commons_base {
-            common_sec_base = Some((sec, base));
-        }
-        p.symbols
-    } else {
-        for (seg_idx, seg) in segments.iter_mut().enumerate() {
-            if seg_idx > 0 {
-                vaddr = align_up(vaddr, page);
-                off = align_up(off, page);
-            }
-            // A hand-placed section moves this segment's address without moving
-            // its position in the file: the offset only advances to the next page
-            // and then to the same page offset the address has, which is the
-            // congruence the loader requires. Padding the file across the gap
-            // instead would turn -Ttext=0x500000 into a megabyte of zeros.
-            let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
-                (name.as_bytes() == outsecs[order[seg.first] as usize].name).then_some(*addr)
-            });
-            if let Some(addr) = placed_addr {
-                if addr < vaddr {
-                    bail!(
-                        "--section-start: {} at {addr:#x} would overlap the layout \
-                         already assigned up to {vaddr:#x}",
-                        String::from_utf8_lossy(outsecs[order[seg.first] as usize].name),
-                    );
-                }
-                off = align_up(off, page) + (addr & (page - 1));
-                vaddr = addr;
-            }
-            let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
-                (base, 0)
-            } else {
-                (vaddr, off)
-            };
-            seg.vaddr = seg_vaddr;
-            // Nothing but a script's AT can separate the two.
-            seg.paddr = seg_vaddr;
-            seg.offset = seg_off;
-            let mut prev_relro = false;
-            let mut wrote_writable = false;
-            for &sec in &order[seg.first..=seg.last] {
-                let idx = sec as usize;
-                // -n keeps data on a page of its own even inside the single
-                // segment; -N is the mode that packs it right behind the
-                // text. Address and offset move together, so the file grows
-                // by the same padding — which is what ld writes too.
-                if opts.magic == bald_args_elf::Magic::NMagic
-                    && !wrote_writable
-                    && outsecs[idx].flags & SHF_WRITE != 0
-                {
-                    wrote_writable = true;
-                    let aligned = align_up(vaddr, page);
-                    off += aligned - vaddr;
-                    vaddr = aligned;
-                }
-                let this_relro = relro_enabled && is_relro(outsecs[idx].name, now);
-                // Leaving the RELRO run: pad to a page so the following writable
-                // sections (.got.plt under lazy binding, .data, .bss) land on
-                // fresh pages the loader leaves writable.
-                if prev_relro && !this_relro {
-                    let aligned = align_up(vaddr, page);
-                    off += aligned - vaddr;
-                    vaddr = aligned;
-                    relro_end = vaddr;
-                }
-                prev_relro = this_relro;
-                let osec = &mut outsecs[idx];
-                // TLS NOBITS (.tbss) occupies no runtime address space: its
-                // "addresses" only define offsets within the PT_TLS template
-                // image, so neither cursor advances and later sections overlap it.
-                if osec.flags & SHF_TLS != 0 && osec.is_nobits() {
-                    osec.addr = align_up(vaddr, osec.align);
-                    osec.lma = osec.addr;
-                    osec.offset = off;
-                    continue;
-                }
-                let pad = align_up(vaddr, osec.align) - vaddr;
-                vaddr += pad;
-                osec.addr = vaddr;
-                osec.lma = vaddr;
-                if osec.is_nobits() {
-                    osec.offset = off;
-                } else {
-                    off += pad;
-                    osec.offset = off;
-                    off += osec.size;
-                }
-                vaddr += osec.size;
-                if this_relro {
-                    relro_start.get_or_insert(osec.addr);
-                    relro_end = vaddr;
-                }
-            }
-            seg.filesz = off - seg_off;
-            seg.memsz = vaddr - seg_vaddr;
-        }
-        // An INSERT script's sections were laid out by the loop above; its
-        // symbols take their values from where they landed.
-        match opts.script {
-            Some(sc) => script::symbols(
-                script::ScriptLayoutInputs {
-                    sections: sc,
-                    order: &order,
-                    script_dots: &script_dots,
-                    object_symbols: &script_objsyms,
-                    provided_symbols: &provided_syms(sc, resolution),
-                    base,
-                    page,
-                },
-                &mut outsecs,
-                &mut placements,
-                headers_size,
-            )?,
-            None => Default::default(),
-        }
-    };
-    // The bytes a script contributes itself: its data commands, evaluated
-    // now that every address exists, plus the padding its fill pattern
-    // covers (whose positions binning already knew).
-    if let Some(sc) = opts.script {
-        script_fills.extend(script::data_writes(
-            sc,
-            &outsecs,
-            &script_syms,
-            &script_objsyms,
-            &script_data,
+    let AssignedAddresses {
+        segments,
+        vaddr,
+        file_data_end,
+        common_sec_base,
+        script_writes,
+        script_syms,
+        script_phdrs,
+        script_regions,
+        relro_addr,
+        relro_offset,
+        relro_size,
+    } = assign_addresses(
+        AddressInputs {
+            opts,
+            resolution,
+            order: &order,
+            script_dots: &script_dots,
+            script_objsyms: &script_objsyms,
+            base,
             page,
             headers_size,
-        )?);
-    }
-    let script_writes = script_fills;
-    let (relro_addr, relro_size) = match (script_relro, relro_start) {
-        (Some(r), _) => r,
-        (None, Some(start)) => (start, align_up(relro_end, page) - start),
-        (None, None) => (0, 0),
-    };
-    // The file offset the region starts at. Address minus base only holds
-    // when the layout is the linker's own; a script's is not.
-    let relro_offset = outsecs
-        .iter()
-        .find(|o| {
-            o.flags & SHF_ALLOC != 0
-                && !o.is_nobits()
-                && o.addr <= relro_addr
-                && relro_addr < o.addr + o.size
-        })
-        .map(|o| o.offset + (relro_addr - o.addr))
-        .unwrap_or(relro_addr.saturating_sub(base));
-    // Non-alloc sections (.debug_*, .comment) occupy file space after the
-    // loadable image and get no virtual addresses: debuggers and readers
-    // find them via section headers, the loader never maps them.
-    for &i in &order {
-        let osec = &mut outsecs[i as usize];
-        if osec.flags & SHF_ALLOC != 0 {
-            continue;
-        }
-        if osec.is_nobits() {
-            osec.offset = off;
-            continue;
-        }
-        off = align_up(off, osec.align.max(1));
-        osec.offset = off;
-        off += osec.size;
-    }
-    let file_data_end = off;
+            relro_enabled,
+        },
+        &mut outsecs,
+        &mut placements,
+        segments,
+        script_plan,
+        script_data,
+        script_fills,
+    )?;
     // Two allocated sections on the same bytes is a mistake — nearly always
     // a script placing one by hand — and the writer would otherwise catch it
     // as an internal error about overlapping output ranges, which names
     // neither section. GNU ld makes this check by default and so does this;
     // --no-check-sections turns it off.
-    if opts.check_sections {
-        let mut placed: Vec<u32> = order
-            .iter()
-            .copied()
-            .filter(|&i| {
-                let o = &outsecs[i as usize];
-                // A TLS NOBITS section is an image of a thread's block, not
-                // a range of the address space, so it shares addresses with
-                // whatever follows it by design.
-                o.flags & SHF_ALLOC != 0
-                    && o.size != 0
-                    && !(o.flags & SHF_TLS != 0 && o.is_nobits())
-            })
-            .collect();
-        placed.sort_by_key(|&i| outsecs[i as usize].addr);
-        // Members of one OVERLAY share an address on purpose: that is what
-        // an overlay is.
-        let overlay_of = |i: u32| -> Option<u32> {
-            opts.script
-                .and_then(|sc| sc.output(outsecs[i as usize].name))
-                .and_then(|os| os.overlay)
-        };
-        for w in placed.windows(2) {
-            let (a, b) = (&outsecs[w[0] as usize], &outsecs[w[1] as usize]);
-            if overlay_of(w[0]).is_some() && overlay_of(w[0]) == overlay_of(w[1]) {
-                continue;
-            }
-            if a.addr + a.size > b.addr {
-                bail!(
-                    "section {} VMA [{:016x},{:016x}] overlaps section {} VMA [{:016x},{:016x}]",
-                    String::from_utf8_lossy(a.name),
-                    a.addr,
-                    a.addr + a.size - 1,
-                    String::from_utf8_lossy(b.name),
-                    b.addr,
-                    b.addr + b.size - 1,
-                );
-            }
-        }
-    }
+    validate_section_addresses(&outsecs, &order, opts)?;
     let got_addr = got_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
     // What `_GLOBAL_OFFSET_TABLE_` names: `.got.plt` on i386 when there is
     // one, `.got` otherwise.
@@ -719,49 +869,7 @@ pub fn prepare(
         })
         .unwrap_or((0, 0));
 
-    // --- PT_TLS template image bounds and the thread pointer.
-    let tls = if has_tls {
-        let mut t = TlsInfo {
-            vaddr: u64::MAX,
-            offset: 0,
-            filesz: 0,
-            memsz: 0,
-            align: 1,
-        };
-        let mut filesz_end = 0u64;
-        let mut memsz_end = 0u64;
-        for osec in outsecs.iter().filter(|s| s.flags & SHF_TLS != 0) {
-            if osec.addr < t.vaddr {
-                t.vaddr = osec.addr;
-                t.offset = osec.offset;
-            }
-            t.align = t.align.max(osec.align);
-            memsz_end = memsz_end.max(osec.addr + osec.size);
-            if !osec.is_nobits() {
-                filesz_end = filesz_end.max(osec.addr + osec.size);
-            }
-        }
-        t.filesz = filesz_end.saturating_sub(t.vaddr);
-        t.memsz = memsz_end - t.vaddr;
-        Some(t)
-    } else {
-        None
-    };
-    // Thread-pointer placement differs by ABI variant. x86-64 (variant 2)
-    // puts TP at the end of the TLS block, so variables sit below it at
-    // negative offsets: TP = align_up(block_end, align). aarch64 (variant 1)
-    // puts TP before the block with a fixed two-word (16-byte) TCB reserved
-    // in between: TP = block_start - align_up(16, align). riscv64 points TP
-    // directly at the start of the TLS block (its TCB sits at negative
-    // offsets): TP = block_start. Either way TPREL(x) = x - tp_addr.
-    let tp_addr = tls
-        .map(|t| match arch {
-            Arch::Aarch64 => t.vaddr - align_up(TCB_SIZE_AARCH64, t.align),
-            // i386 is variant 2 as well: TP at the end of the block.
-            Arch::X86_64 | Arch::X86 => align_up(t.vaddr + t.memsz, t.align),
-            Arch::Riscv64 => t.vaddr,
-        })
-        .unwrap_or(0);
+    let (tls, tp_addr) = tls_layout(&outsecs, arch);
 
     Ok(Prepared {
         base,
