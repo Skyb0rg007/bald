@@ -3,22 +3,25 @@
 
 pub use bald_output_apply_i386 as i386;
 
+mod arch;
+mod merge;
+mod x86_64;
+
 use anyhow::{Result, bail};
 
 use bald_elf::*;
 use bald_input_types::ObjectFile;
-use bald_layout_types::GotEntry;
-use bald_layout_types::{DEFERRED_VALUE, GlobalSet, Layout, PreparedOffsetMap};
+use bald_layout_types::{GotEntry, Layout};
 use bald_output_apply_aarch64 as aarch64;
 pub use bald_output_apply_eh::write_eh_frame;
 use bald_output_apply_riscv64 as riscv64;
 pub use bald_output_apply_types::Job;
 pub use bald_output_apply_util::{check_i32, reloc_width, write32, write64};
 use bald_output_apply_util::{write32_at_off, write64_at_off};
-use bald_reloc::{
-    GotUse, LdForm, classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
-};
+use bald_reloc::got_target;
 use bald_resolve::Resolution;
+
+use merge::MergeState;
 
 /// Build the "relocation R against `sym` <what>" error. Kept out of line and
 /// cold so the per-relocation hot loop never materializes a capturing closure
@@ -26,7 +29,7 @@ use bald_resolve::Resolution;
 /// when a relocation actually fails.
 #[cold]
 #[inline(never)]
-fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
+pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
     // The two x86 targets share their relocation NUMBERS and share none of
     // their meanings, so the name comes from the object's own machine.
     let name = if obj.e_machine == EM_386 {
@@ -49,7 +52,7 @@ fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow
 /// back to the `GotEntry` hash. Equivalent to
 /// `offset_of(Addr(got_target(..)))`, which the fallback preserves exactly.
 #[inline]
-fn got_addr_offset(
+pub(crate) fn got_addr_offset(
     file: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
@@ -128,19 +131,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
 
-    let mut last_merge_shndx = u32::MAX;
-    let mut last_merge_map: *const bald_layout_types::FragMap = std::ptr::null();
-    let mut last_merge_base = 0;
-    let mut last_merge_bucket: Option<PreparedOffsetMap> = None;
-    let mut last_merge_sym = usize::MAX;
-    let mut last_merge_sym_value = 0;
-    // Merge-heavy debug links repeatedly name the same short working set of
-    // string offsets, but almost never twice in a row. Keep a 32-entry direct
-    // memo per job. Keys use input_offset + 1, reserving zero for an empty
-    // slot, and are cleared only when the merge section changes. Values stay
-    // uninitialized until their nonzero key is published.
-    let mut merge_cache_keys = std::mem::MaybeUninit::<[u64; 32]>::uninit();
-    let mut merge_cache_values = [std::mem::MaybeUninit::<u64>::uninit(); 32];
+    let mut merge_state = MergeState::new();
     let mut i = 0;
     // Four things were tried in this loop and none paid. Recorded with their
     // measurements so the next person spends the time elsewhere.
@@ -240,37 +231,8 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
         // a fragment-map lookup. Select that load order once per job. Ordinary
         // links retain the value-first loop; the large-fragment loop avoids a
         // value load and its deferred-value check on the merge-majority path.
-        let (value, is_merge) = if MERGE_FIRST {
-            // SAFETY: the shared symbol-index guard above bounds both tables.
-            let is_merge = unsafe { *merge_sym.get_unchecked(sym_idx) };
-            let value = if is_merge {
-                0
-            } else {
-                // SAFETY: the shared symbol-index guard above bounds both tables.
-                let value = unsafe { *values.get_unchecked(sym_idx) };
-                if value == DEFERRED_VALUE {
-                    bail!(
-                        "{}: undefined symbol {} (reference survived TLS relaxation)",
-                        obj.name,
-                        String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
-                    );
-                }
-                value
-            };
-            (value, is_merge)
-        } else {
-            // SAFETY: the shared symbol-index guard above bounds both tables.
-            let value = unsafe { *values.get_unchecked(sym_idx) };
-            if value == DEFERRED_VALUE {
-                bail!(
-                    "{}: undefined symbol {} (reference survived TLS relaxation)",
-                    obj.name,
-                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
-                );
-            }
-            // SAFETY: the shared symbol-index guard above bounds both tables.
-            (value, unsafe { *merge_sym.get_unchecked(sym_idx) })
-        };
+        let (value, is_merge) =
+            merge::symbol_value::<MERGE_FIRST>(obj, values, merge_sym, sym_idx)?;
         let mut a = rela.r_addend;
         let mut s = value as i64;
         // Section-symbol references into SHF_MERGE sections: the addend
@@ -281,72 +243,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
         // for exactly this reason.) The predicate is precomputed per symbol
         // (`merge_sym`) so this common-case test is a single indexed load.
         if is_merge {
-            // Merge references in one section overwhelmingly target the same
-            // merge section (e.g. .debug_str), so cache the last FragMap and its
-            // output-section base instead of re-hashing `(file, shndx)` and
-            // reloading the base address on every one. Cache the section
-            // symbol's value with them: repeated references can then form the
-            // fragment offset without returning to the ELF symbol table.
-            let (fm, base, sym_value) = if MERGE_FIRST && last_merge_sym == sym_idx {
-                debug_assert!(!last_merge_map.is_null());
-                // SAFETY: `last_merge_sym` is installed only together with
-                // `last_merge_map`, which points into immutable `layout`.
-                (
-                    unsafe { &*last_merge_map },
-                    last_merge_base,
-                    last_merge_sym_value,
-                )
-            } else {
-                let shndx = obj.sym_shndx(sym_idx);
-                let cached = if last_merge_shndx == shndx {
-                    debug_assert!(!last_merge_map.is_null());
-                    // SAFETY: a matching section index was installed with
-                    // this pointer, which points into immutable `layout`.
-                    (unsafe { &*last_merge_map }, last_merge_base)
-                } else {
-                    let p = &layout.placements[job.file as usize][shndx as usize];
-                    let fm = &layout.merge[p.offset as usize];
-                    let base = layout.outsecs[fm.outsec as usize].addr;
-                    last_merge_shndx = shndx;
-                    last_merge_map = fm;
-                    last_merge_base = base;
-                    if MERGE_FIRST {
-                        last_merge_bucket = Some(fm.prepare_offset_map());
-                        merge_cache_keys.write([0; 32]);
-                    }
-                    (fm, base)
-                };
-                last_merge_sym = sym_idx;
-                last_merge_sym_value = obj.symbols[sym_idx].st_value;
-                (cached.0, cached.1, last_merge_sym_value)
-            };
-            let in_off = sym_value.wrapping_add(a as u64);
-            let mapped;
-            if MERGE_FIRST {
-                let ci = in_off as usize & (merge_cache_values.len() - 1);
-                let cache_key = in_off.wrapping_add(1);
-                // SAFETY: the first merge reference necessarily takes the
-                // last_merge miss above, which initializes every key slot.
-                let keys = unsafe { merge_cache_keys.assume_init_mut() };
-                if cache_key != 0 && keys[ci] == cache_key {
-                    // SAFETY: a nonzero key is published only after its value.
-                    mapped = unsafe { *merge_cache_values[ci].assume_init_ref() };
-                } else {
-                    // SAFETY: the first merge reference installs the bucket
-                    // when it installs `last_merge`; subsequent same-section
-                    // references retain both together.
-                    let bucket = unsafe { last_merge_bucket.unwrap_unchecked() };
-                    mapped = unsafe { fm.map_offset_prepared(bucket, in_off) }
-                        .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?;
-                    merge_cache_values[ci].write(mapped);
-                    keys[ci] = cache_key;
-                }
-            } else {
-                mapped = fm
-                    .map_offset(in_off)
-                    .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?;
-            }
-            let merged = base + mapped;
+            let merged = merge_state.resolve::<MERGE_FIRST>(job, obj, layout, sym_idx, a)?;
             // Debug-heavy merge jobs are almost entirely absolute 32-bit
             // references (W10: 98.8%). Finish that dominant arm here instead
             // of re-entering the generic PC calculation and relocation match.
@@ -380,522 +277,71 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
         }
         let p = (job.addr + off as u64) as i64;
 
-        // aarch64 relocations use their own instruction-field encodings and
-        // bounds checking; the x86-64 match below never sees them.
         if A64 {
-            // aarch64::apply takes an error builder; this closure is created
-            // only on the aarch64 path (never for x86-64 links).
-            let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
-            // GOT-relative forms reference a GOT slot's address, not the
-            // symbol's; look it up (allocated during the scan). Address loads
-            // use an Addr slot, TLS initial-exec a TpOff slot, and a kept
-            // TLSDESC descriptor a 16-byte TlsDesc slot. When an executable
-            // relaxes TLSDESC → IE the slot is a TpOff; a relax → LE needs no
-            // slot (the offset is baked into the instruction).
-            let got_slot = match rtype {
-                R_AARCH64_ADR_GOT_PAGE
-                | R_AARCH64_LD64_GOT_LO12_NC
-                | R_AARCH64_LD64_GOTPAGE_LO15 => {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
-                }
-                R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
-                }
-                R_AARCH64_TLSDESC_ADR_PAGE21
-                | R_AARCH64_TLSDESC_LD64_LO12
-                | R_AARCH64_TLSDESC_ADD_LO12
-                | R_AARCH64_TLSDESC_CALL => {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    let empty = GlobalSet::default();
-                    let preempt = layout
-                        .dynamic
-                        .as_ref()
-                        .map(|d| &d.preemptible)
-                        .unwrap_or(&empty);
-                    if layout.shared {
-                        Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(t)))
-                    } else if bald_reloc::interposable_gidx(
-                        job.file,
-                        obj,
-                        resolution,
-                        preempt,
-                        rela.sym(),
-                    )
-                    .is_some()
-                    {
-                        Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            };
-            // A call to a preemptible export of this shared library routes
-            // through that symbol's PLT entry so the loader can bind (and
-            // interpose) it — matching the CALL26 scan decision and the x86-64
-            // apply. (Imports already carry their canonical PLT address as
-            // their value.)
-            let (mut bs, mut ba) = (s, a);
-            if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
-                && let Some(d) = shared_dyn
-                && sym_idx >= obj.first_global
-            {
-                let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
-                if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
-                    bs = d.plt_addr(&layout.outsecs, gidx) as i64;
-                    ba = 0;
-                }
-            }
-            // A CALL26/JUMP26 whose target is beyond ±128 MB is redirected to
-            // a range-extension veneer within reach; the veneer then branches
-            // the rest of the way (see bald-layout::veneer).
-            if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
-                && let Some(&v) = layout.veneer_route.get(&(p as u64))
-            {
-                bs = v as i64;
-                ba = 0;
-            }
-            aarch64::apply(
+            arch::apply_aarch64(
                 dst,
-                aarch64::ApplyInput {
-                    offset: off,
+                arch::ApplyInput {
+                    job,
+                    obj,
+                    resolution,
+                    layout,
+                    rela,
+                    shared_dyn,
+                    off,
                     rtype,
-                    symbol: bs,
-                    addend: ba,
+                    sym_idx,
+                    symbol: s,
+                    addend: a,
                     place: p,
                     thread_pointer: tp,
-                    shared: layout.shared,
-                    got_slot,
-                    got_addr: layout.got_addr,
                 },
-                &err_ctx,
             )?;
             continue;
         }
 
         if X86 {
-            let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
-            // The GOT-relative forms name a slot allocated during the scan.
-            let got_slot = match rtype {
-                R_386_GOT32 | R_386_GOT32X => {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
-                }
-                R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
-                }
-                // General dynamic: the two-word tls_index the loader fills
-                // and `___tls_get_addr` reads.
-                R_386_TLS_GD | R_386_TLS_GD_32 => {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsIndex(t)))
-                }
-                // Local dynamic: one tls_index for the whole module.
-                R_386_TLS_LDM | R_386_TLS_LDM_32 => {
-                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex))
-                }
-                _ => None,
-            };
-            i386::apply(
+            arch::apply_i386(
                 dst,
-                i386::ApplyInput {
-                    offset: off,
+                arch::ApplyInput {
+                    job,
+                    obj,
+                    resolution,
+                    layout,
+                    rela,
+                    shared_dyn,
+                    off,
                     rtype,
+                    sym_idx,
                     symbol: s,
                     addend: a,
                     place: p,
                     thread_pointer: tp,
-                    // The base PIC code holds in %ebx: `.got.plt` when there
-                    // is a PLT, `.got` otherwise — the same address
-                    // `_GLOBAL_OFFSET_TABLE_` has.
-                    got: layout.got_base as i64,
-                    got_slot,
                 },
-                &err_ctx,
             )?;
             continue;
         }
 
-        // Widened bounds check: every x86-64 arm writes at most 8 bytes, so
-        // `off + 8 <= dst.len()` admits without touching the width table.
-        // Only relocations within 8 bytes of the section's end take the
-        // precise per-type check — semantics are identical, but the hot
-        // path drops the table load (~5 instructions on every relocation).
-        if off + 8 > dst.len() && off + reloc_width(rtype) > dst.len() {
-            return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
-        }
-
-        match rtype {
-            R_X86_64_64 => write64_at_off(dst, off, (s + a) as u64),
-            R_X86_64_PC64 => write64_at_off(dst, off, (s + a - p) as u64),
-            R_X86_64_32 => {
-                let v = s + a;
-                if v as u64 > u32::MAX as u64 {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "out of range for R_X86_64_32",
-                    ));
-                }
-                write32_at_off(dst, off, v as u32);
-            }
-            R_X86_64_32S => {
-                let v = s + a;
-                check_i32(v)
-                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32S"))?;
-                write32_at_off(dst, off, v as u32);
-            }
-            R_X86_64_PC32 | R_X86_64_PLT32 => {
-                // With no shared libraries a PLT is unnecessary: calls go
-                // straight to the definition. In a shared library, a call to
-                // a preemptible export routes through its PLT entry so the
-                // loader can interpose it. (Imports already carry their
-                // canonical PLT address as their value.)
-                let mut sv = s;
-                if let Some(d) = shared_dyn
-                    && sym_idx >= obj.first_global
-                {
-                    let gidx =
-                        resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
-                    if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
-                        sv = d.plt_addr(&layout.outsecs, gidx) as i64;
-                    }
-                }
-                let v = sv + a - p;
-                check_i32(v)
-                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
-                write32_at_off(dst, off, v as u32);
-            }
-            R_X86_64_16 => {
-                let v = s + a;
-                if v as u64 > u16::MAX as u64 {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "out of range for R_X86_64_16",
-                    ));
-                }
-                dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
-            }
-            R_X86_64_PC16 => {
-                let v = s + a - p;
-                if v < i16::MIN as i64 || v > i16::MAX as i64 {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "out of range for R_X86_64_PC16",
-                    ));
-                }
-                dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
-            }
-            R_X86_64_8 => {
-                let v = s + a;
-                if v as u64 > u8::MAX as u64 {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "out of range for R_X86_64_8",
-                    ));
-                }
-                dst[off] = v as u8;
-            }
-            R_X86_64_PC8 => {
-                let v = s + a - p;
-                if v < i8::MIN as i64 || v > i8::MAX as i64 {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "out of range for R_X86_64_PC8",
-                    ));
-                }
-                dst[off] = v as i8 as u8;
-            }
-            R_X86_64_GOTPC32 => {
-                let v = layout.got_addr as i64 + a - p;
-                check_i32(v).map_err(|_| {
-                    reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOTPC32")
-                })?;
-                write32_at_off(dst, off, v as u32);
-            }
-            // Large code model (-mcmodel=large): 64-bit GOT-relative forms, no
-            // range check (that is the whole point of the large model).
-            R_X86_64_GOTPC64 => write64_at_off(dst, off, (layout.got_addr as i64 + a - p) as u64),
-            R_X86_64_GOTOFF64 => write64_at_off(dst, off, (s + a - layout.got_addr as i64) as u64),
-            R_X86_64_GOT64 => {
-                let slot = got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
-                write64_at_off(dst, off, (slot as i64 + a) as u64);
-            }
-            R_X86_64_PLTOFF64 => {
-                // L + A - GOT. L is the PLT entry; a preemptible export in a
-                // shared library routes through its PLT, otherwise the symbol's
-                // own address (imports already carry their canonical PLT value).
-                let mut sv = s;
-                if let Some(d) = shared_dyn
-                    && sym_idx >= obj.first_global
-                {
-                    let gidx =
-                        resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
-                    if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
-                        sv = d.plt_addr(&layout.outsecs, gidx) as i64;
-                    }
-                }
-                write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64);
-            }
-            R_X86_64_TPOFF32 => {
-                let v = s + a - tp;
-                check_i32(v)
-                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-                write32_at_off(dst, off, v as u32);
-            }
-            R_X86_64_TPOFF64 => write64_at_off(dst, off, (s + a - tp) as u64),
-            R_X86_64_DTPOFF32 => {
-                let v = s + a - dtp;
-                check_i32(v)
-                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "DTP offset out of range"))?;
-                write32_at_off(dst, off, v as u32);
-            }
-            R_X86_64_DTPOFF64 => write64_at_off(dst, off, (s + a - dtp) as u64),
-            R_X86_64_GOTTPOFF => {
-                let t = got_target(job.file, obj, resolution, rela.sym())?;
-                let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
-                let v = got_entry as i64 + a - p;
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                write32_at_off(dst, off, v as u32);
-            }
-            R_X86_64_TLSGD => {
-                // A shared library keeps the general-dynamic sequence: the
-                // imm32 points at the tls_index GOT entry the loader fills
-                // via DTPMOD64/DTPOFF64, and the paired __tls_get_addr call
-                // relocates as an ordinary PLT call.
-                if layout.shared {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsIndex(t));
-                    let v = entry as i64 + a - p;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                    write32_at_off(dst, off, v as u32);
-                    continue;
-                }
-                if !tlsgd_relaxable(src, rela.r_offset) {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "internal error: unrelaxable TLSGD at apply time",
-                    ));
-                }
-                // Executables relax: IE when the TP offset is a load-time
-                // fact (imported thread-locals), LE otherwise.
-                let use_ie = sym_idx >= obj.first_global
-                    && matches!(
-                        resolution.globals[resolution.file_globals[job.file as usize]
-                            [sym_idx - obj.first_global]
-                            as usize]
-                            .def,
-                        bald_resolve::Definition::Dynamic { .. }
-                    );
-                if use_ie {
-                    // Relax GD → IE (thread-local imported from a DSO):
-                    //   lea x@tlsgd(%rip),%rdi; call __tls_get_addr
-                    // becomes
-                    //   mov %fs:0,%rax; add x@gottpoff(%rip),%rax
-                    // where the GOT slot holds the loader-supplied TP offset.
-                    const IE: [u8; 12] = [
-                        0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, // mov %fs:0, %rax
-                        0x48, 0x03, 0x05, // add imm32(%rip), %rax
-                    ];
-                    dst[off - 4..off + 8].copy_from_slice(&IE);
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
-                    // RIP-relative from the end of the 16-byte block (off+12).
-                    let v = got_entry as i64 - (p + 12);
-                    check_i32(v).map_err(|_| {
-                        reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range")
-                    })?;
-                    write32(dst, off + 8, v as u32);
-                } else {
-                    // Relax GD → LE (thread-local defined in this executable):
-                    //   mov %fs:0,%rax; add $x@tpoff,%rax
-                    const LE: [u8; 12] = [
-                        0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, // mov %fs:0, %rax
-                        0x48, 0x81, 0xc0, // add $imm32, %rax
-                    ];
-                    dst[off - 4..off + 8].copy_from_slice(&LE);
-                    let v = s - tp;
-                    check_i32(v)
-                        .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-                    write32(dst, off + 8, v as u32);
-                }
-                i += 1; // the __tls_get_addr call reloc is consumed
-            }
-            R_X86_64_TLSLD => {
-                // A shared library keeps the local-dynamic sequence against
-                // the module's shared tls_index entry (DTPMOD64 + 0).
-                if layout.shared {
-                    let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex);
-                    let v = entry as i64 + a - p;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                    write32_at_off(dst, off, v as u32);
-                    continue;
-                }
-                // Relax LD → LE: materialize the TLS block base in %rax
-                // (what __tls_get_addr(offset 0) would return).
-                let tls_size = (tp - dtp) as u32;
-                match tlsld_form(src, rela.r_offset) {
-                    Some(LdForm::Direct) => {
-                        const LE: [u8; 8] = [
-                            0x31, 0xc0, // xor %eax, %eax
-                            0x64, 0x48, 0x8b, 0x00, // mov %fs:(%rax), %rax
-                            0x48, 0x2d, // sub $imm32, %rax
-                        ];
-                        dst[off - 3..off + 5].copy_from_slice(&LE);
-                        write32(dst, off + 5, tls_size);
-                    }
-                    Some(LdForm::Indirect) => {
-                        const LE: [u8; 9] = [
-                            0x48, 0x31, 0xc0, // xor %rax, %rax
-                            0x64, 0x48, 0x8b, 0x00, // mov %fs:(%rax), %rax
-                            0x48, 0x2d, // sub $imm32, %rax
-                        ];
-                        dst[off - 3..off + 6].copy_from_slice(&LE);
-                        write32(dst, off + 6, tls_size);
-                    }
-                    None => {
-                        return Err(reloc_err(
-                            obj,
-                            rtype,
-                            sym_idx,
-                            "internal error: unrelaxable TLSLD at apply time",
-                        ));
-                    }
-                }
-                i += 1; // the __tls_get_addr call reloc is consumed
-            }
-            R_X86_64_GOTPC32_TLSDESC => {
-                // Shared library: no rewrite — point the lea at the 16-byte
-                // descriptor the loader resolves via R_X86_64_TLSDESC.
-                if layout.shared {
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(t));
-                    let v = entry as i64 + a - p;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                    write32_at_off(dst, off, v as u32);
-                    continue;
-                }
-                if !tlsdesc_relaxable(src, rela.r_offset) {
-                    return Err(reloc_err(
-                        obj,
-                        rtype,
-                        sym_idx,
-                        "internal error: unrelaxable TLSDESC at apply time",
-                    ));
-                }
-                let use_ie = layout.shared
-                    || (sym_idx >= obj.first_global
-                        && matches!(
-                            resolution.globals[resolution.file_globals[job.file as usize]
-                                [sym_idx - obj.first_global]
-                                as usize]
-                                .def,
-                            bald_resolve::Definition::Dynamic { .. }
-                        ));
-                if use_ie {
-                    // Relax DESC → IE: lea x@tlsdesc(%rip),%reg becomes
-                    // mov x@gottpoff(%rip),%reg; the slot holds the
-                    // loader-supplied TP offset (TPOFF64). Only the opcode
-                    // changes, so whichever register the lea named is kept
-                    // without decoding it.
-                    dst[off - 2] = 0x8b;
-                    let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
-                    let v = got_entry as i64 + a - p;
-                    check_i32(v).map_err(|_| {
-                        reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range")
-                    })?;
-                    write32_at_off(dst, off, v as u32);
-                } else {
-                    // Relax DESC → LE: mov $x@tpoff, %reg. The destination
-                    // moves from ModRM.reg (extended by REX.R in the lea) to
-                    // ModRM.rm (extended by REX.B here), so the prefix is
-                    // rebuilt rather than reused.
-                    let reg = bald_reloc::tlsdesc_register(src, rela.r_offset);
-                    dst[off - 3] = 0x48 | ((reg >> 3) & 1);
-                    dst[off - 2] = 0xc7;
-                    dst[off - 1] = 0xc0 | (reg & 7);
-                    let v = s - tp;
-                    check_i32(v)
-                        .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-                    write32_at_off(dst, off, v as u32);
-                }
-            }
-            R_X86_64_TLSDESC_CALL => {
-                // Executables relax the descriptor call to a 2-byte nop
-                // (%rax already holds the TP offset); a shared library keeps
-                // the real `call *(%rax)` into the loader's resolver.
-                if !layout.shared {
-                    dst[off] = 0x66;
-                    dst[off + 1] = 0x90;
-                }
-            }
-            R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
-                // Must mirror the scan pass: only relaxable targets (concrete
-                // link-time address) may become lea/direct; imports and
-                // undefined-weak symbols keep the GOT slot.
-                let use_kind = if bald_reloc::gotpcrel_relaxable(
-                    job.file,
-                    obj,
-                    resolution,
-                    layout.dynamic.as_ref().map(|d| &d.preemptible),
-                    rela.sym(),
-                ) {
-                    classify_gotpcrel(
-                        rtype,
-                        src,
-                        rela.r_offset,
-                        a,
-                        obj.sections[job.shndx as usize].sh_flags & SHF_EXECINSTR != 0,
-                    )
-                } else {
-                    GotUse::Slot
-                };
-                match use_kind {
-                    GotUse::RelaxMovToLea => {
-                        dst[off - 2] = 0x8d;
-                        let v = s + a - p;
-                        check_i32(v).map_err(|_| {
-                            reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
-                        })?;
-                        write32_at_off(dst, off, v as u32);
-                    }
-                    GotUse::RelaxCallToDirect => {
-                        dst[off - 2] = 0x67; // addr32 prefix keeps the length at 6 bytes
-                        dst[off - 1] = 0xe8;
-                        let v = s + a - p;
-                        check_i32(v).map_err(|_| {
-                            reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
-                        })?;
-                        write32_at_off(dst, off, v as u32);
-                    }
-                    GotUse::Slot => {
-                        let got_entry = layout.got_addr
-                            + got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
-                        let v = got_entry as i64 + a - p;
-                        check_i32(v)
-                            .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                        write32_at_off(dst, off, v as u32);
-                    }
-                }
-            }
-            other => {
-                bail!("{}: unsupported relocation {}", obj.name, rtype_name(other));
-            }
+        if x86_64::apply(
+            dst,
+            x86_64::ApplyInput {
+                job,
+                obj,
+                resolution,
+                layout,
+                src,
+                rela,
+                shared_dyn,
+                off,
+                rtype,
+                sym_idx,
+                symbol: s,
+                addend: a,
+                place: p,
+                thread_pointer: tp,
+                dynamic_thread_pointer: dtp,
+            },
+        )? {
+            i += 1;
         }
     }
     Ok(())
