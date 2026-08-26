@@ -1,0 +1,140 @@
+use super::*;
+
+pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    arg: &'static str,
+    argv: &mut I,
+    state: &mut ParseState,
+) -> Result<bool> {
+    let mut next = |flag: &str| -> Result<&'static str> {
+        argv.next()
+            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+    };
+    match arg {
+        "--no-rosegment" => state.elf_layout.rosegment = false,
+        "--rosegment" => state.elf_layout.rosegment = true,
+        // Accepted because they describe what bald already does, or ask
+        // for codegen the compiler's plugin owns: the diagnostics are
+        // plain text either way, RELATIVE addends are always written in
+        // place, and ICF never folds data (so being allowed to is moot).
+        "--color-diagnostics"
+        | "--no-color-diagnostics"
+        | "--apply-dynamic-relocs"
+        | "--no-apply-dynamic-relocs"
+        | "--ignore-data-address-equality" => {}
+        "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
+        "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
+        "--symbol-ordering-file" => state.elf_layout.symbol_order = read_symbol_list(next(arg)?)?,
+        s if s.starts_with("--symbol-ordering-file=") => {
+            state.elf_layout.symbol_order = read_symbol_list(&s["--symbol-ordering-file=".len()..])?
+        }
+        s if s.starts_with("--color-diagnostics=")
+            || s.starts_with("--lto-O")
+            || s.starts_with("--lto=")
+            || s.starts_with("--lto-partitions=")
+            || s.starts_with("--thinlto-") => {}
+        // Deliberately disturb the order of input sections within their
+        // output section: what a build does to find code that depends on
+        // a layout nothing promised.
+        "--reverse-sections" => state.elf_layout.section_order = SectionOrder::Reverse,
+        "--shuffle-sections" => state.elf_layout.section_order = SectionOrder::Shuffle(0),
+        s if s.starts_with("--shuffle-sections=") => {
+            state.elf_layout.section_order = SectionOrder::Shuffle(
+                parse_u64(&s["--shuffle-sections=".len()..])
+                    .map_err(|_| anyhow::anyhow!("{s}: bad seed"))?,
+            )
+        }
+        // --compress-sections=<glob>=<zlib|zstd|none>: the general form
+        // of --compress-debug-sections. Last matching rule wins, as in
+        // lld.
+        s if s.starts_with("--compress-sections=") => state
+            .elf_layout
+            .compress_rules
+            .push(parse_compress_rule(&s["--compress-sections=".len()..])?),
+        "--compress-sections" => state
+            .elf_layout
+            .compress_rules
+            .push(parse_compress_rule(next(arg)?)?),
+        // Diagnostics that write a file of their own. None of them
+        // changes the output; all of them answer a question about the
+        // link that only the linker can answer.
+        "--time-trace" => state.common.time_trace_on = true,
+        s if s.starts_with("--time-trace=") => {
+            state.common.time_trace_on = true;
+            state.common.time_trace = Some(PathBuf::from(&s["--time-trace=".len()..]));
+        }
+        "--time-trace-file" => {
+            state.common.time_trace_on = true;
+            state.common.time_trace = Some(PathBuf::from(next(arg)?.to_string()));
+        }
+        s if s.starts_with("--time-trace-file=") => {
+            state.common.time_trace_on = true;
+            state.common.time_trace = Some(PathBuf::from(&s["--time-trace-file=".len()..]));
+        }
+        "--time-trace-granularity" => {
+            state.common.time_trace_granularity = parse_u64(next(arg)?)
+                .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
+        }
+        s if s.starts_with("--time-trace-granularity=") => {
+            state.common.time_trace_granularity =
+                parse_u64(&s["--time-trace-granularity=".len()..])
+                    .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
+        }
+        "--print-archive-stats" => {
+            state.diagnostics.print_archive_stats = Some(PathBuf::from(next(arg)?.to_string()))
+        }
+        s if s.starts_with("--print-archive-stats=") => {
+            state.diagnostics.print_archive_stats =
+                Some(PathBuf::from(&s["--print-archive-stats=".len()..]))
+        }
+        "--why-extract" => {
+            state.diagnostics.why_extract = Some(PathBuf::from(next(arg)?.to_string()))
+        }
+        s if s.starts_with("--why-extract=") => {
+            state.diagnostics.why_extract = Some(PathBuf::from(&s["--why-extract=".len()..]))
+        }
+        "--print-symbol-counts" => {
+            state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?.to_string()))
+        }
+        s if s.starts_with("--print-symbol-counts=") => {
+            state.diagnostics.print_symbol_counts =
+                Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
+        }
+        "--separate-debug-file" => state.diagnostics.separate_debug_on = true,
+        s if s.starts_with("--separate-debug-file=") => {
+            state.diagnostics.separate_debug_on = true;
+            state.diagnostics.separate_debug_file =
+                Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
+        }
+        "--reproduce" => state.common.reproduce = Some(PathBuf::from(next(arg)?.to_string())),
+        s if s.starts_with("--reproduce=") => {
+            state.common.reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
+        }
+        "--gdb-index" => state.diagnostics.gdb_index = true,
+        "--no-gdb-index" => state.diagnostics.gdb_index = false,
+        "--why-live" => state.diagnostics.why_live.push(next(arg)?.to_string()),
+        s if s.starts_with("--why-live=") => state
+            .diagnostics
+            .why_live
+            .push(s["--why-live=".len()..].to_string()),
+        "--relocatable-merge-sections" => bail!(
+            "--relocatable-merge-sections is not implemented: it would merge \
+                 SHF_MERGE sections in a -r output, which spends granularity the \
+                 final link cannot get back"
+        ),
+        "--detect-odr-violations" => bail!(
+            "--detect-odr-violations is not implemented: it compares the debug \
+                 info of duplicate definitions, which is a check on the compiler's \
+                 output rather than on the link"
+        ),
+        // --start-lib/--end-lib: the objects between them join the link
+        // the way archive members do — only if they resolve something.
+        // rustc's lld invocations bracket rlib objects this way.
+        "--start-lib" => state.input.lazy_objects = true,
+        "--end-lib" => state.input.lazy_objects = false,
+        "-N" | "--omagic" => state.elf_layout.magic = Magic::OMagic,
+        "-n" | "--nmagic" => state.elf_layout.magic = Magic::NMagic,
+        "--no-omagic" => state.elf_layout.magic = Magic::Normal,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}

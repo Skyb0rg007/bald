@@ -1,0 +1,211 @@
+use super::*;
+
+pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    arg: &'static str,
+    argv: &mut I,
+    state: &mut ParseState,
+) -> Result<bool> {
+    let mut next = |flag: &str| -> Result<&'static str> {
+        argv.next()
+            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+    };
+    match arg {
+        // -R is two flags wearing one name: an existing file is
+        // --just-symbols, anything else (a directory, or a path that is
+        // not there yet) is an rpath. That is ld's own rule, decided by
+        // one stat.
+        "-R" => {
+            let v = next(arg)?.to_string();
+            let path = Path::new(&v);
+            if path.is_file() {
+                state.elf_link.just_symbols.push(v);
+            } else {
+                state.common.rpath.push(v);
+            }
+        }
+        "--just-symbols" => state.elf_link.just_symbols.push(next(arg)?.to_string()),
+        s if s.starts_with("--just-symbols=") => state
+            .elf_link
+            .just_symbols
+            .push(s["--just-symbols=".len()..].to_string()),
+        "--version-script" => load_version_script(
+            next(arg)?,
+            &mut state.elf_dynamic.version_text,
+            &mut state.common.aux_hash,
+        )?,
+        // Both families feed one list; only --dynamic-list* also makes a
+        // shared library bind its unlisted exports directly.
+        "--dynamic-list" => {
+            load_dynamic_list(
+                next(arg)?,
+                &mut state.elf_dynamic.dynamic_list,
+                &mut state.common.aux_hash,
+            )?;
+            state.elf_dynamic.dynamic_list_symbolic = true;
+            state.elf_dynamic.dynamic_list_explicit = true;
+        }
+        "--dynamic-list-data" => {
+            state
+                .elf_dynamic
+                .dynamic_list
+                .get_or_insert_with(Default::default)
+                .add_all_data();
+            state.elf_dynamic.dynamic_list_symbolic = true;
+            state.elf_dynamic.dynamic_data = true;
+        }
+        "--dynamic-list-cpp-new" => {
+            state
+                .elf_dynamic
+                .dynamic_list
+                .get_or_insert_with(Default::default)
+                .add_cpp_new();
+            state.elf_dynamic.dynamic_list_symbolic = true;
+            state.elf_dynamic.dynamic_list_explicit = true;
+        }
+        "--dynamic-list-cpp-typeinfo" => {
+            state
+                .elf_dynamic
+                .dynamic_list
+                .get_or_insert_with(Default::default)
+                .add_cpp_typeinfo();
+            state.elf_dynamic.dynamic_list_symbolic = true;
+            state.elf_dynamic.dynamic_list_explicit = true;
+        }
+        "--export-dynamic-symbol" => {
+            let pattern = next(arg)?;
+            state
+                .elf_dynamic
+                .dynamic_list
+                .get_or_insert_with(Default::default)
+                .add_str(pattern);
+            state.elf_dynamic.dynamic_list_explicit = true;
+        }
+        "--export-dynamic-symbol-list" => {
+            load_dynamic_list(
+                next(arg)?,
+                &mut state.elf_dynamic.dynamic_list,
+                &mut state.common.aux_hash,
+            )?;
+            state.elf_dynamic.dynamic_list_explicit = true;
+        }
+        s if s.starts_with("--unresolved-symbols=") => {
+            state.elf_link.unresolved = parse_unresolved(&s["--unresolved-symbols=".len()..])?
+        }
+        "--no-undefined-version" => state.elf_dynamic.no_undefined_version = true,
+        "--undefined-version" => state.elf_dynamic.no_undefined_version = false,
+        "--wrap" => state.elf_dynamic.wrap.push(next(arg)?.to_string()),
+        // -rpath-link only affects link-time DSO resolution (not recorded in
+        // the output); our -L search already covers that, so consume + ignore.
+        "-rpath-link" | "--rpath-link" => {
+            next(arg)?;
+        }
+        "--enable-new-dtags" | "--disable-new-dtags" => {} // we always emit DT_RUNPATH
+        // Static PIE: no PT_INTERP is emitted anyway when no DSO is on
+        // the link line, so this is naturally satisfied.
+        "--no-dynamic-linker" => {}
+        "-Bsymbolic" => state.elf_dynamic.bsymbolic = Bsymbolic::All,
+        "-Bsymbolic-functions" => state.elf_dynamic.bsymbolic = Bsymbolic::Functions,
+        "--Bsymbolic-non-weak" | "-Bsymbolic-non-weak" => {
+            state.elf_dynamic.bsymbolic = Bsymbolic::NonWeak
+        }
+        "--Bsymbolic-non-weak-functions" | "-Bsymbolic-non-weak-functions" => {
+            state.elf_dynamic.bsymbolic = Bsymbolic::NonWeakFunctions
+        }
+        "--no-undefined" | "-no-undefined" => state.elf_link.z.no_undefined = true,
+        s if s.starts_with("--section-start=") => state
+            .elf_layout
+            .section_start
+            .push(parse_section_start(&s["--section-start=".len()..])?),
+        // -Ttext/-Tdata/-Tbss name the same request for the three
+        // sections a bare-metal link usually places by hand.
+        s if s.starts_with("-Ttext=") || s.starts_with("-Tdata=") || s.starts_with("-Tbss=") => {
+            let (which, addr) = s.split_once('=').unwrap();
+            state
+                .elf_layout
+                .section_start
+                .push((format!(".{}", &which[2..]), parse_address(addr)?));
+        }
+        s if s.starts_with("--spare-dynamic-tags=") => {
+            let value = &s["--spare-dynamic-tags=".len()..];
+            state.elf_link.spare_dynamic_tags = value
+                .parse()
+                .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
+        }
+        "--build-id" => state.elf_layout.build_id = Some(BuildId::Hash(20)),
+        "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
+        "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
+        // Keeping the output takes precedence over downgrading the
+        // report: both keep linking, and this one says the error text
+        // stands.
+        "--noinhibit-exec" => state.elf_link.undef_action = UndefAction::ReportOnly,
+        "--allow-shlib-undefined" => state.elf_link.allow_shlib_undefined = true,
+        "--no-allow-shlib-undefined" => state.elf_link.allow_shlib_undefined = false,
+        s if s.starts_with("--orphan-handling=") => {
+            state.elf_link.orphan_handling =
+                parse_orphan_handling(&s["--orphan-handling=".len()..])?
+        }
+        "--orphan-handling" => state.elf_link.orphan_handling = parse_orphan_handling(next(arg)?)?,
+        s if s.starts_with("--dependency-file=") => {
+            state.common.dependency_file = Some(PathBuf::from(&s["--dependency-file=".len()..]))
+        }
+        "--dependency-file" => {
+            state.common.dependency_file = Some(PathBuf::from(next(arg)?.to_string()))
+        }
+        // Audit and filter libraries: names the loader acts on, carried
+        // into .dynamic and nothing more.
+        "--audit" | "-P" => state.elf_dynamic.audit.push(next(arg)?.to_string()),
+        s if s.starts_with("--audit=") => state
+            .elf_dynamic
+            .audit
+            .push(s["--audit=".len()..].to_string()),
+        "--depaudit" => state.elf_dynamic.depaudit.push(next(arg)?.to_string()),
+        s if s.starts_with("--depaudit=") => state
+            .elf_dynamic
+            .depaudit
+            .push(s["--depaudit=".len()..].to_string()),
+        // `--filter` only: `-F` is ld's short form for it, but it is also
+        // ld64's framework search path, which the Mach-O side of this
+        // linker takes and drivers pass far more often.
+        "--filter" => state.elf_dynamic.filter.push(next(arg)?.to_string()),
+        s if s.starts_with("--filter=") => state
+            .elf_dynamic
+            .filter
+            .push(s["--filter=".len()..].to_string()),
+        "--auxiliary" | "-f" => state.elf_dynamic.auxiliary.push(next(arg)?.to_string()),
+        s if s.starts_with("--auxiliary=") => state
+            .elf_dynamic
+            .auxiliary
+            .push(s["--auxiliary=".len()..].to_string()),
+        // Executable stacks and RWX segments: ld warns about both by
+        // default, and so does bald. The error forms make them fatal.
+        "--warn-execstack" | "--warn-execstack-objects" => state.diagnostics.warn_execstack = true,
+        "--no-warn-execstack" => state.diagnostics.warn_execstack = false,
+        "--error-execstack" => {
+            state.diagnostics.warn_execstack = true;
+            state.diagnostics.error_execstack = true;
+        }
+        "--no-error-execstack" => state.diagnostics.error_execstack = false,
+        "--warn-rwx-segments" => state.diagnostics.warn_rwx_segments = true,
+        "--no-warn-rwx-segments" => state.diagnostics.warn_rwx_segments = false,
+        "--error-rwx-segments" => {
+            state.diagnostics.warn_rwx_segments = true;
+            state.diagnostics.error_rwx_segments = true;
+        }
+        "--no-error-rwx-segments" => state.diagnostics.error_rwx_segments = false,
+        // lld/mold spellings a build may reach for. Implemented:
+        "--print-icf-sections" => state.elf_layout.print_icf_sections = true,
+        "--no-print-icf-sections" => state.elf_layout.print_icf_sections = false,
+        "--keep-unique" => state.elf_layout.keep_unique.push(next(arg)?.to_string()),
+        s if s.starts_with("--keep-unique=") => state
+            .elf_layout
+            .keep_unique
+            .push(s["--keep-unique=".len()..].to_string()),
+        s if s.starts_with("--spare-program-headers=") => {
+            state.elf_layout.spare_program_headers =
+                parse_u64(&s["--spare-program-headers=".len()..])
+                    .map_err(|_| anyhow::anyhow!("{s}: bad count"))?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
