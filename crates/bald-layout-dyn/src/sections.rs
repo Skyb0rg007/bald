@@ -37,6 +37,14 @@ pub(super) struct DynamicSectionPlan {
     pub has_dsos: bool,
 }
 
+#[derive(Clone, Copy)]
+struct DynamicRelocationPlan {
+    count: u64,
+    relr_size: Option<u64>,
+    arch: Arch,
+    android_relr_tags: bool,
+}
+
 pub(super) fn configure_dynamic_sections(
     info: &mut DynInfo,
     outsecs: &mut OutSecs,
@@ -72,12 +80,12 @@ pub(super) fn configure_dynamic_sections(
     configure_dynamic_relocations(
         info,
         outsecs,
-        dynamic_reloc_count,
-        use_relr,
-        plan.relr_hint,
-        word,
-        rel_bytes,
-        opts,
+        DynamicRelocationPlan {
+            count: dynamic_reloc_count,
+            relr_size: use_relr.then_some(plan.relr_hint),
+            arch: opts.arch,
+            android_relr_tags: opts.android_relr_tags,
+        },
     );
     configure_plt_relocations(info, outsecs, iplt, plan.ifunc, word, rel_bytes, opts);
     let init_fini_tags = configure_init_fini(info, outsecs, resolution, opts);
@@ -193,34 +201,28 @@ fn count_tls_relocations(
         .sum()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn configure_dynamic_relocations(
     info: &mut DynInfo,
     outsecs: &mut OutSecs,
-    count: u64,
-    use_relr: bool,
-    relr_hint: u64,
-    word: u64,
-    rel_bytes: u64,
-    opts: &Options,
+    plan: DynamicRelocationPlan,
 ) {
-    if count > 0 {
-        let (name, section_type) = if opts.arch.is_32bit() {
-            (b".rel.dyn".as_slice(), SHT_REL)
+    if plan.count > 0 {
+        let (name, section_type, entry_size) = if plan.arch.is_32bit() {
+            (b".rel.dyn".as_slice(), SHT_REL, REL32_SIZE)
         } else {
-            (b".rela.dyn".as_slice(), SHT_RELA)
+            (b".rela.dyn".as_slice(), SHT_RELA, 24)
         };
         let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
         let section = &mut outsecs[index as usize];
-        section.align = word;
-        section.size = count * rel_bytes;
+        section.align = plan.arch.word_size();
+        section.size = plan.count * entry_size;
         info.rela_dyn_sec = Some(index);
     }
-    if use_relr {
+    if let Some(relr_size) = plan.relr_size {
         let index = outsecs.get_sec(
             b".relr.dyn",
             SHF_ALLOC,
-            if opts.android_relr_tags {
+            if plan.android_relr_tags {
                 SHT_ANDROID_RELR
             } else {
                 SHT_RELR
@@ -228,7 +230,7 @@ fn configure_dynamic_relocations(
         );
         let section = &mut outsecs[index as usize];
         section.align = 8;
-        section.size = relr_hint;
+        section.size = relr_size;
         info.relr_dyn_sec = Some(index);
     }
 }
