@@ -1,0 +1,125 @@
+use bald_macho_core::{MachoOpts, OutSec, Placement, align_up};
+use bald_macho_icf::Folds;
+use bald_macho_input::MachoObject;
+use rustc_hash::FxHashMap;
+
+pub struct Plan {
+    pub output: Vec<OutSec>,
+    pub placements: Vec<Vec<Option<Placement>>>,
+}
+
+pub fn merge(
+    opts: &MachoOpts<'_>,
+    objects: &[MachoObject],
+    folds: &Folds,
+    live: Option<&[Vec<bool>]>,
+) -> Plan {
+    let visit = visit_order(opts, objects);
+    let mut output = Vec::new();
+    let mut output_index = FxHashMap::default();
+    let mut placements = objects
+        .iter()
+        .map(|object| vec![None; object.sections.len()])
+        .collect::<Vec<_>>();
+    for (object_index, section_index) in visit {
+        let section = &objects[object_index].sections[section_index];
+        if should_skip(section, folds, live, object_index, section_index) {
+            continue;
+        }
+        let key = (section.segname.clone(), section.sectname.clone());
+        let index = *output_index.entry(key).or_insert_with(|| {
+            output.push(OutSec {
+                segname: section.segname.clone(),
+                sectname: section.sectname.clone(),
+                flags: section.flags,
+                align_pow2: section.align_pow2,
+                size: 0,
+                addr: 0,
+                offset: 0,
+                zerofill: section.is_zerofill(),
+                reserved1: 0,
+                reserved2: 0,
+                parts: Vec::new(),
+            });
+            output.len() - 1
+        });
+        let out = &mut output[index];
+        out.align_pow2 = out.align_pow2.max(section.align_pow2);
+        out.flags |= section.flags
+            & (bald_macho::S_ATTR_PURE_INSTRUCTIONS | bald_macho::S_ATTR_SOME_INSTRUCTIONS);
+        out.size = align_up(out.size, 1u64 << section.align_pow2);
+        let offset = out.size;
+        out.parts.push((object_index, section_index, offset));
+        out.size += section.size;
+        placements[object_index][section_index] = Some(Placement {
+            out_sec: index,
+            offset,
+        });
+    }
+    for (&atom, &representative) in folds {
+        placements[atom.0][atom.1] = placements[representative.0][representative.1];
+    }
+    Plan { output, placements }
+}
+
+fn should_skip(
+    section: &bald_macho_input::MachoSection,
+    folds: &Folds,
+    live: Option<&[Vec<bool>]>,
+    object: usize,
+    index: usize,
+) -> bool {
+    section.segname == "__LD"
+        || section.sectname == "__compact_unwind"
+        || section.segname == "__LLVM"
+        || section.segname == "__DWARF"
+        || folds.contains_key(&(object, index))
+        || live.is_some_and(|sections| !sections[object][index])
+}
+
+fn visit_order(opts: &MachoOpts<'_>, objects: &[MachoObject]) -> Vec<(usize, usize)> {
+    let default = || {
+        objects
+            .iter()
+            .enumerate()
+            .flat_map(|(object, input)| {
+                (0..input.sections.len()).map(move |section| (object, section))
+            })
+            .collect()
+    };
+    let Some(order) = opts.order_file else {
+        return default();
+    };
+    let rank: FxHashMap<&[u8], usize> = order
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_bytes(), index))
+        .collect();
+    let mut ranked = Vec::new();
+    let mut rest = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        let mut best = FxHashMap::default();
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_defined_sect() {
+                continue;
+            }
+            if let Some(&symbol_rank) = rank.get(object.sym_name(symbol)) {
+                let section = object.sym_sect[symbol_index] as usize;
+                let current = best.entry(section).or_insert(symbol_rank);
+                *current = (*current).min(symbol_rank);
+            }
+        }
+        for section in 0..object.sections.len() {
+            match best.get(&section) {
+                Some(&section_rank) => ranked.push((section_rank, object_index, section)),
+                None => rest.push((object_index, section)),
+            }
+        }
+    }
+    ranked.sort_unstable();
+    ranked
+        .into_iter()
+        .map(|(_, object, section)| (object, section))
+        .chain(rest)
+        .collect()
+}
