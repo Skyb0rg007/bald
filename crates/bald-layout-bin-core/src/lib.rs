@@ -74,15 +74,6 @@ pub fn bin_core(
         // order — intern each chunk's name, merge flags, align the chunk base
         // — so output-section numbering and every offset are identical to a
         // fully serial walk. Pass C scatters the final placements per file.
-        let dbg = bald_env::bin_stats();
-        let mut t0 = std::time::Instant::now();
-        let mut mark = |what: &str| {
-            if dbg {
-                let now = std::time::Instant::now();
-                eprintln!("bin.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
-                t0 = now;
-            }
-        };
         // A pre-computed classification (overlapped with resolve in main)
         // is only valid for the un-relaxed, un-gc'd first layout pass —
         // callers pass None otherwise.
@@ -114,7 +105,6 @@ pub fn bin_core(
                 )
             }))?,
         };
-        mark("classify");
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
         // Merge inputs are known as soon as classification is (deterministic
@@ -195,23 +185,6 @@ pub fn bin_core(
             // Fragment filtering happens only after this identity check.
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
         }
-        if dbg {
-            let mut sz: Vec<u64> = merge_inputs
-                .iter()
-                .map(|&(f, sh)| files[f as usize].sections[sh as usize].sh_size)
-                .collect();
-            sz.sort_unstable_by(|a, b| b.cmp(a));
-            let tot: u64 = sz.iter().sum();
-            let top: u64 = sz.iter().take(16).sum();
-            eprintln!(
-                "bin.merge_inputs: {} sections, {:.1} MB total, top16 {:.1} MB ({:.0}%), largest {:.2} MB",
-                sz.len(),
-                tot as f64 / 1e6,
-                top as f64 / 1e6,
-                100.0 * top as f64 / tot.max(1) as f64,
-                sz.first().copied().unwrap_or(0) as f64 / 1e6
-            );
-        }
         let prescanned: Option<PreDedup>;
         if let Some(ps) = prescanned_in {
             fold(
@@ -224,11 +197,8 @@ pub fn bin_core(
             );
             prescanned = Some(ps.dedup);
         } else {
-            // The two arms and the dedup that follows are timed separately:
-            // one `fold` mark over all three hid which of them was the 2.3 ms.
-            let (ft, r) = rayon::join(
+            let ((), r) = rayon::join(
                 || {
-                    let t = std::time::Instant::now();
                     fold(
                         &mut outsecs,
                         &mut chunk_places,
@@ -236,32 +206,16 @@ pub fn bin_core(
                         &mut riscv_attribute_inputs,
                         &mut has_eh_frame,
                         &mut sec_cache,
-                    );
-                    t.elapsed()
+                    )
                 },
-                || {
-                    let t = std::time::Instant::now();
-                    let r = scan_merge_sections_dispatch(files, &merge_inputs);
-                    (r, t.elapsed())
-                },
+                || scan_merge_sections_dispatch(files, &merge_inputs),
             );
-            let (r, st) = r;
-            let dt = std::time::Instant::now();
             // Dedup here too: bin_core runs inside resolve's window on
             // non-gc links, so the whole content half of the merge phase
             // stays off layout's critical path.
             prescanned = Some(record_and_dedup(files, &merge_inputs, r?));
-            if dbg {
-                eprintln!(
-                    "bin.fold_serial: {:.3} ms  bin.merge_scan: {:.3} ms  bin.dedup_frags: {:.3} ms",
-                    ft.as_secs_f64() * 1e3,
-                    st.as_secs_f64() * 1e3,
-                    dt.elapsed().as_secs_f64() * 1e3
-                );
-            }
         }
 
-        mark("fold");
         // Pass C: final placements per file (parallel scatter).
         placements = files
             .par_iter()
@@ -313,7 +267,6 @@ pub fn bin_core(
                 out
             })
             .collect();
-        mark("scatter");
         // A script needs the contributions of the sections it named, in one
         // list, to replay each output section's body over them. The per-file
         // half is parallel; only the sort and the plan build are serial, and
@@ -390,7 +343,6 @@ pub fn bin_core(
                 apply_script_order(sc, &mut outsecs, &contribs, opts, files, &link_order_inputs)?
             }
         };
-        mark("script_plans");
         return Ok(BinCore {
             outsecs,
             placements,

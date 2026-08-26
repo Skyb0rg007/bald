@@ -469,8 +469,6 @@ fn prepare_large_raw_archive(
         write_extraction_reports(args, &live, &why_records, raw.len(), &name_of)
     })?;
     timer.phase("extract");
-    let rdbg = bald_env::resolve_stats();
-    let rt = std::time::Instant::now();
     let input::MaterializedInputs {
         files,
         dsos,
@@ -479,12 +477,6 @@ fn prepare_large_raw_archive(
     } = input::materialize_selected_raw(raw, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
-    }
-    if rdbg {
-        eprintln!(
-            "main.materialize: {:.3} ms",
-            rt.elapsed().as_secs_f64() * 1e3
-        );
     }
     Ok(PreparedLink {
         undefined,
@@ -498,8 +490,6 @@ fn prepare_large_raw_archive(
         gc_pipeline,
         lto,
         route_record,
-        resolve_debug: rdbg,
-        resolve_started: rt,
         layout_prepopulate,
     })
 }
@@ -659,8 +649,6 @@ fn prepare_link_expanded(
         write_extraction_reports(args, &live, &why_records, loaded.len(), &name_of)
     })?;
     timer.phase("extract");
-    let rdbg = bald_env::resolve_stats();
-    let rt = std::time::Instant::now();
     let input::MaterializedInputs {
         files,
         dsos,
@@ -669,12 +657,6 @@ fn prepare_link_expanded(
     } = input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
-    }
-    if rdbg {
-        eprintln!(
-            "main.materialize: {:.3} ms",
-            rt.elapsed().as_secs_f64() * 1e3
-        );
     }
     Ok(PreparedLink {
         undefined,
@@ -688,8 +670,6 @@ fn prepare_link_expanded(
         gc_pipeline,
         lto,
         route_record,
-        resolve_debug: rdbg,
-        resolve_started: rt,
         layout_prepopulate,
     })
 }

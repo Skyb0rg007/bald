@@ -31,7 +31,6 @@ pub struct OpenPlanRequest<'a> {
     pub ordered_chunk_bytes: Option<u64>,
     pub streaming_write: bool,
     pub giant_write: bool,
-    pub dbg: bool,
 }
 
 pub struct OpenPlan {
@@ -52,9 +51,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
         ordered_chunk_bytes,
         streaming_write,
         giant_write,
-        dbg,
     } = request;
-    let started = std::time::Instant::now();
     let (file, prepared_map) = match prepared_output {
         Some(prepared) => match prepared.finish() {
             Ok((file, map)) => (Ok((file, false)), Some(map)),
@@ -62,12 +59,6 @@ pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
         },
         None => (open_output(path), None),
     };
-    if dbg {
-        eprintln!(
-            "write.open: {:.3} ms",
-            started.elapsed().as_secs_f64() * 1e3
-        );
-    }
     let reused = matches!(&file, Ok((_, true)));
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {
         build_jobs(files, layout, true, streaming_write && !giant_write)
@@ -109,12 +100,6 @@ pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
             upfront.push((cursor, layout.file_data_end));
         }
     }
-    if dbg {
-        eprintln!(
-            "write.open+jobs: {:.3} ms",
-            started.elapsed().as_secs_f64() * 1e3
-        );
-    }
     OpenPlan {
         file,
         prepared_map,
@@ -134,7 +119,6 @@ pub struct MapRequest<'a> {
     pub reused: bool,
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
-    pub dbg: bool,
 }
 
 pub struct Population {
@@ -167,7 +151,6 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         reused,
         streaming_write,
         upfront,
-        dbg,
     } = request;
     let prepared_covers_output = prepared_map
         .as_ref()
@@ -177,14 +160,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     const LATE_FALLOCATE_MIN_BYTES: u64 = 128 << 20;
     #[cfg(target_os = "linux")]
     if !reused && !prepared_covers_output && total_size >= LATE_FALLOCATE_MIN_BYTES {
-        let started = std::time::Instant::now();
-        let result = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
-        if dbg {
-            eprintln!(
-                "write.fallocate: {:.3} ms rc={result}",
-                started.elapsed().as_secs_f64() * 1e3
-            );
-        }
+        unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
     }
 
     let mut map = match prepared_map {

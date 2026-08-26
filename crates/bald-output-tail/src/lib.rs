@@ -31,7 +31,6 @@ pub struct TailRequest<'a> {
     pub tail_chunk: usize,
     pub streaming_write: bool,
     pub giant_write: bool,
-    pub dbg: bool,
 }
 
 pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<DigestPartial>> {
@@ -60,9 +59,7 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
         tail_chunk,
         streaming_write,
         giant_write,
-        dbg,
     } = request;
-    let tt0 = std::time::Instant::now();
     let tail_off = symtab_off as usize;
     // --- Symbol table and string table.
     if !strip {
@@ -336,14 +333,7 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
         tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
             .copy_from_slice(shdr_bytes);
     }
-    if dbg {
-        eprintln!(
-            "write.tail_side: {:.3} ms",
-            tt0.elapsed().as_secs_f64() * 1e3
-        );
-    }
     hash_id.then(|| {
-        let t = std::time::Instant::now();
         let tail_start = (tail_chunk * DIGEST_CHUNK - tail_off).min(tail.len());
         let r: Vec<DigestPartial> = tail[tail_start..]
             .par_chunks(DIGEST_CHUNK)
@@ -366,12 +356,6 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
                 partial
             })
             .collect();
-        if dbg {
-            eprintln!(
-                "write.digest_tail: {:.3} ms",
-                t.elapsed().as_secs_f64() * 1e3
-            );
-        }
         r
     })
 }

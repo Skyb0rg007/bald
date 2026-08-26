@@ -359,7 +359,6 @@ pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     outsecs: &mut OutSecs,
     placements: &mut Vec<&'static mut [Placement]>,
     merge: &mut Vec<FragMap>,
-    fmark: &mut impl FnMut(&str),
 ) -> Result<(bool, Vec<MergeWriteGroup>)> {
     let MergeDedupContext {
         files,
@@ -422,7 +421,6 @@ pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     }
     let sec_out: Vec<u32> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
     let noutsec = outsecs.len();
-    fmark("merge_2a");
 
     // Lay the shard regions end to end within each output section. Keeping
     // this array monomorphized is important: the previous adaptive design's
@@ -560,6 +558,5 @@ pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
             FragMap::alias(sec_out[si], frags, compact_merge_radix)
         });
     }
-    fmark("merge_2cd");
     Ok((many_merge_frags, merge_writes))
 }

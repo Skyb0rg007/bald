@@ -187,8 +187,7 @@ struct SymbolMetadata {
     global_bytes: Vec<usize>,
 }
 
-fn symbol_metadata(symtab: &SymtabPlan, dbg: bool) -> SymbolMetadata {
-    let started = std::time::Instant::now();
+fn symbol_metadata(symtab: &SymtabPlan) -> SymbolMetadata {
     let n_locals = symtab.local_chunks.iter().map(|chunk| chunk.len()).sum();
     let local_bytes = symtab
         .local_chunks
@@ -204,12 +203,6 @@ fn symbol_metadata(symtab: &SymtabPlan, dbg: bool) -> SymbolMetadata {
         .par_chunks(global_chunk)
         .map(|chunk| chunk.iter().map(|(_, name)| name.len() + 1).sum())
         .collect();
-    if dbg {
-        eprintln!(
-            "write.symtab_sizes: {:.3} ms",
-            started.elapsed().as_secs_f64() * 1e3
-        );
-    }
     SymbolMetadata {
         n_locals,
         local_bytes,
@@ -252,7 +245,6 @@ struct ParallelWriteRequest<'a> {
     first_global: u32,
     streaming_write: bool,
     giant_write: bool,
-    dbg: bool,
     population: Population,
 }
 
@@ -299,7 +291,6 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
         first_global,
         streaming_write,
         giant_write,
-        dbg,
         population,
     } = request;
     let (content, tail) = out.split_at_mut(symtab_off as usize);
@@ -346,7 +337,6 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
                 boundary_chunk,
                 early_partials: &early_partials,
                 debug_blobs,
-                dbg,
             },
             out,
         )
@@ -378,7 +368,6 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
                 tail_chunk,
                 streaming_write,
                 giant_write,
-                dbg,
             },
             tail,
         )
@@ -393,8 +382,7 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
                 write_elf_headers(content, layout, shoff, shnum);
             }
             let partials = (hash_id && content_res.is_ok() && dyn_eh_res.is_ok()).then(|| {
-                let started = std::time::Instant::now();
-                let partials = if early_digest_discard {
+                if early_digest_discard {
                     (0..boundary_chunk)
                         .into_par_iter()
                         .map(|chunk| {
@@ -420,14 +408,7 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
                         .collect()
                 } else {
                     digest_partials(&content[..symtab_off as usize], 0, boundary_chunk)
-                };
-                if dbg {
-                    eprintln!(
-                        "write.digest_pre: {:.3} ms",
-                        started.elapsed().as_secs_f64() * 1e3
-                    );
                 }
-                partials
             });
             (content_res, dyn_eh_res, partials)
         },
@@ -485,7 +466,6 @@ struct BuildIdRequest<'a> {
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
     tail_chunk: usize,
-    dbg: bool,
 }
 
 fn write_build_id(request: BuildIdRequest<'_>) {
@@ -496,7 +476,6 @@ fn write_build_id(request: BuildIdRequest<'_>) {
         tail_partials,
         boundary_chunk,
         tail_chunk,
-        dbg,
     } = request;
     let Some(section) = layout.build_id_sec else {
         return;
@@ -517,7 +496,6 @@ fn write_build_id(request: BuildIdRequest<'_>) {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
         }
         Some(bald_args_elf::BuildId::Hash(len)) => {
-            let started = std::time::Instant::now();
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
             let digest = match (content_partials, tail_partials) {
                 (Some(content), Some(tail)) => {
@@ -530,12 +508,6 @@ fn write_build_id(request: BuildIdRequest<'_>) {
                 }
                 _ => build_id_digest(out),
             };
-            if dbg {
-                eprintln!(
-                    "write.digest: {:.3} ms",
-                    started.elapsed().as_secs_f64() * 1e3
-                );
-            }
             let len = (*len).min(bald_layout_types::BUILD_ID_LEN);
             out[descriptor..descriptor + len].copy_from_slice(&digest[..len]);
         }
@@ -583,7 +555,6 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         debug_blobs,
         prepared_output,
     } = request;
-    let dbg = bald_env::write_stats();
     let retained_merge_bytes = retained_merge_output_bytes(layout);
     let streaming_write = cfg!(target_os = "linux")
         && prepared_output.is_some()
@@ -594,21 +565,6 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // making them smaller only adds scheduling and page-cache contention.
     let ordered_chunk_bytes =
         streaming_write.then_some(if giant_write { 8 << 20 } else { 4 << 20 });
-    if dbg {
-        eprintln!(
-            "write.route: streaming={streaming_write} giant={giant_write} file_data={} prepared={}",
-            layout.file_data_end,
-            prepared_output.is_some()
-        );
-    }
-    let mut t0 = std::time::Instant::now();
-    let mut mark = |what: &str| {
-        if dbg {
-            let now = std::time::Instant::now();
-            eprintln!("write.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
-            t0 = now;
-        }
-    };
     let SectionNames {
         bytes: shstrtab,
         offsets: name_offsets,
@@ -631,7 +587,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // copy+relocate below.
     // Only set_len/mmap need the symbol sizes, so they wait below.
     let (metadata, open_plan) = rayon::join(
-        || symbol_metadata(&layout.symtab, dbg),
+        || symbol_metadata(&layout.symtab),
         move || {
             open_and_plan(OpenPlanRequest {
                 path,
@@ -641,7 +597,6 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
                 ordered_chunk_bytes,
                 streaming_write,
                 giant_write,
-                dbg,
             })
         },
     );
@@ -660,7 +615,6 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         upfront,
     } = open_plan;
     let (file, reused) = file_res?;
-    mark("symtab-sizes+open+jobs");
     // Sizes are known from the layout-gathered symbols; the tables themselves
     // are assembled directly into the output mapping below, sparing an
     // intermediate copy of half a megabyte on a large link.
@@ -726,7 +680,6 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     };
 
     file.set_len(total_size)?;
-    mark("set_len");
     let MappedOutput {
         mut map,
         prepared_covers_output,
@@ -740,10 +693,8 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         reused,
         streaming_write,
         upfront: &upfront,
-        dbg,
     })?;
     let out: &mut [u8] = &mut map[..total_size as usize];
-    mark("open+mmap");
 
     let ParallelWriteResult {
         content_partials,
@@ -785,15 +736,10 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         first_global,
         streaming_write,
         giant_write,
-        dbg,
         population,
     })?;
-    mark("copy+reloc+tail");
 
     write_auxiliary_content(out, layout);
-    if !layout.script_writes.is_empty() {
-        mark("script_writes");
-    }
 
     if !hash_id {
         write_elf_headers(out, layout, shoff, shnum);
@@ -808,10 +754,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
-        dbg,
     });
-
-    mark("headers+tail");
 
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
@@ -829,11 +772,8 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // translations. The final drop below still releases the inode writecount
     // before the caller is notified, while having far fewer PTEs left to tear
     // down serially.
-    if discard_output_pages(out, streaming_write) {
-        mark("dontneed");
-    }
+    discard_output_pages(out, streaming_write);
     drop(map);
-    mark("unmap");
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 //! Bald is a one-shot process: environment variables are fixed before entry
 //! and never form a live control plane. Each control is parsed lazily at most
 //! once, keeping spelling and default semantics out of linker phases without
-//! charging startup for unused diagnostics and benchmark overrides.
+//! charging startup for unused controls.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -39,27 +39,6 @@ fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
 fn nonempty_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
-
-macro_rules! presence_flags {
-    ($($function:ident => $variable:literal),+ $(,)?) => {$(
-        #[inline]
-        pub fn $function() -> bool {
-            static VALUE: OnceLock<bool> = OnceLock::new();
-            *VALUE.get_or_init(|| present($variable))
-        }
-    )+};
-}
-
-presence_flags!(
-    layout_stats => "BALD_LAYOUT_STATS",
-    bin_stats => "BALD_BIN_STATS",
-    gc_stats => "BALD_GC_STATS",
-    resolve_stats => "BALD_RESOLVE_STATS",
-    extract_stats => "BALD_EXTRACT_STATS",
-    lto_stats => "BALD_LTO_STATS",
-    write_stats => "BALD_WRITE_STATS",
-    icf_stats => "BALD_ICF_STATS",
-);
 
 pub fn cache() -> &'static CacheMode {
     static VALUE: OnceLock<CacheMode> = OnceLock::new();

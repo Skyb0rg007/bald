@@ -13,7 +13,7 @@ use bald_elf_reports::write_symbol_counts;
 use bald_layout as layout;
 use bald_output as output;
 use bald_resolve as resolve;
-use bald_timing::{Timer, process_cpu_secs};
+use bald_timing::Timer;
 
 pub fn finish_link_expanded(
     args: &LinkArgs<'_>,
@@ -32,8 +32,6 @@ pub fn finish_link_expanded(
         gc_pipeline,
         mut lto,
         route_record,
-        resolve_debug: rdbg,
-        resolve_started: rt,
         mut layout_prepopulate,
     } = prepared;
     let total_file_bytes = files.iter().fold(0u64, |total, obj| {
@@ -57,66 +55,24 @@ pub fn finish_link_expanded(
     // most per-file pieces during extraction; this join assembles those pieces
     // while the other work runs. Smaller links compute the original batch here.
     // Either way, staged gc's target build never waits on the classify arm.
-    // Utilisation of the prologue window (materialize + this join). An
-    // overlap only pays where cores are idle — the one number that separated
-    // increment 1 (extract at x2.2 cpus, paid) from rounds 102 and 106
-    // (memory-bound phases, did not).
-    let pro_w0 = std::time::Instant::now();
-    let pro_c0 = process_cpu_secs();
     let ((discarded, phase1), gc_pre) = rayon::join(
         || {
             rayon::join(
-                || {
-                    let t = std::time::Instant::now();
-                    let r = resolve::dedup_comdats(&files);
-                    if rdbg {
-                        eprintln!(
-                            "main.dedup_comdats: {:.3} ms",
-                            t.elapsed().as_secs_f64() * 1e3
-                        );
-                    }
-                    r
-                },
-                || {
-                    let t = std::time::Instant::now();
-                    let r = resolve::resolve_phase1(&files, &args.wrap);
-                    if rdbg {
-                        eprintln!("main.phase1: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-                    }
-                    r
-                },
+                || resolve::dedup_comdats(&files),
+                || resolve::resolve_phase1(&files, &args.wrap),
             )
         },
         || -> Option<anyhow::Result<bald_gc::GcPre>> {
             if !args.gc_sections || args.common.relocatable {
                 return None;
             }
-            let t = std::time::Instant::now();
             let r = match gc_pipeline {
                 Some(pipeline) => bald_gc::precompute_pipelined(&files, &file_indices, pipeline),
                 None => bald_gc::precompute(&files),
             };
-            if rdbg {
-                eprintln!(
-                    "main.gc_precompute: {:.3} ms",
-                    t.elapsed().as_secs_f64() * 1e3
-                );
-            }
             Some(r)
         },
     );
-    if rdbg {
-        let w = pro_w0.elapsed().as_secs_f64();
-        eprintln!(
-            "main.prologue_join: {:.3} ms  x{:.2} cpus",
-            w * 1e3,
-            if w > 0.0 {
-                (process_cpu_secs() - pro_c0) / w
-            } else {
-                0.0
-            }
-        );
-    }
     let mut discarded = discarded?;
     let gc_pre: Option<bald_gc::GcPre> = match gc_pre {
         Some(r) => Some(r?),
@@ -141,12 +97,6 @@ pub fn finish_link_expanded(
     } else {
         None
     };
-    if rdbg {
-        eprintln!(
-            "main.dedup+phase1+gcpre: {:.3} ms",
-            rt.elapsed().as_secs_f64() * 1e3
-        );
-    }
     let rpath_joined = (!args.common.rpath.is_empty()).then(|| args.common.rpath.join(":"));
     let opts = build_link_options(LinkOptionsInputs {
         args,
@@ -226,10 +176,8 @@ pub fn finish_link_expanded(
     );
     let (arm_a, pre_core) = rayon::join(
         || -> anyhow::Result<ArmA> {
-            let a_t = std::time::Instant::now();
             let mid =
                 resolve::resolve_mid(&files, &discarded, phase1, args.common.allow_multiple_def);
-            let t_mid = a_t.elapsed();
             if !fused_gc {
                 return Ok((Some(mid), None, None));
             }
@@ -242,41 +190,17 @@ pub fn finish_link_expanded(
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take()
                 .expect("fused gate implies the precompute ran");
-            let e_t = std::time::Instant::now();
             let mut early = bald_gc::gc_early(&files, &mid, gp, &args.common.entry);
-            let t_early = e_t.elapsed();
-            let f_t = std::time::Instant::now();
             let (resolution_res, _) = rayon::join(
-                || {
-                    let t = std::time::Instant::now();
-                    let r = resolve_finish(mid);
-                    (r, t.elapsed())
-                },
+                || resolve_finish(mid),
                 || bald_gc::gc_drain(&mut early, &files),
             );
-            let (resolution_res, t_finish) = (resolution_res.0, resolution_res.1);
-            if rdbg {
-                eprintln!(
-                    "armA.mid: {:.3} ms  armA.gc_early: {:.3} ms  armA.finish_join: {:.3} ms  (resolve_finish {:.3})",
-                    t_mid.as_secs_f64() * 1e3,
-                    t_early.as_secs_f64() * 1e3,
-                    f_t.elapsed().as_secs_f64() * 1e3,
-                    t_finish.as_secs_f64() * 1e3
-                );
-            }
-            if rdbg {
-                eprintln!(
-                    "main.finish+drain: {:.3} ms",
-                    rt.elapsed().as_secs_f64() * 1e3
-                );
-            }
             Ok((None, Some(resolution_res?), Some(early)))
         },
         || -> anyhow::Result<Option<bald_layout_bin::PreLayout>> {
             if args.common.relocatable {
                 return Ok(None);
             }
-            let at = std::time::Instant::now();
             let strip_debug = args.common.strip_debug || args.common.strip_all;
             let Some(pre) = bald_layout_bin::classify_all(
                 &files,
@@ -287,12 +211,6 @@ pub fn finish_link_expanded(
             else {
                 return Ok(None);
             };
-            if rdbg {
-                eprintln!(
-                    "main.arm2(classify): {:.3} ms",
-                    at.elapsed().as_secs_f64() * 1e3
-                );
-            }
             // gc-sections rewrites the discard masks after resolve, so only
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc
@@ -312,12 +230,6 @@ pub fn finish_link_expanded(
                     }
                     _ => bald_layout_bin::prescan_merge(&files, &pre)?,
                 };
-                if rdbg {
-                    eprintln!(
-                        "main.arm2_total: {:.3} ms",
-                        at.elapsed().as_secs_f64() * 1e3
-                    );
-                }
                 Ok(Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))))
             } else {
                 Ok(Some(bald_layout_bin::PreLayout::Core(
@@ -336,12 +248,6 @@ pub fn finish_link_expanded(
     let (mid, resolution_done, early_done) = arm_a?;
     let pre_core = pre_core?;
     let gc_pre = gc_pre_slot.into_inner().expect("gc precompute slot");
-    if rdbg {
-        eprintln!(
-            "main.mid+bin_core: {:.3} ms",
-            rt.elapsed().as_secs_f64() * 1e3
-        );
-    }
     // --print-gc-sections: what garbage collection removes is the diff
     // against the masks going in, since those already carry the COMDAT
     // losers, which gc did not remove and ld does not report. Snapshotted
@@ -526,25 +432,6 @@ pub fn finish_link_expanded(
                 .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])[s as usize] =
                 true;
         }
-        if rdbg || bald_env::icf_stats() {
-            eprintln!("main.icf: {} sections folded", icf_folds.len());
-            if bald_env::icf_stats() {
-                for &((f, s), (rf, rs)) in &icf_folds {
-                    eprintln!(
-                        "  fold {}:{} -> {}:{}",
-                        files[f as usize].name,
-                        String::from_utf8_lossy(
-                            files[f as usize].section_name(&files[f as usize].sections[s as usize])
-                        ),
-                        files[rf as usize].name,
-                        String::from_utf8_lossy(
-                            files[rf as usize]
-                                .section_name(&files[rf as usize].sections[rs as usize])
-                        ),
-                    );
-                }
-            }
-        }
     }
 
     // -r/--relocatable: merge into one ET_REL object — bin sections
@@ -607,16 +494,6 @@ pub fn finish_link_expanded(
     let sparse_mib = price_sparse
         .then(|| late_sparse_prepopulate_mib(files.len(), total_file_bytes, live_file_bytes))
         .flatten();
-    if bald_env::write_stats() {
-        eprintln!(
-            "layout.sparse-prepopulate: files={} input_bytes={} live_bytes={} mib={:?} early_mib={:?}",
-            files.len(),
-            total_file_bytes,
-            live_file_bytes,
-            sparse_mib,
-            early_sparse_mib
-        );
-    }
     if layout_prepopulate.is_none()
         && let Some(mib) = sparse_mib
     {

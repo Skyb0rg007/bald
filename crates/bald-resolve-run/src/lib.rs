@@ -202,20 +202,10 @@ pub fn resolve_mid(
     phase1: Phase1,
     allow_multiple_def: bool,
 ) -> ResolveMid {
-    let dbg_stats = bald_env::resolve_stats();
-    let mut t0 = std::time::Instant::now();
-    let mut mark = |what: &str| {
-        if dbg_stats {
-            let now = std::time::Instant::now();
-            eprintln!("resolve.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
-            t0 = now;
-        }
-    };
     let errors: Vec<String> = Vec::new();
 
     let per_file = phase1.per_file;
     let wrapped = phase1.wrapped;
-    mark("phase1");
 
     // Phase 2 (parallel per shard): resolve every name whose route lands in the
     // shard. Every occurrence of a name shares one shard, and each shard walks
@@ -475,7 +465,6 @@ pub fn resolve_mid(
             }
         })
         .collect();
-    mark("phase2");
     ResolveMid {
         shard_out,
         file_globals,
@@ -898,15 +887,6 @@ fn diagnose_undefined(
 /// rebase the per-file indices, then bind DSO imports, linker-defined names,
 /// --defsym injections, and undefined-symbol diagnostics.
 pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Resolution> {
-    let dbg_stats = bald_env::resolve_stats();
-    let mut t0 = std::time::Instant::now();
-    let mut mark = |what: &str| {
-        if dbg_stats {
-            let now = std::time::Instant::now();
-            eprintln!("resolve.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
-            t0 = now;
-        }
-    };
     let MergedResolution {
         mut globals,
         file_globals,
@@ -915,8 +895,6 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
         positional_history,
         has_common,
     } = merge_mid(mid);
-    mark("merge");
-
     inject_explicit_definitions(&mut shards, &mut globals, inputs);
 
     let UndefinedClassification {
@@ -940,7 +918,6 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
         &mut errors,
     );
 
-    mark("classify");
     if !errors.is_empty() {
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.

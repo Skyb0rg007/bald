@@ -7,7 +7,6 @@
 
 use anyhow::Result;
 use rayon::prelude::*;
-use std::sync::atomic::Ordering;
 
 use bald_elf::*;
 use bald_input_cache as cache;
@@ -151,7 +150,7 @@ impl GcPipeline {
         if self.slots[idx].get().is_some() {
             return;
         }
-        if let Ok(pre) = precompute_impl(std::slice::from_ref(&obj), false) {
+        if let Ok(pre) = precompute_impl(std::slice::from_ref(&obj)) {
             let _ = self.slots[idx].set(pre);
         }
     }
@@ -248,13 +247,10 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
 }
 
 pub fn precompute(files: &[FileRef]) -> Result<GcPre> {
-    precompute_impl(files, true)
+    precompute_impl(files)
 }
 
-fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
-    let dbg = report_stats && bald_env::gc_stats();
-    let edge_capacity = std::sync::atomic::AtomicUsize::new(0);
-    let edge_used = std::sync::atomic::AtomicUsize::new(0);
+fn precompute_impl(files: &[FileRef]) -> Result<GcPre> {
     // Everything here is a pure function of ONE input file (edges are
     // fi-free, FDEs are a flat u32 stream, pinned roots are section
     // indices), so a file that passed the warm-relink cache's validators
@@ -318,9 +314,6 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
         let offsets = arena_slice_zeroed::<u32>(nsec + 1);
         let referenced = arena_slice_zeroed::<u64>(obj.symbols.len().div_ceil(64));
         let total = obj.alloc_rela_count;
-        if dbg {
-            edge_capacity.fetch_add(total, Ordering::Relaxed);
-        }
         let edges = arena_slice_zeroed::<u64>(total);
         let mut n = 0usize;
         let mut merge_refs: Vec<MergeRef> = Vec::new();
@@ -562,9 +555,6 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
         }
         // `offsets` was allocated with the extra sentinel slot.
         unsafe { *offsets.get_unchecked_mut(nsec) = n as u32 };
-        if dbg {
-            edge_used.fetch_add(n, Ordering::Relaxed);
-        }
         // Renumber global edges to DENSE per-file indices (the rank of
         // the symbol's bit in `referenced`): the target table then packs
         // one slot per referenced global — a couple of MB, cache-resident
@@ -605,13 +595,6 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
         );
         Ok(fp)
     }))?;
-    if dbg {
-        eprintln!(
-            "gc.pre_edges: {} reserved  {} used",
-            edge_capacity.load(Ordering::Relaxed),
-            edge_used.load(Ordering::Relaxed),
-        );
-    }
     let mut pre = GcPre {
         per_file: Vec::with_capacity(files.len()),
         referenced: Vec::with_capacity(files.len()),
@@ -664,8 +647,6 @@ pub fn precompute_pipelined(
     file_indices: &[usize],
     pipeline: GcPipeline,
 ) -> Result<GcPre> {
-    let dbg = bald_env::gc_stats();
-    let t0 = std::time::Instant::now();
     debug_assert_eq!(files.len(), file_indices.len());
     let mut slots: Vec<Option<GcPre>> = pipeline
         .slots
@@ -673,27 +654,15 @@ pub fn precompute_pipelined(
         .map(std::sync::OnceLock::into_inner)
         .collect();
     let mut pieces = Vec::with_capacity(files.len());
-    let mut reused = 0usize;
     for (&obj, &loaded_idx) in files.iter().zip(file_indices) {
         pieces.push(match slots[loaded_idx].take() {
-            Some(pre) => {
-                reused += 1;
-                pre
-            }
+            Some(pre) => pre,
             // Members below the parse-pipeline byte threshold, and any
             // speculative analysis that hit malformed data, retain the
             // ordinary final-pass behavior.
             None => precompute(std::slice::from_ref(&obj))?,
         });
     }
-    if dbg {
-        eprintln!(
-            "gc.pipeline_collect: {:.3} ms, {reused}/{} reused",
-            t0.elapsed().as_secs_f64() * 1e3,
-            files.len()
-        );
-    }
-
     let pinned_count: usize = pieces.iter().map(|pre| pre.pinned.len()).sum();
     let fde_group_count: usize = pieces.iter().map(|pre| pre.fde_groups.len()).sum();
     let mut out = GcPre {
@@ -722,12 +691,6 @@ pub fn precompute_pipelined(
         out.pinned.append(&mut pre.pinned);
         out.collectable.extend(pre.collectable);
         out.merge_refs.extend(pre.merge_refs);
-    }
-    if dbg {
-        eprintln!(
-            "gc.pipeline_assemble: {:.3} ms",
-            t0.elapsed().as_secs_f64() * 1e3
-        );
     }
     Ok(out)
 }

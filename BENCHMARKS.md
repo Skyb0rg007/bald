@@ -170,8 +170,8 @@ total input plus bounded headroom, rounded to a 16-MiB bucket and clamped to
 112-192 MiB, selects the early sparse reservation. The five observed choices
 are 144 MiB for Xplr, cargo-rdme, and cargo-bisect-rustc, and 128 MiB for Fnm
 and cargo-atcoder. Nearby Delta, Kondo, and cargo-auditable links fail before a
-full scan and retain their old path. `BALD_WRITE_STATS` now reports the direct-
-input shape and chosen reservation for future corpus calibration.
+full scan and retain their old path. Temporary write instrumentation confirmed
+the direct-input shape and chosen reservation during corpus calibration.
 
 A 21-pair production-PGO comparison against the exact round-368 linker (round
 369 changed only benchmark infrastructure) confirmed every intended win.
@@ -7192,7 +7192,7 @@ length. When it is at least 2 MiB, that one object starts in a join arm beside
 the ordered file ranges before and after it. The rest of the traversal retains
 its existing order and page locality; small links and large links without an
 oversized input take the old loop exactly. On W10 this selects the measured
-`libstd` member at index 998. The `BALD_WRITE_STATS` diagnostic reports that
+`libstd` member at index 998. Temporary write instrumentation confirmed that
 choice, and `bench-ab.py` now accepts `BALD_W10_RSP`, matching the existing
 gate override so a captured link survives Rust toolchain-path rotation.
 
@@ -13114,7 +13114,7 @@ it just is not a number that belongs in the same column as their cold links.
 
 Round 146 named the build-id digest as the largest stalled-load site (15.17%
 of all load-latency weight) and proposed fusing it into the write pass.
-Pricing it first, with `BALD_WRITE_STATS` on W6:
+Pricing it first with temporary write timers on W6:
 
 | mark | ms |
 |---|---:|
@@ -15260,7 +15260,7 @@ limiter of the limiter.**
 ### The mark is already parallel — and that is the problem
 
 `drain_pre` is a hybrid: serial chase below a 128-node frontier, parallel
-rounds above it. Instrumented (`BALD_GC_STATS` now reports it):
+rounds above it. Temporary GC instrumentation measured:
 
     gc.drain_nodes: serial 785  parallel 40461 in 30 rounds
                     (avg 1348/round, smallest 143)
@@ -15391,7 +15391,7 @@ building them badly.
 Round 108 listed "merge scan runs right after parse, could overlap the
 prologue" as a target, conditional on the prologue having idle cores. It does
 not: **`main.prologue_join` is 1.39 ms at x12.23 cpus** on a debug Rust link
-(now reported under `BALD_RESOLVE_STATS`). Moving 2.1 ms of scan into a
+(measured with temporary resolution timing). Moving 2.1 ms of scan into a
 window with 12 of 16 cores already busy is rounds 102 and 106 again. Not
 attempted — one measurement, no code.
 
@@ -19883,8 +19883,8 @@ classify_file split accordingly (`PreSec` pre-pass + `pack_file`), and
 main now hands layout either a whole precomputed BinCore (non-gc, as
 before) or the pre-pass alone (gc links — packing runs after the sweep
 against the final masks, re-dropping gc's additions exactly as
-classify-after-gc would). gc sub-phase instrumentation added
-(`BALD_GC_STATS`): target table ~1.2, roots ~2.2, FDE+drain join
+classify-after-gc would). Temporary GC sub-phase instrumentation measured:
+target table ~1.2, roots ~2.2, FDE+drain join
 7.6–8.8 (drain is the critical arm), sweep ~0.9.
 
 W8 interleaved min ratio vs wild across today's gc rounds:
@@ -20120,8 +20120,8 @@ sweeps (noise-dominated, no signal).
 
 ## Update — 2026-07-19 (sixth round): COMDAT dedup sharded
 
-Splitting the resolve phase open (`BALD_RESOLVE_STATS` now marks
-materialize / dedup_comdats / phase1 / phase2 / merge / classify) showed
+Temporary resolve-phase timing of materialize / dedup_comdats / phase1 /
+phase2 / merge / classify showed
 its critical path was **dedup_comdats: 9.9–10.3 ms, fully serial**, on
 the join whose other arm (phase1, 3–4 ms) finishes early. The mold
 self-link carries 66,113 COMDAT groups (129k members), and the per-group
@@ -20174,8 +20174,7 @@ absorb it in idle time, but tight relink loops still pay it somewhere.
 
 ## Update — 2026-07-19 (fourth round): classify overlaps resolve; shape's reloc count parallel
 
-Instrumenting layout end to end (`BALD_LAYOUT_STATS`/`BALD_BIN_STATS`
-now cover every sub-phase) put W6's ~19 ms at: classify 3.2–4.7,
+Temporary end-to-end layout and bin timing put W6's ~19 ms at: classify 3.2–4.7,
 fold 1.2, scatter 0.9, ctor-sort 0.7, merge dedup 2.6–3.6 (scan is
 prescanned, 2a 1.3, 2b 1.0–1.5, 2c/2d 0.5), shape 5.7–7 (scan 2.1–2.5,
 merge+classify 1.1, relcount 2.0–2.9, eh-collect 0.4), assign 1.6–2.8.

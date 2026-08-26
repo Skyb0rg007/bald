@@ -24,10 +24,7 @@ pub struct DynInfoRequest<'a, 'opts> {
     pub relr_provider: Option<u32>,
 }
 
-pub fn build_dyn_info(
-    request: DynInfoRequest<'_, '_>,
-    smark: &mut impl FnMut(&str),
-) -> Result<DynInfo> {
+pub fn build_dyn_info(request: DynInfoRequest<'_, '_>) -> Result<DynInfo> {
     let DynInfoRequest {
         files,
         dsos,
@@ -250,7 +247,6 @@ pub fn build_dyn_info(
         }
     }
     d.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
-    smark("import-classify");
     // --version-script: assign a version index to each node. Named nodes
     // get indices 2.. (index 1 is the base "filename" version, defined only
     // when at least one named version exists); anonymous nodes map to
@@ -465,7 +461,6 @@ pub fn build_dyn_info(
             d.dynstr.push(0);
         }
     }
-    smark("dynsym-names");
     // Insert participating names at the end of the ordinary undefined
     // prefix, then rebuild the dynsym indices shifted by that insertion.
     if !participating_naked.is_empty() {
@@ -584,7 +579,6 @@ pub fn build_dyn_info(
             }
         }
     }
-    smark("copy-aliases");
 
     // Symbol versioning: assign an index to each (DSO, version) an import
     // binds to, grouped into per-DSO Verneed entries, and build the
@@ -695,7 +689,6 @@ pub fn build_dyn_info(
             }
         }
     }
-    smark("versions");
 
     // Reserve .bss space for COPY-relocated objects (offsets for now;
     // converted to addresses once .bss has one). Copies of aliased DSO
@@ -728,7 +721,6 @@ pub fn build_dyn_info(
             by_src.insert((dso, src_val), d.copies[i].1);
         }
     }
-    smark("copies");
     // Defined exports (copies + aliases for an executable, or the export
     // set for a shared library) occupy the dynsym tail; the preceding
     // entries (null + undefined imports) are not hashed.

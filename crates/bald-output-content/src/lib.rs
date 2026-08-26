@@ -29,7 +29,6 @@ pub struct ContentRequest<'a> {
     pub boundary_chunk: usize,
     pub early_partials: &'a [std::sync::Mutex<Option<DigestPartial>>],
     pub debug_blobs: &'a [(u32, Vec<u8>)],
-    pub dbg: bool,
 }
 
 pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> {
@@ -48,11 +47,9 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
         boundary_chunk,
         early_partials,
         debug_blobs,
-        dbg,
     } = request;
     let copy_err = std::sync::Mutex::new(None);
     let content_view = SharedOutput::new(out);
-    let ct0 = std::time::Instant::now();
     let (ptr, len) = content_view.raw_parts();
     // SAFETY: this arm owns input content and its padding ranges.
     let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
@@ -419,13 +416,6 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                         })
                         .filter(|(_, obj)| obj.data.len() >= 2 << 20);
                     if let Some((heavy_idx, &heavy_obj)) = heavy {
-                        if dbg {
-                            eprintln!(
-                                "write.heavy: index={heavy_idx} bytes={} {}",
-                                heavy_obj.data.len(),
-                                heavy_obj.name
-                            );
-                        }
                         let (before, from_heavy) = files.split_at(heavy_idx);
                         let after = &from_heavy[1..];
                         rayon::join(
@@ -467,12 +457,6 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                     unsafe { std::slice::from_raw_parts_mut(ptr, len) },
                     files,
                     layout,
-                );
-            }
-            if dbg {
-                eprintln!(
-                    "write.content.copy: {:.3} ms",
-                    ct0.elapsed().as_secs_f64() * 1e3
                 );
             }
             // --- GOT contents (absolute addresses; no dynamic relocations in a
@@ -538,12 +522,6 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                 }
             }
 
-            if dbg {
-                eprintln!(
-                    "write.content.got: {:.3} ms",
-                    ct0.elapsed().as_secs_f64() * 1e3
-                );
-            }
             // --- Deduplicated SHF_MERGE fragments. Only the owning occurrence (the
             // input that first defined each distinct fragment) writes the bytes;
             // duplicates would overwrite identical content for nothing — on a
@@ -621,14 +599,6 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                     .iter()
                     .map(|(_, fm)| fm.fragments().len())
                     .sum();
-                if dbg {
-                    eprintln!(
-                        "  merge_inputs: {} entries (of {}), {} frags",
-                        merge_inputs.len(),
-                        layout.merge.len(),
-                        frags
-                    );
-                }
                 if frags < MERGE_PAR_MIN_FRAGS {
                     merge_inputs
                         .iter()
@@ -640,13 +610,7 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                 }
             }
 
-            if dbg {
-                eprintln!(
-                    "write.content.merge: {:.3} ms",
-                    ct0.elapsed().as_secs_f64() * 1e3
-                );
-            }
-            write_synthetic(out, layout, debug_blobs, dbg, ct0);
+            write_synthetic(out, layout, debug_blobs);
             Ok(())
         },
     );

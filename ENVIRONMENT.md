@@ -12,22 +12,6 @@ where one exists.
 | BALD_CACHE | unset, 0/off, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
 | RAYON_NUM_THREADS | positive integer | Overrides automatic worker-pool sizing when --threads is absent. |
 
-## Diagnostics
-
-These are developer diagnostics. Presence enables them; their value is
-otherwise ignored.
-
-| Variable | Output |
-|---|---|
-| BALD_EXTRACT_STATS | Archive-extraction timings. |
-| BALD_GC_STATS | Garbage-collection timings and counts. |
-| BALD_ICF_STATS | Identical-code-folding timings and counts. |
-| BALD_LAYOUT_STATS | Layout and dynamic-layout timings. |
-| BALD_LTO_STATS | LTO selection, claim, and backend timings. |
-| BALD_RESOLVE_STATS | Symbol-resolution timings and counts. |
-| BALD_BIN_STATS | Output-section binning and merge timings. |
-| BALD_WRITE_STATS | Output allocation, population, and write timings. |
-
 ## Benchmark and validation overrides
 
 These controls compare implementations or force hard-to-reach test paths.

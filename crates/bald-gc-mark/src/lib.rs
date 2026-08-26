@@ -106,8 +106,6 @@ pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [O
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
 pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
-    let dbg = bald_env::gc_stats();
-    let t0 = std::time::Instant::now();
     let mut roots = Vec::with_capacity(pre.merge_refs.iter().map(|refs| refs.len()).sum());
     for (fi, refs) in pre.merge_refs.iter().enumerate() {
         for merge_ref in refs {
@@ -122,13 +120,6 @@ pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec
                 offset: merge_ref.offset,
             });
         }
-    }
-    if dbg {
-        eprintln!(
-            "gc.merge_roots: {:.3} ms ({} local roots)",
-            t0.elapsed().as_secs_f64() * 1e3,
-            roots.len()
-        );
     }
     roots
 }
@@ -149,7 +140,6 @@ struct ArmedFdeGroup {
 #[derive(Default)]
 struct ArmedFdes {
     groups: Vec<ArmedFdeGroup>,
-    len: usize,
 }
 
 fn arm_fdes<F>(pre: &GcPre, target_of: &F) -> ArmedFdes
@@ -183,8 +173,7 @@ where
             arm_group(fi, &pre.fdes[fi as usize][start as usize..end as usize])
         })
         .collect();
-    let len = groups.iter().map(|g| g.fdes.len()).sum();
-    ArmedFdes { groups, len }
+    ArmedFdes { groups }
 }
 
 /// Default/protected definitions exported by a shared library are roots.
@@ -239,8 +228,6 @@ pub fn gc_early(
     pre: GcPre,
     entry: &str,
 ) -> GcEarly {
-    let gdbg = bald_env::gc_stats();
-    let t0 = std::time::Instant::now();
     let live = Live::new(files);
     let mut worklist: Vec<(u32, u32)> = Vec::new();
     // DENSE packed table (one slot per referenced global, in bit order —
@@ -283,9 +270,6 @@ pub fn gc_early(
         && live.mark(r.file, x)
     {
         worklist.push((r.file, x));
-    }
-    if gdbg {
-        eprintln!("gc.early: {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
     }
     GcEarly {
         pre,
@@ -425,8 +409,6 @@ fn fde_fixpoint(
 /// in `gc_early`), so it runs CONCURRENTLY with `resolve_finish` — the
 /// drain's poorly-parallel frontier fills the merge's spare capacity.
 pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
-    let gdbg = bald_env::gc_stats();
-    let t0 = std::time::Instant::now();
     let GcEarly {
         pre,
         live,
@@ -437,7 +419,6 @@ pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
     let pre: &GcPre = pre;
     let (armed, ()) = rayon::join(
         || {
-            let t = std::time::Instant::now();
             let tof = |fi: u32, sym_idx: u32| -> Option<(u32, u32)> {
                 let obj = &files[fi as usize];
                 let i = sym_idx as usize;
@@ -457,48 +438,14 @@ pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
                     _ => None,
                 }
             };
-            let r = arm_fdes(pre, &tof);
-            if gdbg {
-                eprintln!("gc.arm_fdes: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-            }
-            r
+            arm_fdes(pre, &tof)
         },
         || {
-            let t = std::time::Instant::now();
             drain_pre(pre, targets, live, worklist);
-            if gdbg {
-                eprintln!("gc.arm_drain: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-            }
         },
     );
-    if gdbg {
-        let live_fdes = armed
-            .groups
-            .iter()
-            .flat_map(|group| &group.fdes)
-            .filter(|fde| live.get(fde.func.0, fde.func.1))
-            .count();
-        let raw_with_lsda: usize = pre
-            .fdes
-            .iter()
-            .map(|file| file.iter().filter(|(_, lsdas)| !lsdas.is_empty()).count())
-            .sum();
-        let raw_lsdas: usize = pre
-            .fdes
-            .iter()
-            .flat_map(|file| file.iter())
-            .map(|(_, lsdas)| lsdas.len())
-            .sum();
-        eprintln!(
-            "gc.fdes: {live_fdes}/{} initially live; {raw_with_lsda} with {raw_lsdas} LSDA refs",
-            armed.len
-        );
-    }
     *fdes = armed;
     fde_fixpoint(pre, targets, live, fdes, worklist);
-    if gdbg {
-        eprintln!("gc.drain_total: {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
-    }
 }
 
 /// Inputs shared by the staged and monolithic garbage-collection routes.
@@ -527,8 +474,6 @@ pub fn gc_finish(early: GcEarly, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>>
         keep_exported,
         script,
     } = inputs;
-    let gdbg = bald_env::gc_stats();
-    let t0 = std::time::Instant::now();
     // Resolve records the (rare) start/stop encapsulation globals as it
     // defines them, so this reads a short list instead of scanning every
     // global in the link.
@@ -604,9 +549,5 @@ pub fn gc_finish(early: GcEarly, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>>
         fde_fixpoint(&pre, &targets, &live, &fdes, &mut worklist);
     }
     sweep_pre(&pre, &live, files, discarded);
-    let merge_roots = Some(merge_roots_from_pre(&pre, discarded));
-    if gdbg {
-        eprintln!("gc.finish: {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
-    }
-    merge_roots
+    Some(merge_roots_from_pre(&pre, discarded))
 }

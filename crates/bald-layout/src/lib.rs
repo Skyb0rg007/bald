@@ -191,15 +191,6 @@ fn build(
         merge_roots,
         folds,
     } = *inputs;
-    let dbg = bald_env::layout_stats();
-    let mut t0 = std::time::Instant::now();
-    let mut mark = |what: &str| {
-        if dbg {
-            let now = std::time::Instant::now();
-            eprintln!("layout.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
-            t0 = now;
-        }
-    };
     // The relocation scan reads only each placement's `out_sec` and the
     // output sections' flags — binning's serial tail (ctor re-sort, merge
     // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
@@ -231,24 +222,10 @@ fn build(
             .iter()
             .map(|p| (p.as_ptr() as usize, p.len()))
             .collect();
-        // Time both arms: one `bin` mark over a join says nothing about which
-        // arm is the limiter, and they are very different workloads.
         let (bin_res, scan_res) = rayon::join(
+            || bald_layout_bin::bin_finish(files, resolution, opts, deletions, core, merge_roots),
             || {
-                let t = std::time::Instant::now();
-                let r = bald_layout_bin::bin_finish(
-                    files,
-                    resolution,
-                    opts,
-                    deletions,
-                    core,
-                    merge_roots,
-                );
-                (r, t.elapsed())
-            },
-            || {
-                let t = std::time::Instant::now();
-                let r = bald_layout_dyn::scan_pre(
+                bald_layout_dyn::scan_pre(
                     files,
                     dsos,
                     resolution,
@@ -256,18 +233,9 @@ fn build(
                     &flags,
                     opts,
                     Some(scan_prepare),
-                );
-                (r, t.elapsed())
+                )
             },
         );
-        let ((bin_res, bt), (scan_res, st)) = (bin_res, scan_res);
-        if dbg {
-            eprintln!(
-                "layout.bin_finish: {:.3} ms  layout.scan_pre: {:.3} ms",
-                bt.as_secs_f64() * 1e3,
-                st.as_secs_f64() * 1e3
-            );
-        }
         (bin_res?, Some(scan_res?))
     } else {
         debug_assert!(pre.is_none());
@@ -282,7 +250,6 @@ fn build(
         )?;
         (bin, None)
     };
-    mark("bin");
     if let Some(isl) = islands {
         isl.apply(&mut bin);
     }
@@ -293,7 +260,6 @@ fn build(
     // block. Run them together, then attach the rebuilt unwind sections in
     // the deterministic tail below.
     let has_eh_frame = bin.has_eh_frame;
-    let eh_t = std::time::Instant::now();
     let (shape, eh) = rayon::join(
         || {
             bald_layout_dyn::build_dynamic_shape(
@@ -316,12 +282,6 @@ fn build(
     );
     let mut shape = shape?;
     let eh = eh?;
-    if dbg {
-        eprintln!(
-            "shape.eh_collect(overlapped): {:.3} ms",
-            eh_t.elapsed().as_secs_f64() * 1e3
-        );
-    }
     if !eh.frags.is_empty() {
         let sec = bin.outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
         let osec = &mut bin.outsecs[sec as usize];
@@ -344,7 +304,6 @@ fn build(
         }
     }
     shape.eh = eh;
-    mark("shape");
     // --icf: every phase so far treated folded sections as discarded (no
     // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on
     // their symbols must resolve INTO the representative: overwrite each
@@ -355,9 +314,7 @@ fn build(
         let rep = bin.placements[rf as usize][rs as usize];
         bin.placements[f as usize][s as usize] = rep;
     }
-    let r = assign_addresses(files, resolution, bin, shape, opts, deletions, folds);
-    mark("assign");
-    r
+    assign_addresses(files, resolution, bin, shape, opts, deletions, folds)
 }
 
 #[cfg(test)]

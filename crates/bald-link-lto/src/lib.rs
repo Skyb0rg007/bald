@@ -86,30 +86,6 @@ fn select_archive_ir(
     let Some(live) = bald_resolve::select_live_raw(&raw, &args.undefined, &args.wrap) else {
         return (raw, None);
     };
-    if bald_env::lto_stats() {
-        let total = raw
-            .iter()
-            .filter(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
-            .count();
-        let selected = raw
-            .iter()
-            .zip(&live)
-            .filter(|(unit, selected)| **selected && matches!(unit, RawInput::Lto(lto) if lto.lazy))
-            .count();
-        let regular_total = raw
-            .iter()
-            .filter(|unit| matches!(unit, RawInput::Member(_)))
-            .count();
-        let regular_selected = raw
-            .iter()
-            .zip(&live)
-            .filter(|(unit, selected)| **selected && matches!(unit, RawInput::Member(_)))
-            .count();
-        eprintln!(
-            "lto.archive: selected {selected}/{total} lazy IR members, \
-             {regular_selected}/{regular_total} regular members"
-        );
-    }
     let mut kept = Vec::with_capacity(raw.len());
     let mut kept_live = Vec::with_capacity(raw.len());
     for (unit, live) in raw.into_iter().zip(live) {
@@ -129,8 +105,7 @@ struct PluginSetup {
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf.
-fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>, stats: bool) -> Result<PluginSetup> {
-    let started = stats.then(std::time::Instant::now);
+fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
     let Some(plugin_path) = args.plugin.clone().or_else(default_plugin) else {
         bail!(
             "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
@@ -207,9 +182,6 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>, stats: bool) -> Result<Plu
         output_type,
         fd_policy,
     )?;
-    if let Some(started) = started {
-        eprintln!("lto.setup: {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
-    }
     Ok(PluginSetup {
         plugin,
         gcc,
@@ -225,9 +197,7 @@ fn integrate_generated(
     libraries: Vec<String>,
     extra_paths: Vec<std::path::PathBuf>,
     args: &LinkArgs<'_>,
-    stats: bool,
 ) -> Result<Vec<RawInput>> {
-    let started = stats.then(std::time::Instant::now);
     let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput> {
         let data = mmap_input(path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
@@ -267,12 +237,6 @@ fn integrate_generated(
             .collect::<Vec<_>>();
         kept.extend(expand_inputs(&inputs, &library_dirs, args.static_mode)?);
     }
-    if let Some(started) = started {
-        eprintln!(
-            "lto.integrate: {:.3} ms",
-            started.elapsed().as_secs_f64() * 1e3,
-        );
-    }
     Ok(kept)
 }
 
@@ -299,7 +263,6 @@ fn build_resolutions(
     dynamic_definitions: &FxHashSet<&[u8]>,
     regular_references: &FxHashSet<&[u8]>,
     args: &LinkArgs<'_>,
-    stats: bool,
 ) -> Vec<(usize, Vec<c_int>)> {
     // First strong IR definition in command-line order, otherwise first weak.
     let mut prevailing: FxHashMap<&[u8], (usize, usize)> = Default::default();
@@ -328,8 +291,7 @@ fn build_resolutions(
         exports_all: args.common.shared || args.export_dynamic || args.common.relocatable,
         dynamic_list: args.dynamic_list.as_ref(),
     };
-    let started = stats.then(std::time::Instant::now);
-    let resolutions = claimed
+    claimed
         .iter()
         .enumerate()
         .map(|(claim_index, (handle, symbols))| {
@@ -342,15 +304,7 @@ fn build_resolutions(
                 .collect();
             (*handle, values)
         })
-        .collect();
-    if let Some(started) = started {
-        eprintln!(
-            "lto.resolve: {:.3} ms, {} prevailing definitions",
-            started.elapsed().as_secs_f64() * 1e3,
-            prevailing.len(),
-        );
-    }
-    resolutions
+        .collect()
 }
 
 struct BackendShape {
@@ -358,7 +312,6 @@ struct BackendShape {
     claimed_units: usize,
     claimed_bytes: usize,
     resolution_path: Option<std::path::PathBuf>,
-    stats: bool,
 }
 
 fn finish_plugin(
@@ -372,7 +325,6 @@ fn finish_plugin(
         claimed_units,
         claimed_bytes,
         resolution_path,
-        stats,
     } = shape;
     let mut options_routed = false;
     if gcc
@@ -398,17 +350,9 @@ fn finish_plugin(
     }
     let ltrans_route =
         install_gcc_ltrans_route(gcc, options_routed, args, claimed_units, claimed_bytes);
-    let started = stats.then(std::time::Instant::now);
     let output = plugin.finish(resolutions);
     drop(ltrans_route);
     let output = output?;
-    if let Some(started) = started {
-        eprintln!(
-            "lto.backend: {:.3} ms, {} generated objects",
-            started.elapsed().as_secs_f64() * 1e3,
-            output.0.len(),
-        );
-    }
     if let Some(path) = resolution_path {
         std::fs::remove_file(path).ok();
     }
@@ -424,7 +368,6 @@ fn claim_inputs<'a>(
     gcc: bool,
     args: &'a LinkArgs<'_>,
     lto_count: usize,
-    stats: bool,
 ) -> Result<ClaimedInputs<'a>> {
     let temporary_directory =
         std::env::temp_dir().join(format!("bald-lto-in-{}", std::process::id()));
@@ -475,7 +418,6 @@ fn claim_inputs<'a>(
         }
         LazySym::WeakUndef(_) => {}
     };
-    let started = stats.then(std::time::Instant::now);
     for (index, unit) in raw.into_iter().enumerate() {
         match unit {
             RawInput::Lto(unit) => {
@@ -519,14 +461,6 @@ fn claim_inputs<'a>(
             }
         }
     }
-    if let Some(started) = started {
-        let symbols: usize = claimed.iter().map(|(_, symbols)| symbols.len()).sum();
-        eprintln!(
-            "lto.claim: {:.3} ms, {} units, {symbols} symbols",
-            started.elapsed().as_secs_f64() * 1e3,
-            claimed.len(),
-        );
-    }
     Ok(ClaimedInputs {
         kept,
         claimed,
@@ -561,12 +495,11 @@ pub fn run(
     if lto_count == 0 {
         return Ok((raw, None, ExcludedLtoSymbols::default()));
     }
-    let stats = bald_env::lto_stats();
     let PluginSetup {
         mut plugin,
         gcc: is_gcc_plugin,
         resolution_path: res_path,
-    } = load_plugin(&raw, args, stats)?;
+    } = load_plugin(&raw, args)?;
 
     let ClaimedInputs {
         kept,
@@ -584,7 +517,6 @@ pub fn run(
         is_gcc_plugin,
         args,
         lto_count,
-        stats,
     )?;
     if claimed.is_empty() {
         // Fat LTO objects the plugin declined, or a false positive: nothing
@@ -593,14 +525,8 @@ pub fn run(
         return Ok((kept, None, ExcludedLtoSymbols::default()));
     }
 
-    let resolutions = build_resolutions(
-        &claimed,
-        &regular_defs,
-        &dynamic_defs,
-        &regular_refs,
-        args,
-        stats,
-    );
+    let resolutions =
+        build_resolutions(&claimed, &regular_defs, &dynamic_defs, &regular_refs, args);
     let (objs, libs, extra_paths) = finish_plugin(
         &mut plugin,
         resolutions,
@@ -610,10 +536,9 @@ pub fn run(
             claimed_units: claimed.len(),
             claimed_bytes,
             resolution_path: res_path,
-            stats,
         },
     )?;
-    let out = integrate_generated(kept, objs, libs, extra_paths, args, stats)?;
+    let out = integrate_generated(kept, objs, libs, extra_paths, args)?;
     // The plugin has finished reading the IR, and every generated object has
     // now been mapped. Under -save-temps GCC can place a generated
     // `.debug.temp.o` beside an extracted archive member, so deleting this

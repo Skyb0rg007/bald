@@ -82,15 +82,6 @@ pub fn build_dynamic_shape(
     // RELR is safe to emit when: requested + PIC, and either no marker is
     // needed (static-pie) or a provider was found.
     let relr_ok = pack_relative_relocs && pic && (!relr_needs_marker || relr_provider.is_some());
-    let sdbg = bald_env::layout_stats();
-    let mut st0 = std::time::Instant::now();
-    let mut smark = |what: &str| {
-        if sdbg {
-            let now = std::time::Instant::now();
-            eprintln!("shape.{what}: {:.3} ms", (now - st0).as_secs_f64() * 1e3);
-            st0 = now;
-        }
-    };
     // --- Exported defined globals: every shared library exports its defined,
     // default-visibility globals; an executable does the same only under
     // -E/--export-dynamic (so a dlopen'd plugin or a DSO can bind back to
@@ -115,7 +106,6 @@ pub fn build_dynamic_shape(
         mut global_flags,
         per_file_got,
     } = pre;
-    smark("exports+preempt+scan");
     let mut got = GotTable::new(opts.arch);
     let mut iplt = IpltTable::default();
     let mut import_flags: FxHashMap<u32, RefFlags> = FxHashMap::default();
@@ -157,7 +147,6 @@ pub fn build_dynamic_shape(
         .copied()
         .filter(|gidx| !import_flags.contains_key(gidx))
         .collect();
-    smark("scan-fold");
 
     // --- Classify imports: functions get canonical PLT entries; data with
     // direct references gets COPY relocations; GOT-only references get
@@ -203,7 +192,6 @@ pub fn build_dynamic_shape(
                 selection,
                 relr_provider,
             },
-            &mut smark,
         )?)
     };
 
@@ -251,7 +239,6 @@ pub fn build_dynamic_shape(
     // two full passes over every relocation, each recomputing
     // base_relative_target. Predicates match the apply pass exactly so counting
     // and emission agree — a mismatch would corrupt .rela.dyn.
-    smark("base-relative");
     let mut relative_count: u64 = 0;
     let mut symbolic_count: u64 = 0;
     if pic || dyn_info.is_some() {
@@ -342,7 +329,6 @@ pub fn build_dynamic_shape(
         0
     };
 
-    smark("relcount");
     // --- Synthetic sections for the dynamic executable machinery.
     if let Some(d) = &mut dyn_info {
         // d.dynsyms already includes copies and exports (built from
@@ -666,7 +652,6 @@ pub fn build_dynamic_shape(
     // build. The layout driver runs it alongside us and attaches its two
     // synthetic sections afterwards; keeping it here serialized ~0.9 ms of
     // parallel parsing after the mostly-serial merge/classify block.
-    smark("synthetic");
     let got_sec = if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
     {
         None

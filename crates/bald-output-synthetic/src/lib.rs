@@ -6,13 +6,7 @@ use bald_output_apply::write32;
 use bald_output_build::align_up;
 use bald_output_io::copy_bytes;
 
-pub fn write(
-    out: &mut [u8],
-    layout: &Layout,
-    debug_blobs: &[(u32, Vec<u8>)],
-    dbg: bool,
-    ct0: std::time::Instant,
-) {
+pub fn write(out: &mut [u8], layout: &Layout, debug_blobs: &[(u32, Vec<u8>)]) {
     // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
@@ -21,12 +15,6 @@ pub fn write(
         copy_bytes(&mut out[off..off + blob.len()], blob);
     }
 
-    if dbg {
-        eprintln!(
-            "write.content.blobs: {:.3} ms",
-            ct0.elapsed().as_secs_f64() * 1e3
-        );
-    }
     // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
     // contents. The IRELATIVE records go in .rela.iplt for a static link
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
@@ -125,12 +113,6 @@ pub fn write(
         }
     }
 
-    if dbg {
-        eprintln!(
-            "write.content.iplt: {:.3} ms",
-            ct0.elapsed().as_secs_f64() * 1e3
-        );
-    }
     // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
     // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
     // the applier redirected here; the stub bridges the remaining distance
@@ -152,13 +134,6 @@ pub fn write(
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
-    }
-
-    if dbg {
-        eprintln!(
-            "write.content.got+merge+iplt: {:.3} ms",
-            ct0.elapsed().as_secs_f64() * 1e3
-        );
     }
 
     // --- Merged .note.gnu.property contents.

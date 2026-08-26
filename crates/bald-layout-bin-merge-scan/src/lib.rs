@@ -514,9 +514,8 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
     // fragment grammar are checked before an alias is accepted.
     const WHOLE_DEDUP_MIN_SECTIONS: usize = 2048;
     const WHOLE_DEDUP_BYTE_BUDGET: u64 = 1 << 20;
-    let stats = bald_env::bin_stats();
     let enough_sections = merge_inputs.len() >= WHOLE_DEDUP_MIN_SECTIONS;
-    let total_bytes: u64 = if enough_sections || stats {
+    let total_bytes: u64 = if enough_sections {
         merge_inputs
             .iter()
             .map(|&(f, s)| files[f as usize].sections[s as usize].sh_size)
@@ -526,13 +525,6 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
     };
     let whole_enabled = enough_sections && total_bytes <= WHOLE_DEDUP_BYTE_BUDGET;
     if !whole_enabled {
-        if stats {
-            eprintln!(
-                "merge.whole_dedup: 0/{} sections aliased ({:.1} MB, enabled=false)",
-                merge_inputs.len(),
-                total_bytes as f64 / 1e6,
-            );
-        }
         let sections = par_collect_ok(merge_inputs.par_iter().map(|&(file_idx, shndx)| {
             scan_merge_section_obj::<SHARDS, OFFSETS>(files[file_idx as usize], shndx)
         }))?;
@@ -594,19 +586,6 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
         }
         (representatives, unique)
     };
-    if stats {
-        let duplicates = representatives
-            .iter()
-            .enumerate()
-            .filter(|&(si, &rep)| si != rep as usize)
-            .count();
-        eprintln!(
-            "merge.whole_dedup: {duplicates}/{} sections aliased ({:.1} MB, enabled={whole_enabled})",
-            merge_inputs.len(),
-            total_bytes as f64 / 1e6,
-        );
-    }
-
     let unique_scans: Vec<(ScanSec<OFFSETS>, bool)> =
         par_collect_ok(unique.par_iter().map(|&si| {
             let (file_idx, shndx) = merge_inputs[si as usize];
@@ -650,13 +629,6 @@ fn scan_merge_sections_large_pipelined(
         .sum();
     if merge_inputs.len() >= 2048 && total_bytes <= (1 << 20) {
         return scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(files, merge_inputs);
-    }
-    if bald_env::bin_stats() {
-        eprintln!(
-            "merge.whole_dedup: 0/{} sections aliased ({:.1} MB, enabled=false)",
-            merge_inputs.len(),
-            total_bytes as f64 / 1e6,
-        );
     }
     let sections = par_collect_ok(merge_inputs.par_iter().map(
         |&(file_idx, shndx)| -> Result<LargeScan> {

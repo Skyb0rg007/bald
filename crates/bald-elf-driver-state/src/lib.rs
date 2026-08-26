@@ -29,7 +29,5 @@ pub struct PreparedLink {
     /// objects no longer carry the archive name the ordinary check needs.
     pub excluded_lto_symbols: lto::ExcludedLtoSymbols,
     pub route_record: Option<route::WorkloadRecord>,
-    pub resolve_debug: bool,
-    pub resolve_started: std::time::Instant,
     pub layout_prepopulate: Option<output::LayoutPrepopulate>,
 }

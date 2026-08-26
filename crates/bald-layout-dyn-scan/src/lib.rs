@@ -59,17 +59,6 @@ pub fn scan_prepare(
     // Settled once: this classification runs per global, and an
     // export-dynamic Rust executable has hundreds of thousands of them.
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
-    // This used to be the serial prefix of the relocation-scan arm after
-    // bin_core. Keep its stages visible now that it overlaps binning.
-    let pdbg = bald_env::layout_stats();
-    let mut pt0 = std::time::Instant::now();
-    let mut pmark = |what: &str| {
-        if pdbg {
-            let now = std::time::Instant::now();
-            eprintln!("scanpre.{what}: {:.3} ms", (now - pt0).as_secs_f64() * 1e3);
-            pt0 = now;
-        }
-    };
     let mut exports: Vec<u32> = Vec::new();
     let mut export_node: FxHashMap<u32, usize> = FxHashMap::default();
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
@@ -293,14 +282,6 @@ pub fn scan_prepare(
         // are free. Splitting WITHIN a DSO would need the names collected and
         // chunked first, which costs more than the 0.35 ms left to win.
         let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.refs.len()).sum();
-        if pdbg {
-            eprintln!(
-                "scanpre.autoexport: globals={} dso_candidates={} bloom={}",
-                resolution.globals.len(),
-                candidates,
-                candidates > 512 && candidates * 4 >= resolution.globals.len()
-            );
-        }
         if candidates > 512 && candidates * 4 >= resolution.globals.len() {
             let bits = (resolution.globals.len() * 16)
                 .next_power_of_two()
@@ -333,7 +314,6 @@ pub fn scan_prepare(
                 bloom[b1 / 64].fetch_or(1 << (b1 % 64), Ordering::Relaxed);
                 bloom[b2 / 64].fetch_or(1 << (b2 % 64), Ordering::Relaxed);
             });
-            pmark("bloom_build");
             let hit = |name: &[u8]| {
                 let t = quick_tag(name);
                 let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
@@ -366,7 +346,6 @@ pub fn scan_prepare(
         }
     }
 
-    pmark("exports");
     // --- Preemptibility. An exported definition in a shared library can be
     // interposed at load time (LD_PRELOAD, link order), so references to it
     // must stay loader-mediated: calls through a PLT, GOT slots as GLOB_DAT,
@@ -441,10 +420,8 @@ pub fn scan_prepare(
     // One dense flag byte per global answers every per-relocation predicate
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.
-    pmark("preempt+ifunc");
     let loader_present = shared || !dsos.is_empty();
     let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible, loader_present);
-    pmark("gflags");
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
     let has_interposable = gflags.iter().any(|&f| f & bald_reloc::GF_INTERPOSABLE != 0);
@@ -469,8 +446,6 @@ pub fn scan_pre(
     prepared: Option<ScanPrepare>,
 ) -> Result<ScanPre> {
     let pic = opts.pie || opts.shared;
-    let pdbg = bald_env::layout_stats();
-    let pt0 = std::time::Instant::now();
     let ScanPrepare {
         exports,
         export_node,
@@ -524,12 +499,6 @@ pub fn scan_pre(
             })
         }))?;
 
-    if pdbg {
-        eprintln!(
-            "scanpre.scan_files: {:.3} ms",
-            pt0.elapsed().as_secs_f64() * 1e3
-        );
-    }
     Ok(ScanPre {
         exports,
         export_node,

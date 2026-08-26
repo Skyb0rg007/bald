@@ -28,20 +28,6 @@ pub fn start_layout_prepopulate(
     link_workers: usize,
 ) -> Result<Option<output::LayoutPrepopulate>> {
     input_storage::configure_random_mmap_input(false);
-    if bald_env::write_stats() {
-        let sizes: Vec<u64> = args.common.inputs.iter().map(input_size_estimate).collect();
-        let total = sizes.iter().copied().sum::<u64>();
-        let head = sizes.iter().take(64).copied().sum::<u64>();
-        let tail = sizes.iter().rev().take(96).copied().sum::<u64>();
-        eprintln!(
-            "layout.prepopulate-shape: inputs={} gc={} total_bytes={} head64_bytes={} tail96_bytes={}",
-            args.common.inputs.len(),
-            args.gc_sections,
-            total,
-            head,
-            tail,
-        );
-    }
     if !cfg!(target_os = "linux") || args.common.relocatable {
         return Ok(None);
     }
@@ -82,9 +68,6 @@ pub fn start_layout_prepopulate(
             mib
         }
     };
-    if bald_env::write_stats() {
-        eprintln!("layout.prepopulate-mib: {mib}");
-    }
     // At this point the predicted mapping is large enough that output-order
     // copying no longer resembles archive-order input access. Disable input
     // readahead, and spend otherwise-idle layout cores prefaulting more of the

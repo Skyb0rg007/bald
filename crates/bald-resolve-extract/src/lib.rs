@@ -173,15 +173,6 @@ fn select_live_inputs<T: ExtractionInput>(
     // entry, which is the only way to answer the question after the fact —
     // the queue itself holds hashes, deliberately.
     let want_why = why.is_some();
-    let xdbg = bald_env::extract_stats();
-    let mut xt0 = std::time::Instant::now();
-    let mut xmark = |what: &str| {
-        if xdbg {
-            let now = std::time::Instant::now();
-            eprintln!("extract.{what}: {:.3} ms", (now - xt0).as_secs_f64() * 1e3);
-            xt0 = now;
-        }
-    };
     // These are resolution ranks, not just defined/undefined states.  A weak
     // definition satisfies an ordinary undefined reference, but it must not
     // suppress the archive search that upgrades a live common with a strong
@@ -332,9 +323,7 @@ fn select_live_inputs<T: ExtractionInput>(
             (meta, table_rows)
         })
         .collect();
-    xmark("lazy_meta");
     let lazy_total: usize = lazy_meta.iter().map(|(_, n)| *n).sum();
-    xmark("lazy_alloc");
     // Build the table in parallel, one shard per task.
     //
     // This fold used to run on the drain thread — 0.75-1.5 ms on a debug Rust
@@ -439,7 +428,6 @@ fn select_live_inputs<T: ExtractionInput>(
         shards,
         bloom: bloom_atomic.into_iter().map(|a| a.into_inner()).collect(),
     };
-    xmark("lazy_maps");
 
     // Queue probes need the two hashes and name length, but never the name
     // bytes themselves. Keeping the fat slice here made every seed and drain
@@ -708,7 +696,6 @@ fn select_live_inputs<T: ExtractionInput>(
             FileSeed { defs, seeds, names }
         })
         .collect();
-    xmark("seed_pass");
 
     // Definition state is over exactly the lazy-defined namespace: eager
     // definitions were filtered through this table, and every definition an
@@ -721,7 +708,6 @@ fn select_live_inputs<T: ExtractionInput>(
             lazy.raise_state(h, c, len as usize, state);
         }
     }
-    xmark("shards_build");
 
     // Pre-filter the seeds against the eager definition state — dropping is
     // only sound when no later state transition could revive the seed;
@@ -846,15 +832,8 @@ fn select_live_inputs<T: ExtractionInput>(
                     });
                 }
             });
-            if xdbg {
-                eprintln!(
-                    "extract.live_members: {nlive} members, {:.1} MB",
-                    bytes as f64 / 1e6
-                );
-            }
         }),
         None => drain_loop!(|_mi, _n, _d| {}),
     }
-    xmark("drain");
     live
 }

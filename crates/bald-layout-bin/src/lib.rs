@@ -86,16 +86,6 @@ fn finish_bin(
     } = core;
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
-    let fdbg = bald_env::bin_stats();
-    let mut ft0 = std::time::Instant::now();
-    let mut fmark = |what: &str| {
-        if fdbg {
-            let now = std::time::Instant::now();
-            eprintln!("fin.{what}: {:.3} ms", (now - ft0).as_secs_f64() * 1e3);
-            ft0 = now;
-        }
-    };
-
     // Constructor/destructor priority (GNU ld's SORT_BY_INIT_PRIORITY). Input
     // sections `.init_array.<N>` / `.fini_array.<N>` must be laid out by their
     // numeric suffix ascending, with the unsuffixed `.init_array`/`.fini_array`
@@ -427,7 +417,6 @@ fn finish_bin(
         }
     }
 
-    fmark("ctor_sort");
     // --- SHF_MERGE dedup: split each mergeable section into fragments
     // (NUL-terminated strings or fixed-size records), keep one copy of each
     // distinct fragment, and record per-input-section offset maps for symbol
@@ -447,7 +436,6 @@ fn finish_bin(
                 record_and_dedup(files, &merge_inputs, scanned)
             }
         };
-        fmark("merge_scan+dedup");
         let context = MergeDedupContext {
             files,
             resolution,
@@ -462,7 +450,6 @@ fn finish_bin(
                 &mut outsecs,
                 &mut placements,
                 &mut merge,
-                &mut fmark,
             )?,
             PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 pd,
@@ -470,7 +457,6 @@ fn finish_bin(
                 &mut outsecs,
                 &mut placements,
                 &mut merge,
-                &mut fmark,
             )?,
         };
     }
@@ -645,7 +631,6 @@ fn finish_bin(
         }
     }
 
-    fmark("commons+props");
     Ok(Bin {
         outsecs,
         placements,
