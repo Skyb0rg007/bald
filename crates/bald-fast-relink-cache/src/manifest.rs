@@ -1,5 +1,6 @@
 use bald_fast_relink_plan::CacheRenamePlan;
-use bald_input_cache_format::{Loaded, rd_u64};
+use bald_input_cache_bytes::{read_u32, read_u64};
+use bald_input_cache_format::Loaded;
 
 const NOTE_HEADER_LEN: usize = 32;
 
@@ -33,11 +34,9 @@ pub(crate) fn decode(
     if notes.len() < 16 {
         return None;
     }
-    let read_u32 =
-        |offset: usize| u32::from_le_bytes(notes[offset..offset + 4].try_into().unwrap()) as usize;
-    let file_count = read_u32(0);
-    let miss_count = read_u32(4);
-    let direct_count = read_u32(8);
+    let file_count = read_u32(notes, 0) as usize;
+    let miss_count = read_u32(notes, 4) as usize;
+    let direct_count = read_u32(notes, 8) as usize;
     let mut position = 16;
 
     // Decode both lists before the filesystem sweep. `mtime_field_off` is the
@@ -47,10 +46,10 @@ pub(crate) fn decode(
         if position + NOTE_HEADER_LEN > notes.len() {
             return None;
         }
-        let path_len = read_u32(position);
-        let size = rd_u64(notes, position + 8);
-        let mtime_ns = rd_u64(notes, position + 16);
-        let chash = rd_u64(notes, position + 24);
+        let path_len = read_u32(notes, position) as usize;
+        let size = read_u64(notes, position + 8);
+        let mtime_ns = read_u64(notes, position + 16);
+        let chash = read_u64(notes, position + 24);
         let mtime_field_off = loaded.notes_off + position + 16;
         position += NOTE_HEADER_LEN;
         if position + path_len > notes.len() {
@@ -78,7 +77,7 @@ pub(crate) fn decode(
         if position + 8 > notes.len() {
             return None;
         }
-        let path_len = read_u32(position);
+        let path_len = read_u32(notes, position) as usize;
         position += 8;
         if position + path_len > notes.len() {
             return None;

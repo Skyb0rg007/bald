@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use bald_elf::*;
 use bald_elf_abi::Rela;
 use bald_input_types::ObjectFile;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{DynInfo, GotEntry, Layout};
 use bald_output_apply_types::Job;
 use bald_output_apply_util::reloc_width;
@@ -43,6 +44,32 @@ fn got_addr_offset(
     }
     let target = got_target(file, obj, resolution, sym_idx as u32)?;
     Ok(layout.got.offset_of(GotEntry::Addr(target)))
+}
+
+#[inline]
+fn preemptible_plt_target(
+    symbol: i64,
+    sym_idx: usize,
+    first_global: usize,
+    file_globals: &[u32],
+    dynamic: Option<&DynInfo>,
+    outsecs: &[OutputSection],
+) -> i64 {
+    let Some(dynamic) = dynamic else {
+        return symbol;
+    };
+    let Some(global) = sym_idx
+        .checked_sub(first_global)
+        .and_then(|index| file_globals.get(index))
+        .copied()
+    else {
+        return symbol;
+    };
+    if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
+        dynamic.plt_addr(outsecs, global) as i64
+    } else {
+        symbol
+    }
 }
 
 #[derive(Clone, Copy)]

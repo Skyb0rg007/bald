@@ -3,7 +3,7 @@ use bald_elf::SHF_EXECINSTR;
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{GotUse, classify_gotpcrel};
 
-use crate::{ApplyInput, got_addr_offset, reloc_err};
+use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, reloc_err};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -53,15 +53,14 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result
             // L + A - GOT. L is the PLT entry; a preemptible export in a
             // shared library routes through its PLT, otherwise the symbol's
             // own address (imports already carry their canonical PLT value).
-            let mut sv = s;
-            if let Some(d) = shared_dyn
-                && sym_idx >= obj.first_global
-            {
-                let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
-                if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
-                    sv = d.plt_addr(&layout.outsecs, gidx) as i64;
-                }
-            }
+            let sv = preemptible_plt_target(
+                s,
+                sym_idx,
+                obj.first_global,
+                resolution.file_globals[job.file as usize],
+                shared_dyn,
+                &layout.outsecs,
+            );
             write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64);
         }
         Kind::GotPcRelative => {

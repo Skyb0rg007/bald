@@ -3,17 +3,10 @@ use bald_elf::{
     R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
+use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 use bald_input_cache_fingerprint::{
     Fingerprint, PatchBlobView, decode_patch_blob, fingerprint, sorted_rela_offsets, win_range,
 };
-
-fn rd_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
-}
-
-fn rd_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
 
 /// How one drifted section is patched.
 pub enum PatchMode {

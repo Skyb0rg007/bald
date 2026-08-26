@@ -505,6 +505,7 @@ name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
  "bald-fast-relink-plan",
+ "bald-input-cache-bytes",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -655,11 +656,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-cache-bytes"
+version = "0.1.0"
+
+[[package]]
 name = "bald-input-cache-fingerprint"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
  "bald-elf-abi",
+ "bald-input-cache-bytes",
  "bald-input-types",
  "rustc-hash",
 ]
@@ -668,6 +674,7 @@ dependencies = [
 name = "bald-input-cache-format"
 version = "0.1.0"
 dependencies = [
+ "bald-input-cache-bytes",
  "bald-input-name",
  "bald-input-types",
  "bytemuck",
@@ -688,6 +695,7 @@ name = "bald-input-cache-patch"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-input-cache-bytes",
  "bald-input-cache-fingerprint",
  "bald-input-types",
 ]
@@ -2012,6 +2020,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-types",
  "bald-output-apply-util",

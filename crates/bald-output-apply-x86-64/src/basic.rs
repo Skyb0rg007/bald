@@ -1,7 +1,7 @@
 use anyhow::Result;
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 
-use crate::{ApplyInput, reloc_err};
+use crate::{ApplyInput, preemptible_plt_target, reloc_err};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -60,15 +60,14 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result
             // a preemptible export routes through its PLT entry so the
             // loader can interpose it. (Imports already carry their
             // canonical PLT address as their value.)
-            let mut sv = s;
-            if let Some(d) = shared_dyn
-                && sym_idx >= obj.first_global
-            {
-                let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
-                if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
-                    sv = d.plt_addr(&layout.outsecs, gidx) as i64;
-                }
-            }
+            let sv = preemptible_plt_target(
+                s,
+                sym_idx,
+                obj.first_global,
+                resolution.file_globals[job.file as usize],
+                shared_dyn,
+                &layout.outsecs,
+            );
             let v = sv + a - p;
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;

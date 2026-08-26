@@ -1,3 +1,4 @@
+use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 use bald_input_name::{NH_KEY_WORDS, install_nh_keys, metadata_identity};
@@ -236,13 +237,6 @@ pub fn exe_identity() -> u64 {
         }
         h | 1
     })
-}
-
-pub fn rd_u64(b: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
-}
-pub fn rd_u32(b: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
 }
 
 pub fn load(path: &std::path::Path) -> Option<Loaded> {
