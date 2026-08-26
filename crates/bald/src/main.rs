@@ -205,7 +205,7 @@ fn main() {
     // waits until the check has had its say, so an unchanged small project
     // relinks without ever spawning a worker.
     //
-    // The cutoff sits under the one in `cache::fast_relink`, which only
+    // The cutoff sits under the one in the fast-relink cache proof, which only
     // reaches for rayon at 64 files or more; below that the check is serial
     // and cannot trigger rayon's own lazy pool (which would size itself to
     // the logical CPU count and make our later `build_global` a no-op).

@@ -9,6 +9,34 @@ use bald_input_cache_state::*;
 use bald_input_name::current_nh_keys;
 use bald_input_types::GsymMeta;
 
+/// Record the freshly written output's identity in the cache header. Runs
+/// in the teardown child after every successful full link; when `persist`
+/// is about to rewrite the whole cache this is redundant but harmless.
+pub fn finalize_output() {
+    if NULL_HIT.load(Ordering::Relaxed) {
+        return;
+    }
+    let (Some(cache_path), Some(out)) = (WRITE_PATH.get(), OUTPUT_PATH.get()) else {
+        return;
+    };
+    sync_output();
+    let Some((md, identity)) = stat_path(out) else {
+        return;
+    };
+    if !md.is_file() {
+        return;
+    }
+    let (size, mtime_ns, ino, dev) = identity;
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) {
+        let mut bytes = [0u8; 32];
+        bytes[0..8].copy_from_slice(&size.to_le_bytes());
+        bytes[8..16].copy_from_slice(&mtime_ns.to_le_bytes());
+        bytes[16..24].copy_from_slice(&ino.to_le_bytes());
+        bytes[24..32].copy_from_slice(&dev.to_le_bytes());
+        let _ = write_at(&file, &bytes, HDR_OUT_SIZE as u64);
+    }
+}
+
 pub fn lookup(
     key: Key,
     size: u64,

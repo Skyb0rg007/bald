@@ -1,26 +1,27 @@
 //! Warm-relink cache entry points shared by linker backends.
 
 use anyhow::Result;
-use bald_input_cache as cache;
+use bald_fast_relink_cache as cache;
 use bald_output as output;
 use bald_timing::Timer;
 
-pub use bald_fast_relink_probe::{cached_fast_relink, direct_input_paths};
+pub use bald_fast_relink_cache::recent_fast_relink;
+pub use bald_fast_relink_probe::{FastVerdict, cached_fast_relink, direct_input_paths};
 
 /// Finish a null/patch verdict, or return `None` when a full link is needed.
 pub fn complete_fast_relink(
-    verdict: cache::FastVerdict,
+    verdict: FastVerdict,
     output_path: &std::path::Path,
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
     match verdict {
-        cache::FastVerdict::Null => {
+        FastVerdict::Null => {
             cache::mark_recent_fast_relink();
             timer.phase("null-link");
             Some(Ok(()))
         }
-        cache::FastVerdict::Patch(plan) => match output::patch_output(output_path, &plan) {
+        FastVerdict::Patch(plan) => match output::patch_output(output_path, &plan) {
             Ok(()) => {
                 cache::commit_patch(&plan);
                 cache::mark_recent_fast_relink();
@@ -35,6 +36,6 @@ pub fn complete_fast_relink(
                 None
             }
         },
-        cache::FastVerdict::Full => None,
+        FastVerdict::Full => None,
     }
 }

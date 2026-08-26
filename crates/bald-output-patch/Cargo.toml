@@ -9,5 +9,5 @@ bytemuck.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-input-cache = { path = "../bald-input-cache" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-layout-types = { path = "../bald-layout-types" }

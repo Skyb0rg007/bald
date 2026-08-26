@@ -239,7 +239,10 @@ fn patched_exec_ranges(map: &[u8]) -> (Arch, Vec<(usize, usize)>) {
 /// there. A content-hash build-id is then recomputed over the whole file
 /// with the descriptor zeroed, replicating the full link's hash-then-write
 /// order.
-pub fn patch_output(path: &std::path::Path, plan: &bald_input_cache::PatchPlan) -> Result<()> {
+pub fn patch_output(
+    path: &std::path::Path,
+    plan: &bald_input_cache_patch::PatchPlan,
+) -> Result<()> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -263,7 +266,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input_cache::PatchPlan) 
             map[from..to].fill(0);
         }
     };
-    use bald_input_cache::PatchMode;
+    use bald_input_cache_patch::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
             if sec.out_off == u64::MAX && !matches!(sec.mode, PatchMode::FieldWrites { .. }) {
@@ -332,7 +335,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input_cache::PatchPlan) 
                     // has already reduced target relocation numbers to raw
                     // integer semantics; instruction relocations never get
                     // here.
-                    use bald_input_cache::PatchReloc;
+                    use bald_input_cache_patch::PatchReloc;
                     let mut writes: Vec<(usize, u64, u32)> = Vec::with_capacity(transplants.len());
                     for &(old_off, new_off, kind) in transplants {
                         let delta = old_off as i64 - new_off as i64;

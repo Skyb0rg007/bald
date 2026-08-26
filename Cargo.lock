@@ -441,10 +441,22 @@ name = "bald-fast-relink"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-fast-relink-cache",
  "bald-fast-relink-probe",
- "bald-input-cache",
  "bald-output",
  "bald-timing",
+]
+
+[[package]]
+name = "bald-fast-relink-cache"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "memmap2",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -452,7 +464,7 @@ name = "bald-fast-relink-probe"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
- "bald-input-cache",
+ "bald-fast-relink-cache",
 ]
 
 [[package]]
@@ -575,17 +587,8 @@ name = "bald-input-cache"
 version = "0.1.0"
 dependencies = [
  "bald-input-cache-fingerprint",
- "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-cache-store",
- "bald-input-name",
- "bald-input-types",
- "bytemuck",
- "libc",
- "memmap2",
- "rayon",
- "rustc-hash",
- "windows-sys",
 ]
 
 [[package]]
@@ -1835,7 +1838,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input-cache",
+ "bald-input-cache-patch",
  "bald-layout-types",
  "bytemuck",
  "memmap2",

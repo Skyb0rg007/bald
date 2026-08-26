@@ -6,6 +6,6 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-input-cache = { path = "../bald-input-cache" }
+bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-output = { path = "../bald-output" }
 bald-timing = { path = "../bald-timing" }

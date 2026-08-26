@@ -21,7 +21,7 @@ use bald_elf_memory::{
     layout_prepopulate_mib_for_shape, moderate_gc_prepopulate_mib_for_shape,
 };
 use bald_elf_reports::{loaded_unit_name, raw_unit_name, write_extraction_reports};
-use bald_fast_relink::{cached_fast_relink, complete_fast_relink};
+use bald_fast_relink::{cached_fast_relink, complete_fast_relink, recent_fast_relink};
 use bald_input as input;
 use bald_link_lto as lto;
 use bald_output as output;
@@ -103,7 +103,7 @@ pub fn link(
         let defer_bootstrap = automatic_route.is_some()
             && route_bootstrap_workers.is_none()
             && pool::allows_automatic_route(args.common.threads)
-            && input::cache::recent_fast_relink();
+            && recent_fast_relink();
         return link_full_two_stage(args, estimate, &mut timer, plan, true, defer_bootstrap);
     }
 
