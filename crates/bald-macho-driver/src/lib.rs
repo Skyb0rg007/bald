@@ -203,7 +203,6 @@ fn macho_target_cputype(
     HOST
 }
 
-
 /// Pull the archive members a link actually needs, and only those.
 ///
 /// Classic lazy extraction: seed the wanted set with the undefined externals
@@ -359,8 +358,7 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
             if let Ok(md) = std::fs::metadata(output)
                 && md.permissions().mode() & 0o111 != 0o111
             {
-                let _ =
-                    std::fs::set_permissions(output, std::fs::Permissions::from_mode(0o755));
+                let _ = std::fs::set_permissions(output, std::fs::Permissions::from_mode(0o755));
             }
         }
         timer.phase("null-link");
@@ -408,11 +406,7 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
                 }
             }
             InputKind::Framework(name) => {
-                match find_framework(
-                    name,
-                    &macho_args.framework_dirs,
-                    &macho_args.syslibroot,
-                ) {
+                match find_framework(name, &macho_args.framework_dirs, &macho_args.syslibroot) {
                     Some(p) => paths.push((p, input.whole_archive, input.weak)),
                     None => anyhow::bail!("framework {name} not found"),
                 }
@@ -594,11 +588,9 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
         }
         for opt in wanted_opts {
             let resolved = match opt.split_first() {
-                Some((flag, rest)) if flag == "-framework" => rest
-                    .first()
-                    .and_then(|n| {
-                        find_framework(n, &macho_args.framework_dirs, &macho_args.syslibroot)
-                    }),
+                Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|n| {
+                    find_framework(n, &macho_args.framework_dirs, &macho_args.syslibroot)
+                }),
                 Some((flag, _)) if flag.starts_with("-l") => {
                     find_lib(&flag[2..], lib_dirs, &macho_args.syslibroot)
                 }
@@ -1005,12 +997,7 @@ pub fn link(request: LinkRequest<'_>, timer: &mut Timer) -> Result<()> {
 
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w, _)| *w).collect();
-    macho_layout::link(
-        output,
-        &opts,
-        objects,
-        dylibs,
-        &weak_dylibs,
-        &mut |p| timer.phase(p),
-    )
+    macho_layout::link(output, &opts, objects, dylibs, &weak_dylibs, &mut |p| {
+        timer.phase(p)
+    })
 }

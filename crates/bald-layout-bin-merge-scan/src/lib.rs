@@ -533,10 +533,9 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
                 total_bytes as f64 / 1e6,
             );
         }
-        let sections =
-            par_collect_ok(merge_inputs.par_iter().map(|&(file_idx, shndx)| {
-                scan_merge_section_obj::<SHARDS, OFFSETS>(files[file_idx as usize], shndx)
-            }))?;
+        let sections = par_collect_ok(merge_inputs.par_iter().map(|&(file_idx, shndx)| {
+            scan_merge_section_obj::<SHARDS, OFFSETS>(files[file_idx as usize], shndx)
+        }))?;
         return Ok(ScannedSections {
             sections,
             representatives: (0..merge_inputs.len() as u32).collect(),

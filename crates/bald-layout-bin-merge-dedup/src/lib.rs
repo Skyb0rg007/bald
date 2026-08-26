@@ -114,22 +114,20 @@ fn record_and_strip<const OFFSETS: usize>(
     merge_inputs: &[(u32, u32)],
     scanned: ScannedSections<OFFSETS>,
 ) -> DedupScans<OFFSETS> {
-    cache::record_mergescan_batch(
-        merge_inputs.iter().zip(scanned.sections.iter()).map(
-            |(&(file_idx, shndx), &(sec, hit))| {
-                (
-                    files[file_idx as usize].name,
-                    cache::MergeScanSec {
-                        shndx,
-                        nfrags: sec.0.len() as u32,
-                        offsets: bytemuck::cast_slice(&sec.1[..]),
-                        frags: bytemuck::cast_slice(sec.0),
-                    },
-                    hit,
-                )
-            },
-        ),
-    );
+    cache::record_mergescan_batch(merge_inputs.iter().zip(scanned.sections.iter()).map(
+        |(&(file_idx, shndx), &(sec, hit))| {
+            (
+                files[file_idx as usize].name,
+                cache::MergeScanSec {
+                    shndx,
+                    nfrags: sec.0.len() as u32,
+                    offsets: bytemuck::cast_slice(&sec.1[..]),
+                    frags: bytemuck::cast_slice(sec.0),
+                },
+                hit,
+            )
+        },
+    ));
     DedupScans {
         sections: scanned.sections.into_iter().map(|(sec, _)| sec).collect(),
         representatives: scanned.representatives,

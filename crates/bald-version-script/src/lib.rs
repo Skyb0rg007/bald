@@ -243,11 +243,14 @@ impl VersionScript {
         if let Some(&i) = self.exact_global.get(name) {
             return Some(i);
         }
-        let demangled = self.has_cpp.then(|| {
-            cpp_demangle::Symbol::new(name)
-                .ok()
-                .and_then(|symbol| symbol.demangle().ok())
-        }).flatten();
+        let demangled = self
+            .has_cpp
+            .then(|| {
+                cpp_demangle::Symbol::new(name)
+                    .ok()
+                    .and_then(|symbol| symbol.demangle().ok())
+            })
+            .flatten();
         if let Some(demangled) = demangled.as_deref() {
             for (i, node) in self.nodes.iter().enumerate() {
                 if node
@@ -595,12 +598,7 @@ impl Parser<'_> {
                     }
                 }
                 Some(Tok::Literal(w)) => {
-                    Self::push_pattern(
-                        &mut node,
-                        current_global,
-                        false,
-                        Pattern::Exact(w.clone()),
-                    );
+                    Self::push_pattern(&mut node, current_global, false, Pattern::Exact(w.clone()));
                     self.pos += 1;
                     if self.peek() == Some(&Tok::Semi) {
                         self.pos += 1;
@@ -743,10 +741,8 @@ mod tests {
 
     #[test]
     fn extern_c_patterns_still_match_raw_names() {
-        let vs = VersionScript::parse(
-            r#"V { global: extern "C" { api_*; }; local: *; };"#,
-        )
-        .unwrap();
+        let vs =
+            VersionScript::parse(r#"V { global: extern "C" { api_*; }; local: *; };"#).unwrap();
         assert_eq!(vs.classify(b"api_one"), Some(0));
         assert_eq!(vs.classify(b"_Z7api_onev"), None);
     }

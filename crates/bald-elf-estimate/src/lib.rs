@@ -123,10 +123,8 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     let dynamic_libraries = inputs
         .iter()
         .filter(|input| {
-            matches!(
-                input.kind,
-                InputKind::Lib(_) | InputKind::Framework(_)
-            ) && !input.link_static
+            matches!(input.kind, InputKind::Lib(_) | InputKind::Framework(_))
+                && !input.link_static
                 && !input.whole_archive
         })
         .count();

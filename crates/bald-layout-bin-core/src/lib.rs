@@ -91,20 +91,18 @@ pub fn bin_core(
             // Pre-pass computed earlier (overlapped with resolve); only the
             // cheap chunk packing runs here, against the CURRENT discard
             // masks — which may now include gc-sections' additions.
-            Some(p) => {
-                par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
-                    let pf = p.per_file[fi];
-                    pack_file(
-                        fi,
-                        obj,
-                        script,
-                        pf,
-                        discarded[fi].as_deref(),
-                        deletions,
-                        opts.incremental,
-                    )
-                }))?
-            }
+            Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
+                let pf = p.per_file[fi];
+                pack_file(
+                    fi,
+                    obj,
+                    script,
+                    pf,
+                    discarded[fi].as_deref(),
+                    deletions,
+                    opts.incremental,
+                )
+            }))?,
             None => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
                 classify_file(
                     fi,

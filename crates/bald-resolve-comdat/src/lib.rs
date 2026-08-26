@@ -80,25 +80,28 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
             per_file_lost[fi as usize].push(content);
         }
     }
-    par_collect_ok(files.par_iter().enumerate().map(
-        |(fi, obj)| -> Result<Option<Vec<bool>>> {
-            let lost = &per_file_lost[fi];
-            if lost.is_empty() {
-                return Ok(None);
-            }
-            let mut mask = vec![false; obj.sections.len()];
-            for content in lost {
-                for &member in &content[1..] {
-                    let m = member as usize;
-                    if m >= obj.sections.len() {
-                        bail!("{}: group member section index out of range", obj.name);
-                    }
-                    mask[m] = true;
+    par_collect_ok(
+        files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, obj)| -> Result<Option<Vec<bool>>> {
+                let lost = &per_file_lost[fi];
+                if lost.is_empty() {
+                    return Ok(None);
                 }
-            }
-            Ok(Some(mask))
-        },
-    ))
+                let mut mask = vec![false; obj.sections.len()];
+                for content in lost {
+                    for &member in &content[1..] {
+                        let m = member as usize;
+                        if m >= obj.sections.len() {
+                            bail!("{}: group member section index out of range", obj.name);
+                        }
+                        mask[m] = true;
+                    }
+                }
+                Ok(Some(mask))
+            }),
+    )
     .and_then(|masks| dedup_linkonce(files, masks))
 }
 

@@ -3,9 +3,9 @@
 use bald_args_common::{Input, InputKind};
 use bald_coff as coff;
 use bald_input_archive as archive;
-use bald_macho_input as macho_input;
 #[cfg(test)]
 use bald_macho as macho;
+use bald_macho_input as macho_input;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
@@ -108,9 +108,7 @@ pub fn detect(inputs: &[Input], pe_definitions: &[std::path::PathBuf]) -> InputF
             continue;
         };
         let header = &header[..n];
-        if header.starts_with(archive::ARCHIVE_MAGIC)
-            || header.starts_with(archive::THIN_MAGIC)
-        {
+        if header.starts_with(archive::ARCHIVE_MAGIC) || header.starts_with(archive::THIN_MAGIC) {
             first_archive.get_or_insert_with(|| path.to_path_buf());
             continue;
         }
@@ -199,7 +197,10 @@ mod input_format_tests {
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
         let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg].into_iter()).unwrap();
-        assert_eq!(detect(&args.common.inputs, &args.pe.definitions), InputFormat::Coff);
+        assert_eq!(
+            detect(&args.common.inputs, &args.pe.definitions),
+            InputFormat::Coff
+        );
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
@@ -207,6 +208,9 @@ mod input_format_tests {
         std::fs::write(&object, coff_header).unwrap();
         let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg, object_arg].into_iter()).unwrap();
-        assert_eq!(detect(&args.common.inputs, &args.pe.definitions), InputFormat::Coff);
+        assert_eq!(
+            detect(&args.common.inputs, &args.pe.definitions),
+            InputFormat::Coff
+        );
     }
 }

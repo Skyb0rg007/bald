@@ -18,7 +18,11 @@ fn readelf() -> &'static str {
                 .map(|o| o.status.success())
                 .unwrap_or(false)
         };
-        if ok("readelf") { "readelf" } else { "llvm-readelf" }
+        if ok("readelf") {
+            "readelf"
+        } else {
+            "llvm-readelf"
+        }
     })
 }
 
@@ -301,7 +305,11 @@ fn i386_relocatable_output_is_rel_and_links_again() {
             String::from_utf8_lossy(&out.stderr)
         );
         let run = run(&exe);
-        assert_eq!(String::from_utf8_lossy(&run.stdout), "i386 ok\n", "{linker}");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "i386 ok\n",
+            "{linker}"
+        );
         assert_eq!(run.status.code(), Some(42), "{linker}");
     }
 }
@@ -433,7 +441,11 @@ fn i386_dynamic_executable_runs_against_glibc() {
         .arg(&src)
         .output()
         .expect("cc");
-    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
 
     for pie in [true, false] {
         let exe = t.path(if pie { "hello-pie" } else { "hello" });
@@ -503,7 +515,10 @@ fn i386_dynamic_executable_runs_against_glibc() {
         assert!(dynamic.contains("(REL)"), "{dynamic}");
         assert!(dynamic.contains("(RELENT)"), "{dynamic}");
         assert!(dynamic.contains("(PLTREL)"), "{dynamic}");
-        assert!(dynamic.contains("16 (bytes)"), "no 16-byte SYMENT:\n{dynamic}");
+        assert!(
+            dynamic.contains("16 (bytes)"),
+            "no 16-byte SYMENT:\n{dynamic}"
+        );
     }
 }
 
@@ -536,7 +551,11 @@ fn i386_shared_library_is_usable_by_both_linkers() {
         .arg(&libsrc)
         .output()
         .expect("cc");
-    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
     let lib = t.path("libbald32.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args([
@@ -579,7 +598,11 @@ fn i386_shared_library_is_usable_by_both_linkers() {
         .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
         .output()
         .expect("cc");
-    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42 4 4\n");
     assert_eq!(ran.status.code(), Some(0));
@@ -665,7 +688,11 @@ fn i386_unwinder_walks_the_stack() {
         .arg(&src)
         .output()
         .expect("cc");
-    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
     let exe = t.path("bt");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args([
@@ -802,7 +829,14 @@ fn i386_ifunc_resolves_at_startup() {
     }
     let exe = t.path("ifunc-static");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "--hash-style=gnu", "-static", "-o"])
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "--hash-style=gnu",
+            "-static",
+            "-o",
+        ])
         .arg(&exe)
         .arg(format!("{lib32}/crt1.o"))
         .arg(format!("{lib32}/crti.o"))
@@ -810,13 +844,7 @@ fn i386_ifunc_resolves_at_startup() {
         .arg(format!("-L{gcc32}"))
         .arg(format!("-L{lib32}"))
         .arg(&obj)
-        .args([
-            "--start-group",
-            "-lgcc",
-            "-lgcc_eh",
-            "-lc",
-            "--end-group",
-        ])
+        .args(["--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group"])
         .arg(format!("{gcc32}/crtend.o"))
         .arg(format!("{lib32}/crtn.o"))
         .output()

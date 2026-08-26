@@ -81,15 +81,7 @@ fn tools() -> bool {
             return false;
         };
         let clang = Command::new("clang")
-            .args([
-                "-target",
-                "riscv64-linux-gnu",
-                "-c",
-                "-x",
-                "c",
-                "-",
-                "-o",
-            ])
+            .args(["-target", "riscv64-linux-gnu", "-c", "-x", "c", "-", "-o"])
             .arg(probe.path().join("probe.o"))
             .stdin(std::process::Stdio::null())
             .output()
@@ -207,8 +199,18 @@ fn elf_flags_and_arch_attributes_merge_for_final_and_partial_links() {
         "rv64imafd",
         "lp64d",
     );
-    let zba = t.cc_abi("zba.c", "int zba(void) { return 1; }", "rv64gc_zba", "lp64d");
-    let zbb = t.cc_abi("zbb.c", "int zbb(void) { return 2; }", "rv64gc_zbb", "lp64d");
+    let zba = t.cc_abi(
+        "zba.c",
+        "int zba(void) { return 1; }",
+        "rv64gc_zba",
+        "lp64d",
+    );
+    let zbb = t.cc_abi(
+        "zbb.c",
+        "int zbb(void) { return 2; }",
+        "rv64gc_zbb",
+        "lp64d",
+    );
 
     for (name, flags) in [("final", &[][..]), ("partial.o", &["-r"][..])] {
         let (output, link) = t.link_with(name, "_start", &[&base, &zba, &zbb], flags);
@@ -217,12 +219,20 @@ fn elf_flags_and_arch_attributes_merge_for_final_and_partial_links() {
             "bald: {}",
             String::from_utf8_lossy(&link.stderr)
         );
-        let header = Command::new(readelf()).args(["-h", "-W"]).arg(&output).output().unwrap();
+        let header = Command::new(readelf())
+            .args(["-h", "-W"])
+            .arg(&output)
+            .output()
+            .unwrap();
         let header = String::from_utf8_lossy(&header.stdout);
         assert!(header.contains("RVC"), "{header}");
         assert!(header.contains("double-float ABI"), "{header}");
 
-        let attributes = Command::new(readelf()).arg("-A").arg(&output).output().unwrap();
+        let attributes = Command::new(readelf())
+            .arg("-A")
+            .arg(&output)
+            .output()
+            .unwrap();
         assert!(attributes.status.success());
         let attributes = String::from_utf8_lossy(&attributes.stdout);
         assert!(attributes.contains("zba"), "{attributes}");
@@ -275,11 +285,13 @@ fn read_at_va(exe: &Path, va: u64, n: usize) -> Vec<u8> {
                 u64::from_str_radix(cols[pos + 2], 16),
                 u64::from_str_radix(cols[pos + 3], 16),
             )
-                && va >= addr && va + n as u64 <= addr + size {
-                    let file = std::fs::read(exe).unwrap();
-                    let fo = (off + (va - addr)) as usize;
-                    return file[fo..fo + n].to_vec();
-                }
+            && va >= addr
+            && va + n as u64 <= addr + size
+        {
+            let file = std::fs::read(exe).unwrap();
+            let fo = (off + (va - addr)) as usize;
+            return file[fo..fo + n].to_vec();
+        }
     }
     panic!("va {va:#x} not in any PROGBITS section");
 }
@@ -1651,6 +1663,10 @@ void _start(void){
     for line in dump.lines().filter(|l| l.contains("R_RISCV_JAL")) {
         let at = u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
         let insn = insn_at(&exe, at);
-        assert_eq!(insn & 0x7f, 0x6f, "record at {at:#x} is not a jal: {insn:#010x}");
+        assert_eq!(
+            insn & 0x7f,
+            0x6f,
+            "record at {at:#x} is not a jal: {insn:#010x}"
+        );
     }
 }

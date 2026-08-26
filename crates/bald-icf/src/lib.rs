@@ -219,11 +219,7 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
 /// fragment's bytes and the intra-fragment delta. Merge dedup keys whole
 /// fragments, so two references are output-equivalent iff fragment CONTENT
 /// and delta both match — never by suffix (bald does not suffix-merge).
-fn merge_fragment(
-    obj: &ObjectFile,
-    shndx: u32,
-    off: u64,
-) -> Option<(&'static [u8], u64)> {
+fn merge_fragment(obj: &ObjectFile, shndx: u32, off: u64) -> Option<(&'static [u8], u64)> {
     let shdr = obj.sections.get(shndx as usize)?;
     let bytes = obj.section_bytes(shndx as usize).ok()?;
     let off = off as usize;
@@ -474,12 +470,7 @@ pub fn compute(
                     );
                     let mut p = start;
                     let emit = |from: usize, to: usize, seed: &mut u64| {
-                        for (i, &byte) in ebytes
-                            .iter()
-                            .enumerate()
-                            .take(to)
-                            .skip(from.min(to))
-                        {
+                        for (i, &byte) in ebytes.iter().enumerate().take(to).skip(from.min(to)) {
                             // Mask the FDE's CIE back-pointer (bytes 4..8):
                             // self-relative, position-dependent.
                             if is_fde && i >= start + 4 && i < start + 8 {
@@ -634,46 +625,40 @@ pub fn compute(
         if ca.fdes.len() != cb.fdes.len() {
             return false;
         }
-        let masked_record =
-            |o: &ObjectFile, f: &FdeRef, roff: u32, rlen: u32, is_fde: bool| {
-                let mut v: Vec<u8> = Vec::new();
-                let (Ok(ebytes), Ok(erelas)) = (
-                    o.section_bytes(f.eh_shndx as usize),
-                    o.relas_for(f.eh_shndx as usize),
-                ) else {
-                    return None;
-                };
-                let (start, end) = (
-                    roff as usize,
-                    (roff as usize + rlen as usize).min(ebytes.len()),
-                );
-                let mut p = start;
-                let push = |from: usize, to: usize, v: &mut Vec<u8>| {
-                    for (i, &byte) in ebytes
-                        .iter()
-                        .enumerate()
-                        .take(to)
-                        .skip(from.min(to))
-                    {
-                        if is_fde && i >= start + 4 && i < start + 8 {
-                            continue; // FDE CIE back-pointer: position-dependent
-                        }
-                        v.push(byte);
-                    }
-                };
-                for r in erelas {
-                    let ro = r.r_offset as usize;
-                    if ro < start || ro >= end {
-                        continue;
-                    }
-                    push(p, ro, &mut v);
-                    v.extend_from_slice(&(ro - start).to_le_bytes());
-                    v.push(r.rtype() as u8);
-                    p = ro + reloc_width(arch, r.rtype());
-                }
-                push(p, end, &mut v);
-                Some(v)
+        let masked_record = |o: &ObjectFile, f: &FdeRef, roff: u32, rlen: u32, is_fde: bool| {
+            let mut v: Vec<u8> = Vec::new();
+            let (Ok(ebytes), Ok(erelas)) = (
+                o.section_bytes(f.eh_shndx as usize),
+                o.relas_for(f.eh_shndx as usize),
+            ) else {
+                return None;
             };
+            let (start, end) = (
+                roff as usize,
+                (roff as usize + rlen as usize).min(ebytes.len()),
+            );
+            let mut p = start;
+            let push = |from: usize, to: usize, v: &mut Vec<u8>| {
+                for (i, &byte) in ebytes.iter().enumerate().take(to).skip(from.min(to)) {
+                    if is_fde && i >= start + 4 && i < start + 8 {
+                        continue; // FDE CIE back-pointer: position-dependent
+                    }
+                    v.push(byte);
+                }
+            };
+            for r in erelas {
+                let ro = r.r_offset as usize;
+                if ro < start || ro >= end {
+                    continue;
+                }
+                push(p, ro, &mut v);
+                v.extend_from_slice(&(ro - start).to_le_bytes());
+                v.push(r.rtype() as u8);
+                p = ro + reloc_width(arch, r.rtype());
+            }
+            push(p, end, &mut v);
+            Some(v)
+        };
         for (fa, fb) in ca.fdes.iter().zip(cb.fdes.iter()) {
             let ma = masked_record(oa, fa, fa.off, fa.len, true);
             let mb = masked_record(ob, fb, fb.off, fb.len, true);
