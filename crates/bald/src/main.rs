@@ -1,9 +1,9 @@
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
-use bald_fast_relink::direct_input_paths;
+use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
-use bald_output as output;
+use bald_output_io::DeferredUnlinks;
 use bald_pool as pool;
 use bald_response::cmdline_args;
 use bald_route as route;
@@ -235,7 +235,7 @@ fn main() {
     let input_estimate = if defer_pool || fixed_macho_pool {
         None
     } else {
-        Some(bald_elf_driver::input_bytes_estimate(
+        Some(bald_elf_estimate::input_bytes_estimate(
             &parsed.common.inputs,
             allow_archive_rescue,
         ))
@@ -276,7 +276,7 @@ fn main() {
         );
     }
     let cache_session = if input_format != InputFormat::Coff {
-        bald_input_cache::open_for_output(&parsed.common.output, args_hash, rename_args_hash)
+        bald_input_cache_state::open_for_output(&parsed.common.output, args_hash, rename_args_hash)
     } else {
         None
     };
@@ -286,7 +286,7 @@ fn main() {
         parsed.verbose,
         input_remap,
     );
-    let deferred_unlinks = output::DeferredUnlinks::default();
+    let deferred_unlinks = DeferredUnlinks::default();
     match link(
         &input_context,
         &diagnostics,
@@ -311,7 +311,7 @@ fn main() {
             // released so the build system finds it the moment the link is
             // reported done.
             if let Some(path) = &parsed.common.dependency_file
-                && let Err(e) = bald_elf_driver::write_dependency_file(
+                && let Err(e) = bald_elf_driver_inputs::write_dependency_file(
                     path,
                     &parsed.common.output,
                     &dependencies,
@@ -343,8 +343,8 @@ fn main() {
             for p in deferred_unlinks.take() {
                 let _ = std::fs::remove_file(p);
             }
-            if bald_input_cache::needs_direct_inputs(cache_session.as_ref()) {
-                bald_input_cache::set_direct_inputs(
+            if bald_input_cache_state::needs_direct_inputs(cache_session.as_ref()) {
+                bald_input_cache_state::set_direct_inputs(
                     cache_session.as_ref(),
                     direct_input_paths(&parsed.common.inputs).collect(),
                 );
@@ -353,8 +353,8 @@ fn main() {
             // child, so no link ever pays the write on its critical path.
             // persist() rewrites when inputs or args changed; otherwise it
             // just re-stamps the output's identity for the null-link path.
-            bald_input_cache::persist(cache_session.as_ref());
-            bald_input_cache::finalize_output(cache_session.as_ref());
+            bald_input_cache_store::persist(cache_session.as_ref());
+            bald_input_cache_store::finalize_output(cache_session.as_ref());
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
@@ -378,12 +378,12 @@ fn main() {
 fn link(
     input_context: &bald_input_load::InputContext<'_>,
     diagnostics: &Diagnostics,
-    deferred_unlinks: &output::DeferredUnlinks,
+    deferred_unlinks: &DeferredUnlinks,
     args: &Args,
     timer: &mut Timer,
     input_format: InputFormat,
     defer_pool: bool,
-    input_estimate: Option<bald_elf_driver::InputEstimate>,
+    input_estimate: Option<bald_elf_estimate::InputEstimate>,
     route_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<()> {
@@ -397,7 +397,7 @@ fn link(
             // Without a route the non-deferred pool was installed before
             // entering `link`, so this is a read rather than lazy creation.
             .unwrap_or_else(rayon::current_num_threads);
-        bald_elf_driver::configure_compact_wide_arena(&elf_args, estimate, expansion_workers);
+        bald_elf_memory::configure_compact_wide_arena(&elf_args, estimate, expansion_workers);
     }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
     // deferred pool has to be installed before handing either one off.

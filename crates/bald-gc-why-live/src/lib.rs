@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::*;
 use bald_gc_pre::{SHF_GNU_RETAIN, is_pinned};
 use bald_input_types::FileRef;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 /// `--why-live=<glob>`: the chain of references that kept a symbol in the
 /// output.
@@ -50,7 +50,7 @@ pub fn why_live(
                 _ => return None,
             }
         } else {
-            bald_resolve::SymRef {
+            bald_resolve_types::SymRef {
                 file: fi as u32,
                 sym: sym as u32,
             }

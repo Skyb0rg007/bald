@@ -4,13 +4,14 @@ use rayon::prelude::*;
 
 use bald_elf::*;
 use bald_elf_abi::Chdr;
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
-use bald_output_apply::{Job, apply_relocations};
+use bald_output_apply::apply_relocations;
+use bald_output_apply_types::Job;
 use bald_output_io::copy_bytes;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 /// Collect copy jobs (one per non-empty PROGBITS input section), bucketed
 /// per output section. Serial on purpose: parallelizing this walk measured

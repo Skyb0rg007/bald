@@ -6,7 +6,7 @@
 //! import-library side outputs.
 
 use bald_pe_import as import;
-pub use bald_pe_write_types::ExportSymbol;
+use bald_pe_write_types::ExportSymbol;
 
 use anyhow::{Context, Result, bail};
 use bald_coff::*;

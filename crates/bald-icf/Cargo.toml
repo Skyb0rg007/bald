@@ -4,9 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
-bald-resolve = { path = "../bald-resolve" }

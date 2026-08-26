@@ -8,7 +8,7 @@ use bald_input_types::ObjectFile;
 use bald_layout_types::{DynInfo, GlobalSet, GotEntry, Layout};
 use bald_output_apply_types::Job;
 use bald_reloc::got_target;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use crate::{aarch64, i386, reloc_err};
 

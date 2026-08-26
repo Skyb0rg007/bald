@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use memmap2::Mmap;
 
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_name::metadata_identity;
 use bald_input_storage::{arena_alloc, arena_shrink_last};
 

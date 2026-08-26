@@ -23,7 +23,7 @@ pub type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
 pub fn relocation_globals(
     files: &[FileRef],
     placements: &[&'static mut [Placement]],
-    resolution: &bald_resolve::Resolution,
+    resolution: &bald_resolve_types::Resolution,
 ) -> Result<Vec<bool>> {
     let per_file: Vec<Vec<u32>> =
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
@@ -54,12 +54,12 @@ pub fn relocation_globals(
 /// off Rayon's per-item result plumbing.
 #[inline]
 pub fn collect_global_records<T, F>(
-    globals: &mut [bald_resolve::Global],
+    globals: &mut [bald_resolve_types::Global],
     resolve: F,
 ) -> Result<Vec<Option<T>>>
 where
     T: Send,
-    F: Fn(usize, &mut bald_resolve::Global) -> Result<Option<T>> + Sync,
+    F: Fn(usize, &mut bald_resolve_types::Global) -> Result<Option<T>> + Sync,
 {
     let err = std::sync::Mutex::new(None);
     let records = globals

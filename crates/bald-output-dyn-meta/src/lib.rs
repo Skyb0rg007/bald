@@ -3,7 +3,7 @@
 use bald_elf::*;
 use bald_elf_abi::Sym;
 use bald_layout_types::{DynInfo, Layout};
-use bald_output_apply::write32;
+use bald_output_apply_util::write32;
 
 pub fn write_hash_tables(out: &mut [u8], d: &DynInfo, layout: &Layout, dynsyms: &[Sym]) {
     let sec = |i: u32| &layout.outsecs[i as usize];

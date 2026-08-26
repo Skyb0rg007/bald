@@ -8,6 +8,6 @@ anyhow.workspace = true
 libc.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true
-bald-input-cache = { path = "../bald-input-cache" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }

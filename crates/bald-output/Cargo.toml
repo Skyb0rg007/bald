@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 rustc-hash.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
@@ -16,22 +17,20 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-version-script = { path = "../bald-version-script" }
-bald-input-cache = { path = "../bald-input-cache" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply = { path = "../bald-output-apply" }
+bald-output-apply-eh = { path = "../bald-output-apply-eh" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-code-fill = { path = "../bald-output-code-fill" }
 bald-output-content = { path = "../bald-output-content" }
-bald-output-debug-split = { path = "../bald-output-debug-split" }
 bald-output-dyn = { path = "../bald-output-dyn" }
-bald-output-gdb-index = { path = "../bald-output-gdb-index" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-output-prepare = { path = "../bald-output-prepare" }
 bald-output-tail = { path = "../bald-output-tail" }
 bald-output-view = { path = "../bald-output-view" }
-bald-resolve = { path = "../bald-resolve" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [

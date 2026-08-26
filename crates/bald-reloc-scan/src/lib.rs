@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use bald_elf::*;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_types::*;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.
 #[inline]
@@ -208,7 +208,7 @@ fn ifunc_target(
     let sym = obj.symbols.get(i)?;
     if i >= obj.first_global {
         let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-        if let bald_resolve::Definition::Section(r) = resolution.globals[gidx as usize].def {
+        if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx as usize].def {
             let def = &files[r.file as usize].symbols[r.sym as usize];
             if def.sym_type() == STT_GNU_IFUNC {
                 return Some(GotTarget::Global(gidx));

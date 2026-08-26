@@ -2,10 +2,10 @@
 
 use bald_elf::*;
 use bald_elf_abi::{Sym, Sym32};
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 pub fn write_symbols(
     cache_session: cache::CacheRef<'_>,
@@ -57,7 +57,7 @@ pub fn write_symbols(
     for (&gidx, &name_off) in d.dynsyms.iter().zip(&d.dynsym_name_offs) {
         let g = &resolution.globals[gidx as usize];
         let (st_info, shndx, size, value) = match g.def {
-            bald_resolve::Definition::Dynamic {
+            bald_resolve_types::Definition::Dynamic {
                 sym_type: resolved_type,
                 size,
                 weak,
@@ -82,7 +82,7 @@ pub fn write_symbols(
                 let bind = if weak { STB_WEAK } else { STB_GLOBAL };
                 ((bind << 4) | sym_type, shndx, size, value)
             }
-            bald_resolve::Definition::Section(r) => {
+            bald_resolve_types::Definition::Section(r) => {
                 let obj = &files[r.file as usize];
                 let sym = &obj.symbols[r.sym as usize];
                 let eff = obj.sym_shndx(r.sym as usize);
@@ -111,16 +111,17 @@ pub fn write_symbols(
                     value,
                 )
             }
-            bald_resolve::Definition::Common { size, .. } => {
+            bald_resolve_types::Definition::Common { size, .. } => {
                 ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
             }
-            bald_resolve::Definition::LinkerDefined => {
+            bald_resolve_types::Definition::LinkerDefined => {
                 ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value)
             }
-            bald_resolve::Definition::Absolute(v) => {
+            bald_resolve_types::Definition::Absolute(v) => {
                 ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
             }
-            bald_resolve::Definition::WeakUndef | bald_resolve::Definition::DeferredUndef => {
+            bald_resolve_types::Definition::WeakUndef
+            | bald_resolve_types::Definition::DeferredUndef => {
                 // Preserve the original GLOBAL binding for a naked strong
                 // undefined symbol; genuine weak imports remain WEAK.
                 let bind = if g.strong_reference().is_some() {
@@ -138,7 +139,7 @@ pub fn write_symbols(
         };
         // Resolution already merged declaration visibility at the winner.
         let st_other = g.visibility();
-        if recording && let bald_resolve::Definition::Section(r) = g.def {
+        if recording && let bald_resolve_types::Definition::Section(r) = g.def {
             dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
         }
         dynsyms.push(Sym {

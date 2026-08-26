@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_types::FileRef;
 use bald_layout_options::Options;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 #[derive(Default, Clone, Copy)]
 pub struct RefFlags {

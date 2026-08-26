@@ -48,7 +48,6 @@
 //! Overridable, in precedence order: `--threads=N` / `--no-threads`, then
 //! `RAYON_NUM_THREADS`, then this policy.
 
-pub use bald_pool_topology::topology;
 #[cfg(test)]
 use bald_pool_topology::topology_worker_capacity;
 use bald_pool_topology::{

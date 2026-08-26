@@ -292,7 +292,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
                     }
                 }
             };
-            output = bald_layout_bin::replay_script_section(
+            output = bald_layout_bin_script::replay_script_section(
                 plan,
                 section_address,
                 self.placements,

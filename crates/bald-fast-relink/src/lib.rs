@@ -3,11 +3,10 @@
 use anyhow::Result;
 use bald_fast_relink_commit as commit;
 use bald_input_cache_state::CacheRef;
-use bald_output as output;
+use bald_output_patch::patch_output;
 use bald_timing::Timer;
 
-pub use bald_fast_relink_cache::recent_fast_relink;
-pub use bald_fast_relink_probe::{FastVerdict, cached_fast_relink, direct_input_paths};
+use bald_fast_relink_plan::FastVerdict;
 
 /// Finish a null/patch verdict, or return `None` when a full link is needed.
 pub fn complete_fast_relink(
@@ -24,7 +23,7 @@ pub fn complete_fast_relink(
             timer.phase("null-link");
             Some(Ok(()))
         }
-        FastVerdict::Patch(plan) => match output::patch_output(output_path, &plan.output) {
+        FastVerdict::Patch(plan) => match patch_output(output_path, &plan.output) {
             Ok(()) => {
                 commit::commit_patch(cache, &plan);
                 commit::mark_recent_fast_relink(cache);

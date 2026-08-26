@@ -5,7 +5,7 @@ use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::DynInfo;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use crate::base::dynamic_metadata;
 
@@ -25,7 +25,7 @@ pub(super) fn allocate(
         let global_index = info.copies[index].0;
         let metadata = dynamic_metadata(global_index, resolution, effective)
             .expect("COPY relocation without a dynamic provider");
-        debug_assert_ne!(metadata.dso, bald_resolve::NO_DSO);
+        debug_assert_ne!(metadata.dso, bald_resolve_types::NO_DSO);
         let source_value = dsos[metadata.dso as usize]
             .defs
             .get(resolution.globals[global_index as usize].name)

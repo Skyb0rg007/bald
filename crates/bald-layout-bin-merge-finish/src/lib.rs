@@ -13,7 +13,7 @@ use bald_layout_merge_types::{
 use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.

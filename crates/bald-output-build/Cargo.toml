@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bytemuck.workspace = true
 miniz_oxide.workspace = true
@@ -12,11 +13,11 @@ rayon.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-cache = { path = "../bald-input-cache" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-io = { path = "../bald-output-io" }
-bald-resolve = { path = "../bald-resolve" }
 bald-version-script = { path = "../bald-version-script" }

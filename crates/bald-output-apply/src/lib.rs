@@ -1,7 +1,7 @@
 //! The fused-relocation half of output writing: apply_relocations runs
 //! inside each parallel copy job.
 
-pub use bald_output_apply_i386 as i386;
+use bald_output_apply_i386 as i386;
 
 mod arch;
 mod merge;
@@ -12,13 +12,11 @@ use bald_elf::*;
 use bald_input_types::ObjectFile;
 use bald_layout_types::Layout;
 use bald_output_apply_aarch64 as aarch64;
-pub use bald_output_apply_eh::write_eh_frame;
 use bald_output_apply_riscv64 as riscv64;
-pub use bald_output_apply_types::Job;
-pub use bald_output_apply_util::{check_i32, reloc_width, write32, write64};
+use bald_output_apply_types::Job;
 use bald_output_apply_util::{write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use merge::MergeState;
 

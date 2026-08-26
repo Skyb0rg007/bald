@@ -1,5 +1,5 @@
 use crate::manifest::{FileCheck, InputManifest};
-use bald_input_cache_state::{StatIdentity, stat_id};
+use bald_input_cache_io::{StatIdentity, stat_id};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum CandidateKind {
@@ -88,7 +88,7 @@ fn file_verdict(check: &FileCheck) -> (FileVerdict, Option<StatIdentity>) {
     };
     #[cfg(windows)]
     let (identity, verdict) = if matches!(verdict, FileVerdict::Candidate(_)) {
-        use bald_input_cache_state::stat_file;
+        use bald_input_cache_io::stat_file;
         let Some(opened) = std::fs::File::open(check.path)
             .ok()
             .and_then(|file| stat_file(&file))

@@ -4,7 +4,7 @@ use bald_elf::*;
 use bald_elf_abi::{Rel32, Rela};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::Layout;
-use bald_output_apply::{write32, write64};
+use bald_output_apply_util::{write32, write64};
 
 /// Write the i386 PLT.
 ///

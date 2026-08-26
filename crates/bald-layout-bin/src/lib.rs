@@ -18,26 +18,23 @@ use bald_input_types::FileRef;
 use bald_layout_bin_attrs::{
     is_and_property, is_or_property, merge_riscv_attributes, parse_gnu_properties,
 };
-pub use bald_layout_bin_classify::{PreClass, classify_all};
-pub use bald_layout_bin_core::bin_core;
+use bald_layout_bin_classify::PreClass;
+use bald_layout_bin_core::bin_core;
 use bald_layout_bin_merge_core::*;
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
-pub use bald_layout_bin_merge_dedup::{Prescanned, prescan_merge, prescan_merge_pipelined};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
-pub use bald_layout_bin_merge_scan::MergePipeline;
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 #[cfg(test)]
 use bald_layout_bin_merge_scan::scan_merge_string_hash;
-pub use bald_layout_bin_names::{incremental_slot, link_warnings};
 #[cfg(test)]
 use bald_layout_bin_names::{output_name, output_name_from};
-pub use bald_layout_bin_script::replay_script_section;
-pub use bald_layout_bin_types::{Bin, BinCore, PreLayout};
+use bald_layout_bin_script::replay_script_section;
+use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
 use bald_layout_options::Options;
 use bald_layout_script_types::ScriptItem;
 use bald_layout_types::*;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 pub fn bin_sections(
     diagnostics: &bald_args_diagnostics::Diagnostics,

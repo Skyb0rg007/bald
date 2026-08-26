@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-elf-abi = { path = "../bald-elf-abi" }
@@ -12,4 +13,3 @@ bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-options = { path = "../bald-layout-options" }
-bald-resolve = { path = "../bald-resolve" }

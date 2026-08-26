@@ -4,7 +4,10 @@ use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
-use bald_input_cache as cache;
+use bald_input_cache_fingerprint::probe_hash;
+use bald_input_cache_format::Key;
+use bald_input_cache_state::CacheRef;
+use bald_input_cache_store::{ParsedFileRecord, lookup, record};
 use bald_input_elf32 as elf32;
 use bald_input_name::{c_str, c_str_hash2};
 use bald_input_scan::{is_bitcode, validate_elf64_section_table};
@@ -72,10 +75,10 @@ fn object_parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut 
 /// `Result<Option<Self>>` rewraps (measured per-file on the profile).
 #[derive(Clone, Copy)]
 struct ParseOptions<'a> {
-    cache: cache::CacheRef<'a>,
+    cache: CacheRef<'a>,
     probe_lto: bool,
     allow_slim_lto: bool,
-    cache_key: Option<cache::Key>,
+    cache_key: Option<Key>,
     prehashed_globals: Option<&'static [GsymMeta]>,
 }
 
@@ -438,10 +441,10 @@ fn parse_compressed_sections(
 }
 
 fn lookup_cache(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     headers: Headers,
     symbols: SymbolTables,
-    cache_key: Option<cache::Key>,
+    cache_key: Option<Key>,
 ) -> CacheLookup {
     // Warm-relink cache: after the file passes every validator (size,
     // mtime_ns, table shapes, and a content probe over the whole
@@ -458,9 +461,9 @@ fn lookup_cache(
         // The probe pins the symtab (every st_name offset) AND the
         // section-name string table, so the cached name-length tables
         // below are covered by content, not just mtime.
-        probe = cache::probe_hash(bytemuck::cast_slice(symbols.symbols))
-            ^ cache::probe_hash(headers.shstrtab).rotate_left(1);
-        tables = cache::lookup(
+        probe = probe_hash(bytemuck::cast_slice(symbols.symbols))
+            ^ probe_hash(headers.shstrtab).rotate_left(1);
+        tables = lookup(
             cache_session,
             key,
             headers.data.len() as u64,
@@ -629,8 +632,8 @@ fn section_name_lengths(headers: Headers, lookup: CacheLookup) -> &'static [u32]
 }
 
 fn record_cache(
-    cache_session: cache::CacheRef<'_>,
-    key: Option<cache::Key>,
+    cache_session: CacheRef<'_>,
+    key: Option<Key>,
     headers: Headers,
     symbols: SymbolTables,
     lookup: CacheLookup,
@@ -641,9 +644,9 @@ fn record_cache(
     if let Some(key) = key
         && symbols.symbols.len() > symbols.first_global
     {
-        cache::record(
+        record(
             cache_session,
-            &cache::ParsedFileRecord {
+            &ParsedFileRecord {
                 key,
                 data: headers.data,
                 nsyms: symbols.symbols.len() as u32,
@@ -660,12 +663,12 @@ fn record_cache(
 }
 
 fn object_parse_impl(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     name: &'static str,
     data: &'static [u8],
     probe_lto: bool,
     allow_slim_lto: bool,
-    cache_key: Option<cache::Key>,
+    cache_key: Option<Key>,
     prehashed_globals: Option<&'static [GsymMeta]>,
 ) -> Result<Option<&'static mut ObjectFile>> {
     let options = ParseOptions {
@@ -810,10 +813,10 @@ fn c_str_static(strtab: &'static [u8], offset: u32) -> &'static [u8] {
 /// for the claim pass. One walk decides both — the separate `is_lto_bytes`
 /// pre-probe re-read every section header and name.
 pub fn parse_object_or_lto(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     name: &'static str,
     data: &'static [u8],
-    cache_key: Option<cache::Key>,
+    cache_key: Option<Key>,
 ) -> Result<Option<&'static mut ObjectFile>> {
     if is_bitcode(data) {
         return Ok(None);

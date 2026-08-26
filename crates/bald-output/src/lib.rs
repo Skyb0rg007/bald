@@ -6,19 +6,18 @@ use std::path::Path;
 
 use bald_elf::*;
 use bald_elf_abi::Rel32;
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
 use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};
-use bald_output_apply::write_eh_frame;
+use bald_output_apply_eh::write_eh_frame;
+use bald_output_apply_types::Job;
 use bald_output_build::align_up;
-pub use bald_output_build::compress_sections;
 use bald_output_dyn::write_dynamic;
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;
-pub use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
+use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
 #[cfg(all(test, target_arch = "x86_64"))]
 use bald_output_patch::digest_chunk_aes;
-pub use bald_output_patch::patch_output;
 use bald_output_patch::{
     DIGEST_CHUNK, DigestPartial, build_id_digest, digest_chunk_partial, digest_finish,
     digest_partials, write_elf_headers,
@@ -28,10 +27,7 @@ use bald_output_patch::{digest_chunk_scalar, digest_partials_from};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
-use bald_resolve::Resolution;
-
-pub use bald_output_debug_split as debug_split;
-pub use bald_output_gdb_index as gdb_index;
+use bald_resolve_types::Resolution;
 
 /// Fresh, preallocated outputs above this size use the streaming write route
 /// regardless of their retained merge shape.
@@ -221,7 +217,7 @@ struct ParallelWriteRequest<'a> {
     resolution: &'a Resolution,
     layout: &'a Layout,
     interp_path: &'a str,
-    jobs: &'a [bald_output_apply::Job],
+    jobs: &'a [Job],
     spans: &'a [(u32, u32, u32)],
     job_gaps: &'a [(u32, u32)],
     reused: bool,

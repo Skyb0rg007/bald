@@ -7,17 +7,18 @@ use bald_elf::*;
 use bald_elf_abi::Phdr;
 use bald_input_types::FileRef;
 use bald_layout_assign_state::*;
-use bald_layout_bin::Bin;
+use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, align_up};
 use bald_layout_options::Options;
-use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans, section_rank};
+use bald_layout_script_order::rank::section_rank;
+use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{OutSecs, ScriptWrite};
 use bald_layout_types::*;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 fn is_relro(name: &[u8], now: bool) -> bool {
     matches!(

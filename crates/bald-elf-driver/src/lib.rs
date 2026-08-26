@@ -3,17 +3,17 @@
 use anyhow::Result;
 use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
-pub use bald_elf_driver_inputs::write_dependency_file;
 use bald_elf_driver_inputs::{append_dependent_libraries, expand_undefined_globs};
 use bald_elf_driver_state::{PreparedLink, TwoStagePlan};
-pub use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
+use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
 use bald_elf_estimate::{
     SMALL_DYNAMIC_MAX_DIRECT_BYTES, archive_rescue_estimate, is_small_dynamic_link,
 };
 use bald_elf_finish::finish_link_expanded;
-pub use bald_elf_memory::configure_compact_wide_arena;
-use bald_elf_memory::{build_primed_route_pool, start_layout_prepopulate};
+use bald_elf_memory::{
+    build_primed_route_pool, configure_compact_wide_arena, start_layout_prepopulate,
+};
 #[cfg(test)]
 use bald_elf_memory::{
     compact_archive_prepopulate_mib, compact_gc_prepopulate_mib, early_sparse_prepopulate_mib,
@@ -21,16 +21,18 @@ use bald_elf_memory::{
     layout_prepopulate_mib_for_shape, moderate_gc_prepopulate_mib_for_shape,
 };
 use bald_elf_reports::{loaded_unit_name, raw_unit_name, write_extraction_reports};
-use bald_fast_relink::{cached_fast_relink, complete_fast_relink, recent_fast_relink};
+use bald_fast_relink::complete_fast_relink;
+use bald_fast_relink_cache::recent_fast_relink;
+use bald_fast_relink_probe::cached_fast_relink;
 use bald_input as input;
-use bald_input_cache as input_cache;
+use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
 use bald_link_lto as lto;
-use bald_output as output;
+use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
 use bald_pool as pool;
-use bald_resolve as resolve;
+use bald_resolve_extract as resolve;
 use bald_route as route;
 use bald_timing::Timer;
 use rayon::prelude::*;
@@ -63,7 +65,7 @@ fn two_stage_plan(
 pub fn link(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &output::DeferredUnlinks,
+    deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     defer_pool: bool,
@@ -199,7 +201,7 @@ pub fn link(
 fn link_full(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &output::DeferredUnlinks,
+    deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     input_estimate: InputEstimate,
     timer: &mut Timer,
@@ -303,7 +305,7 @@ fn link_full(
 fn link_full_two_stage(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &output::DeferredUnlinks,
+    deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     input_estimate: InputEstimate,
     timer: &mut Timer,
@@ -477,7 +479,7 @@ fn prepare_large_raw_archive(
     raw: Vec<input_types::RawInput>,
     lto: Option<bald_lto::LtoPlugin>,
     mut route_record: Option<route::WorkloadRecord>,
-    layout_prepopulate: Option<output::LayoutPrepopulate>,
+    layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink> {
     let lazy_bytes: usize = raw
         .iter()
@@ -488,7 +490,7 @@ fn prepare_large_raw_archive(
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(raw.len()));
     let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
-        bald_layout_bin::MergePipeline::new(
+        bald_layout_bin_merge_scan::MergePipeline::new(
             raw.len(),
             args.common.strip_debug || args.common.strip_all,
         )
@@ -497,7 +499,7 @@ fn prepare_large_raw_archive(
         && args.gc_sections
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8)
-        .then(|| bald_gc::GcPipeline::new(raw.len()));
+        .then(|| bald_gc_pre::GcPipeline::new(raw.len()));
     let analyze = |idx: usize, obj: &'static input_types::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(cache, idx, obj);
@@ -583,7 +585,7 @@ struct PrepareLinkPlan {
     pool_lifecycle: route::PoolLifecycle,
     bootstrap_workers: usize,
     workers: usize,
-    layout_prepopulate: Option<output::LayoutPrepopulate>,
+    layout_prepopulate: Option<LayoutPrepopulate>,
 }
 
 fn prepare_link_expanded(
@@ -675,7 +677,7 @@ fn prepare_link_expanded(
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(loaded.len()));
     let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
-        bald_layout_bin::MergePipeline::new(
+        bald_layout_bin_merge_scan::MergePipeline::new(
             loaded.len(),
             args.common.strip_debug || args.common.strip_all,
         )
@@ -684,7 +686,7 @@ fn prepare_link_expanded(
         && args.gc_sections
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8)
-        .then(|| bald_gc::GcPipeline::new(loaded.len()));
+        .then(|| bald_gc_pre::GcPipeline::new(loaded.len()));
     let analyze = |idx: usize, obj: &'static input_types::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(input_context.cache(), idx, obj);

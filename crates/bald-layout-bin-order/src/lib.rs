@@ -84,7 +84,7 @@ pub type CallGraphEdge = (InputSectionId, InputSectionId, u64);
 /// nothing to read, since the relocation already says which symbol it means.
 pub fn collect_call_graph(
     files: &[FileRef],
-    resolution: &bald_resolve::Resolution,
+    resolution: &bald_resolve_types::Resolution,
     opts: &Options,
     placements: &[&'static mut [Placement]],
 ) -> Vec<CallGraphEdge> {
@@ -97,7 +97,7 @@ pub fn collect_call_graph(
             let slot = sym - obj.first_global;
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
             match resolution.globals.get(gidx as usize)?.def {
-                bald_resolve::Definition::Section(r) => (r.file as usize, r.sym as usize),
+                bald_resolve_types::Definition::Section(r) => (r.file as usize, r.sym as usize),
                 _ => return None,
             }
         } else {
@@ -182,7 +182,7 @@ pub fn collect_call_graph(
     for (from, to, weight) in &opts.call_graph_order {
         let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
-                bald_resolve::Definition::Section(r) => {
+                bald_resolve_types::Definition::Section(r) => {
                     let shndx = files[r.file as usize].sym_real_shndx(r.sym as usize)?;
                     Some((r.file, shndx))
                 }
@@ -208,12 +208,12 @@ pub fn write_symbol_order(
     path: &std::path::Path,
     order: &[InputSectionId],
     files: &[FileRef],
-    resolution: &bald_resolve::Resolution,
+    resolution: &bald_resolve_types::Resolution,
 ) -> Result<()> {
     use std::io::Write as _;
     let mut by_section: FxHashMap<InputSectionId, Vec<&[u8]>> = FxHashMap::default();
     for global in &resolution.globals {
-        if let bald_resolve::Definition::Section(r) = global.def
+        if let bald_resolve_types::Definition::Section(r) = global.def
             && let Some(shndx) = files[r.file as usize].sym_real_shndx(r.sym as usize)
         {
             by_section

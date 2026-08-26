@@ -1,6 +1,6 @@
 use bald_input_types as input;
 use bald_link_lto as lto;
-use bald_output as output;
+use bald_output_io::LayoutPrepopulate;
 use bald_route as route;
 
 #[derive(Clone, Copy)]
@@ -22,12 +22,12 @@ pub struct PreparedLink {
     pub file_indices: Vec<usize>,
     pub dsos: Vec<bald_dynamic::SharedObject>,
     pub dso_indices: Vec<usize>,
-    pub merge_pipeline: Option<bald_layout_bin::MergePipeline>,
-    pub gc_pipeline: Option<bald_gc::GcPipeline>,
+    pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline>,
+    pub gc_pipeline: Option<bald_gc_pre::GcPipeline>,
     pub lto: Option<bald_lto::LtoPlugin>,
     /// Symbols an --exclude-libs archive contributed as IR; the plugin's
     /// objects no longer carry the archive name the ordinary check needs.
     pub excluded_lto_symbols: lto::ExcludedLtoSymbols,
     pub route_record: Option<route::WorkloadRecord>,
-    pub layout_prepopulate: Option<output::LayoutPrepopulate>,
+    pub layout_prepopulate: Option<LayoutPrepopulate>,
 }

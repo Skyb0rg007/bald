@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::mark_available_dsos;
 use bald_layout_options::Options;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 use crate::RefFlags;
 
@@ -118,16 +118,16 @@ fn collect_initial_demands(
         if let Definition::Dynamic {
             dso, weak: false, ..
         } = global.def
-            && dso != bald_resolve::NO_DSO
+            && dso != bald_resolve_types::NO_DSO
         {
             if opts.positional_input_order {
                 let position = match global.strong_reference() {
-                    Some(bald_resolve::StrongReference::File(file)) => opts
+                    Some(bald_resolve_types::StrongReference::File(file)) => opts
                         .file_input_indices
                         .get(file as usize)
                         .copied()
                         .unwrap_or(0),
-                    Some(bald_resolve::StrongReference::Forced) | None => {
+                    Some(bald_resolve_types::StrongReference::Forced) | None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;
                         demand.regular_diagnostic = true;
@@ -150,11 +150,12 @@ fn collect_initial_demands(
         let Definition::Dynamic { dso, .. } = global.def else {
             continue;
         };
-        if dso == bald_resolve::NO_DSO {
+        if dso == bald_resolve_types::NO_DSO {
             continue;
         }
         if opts.positional_input_order {
-            let Some(bald_resolve::StrongReference::File(file)) = global.strong_reference() else {
+            let Some(bald_resolve_types::StrongReference::File(file)) = global.strong_reference()
+            else {
                 continue;
             };
             schedule.events.push((
@@ -184,13 +185,13 @@ fn collect_history_events(
     let mut after_reference = Vec::new();
     for &history in &resolution.positional_history {
         match history {
-            bald_resolve::PositionalHistory::Demand { global, file } => {
+            bald_resolve_types::PositionalHistory::Demand { global, file } => {
                 after_reference.push((global, file));
             }
-            bald_resolve::PositionalHistory::WeakDefinition { global, .. } => {
+            bald_resolve_types::PositionalHistory::WeakDefinition { global, .. } => {
                 historical_globals.insert(global);
             }
-            bald_resolve::PositionalHistory::CommonDefinition { global } => {
+            bald_resolve_types::PositionalHistory::CommonDefinition { global } => {
                 historical_globals.insert(global);
                 prior_common_globals.insert(global);
             }
@@ -240,7 +241,7 @@ fn collect_history_events(
         ));
     }
     for &history in &resolution.positional_history {
-        if let bald_resolve::PositionalHistory::WeakDefinition { global, file } = history
+        if let bald_resolve_types::PositionalHistory::WeakDefinition { global, file } = history
             && relevant_globals.contains(&global)
         {
             schedule.events.push((

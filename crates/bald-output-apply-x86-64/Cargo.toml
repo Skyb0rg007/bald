@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
@@ -13,4 +14,3 @@ bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-resolve = { path = "../bald-resolve" }

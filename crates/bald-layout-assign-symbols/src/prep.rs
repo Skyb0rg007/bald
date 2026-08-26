@@ -4,7 +4,7 @@ use bald_elf::*;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_options::Options;
 use bald_layout_types::*;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 pub struct GlobalPrep {
     pub image_end: u64,

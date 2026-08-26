@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use bald_args_types::*;
+use bald_args_common::{Input, InputKind};
 use bald_args_values::{fnv1a, parse_remap_rule};
 
 /// Record a non-object file opened while parsing this command line.

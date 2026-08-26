@@ -12,7 +12,7 @@ use bald_layout_types::{DynInfo, GotEntry, Layout};
 use bald_output_apply_types::Job;
 use bald_output_apply_util::reloc_width;
 use bald_reloc::got_target;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 #[cold]
 #[inline(never)]

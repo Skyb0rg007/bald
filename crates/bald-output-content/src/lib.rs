@@ -6,16 +6,16 @@ mod merge;
 use anyhow::Result;
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
-use bald_output_apply::Job;
+use bald_output_apply_types::Job;
 use bald_output_patch::DigestPartial;
 use bald_output_synthetic::write as write_synthetic;
 use bald_output_view::SharedOutput;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use copy::CopyContext;
 
 pub struct ContentRequest<'a> {
-    pub cache: bald_input_cache::CacheRef<'a>,
+    pub cache: bald_input_cache_state::CacheRef<'a>,
     pub files: &'a [FileRef],
     pub resolution: &'a Resolution,
     pub layout: &'a Layout,

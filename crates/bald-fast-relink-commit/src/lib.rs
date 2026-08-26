@@ -1,11 +1,11 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
+use bald_input_cache_format::{HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS};
+use bald_input_cache_io::{StatIdentity, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{
-    CacheRef, CacheSession, HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, StatIdentity,
-    mark_fast_relink_committed, set_recent_fast_relink, stat_id, stat_path, sync_output,
-    touch_modified, write_at,
+    CacheRef, CacheSession, mark_fast_relink_committed, set_recent_fast_relink, sync_output,
 };
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link

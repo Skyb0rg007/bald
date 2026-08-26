@@ -7,7 +7,10 @@ use bald_args_pe::PeArgs;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_input_format::is_module_definition_input;
-use bald_pe_write as pe;
+use bald_pe_definition::{ModuleDefinition, parse_module_definition};
+use bald_pe_implib::{definition_file, import_library};
+use bald_pe_write_link::link_with_pdb;
+use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 
 /// Translate a COFF object's symbol table into the format-neutral state used
 /// by lazy archive extraction. A common symbol is a definition for this
@@ -436,7 +439,7 @@ pub fn link(request: LinkRequest<'_>) -> Result<()> {
     // Resolve inputs to concrete file paths: plain object/library files, and
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    let mut module_definition: Option<pe::ModuleDefinition> = None;
+    let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
         match &input.kind {
             InputKind::File(p) => {
@@ -448,10 +451,8 @@ pub fn link(request: LinkRequest<'_>) -> Result<()> {
                     let data = std::fs::read(&path).with_context(|| {
                         format!("cannot read module-definition file {}", path.display())
                     })?;
-                    module_definition = Some(pe::parse_module_definition(
-                        &path.display().to_string(),
-                        &data,
-                    )?);
+                    module_definition =
+                        Some(parse_module_definition(&path.display().to_string(), &data)?);
                 } else {
                     paths.push(path);
                 }
@@ -523,9 +524,9 @@ pub fn link(request: LinkRequest<'_>) -> Result<()> {
         .unwrap_or_else(|| "a.dll".to_string());
     let subsystem = match pe_args.subsystem.as_deref() {
         Some(s) if s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui") => {
-            pe::SUBSYSTEM_GUI
+            SUBSYSTEM_GUI
         }
-        _ => pe::SUBSYSTEM_CONSOLE,
+        _ => SUBSYSTEM_CONSOLE,
     };
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
@@ -571,7 +572,7 @@ pub fn link(request: LinkRequest<'_>) -> Result<()> {
             }
         }
     }
-    let mut opts = pe::PeOptions {
+    let mut opts = PeOptions {
         entry,
         dll,
         dll_name,
@@ -599,19 +600,19 @@ pub fn link(request: LinkRequest<'_>) -> Result<()> {
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
     }
-    let linked = pe::link_with_pdb(&objects, &imports, &opts)?;
+    let linked = link_with_pdb(&objects, &imports, &opts)?;
     if let (Some(path), Some(pdb)) = (&pe_args.pdb, linked.pdb) {
         std::fs::write(path, pdb)
             .with_context(|| format!("cannot create PDB file {}", path.display()))?;
     }
     if let Some(path) = &pe_args.output_def {
-        std::fs::write(path, pe::definition_file(&opts.dll_name, &linked.exports))
+        std::fs::write(path, definition_file(&opts.dll_name, &linked.exports))
             .with_context(|| format!("cannot create definition file {}", path.display()))?;
     }
     if let Some(path) = &pe_args.out_implib {
         std::fs::write(
             path,
-            pe::import_library(opts.machine, &opts.dll_name, &linked.exports),
+            import_library(opts.machine, &opts.dll_name, &linked.exports),
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;
     }

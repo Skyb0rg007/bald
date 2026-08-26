@@ -1,10 +1,7 @@
-pub use bald_args_common::{CommonArgs, IcfArg, Input, InputKind};
-pub use bald_args_elf::{
-    Bsymbolic, BuildId, DebugCompress, ElfArgs, HashStyle, Magic, MemtagMode, OrphanHandling,
-    SectionOrder, UndefAction, Unresolved, ZFlags,
-};
-pub use bald_args_macho::MachoArgs;
-pub use bald_args_pe::PeArgs;
+use bald_args_common::CommonArgs;
+use bald_args_elf::ElfArgs;
+use bald_args_macho::MachoArgs;
+use bald_args_pe::PeArgs;
 
 /// Parsed linker arguments, separated by ownership and output format.
 pub struct Args {

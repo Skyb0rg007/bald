@@ -18,7 +18,7 @@ use bald_elf::*;
 use bald_input_types::ObjectFile;
 use bald_layout_types::{DEFERRED_VALUE, GotEntry, Layout};
 use bald_reloc::got_target;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use bald_output_apply_types::Job;
 

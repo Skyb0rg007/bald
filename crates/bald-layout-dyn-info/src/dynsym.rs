@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, DynsymMap, GlobalSet};
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 pub(super) struct Summary {
     pub canonical_dynsyms: u32,

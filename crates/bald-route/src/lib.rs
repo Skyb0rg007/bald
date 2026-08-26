@@ -162,7 +162,7 @@ impl WorkloadRecord {
         } else {
             ("automatic", None)
         };
-        let (logical_per_core, performance_cores) = bald_pool::topology();
+        let (logical_per_core, performance_cores) = bald_pool_topology::topology();
         Some(Self {
             dir,
             workload_id: bald_env::route_workload_id().map(str::to_owned),

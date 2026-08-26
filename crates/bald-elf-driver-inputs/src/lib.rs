@@ -4,7 +4,7 @@ use bald_args_elf::LinkArgs;
 use bald_input as input;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::RawInput;
-use bald_resolve as resolve;
+use bald_resolve_types as resolve;
 
 pub fn load_just_symbols(
     input_context: &InputContext<'_>,

@@ -21,7 +21,8 @@ use bald_input_storage::*;
 use bald_input_types::*;
 
 use bald_input_archive as archive;
-use bald_input_cache as cache;
+use bald_input_cache_format::Key;
+use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
@@ -489,7 +490,7 @@ fn expand_object(
         input_context
             .cache()
             .is_some()
-            .then_some(cache::Key { path, mtime_ns }),
+            .then_some(Key { path, mtime_ns }),
     )? {
         Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
         None => {

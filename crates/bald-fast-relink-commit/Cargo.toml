@@ -6,5 +6,7 @@ edition.workspace = true
 [dependencies]
 memmap2.workspace = true
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

@@ -271,5 +271,5 @@ fn flags_from_name(name: &[u8]) -> u64 {
         SHF_ALLOC
     }
 }
-mod rank;
-pub use rank::section_rank;
+pub mod rank;
+use rank::section_rank;

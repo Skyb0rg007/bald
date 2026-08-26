@@ -1,8 +1,8 @@
 //! Read-only warm-relink cache probes shared by linker backends.
 
 use bald_args_common::{Input, InputKind};
-pub use bald_fast_relink_cache::FastVerdict;
 use bald_fast_relink_cache::fast_relink;
+use bald_fast_relink_plan::FastVerdict;
 use bald_input_cache_state::CacheRef;
 
 pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str> + '_ {

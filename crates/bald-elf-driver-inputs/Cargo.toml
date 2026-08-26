@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
@@ -14,7 +15,6 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input = { path = "../bald-input" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-types = { path = "../bald-input-types" }
-bald-resolve = { path = "../bald-resolve" }
 bald-version-script = { path = "../bald-version-script" }
 bytemuck.workspace = true
 rustc-hash.workspace = true

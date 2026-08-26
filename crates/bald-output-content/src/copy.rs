@@ -2,14 +2,15 @@ use std::sync::Mutex;
 
 use anyhow::{Result, bail};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::MergeWrite;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
-use bald_output_apply::{Job, apply_relocations};
+use bald_output_apply::apply_relocations;
+use bald_output_apply_types::Job;
 use bald_output_io::copy_bytes;
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial};
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
 use crate::digest::{hash_and_discard_chunks, hash_missing_chunks};

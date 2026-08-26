@@ -9,17 +9,16 @@ use bald_input_types::FileRef;
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::prepare;
-pub use bald_layout_assign_sections::validate_elf_program_header_count;
 use bald_layout_assign_state::{Prepared, PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::{GlobalPrep, GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
     collect_global_records, compact_global_records, relocation_globals, section_sym_value,
 };
-use bald_layout_bin::Bin;
+use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_options::Options;
 use bald_layout_types::*;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 pub type SectionFold = ((u32, u32), (u32, u32));
 
@@ -132,7 +131,7 @@ impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
     fn resolve_general(
         &self,
         global_index: usize,
-        global: &mut bald_resolve::Global,
+        global: &mut bald_resolve_types::Global,
     ) -> Result<Option<GlobalOut>> {
         let outsecs = &self.layout.sections.outsecs;
         let placements = &self.layout.sections.placements;
@@ -356,7 +355,7 @@ impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
     fn resolve_fast(
         &self,
         global_index: usize,
-        global: &mut bald_resolve::Global,
+        global: &mut bald_resolve_types::Global,
     ) -> Result<Option<FastGlobalOut>> {
         if let Definition::Section(reference) = global.def {
             let object = &self.files[reference.file as usize];

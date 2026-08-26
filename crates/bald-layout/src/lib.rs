@@ -8,8 +8,8 @@ use bald_elf::*;
 use bald_input_types::FileRef;
 use bald_layout_assign::assign_addresses;
 #[cfg(test)]
-use bald_layout_assign::validate_elf_program_header_count;
-use bald_resolve::Resolution;
+use bald_layout_assign_sections::validate_elf_program_header_count;
+use bald_resolve_types::Resolution;
 
 use bald_layout_merge_types::MergeRoot;
 use bald_layout_options::Options;
@@ -47,7 +47,7 @@ pub fn compute(
     cache: bald_input_cache_state::CacheRef<'_>,
     inputs: LayoutInputs<'_>,
     resolution: &mut Resolution,
-    pre: Option<bald_layout_bin::PreLayout>,
+    pre: Option<bald_layout_bin_types::PreLayout>,
 ) -> Result<Layout> {
     let l0 = compute_inner(diagnostics, cache, &inputs, resolution, pre)?;
     let LayoutInputs {
@@ -58,7 +58,7 @@ pub fn compute(
     if !opts.pack_relative_relocs || l0.dynamic.as_ref().and_then(|d| d.relr_dyn_sec).is_none() {
         return Ok(l0);
     }
-    let mut addrs = bald_layout_dyn::relr_addresses(files, resolution, &l0)?;
+    let mut addrs = bald_reloc::relr_addresses(files, resolution, &l0)?;
     let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
@@ -75,7 +75,7 @@ fn compute_inner(
     cache: bald_input_cache_state::CacheRef<'_>,
     inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
-    pre: Option<bald_layout_bin::PreLayout>,
+    pre: Option<bald_layout_bin_types::PreLayout>,
 ) -> Result<Layout> {
     let LayoutInputs {
         files,
@@ -199,7 +199,7 @@ fn build(
     resolution: &mut Resolution,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
-    pre: Option<bald_layout_bin::PreLayout>,
+    pre: Option<bald_layout_bin_types::PreLayout>,
 ) -> Result<Layout> {
     let LayoutInputs {
         files,
@@ -224,21 +224,23 @@ fn build(
         // critical path.
         let (core, scan_prepare) = rayon::join(
             || match pre {
-                Some(bald_layout_bin::PreLayout::Core(c)) => Ok(c),
-                Some(bald_layout_bin::PreLayout::Pre(p, prescan)) => bald_layout_bin::bin_core(
-                    cache,
-                    files,
-                    discarded,
-                    opts,
-                    deletions,
-                    Some(p),
-                    prescan,
-                ),
-                None => {
-                    bald_layout_bin::bin_core(cache, files, discarded, opts, deletions, None, None)
+                Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(c),
+                Some(bald_layout_bin_types::PreLayout::Pre(p, prescan)) => {
+                    bald_layout_bin_core::bin_core(
+                        cache,
+                        files,
+                        discarded,
+                        opts,
+                        deletions,
+                        Some(p),
+                        prescan,
+                    )
                 }
+                None => bald_layout_bin_core::bin_core(
+                    cache, files, discarded, opts, deletions, None, None,
+                ),
             },
-            || bald_layout_dyn::scan_prepare(files, dsos, resolution, opts),
+            || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, opts),
         );
         let core = core?;
         let scan_prepare = scan_prepare?;
@@ -262,7 +264,7 @@ fn build(
                 )
             },
             || {
-                bald_layout_dyn::scan_pre(
+                bald_layout_dyn_scan::scan_pre(
                     files,
                     dsos,
                     resolution,

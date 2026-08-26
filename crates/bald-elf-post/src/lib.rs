@@ -1,15 +1,15 @@
 use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
-use bald_output as output;
+use bald_output_debug_split as debug_split;
+use bald_output_gdb_index as gdb_index;
 
 fn build_gdb_index(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     image: &[u8],
 ) -> Result<Option<Vec<u8>>> {
-    let section = |name: &[u8]| -> Result<&[u8]> {
-        Ok(output::debug_split::section(image, name)?.unwrap_or(&[]))
-    };
-    let sections = output::gdb_index::DebugSections {
+    let section =
+        |name: &[u8]| -> Result<&[u8]> { Ok(debug_split::section(image, name)?.unwrap_or(&[])) };
+    let sections = gdb_index::DebugSections {
         info: section(b".debug_info")?,
         abbrev: section(b".debug_abbrev")?,
         ranges: section(b".debug_ranges")?,
@@ -31,7 +31,7 @@ fn build_gdb_index(
              (compile with -ggnu-pubnames); the index has no symbol table"
         ));
     }
-    output::gdb_index::build(&sections)
+    gdb_index::build(&sections)
 }
 
 /// Apply debug transformations which need the completed output image.
@@ -46,7 +46,7 @@ pub fn post_process_debug(
     if args.gdb_index
         && let Some(index) = build_gdb_index(diagnostics, &image)?
     {
-        image = output::debug_split::add_section(
+        image = debug_split::add_section(
             &image,
             &[
                 b".debug_gnu_pubnames",
@@ -64,7 +64,7 @@ pub fn post_process_debug(
                 .file_name()
                 .map(|n| n.as_encoded_bytes().to_vec())
                 .unwrap_or_default();
-            let (debug_bytes, program) = output::debug_split::split(&image, &name)?;
+            let (debug_bytes, program) = debug_split::split(&image, &name)?;
             std::fs::write(debug, &debug_bytes)
                 .with_context(|| format!("cannot write {}", debug.display()))?;
             std::fs::write(output, &program)

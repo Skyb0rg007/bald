@@ -5,9 +5,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-output = { path = "../bald-output" }
+bald-output-patch = { path = "../bald-output-patch" }
 bald-timing = { path = "../bald-timing" }

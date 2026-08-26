@@ -12,11 +12,11 @@ use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
 use bald_input_types::FileRef;
-use bald_layout_bin::Bin;
+use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{DROPPED, EHDR_SIZE, ehdr_size, shdr_size, sym_size};
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 use std::path::Path;
 
 fn align_up(v: u64, align: u64) -> u64 {

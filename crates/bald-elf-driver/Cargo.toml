@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
@@ -17,23 +18,24 @@ bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-elf = { path = "../bald-elf" }
 bald-fast-relink = { path = "../bald-fast-relink" }
-bald-gc = { path = "../bald-gc" }
+bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-gc-pre = { path = "../bald-gc-pre" }
 bald-icf = { path = "../bald-icf" }
 bald-input = { path = "../bald-input" }
-bald-input-cache = { path = "../bald-input-cache" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout = { path = "../bald-layout" }
-bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
-bald-output = { path = "../bald-output" }
+bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
 bald-pool = { path = "../bald-pool" }
 bald-reloc = { path = "../bald-reloc" }
-bald-resolve = { path = "../bald-resolve" }
 bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
 bald-version-script = { path = "../bald-version-script" }

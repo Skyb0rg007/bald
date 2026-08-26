@@ -12,5 +12,5 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
-bald-pool = { path = "../bald-pool" }
+bald-pool-topology = { path = "../bald-pool-topology" }
 bald-timing = { path = "../bald-timing" }

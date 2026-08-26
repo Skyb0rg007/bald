@@ -3,7 +3,7 @@ use bald_args_common::InputKind;
 use bald_args_elf::LinkArgs;
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_types::FileRef;
-use bald_output as output;
+use bald_output_io::LayoutPrepopulate;
 use bald_pool as pool;
 use rayon::prelude::*;
 
@@ -25,7 +25,7 @@ pub fn configure_compact_wide_arena(
 pub fn start_layout_prepopulate(
     args: &LinkArgs<'_>,
     link_workers: usize,
-) -> Result<(Option<output::LayoutPrepopulate>, bool)> {
+) -> Result<(Option<LayoutPrepopulate>, bool)> {
     if !cfg!(target_os = "linux") || args.common.relocatable {
         return Ok((None, false));
     }
@@ -82,8 +82,7 @@ pub fn start_layout_prepopulate(
     } else {
         link_workers.min(8)
     };
-    let prepared =
-        output::LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
+    let prepared = LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
     let random_mmap_input = streaming_write && prepared.is_some();
     Ok((prepared, random_mmap_input))
 }

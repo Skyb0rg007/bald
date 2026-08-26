@@ -4,7 +4,9 @@ use anyhow::Result;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 
-use bald_input_cache as cache;
+use bald_input_cache_format::MergeScanSec;
+use bald_input_cache_state::CacheRef;
+use bald_input_cache_store::record_mergescan_batch;
 use bald_input_storage::arena_slice_sparse_prefault;
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::{PreClass, PreSec};
@@ -28,7 +30,7 @@ pub struct Prescanned {
 /// only on input contents; the completed mark is applied to those fragment
 /// maps later.
 pub fn prescan_merge(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     files: &[FileRef],
     pre: &PreClass,
 ) -> Result<Prescanned> {
@@ -51,7 +53,7 @@ pub fn prescan_merge(
 /// `prescan_merge` using fragment scans prepared beside archive parsing when
 /// available. The global, order-sensitive dedup remains exactly where it was.
 pub fn prescan_merge_pipelined(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     files: &[FileRef],
     pre: &PreClass,
     loaded_indices: &[usize],
@@ -84,18 +86,18 @@ pub fn prescan_merge_pipelined(
 /// `scan_merge_sections` funnels through here, so the recording is always
 /// the batched (single lock pair) form.
 fn record_and_strip<const OFFSETS: usize>(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
     scanned: ScannedSections<OFFSETS>,
 ) -> DedupScans<OFFSETS> {
-    cache::record_mergescan_batch(
+    record_mergescan_batch(
         cache_session,
         merge_inputs.iter().zip(scanned.sections.iter()).map(
             |(&(file_idx, shndx), &(sec, hit))| {
                 (
                     files[file_idx as usize].name,
-                    cache::MergeScanSec {
+                    MergeScanSec {
                         shndx,
                         nfrags: sec.0.len() as u32,
                         offsets: bytemuck::cast_slice(&sec.1[..]),
@@ -113,7 +115,7 @@ fn record_and_strip<const OFFSETS: usize>(
 }
 
 pub fn record_and_dedup(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
     scanned: ScannedSectionsAny,

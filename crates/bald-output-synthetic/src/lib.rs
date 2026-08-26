@@ -3,7 +3,7 @@
 use bald_elf::*;
 use bald_elf_abi::{REL32_SIZE, Rel32, Rela};
 use bald_layout_types::Layout;
-use bald_output_apply::write32;
+use bald_output_apply_util::write32;
 use bald_output_build::align_up;
 use bald_output_io::copy_bytes;
 

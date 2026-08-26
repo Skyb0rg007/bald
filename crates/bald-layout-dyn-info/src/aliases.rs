@@ -5,7 +5,7 @@ use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_options::Options;
 use bald_layout_types::DynInfo;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use crate::base::dynamic_metadata;
 
@@ -24,7 +24,7 @@ pub(super) fn build_copy_aliases(
         let Some(metadata) = dynamic_metadata(global_index, resolution, effective) else {
             continue;
         };
-        if metadata.dso == bald_resolve::NO_DSO {
+        if metadata.dso == bald_resolve_types::NO_DSO {
             continue;
         }
         let source = &dsos[metadata.dso as usize];

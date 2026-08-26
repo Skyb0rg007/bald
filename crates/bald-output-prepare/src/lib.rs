@@ -9,7 +9,7 @@ use std::path::Path;
 
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
-use bald_output_apply::Job;
+use bald_output_apply_types::Job;
 use bald_output_build::build_jobs;
 use bald_output_io::{DeferredUnlinks, LayoutPrepopulate, open_output};
 

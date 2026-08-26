@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
@@ -12,11 +13,9 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
-bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
 bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-output-apply-x86-64 = { path = "../bald-output-apply-x86-64" }
 bald-reloc = { path = "../bald-reloc" }
-bald-resolve = { path = "../bald-resolve" }

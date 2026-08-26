@@ -3,7 +3,7 @@ use bald_elf_abi::REL32_SIZE;
 use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 use crate::relocations::DynamicRelocCounts;
 

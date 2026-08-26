@@ -4,18 +4,19 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 libc.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-input-cache = { path = "../bald-input-cache" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-code-fill = { path = "../bald-output-code-fill" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }
 bald-output-view = { path = "../bald-output-view" }
-bald-resolve = { path = "../bald-resolve" }

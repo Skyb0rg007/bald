@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use bald_args_types::*;
+use bald_args_common::{IcfArg, Input};
+use bald_args_elf::{
+    Bsymbolic, BuildId, DebugCompress, HashStyle, Magic, MemtagMode, OrphanHandling, SectionOrder,
+    UndefAction, Unresolved, ZFlags,
+};
 
 #[derive(Default)]
 pub struct ParseState {

@@ -10,7 +10,7 @@ use bald_layout_options::Options;
 use bald_layout_types::{GlobalSet, Placement};
 use bald_reloc::scan_file;
 use bald_reloc_scan::{ScanContext, ScanResult};
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 pub struct ScanPre {
     pub exports: Vec<u32>,
@@ -72,7 +72,7 @@ pub fn scan_prepare(
         // indexed parallel collect preserves resolution order, which is also
         // dynsym order. Keep ordinary export tables serial to avoid paying a
         // pool dispatch for a sub-millisecond scan.
-        let exported_vis = |g: &bald_resolve::Global| {
+        let exported_vis = |g: &bald_resolve_types::Global| {
             // A dynamic list on an executable is an export filter, not an
             // export switch: only the named symbols join .dynsym. In a shared
             // library, or beside --export-dynamic, it filters nothing — there
@@ -130,7 +130,7 @@ pub fn scan_prepare(
             // pass, and only build its owned side table when one exists.
             use std::sync::atomic::{AtomicBool, Ordering};
             let has_symver = AtomicBool::new(false);
-            let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
+            let classify = |(gidx, g): (usize, &bald_resolve_types::Global)| {
                 if !exported_vis(g) {
                     return None;
                 }
@@ -169,7 +169,7 @@ pub fn scan_prepare(
                 }
             }
         } else if let Some(vs) = version_script {
-            let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
+            let classify = |(gidx, g): (usize, &bald_resolve_types::Global)| {
                 if !exported_vis(g) {
                     return None;
                 }

@@ -5,7 +5,7 @@ use bald_archive_extract as archive_extract;
 use bald_args_common::{Input, InputKind};
 use bald_args_macho::MachoArgs;
 use bald_input_archive as archive;
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_macho as macho;

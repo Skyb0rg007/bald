@@ -2,7 +2,7 @@ use anyhow::Result;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{render_map, report_symbol_uses};
-use bald_output as output;
+use bald_output_build::compress_sections;
 use rayon::prelude::*;
 
 pub fn check_and_compress(
@@ -12,7 +12,7 @@ pub fn check_and_compress(
     files: &[bald_input_types::FileRef],
     discarded: &[Option<Vec<bool>>],
     dsos: &[bald_dynamic::SharedObject],
-    resolution: &bald_resolve::Resolution,
+    resolution: &bald_resolve_types::Resolution,
     layout: &mut bald_layout_types::Layout,
     opts: &bald_layout_options::Options<'_>,
 ) -> Result<Vec<(u32, Vec<u8>)>> {
@@ -101,7 +101,7 @@ pub fn check_and_compress(
     // when something references SYM — how glibc says a function is
     // dangerous. Nothing to do unless an input carried one, which is what
     // the list being empty means.
-    let link_warnings = bald_layout_bin::link_warnings(files, discarded);
+    let link_warnings = bald_layout_bin_names::link_warnings(files, discarded);
     if !link_warnings.is_empty() {
         for (sym, text) in &link_warnings {
             // Referenced, not merely present: the object that carries the
@@ -176,7 +176,7 @@ pub fn check_and_compress(
         if opts.compress_debug == DebugCompress::None && opts.compress_sections.is_empty() {
             Vec::new()
         } else {
-            output::compress_sections(
+            compress_sections(
                 files,
                 resolution,
                 layout,

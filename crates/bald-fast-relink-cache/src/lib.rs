@@ -8,10 +8,11 @@ mod inspect;
 mod manifest;
 mod stat_sweep;
 
-pub use bald_fast_relink_plan::FastVerdict;
-use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan};
+use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan, FastVerdict};
+use bald_input_cache_format::Loaded;
+use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::PatchPlan;
-use bald_input_cache_state::{CacheRef, Loaded, args_identity, stat_path};
+use bald_input_cache_state::{CacheRef, args_identity};
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt

@@ -1,7 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 use crate::EffectiveDynamic;
 
@@ -33,7 +33,7 @@ pub(super) fn effective_dynamic(
     effective
 }
 
-fn original_metadata(global: &bald_resolve::Global) -> EffectiveDynamic {
+fn original_metadata(global: &bald_resolve_types::Global) -> EffectiveDynamic {
     match global.def {
         Definition::Dynamic {
             dso,
@@ -46,7 +46,7 @@ fn original_metadata(global: &bald_resolve::Global) -> EffectiveDynamic {
             size,
         },
         Definition::WeakUndef | Definition::DeferredUndef => EffectiveDynamic {
-            dso: bald_resolve::NO_DSO,
+            dso: bald_resolve_types::NO_DSO,
             sym_type: global.unresolved_type(),
             size: 0,
         },
@@ -56,7 +56,7 @@ fn original_metadata(global: &bald_resolve::Global) -> EffectiveDynamic {
 
 fn selected_metadata(
     dsos: &[bald_dynamic::SharedObject],
-    global: &bald_resolve::Global,
+    global: &bald_resolve_types::Global,
     retained_dsos: &[u32],
 ) -> EffectiveDynamic {
     let definition = retained_dsos.iter().find_map(|&index| {
@@ -84,7 +84,7 @@ fn selected_metadata(
         })
         .unwrap_or_else(|| global.unresolved_type());
     EffectiveDynamic {
-        dso: bald_resolve::NO_DSO,
+        dso: bald_resolve_types::NO_DSO,
         sym_type,
         size: 0,
     }

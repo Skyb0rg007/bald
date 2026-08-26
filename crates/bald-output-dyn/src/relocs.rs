@@ -5,7 +5,7 @@ use bald_elf_abi::Rela;
 use bald_input_types::FileRef;
 use bald_layout_types::{DynInfo, GotEntry, GotTarget, Layout, MERGE_SEC};
 use bald_output_plt::put_reloc;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 pub(super) fn write_iplt(out: &mut [u8], layout: &Layout, dynamic: &DynInfo) {
     // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them

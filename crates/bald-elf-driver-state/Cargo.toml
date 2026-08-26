@@ -5,11 +5,11 @@ edition.workspace = true
 
 [dependencies]
 bald-dynamic = { path = "../bald-dynamic" }
-bald-gc = { path = "../bald-gc" }
+bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
-bald-output = { path = "../bald-output" }
+bald-output-io = { path = "../bald-output-io" }
 bald-pool = { path = "../bald-pool" }
 bald-route = { path = "../bald-route" }

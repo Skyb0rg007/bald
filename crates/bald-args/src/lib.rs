@@ -7,8 +7,14 @@
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
+use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
-use bald_args_types::*;
+#[cfg(test)]
+use bald_args_elf::HashStyle;
+use bald_args_elf::{Bsymbolic, ElfArgs, OrphanHandling};
+use bald_args_macho::MachoArgs;
+use bald_args_pe::PeArgs;
+use bald_args_types::Args;
 
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
@@ -207,7 +213,7 @@ fn build_common_args(
     time_trace: Option<PathBuf>,
     no_section_headers: bool,
     allow_multiple_def: bool,
-) -> bald_args_types::CommonArgs {
+) -> CommonArgs {
     let CommonState {
         output,
         entry,
@@ -236,7 +242,7 @@ fn build_common_args(
         entry_explicit: _,
         relocatable,
     } = state;
-    bald_args_types::CommonArgs {
+    CommonArgs {
         inputs,
         lib_dirs: library_dirs,
         output,
@@ -266,7 +272,7 @@ fn build_common_args(
     }
 }
 
-fn build_macho_args(framework_dirs: Vec<PathBuf>, state: MachoState) -> bald_args_types::MachoArgs {
+fn build_macho_args(framework_dirs: Vec<PathBuf>, state: MachoState) -> MachoArgs {
     let MachoState {
         arch,
         dead_strip,
@@ -294,7 +300,7 @@ fn build_macho_args(framework_dirs: Vec<PathBuf>, state: MachoState) -> bald_arg
         platform_version,
         why_load,
     } = state;
-    bald_args_types::MachoArgs {
+    MachoArgs {
         framework_dirs,
         arch,
         dead_strip,
@@ -324,7 +330,7 @@ fn build_macho_args(framework_dirs: Vec<PathBuf>, state: MachoState) -> bald_arg
     }
 }
 
-fn build_pe_args(state: PeState) -> bald_args_types::PeArgs {
+fn build_pe_args(state: PeState) -> PeArgs {
     let PeState {
         subsystem,
         stack_reserve,
@@ -345,7 +351,7 @@ fn build_pe_args(state: PeState) -> bald_args_types::PeArgs {
         large_address_aware,
         no_default_libraries,
     } = state;
-    bald_args_types::PeArgs {
+    PeArgs {
         subsystem,
         stack_reserve,
         stack_commit,
@@ -380,7 +386,7 @@ fn build_elf_args(
     states: ElfBuildStates,
     separate_debug_file: Option<PathBuf>,
     aux_hash: u64,
-) -> bald_args_types::ElfArgs {
+) -> ElfArgs {
     let ElfBuildStates {
         layout,
         link,
@@ -500,7 +506,7 @@ fn build_elf_args(
         check_sections,
         emit_relocs,
     } = optimization;
-    bald_args_types::ElfArgs {
+    ElfArgs {
         gc_sections,
         static_mode,
         dynamic_linker,

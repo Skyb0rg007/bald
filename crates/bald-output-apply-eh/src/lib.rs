@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf::*;
-use bald_input_cache as cache;
+use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_apply_util::{check_i32, write32, write64};

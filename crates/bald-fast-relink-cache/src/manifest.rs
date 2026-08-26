@@ -1,5 +1,5 @@
 use bald_fast_relink_plan::CacheRenamePlan;
-use bald_input_cache_state::{Loaded, rd_u64};
+use bald_input_cache_format::{Loaded, rd_u64};
 
 const NOTE_HEADER_LEN: usize = 32;
 

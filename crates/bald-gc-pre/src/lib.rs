@@ -10,7 +10,9 @@ use rayon::prelude::*;
 
 use bald_elf::*;
 use bald_elf_abi::Shdr;
-use bald_input_cache as cache;
+use bald_input_cache_format::GcPreParts;
+use bald_input_cache_state::CacheRef;
+use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{arena_slice_zeroed, par_collect_ok};
 use bald_input_types::{FileRef, ObjectFile};
 
@@ -150,7 +152,7 @@ impl GcPipeline {
         }
     }
 
-    pub fn fill(&self, cache_session: cache::CacheRef<'_>, idx: usize, obj: &'static ObjectFile) {
+    pub fn fill(&self, cache_session: CacheRef<'_>, idx: usize, obj: &'static ObjectFile) {
         if self.slots[idx].get().is_some() {
             return;
         }
@@ -250,11 +252,11 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
     }
 }
 
-pub fn precompute(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Result<GcPre> {
+pub fn precompute(cache_session: CacheRef<'_>, files: &[FileRef]) -> Result<GcPre> {
     precompute_impl(cache_session, files)
 }
 
-fn precompute_impl(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Result<GcPre> {
+fn precompute_impl(cache_session: CacheRef<'_>, files: &[FileRef]) -> Result<GcPre> {
     // Everything here is a pure function of ONE input file (edges are
     // fi-free, FDEs are a flat u32 stream, pinned roots are section
     // indices), so a file that passed the warm-relink cache's validators
@@ -273,9 +275,8 @@ fn precompute_impl(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Res
         merge_refs: Vec<MergeRef>,
     }
     let decode = |obj: &ObjectFile| -> Option<FilePre> {
-        let blob = cache::gcpre(cache_session, obj.name)?;
-        let p =
-            cache::GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
+        let blob = gcpre(cache_session, obj.name)?;
+        let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
         // The cache file is input, not a soundness boundary. Validate the
         // indices later consumed through GC's invariant-backed hot paths.
         if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
@@ -300,10 +301,10 @@ fn precompute_impl(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Res
     };
     let per_file: Vec<FilePre> = par_collect_ok(files.par_iter().map(|obj| -> Result<FilePre> {
         if let Some(fp) = decode(obj) {
-            cache::record_gcpre(
+            record_gcpre(
                 cache_session,
                 obj.name,
-                cache::GcPreParts {
+                GcPreParts {
                     edges: fp.edges.0,
                     offsets: fp.edges.1,
                     referenced: fp.referenced,
@@ -586,10 +587,10 @@ fn precompute_impl(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Res
             collectable,
             merge_refs,
         };
-        cache::record_gcpre(
+        record_gcpre(
             cache_session,
             obj.name,
-            cache::GcPreParts {
+            GcPreParts {
                 edges: fp.edges.0,
                 offsets: fp.edges.1,
                 referenced: fp.referenced,
@@ -649,7 +650,7 @@ fn precompute_impl(cache_session: cache::CacheRef<'_>, files: &[FileRef]) -> Res
 /// A slot owns only leaked slices plus small descriptor vectors, so moving a
 /// completed piece never copies relocation or edge storage.
 pub fn precompute_pipelined(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: CacheRef<'_>,
     files: &[FileRef],
     file_indices: &[usize],
     pipeline: GcPipeline,

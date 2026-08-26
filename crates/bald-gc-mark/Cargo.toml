@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-run = { path = "../bald-resolve-run" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-resolve = { path = "../bald-resolve" }
 bald-script-sections = { path = "../bald-script-sections" }

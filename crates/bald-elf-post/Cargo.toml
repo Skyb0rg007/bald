@@ -8,4 +8,5 @@ bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-output = { path = "../bald-output" }
+bald-output-debug-split = { path = "../bald-output-debug-split" }
+bald-output-gdb-index = { path = "../bald-output-gdb-index" }

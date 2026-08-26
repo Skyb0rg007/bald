@@ -8,7 +8,7 @@ use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep
 use bald_input_storage::arena_slice_zeroed;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::MergeRoot;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 /// Flat per-section liveness bitmap with atomic test-and-set marking, so
 /// the fixpoint can fan a wide frontier across the worker pool. The final
@@ -279,7 +279,7 @@ fn definition_section(files: &[FileRef], def: Definition) -> Option<(u32, u32)> 
 /// same fixpoint as early ones.
 pub fn gc_early(
     files: &[FileRef],
-    mid: &bald_resolve::ResolveMid,
+    mid: &bald_resolve_run::ResolveMid,
     pre: GcPre,
     entry: &str,
 ) -> GcEarly {
@@ -518,7 +518,7 @@ pub fn gc_finish(early: GcEarly, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>>
         .iter()
         .map(|&gi| &resolution.globals[gi as usize])
         .filter(|g| matches!(g.def, Definition::LinkerDefined))
-        .filter_map(|g| bald_resolve::start_stop_target(g.name))
+        .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
         .collect();
     let mut late_roots: Vec<(u32, u32)> = if keep_exported {
         exported_section_roots(files, resolution)

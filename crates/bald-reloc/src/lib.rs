@@ -9,7 +9,7 @@ use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_types::*;
 use bald_reloc_scan::*;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 /// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
     files: &[FileRef],
@@ -162,7 +162,7 @@ pub fn base_relative_target_cached(
 pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: u32) -> bool {
     matches!(
         resolution.globals[gidx as usize].def,
-        bald_resolve::Definition::Dynamic { .. }
+        bald_resolve_types::Definition::Dynamic { .. }
     ) || preemptible.contains(&gidx)
 }
 
@@ -215,7 +215,7 @@ pub fn dynamic_gidx(
     let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
     matches!(
         resolution.globals[gidx as usize].def,
-        bald_resolve::Definition::Dynamic { .. }
+        bald_resolve_types::Definition::Dynamic { .. }
     )
     .then_some(gidx)
 }

@@ -5,15 +5,18 @@ use bald_input_cache_fingerprint::{
     Fingerprint, PatchBlobInputs, decode_patch_blob, eh_records, encode_patch_blob, fingerprint,
     patch_blob_len, probe_hash,
 };
-use bald_input_cache_state::{
-    CacheRef, ENTRY_LEN, GcPreParts, HDR_ARGS, HDR_BID_KIND, HDR_BID_LEN, HDR_BID_OFF, HDR_EXE_ID,
+use bald_input_cache_format::{
+    ENTRY_LEN, GcPreParts, HDR_ARGS, HDR_BID_KIND, HDR_BID_LEN, HDR_BID_OFF, HDR_EXE_ID,
     HDR_INCREMENTAL, HDR_LEN, HDR_NOTES_LEN, HDR_NOTES_OFF, HDR_OUT_DEV, HDR_OUT_INO,
-    HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, KEYS_LEN, Key, MAGIC, MergeScanSec, Note,
-    PendingCacheData, Record, append_record_merge_scans, args_identity, build_id_record,
-    cache_stale, direct_inputs, exe_identity, fast_relink_committed, incremental_enabled,
+    HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, KEYS_LEN, Key, MAGIC, MergeScanSec, exe_identity,
+};
+use bald_input_cache_io::{stat_path, write_at};
+use bald_input_cache_state::{
+    CacheRef, Note, PendingCacheData, Record, append_record_merge_scans, args_identity,
+    build_id_record, cache_stale, direct_inputs, fast_relink_committed, incremental_enabled,
     loaded_cache, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
-    record_lookup_hit, set_recent_fast_relink, set_record_gcpre, stat_path, sync_output,
-    take_pending_cache_data, write_at,
+    record_lookup_hit, set_recent_fast_relink, set_record_gcpre, sync_output,
+    take_pending_cache_data,
 };
 use bald_input_name::current_nh_keys;
 use bald_input_types::GsymMeta;

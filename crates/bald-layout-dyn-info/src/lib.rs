@@ -14,7 +14,7 @@ use bald_layout_dyn_select::{DynamicSelection, RefFlags};
 use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 pub struct DynInfoRequest<'a, 'opts> {
     pub files: &'a [FileRef],

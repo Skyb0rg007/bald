@@ -16,13 +16,15 @@ use bald_elf_reports::write_symbol_counts;
 use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_output as output;
-use bald_resolve as resolve;
+use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
+use bald_resolve_comdat::dedup_comdats;
+use bald_resolve_run::resolve_phase1;
 use bald_timing::Timer;
 
 pub fn finish_link_expanded(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &output::DeferredUnlinks,
+    deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     prepared: PreparedLink,
@@ -65,28 +67,28 @@ pub fn finish_link_expanded(
     let ((discarded, phase1), gc_pre) = rayon::join(
         || {
             rayon::join(
-                || resolve::dedup_comdats(&files),
-                || resolve::resolve_phase1(&files, &args.wrap),
+                || dedup_comdats(&files),
+                || resolve_phase1(&files, &args.wrap),
             )
         },
-        || -> Option<anyhow::Result<bald_gc::GcPre>> {
+        || -> Option<anyhow::Result<bald_gc_pre::GcPre>> {
             if !args.gc_sections || args.common.relocatable {
                 return None;
             }
             let r = match gc_pipeline {
-                Some(pipeline) => bald_gc::precompute_pipelined(
+                Some(pipeline) => bald_gc_pre::precompute_pipelined(
                     input_context.cache(),
                     &files,
                     &file_indices,
                     pipeline,
                 ),
-                None => bald_gc::precompute(input_context.cache(), &files),
+                None => bald_gc_pre::precompute(input_context.cache(), &files),
             };
             Some(r)
         },
     );
     let discarded = discarded?;
-    let gc_pre: Option<bald_gc::GcPre> = match gc_pre {
+    let gc_pre: Option<bald_gc_pre::GcPre> = match gc_pre {
         Some(r) => Some(r?),
         None => None,
     };
@@ -105,7 +107,7 @@ pub fn finish_link_expanded(
         early_sparse_prepopulate_mib(exact_early_liveness, files.len(), total_file_bytes, live)
     });
     let mut early_sparse_prepopulate = if let Some(mib) = early_sparse_mib {
-        output::LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
+        LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
     } else {
         None
     };
@@ -225,11 +227,8 @@ pub fn finish_link_expanded(
     {
         layout_prepopulate = early_sparse_prepopulate.take();
         if layout_prepopulate.is_none() {
-            layout_prepopulate = output::LayoutPrepopulate::start_sparse(
-                &args.common.output,
-                mib << 20,
-                sparse_workers,
-            )?;
+            layout_prepopulate =
+                LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?;
         }
     }
     drop(early_sparse_prepopulate);

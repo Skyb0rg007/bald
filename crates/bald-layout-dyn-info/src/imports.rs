@@ -6,7 +6,7 @@ use bald_input_types::FileRef;
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, GlobalSet};
-use bald_resolve::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution};
 
 use crate::base::dynamic_metadata;
 

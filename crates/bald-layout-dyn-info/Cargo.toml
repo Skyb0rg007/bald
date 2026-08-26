@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
@@ -14,6 +15,5 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve = { path = "../bald-resolve" }
 rayon.workspace = true
 rustc-hash.workspace = true

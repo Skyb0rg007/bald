@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use bald_args_diagnostics::Diagnostics;
+use bald_args_elf::{BuildId, DebugCompress, HashStyle, MemtagMode, OrphanHandling, Unresolved};
 use bald_args_state::ZOptions;
-use bald_args_types::*;
 use bald_elf::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,

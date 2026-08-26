@@ -143,7 +143,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> 
             resolution.globals
                 [resolution.file_globals[job.file as usize][sym_idx - obj.first_global] as usize]
                 .def,
-            bald_resolve::Definition::Dynamic { .. }
+            bald_resolve_types::Definition::Dynamic { .. }
         );
     if imported {
         // GD → IE: mov %fs:0,%rax; add x@gottpoff(%rip),%rax.
@@ -256,7 +256,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
             resolution.globals
                 [resolution.file_globals[job.file as usize][sym_idx - obj.first_global] as usize]
                 .def,
-            bald_resolve::Definition::Dynamic { .. }
+            bald_resolve_types::Definition::Dynamic { .. }
         );
     if imported {
         // DESC → IE: preserve the destination register and load its GOT slot.

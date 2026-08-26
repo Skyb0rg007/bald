@@ -84,7 +84,8 @@ fn select_archive_ir(
     {
         return (raw, None);
     }
-    let Some(live) = bald_resolve::select_live_raw(&raw, &args.undefined, &args.wrap) else {
+    let Some(live) = bald_resolve_extract::select_live_raw(&raw, &args.undefined, &args.wrap)
+    else {
         return (raw, None);
     };
     let mut kept = Vec::with_capacity(raw.len());

@@ -1,6 +1,6 @@
 use rustc_hash::FxHashSet;
 
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 use crate::selection::{loaded_closure, retained_direct};
 

@@ -2,8 +2,9 @@ use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::CacheMtimeRepair;
 use bald_input_cache_fingerprint::probe_hash;
+use bald_input_cache_format::Loaded;
+use bald_input_cache_io::{StatIdentity, read_stable_patch_candidate};
 use bald_input_cache_patch::PatchFile;
-use bald_input_cache_state::{Loaded, StatIdentity, read_stable_patch_candidate};
 
 const MAX_REHASH_BYTES: u64 = 64 << 20;
 // A 512-object crossover sweep kept patching ahead through 128 edits and put

@@ -2,11 +2,12 @@ use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
 use bald_input_types as input;
 use bald_layout_types as layout;
-use bald_resolve as resolve;
+use bald_resolve_extract::{WHY_COMMAND_LINE, WhyExtract};
+use bald_resolve_types::{Definition, Resolution};
 
 pub fn render_map(
     files: &[input::FileRef],
-    resolution: &resolve::Resolution,
+    resolution: &Resolution,
     layout: &layout::Layout,
 ) -> String {
     use std::fmt::Write;
@@ -38,9 +39,7 @@ pub fn render_map(
         .filter(|g| {
             matches!(
                 g.def,
-                resolve::Definition::Section(_)
-                    | resolve::Definition::Common { .. }
-                    | resolve::Definition::Absolute(_)
+                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute(_)
             )
         })
         .map(|g| (g.value, g.name))
@@ -84,7 +83,7 @@ pub fn loaded_unit_name(file: &input::LoadedFile) -> &str {
 pub fn write_extraction_reports<'a>(
     args: &LinkArgs<'_>,
     live: &[bool],
-    why: &[resolve::WhyExtract],
+    why: &[WhyExtract],
     units: usize,
     name_of: &dyn Fn(u32) -> &'a str,
 ) -> Result<Vec<(String, usize, usize)>> {
@@ -96,7 +95,7 @@ pub fn write_extraction_reports<'a>(
         );
         writeln!(out, "reference\textracted\tsymbol")?;
         for record in why {
-            let reference = if record.referrer == resolve::WHY_COMMAND_LINE {
+            let reference = if record.referrer == WHY_COMMAND_LINE {
                 "<internal>"
             } else {
                 name_of(record.referrer)
@@ -176,7 +175,7 @@ pub fn write_symbol_counts(
     path: &std::path::Path,
     files: &[input::FileRef],
     dsos: &[bald_dynamic::SharedObject],
-    resolution: &resolve::Resolution,
+    resolution: &Resolution,
     archives: &[(String, usize, usize)],
 ) -> Result<()> {
     use std::io::Write as _;
@@ -184,12 +183,12 @@ pub fn write_symbol_counts(
     let mut won_by_dso = vec![0usize; dsos.len()];
     for global in &resolution.globals {
         match global.def {
-            resolve::Definition::Section(r) => {
+            Definition::Section(r) => {
                 if let Some(slot) = won_by_file.get_mut(r.file as usize) {
                     *slot += 1;
                 }
             }
-            resolve::Definition::Dynamic { dso, .. } => {
+            Definition::Dynamic { dso, .. } => {
                 if let Some(slot) = won_by_dso.get_mut(dso as usize) {
                     *slot += 1;
                 }

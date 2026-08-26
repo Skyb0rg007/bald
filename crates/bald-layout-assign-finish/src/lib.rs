@@ -12,7 +12,7 @@ use bald_layout_assign_state::{
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_options::Options;
 use bald_layout_types::*;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 pub type SectionFold = ((u32, u32), (u32, u32));
 
@@ -137,7 +137,7 @@ pub fn finish(inputs: FinishInputs<'_, '_>) -> Result<Layout> {
         .map(|key| -> Result<u64> {
             let (file, sym_idx) = match *key {
                 GotTarget::Global(gidx) => match resolution.globals[gidx as usize].def {
-                    bald_resolve::Definition::Section(r) => (r.file, r.sym),
+                    bald_resolve_types::Definition::Section(r) => (r.file, r.sym),
                     _ => bail!("ifunc symbol without a definition"),
                 },
                 GotTarget::Local(f, s) => (f, s),

@@ -12,7 +12,7 @@ use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_dyn_meta::{write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::write_symbols;
-use bald_resolve::Resolution;
+use bald_resolve_types::Resolution;
 
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
 /// the dynamic relocation tables, and .dynamic.
