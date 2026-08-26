@@ -1,0 +1,134 @@
+use super::*;
+
+pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    arg: &'static str,
+    argv: &mut I,
+    state: &mut ParseState,
+) -> Result<bool> {
+    let mut next = |flag: &str| -> Result<&'static str> {
+        argv.next()
+            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+    };
+    match arg {
+        // Call-graph ordering: hot callers and callees onto the same
+        // pages. lld's default is on, and a link whose objects carry no
+        // profile never notices.
+        "--call-graph-profile-sort" => state.optimization.call_graph_profile_sort = true,
+        "--no-call-graph-profile-sort" => state.optimization.call_graph_profile_sort = false,
+        s if s.starts_with("--call-graph-profile-sort=") => {
+            // lld names its clustering algorithms here. bald has one,
+            // C^3, which is what `hfsort` selects there.
+            match &s["--call-graph-profile-sort=".len()..] {
+                "none" => state.optimization.call_graph_profile_sort = false,
+                "hfsort" | "c3" => state.optimization.call_graph_profile_sort = true,
+                other => bail!(
+                    "--call-graph-profile-sort={other} is not implemented: \
+                         bald sorts with C^3 (`hfsort`) or not at all (`none`)"
+                ),
+            }
+        }
+        s if s.starts_with("--call-graph-ordering-file=") || s == "--call-graph-ordering-file" => {
+            let path = match s.strip_prefix("--call-graph-ordering-file=") {
+                Some(p) => p.to_string(),
+                None => next(arg)?.to_string(),
+            };
+            note_aux_file(&path);
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
+            state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
+            for (n, line) in text.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let mut parts = line.split_whitespace();
+                match (parts.next(), parts.next(), parts.next()) {
+                    (Some(from), Some(to), Some(count)) => {
+                        let weight = count.parse::<u64>().map_err(|e| {
+                            anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1)
+                        })?;
+                        state.optimization.call_graph_order.push((
+                            from.to_string(),
+                            to.to_string(),
+                            weight,
+                        ));
+                    }
+                    _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
+                }
+            }
+        }
+        "--print-symbol-order" => {
+            state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?.to_string()))
+        }
+        s if s.starts_with("--print-symbol-order=") => {
+            state.diagnostics.print_symbol_order =
+                Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
+        }
+        s if s.starts_with("--remap-inputs=") => state
+            .optimization
+            .remap_inputs
+            .push(parse_remap_rule(&s["--remap-inputs=".len()..])?),
+        "--remap-inputs" => state
+            .optimization
+            .remap_inputs
+            .push(parse_remap_rule(next(arg)?)?),
+        // One rule per line, blank lines and `#` comments skipped: the
+        // form a build system generates.
+        s if s.starts_with("--remap-inputs-file=") => read_remap_file(
+            &s["--remap-inputs-file=".len()..],
+            &mut state.optimization.remap_inputs,
+            &mut state.common.aux_hash,
+        )?,
+        s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
+            bail!(
+                "{s} is not implemented: it splits an output section once it \
+                     exceeds a size or relocation count, for targets whose relocation \
+                     tables cannot address more, and none of bald's can"
+            )
+        }
+        // --copy-dt-needed-entries asks for references to resolve
+        // against libraries only named by DT_NEEDED. bald resolves
+        // against the link line, so saying nothing would be a lie about
+        // which symbols can be found.
+        "--copy-dt-needed-entries" => warn(format_args!(
+            "--copy-dt-needed-entries is not implemented: a reference must name its own library"
+        )),
+        s if s.starts_with("--hash-size=") => {}
+        // --oformat binary writes the image instead of an ELF around it;
+        // every other format name is the ELF bald already writes, and a
+        // name for another target is an error rather than a surprise.
+        "--oformat" => state.optimization.oformat_binary = check_oformat(next("--oformat")?)?,
+        s if s.starts_with("--oformat=") => {
+            state.optimization.oformat_binary = check_oformat(&s["--oformat=".len()..])?
+        }
+        "--print-memory-usage" => state.optimization.print_memory_usage = true,
+        "-y" | "--trace-symbol" => state.diagnostics.trace_symbols.push(next(arg)?.to_string()),
+        s if s.starts_with("--trace-symbol=") => state
+            .diagnostics
+            .trace_symbols
+            .push(s["--trace-symbol=".len()..].to_string()),
+        s if s.starts_with("-y") && s.len() > 2 => {
+            state.diagnostics.trace_symbols.push(s[2..].to_string())
+        }
+        "--cref" => state.diagnostics.cref = true,
+        "--emit-relocs" | "-q" => state.optimization.emit_relocs = true,
+        "--check-sections" => state.optimization.check_sections = true,
+        "--no-check-sections" => state.optimization.check_sections = false,
+        "--gc-sections" => state.elf_layout.gc_sections = true,
+        "--icf=all" => state.common.icf = IcfArg::All,
+        "--icf=safe" => state.common.icf = IcfArg::Safe,
+        "--icf=none" | "--no-icf" => state.common.icf = IcfArg::None,
+        "--icf" => {
+            let m = next(arg)?;
+            state.common.icf = match m {
+                "all" => IcfArg::All,
+                "safe" => IcfArg::Safe,
+                "none" => IcfArg::None,
+                other => bail!("unknown --icf mode: {other}"),
+            }
+        }
+        "--no-gc-sections" => state.elf_layout.gc_sections = false,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
