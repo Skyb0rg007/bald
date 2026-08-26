@@ -1,0 +1,62 @@
+use bald_macho::{N_NO_DEAD_STRIP, S_ATTR_NO_DEAD_STRIP};
+use bald_macho_input::{MachoObject, MachoSection};
+use rustc_hash::FxHashMap;
+
+use crate::Atom;
+
+pub fn collect(
+    objects: &[MachoObject],
+    candidates: &[Vec<u8>],
+    keep_all_globals: bool,
+    definitions: &FxHashMap<&[u8], Vec<Atom>>,
+) -> Vec<Atom> {
+    let mut roots = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        roots.extend(
+            object
+                .sections
+                .iter()
+                .enumerate()
+                .filter(|(_, section)| is_root(section))
+                .map(|(section, _)| (object_index, section)),
+        );
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_defined_sect() {
+                continue;
+            }
+            let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
+            let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
+            let section = object.sym_sect[symbol_index] as usize;
+            if (pinned || exported) && section < object.sections.len() {
+                roots.push((object_index, section));
+            }
+        }
+    }
+    for candidate in candidates {
+        if let Some(atoms) = definitions.get(candidate.as_slice()) {
+            roots.extend(atoms.iter().copied());
+        }
+    }
+    roots
+}
+
+fn is_root(section: &MachoSection) -> bool {
+    if section.flags & S_ATTR_NO_DEAD_STRIP != 0 || section.segname == "__LD" {
+        return true;
+    }
+    if section.sectname.starts_with("__objc_") {
+        return true;
+    }
+    matches!(
+        section.sectname.as_str(),
+        "__mod_init_func"
+            | "__mod_term_func"
+            | "__init_offsets"
+            | "__thread_vars"
+            | "__thread_data"
+            | "__thread_bss"
+            | "__thread_ptrs"
+            | "__compact_unwind"
+            | "__eh_frame"
+    )
+}

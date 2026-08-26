@@ -1,0 +1,9 @@
+[package]
+name = "bald-macho-live"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-input = { path = "../bald-macho-input" }

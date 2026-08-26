@@ -1592,6 +1592,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-live"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-input",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-lto"
 version = "0.1.0"
 dependencies = [
@@ -1618,6 +1627,7 @@ dependencies = [
  "bald-macho-dyld",
  "bald-macho-icf",
  "bald-macho-input",
+ "bald-macho-live",
  "bald-macho-reloc",
  "bald-macho-unwind",
  "bald-macho-write",

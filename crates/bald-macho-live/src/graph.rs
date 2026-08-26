@@ -1,0 +1,144 @@
+use bald_macho::{
+    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
+};
+use bald_macho_input::MachoObject;
+use rustc_hash::FxHashMap;
+
+use crate::{Atom, unwind};
+
+pub type Definitions<'a> = FxHashMap<&'a [u8], Vec<Atom>>;
+type Edges = Vec<Vec<Vec<Atom>>>;
+
+pub fn definitions(objects: &[MachoObject]) -> Definitions<'_> {
+    let mut definitions = FxHashMap::default();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_defined_sect() {
+                continue;
+            }
+            let section = object.sym_sect[symbol_index] as usize;
+            if section < object.sections.len() {
+                definitions
+                    .entry(object.sym_name(symbol))
+                    .or_insert_with(Vec::new)
+                    .push((object_index, section));
+            }
+        }
+    }
+    definitions
+}
+
+pub fn build(objects: &[MachoObject], definitions: &Definitions<'_>) -> Edges {
+    let mut edges: Edges = objects
+        .iter()
+        .map(|object| vec![Vec::new(); object.sections.len()])
+        .collect();
+    unwind::add_lsda_edges(objects, &mut edges);
+    for (object_index, object) in objects.iter().enumerate() {
+        for (section_index, section) in object.sections.iter().enumerate() {
+            let dependencies = &mut edges[object_index][section_index];
+            match section.sectname.as_str() {
+                "__eh_frame" => {
+                    add_eh_frame_dependencies(object, definitions, section, dependencies)
+                }
+                "__compact_unwind" => {
+                    add_compact_unwind_dependencies(object, definitions, section, dependencies)
+                }
+                _ => add_section_dependencies(
+                    object,
+                    object_index,
+                    definitions,
+                    &section.relocs,
+                    dependencies,
+                ),
+            }
+        }
+    }
+    edges
+}
+
+fn add_eh_frame_dependencies(
+    object: &MachoObject,
+    definitions: &Definitions<'_>,
+    section: &bald_macho_input::MachoSection,
+    dependencies: &mut Vec<Atom>,
+) {
+    let subtractor = subtractor_type(object);
+    let mut index = 0;
+    while index < section.relocs.len() {
+        let reloc = section.relocs[index];
+        if reloc.r_type() == subtractor {
+            index += 2;
+            continue;
+        }
+        index += 1;
+        add_named_target(object, definitions, &reloc, dependencies);
+    }
+}
+
+fn add_compact_unwind_dependencies(
+    object: &MachoObject,
+    definitions: &Definitions<'_>,
+    section: &bald_macho_input::MachoSection,
+    dependencies: &mut Vec<Atom>,
+) {
+    for reloc in &section.relocs {
+        if !(reloc.r_address as u64).is_multiple_of(32) {
+            add_named_target(object, definitions, reloc, dependencies);
+        }
+    }
+}
+
+fn add_section_dependencies(
+    object: &MachoObject,
+    object_index: usize,
+    definitions: &Definitions<'_>,
+    relocations: &[RelocationInfo],
+    dependencies: &mut Vec<Atom>,
+) {
+    for reloc in relocations {
+        if reloc.is_extern() {
+            let Some(symbol) = object.symbols.get(reloc.symbolnum() as usize) else {
+                continue;
+            };
+            if symbol.is_defined_sect()
+                && let Some(&section) = object.sym_sect.get(reloc.symbolnum() as usize)
+                && (section as usize) < object.sections.len()
+            {
+                dependencies.push((object_index, section as usize));
+            }
+            if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
+                dependencies.extend(atoms.iter().copied());
+            }
+        } else if let Some(section) = (reloc.symbolnum() as usize).checked_sub(1)
+            && section < object.sections.len()
+        {
+            dependencies.push((object_index, section));
+        }
+    }
+}
+
+fn add_named_target(
+    object: &MachoObject,
+    definitions: &Definitions<'_>,
+    reloc: &RelocationInfo,
+    dependencies: &mut Vec<Atom>,
+) {
+    if !reloc.is_extern() {
+        return;
+    }
+    let Some(symbol) = object.symbols.get(reloc.symbolnum() as usize) else {
+        return;
+    };
+    if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
+        dependencies.extend(atoms.iter().copied());
+    }
+}
+
+pub fn subtractor_type(object: &MachoObject) -> u8 {
+    if object.cputype == CPU_TYPE_X86_64 {
+        X86_64_RELOC_SUBTRACTOR
+    } else {
+        ARM64_RELOC_SUBTRACTOR
+    }
+}

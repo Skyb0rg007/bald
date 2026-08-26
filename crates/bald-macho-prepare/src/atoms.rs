@@ -40,7 +40,7 @@ pub fn plan(opts: &MachoOpts<'_>, objects: &mut [MachoObject], dylib: bool) -> P
                 .iter()
                 .map(|(real, _)| real.as_bytes().to_vec()),
         );
-        bald_macho_icf::compute_live(objects, &roots, dylib)
+        bald_macho_live::compute(objects, &roots, dylib)
     });
     if let Some(live) = &live {
         bald_macho_icf::prune_eh_frame(objects, live);
