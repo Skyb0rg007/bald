@@ -5,7 +5,10 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::*;
 use bald_input_types::FileRef;
-use bald_layout_assign_sections::Prepared;
+use bald_layout_assign_state::{
+    PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
+    PreparedSynthetic,
+};
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_types::*;
 use bald_resolve::Resolution;
@@ -18,7 +21,7 @@ pub struct FinishInputs<'a, 'opts> {
     pub opts: &'a Options<'opts>,
     pub deletions: &'a Deletions,
     pub folds: &'a [SectionFold],
-    pub prepared: Prepared,
+    pub prepared: PreparedLayout,
     pub local_chunks: Vec<SymChunk>,
     pub global_syms: Vec<(Sym, &'static [u8])>,
     pub local_idxs: Vec<&'static [u32]>,
@@ -46,55 +49,69 @@ pub fn finish(inputs: FinishInputs<'_, '_>) -> Result<Layout> {
         merge_sym,
         gp_addr,
     } = inputs;
-    let Prepared {
-        base,
-        page,
-        outsecs,
-        placements,
-        merge,
-        merge_inputs,
-        merge_writes,
-        many_merge_frags,
-        link_order_targets,
-        gnu_properties,
-        gnu_property_sec,
-        riscv_attributes,
-        riscv_attributes_sec,
-        build_id_sec,
-        package_note_sec,
-        memtag_note_sec,
-        stack_exec,
-        got,
-        iplt,
-        abs64_sites,
-        global_flags,
-        dyn_info,
-        iplt_sec,
-        igot_sec,
-        rela_iplt_sec,
-        eh,
-        eh_sec,
-        eh_hdr_sec,
-        got_sec,
-        order,
-        note_groups,
-        one_segment,
-        phnum,
-        segments,
-        file_data_end,
-        script_writes,
-        script_phdrs,
-        script_regions,
-        relro_addr,
-        relro_offset,
-        relro_size,
-        got_addr,
-        got_base,
-        iplt_addr,
-        igot_addr,
-        tls,
-        tp_addr,
-        ..
+    let PreparedLayout {
+        sections:
+            PreparedSections {
+                outsecs,
+                placements,
+                merge,
+                merge_inputs,
+                merge_writes,
+                many_merge_frags,
+                link_order_targets,
+                order,
+            },
+        metadata:
+            PreparedMetadata {
+                gnu_properties,
+                gnu_property_sec,
+                riscv_attributes,
+                riscv_attributes_sec,
+                build_id_sec,
+                package_note_sec,
+                memtag_note_sec,
+                stack_exec,
+            },
+        synthetic:
+            PreparedSynthetic {
+                got,
+                iplt,
+                abs64_sites,
+                global_flags,
+                dyn_info,
+                iplt_sec,
+                igot_sec,
+                rela_iplt_sec,
+                eh,
+                eh_sec,
+                eh_hdr_sec,
+                got_sec,
+                got_addr,
+                got_base,
+                iplt_addr,
+                igot_addr,
+                tls,
+                tp_addr,
+            },
+        image:
+            PreparedImage {
+                base,
+                page,
+                note_groups,
+                one_segment,
+                phnum,
+                segments,
+                file_data_end,
+                relro_addr,
+                relro_offset,
+                relro_size,
+            },
+        script:
+            PreparedScript {
+                script_writes,
+                script_phdrs,
+                script_regions,
+            },
     } = prepared;
     let Options {
         arch,

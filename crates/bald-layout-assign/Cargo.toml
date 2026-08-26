@@ -11,6 +11,7 @@ bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
 bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
 bald-layout-assign-relocs = { path = "../bald-layout-assign-relocs" }

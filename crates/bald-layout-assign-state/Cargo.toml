@@ -1,0 +1,9 @@
+[package]
+name = "bald-layout-assign-state"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-layout-types = { path = "../bald-layout-types" }

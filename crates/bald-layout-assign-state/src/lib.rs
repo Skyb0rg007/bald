@@ -1,0 +1,92 @@
+//! State transferred between ELF layout-assignment phases.
+
+use rustc_hash::FxHashMap;
+
+use bald_elf::Phdr;
+use bald_layout_types::*;
+
+pub struct Prepared {
+    pub layout: PreparedLayout,
+    pub symbols: PreparedSymbols,
+    pub emit_reloc_secs: Vec<(u32, u32, usize)>,
+}
+
+pub struct PreparedLayout {
+    pub sections: PreparedSections,
+    pub metadata: PreparedMetadata,
+    pub synthetic: PreparedSynthetic,
+    pub image: PreparedImage,
+    pub script: PreparedScript,
+}
+
+pub struct PreparedSections {
+    pub outsecs: Vec<OutputSection>,
+    pub placements: Vec<&'static mut [Placement]>,
+    pub merge: Vec<FragMap>,
+    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_writes: Vec<MergeWriteGroup>,
+    pub many_merge_frags: bool,
+    pub link_order_targets: Vec<(u32, u32)>,
+    pub order: Vec<u32>,
+}
+
+pub struct PreparedMetadata {
+    pub gnu_properties: Vec<(u32, u32)>,
+    pub gnu_property_sec: Option<u32>,
+    pub riscv_attributes: Option<Vec<u8>>,
+    pub riscv_attributes_sec: Option<u32>,
+    pub build_id_sec: Option<u32>,
+    pub package_note_sec: Option<u32>,
+    pub memtag_note_sec: Option<u32>,
+    pub stack_exec: bool,
+}
+
+pub struct PreparedSynthetic {
+    pub got: GotTable,
+    pub iplt: IpltTable,
+    pub abs64_sites: Vec<Vec<(u32, u32)>>,
+    pub global_flags: Vec<u8>,
+    pub dyn_info: Option<DynInfo>,
+    pub iplt_sec: Option<u32>,
+    pub igot_sec: Option<u32>,
+    pub rela_iplt_sec: Option<u32>,
+    pub eh: EhFrames,
+    pub eh_sec: Option<u32>,
+    pub eh_hdr_sec: Option<u32>,
+    pub got_sec: Option<u32>,
+    pub got_addr: u64,
+    pub got_base: u64,
+    pub iplt_addr: u64,
+    pub igot_addr: u64,
+    pub tls: Option<TlsInfo>,
+    pub tp_addr: u64,
+}
+
+pub struct PreparedImage {
+    pub base: u64,
+    pub page: u64,
+    pub note_groups: Vec<(usize, usize)>,
+    pub one_segment: bool,
+    pub phnum: u64,
+    pub segments: Vec<Segment>,
+    pub file_data_end: u64,
+    pub relro_addr: u64,
+    pub relro_offset: u64,
+    pub relro_size: u64,
+}
+
+pub struct PreparedScript {
+    pub script_writes: Vec<ScriptWrite>,
+    pub script_phdrs: Option<Vec<Phdr>>,
+    pub script_regions: Vec<(String, u64, u64, u64)>,
+}
+
+pub struct PreparedSymbols {
+    pub by_name: FxHashMap<&'static [u8], u32>,
+    pub common_offsets: Vec<(u32, u64)>,
+    pub common_sec: Option<u32>,
+    pub common_sec_base: Option<(u32, u64)>,
+    pub vaddr: u64,
+    pub script_syms: FxHashMap<Vec<u8>, u64>,
+    pub rela_iplt_bounds: (u64, u64),
+}

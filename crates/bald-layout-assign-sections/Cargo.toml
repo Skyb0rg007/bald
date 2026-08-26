@@ -11,6 +11,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-emit-relocs = { path = "../bald-layout-emit-relocs" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
