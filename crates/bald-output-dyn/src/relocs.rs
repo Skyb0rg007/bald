@@ -1,0 +1,430 @@
+use anyhow::{Context, Result};
+
+use bald_elf::*;
+use bald_input_types::FileRef;
+use bald_layout_types::{DynInfo, GotEntry, GotTarget, Layout, MERGE_SEC};
+use bald_output_plt::put_reloc;
+use bald_resolve::{Definition, Resolution};
+
+pub(super) fn write_iplt(out: &mut [u8], layout: &Layout, dynamic: &DynInfo) {
+    // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them
+    // last and a resolver can call through an already-resolved PLT.
+    let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
+        return;
+    };
+    if layout.iplt_resolvers.is_empty() {
+        return;
+    }
+    let rela_plt = &layout.outsecs[rela_plt_sec as usize];
+    let word_size = layout.arch.word_size();
+    let stride = if layout.arch.is_32bit() { 8 } else { 24 };
+    let igot = &layout.outsecs[layout.igot_sec.expect("ifuncs without an .igot") as usize];
+    let mut offset = (rela_plt.offset + dynamic.plt_syms.len() as u64 * stride) as usize;
+    for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+        let relocation = Rela {
+            r_offset: igot.addr + index as u64 * word_size,
+            r_info: layout.arch.r_irelative() as u64,
+            r_addend: resolver as i64,
+        };
+        put_reloc(out, layout, &mut offset, relocation);
+    }
+}
+
+pub(super) fn write_dynamic(
+    out: &mut [u8],
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+    dynamic: &DynInfo,
+) -> Result<()> {
+    let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
+        return Ok(());
+    };
+    let rela_dyn = &layout.outsecs[rela_dyn_sec as usize];
+    // DT_RELACOUNT promises the first N entries are relative. Everything
+    // else begins after that prefix even though discovery is interleaved.
+    let stride = if layout.arch.is_32bit() { 8 } else { 24 };
+    let mut relative_offset = rela_dyn.offset as usize;
+    let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
+    write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
+    write_tls(out, resolution, layout, dynamic, &mut symbolic_offset);
+    let symbolic = if layout.pie {
+        write_pie_relative(
+            out,
+            files,
+            resolution,
+            layout,
+            dynamic,
+            &mut relative_offset,
+        )?
+    } else {
+        collect_non_pie_symbolic(files, resolution, layout, dynamic)?
+    };
+    for (address, global_index, addend) in symbolic {
+        let relocation = Rela {
+            r_offset: address,
+            r_info: ((dynamic.dynsym_map.index(global_index) as u64) << 32)
+                | layout.arch.r_abs64() as u64,
+            r_addend: addend,
+        };
+        put_reloc(out, layout, &mut symbolic_offset, relocation);
+    }
+    Ok(())
+}
+
+fn write_imports_and_ifuncs(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: &Layout,
+    dynamic: &DynInfo,
+    offset: &mut usize,
+) -> Result<()> {
+    for &global_index in &dynamic.glob_dat {
+        let entry = GotEntry::Addr(GotTarget::Global(global_index));
+        let slot = *layout.got.offsets.get(&entry).with_context(|| {
+            format!(
+                "internal error: no GOT slot for import {}",
+                String::from_utf8_lossy(resolution.globals[global_index as usize].name)
+            )
+        })?;
+        put_reloc(
+            out,
+            layout,
+            offset,
+            Rela {
+                r_offset: layout.got_addr + slot,
+                r_info: ((dynamic.dynsym_map.index(global_index) as u64) << 32)
+                    | layout.arch.r_glob_dat() as u64,
+                r_addend: 0,
+            },
+        );
+    }
+    for &(global_index, address) in &dynamic.copies {
+        put_reloc(
+            out,
+            layout,
+            offset,
+            Rela {
+                r_offset: address,
+                r_info: ((dynamic.dynsym_map.index(global_index) as u64) << 32)
+                    | layout.arch.r_copy() as u64,
+                r_addend: 0,
+            },
+        );
+    }
+    // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
+    // in `.rela.dyn`, where startup's own relocation loop finds them.
+    if dynamic.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty() {
+        let igot = &layout.outsecs[layout.igot_sec.expect("ifuncs without an .igot") as usize];
+        let word_size = layout.arch.word_size();
+        for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+            put_reloc(
+                out,
+                layout,
+                offset,
+                Rela {
+                    r_offset: igot.addr + index as u64 * word_size,
+                    r_info: layout.arch.r_irelative() as u64,
+                    r_addend: resolver as i64,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+fn dynamic_symbol(target: GotTarget, resolution: &Resolution, dynamic: &DynInfo) -> Option<u32> {
+    let GotTarget::Global(global_index) = target else {
+        return None;
+    };
+    let loader_bound = matches!(
+        resolution.globals[global_index as usize].def,
+        Definition::Dynamic { .. }
+    ) || dynamic.preemptible.contains(&global_index);
+    loader_bound.then(|| dynamic.dynsym_map.index(global_index))
+}
+
+fn target_value(target: GotTarget, resolution: &Resolution, layout: &Layout) -> u64 {
+    match target {
+        GotTarget::Global(global_index) => resolution.globals[global_index as usize].value,
+        GotTarget::Local(file, symbol) => layout.values[file as usize][symbol as usize],
+    }
+}
+
+fn write_tls(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: &Layout,
+    dynamic: &DynInfo,
+    offset: &mut usize,
+) {
+    let tls_base = layout.tls.map(|tls| tls.vaddr).unwrap_or(0);
+    for &(entry, got_offset) in &layout.got.entries {
+        let address = layout.got_addr + got_offset;
+        match entry {
+            GotEntry::TpOff(target) => {
+                let relocation_type = layout.arch.r_tpoff64() as u64;
+                if let Some(symbol) = dynamic_symbol(target, resolution, dynamic) {
+                    put_reloc(
+                        out,
+                        layout,
+                        offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: ((symbol as u64) << 32) | relocation_type,
+                            r_addend: 0,
+                        },
+                    );
+                } else if layout.shared {
+                    put_reloc(
+                        out,
+                        layout,
+                        offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: relocation_type,
+                            r_addend: target_value(target, resolution, layout)
+                                .wrapping_sub(tls_base)
+                                as i64,
+                        },
+                    );
+                }
+            }
+            GotEntry::TlsIndex(target) => {
+                let dtpmod = layout.arch.r_dtpmod() as u64;
+                if let Some(symbol) = dynamic_symbol(target, resolution, dynamic) {
+                    put_reloc(
+                        out,
+                        layout,
+                        offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: ((symbol as u64) << 32) | dtpmod,
+                            r_addend: 0,
+                        },
+                    );
+                    put_reloc(
+                        out,
+                        layout,
+                        offset,
+                        Rela {
+                            r_offset: address + 8,
+                            r_info: ((symbol as u64) << 32) | layout.arch.r_dtpoff() as u64,
+                            r_addend: 0,
+                        },
+                    );
+                } else {
+                    // The offset half is a link-time constant; only the module
+                    // id needs the loader.
+                    put_reloc(
+                        out,
+                        layout,
+                        offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: dtpmod,
+                            r_addend: 0,
+                        },
+                    );
+                }
+            }
+            GotEntry::TlsLdIndex => put_reloc(
+                out,
+                layout,
+                offset,
+                Rela {
+                    r_offset: address,
+                    r_info: layout.arch.r_dtpmod() as u64,
+                    r_addend: 0,
+                },
+            ),
+            GotEntry::TlsDesc(target) => {
+                let (symbol, addend) = match dynamic_symbol(target, resolution, dynamic) {
+                    Some(symbol) => ((symbol as u64) << 32, 0),
+                    None => (
+                        0,
+                        target_value(target, resolution, layout).wrapping_sub(tls_base) as i64,
+                    ),
+                };
+                put_reloc(
+                    out,
+                    layout,
+                    offset,
+                    Rela {
+                        r_offset: address,
+                        r_info: symbol | layout.arch.r_tlsdesc() as u64,
+                        r_addend: addend,
+                    },
+                );
+            }
+            GotEntry::Addr(_) => {}
+        }
+    }
+}
+
+fn write_pie_relative(
+    out: &mut [u8],
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+    dynamic: &DynInfo,
+    relative_offset: &mut usize,
+) -> Result<Vec<(u64, u32, i64)>> {
+    let relr_active = dynamic.relr_dyn_sec.is_some();
+    let mut symbolic = Vec::new();
+    for (file_index, object) in files.iter().enumerate() {
+        for &(section_index, relocation_index) in &layout.abs64_sites[file_index] {
+            let section_index = section_index as usize;
+            let placement = &layout.placements[file_index][section_index];
+            let output_section = &layout.outsecs[placement.out_sec as usize];
+            let relocation = &object.relas_for(section_index)?[relocation_index as usize];
+            let address = output_section.addr + placement.offset + relocation.r_offset;
+            if bald_reloc::base_relative_target_cached(
+                file_index as u32,
+                object,
+                resolution,
+                &layout.global_flags,
+                relocation.sym(),
+            ) {
+                let symbol = &object.symbols[relocation.sym() as usize];
+                let effective_section = object.sym_real_shndx(relocation.sym() as usize);
+                let value = if symbol.sym_type() == STT_SECTION
+                    && effective_section.is_some_and(|index| {
+                        layout.placements[file_index][index as usize].out_sec == MERGE_SEC
+                    }) {
+                    let placement =
+                        &layout.placements[file_index][effective_section.unwrap() as usize];
+                    layout.merge[placement.offset as usize]
+                        .map_addr(
+                            &layout.outsecs,
+                            symbol.st_value.wrapping_add(relocation.r_addend as u64),
+                        )
+                        .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+                } else {
+                    layout.values[file_index][relocation.sym() as usize]
+                        .wrapping_add(relocation.r_addend as u64)
+                };
+                if !relr_active {
+                    put_reloc(
+                        out,
+                        layout,
+                        relative_offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: layout.arch.r_relative() as u64,
+                            r_addend: value as i64,
+                        },
+                    );
+                }
+            } else if let Some(global_index) = bald_reloc::interposable_gidx(
+                file_index as u32,
+                object,
+                resolution,
+                &dynamic.preemptible,
+                relocation.sym(),
+            ) {
+                symbolic.push((address, global_index, relocation.r_addend));
+            }
+        }
+    }
+    // Local GOT slots holding base-relative addresses.
+    for &(entry, got_offset) in &layout.got.entries {
+        let GotEntry::Addr(target) = entry else {
+            continue;
+        };
+        let address = layout.got_addr + got_offset;
+        let value = match target {
+            GotTarget::Global(global_index) => {
+                if dynamic.glob_dat.contains(&global_index)
+                    || layout.global_flags[global_index as usize] & bald_reloc::GF_BASE_REL == 0
+                {
+                    continue;
+                }
+                resolution.globals[global_index as usize].value
+            }
+            GotTarget::Local(file, symbol) => {
+                let input_symbol = &files[file as usize].symbols[symbol as usize];
+                if input_symbol.is_abs() || input_symbol.is_undef() {
+                    continue;
+                }
+                layout.values[file as usize][symbol as usize]
+            }
+        };
+        if !relr_active {
+            put_reloc(
+                out,
+                layout,
+                relative_offset,
+                Rela {
+                    r_offset: address,
+                    r_info: layout.arch.r_relative() as u64,
+                    r_addend: value as i64,
+                },
+            );
+        }
+    }
+    Ok(symbolic)
+}
+
+fn collect_non_pie_symbolic(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+    dynamic: &DynInfo,
+) -> Result<Vec<(u64, u32, i64)>> {
+    let mut symbolic = Vec::new();
+    for (file_index, object) in files.iter().enumerate() {
+        for &(section_index, relocation_index) in &layout.abs64_sites[file_index] {
+            let section_index = section_index as usize;
+            let placement = &layout.placements[file_index][section_index];
+            let output_section = &layout.outsecs[placement.out_sec as usize];
+            let relocation = &object.relas_for(section_index)?[relocation_index as usize];
+            let Some(global_index) = bald_reloc::interposable_gidx(
+                file_index as u32,
+                object,
+                resolution,
+                &dynamic.preemptible,
+                relocation.sym(),
+            ) else {
+                continue;
+            };
+            if bald_reloc::base_relative_target_cached(
+                file_index as u32,
+                object,
+                resolution,
+                &layout.global_flags,
+                relocation.sym(),
+            ) {
+                continue;
+            }
+            symbolic.push((
+                output_section.addr + placement.offset + relocation.r_offset,
+                global_index,
+                relocation.r_addend,
+            ));
+        }
+    }
+    Ok(symbolic)
+}
+
+pub(super) fn write_relr(
+    out: &mut [u8],
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+    dynamic: &DynInfo,
+) -> Result<()> {
+    let Some(relr_sec) = dynamic.relr_dyn_sec else {
+        return Ok(());
+    };
+    let mut addresses = bald_reloc::relr_addresses(files, resolution, layout)?;
+    let words = bald_elf::encode_relr(&mut addresses);
+    let section = &layout.outsecs[relr_sec as usize];
+    debug_assert_eq!(words.len() as u64 * 8, section.size, "relr size mismatch");
+    let mut offset = section.offset as usize;
+    for word in words {
+        out[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
+        offset += 8;
+    }
+    Ok(())
+}
