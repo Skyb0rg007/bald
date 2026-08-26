@@ -9,10 +9,7 @@ use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::prepare;
 pub use bald_layout_assign_sections::validate_elf_program_header_count;
-use bald_layout_assign_state::{
-    Prepared, PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
-    PreparedSymbols, PreparedSynthetic,
-};
+use bald_layout_assign_state::{Prepared, PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::{
     GlobalPrep, GlobalPrepRequest, collect_global_records, compact_global_records, prepare_globals,
     relocation_globals, section_sym_value,
@@ -24,6 +21,570 @@ use bald_resolve::{Definition, Resolution};
 
 pub type SectionFold = ((u32, u32), (u32, u32));
 
+type GlobalOut = (Sym, &'static [u8], Option<(u32, u32)>);
+type FastGlobalOut = (Sym, &'static [u8]);
+type FileSymbols = (
+    &'static [u64],
+    &'static [bool],
+    &'static [(Sym, &'static [u8])],
+    &'static [u32],
+);
+
+enum GlobalRecords {
+    General(Vec<Option<GlobalOut>>),
+    Fast(Vec<Option<FastGlobalOut>>),
+}
+
+struct GlobalResolveContext<'a, 'opts> {
+    files: &'a [FileRef],
+    layout: &'a PreparedLayout,
+    symbols: &'a PreparedSymbols,
+    prep: &'a GlobalPrep,
+    opts: &'a Options<'opts>,
+    deletions: &'a Deletions,
+    by_addr: Vec<(u64, u64, u16)>,
+    absolute_syms: FxHashSet<Vec<u8>>,
+}
+
+impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
+    fn new(
+        files: &'a [FileRef],
+        layout: &'a PreparedLayout,
+        symbols: &'a PreparedSymbols,
+        prep: &'a GlobalPrep,
+        opts: &'a Options<'opts>,
+        deletions: &'a Deletions,
+    ) -> Self {
+        // Which output section an address falls in, as a section-header index:
+        // the allocated section with the largest address not above it, provided
+        // the address is inside (its end counts — `_end` is the byte after
+        // `.bss` and ld still calls it a `.bss` symbol). TLS sections are out:
+        // their addresses are offsets into the thread image, not places.
+        // Only when there is a symbol table to put them in: `sec_shndx` is
+        // empty under `-s`.
+        let mut by_addr: Vec<(u64, u64, u16)> = layout
+            .sections
+            .order
+            .iter()
+            .map(|&i| &layout.sections.outsecs[i as usize])
+            .zip(layout.sections.order.iter())
+            .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
+            .filter(|_| !prep.sec_shndx.is_empty())
+            .map(|(o, &i)| (o.addr, o.addr + o.size, prep.sec_shndx[i as usize]))
+            .collect();
+        by_addr.sort_unstable();
+        let absolute_syms = opts
+            .script
+            .map(|script| {
+                script
+                    .absolute_symbols()
+                    .into_iter()
+                    .map(|name| name.as_bytes().to_vec())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            files,
+            layout,
+            symbols,
+            prep,
+            opts,
+            deletions,
+            by_addr,
+            absolute_syms,
+        }
+    }
+
+    fn array_bounds(&self, name: &[u8]) -> (u64, u64) {
+        self.symbols
+            .by_name
+            .get(name)
+            .map(|&i| {
+                let section = &self.layout.sections.outsecs[i as usize];
+                (section.addr, section.addr + section.size)
+            })
+            .unwrap_or((0, 0))
+    }
+
+    fn section_of_value(&self, value: u64) -> Option<u16> {
+        let at = self.by_addr.partition_point(|&(addr, _, _)| addr <= value);
+        let below = &self.by_addr[..at];
+        // Inside one, first. Then the one that ENDS here — `_end` is the
+        // byte after `.bss` and ld still calls it a `.bss` symbol, even when
+        // another (empty) section starts at that address. Only then the one
+        // that starts here.
+        below
+            .iter()
+            .rev()
+            .find(|&&(addr, end, _)| addr <= value && value < end)
+            .or_else(|| {
+                below
+                    .iter()
+                    .rev()
+                    .find(|&&(addr, end, _)| end == value && addr < end)
+            })
+            .or_else(|| below.iter().rev().find(|&&(addr, _, _)| addr == value))
+            .map(|&(_, _, shndx)| shndx)
+    }
+
+    fn resolve_general(
+        &self,
+        global_index: usize,
+        global: &mut bald_resolve::Global,
+    ) -> Result<Option<GlobalOut>> {
+        let outsecs = &self.layout.sections.outsecs;
+        let placements = &self.layout.sections.placements;
+        let merge = &self.layout.sections.merge;
+        let iplt = &self.layout.synthetic.iplt;
+        let emitted = match global.def {
+            Definition::Section(reference) => {
+                let object = &self.files[reference.file as usize];
+                let symbol = &object.symbols[reference.sym as usize];
+                let placed = object
+                    .sym_real_shndx(reference.sym as usize)
+                    .and_then(|index| {
+                        placements[reference.file as usize]
+                            .get(index as usize)
+                            .map(|placement| (index, placement))
+                    });
+                // Globals whose defining section was garbage-collected are
+                // unreferenced by construction; give them address 0.
+                if placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED) {
+                    global.value = 0;
+                    return Ok(None);
+                }
+                global.value = section_sym_value(
+                    object,
+                    reference.file,
+                    reference.sym as usize,
+                    placed,
+                    outsecs,
+                    merge,
+                    self.deletions,
+                )
+                .with_context(|| {
+                    format!(
+                        "resolving symbol {} in {}",
+                        String::from_utf8_lossy(global.name),
+                        object.name
+                    )
+                })?;
+                // Referenced IFUNCs get a canonical .iplt stub address; the
+                // raw resolver address feeds the IRELATIVE record instead.
+                if symbol.sym_type() == STT_GNU_IFUNC
+                    && let Some(&slot) = iplt.slots.get(&GotTarget::Global(global_index as u32))
+                {
+                    global.value = self.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                }
+                if !self.prep.emit_symtab {
+                    None
+                } else {
+                    let shndx = if symbol.is_abs() {
+                        SHN_ABS
+                    } else {
+                        let (_, placement) =
+                            placed.expect("resolved section definition has a section");
+                        if placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC {
+                            return Ok(None);
+                        }
+                        if placement.out_sec == MERGE_SEC {
+                            let fragment = &merge[placement.offset as usize];
+                            self.prep.sec_shndx[fragment.outsec as usize]
+                        } else {
+                            self.prep.sec_shndx[placement.out_sec as usize]
+                        }
+                    };
+                    Some((
+                        Sym {
+                            st_name: 0,
+                            st_info: plain_binding(symbol.st_info, self.opts.gnu_unique),
+                            st_other: global.visibility(),
+                            st_shndx: shndx,
+                            st_value: if symbol.sym_type() == STT_TLS {
+                                global.value - self.prep.tls_vaddr
+                            } else {
+                                global.value
+                            },
+                            st_size: symbol.st_size,
+                        },
+                        global.name,
+                        Some((reference.file, reference.sym)),
+                    ))
+                }
+            }
+            Definition::Common { size, .. } => self.prep.emit_symtab.then_some((
+                Sym {
+                    st_name: 0,
+                    st_info: (STB_GLOBAL << 4) | STT_OBJECT,
+                    st_other: global.visibility(),
+                    st_shndx: self.prep.bss_shndx,
+                    st_value: global.value,
+                    st_size: size,
+                },
+                global.name,
+                None,
+            )),
+            Definition::Absolute(value) => {
+                global.value = value;
+                self.prep.emit_symtab.then_some((
+                    Sym {
+                        st_name: 0,
+                        st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                        st_other: global.visibility(),
+                        st_shndx: SHN_ABS,
+                        st_value: value,
+                        st_size: 0,
+                    },
+                    global.name,
+                    None,
+                ))
+            }
+            Definition::WeakUndef => {
+                global.value = 0;
+                // A kept relocation against it needs a name.
+                (self.prep.emit_symtab && self.opts.emit_relocs).then_some((
+                    Sym {
+                        st_name: 0,
+                        st_info: (STB_WEAK << 4) | STT_NOTYPE,
+                        st_other: 0,
+                        st_shndx: SHN_UNDEF,
+                        st_value: 0,
+                        st_size: 0,
+                    },
+                    global.name,
+                    None,
+                ))
+            }
+            Definition::DeferredUndef => {
+                global.value = DEFERRED_VALUE;
+                None
+            }
+            Definition::Dynamic { sym_type, weak, .. } => {
+                // Canonical PLT entry for functions, .bss copy for data with
+                // direct references, 0 (GLOB_DAT slot) otherwise.
+                global.value = 0;
+                if let Some(dynamic) = &self.layout.synthetic.dyn_info {
+                    if dynamic.plt_map.contains_key(&(global_index as u32)) {
+                        global.value = dynamic.plt_addr(outsecs, global_index as u32);
+                    } else if let Some(&(_, addr)) = dynamic
+                        .copies
+                        .iter()
+                        .find(|(index, _)| *index == global_index as u32)
+                    {
+                        global.value = addr;
+                    }
+                }
+                // An import is not in the static symbol table of an ordinary
+                // link — it is in .dynsym, where the loader looks. Under
+                // --emit-relocs it has to be: a relocation the link keeps has
+                // to name the symbol it was against.
+                (self.prep.emit_symtab && self.opts.emit_relocs).then_some((
+                    Sym {
+                        st_name: 0,
+                        st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
+                        st_other: 0,
+                        st_shndx: SHN_UNDEF,
+                        st_value: 0,
+                        st_size: 0,
+                    },
+                    global.name,
+                    None,
+                ))
+            }
+            Definition::LinkerDefined => {
+                // A script assignment outranks the built-in meaning of a
+                // name: a script that says `_end = 0x8000;` means it.
+                global.value = if let Some(&value) = self.symbols.script_syms.get(global.name) {
+                    value
+                } else {
+                    match global.name {
+                        b"__ehdr_start" | b"__executable_start" => self.layout.image.base,
+                        b"_edata" | b"edata" => self.prep.file_backed_end,
+                        b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
+                        b"__bss_start" => self.prep.bss_start,
+                        b"_end" | b"end" => self.prep.image_end,
+                        b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
+                        b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
+                        b"__global_pointer$" => self.prep.gp_anchor,
+                        b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
+                        b"__init_array_start" => self.array_bounds(b".init_array").0,
+                        b"__init_array_end" => self.array_bounds(b".init_array").1,
+                        b"__fini_array_start" => self.array_bounds(b".fini_array").0,
+                        b"__fini_array_end" => self.array_bounds(b".fini_array").1,
+                        b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                        b"__rela_iplt_start" | b"__rel_iplt_start" => {
+                            self.symbols.rela_iplt_bounds.0
+                        }
+                        b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
+                        name if name.starts_with(b"__start_") => {
+                            self.array_bounds(&name[b"__start_".len()..]).0
+                        }
+                        name if name.starts_with(b"__stop_") => {
+                            self.array_bounds(&name[b"__stop_".len()..]).1
+                        }
+                        _ => unreachable!(),
+                    }
+                };
+                self.prep.emit_symtab.then(|| {
+                    (
+                        Sym {
+                            st_name: 0,
+                            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                            st_other: global.visibility(),
+                            // A linker-defined symbol belongs to the section
+                            // its value falls in. It is absolute only when
+                            // nothing contains it or the script says so.
+                            st_shndx: if self.absolute_syms.contains(global.name) {
+                                SHN_ABS
+                            } else {
+                                self.section_of_value(global.value).unwrap_or(SHN_ABS)
+                            },
+                            st_value: global.value,
+                            st_size: 0,
+                        },
+                        global.name,
+                        None,
+                    )
+                })
+            }
+        };
+        Ok(emitted)
+    }
+
+    fn resolve_fast(
+        &self,
+        global_index: usize,
+        global: &mut bald_resolve::Global,
+    ) -> Result<Option<FastGlobalOut>> {
+        if let Definition::Section(reference) = global.def {
+            let object = &self.files[reference.file as usize];
+            let symbol = &object.symbols[reference.sym as usize];
+            let shndx = symbol.st_shndx;
+            if shndx != SHN_UNDEF
+                && shndx < SHN_LORESERVE
+                && symbol.sym_type() != STT_GNU_IFUNC
+                && let Some(placement) =
+                    self.layout.sections.placements[reference.file as usize].get(shndx as usize)
+                && placement.out_sec < MERGE_SEC
+            {
+                global.value = self.layout.sections.outsecs[placement.out_sec as usize].addr
+                    + placement.offset
+                    + symbol.st_value;
+                return Ok(Some((
+                    Sym {
+                        st_name: 0,
+                        st_info: plain_binding(symbol.st_info, self.opts.gnu_unique),
+                        st_other: global.visibility(),
+                        st_shndx: self.prep.sec_shndx[placement.out_sec as usize],
+                        st_value: if symbol.sym_type() == STT_TLS {
+                            global.value - self.prep.tls_vaddr
+                        } else {
+                            global.value
+                        },
+                        st_size: symbol.st_size,
+                    },
+                    global.name,
+                )));
+            }
+        }
+        self.resolve_general(global_index, global)
+            .map(|record| record.map(|(symbol, name, _)| (symbol, name)))
+    }
+}
+
+fn filter_global_records(records: &mut GlobalRecords, retain: &FxHashSet<&[u8]>, needed: &[bool]) {
+    let keep = |index: usize, symbol: &Sym, name: &[u8]| {
+        symbol.is_undef() || retain.contains(name) || needed.get(index).copied().unwrap_or(false)
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            for (index, record) in records.iter_mut().enumerate() {
+                if record
+                    .as_ref()
+                    .is_some_and(|(symbol, name, _)| !keep(index, symbol, name))
+                {
+                    *record = None;
+                }
+            }
+        }
+        GlobalRecords::Fast(records) => {
+            for (index, record) in records.iter_mut().enumerate() {
+                if record
+                    .as_ref()
+                    .is_some_and(|(symbol, name)| !keep(index, symbol, name))
+                {
+                    *record = None;
+                }
+            }
+        }
+    }
+}
+
+struct FileSymbolContext<'a, 'opts> {
+    files: &'a [FileRef],
+    resolution: &'a Resolution,
+    layout: &'a PreparedLayout,
+    prep: &'a GlobalPrep,
+    opts: &'a Options<'opts>,
+    deletions: &'a Deletions,
+    retain: Option<&'a FxHashSet<&'a [u8]>>,
+}
+
+fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
+    let placements = &context.layout.sections.placements;
+    let outsecs = &context.layout.sections.outsecs;
+    let merge = &context.layout.sections.merge;
+    let iplt = &context.layout.synthetic.iplt;
+    context
+        .files
+        .par_iter()
+        .enumerate()
+        .map(|(file_index, object)| {
+            // Arena-backed: these tables live for the rest of the link, so a
+            // malloc/free pair per file is pure overhead.
+            let values = arena_slice_zeroed::<u64>(object.symbols.len());
+            let merge_flags = arena_slice_uninit::<bool>(object.symbols.len());
+            let local_capacity = object.first_global.min(object.symbols.len());
+            let local_symbols = if context.prep.emit_symtab {
+                arena_slice_uninit::<(Sym, &'static [u8])>(local_capacity)
+            } else {
+                &mut []
+            };
+            let local_indices = if context.prep.record_origins {
+                arena_slice_zeroed::<u32>(local_capacity)
+            } else {
+                &mut []
+            };
+            let mut local_count = 0usize;
+            // The ELF symbol table is already partitioned at first_global.
+            // Keep locals and globals in separate hot loops.
+            for (index, symbol) in object.symbols[..local_capacity].iter().enumerate() {
+                let symbol_type = symbol.sym_type();
+                let undefined = symbol.is_undef();
+                let placed = object.sym_real_shndx(index).and_then(|section_index| {
+                    placements[file_index]
+                        .get(section_index as usize)
+                        .map(|placement| (section_index, placement))
+                });
+                merge_flags[index].write(
+                    symbol_type == STT_SECTION
+                        && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+                );
+                let dropped = placed.is_some_and(|(_, placement)| {
+                    placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
+                });
+                if !undefined && !dropped {
+                    values[index] = section_sym_value(
+                        object,
+                        file_index as u32,
+                        index,
+                        placed,
+                        outsecs,
+                        merge,
+                        context.deletions,
+                    )
+                    .unwrap_or(0);
+                    if symbol_type == STT_GNU_IFUNC
+                        && let Some(&slot) = iplt
+                            .slots
+                            .get(&GotTarget::Local(file_index as u32, index as u32))
+                    {
+                        values[index] =
+                            context.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                    }
+                }
+                if !context.prep.emit_symtab || symbol_type == STT_SECTION || undefined || dropped {
+                    continue;
+                }
+                let name_tail = object.sym_name_tail(symbol);
+                if name_tail.first().copied().unwrap_or(0) == 0 || name_tail.starts_with(b".L") {
+                    continue;
+                }
+                if context
+                    .retain
+                    .is_some_and(|retain| !retain.contains(name_tail))
+                {
+                    continue;
+                }
+                let shndx = if symbol.is_abs() {
+                    SHN_ABS
+                } else {
+                    let Some((_, placement)) = placed else {
+                        continue;
+                    };
+                    if placement.out_sec == MERGE_SEC {
+                        let fragment = &merge[placement.offset as usize];
+                        context.prep.sec_shndx[fragment.outsec as usize]
+                    } else {
+                        context.prep.sec_shndx[placement.out_sec as usize]
+                    }
+                };
+                local_symbols[local_count].write((
+                    Sym {
+                        st_name: 0,
+                        st_info: plain_binding(symbol.st_info, context.opts.gnu_unique),
+                        st_other: 0,
+                        st_shndx: shndx,
+                        st_value: if symbol_type == STT_TLS {
+                            values[index] - context.prep.tls_vaddr
+                        } else {
+                            values[index]
+                        },
+                        st_size: symbol.st_size,
+                    },
+                    object.sym_name(symbol),
+                ));
+                if context.prep.record_origins {
+                    local_indices[local_count] = index as u32;
+                }
+                local_count += 1;
+            }
+            for (global_offset, symbol) in object.symbols[local_capacity..].iter().enumerate() {
+                let index = local_capacity + global_offset;
+                let symbol_type = symbol.sym_type();
+                let placed = if symbol_type == STT_SECTION {
+                    object.sym_real_shndx(index).and_then(|section_index| {
+                        placements[file_index]
+                            .get(section_index as usize)
+                            .map(|placement| (section_index, placement))
+                    })
+                } else {
+                    None
+                };
+                merge_flags[index].write(
+                    symbol_type == STT_SECTION
+                        && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+                );
+                let global_index = context.resolution.file_globals[file_index][global_offset];
+                values[index] = context.resolution.globals[global_index as usize].value;
+            }
+            // SAFETY: each slot below local_count was initialized exactly
+            // once; the MaybeUninit suffix is never exposed.
+            let local_symbols = unsafe {
+                std::slice::from_raw_parts(
+                    local_symbols.as_ptr().cast::<(Sym, &'static [u8])>(),
+                    local_count,
+                )
+            };
+            // SAFETY: the symbol loops initialize every flag slot exactly
+            // once before any per-file table is exposed.
+            let merge_flags = unsafe {
+                std::slice::from_raw_parts(merge_flags.as_ptr().cast::<bool>(), merge_flags.len())
+            };
+            (
+                &*values,
+                merge_flags,
+                local_symbols,
+                if context.prep.record_origins {
+                    &local_indices[..local_count]
+                } else {
+                    &[]
+                },
+            )
+        })
+        .collect()
+}
+
 pub fn assign_addresses(
     files: &[FileRef],
     resolution: &mut Resolution,
@@ -34,457 +595,47 @@ pub fn assign_addresses(
     folds: &[SectionFold],
 ) -> Result<Layout> {
     let Prepared {
-        layout:
-            PreparedLayout {
-                sections:
-                    PreparedSections {
-                        outsecs,
-                        placements,
-                        merge,
-                        merge_inputs,
-                        merge_writes,
-                        many_merge_frags,
-                        link_order_targets,
-                        order,
-                    },
-                metadata:
-                    PreparedMetadata {
-                        gnu_properties,
-                        gnu_property_sec,
-                        riscv_attributes,
-                        riscv_attributes_sec,
-                        build_id_sec,
-                        package_note_sec,
-                        memtag_note_sec,
-                        stack_exec,
-                    },
-                synthetic:
-                    PreparedSynthetic {
-                        got,
-                        iplt,
-                        abs64_sites,
-                        global_flags,
-                        mut dyn_info,
-                        iplt_sec,
-                        igot_sec,
-                        rela_iplt_sec,
-                        eh,
-                        eh_sec,
-                        eh_hdr_sec,
-                        got_sec,
-                        got_addr,
-                        got_base,
-                        iplt_addr,
-                        igot_addr,
-                        tls,
-                        tp_addr,
-                    },
-                image:
-                    PreparedImage {
-                        base,
-                        page,
-                        note_groups,
-                        one_segment,
-                        phnum,
-                        segments,
-                        file_data_end,
-                        relro_addr,
-                        relro_offset,
-                        relro_size,
-                    },
-                script:
-                    PreparedScript {
-                        script_writes,
-                        script_phdrs,
-                        script_regions,
-                    },
-            },
-        symbols:
-            PreparedSymbols {
-                by_name,
-                common_offsets,
-                common_sec,
-                common_sec_base,
-                vaddr,
-                script_syms,
-                rela_iplt_bounds,
-            },
+        mut layout,
+        symbols,
         emit_reloc_secs,
     } = prepare(files, resolution, bin, shape, opts, deletions)?;
-    let Options { gnu_unique, .. } = *opts;
-    let GlobalPrep {
-        image_end,
-        file_backed_end,
-        bss_start,
-        exec_end,
-        gp_anchor,
-        gp_addr,
-        emit_symtab,
-        record_origins,
-        sec_shndx,
-        bss_shndx,
-        tls_vaddr,
-    } = prepare_globals(GlobalPrepRequest {
-        vaddr,
-        base,
-        outsecs: &outsecs,
-        by_name: &by_name,
+    let prep = prepare_globals(GlobalPrepRequest {
+        vaddr: symbols.vaddr,
+        base: layout.image.base,
+        outsecs: &layout.sections.outsecs,
+        by_name: &symbols.by_name,
         opts,
         resolution,
-        dyn_info: &mut dyn_info,
-        common_sec,
-        common_sec_base,
-        common_offsets: &common_offsets,
-        order: &order,
-        tls,
+        dyn_info: &mut layout.synthetic.dyn_info,
+        common_sec: symbols.common_sec,
+        common_sec_base: symbols.common_sec_base,
+        common_offsets: &symbols.common_offsets,
+        order: &layout.sections.order,
+        tls: layout.synthetic.tls,
     });
-    let array_bounds = |name: &[u8]| -> (u64, u64) {
-        by_name
-            .get(name)
-            .map(|&i| {
-                let s = &outsecs[i as usize];
-                (s.addr, s.addr + s.size)
-            })
-            .unwrap_or((0, 0))
-    };
-
     // Each global's value depends only on read-only shared state (placements,
     // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
     // scatters across cores. On large links (100k+ globals) it is a serial
     // hotspot otherwise. The optional output record is a by-product of the
     // same pass, replacing collect_symtab's second walk.
-    type GlobalOut = (Sym, &'static [u8], Option<(u32, u32)>);
-    type FastGlobalOut = (Sym, &'static [u8]);
-    enum GlobalRecords {
-        General(Vec<Option<GlobalOut>>),
-        Fast(Vec<Option<FastGlobalOut>>),
-    }
+    let resolve_context =
+        GlobalResolveContext::new(files, &layout, &symbols, &prep, opts, deletions);
     // Giant generated symbol tables bypass machinery their regular section
     // definitions prove they cannot need.
-    let fast_regular_globals = emit_symtab
-        && !record_origins
+    let fast_regular_globals = prep.emit_symtab
+        && !prep.record_origins
         && resolution.globals.len() >= 262_144
         && deletions.is_empty();
-    // Which output section an address falls in, as a section-header index:
-    // the allocated section with the largest address not above it, provided
-    // the address is inside (its end counts — `_end` is the byte after
-    // `.bss` and ld still calls it a `.bss` symbol). TLS sections are out:
-    // their addresses are offsets into the thread image, not places.
-    // Only when there is a symbol table to put them in: `sec_shndx` is
-    // empty under `-s`.
-    let mut by_addr: Vec<(u64, u64, u16)> = order
-        .iter()
-        .map(|&i| &outsecs[i as usize])
-        .zip(order.iter())
-        .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
-        .filter(|_| !sec_shndx.is_empty())
-        .map(|(o, &i)| (o.addr, o.addr + o.size, sec_shndx[i as usize]))
-        .collect();
-    by_addr.sort_unstable();
-    let section_of_value = |v: u64| -> Option<u16> {
-        let at = by_addr.partition_point(|&(addr, _, _)| addr <= v);
-        let below = &by_addr[..at];
-        // Inside one, first. Then the one that ENDS here — `_end` is the
-        // byte after `.bss` and ld still calls it a `.bss` symbol, even when
-        // another (empty) section starts at that address. Only then the one
-        // that starts here.
-        below
-            .iter()
-            .rev()
-            .find(|&&(addr, end, _)| addr <= v && v < end)
-            .or_else(|| {
-                below
-                    .iter()
-                    .rev()
-                    .find(|&&(addr, end, _)| end == v && addr < end)
-            })
-            .or_else(|| below.iter().rev().find(|&&(addr, _, _)| addr == v))
-            .map(|&(_, _, shndx)| shndx)
-    };
-    // Names the script marked ABSOLUTE: those stay absolute wherever they
-    // land.
-    let absolute_syms: FxHashSet<&[u8]> = opts
-        .script
-        .map(|sc| {
-            sc.absolute_symbols()
-                .into_iter()
-                .map(|n| n.as_bytes())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let resolve_global = |gidx: usize, g: &mut bald_resolve::Global| -> Result<Option<GlobalOut>> {
-        let emitted = match g.def {
-            Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
-                let placed = obj
-                    .sym_real_shndx(r.sym as usize)
-                    .and_then(|x| placements[r.file as usize].get(x as usize).map(|p| (x, p)));
-                // Globals whose defining section was garbage-collected are
-                // unreferenced by construction; give them address 0.
-                if placed.is_some_and(|(_, p)| p.out_sec == DROPPED) {
-                    g.value = 0;
-                    return Ok(None);
-                }
-                g.value = section_sym_value(
-                    obj,
-                    r.file,
-                    r.sym as usize,
-                    placed,
-                    &outsecs,
-                    &merge,
-                    deletions,
-                )
-                .with_context(|| {
-                    format!(
-                        "resolving symbol {} in {}",
-                        String::from_utf8_lossy(g.name),
-                        obj.name
-                    )
-                })?;
-                // Referenced IFUNCs get a canonical .iplt stub address; the
-                // raw resolver address feeds the IRELATIVE record instead.
-                if sym.sym_type() == STT_GNU_IFUNC
-                    && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
-                {
-                    g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
-                }
-                if !emit_symtab {
-                    None
-                } else {
-                    let shndx = if sym.is_abs() {
-                        SHN_ABS
-                    } else {
-                        let (_, p) = placed.expect("resolved section definition has a section");
-                        if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
-                            return Ok(None);
-                        }
-                        if p.out_sec == MERGE_SEC {
-                            let fm = &merge[p.offset as usize];
-                            sec_shndx[fm.outsec as usize]
-                        } else {
-                            sec_shndx[p.out_sec as usize]
-                        }
-                    };
-                    Some((
-                        Sym {
-                            st_name: 0,
-                            st_info: plain_binding(sym.st_info, gnu_unique),
-                            st_other: g.visibility(),
-                            st_shndx: shndx,
-                            st_value: if sym.sym_type() == STT_TLS {
-                                g.value - tls_vaddr
-                            } else {
-                                g.value
-                            },
-                            st_size: sym.st_size,
-                        },
-                        g.name,
-                        Some((r.file, r.sym)),
-                    ))
-                }
-            }
-            Definition::Common { size, .. } => emit_symtab.then_some({
-                (
-                    Sym {
-                        st_name: 0,
-                        st_info: (STB_GLOBAL << 4) | STT_OBJECT,
-                        st_other: g.visibility(),
-                        st_shndx: bss_shndx,
-                        st_value: g.value,
-                        st_size: size,
-                    },
-                    g.name,
-                    None,
-                )
-            }),
-            Definition::Absolute(v) => {
-                g.value = v;
-                emit_symtab.then_some({
-                    (
-                        Sym {
-                            st_name: 0,
-                            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: g.visibility(),
-                            st_shndx: SHN_ABS,
-                            st_value: v,
-                            st_size: 0,
-                        },
-                        g.name,
-                        None,
-                    )
-                })
-            }
-            Definition::WeakUndef => {
-                g.value = 0;
-                // As above: a kept relocation against it needs a name.
-                (emit_symtab && opts.emit_relocs).then_some({
-                    (
-                        Sym {
-                            st_name: 0,
-                            st_info: (STB_WEAK << 4) | STT_NOTYPE,
-                            st_other: 0,
-                            st_shndx: SHN_UNDEF,
-                            st_value: 0,
-                            st_size: 0,
-                        },
-                        g.name,
-                        None,
-                    )
-                })
-            }
-            Definition::DeferredUndef => {
-                g.value = DEFERRED_VALUE;
-                None
-            }
-            Definition::Dynamic { sym_type, weak, .. } => {
-                // Canonical PLT entry for functions, .bss copy for data with
-                // direct references, 0 (GLOB_DAT slot) otherwise.
-                g.value = 0;
-                if let Some(d) = &dyn_info {
-                    if d.plt_map.contains_key(&(gidx as u32)) {
-                        g.value = d.plt_addr(&outsecs, gidx as u32);
-                    } else if let Some(&(_, addr)) =
-                        d.copies.iter().find(|(gi, _)| *gi == gidx as u32)
-                    {
-                        g.value = addr;
-                    }
-                }
-                // An import is not in the static symbol table of an ordinary
-                // link — it is in .dynsym, where the loader looks. Under
-                // --emit-relocs it has to be: a relocation the link keeps has
-                // to name the symbol it was against, and ld emits the same
-                // UND entry for exactly that reason.
-                (emit_symtab && opts.emit_relocs)
-                    .then_some({
-                        (
-                            Sym {
-                                st_name: 0,
-                                st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
-                                st_other: 0,
-                                st_shndx: SHN_UNDEF,
-                                st_value: 0,
-                                st_size: 0,
-                            },
-                            g.name,
-                            None,
-                        )
-                    })
-                    .or(None)
-            }
-            Definition::LinkerDefined => {
-                // A script assignment outranks the built-in meaning of a
-                // name: a script that says `_end = 0x8000;` means it.
-                g.value = if let Some(&v) = script_syms.get(g.name) {
-                    v
-                } else {
-                    match g.name {
-                        b"__ehdr_start" | b"__executable_start" => base,
-                        b"_edata" | b"edata" => file_backed_end,
-                        b"etext" | b"_etext" | b"__etext" => exec_end,
-                        b"__bss_start" => bss_start,
-                        b"_end" | b"end" => image_end,
-                        b"_GLOBAL_OFFSET_TABLE_" => got_base,
-                        // Offset 0 of this module's TLS block, so a local-dynamic
-                        // sequence's DTPOFF addends land on the right variable.
-                        b"_TLS_MODULE_BASE_" => tls_vaddr,
-                        // riscv64 GP anchor. GNU ld sets __global_pointer$ to
-                        // __SDATA_BEGIN__ + 0x800 so gp+/-2KiB covers it.
-                        b"__global_pointer$" => gp_anchor,
-                        b"_DYNAMIC" => array_bounds(b".dynamic").0,
-                        b"__init_array_start" => array_bounds(b".init_array").0,
-                        b"__init_array_end" => array_bounds(b".init_array").1,
-                        b"__fini_array_start" => array_bounds(b".fini_array").0,
-                        b"__fini_array_end" => array_bounds(b".fini_array").1,
-                        b"__preinit_array_start" | b"__preinit_array_end" => 0,
-                        b"__rela_iplt_start" | b"__rel_iplt_start" => rela_iplt_bounds.0,
-                        b"__rela_iplt_end" | b"__rel_iplt_end" => rela_iplt_bounds.1,
-                        n if n.starts_with(b"__start_") => array_bounds(&n[b"__start_".len()..]).0,
-                        n if n.starts_with(b"__stop_") => array_bounds(&n[b"__stop_".len()..]).1,
-                        _ => unreachable!(),
-                    }
-                };
-                emit_symtab.then(|| {
-                    (
-                        Sym {
-                            st_name: 0,
-                            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: g.visibility(),
-                            // A linker-defined symbol belongs to the section
-                            // its value falls in, as ld's does: `_text` is a
-                            // `T`, `__bss_stop` a `B`. Absolute only when
-                            // nothing contains it — or when the script said
-                            // ABSOLUTE, which is what that function is for.
-                            // The kernel's kallsyms rejects an image where a
-                            // symbol inside `.text` claims to be absolute.
-                            st_shndx: if absolute_syms.contains(g.name) {
-                                SHN_ABS
-                            } else {
-                                section_of_value(g.value).unwrap_or(SHN_ABS)
-                            },
-                            st_value: g.value,
-                            st_size: 0,
-                        },
-                        g.name,
-                        None,
-                    )
-                })
-            }
-        };
-        Ok(emitted)
-    };
-    let resolve_fast_global =
-        |gidx: usize, g: &mut bald_resolve::Global| -> Result<Option<FastGlobalOut>> {
-            if let Definition::Section(r) = g.def {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
-                let shndx = sym.st_shndx;
-                if shndx != SHN_UNDEF
-                    && shndx < SHN_LORESERVE
-                    && sym.sym_type() != STT_GNU_IFUNC
-                    && let Some(p) = placements[r.file as usize].get(shndx as usize)
-                    && p.out_sec < MERGE_SEC
-                {
-                    g.value = outsecs[p.out_sec as usize].addr + p.offset + sym.st_value;
-                    return Ok(Some((
-                        Sym {
-                            st_name: 0,
-                            st_info: plain_binding(sym.st_info, gnu_unique),
-                            st_other: g.visibility(),
-                            st_shndx: sec_shndx[p.out_sec as usize],
-                            st_value: if sym.sym_type() == STT_TLS {
-                                g.value - tls_vaddr
-                            } else {
-                                g.value
-                            },
-                            st_size: sym.st_size,
-                        },
-                        g.name,
-                    )));
-                }
-            }
-            resolve_global(gidx, g).map(|out| out.map(|(sym, name, _)| (sym, name)))
-        };
-
-    // --retain-symbols-file: the file lists the only names `.symtab` keeps.
-    // A link that asks for it is trimming a symbol table it will ship, so the
-    // set is built once and consulted from the per-file walks below.
-    let retain_set: Option<FxHashSet<&[u8]>> = opts
-        .retain_symbols
-        .as_ref()
-        .map(|names| names.iter().map(|n| n.as_slice()).collect());
-
-    let mut global_records = if emit_symtab {
+    let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {
             GlobalRecords::Fast(collect_global_records(
                 &mut resolution.globals,
-                resolve_fast_global,
+                |index, global| resolve_context.resolve_fast(index, global),
             )?)
         } else {
             GlobalRecords::General(collect_global_records(
                 &mut resolution.globals,
-                resolve_global,
+                |index, global| resolve_context.resolve_general(index, global),
             )?)
         }
     } else {
@@ -495,19 +646,25 @@ pub fn assign_addresses(
             .globals
             .par_iter_mut()
             .enumerate()
-            .for_each(|(gidx, g)| {
-                if let Err(e) = resolve_global(gidx, g) {
+            .for_each(|(index, global)| {
+                if let Err(error) = resolve_context.resolve_general(index, global) {
                     *val_err
                         .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
                 }
             });
-        if let Some(e) = val_err.into_inner().unwrap() {
-            return Err(e);
+        if let Some(error) = val_err.into_inner().unwrap() {
+            return Err(error);
         }
         GlobalRecords::General(Vec::new())
     };
+    drop(resolve_context);
 
+    // --retain-symbols-file: the file lists the only names `.symtab` keeps.
+    let retain_set: Option<FxHashSet<&[u8]>> = opts
+        .retain_symbols
+        .as_ref()
+        .map(|names| names.iter().map(Vec::as_slice).collect());
     if let Some(retain) = &retain_set {
         // A global that a kept relocation names stays whichever way the file
         // votes: the record has to point at a symbol, and ld keeps the ones
@@ -515,56 +672,34 @@ pub fn assign_addresses(
         // dropped local's relocation is described by its section and an
         // offset within it, exactly as a compiler temporary's already is.
         let needed = if opts.emit_relocs {
-            relocation_globals(files, &placements, resolution)?
+            relocation_globals(files, &layout.sections.placements, resolution)?
         } else {
             Vec::new()
         };
-        let keep = |gidx: usize, sym: &Sym, name: &[u8]| {
-            // An undefined symbol names something this link did not define;
-            // dropping it would leave the reference unattributable, and ld
-            // keeps those too.
-            sym.is_undef() || retain.contains(name) || needed.get(gidx).copied().unwrap_or(false)
-        };
-        match &mut global_records {
-            GlobalRecords::General(records) => {
-                for (gidx, record) in records.iter_mut().enumerate() {
-                    if record.as_ref().is_some_and(|(s, n, _)| !keep(gidx, s, n)) {
-                        *record = None;
-                    }
-                }
-            }
-            GlobalRecords::Fast(records) => {
-                for (gidx, record) in records.iter_mut().enumerate() {
-                    if record.as_ref().is_some_and(|(s, n)| !keep(gidx, s, n)) {
-                        *record = None;
-                    }
-                }
-            }
-        }
+        filter_global_records(&mut global_records, retain, &needed);
     }
-    let global_records = global_records;
-
-    // --- Precompute every symbol's value per file (parallel). The relocation
-    // loop then never touches a hash map: locals are computed from placements,
-    // globals are a single indexed load.
-    // Alongside each value, precompute whether the symbol is a section symbol
-    // pointing into a SHF_MERGE output section. The apply pass tests this for
-    // every relocation (section-relative relocations dominate), and the direct
-    // form is three loads including a nested `placements` index; a per-symbol
-    // flag collapses it to one. The addend still selects the fragment at apply
-    // time, so only the *predicate* is precomputed here, not the value.
+    let file_symbol_context = FileSymbolContext {
+        files,
+        resolution,
+        layout: &layout,
+        prep: &prep,
+        opts,
+        deletions,
+        retain: retain_set.as_ref(),
+    };
     // Compact globals concurrently with the per-file value/local-symbol
     // pass. Both are stable indexed scatters, preserving the established
     // file-then-resolution output order byte for byte.
     let ((global_syms, global_origins), per_file) = rayon::join(
         || {
-            if !emit_symtab {
+            if !prep.emit_symtab {
                 return (Vec::new(), Vec::new());
             }
             match &global_records {
                 GlobalRecords::General(records) => {
-                    compact_global_records(records, record_origins, |(sym, name, origin)| {
-                        ((sym, name), origin)
+                    compact_global_records(records, prep.record_origins, |record| {
+                        let (symbol, name, origin) = record;
+                        ((symbol, name), origin)
                     })
                 }
                 GlobalRecords::Fast(records) => {
@@ -572,165 +707,17 @@ pub fn assign_addresses(
                 }
             }
         },
-        || {
-            files
-                .par_iter()
-                .enumerate()
-                .map(|(file_idx, obj)| {
-                    // Arena-backed: these tables live for the rest of the link, so a
-                    // malloc/free pair per file is pure overhead.
-                    let vals = arena_slice_zeroed::<u64>(obj.symbols.len());
-                    let mflags = arena_slice_uninit::<bool>(obj.symbols.len());
-                    let local_cap = obj.first_global.min(obj.symbols.len());
-                    let local_out = if emit_symtab {
-                        arena_slice_uninit::<(Sym, &'static [u8])>(local_cap)
-                    } else {
-                        &mut []
-                    };
-                    let idxs = if record_origins {
-                        arena_slice_zeroed::<u32>(local_cap)
-                    } else {
-                        &mut []
-                    };
-                    let mut nlocal = 0usize;
-                    // The ELF symbol table is already partitioned at
-                    // first_global. Keep locals and globals in separate hot
-                    // loops so neither pays repeated boundary tests or carries
-                    // the other class's value/symtab branches.
-                    for (i, sym) in obj.symbols[..local_cap].iter().enumerate() {
-                        let ty = sym.sym_type();
-                        let undef = sym.is_undef();
-                        let placed = obj
-                            .sym_real_shndx(i)
-                            .and_then(|x| placements[file_idx].get(x as usize).map(|p| (x, p)));
-                        mflags[i].write(
-                            ty == STT_SECTION
-                                && placed.is_some_and(|(_, p)| p.out_sec == MERGE_SEC),
-                        );
-                        // Locals in dropped or eh-frame sections keep value 0;
-                        // relocations against them only occur from sections we also
-                        // dropped. The same predicate excludes them from .symtab,
-                        // so compute it once before either consumer.
-                        let dropped = placed.is_some_and(|(_, p)| {
-                            p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC
-                        });
-                        if !undef && !dropped {
-                            vals[i] = section_sym_value(
-                                obj,
-                                file_idx as u32,
-                                i,
-                                placed,
-                                &outsecs,
-                                &merge,
-                                deletions,
-                            )
-                            .unwrap_or(0);
-                            if ty == STT_GNU_IFUNC
-                                && let Some(&slot) =
-                                    iplt.slots.get(&GotTarget::Local(file_idx as u32, i as u32))
-                            {
-                                vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
-                            }
-                        }
-                        if !emit_symtab || ty == STT_SECTION || undef || dropped {
-                            continue;
-                        }
-                        let name_tail = obj.sym_name_tail(sym);
-                        if name_tail.first().copied().unwrap_or(0) == 0
-                            || name_tail.starts_with(b".L")
-                        {
-                            continue;
-                        }
-                        if retain_set
-                            .as_ref()
-                            .is_some_and(|retain| !retain.contains(name_tail))
-                        {
-                            continue;
-                        }
-                        let shndx = if sym.is_abs() {
-                            SHN_ABS
-                        } else {
-                            let Some((_, p)) = placed else {
-                                continue;
-                            };
-                            if p.out_sec == MERGE_SEC {
-                                let fm = &merge[p.offset as usize];
-                                sec_shndx[fm.outsec as usize]
-                            } else {
-                                sec_shndx[p.out_sec as usize]
-                            }
-                        };
-                        local_out[nlocal].write((
-                            Sym {
-                                st_name: 0,
-                                st_info: plain_binding(sym.st_info, gnu_unique),
-                                st_other: 0,
-                                st_shndx: shndx,
-                                st_value: if ty == STT_TLS {
-                                    vals[i] - tls_vaddr
-                                } else {
-                                    vals[i]
-                                },
-                                st_size: sym.st_size,
-                            },
-                            obj.sym_name(sym),
-                        ));
-                        if record_origins {
-                            idxs[nlocal] = i as u32;
-                        }
-                        nlocal += 1;
-                    }
-                    for (gi, sym) in obj.symbols[local_cap..].iter().enumerate() {
-                        let i = local_cap + gi;
-                        let ty = sym.sym_type();
-                        // Ordinary globals only copy their resolved value.
-                        // STT_SECTION globals additionally need the merge flag
-                        // consumed by the relocation applier.
-                        let placed = if ty == STT_SECTION {
-                            obj.sym_real_shndx(i)
-                                .and_then(|x| placements[file_idx].get(x as usize).map(|p| (x, p)))
-                        } else {
-                            None
-                        };
-                        mflags[i].write(
-                            ty == STT_SECTION
-                                && placed.is_some_and(|(_, p)| p.out_sec == MERGE_SEC),
-                        );
-                        let gidx = resolution.file_globals[file_idx][gi];
-                        vals[i] = resolution.globals[gidx as usize].value;
-                    }
-                    // SAFETY: each slot below nlocal was initialized exactly
-                    // once; the MaybeUninit suffix is never exposed.
-                    let local_out = unsafe {
-                        std::slice::from_raw_parts(
-                            local_out.as_ptr().cast::<(Sym, &'static [u8])>(),
-                            nlocal,
-                        )
-                    };
-                    // SAFETY: the symbol loop initializes every flag slot
-                    // exactly once before any per-file table is exposed.
-                    let mflags = unsafe {
-                        std::slice::from_raw_parts(mflags.as_ptr().cast::<bool>(), mflags.len())
-                    };
-                    (
-                        &*vals,
-                        mflags,
-                        local_out,
-                        if record_origins { &idxs[..nlocal] } else { &[] },
-                    )
-                })
-                .collect::<Vec<_>>()
-        },
+        || build_file_symbols(&file_symbol_context),
     );
     let mut values = Vec::with_capacity(per_file.len());
     let mut merge_sym = Vec::with_capacity(per_file.len());
     let mut local_chunks: Vec<&'static [(Sym, &'static [u8])]> =
-        Vec::with_capacity(if emit_symtab { per_file.len() } else { 0 });
-    let mut local_idxs = Vec::with_capacity(if emit_symtab { per_file.len() } else { 0 });
+        Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
+    let mut local_idxs = Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     for (vals, mflags, locals, idxs) in per_file {
         values.push(vals);
         merge_sym.push(mflags);
-        if emit_symtab {
+        if prep.emit_symtab {
             local_chunks.push(locals);
             local_idxs.push(idxs);
         }
@@ -747,15 +734,15 @@ pub fn assign_addresses(
         resolution,
         deletions,
         emit_reloc_secs: &emit_reloc_secs,
-        emit_symtab,
-        outsecs: &outsecs,
-        order: &order,
-        sec_shndx: &sec_shndx,
+        emit_symtab: prep.emit_symtab,
+        outsecs: &layout.sections.outsecs,
+        order: &layout.sections.order,
+        sec_shndx: &prep.sec_shndx,
         local_chunks: &local_chunks,
         local_idxs: &local_idxs,
         global_present: &global_present,
-        placements: &placements,
-        merge: &merge,
+        placements: &layout.sections.placements,
+        merge: &layout.sections.merge,
     })?;
     if let Some(section_syms) = section_syms {
         local_chunks.push(Box::leak(section_syms.into_boxed_slice()));
@@ -767,65 +754,7 @@ pub fn assign_addresses(
         opts,
         deletions,
         folds,
-        prepared: PreparedLayout {
-            sections: PreparedSections {
-                outsecs,
-                placements,
-                merge,
-                merge_inputs,
-                merge_writes,
-                many_merge_frags,
-                link_order_targets,
-                order,
-            },
-            metadata: PreparedMetadata {
-                gnu_properties,
-                gnu_property_sec,
-                riscv_attributes,
-                riscv_attributes_sec,
-                build_id_sec,
-                package_note_sec,
-                memtag_note_sec,
-                stack_exec,
-            },
-            synthetic: PreparedSynthetic {
-                got,
-                iplt,
-                abs64_sites,
-                global_flags,
-                dyn_info,
-                iplt_sec,
-                igot_sec,
-                rela_iplt_sec,
-                eh,
-                eh_sec,
-                eh_hdr_sec,
-                got_sec,
-                got_addr,
-                got_base,
-                iplt_addr,
-                igot_addr,
-                tls,
-                tp_addr,
-            },
-            image: PreparedImage {
-                base,
-                page,
-                note_groups,
-                one_segment,
-                phnum,
-                segments,
-                file_data_end,
-                relro_addr,
-                relro_offset,
-                relro_size,
-            },
-            script: PreparedScript {
-                script_writes,
-                script_phdrs,
-                script_regions,
-            },
-        },
+        prepared: layout,
         local_chunks,
         global_syms,
         local_idxs,
@@ -833,6 +762,6 @@ pub fn assign_addresses(
         emit_relocs,
         values,
         merge_sym,
-        gp_addr,
+        gp_addr: prep.gp_addr,
     })
 }
