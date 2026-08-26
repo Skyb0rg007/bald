@@ -19,20 +19,20 @@ pub fn handle<I: Iterator<Item = &'static str>>(
         // ---- gold's spellings.
         //
         // Real requests bald can carry out with what it has.
-        "--no-pic-executable" => state.pie = false,
+        "--no-pic-executable" => state.elf_layout.pie = false,
         "--thread-count" => {
-            state.threads = Some(
+            state.common.threads = Some(
                 parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize,
             );
         }
         s if s.starts_with("--thread-count=") => {
-            state.threads = Some(
+            state.common.threads = Some(
                 parse_u64(&s["--thread-count=".len()..])
                     .map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize,
             );
         }
         "--spare-dynamic-tags" => {
-            state.spare_dynamic_tags =
+            state.elf_link.spare_dynamic_tags =
                 parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--spare-dynamic-tags: {e}"))?;
         }
         // Advisory, or a description of what bald does anyway: gold's
@@ -251,14 +251,14 @@ pub fn handle<I: Iterator<Item = &'static str>>(
         // Call-graph ordering: hot callers and callees onto the same
         // pages. lld's default is on, and a link whose objects carry no
         // profile never notices.
-        "--call-graph-profile-sort" => state.call_graph_profile_sort = true,
-        "--no-call-graph-profile-sort" => state.call_graph_profile_sort = false,
+        "--call-graph-profile-sort" => state.optimization.call_graph_profile_sort = true,
+        "--no-call-graph-profile-sort" => state.optimization.call_graph_profile_sort = false,
         s if s.starts_with("--call-graph-profile-sort=") => {
             // lld names its clustering algorithms here. bald has one,
             // C^3, which is what `hfsort` selects there.
             match &s["--call-graph-profile-sort=".len()..] {
-                "none" => state.call_graph_profile_sort = false,
-                "hfsort" | "c3" => state.call_graph_profile_sort = true,
+                "none" => state.optimization.call_graph_profile_sort = false,
+                "hfsort" | "c3" => state.optimization.call_graph_profile_sort = true,
                 other => bail!(
                     "--call-graph-profile-sort={other} is not implemented: \
                          bald sorts with C^3 (`hfsort`) or not at all (`none`)"
@@ -273,7 +273,7 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             note_aux_file(&path);
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
-            state.aux_hash = state.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
+            state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
             for (n, line) in text.lines().enumerate() {
                 let line = line.trim();
                 if line.is_empty() || line.starts_with('#') {
@@ -285,30 +285,37 @@ pub fn handle<I: Iterator<Item = &'static str>>(
                         let weight = count.parse::<u64>().map_err(|e| {
                             anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1)
                         })?;
-                        state
-                            .call_graph_order
-                            .push((from.to_string(), to.to_string(), weight));
+                        state.optimization.call_graph_order.push((
+                            from.to_string(),
+                            to.to_string(),
+                            weight,
+                        ));
                     }
                     _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
                 }
             }
         }
         "--print-symbol-order" => {
-            state.print_symbol_order = Some(PathBuf::from(next(arg)?.to_string()))
+            state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?.to_string()))
         }
         s if s.starts_with("--print-symbol-order=") => {
-            state.print_symbol_order = Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
+            state.diagnostics.print_symbol_order =
+                Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
         }
         s if s.starts_with("--remap-inputs=") => state
+            .optimization
             .remap_inputs
             .push(parse_remap_rule(&s["--remap-inputs=".len()..])?),
-        "--remap-inputs" => state.remap_inputs.push(parse_remap_rule(next(arg)?)?),
+        "--remap-inputs" => state
+            .optimization
+            .remap_inputs
+            .push(parse_remap_rule(next(arg)?)?),
         // One rule per line, blank lines and `#` comments skipped: the
         // form a build system generates.
         s if s.starts_with("--remap-inputs-file=") => read_remap_file(
             &s["--remap-inputs-file=".len()..],
-            &mut state.remap_inputs,
-            &mut state.aux_hash,
+            &mut state.optimization.remap_inputs,
+            &mut state.common.aux_hash,
         )?,
         s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
             bail!(
@@ -328,103 +335,115 @@ pub fn handle<I: Iterator<Item = &'static str>>(
         // --oformat binary writes the image instead of an ELF around it;
         // every other format name is the ELF bald already writes, and a
         // name for another target is an error rather than a surprise.
-        "--oformat" => state.oformat_binary = check_oformat(next("--oformat")?)?,
+        "--oformat" => state.optimization.oformat_binary = check_oformat(next("--oformat")?)?,
         s if s.starts_with("--oformat=") => {
-            state.oformat_binary = check_oformat(&s["--oformat=".len()..])?
+            state.optimization.oformat_binary = check_oformat(&s["--oformat=".len()..])?
         }
-        "--print-memory-usage" => state.print_memory_usage = true,
-        "-y" | "--trace-symbol" => state.trace_symbols.push(next(arg)?.to_string()),
+        "--print-memory-usage" => state.optimization.print_memory_usage = true,
+        "-y" | "--trace-symbol" => state.diagnostics.trace_symbols.push(next(arg)?.to_string()),
         s if s.starts_with("--trace-symbol=") => state
+            .diagnostics
             .trace_symbols
             .push(s["--trace-symbol=".len()..].to_string()),
-        s if s.starts_with("-y") && s.len() > 2 => state.trace_symbols.push(s[2..].to_string()),
-        "--cref" => state.cref = true,
-        "--emit-relocs" | "-q" => state.emit_relocs = true,
-        "--check-sections" => state.check_sections = true,
-        "--no-check-sections" => state.check_sections = false,
-        "--gc-sections" => state.gc_sections = true,
-        "--icf=all" => state.icf = IcfArg::All,
-        "--icf=safe" => state.icf = IcfArg::Safe,
-        "--icf=none" | "--no-icf" => state.icf = IcfArg::None,
+        s if s.starts_with("-y") && s.len() > 2 => {
+            state.diagnostics.trace_symbols.push(s[2..].to_string())
+        }
+        "--cref" => state.diagnostics.cref = true,
+        "--emit-relocs" | "-q" => state.optimization.emit_relocs = true,
+        "--check-sections" => state.optimization.check_sections = true,
+        "--no-check-sections" => state.optimization.check_sections = false,
+        "--gc-sections" => state.elf_layout.gc_sections = true,
+        "--icf=all" => state.common.icf = IcfArg::All,
+        "--icf=safe" => state.common.icf = IcfArg::Safe,
+        "--icf=none" | "--no-icf" => state.common.icf = IcfArg::None,
         "--icf" => {
             let m = next(arg)?;
-            state.icf = match m {
+            state.common.icf = match m {
                 "all" => IcfArg::All,
                 "safe" => IcfArg::Safe,
                 "none" => IcfArg::None,
                 other => bail!("unknown --icf mode: {other}"),
             }
         }
-        "--no-gc-sections" => state.gc_sections = false,
+        "--no-gc-sections" => state.elf_layout.gc_sections = false,
         s if s.starts_with("--build-id=") => {
-            state.build_id = parse_build_id(&s["--build-id=".len()..])?
+            state.elf_layout.build_id = parse_build_id(&s["--build-id=".len()..])?
         }
         s if s.starts_with("-plugin-opt=") => {
             state
+                .elf_link
                 .plugin_opts
                 .push(s["-plugin-opt=".len()..].to_string());
         }
         s if s.starts_with("--hash-style=") || s.starts_with("-hash-style=") => {
-            state.hash_style = parse_hash_style(s.rsplit_once('=').unwrap().1)?;
+            state.elf_layout.hash_style = parse_hash_style(s.rsplit_once('=').unwrap().1)?;
         }
         s if s.starts_with("--sysroot=") => {
-            state.sysroot = Some(PathBuf::from(&s["--sysroot=".len()..]))
+            state.elf_link.sysroot = Some(PathBuf::from(&s["--sysroot=".len()..]))
         }
         s if s.starts_with("-dynamic-linker=") => {}
-        s if s.starts_with("-o") && s.len() > 2 => state.output = PathBuf::from(&s[2..]),
+        s if s.starts_with("-o") && s.len() > 2 => state.common.output = PathBuf::from(&s[2..]),
         s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
-            state.entry = s[2..].to_string();
+            state.common.entry = s[2..].to_string();
         }
-        s if s.starts_with("--entry=") => state.entry = s["--entry=".len()..].to_string(),
+        s if s.starts_with("--entry=") => state.common.entry = s["--entry=".len()..].to_string(),
         s if s.starts_with("--version-script=") => load_version_script(
             &s["--version-script=".len()..],
-            &mut state.version_text,
-            &mut state.aux_hash,
+            &mut state.elf_dynamic.version_text,
+            &mut state.common.aux_hash,
         )?,
         s if s.starts_with("--dynamic-list=") => {
             load_dynamic_list(
                 &s["--dynamic-list=".len()..],
-                &mut state.dynamic_list,
-                &mut state.aux_hash,
+                &mut state.elf_dynamic.dynamic_list,
+                &mut state.common.aux_hash,
             )?;
-            state.dynamic_list_symbolic = true;
-            state.dynamic_list_explicit = true;
+            state.elf_dynamic.dynamic_list_symbolic = true;
+            state.elf_dynamic.dynamic_list_explicit = true;
         }
         s if s.starts_with("--export-dynamic-symbol-list=") => {
             load_dynamic_list(
                 &s["--export-dynamic-symbol-list=".len()..],
-                &mut state.dynamic_list,
-                &mut state.aux_hash,
+                &mut state.elf_dynamic.dynamic_list,
+                &mut state.common.aux_hash,
             )?;
-            state.dynamic_list_explicit = true;
+            state.elf_dynamic.dynamic_list_explicit = true;
         }
         s if s.starts_with("--export-dynamic-symbol=") => {
             state
+                .elf_dynamic
                 .dynamic_list
                 .get_or_insert_with(Default::default)
                 .add_str(&s["--export-dynamic-symbol=".len()..]);
-            state.dynamic_list_explicit = true;
+            state.elf_dynamic.dynamic_list_explicit = true;
         }
-        s if s.starts_with("--wrap=") => state.wrap.push(s["--wrap=".len()..].to_string()),
-        s if s.starts_with("--undefined=") => {
-            state.undefined.push(s["--undefined=".len()..].to_string())
-        }
+        s if s.starts_with("--wrap=") => state
+            .elf_dynamic
+            .wrap
+            .push(s["--wrap=".len()..].to_string()),
+        s if s.starts_with("--undefined=") => state
+            .elf_dynamic
+            .undefined
+            .push(s["--undefined=".len()..].to_string()),
         s if s.starts_with("--require-defined=") => state
+            .elf_dynamic
             .undefined
             .push(s["--require-defined=".len()..].to_string()),
         s if s.starts_with("--exclude-libs=") => {
-            state.exclude_libs.extend(
+            state.elf_dynamic.exclude_libs.extend(
                 s["--exclude-libs=".len()..]
                     .split([',', ':'])
                     .map(str::to_string),
             );
         }
-        s if s.starts_with("-Map=") => state.map_file = Some(PathBuf::from(&s["-Map=".len()..])),
-        s if s.starts_with("-init=") => state.init = Some(s["-init=".len()..].to_string()),
-        s if s.starts_with("-fini=") => state.fini = Some(s["-fini=".len()..].to_string()),
+        s if s.starts_with("-Map=") => {
+            state.common.map_file = Some(PathBuf::from(&s["-Map=".len()..]))
+        }
+        s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
+        s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
         s if s.starts_with("--defsym=") => match parse_defsym(&s["--defsym=".len()..])? {
-            (n, DefsymRhs::Abs(v)) => state.defsyms.push((n, v)),
-            (n, DefsymRhs::Alias(a)) => state.defsym_aliases.push((n, a)),
+            (n, DefsymRhs::Abs(v)) => state.elf_dynamic.defsyms.push((n, v)),
+            (n, DefsymRhs::Alias(a)) => state.elf_dynamic.defsym_aliases.push((n, a)),
         },
         // Linker -O level and debug-section compression don't affect output
         // correctness for bald; accept and ignore.
@@ -434,29 +453,33 @@ pub fn handle<I: Iterator<Item = &'static str>>(
         // means zlib (GNU ld's default). The deprecated .zdebug_ zlib-gnu
         // (and anything unrecognized) falls back to no compression —
         // opt-in and correctness-preserving to leave debug sections raw.
-        "--compress-debug-sections" => state.compress_debug = DebugCompress::Zlib,
+        "--compress-debug-sections" => state.elf_layout.compress_debug = DebugCompress::Zlib,
         s if s.starts_with("--compress-debug-sections=") => {
-            state.compress_debug = match &s["--compress-debug-sections=".len()..] {
+            state.elf_layout.compress_debug = match &s["--compress-debug-sections=".len()..] {
                 "zlib" => DebugCompress::Zlib,
                 "zstd" => DebugCompress::Zstd,
                 _ => DebugCompress::None,
             };
         }
         s if s.starts_with("--sort-section") => {}
-        s if s.starts_with("-rpath=") => state.rpath.push(s["-rpath=".len()..].to_string()),
-        s if s.starts_with("--rpath=") => state.rpath.push(s["--rpath=".len()..].to_string()),
+        s if s.starts_with("-rpath=") => state.common.rpath.push(s["-rpath=".len()..].to_string()),
+        s if s.starts_with("--rpath=") => {
+            state.common.rpath.push(s["--rpath=".len()..].to_string())
+        }
         s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => {}
-        s if s.starts_with("-soname=") => state.soname = Some(s["-soname=".len()..].to_string()),
+        s if s.starts_with("-soname=") => {
+            state.common.soname = Some(s["-soname=".len()..].to_string())
+        }
         // -Ttext-segment=<addr> / -Ttext-segment <addr>: set the load
         // address of the first (text) segment for a non-PIE image.
         "-Ttext-segment" => {
-            state.image_base = Some(
+            state.common.image_base = Some(
                 parse_u64(next("-Ttext-segment")?)
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
         }
         s if s.starts_with("-Ttext-segment=") => {
-            state.image_base = Some(
+            state.common.image_base = Some(
                 parse_u64(&s["-Ttext-segment=".len()..])
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
@@ -471,24 +494,24 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             apply_linker_script(
                 path,
                 LinkerScriptState {
-                    sections: &mut state.script_sections,
-                    entry: &mut state.script_entry,
-                    lib_dirs: &mut state.lib_dirs,
-                    aux_hash: &mut state.aux_hash,
-                    format: &mut state.script_format,
-                    output: &mut state.output_from_script,
-                    startup: &mut state.startup_file,
-                    externs: &mut state.undefined,
-                    force_common: &mut state.force_common,
-                    inhibit_common: &mut state.inhibit_common,
-                    version_text: &mut state.version_text,
-                    no_cross_refs: &mut state.no_cross_refs,
-                    inputs: &mut state.inputs,
+                    sections: &mut state.script.script_sections,
+                    entry: &mut state.script.script_entry,
+                    lib_dirs: &mut state.input.lib_dirs,
+                    aux_hash: &mut state.common.aux_hash,
+                    format: &mut state.script.script_format,
+                    output: &mut state.script.output_from_script,
+                    startup: &mut state.script.startup_file,
+                    externs: &mut state.elf_dynamic.undefined,
+                    force_common: &mut state.elf_link.force_common,
+                    inhibit_common: &mut state.elf_link.inhibit_common,
+                    version_text: &mut state.elf_dynamic.version_text,
+                    no_cross_refs: &mut state.elf_link.no_cross_refs,
+                    inputs: &mut state.input.inputs,
                 },
                 ScriptInputMode {
-                    as_needed: state.as_needed,
-                    whole_archive: state.whole_archive,
-                    link_static: state.link_static,
+                    as_needed: state.input.as_needed,
+                    whole_archive: state.input.whole_archive,
+                    link_static: state.input.link_static,
                 },
             )?;
         }
@@ -503,24 +526,24 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             apply_linker_script(
                 path,
                 LinkerScriptState {
-                    sections: &mut state.script_sections,
-                    entry: &mut state.script_entry,
-                    lib_dirs: &mut state.lib_dirs,
-                    aux_hash: &mut state.aux_hash,
-                    format: &mut state.script_format,
-                    output: &mut state.output_from_script,
-                    startup: &mut state.startup_file,
-                    externs: &mut state.undefined,
-                    force_common: &mut state.force_common,
-                    inhibit_common: &mut state.inhibit_common,
-                    version_text: &mut state.version_text,
-                    no_cross_refs: &mut state.no_cross_refs,
-                    inputs: &mut state.inputs,
+                    sections: &mut state.script.script_sections,
+                    entry: &mut state.script.script_entry,
+                    lib_dirs: &mut state.input.lib_dirs,
+                    aux_hash: &mut state.common.aux_hash,
+                    format: &mut state.script.script_format,
+                    output: &mut state.script.output_from_script,
+                    startup: &mut state.script.startup_file,
+                    externs: &mut state.elf_dynamic.undefined,
+                    force_common: &mut state.elf_link.force_common,
+                    inhibit_common: &mut state.elf_link.inhibit_common,
+                    version_text: &mut state.elf_dynamic.version_text,
+                    no_cross_refs: &mut state.elf_link.no_cross_refs,
+                    inputs: &mut state.input.inputs,
                 },
                 ScriptInputMode {
-                    as_needed: state.as_needed,
-                    whole_archive: state.whole_archive,
-                    link_static: state.link_static,
+                    as_needed: state.input.as_needed,
+                    whole_archive: state.input.whole_archive,
+                    link_static: state.input.link_static,
                 },
             )?;
         }
@@ -528,58 +551,60 @@ pub fn handle<I: Iterator<Item = &'static str>>(
         // subsystem and can set its optional-header version in one form.
         "--subsystem" => {
             let (name, version) = parse_pe_subsystem(next("--subsystem")?)?;
-            state.subsystem = Some(name);
+            state.pe.subsystem = Some(name);
             if let Some(version) = version {
-                state.pe_subsystem_version = version;
+                state.pe.subsystem_version = version;
             }
         }
         s if s.starts_with("--subsystem=") => {
             let (name, version) = parse_pe_subsystem(&s["--subsystem=".len()..])?;
-            state.subsystem = Some(name);
+            state.pe.subsystem = Some(name);
             if let Some(version) = version {
-                state.pe_subsystem_version = version;
+                state.pe.subsystem_version = version;
             }
         }
-        s if s.starts_with("--soname=") => state.soname = Some(s["--soname=".len()..].to_string()),
-        s if s.starts_with("-h") && s.len() > 2 => state.soname = Some(s[2..].to_string()),
-        s if s.starts_with("-F") => state.framework_dirs.push(PathBuf::from(&s[2..])),
-        s if s.starts_with("-L") => state.lib_dirs.push(PathBuf::from(&s[2..])),
-        s if s.starts_with("-l") => state.inputs.push(Input {
+        s if s.starts_with("--soname=") => {
+            state.common.soname = Some(s["--soname=".len()..].to_string())
+        }
+        s if s.starts_with("-h") && s.len() > 2 => state.common.soname = Some(s[2..].to_string()),
+        s if s.starts_with("-F") => state.input.framework_dirs.push(PathBuf::from(&s[2..])),
+        s if s.starts_with("-L") => state.input.lib_dirs.push(PathBuf::from(&s[2..])),
+        s if s.starts_with("-l") => state.input.inputs.push(Input {
             kind: InputKind::Lib(s[2..].to_string()),
             direct: false,
-            as_needed: state.as_needed,
+            as_needed: state.input.as_needed,
             weak: false,
-            whole_archive: state.whole_archive,
-            link_static: state.link_static,
-            binary: state.binary_format,
-            lazy: state.lazy_objects,
+            whole_archive: state.input.whole_archive,
+            link_static: state.input.link_static,
+            binary: state.input.binary_format,
+            lazy: state.input.lazy_objects,
         }),
         // POSIX end of options: everything after it is a file, whatever
         // it looks like.
         "--" => {
             for rest in argv.by_ref() {
-                state.inputs.push(Input {
+                state.input.inputs.push(Input {
                     kind: InputKind::File(rest),
                     direct: true,
-                    as_needed: state.as_needed,
+                    as_needed: state.input.as_needed,
                     weak: false,
-                    whole_archive: state.whole_archive,
-                    link_static: state.link_static,
-                    binary: state.binary_format,
-                    lazy: state.lazy_objects,
+                    whole_archive: state.input.whole_archive,
+                    link_static: state.input.link_static,
+                    binary: state.input.binary_format,
+                    lazy: state.input.lazy_objects,
                 });
             }
         }
         s if s.starts_with('-') => bail!("unknown flag: {s}"),
-        _ => state.inputs.push(Input {
+        _ => state.input.inputs.push(Input {
             kind: InputKind::File(arg),
             direct: true,
-            as_needed: state.as_needed,
+            as_needed: state.input.as_needed,
             weak: false,
-            whole_archive: state.whole_archive,
-            link_static: state.link_static,
-            binary: state.binary_format,
-            lazy: state.lazy_objects,
+            whole_archive: state.input.whole_archive,
+            link_static: state.input.link_static,
+            binary: state.input.binary_format,
+            lazy: state.input.lazy_objects,
         }),
     }
     Ok(true)

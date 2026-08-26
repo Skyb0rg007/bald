@@ -18,7 +18,7 @@ pub fn handle<I: Iterator<Item = &'static str>>(
     match arg {
             // -Bgroup: the loader resolves this object's references inside
             // its own dependency group first.
-            "-Bgroup" => state.z.flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
+            "-Bgroup" => state.elf_link.z.flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
             // A linker optimization level; bald has one setting, its best.
             "-O" => {
                 next("-O")?;
@@ -30,29 +30,29 @@ pub fn handle<I: Iterator<Item = &'static str>>(
                 println!("bald: no target-specific options; see --help");
                 std::process::exit(0);
             }
-            "-w" | "--no-warnings" => state.no_warnings = true,
-            "--verbose" => state.verbose = true,
-            s if s.starts_with("--verbose=") => state.verbose = true,
+            "-w" | "--no-warnings" => state.common.no_warnings = true,
+            "--verbose" => state.elf_link.verbose = true,
+            s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
             // --gc-sections normally keeps a shared library's exports alive;
             // this asks for the same in an executable.
-            "--gc-keep-exported" => state.gc_keep_exported = true,
+            "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
             "--ignore-unresolved-symbol" => {
-                state.ignore_unresolved.push(next(arg)?.to_string())
+                state.elf_link.ignore_unresolved.push(next(arg)?.to_string())
             }
             s if s.starts_with("--ignore-unresolved-symbol=") => {
-                state.ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
+                state.elf_link.ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
             }
             // -d/-dc/-dp: allocate commons even in a link that would leave
             // them tentative. bald's own spelling is
             // --force-common-allocation.
-            "--default-symver" => state.default_symver = true,
-            "-d" | "-dc" | "-dp" | "--define-common" => state.force_common = true,
-            "--no-define-common" => state.inhibit_common = true,
+            "--default-symver" => state.elf_link.default_symver = true,
+            "-d" | "-dc" | "-dp" | "--define-common" => state.elf_link.force_common = true,
+            "--no-define-common" => state.elf_link.inhibit_common = true,
             // The default: locals are kept unless -X/-x says otherwise.
             "--discard-none" => {}
             // ld's other spelling for --dynamic-linker.
-            "-I" => state.dynamic_linker = next("-I")?.to_string(),
-            s if s.starts_with("-I") && s.len() > 2 => state.dynamic_linker = s[2..].to_string(),
+            "-I" => state.elf_layout.dynamic_linker = next("-I")?.to_string(),
+            s if s.starts_with("-I") && s.len() > 2 => state.elf_layout.dynamic_linker = s[2..].to_string(),
             // The format this link would write. bald takes the architecture
             // from the objects, which are not open yet, so this is the
             // default — the target it was built for — as ld's is.
@@ -70,30 +70,30 @@ pub fn handle<I: Iterator<Item = &'static str>>(
                 std::process::exit(0);
             }
             "--print-sysroot" => {
-                println!("{}", state.sysroot.as_deref().unwrap_or(Path::new("")).display());
+                println!("{}", state.elf_link.sysroot.as_deref().unwrap_or(Path::new("")).display());
                 std::process::exit(0);
             }
-            "--print-gc-sections" => state.print_gc_sections = true,
-            "--no-print-gc-sections" => state.print_gc_sections = false,
-            "--fatal-warnings" => state.fatal_warnings = true,
-            "--no-fatal-warnings" => state.fatal_warnings = false,
-            "--retain-symbols-file" => state.retain_symbols = Some(read_symbol_list(next(arg)?)?),
+            "--print-gc-sections" => state.elf_link.print_gc_sections = true,
+            "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
+            "--fatal-warnings" => state.common.fatal_warnings = true,
+            "--no-fatal-warnings" => state.common.fatal_warnings = false,
+            "--retain-symbols-file" => state.elf_link.retain_symbols = Some(read_symbol_list(next(arg)?)?),
             s if s.starts_with("--retain-symbols-file=") => {
-                state.retain_symbols = Some(read_symbol_list(&s["--retain-symbols-file=".len()..])?)
+                state.elf_link.retain_symbols = Some(read_symbol_list(&s["--retain-symbols-file=".len()..])?)
             }
             s if s.starts_with("--package-metadata=") => {
                 let json = &s["--package-metadata=".len()..];
                 check_package_metadata(json)?;
-                state.package_metadata = Some(json.to_string());
+                state.elf_layout.package_metadata = Some(json.to_string());
             }
             "--package-metadata" => {
                 let json = next("--package-metadata")?.to_string();
                 check_package_metadata(&json)?;
-                state.package_metadata = Some(json);
+                state.elf_layout.package_metadata = Some(json);
             }
-            "--eh-frame-hdr" => state.eh_frame_hdr = true,
-            "--no-eh-frame-hdr" => state.eh_frame_hdr = false,
-            "-nostdlib" => state.no_default_libraries = true,
+            "--eh-frame-hdr" => state.elf_layout.eh_frame_hdr = true,
+            "--no-eh-frame-hdr" => state.elf_layout.eh_frame_hdr = false,
+            "-nostdlib" => state.pe.no_default_libraries = true,
             "--start-group" | "--end-group" | "-(" | "-)"
             // -X/--discard-locals and -x/--discard-all prune compiler-temporary
             // local symbols from the output symtab; accepted, not yet acted on.
@@ -103,59 +103,59 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             // -x discards ALL local symbols. That is a real change to the
             // output and was being dropped: ld64 emitted 4 symbols where bald
             // emitted 6 on the same link.
-            "-x" | "--discard-all" | "-discard-all" => state.discard_locals = true,
+            "-x" | "--discard-all" | "-discard-all" => state.macho.discard_locals = true,
             // Linker emulation. bald infers the target from the input objects,
             // so -m is only checked against the arches it supports (in either
             // the `-m <emu>` or joined `-m<emu>` spelling).
             "-m" => check_emulation(next("-m")?)?,
             s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
-            "-z" => handle_z(next("-z")?, &mut state.z)?,
+            "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
-            s if s.starts_with("-z") && s.len() > 2 => handle_z(&s[2..], &mut state.z)?,
+            s if s.starts_with("-z") && s.len() > 2 => handle_z(&s[2..], &mut state.elf_link.z)?,
             "--pack-dyn-relocs" => match next(arg)? {
-                "relr" => state.z.pack_relative_relocs = true,
-                "none" => state.z.pack_relative_relocs = false,
+                "relr" => state.elf_link.z.pack_relative_relocs = true,
+                "none" => state.elf_link.z.pack_relative_relocs = false,
                 other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
             },
             s if s.starts_with("--pack-dyn-relocs=") => match &s["--pack-dyn-relocs=".len()..] {
-                "relr" => state.z.pack_relative_relocs = true,
-                "none" => state.z.pack_relative_relocs = false,
+                "relr" => state.elf_link.z.pack_relative_relocs = true,
+                "none" => state.elf_link.z.pack_relative_relocs = false,
                 other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
             },
-            "-u" | "--undefined" | "--require-defined" => state.undefined.push(next(arg)?.to_string()),
+            "-u" | "--undefined" | "--require-defined" => state.elf_dynamic.undefined.push(next(arg)?.to_string()),
             "--exclude-libs" => {
                 let v = next(arg)?;
-                state.exclude_libs.extend(v.split([',', ':']).map(str::to_string));
+                state.elf_dynamic.exclude_libs.extend(v.split([',', ':']).map(str::to_string));
             }
-            "-init" | "--init" => state.init = Some(next(arg)?.to_string()),
-            "-fini" | "--fini" => state.fini = Some(next(arg)?.to_string()),
-            "--incremental" => state.incremental = true,
-            "--no-incremental" | "--incremental-full" => state.incremental = false,
-            "-Map" | "--Map" => state.map_file = Some(PathBuf::from(next(arg)?)),
-            "-M" | "--print-map" => state.print_map = true,
+            "-init" | "--init" => state.common.init = Some(next(arg)?.to_string()),
+            "-fini" | "--fini" => state.elf_link.fini = Some(next(arg)?.to_string()),
+            "--incremental" => state.elf_link.incremental = true,
+            "--no-incremental" | "--incremental-full" => state.elf_link.incremental = false,
+            "-Map" | "--Map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
+            "-M" | "--print-map" => state.diagnostics.print_map = true,
             // ld64 and GNU ld both spell "name each input as it is read" -t.
-            "-t" | "--trace" => state.trace = true,
+            "-t" | "--trace" => state.common.trace = true,
             // ld64: name the symbol that pulled each archive member in.
-            "-why_load" | "-whyload" => state.why_load = true,
-            "-r" | "--relocatable" | "-i" => state.relocatable = true,
-            "--allow-multiple-definition" | "-z,muldefs" => state.z.allow_multiple_def = true,
+            "-why_load" | "-whyload" => state.macho.why_load = true,
+            "-r" | "--relocatable" | "-i" => state.common.relocatable = true,
+            "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
             "--defsym" => match parse_defsym(next(arg)?)? {
-                (n, DefsymRhs::Abs(v)) => state.defsyms.push((n, v)),
-                (n, DefsymRhs::Alias(a)) => state.defsym_aliases.push((n, a)),
+                (n, DefsymRhs::Abs(v)) => state.elf_dynamic.defsyms.push((n, v)),
+                (n, DefsymRhs::Alias(a)) => state.elf_dynamic.defsym_aliases.push((n, a)),
             },
-            "-plugin" => state.plugin = Some(next("-plugin")?.to_string()),
-            "--sysroot" => state.sysroot = Some(PathBuf::from(next(arg)?)),
-            "-dynamic-linker" | "--dynamic-linker" => state.dynamic_linker = next(arg)?.to_string(),
+            "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
+            "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
+            "-dynamic-linker" | "--dynamic-linker" => state.elf_layout.dynamic_linker = next(arg)?.to_string(),
             // Relaxation, on by default on riscv64 and off everywhere else
             // because nothing else relaxes.
-            "--relax" => state.relax = true,
-            "--no-relax" => state.relax = false,
-            "--relax-gp" => state.relax_gp = true,
-            "--no-relax-gp" => state.relax_gp = false,
-            "--as-needed" => state.as_needed = true,
-            "--no-as-needed" => state.as_needed = false,
-            "--whole-archive" => state.whole_archive = true,
-            "--no-whole-archive" => state.whole_archive = false,
+            "--relax" => state.optimization.relax = true,
+            "--no-relax" => state.optimization.relax = false,
+            "--relax-gp" => state.optimization.relax_gp = true,
+            "--no-relax-gp" => state.optimization.relax_gp = false,
+            "--as-needed" => state.input.as_needed = true,
+            "--no-as-needed" => state.input.as_needed = false,
+            "--whole-archive" => state.input.whole_archive = true,
+            "--no-whole-archive" => state.input.whole_archive = false,
             "--push-state" | "--pop-state" | "--fix-cortex-a53-843419" | "-EL" => {}
             // Accepted no-ops: warnings, common-symbol sorting, relaxation
             // toggles, and the linker optimization level don't change the
@@ -205,8 +205,8 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             // -a archive|shared|default: HP-UX's spelling of -Bstatic and
             // -Bdynamic, and positional in the same way.
             "-a" => match next("-a")? {
-                "archive" => state.link_static = true,
-                "shared" | "default" => state.link_static = false,
+                "archive" => state.input.link_static = true,
+                "shared" | "default" => state.input.link_static = false,
                 other => bail!("-a {other}: expected archive, shared or default"),
             },
             // An a.out architecture name, a SunOS assertion, a small-data
@@ -258,27 +258,27 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             // gets an output section of its own. (The bare form is about
             // orphan sections, which mean something else without a default
             // script — refused above rather than guessed at.)
-            s if s.starts_with("--unique=") => state.unique = Some(s["--unique=".len()..].to_string()),
+            s if s.starts_with("--unique=") => state.elf_layout.unique = Some(s["--unique=".len()..].to_string()),
             // Bare --unique is about orphan sections: the ones no script
             // named. It is not the same as `--unique=*`, which would give
             // every `.text.foo` an output section of its own.
-            "--unique" => state.unique_orphans = true,
+            "--unique" => state.optimization.unique_orphans = true,
             // ---- lld spellings that carry their value in the next
             // argument. bald had the `=` forms; a build line written for lld
             // may use either.
             // lld's separated-value spellings of options bald had only with
             // `=`, and its own name for the image base.
             "--image-base" => {
-                state.image_base = Some(parse_address(next(arg)?)?);
+                state.common.image_base = Some(parse_address(next(arg)?)?);
             }
             s if s.starts_with("--image-base=") => {
-                state.image_base = Some(parse_address(&s["--image-base=".len()..])?);
+                state.common.image_base = Some(parse_address(&s["--image-base=".len()..])?);
             }
             // The separated spellings of options bald had only with `=`.
             "--lto" => {
                 next(arg)?;
             }
-            "--plugin-opt" | "-plugin-opt" => state.plugin_opts.push(next(arg)?.to_string()),
+            "--plugin-opt" | "-plugin-opt" => state.elf_link.plugin_opts.push(next(arg)?.to_string()),
             // GNU's tuning knobs for tables and caches bald sizes itself.
             "--hash-size" | "--max-cache-size" => {
                 next(arg)?;
@@ -286,186 +286,186 @@ pub fn handle<I: Iterator<Item = &'static str>>(
             s if s.starts_with("--max-cache-size=") => {}
             "--remap-inputs-file" => {
                 let path = next(arg)?;
-                read_remap_file(path, &mut state.remap_inputs, &mut state.aux_hash)?;
+                read_remap_file(path, &mut state.optimization.remap_inputs, &mut state.common.aux_hash)?;
             }
             "-Ttext" | "-Tdata" | "-Tbss" => {
                 let addr = parse_address(next(arg)?)?;
-                state.section_start.push((format!(".{}", &arg[2..]), addr));
+                state.elf_layout.section_start.push((format!(".{}", &arg[2..]), addr));
             }
             s if s.starts_with("--no-lto-") => {}
-            "--hash-style" => state.hash_style = parse_hash_style(next(arg)?)?,
-            "--section-start" => state.section_start.push(parse_section_start(next(arg)?)?),
-            "--unresolved-symbols" => state.unresolved = parse_unresolved(next(arg)?)?,
-            "--undefined-glob" => state.undefined_glob.push(next(arg)?.to_string()),
+            "--hash-style" => state.elf_layout.hash_style = parse_hash_style(next(arg)?)?,
+            "--section-start" => state.elf_layout.section_start.push(parse_section_start(next(arg)?)?),
+            "--unresolved-symbols" => state.elf_link.unresolved = parse_unresolved(next(arg)?)?,
+            "--undefined-glob" => state.elf_dynamic.undefined_glob.push(next(arg)?.to_string()),
             s if s.starts_with("--undefined-glob=") => {
-                state.undefined_glob.push(s["--undefined-glob=".len()..].to_string())
+                state.elf_dynamic.undefined_glob.push(s["--undefined-glob=".len()..].to_string())
             }
             "--error-limit" => {
-                state.error_limit = parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
+                state.diagnostics.error_limit = parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
             }
             s if s.starts_with("--error-limit=") => {
-                state.error_limit = parse_u64(&s["--error-limit=".len()..])
+                state.diagnostics.error_limit = parse_u64(&s["--error-limit=".len()..])
                     .map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
             }
             // ---- semantics bald can carry out
-            "--no-allow-multiple-definition" => state.z.allow_multiple_def = false,
-            "--no-nmagic" => state.magic = Magic::Normal,
-            "--dependent-libraries" => state.dependent_libraries = true,
-            "--no-dependent-libraries" => state.dependent_libraries = false,
-            "--gnu-unique" => state.gnu_unique = true,
-            "--no-gnu-unique" => state.gnu_unique = false,
-            "--use-android-relr-tags" => state.android_relr_tags = true,
-            "--no-use-android-relr-tags" => state.android_relr_tags = false,
-            "--android-memtag-heap" => state.memtag_heap = true,
-            "--no-android-memtag-heap" => state.memtag_heap = false,
-            "--android-memtag-stack" => state.memtag_stack = true,
-            "--no-android-memtag-stack" => state.memtag_stack = false,
-            "--android-memtag-mode" => state.memtag_mode = Some(parse_memtag_mode(next(arg)?)?),
+            "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,
+            "--no-nmagic" => state.elf_layout.magic = Magic::Normal,
+            "--dependent-libraries" => state.elf_link.dependent_libraries = true,
+            "--no-dependent-libraries" => state.elf_link.dependent_libraries = false,
+            "--gnu-unique" => state.elf_link.gnu_unique = true,
+            "--no-gnu-unique" => state.elf_link.gnu_unique = false,
+            "--use-android-relr-tags" => state.optimization.android_relr_tags = true,
+            "--no-use-android-relr-tags" => state.optimization.android_relr_tags = false,
+            "--android-memtag-heap" => state.optimization.memtag_heap = true,
+            "--no-android-memtag-heap" => state.optimization.memtag_heap = false,
+            "--android-memtag-stack" => state.optimization.memtag_stack = true,
+            "--no-android-memtag-stack" => state.optimization.memtag_stack = false,
+            "--android-memtag-mode" => state.optimization.memtag_mode = Some(parse_memtag_mode(next(arg)?)?),
             s if s.starts_with("--android-memtag-mode=") => {
-                state.memtag_mode = Some(parse_memtag_mode(&s["--android-memtag-mode=".len()..])?)
+                state.optimization.memtag_mode = Some(parse_memtag_mode(&s["--android-memtag-mode=".len()..])?)
             }
-            "--execute-only" => state.execute_only = true,
-            "--no-execute-only" => state.execute_only = false,
-            "--save-temps" => state.save_temps = true,
+            "--execute-only" => state.optimization.execute_only = true,
+            "--no-execute-only" => state.optimization.execute_only = false,
+            "--save-temps" => state.diagnostics.save_temps = true,
             // ---- PE/COFF options.
             "--stack" => {
                 let (reserve, commit) = parse_pe_size_pair(next(arg)?, "--stack")?;
-                state.pe_stack_reserve = reserve;
+                state.pe.stack_reserve = reserve;
                 if let Some(commit) = commit {
-                    state.pe_stack_commit = commit;
+                    state.pe.stack_commit = commit;
                 }
             }
             s if s.starts_with("--stack=") => {
                 let (reserve, commit) = parse_pe_size_pair(&s["--stack=".len()..], "--stack")?;
-                state.pe_stack_reserve = reserve;
+                state.pe.stack_reserve = reserve;
                 if let Some(commit) = commit {
-                    state.pe_stack_commit = commit;
+                    state.pe.stack_commit = commit;
                 }
             }
             "--heap" => {
                 let (reserve, commit) = parse_pe_size_pair(next(arg)?, "--heap")?;
-                state.pe_heap_reserve = reserve;
+                state.pe.heap_reserve = reserve;
                 if let Some(commit) = commit {
-                    state.pe_heap_commit = commit;
+                    state.pe.heap_commit = commit;
                 }
             }
             s if s.starts_with("--heap=") => {
                 let (reserve, commit) = parse_pe_size_pair(&s["--heap=".len()..], "--heap")?;
-                state.pe_heap_reserve = reserve;
+                state.pe.heap_reserve = reserve;
                 if let Some(commit) = commit {
-                    state.pe_heap_commit = commit;
+                    state.pe.heap_commit = commit;
                 }
             }
             "--file-alignment" => {
-                state.pe_file_alignment = parse_pe_alignment(next(arg)?, "--file-alignment")?;
+                state.pe.file_alignment = parse_pe_alignment(next(arg)?, "--file-alignment")?;
             }
             s if s.starts_with("--file-alignment=") => {
-                state.pe_file_alignment =
+                state.pe.file_alignment =
                     parse_pe_alignment(&s["--file-alignment=".len()..], "--file-alignment")?;
             }
             "--section-alignment" => {
-                state.pe_section_alignment = parse_pe_alignment(next(arg)?, "--section-alignment")?;
+                state.pe.section_alignment = parse_pe_alignment(next(arg)?, "--section-alignment")?;
             }
             s if s.starts_with("--section-alignment=") => {
-                state.pe_section_alignment = parse_pe_alignment(
+                state.pe.section_alignment = parse_pe_alignment(
                     &s["--section-alignment=".len()..],
                     "--section-alignment",
                 )?;
             }
             "--major-os-version" => {
-                state.pe_os_version.0 = parse_pe_u16(next(arg)?, "--major-os-version")?;
+                state.pe.os_version.0 = parse_pe_u16(next(arg)?, "--major-os-version")?;
             }
             "--minor-os-version" => {
-                state.pe_os_version.1 = parse_pe_u16(next(arg)?, "--minor-os-version")?;
+                state.pe.os_version.1 = parse_pe_u16(next(arg)?, "--minor-os-version")?;
             }
             "--major-image-version" => {
-                state.pe_image_version.0 = parse_pe_u16(next(arg)?, "--major-image-version")?;
+                state.pe.image_version.0 = parse_pe_u16(next(arg)?, "--major-image-version")?;
             }
             "--minor-image-version" => {
-                state.pe_image_version.1 = parse_pe_u16(next(arg)?, "--minor-image-version")?;
+                state.pe.image_version.1 = parse_pe_u16(next(arg)?, "--minor-image-version")?;
             }
             "--major-subsystem-version" => {
-                state.pe_subsystem_version.0 =
+                state.pe.subsystem_version.0 =
                     parse_pe_u16(next(arg)?, "--major-subsystem-version")?;
             }
             "--minor-subsystem-version" => {
-                state.pe_subsystem_version.1 =
+                state.pe.subsystem_version.1 =
                     parse_pe_u16(next(arg)?, "--minor-subsystem-version")?;
             }
             s if s.starts_with("--major-os-version=") => {
-                state.pe_os_version.0 =
+                state.pe.os_version.0 =
                     parse_pe_u16(&s["--major-os-version=".len()..], "--major-os-version")?;
             }
             s if s.starts_with("--minor-os-version=") => {
-                state.pe_os_version.1 =
+                state.pe.os_version.1 =
                     parse_pe_u16(&s["--minor-os-version=".len()..], "--minor-os-version")?;
             }
             s if s.starts_with("--major-image-version=") => {
-                state.pe_image_version.0 = parse_pe_u16(
+                state.pe.image_version.0 = parse_pe_u16(
                     &s["--major-image-version=".len()..],
                     "--major-image-version",
                 )?;
             }
             s if s.starts_with("--minor-image-version=") => {
-                state.pe_image_version.1 = parse_pe_u16(
+                state.pe.image_version.1 = parse_pe_u16(
                     &s["--minor-image-version=".len()..],
                     "--minor-image-version",
                 )?;
             }
             s if s.starts_with("--major-subsystem-version=") => {
-                state.pe_subsystem_version.0 = parse_pe_u16(
+                state.pe.subsystem_version.0 = parse_pe_u16(
                     &s["--major-subsystem-version=".len()..],
                     "--major-subsystem-version",
                 )?;
             }
             s if s.starts_with("--minor-subsystem-version=") => {
-                state.pe_subsystem_version.1 = parse_pe_u16(
+                state.pe.subsystem_version.1 = parse_pe_u16(
                     &s["--minor-subsystem-version=".len()..],
                     "--minor-subsystem-version",
                 )?;
             }
-            "--pdb" => state.pdb = Some(PathBuf::from(next("--pdb")?)),
+            "--pdb" => state.pe.pdb = Some(PathBuf::from(next("--pdb")?)),
             s if s.starts_with("--pdb=") => {
                 let path = &s["--pdb=".len()..];
                 if path.is_empty() {
                     bail!("--pdb: missing output path");
                 }
-                state.pdb = Some(PathBuf::from(path));
+                state.pe.pdb = Some(PathBuf::from(path));
             }
-            "--out-implib" => state.out_implib = Some(PathBuf::from(next("--out-implib")?)),
+            "--out-implib" => state.pe.out_implib = Some(PathBuf::from(next("--out-implib")?)),
             s if s.starts_with("--out-implib=") => {
                 let path = &s["--out-implib=".len()..];
                 if path.is_empty() {
                     bail!("--out-implib: missing output path");
                 }
-                state.out_implib = Some(PathBuf::from(path));
+                state.pe.out_implib = Some(PathBuf::from(path));
             }
-            "--output-def" => state.output_def = Some(PathBuf::from(next("--output-def")?)),
+            "--output-def" => state.pe.output_def = Some(PathBuf::from(next("--output-def")?)),
             s if s.starts_with("--output-def=") => {
                 let path = &s["--output-def=".len()..];
                 if path.is_empty() {
                     bail!("--output-def: missing output path");
                 }
-                state.output_def = Some(PathBuf::from(path));
+                state.pe.output_def = Some(PathBuf::from(path));
             }
-            "--export-all-symbols" => state.export_all_symbols = true,
-            "--exclude-all-symbols" => state.export_all_symbols = false,
+            "--export-all-symbols" => state.pe.export_all_symbols = true,
+            "--exclude-all-symbols" => state.pe.export_all_symbols = false,
             "--export" => {
                 let value = next("--export")?;
                 if value.is_empty() {
                     bail!("--export: missing export specification");
                 }
-                state.pe_exports.push(value.to_string());
+                state.pe.exports.push(value.to_string());
             }
             s if s.starts_with("--export=") => {
                 let value = &s["--export=".len()..];
                 if value.is_empty() {
                     bail!("--export: missing export specification");
                 }
-                state.pe_exports.push(value.to_string());
+                state.pe.exports.push(value.to_string());
             }
-            "--large-address-aware" => state.pe_large_address_aware = true,
-            "--disable-large-address-aware" => state.pe_large_address_aware = false,
+            "--large-address-aware" => state.pe.large_address_aware = true,
+            "--disable-large-address-aware" => state.pe.large_address_aware = false,
             //
             // Remaining MinGW compatibility behaviors: automatic imports,
             // pseudo-relocations, export renaming/filtering, and other niche
