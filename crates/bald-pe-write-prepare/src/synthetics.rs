@@ -1,0 +1,281 @@
+use anyhow::{Context, Result, bail};
+use rustc_hash::FxHashMap;
+
+use bald_coff::*;
+use bald_pe_write_plan::*;
+use bald_pe_write_reloc::arm64_branch_bits;
+use bald_pe_write_sections::SectionPlan;
+
+use crate::{exports::ExportPlan, imports::ImportPlan};
+
+type RangeThunks = FxHashMap<(usize, usize, usize), (usize, u64)>;
+
+pub(super) struct SyntheticPlan {
+    pub thunk_base: u64,
+    pub text_idx: Option<usize>,
+    pub idata_idx: Option<usize>,
+    pub edata_idx: Option<usize>,
+    pub debug_plan: Option<DebugPlan>,
+    pub arm64_range_thunks: RangeThunks,
+    pub order: Vec<usize>,
+}
+
+pub(super) fn plan<'a>(
+    objects: &[CoffObject<'_>],
+    source_imports: &[ShortImport],
+    opts: &PeOptions,
+    sections: &mut SectionPlan<'a>,
+    imports: &ImportPlan<'_>,
+    exports: &ExportPlan,
+) -> Result<SyntheticPlan> {
+    let (thunk_base, mut text_idx) = reserve_import_thunks(
+        sections,
+        &imports.thunk_syms,
+        if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
+            12
+        } else {
+            6
+        },
+    );
+    let idata_idx = add_idata_section(sections, imports);
+    let edata_idx = add_edata_section(sections, exports);
+    let debug_plan = add_debug_section(objects, source_imports, sections, opts)?;
+    let arm64_range_thunks = if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
+        reserve_arm64_range_thunks(
+            objects,
+            sections,
+            &mut text_idx,
+            opts.section_alignment as u64,
+        )?
+    } else {
+        FxHashMap::default()
+    };
+    let order = output_order(&sections.outsecs);
+    Ok(SyntheticPlan {
+        thunk_base,
+        text_idx,
+        idata_idx,
+        edata_idx,
+        debug_plan,
+        arm64_range_thunks,
+        order,
+    })
+}
+
+fn reserve_import_thunks<'a>(
+    sections: &mut SectionPlan<'a>,
+    thunk_symbols: &[String],
+    thunk_size: u64,
+) -> (u64, Option<usize>) {
+    let mut text_idx = sections.out_index.get(b".text".as_slice()).copied();
+    if thunk_symbols.is_empty() {
+        return (0, text_idx);
+    }
+    let index = *text_idx.get_or_insert_with(|| {
+        add_output_section(
+            sections,
+            b".text",
+            IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ,
+            16,
+            0,
+            true,
+            true,
+        )
+    });
+    let base = align_up(sections.outsecs[index].size, 16);
+    sections.outsecs[index].size = base + thunk_symbols.len() as u64 * thunk_size;
+    sections.outsecs[index].has_raw = true;
+    (base, text_idx)
+}
+
+fn add_idata_section<'a>(
+    sections: &mut SectionPlan<'a>,
+    imports: &ImportPlan<'_>,
+) -> Option<usize> {
+    if imports.mixed {
+        return Some(sections.traditional_import.unwrap().out);
+    }
+    (imports.idata.size > 0).then(|| {
+        add_output_section(
+            sections,
+            b".idata",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+            8,
+            imports.idata.size,
+            true,
+            false,
+        )
+    })
+}
+
+fn add_edata_section<'a>(sections: &mut SectionPlan<'a>, exports: &ExportPlan) -> Option<usize> {
+    exports.edata.as_ref().map(|edata| {
+        add_output_section(
+            sections,
+            b".edata",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
+            4,
+            edata.size,
+            true,
+            false,
+        )
+    })
+}
+
+fn add_debug_section<'a>(
+    objects: &[CoffObject<'_>],
+    imports: &[ShortImport],
+    sections: &mut SectionPlan<'a>,
+    opts: &PeOptions,
+) -> Result<Option<DebugPlan>> {
+    let Some(path) = opts.pdb_path.as_deref() else {
+        return Ok(None);
+    };
+    if path.as_bytes().contains(&0) {
+        bail!("PDB path contains a NUL byte");
+    }
+    let index = match sections.out_index.get(b".rdata".as_slice()) {
+        Some(&index) => index,
+        None => add_output_section(
+            sections,
+            b".rdata",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
+            4,
+            0,
+            true,
+            true,
+        ),
+    };
+    let directory_off = align_up(sections.outsecs[index].size, 4);
+    let record_off = directory_off + 28;
+    let record_size = 24usize
+        .checked_add(path.len())
+        .and_then(|size| size.checked_add(1))
+        .and_then(|size| u32::try_from(size).ok())
+        .context("PDB path is too long for a CodeView record")?;
+    let output = &mut sections.outsecs[index];
+    output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
+    output.align = output.align.max(4);
+    output.size = record_off + record_size as u64;
+    output.has_raw = true;
+    Ok(Some(DebugPlan {
+        out: index,
+        directory_off,
+        record_off,
+        record_size,
+        guid: codeview_guid(objects, imports),
+    }))
+}
+
+fn reserve_arm64_range_thunks<'a>(
+    objects: &[CoffObject<'_>],
+    sections: &mut SectionPlan<'a>,
+    text_idx: &mut Option<usize>,
+    section_align: u64,
+) -> Result<RangeThunks> {
+    let mut sites = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (section_index, section) in object.sections.iter().enumerate() {
+            if sections.placements[object_index][section_index].dropped {
+                continue;
+            }
+            for (relocation_index, relocation) in object.relocs(section).iter().enumerate() {
+                if let Some(bits) = arm64_branch_bits(relocation.rtype) {
+                    sites.push(((object_index, section_index, relocation_index), bits));
+                }
+            }
+        }
+    }
+
+    // Overestimating alignment gaps may reserve unused trap-filled slots;
+    // underestimating them could silently wrap a branch.
+    let thunk_bytes = (sites.len() as u64)
+        .checked_mul(12)
+        .context("too many ARM64 range-extension thunks")?;
+    let virtual_upper = thunk_bytes
+        .checked_add(if text_idx.is_none() { section_align } else { 0 })
+        .context("PE virtual image size overflow")?;
+    let virtual_upper = sections
+        .outsecs
+        .iter()
+        .try_fold(virtual_upper, |span, section| {
+            span.checked_add(section.size)
+                .and_then(|value| value.checked_add(section_align.max(section.align)))
+                .context("PE virtual image size overflow")
+        })?;
+    let sites: Vec<_> = sites
+        .into_iter()
+        .filter(|&(_, bits)| virtual_upper >= (1u64 << (bits - 1)))
+        .collect();
+    if sites.is_empty() {
+        return Ok(FxHashMap::default());
+    }
+
+    let thunk_bytes = (sites.len() as u64)
+        .checked_mul(12)
+        .context("too many ARM64 range-extension thunks")?;
+    let index = *text_idx.get_or_insert_with(|| {
+        add_output_section(
+            sections,
+            b".text",
+            IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ,
+            4,
+            0,
+            true,
+            true,
+        )
+    });
+    let base = align_up(sections.outsecs[index].size, 4);
+    let mut thunks = FxHashMap::default();
+    for (slot, (site, _)) in sites.into_iter().enumerate() {
+        thunks.insert(site, (index, base + slot as u64 * 12));
+    }
+    let output = &mut sections.outsecs[index];
+    output.size = base
+        .checked_add(thunk_bytes)
+        .context("ARM64 range-extension thunk size overflow")?;
+    output.align = output.align.max(4);
+    output.chars |= IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
+    output.has_raw = true;
+    Ok(thunks)
+}
+
+fn add_output_section<'a>(
+    sections: &mut SectionPlan<'a>,
+    name: &'static [u8],
+    chars: u32,
+    align: u64,
+    size: u64,
+    has_raw: bool,
+    index_by_name: bool,
+) -> usize {
+    sections.outsecs.push(OutSec {
+        name: name.to_vec(),
+        chars,
+        align,
+        size,
+        rva: 0,
+        file_off: 0,
+        has_raw,
+    });
+    let index = sections.outsecs.len() - 1;
+    if index_by_name {
+        sections.out_index.insert(name, index);
+    }
+    index
+}
+
+fn output_order(outsecs: &[OutSec]) -> Vec<usize> {
+    let order_key = |name: &[u8]| match name {
+        b".text" => 0,
+        b".rdata" | b".edata" => 1,
+        b".pdata" | b".xdata" => 2,
+        b".bss" => 4,
+        _ => 3,
+    };
+    let mut order: Vec<_> = (0..outsecs.len())
+        .filter(|&index| outsecs[index].size > 0)
+        .collect();
+    order.sort_by_key(|&index| (order_key(&outsecs[index].name), index));
+    order
+}
