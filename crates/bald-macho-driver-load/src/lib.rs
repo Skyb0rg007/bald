@@ -11,6 +11,7 @@ use bald_input_storage::par_collect_ok;
 use bald_macho as macho;
 use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
+use rayon::prelude::*;
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
@@ -280,423 +281,413 @@ pub struct LoadedInputs {
     pub target_cputype: i32,
     pub explicit_dylibs: usize,
 }
+enum LoadedInput {
+    Object(macho_input::MachoObject),
+    Dylib(std::path::PathBuf, DylibKind, bool, &'static [u8]),
+    Archive(Vec<macho_input::MachoObject>),
+    WholeArchive(Vec<macho_input::MachoObject>),
+    ObjcArchive(Vec<macho_input::MachoObject>, Vec<macho_input::MachoObject>),
+    Bitcode(&'static [u8]),
+    ArchiveBitcode(
+        Vec<macho_input::MachoObject>,
+        Vec<(String, &'static [u8])>,
+        bool,
+    ),
+}
+
+#[derive(Default)]
+struct LoadedState {
+    objects: Vec<macho_input::MachoObject>,
+    dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'static [u8])>,
+    archive_members: Vec<macho_input::MachoObject>,
+    bitcode: Vec<&'static [u8]>,
+    bitcode_members: Vec<(String, &'static [u8])>,
+}
 
 pub fn load(request: LoadRequest<'_>, phase: &mut dyn FnMut(&str)) -> Result<LoadedInputs> {
-    let LoadRequest {
-        inputs,
-        lib_dirs,
-        entry,
-        shared,
-        relocatable,
-        init,
-        trace,
-        why_load,
-        options: macho_args,
-    } = request;
-    // Two passes: objects parse first so the target arch is known, then
-    // dylibs — binary or TAPI text stubs (.tbd), which are what macOS SDKs
-    // actually ship — with export lists filtered to that arch.
-    // Inputs load in two passes: a serial one that turns every argument into
-    // a concrete path (a `-l` search is a handful of stats and must keep
-    // command-line order), then a PARALLEL one that reads and parses them.
-    //
-    // Parsing dominated this backend completely — 33.2 ms of a 36.2 ms
-    // 2000-object link, at x1.00 cpus on a 10-core machine, while every other
-    // phase was under 1 ms (round 153). Two causes, both here: the work was
-    // serial, and each input was read TWICE, once to classify it and again
-    // inside macho_input::parse. The classifying read now hands its bytes
-    // straight to parse_bytes.
-    // (path, whole_archive): -force_load and -all_load make an archive
-    // contribute every member instead of only the reachable ones, and that is
-    // per-input, so the flag has to travel with the path.
-    // (path, whole_archive, weak)
-    let mut paths: Vec<(std::path::PathBuf, bool, bool)> = Vec::with_capacity(inputs.len());
-    for input in inputs {
-        match &input.kind {
-            InputKind::File(path) => paths.push((
-                std::path::PathBuf::from(path),
-                input.whole_archive,
-                input.weak,
-            )),
-            InputKind::Lib(name) => {
-                // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
-                // ld64 prefers a dylib over an archive of the same name, and
-                // an SDK ships .tbd stubs where the dylib itself is in the
-                // shared cache. Every probe that missed is recorded too: if
-                // `libfoo.dylib` did not exist last time and does now, the
-                // link genuinely changes and the null path must not fire.
-                match find_lib(name, lib_dirs, &macho_args.syslibroot) {
-                    Some(p) => paths.push((p, input.whole_archive, input.weak)),
-                    None => anyhow::bail!("library -l{name} not found"),
-                }
-            }
-            InputKind::Framework(name) => {
-                match find_framework(name, &macho_args.framework_dirs, &macho_args.syslibroot) {
-                    Some(p) => paths.push((p, input.whole_archive, input.weak)),
-                    None => anyhow::bail!("framework {name} not found"),
-                }
-            }
-        }
-    }
+    let paths = resolve_input_paths(&request)?;
+    let target_cputype = macho_target_cputype(request.options.arch.as_deref(), &paths);
+    let loaded = load_resolved_inputs(&paths, target_cputype, request.options.objc_load)?;
+    let mut state = partition_loaded_inputs(loaded);
+    let explicit_dylibs = state.dylibs.len();
 
-    // Which slice of a universal input do we want?
-    //
-    // The link's target arch is normally inferred from the first object, but
-    // that is circular here: a universal file cannot be parsed until the arch
-    // is known. Resolved in the order the information is trustworthy —
-    // the driver's -arch, then the first THIN Mach-O object on the line
-    // (drivers pass thin objects and universal libraries, so this is almost
-    // always input #1), then the host.
-    let target_cputype = macho_target_cputype(macho_args.arch.as_deref(), &paths);
-
-    enum Loaded {
-        Object(macho_input::MachoObject),
-        Dylib(std::path::PathBuf, DylibKind, bool, &'static [u8]),
-        Archive(Vec<macho_input::MachoObject>),
-        /// -force_load / -all_load: every member joins the link outright.
-        WholeArchive(Vec<macho_input::MachoObject>),
-        /// -ObjC: (members with ObjC metadata, the rest).
-        ObjcArchive(Vec<macho_input::MachoObject>, Vec<macho_input::MachoObject>),
-        /// An LTO input: bitcode, compiled to a real object once every one of
-        /// them is known and the set of symbols to preserve can be computed.
-        Bitcode(&'static [u8]),
-        /// An archive holding bitcode members: (Mach-O members, bitcode
-        /// members, whole-archive).
-        ArchiveBitcode(
-            Vec<macho_input::MachoObject>,
-            Vec<(String, &'static [u8])>,
-            bool,
-        ),
-    }
-
-    // Order is load-bearing — first definition wins, and section layout
-    // follows input order — so this collects into an ordered Vec rather than
-    // pushing from the workers.
-    let loaded: Vec<Loaded> = {
-        use rayon::prelude::*;
-        let pending = paths
-            .par_iter()
-            .map(|(path, whole, weak)| -> Result<Loaded> {
-                // mmap rather than read: bald_input maps larger files and
-                // stages small ones into a thread-local arena, so the bytes
-                // are borrowed for the life of the process instead of copied
-                // into a Vec per object.
-                // _meta rather than plain mmap: it records the file in the
-                // null-link ledger with the identity the next invocation
-                // re-checks. Without that the fast path above can never fire.
-                let data: &'static [u8] = mmap_input_meta(path)?.0;
-                // A universal file is an index, not an input: unwrap it to the
-                // slice for this target and classify THAT. The slice may be an
-                // object, a dylib, or (as in libclang_rt.osx.a) a whole ar
-                // archive, so this has to happen before the dispatch below.
-                let data: &'static [u8] = if macho_input::is_fat(data) {
-                    macho_input::fat_slice(&path.display().to_string(), data, target_cputype)?
-                } else {
-                    data
-                };
-                if bald_macho_lto::is_bitcode(data) {
-                    return Ok(Loaded::Bitcode(data));
-                }
-                if macho_input::is_tbd(data) {
-                    Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak, data))
-                } else if macho_input::filetype(data) == macho::MH_DYLIB {
-                    Ok(Loaded::Dylib(path.clone(), DylibKind::Binary, *weak, data))
-                } else if data.starts_with(archive::ARCHIVE_MAGIC)
-                    || data.starts_with(archive::THIN_MAGIC)
-                {
-                    // A linker leaks by design (see bald-input): the members
-                    // borrow the archive's bytes for the rest of the process.
-                    let thin = data.starts_with(archive::THIN_MAGIC);
-                    let name: &'static str = String::leak(path.display().to_string());
-                    let members = archive::parse_archive(name, data, thin)?;
-                    // A member built with -flto is BITCODE, not Mach-O. Parsing
-                    // it as Mach-O fails the whole link ("not a 64-bit Mach-O
-                    // object"), which is what any static library built with LTO
-                    // does — the normal result of `ar` over -flto objects.
-                    let (bc, mach): (Vec<_>, Vec<_>) = members
-                        .into_iter()
-                        .partition(|m| bald_macho_lto::is_bitcode(m.data));
-                    let bc: Vec<(String, &'static [u8])> = bc
-                        .into_iter()
-                        .map(|m| (m.name.to_string(), m.data))
-                        .collect();
-                    let parsed = par_collect_ok(
-                        mach.into_par_iter()
-                            // m.data already borrows the archive's mapping.
-                            .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data)),
-                    )?;
-                    if !bc.is_empty() {
-                        // Whole-archive and -ObjC take every member; otherwise
-                        // the fixpoint below decides which are needed.
-                        return Ok(Loaded::ArchiveBitcode(parsed, bc, *whole));
-                    }
-                    if *whole {
-                        Ok(Loaded::WholeArchive(parsed))
-                    } else if macho_args.objc_load {
-                        // -ObjC: a member carrying Objective-C metadata joins
-                        // the link outright; the rest stay on-demand.
-                        // Recognised by section, because a category defines no
-                        // symbol anyone refers to — that is the whole problem.
-                        let (objc, rest): (Vec<_>, Vec<_>) = parsed.into_iter().partition(|o| {
-                            o.sections.iter().any(|s| {
-                                s.sectname.starts_with("__objc_") || s.sectname == "__cfstring"
-                            })
-                        });
-                        Ok(Loaded::ObjcArchive(objc, rest))
-                    } else {
-                        Ok(Loaded::Archive(parsed))
-                    }
-                } else {
-                    Ok(Loaded::Object(macho_input::parse_bytes(
-                        path.display().to_string(),
-                        data,
-                    )?))
-                }
-            });
-        par_collect_ok(pending)?
-    };
-
-    let mut objects = Vec::with_capacity(loaded.len());
-    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'static [u8])> = Vec::new();
-    // Archive members are parsed but NOT linked in: which ones are pulled is
-    // decided by the reachability fixpoint below.
-    let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
-    let mut bitcode: Vec<&'static [u8]> = Vec::new();
-    // Bitcode archive members, pulled in only if the link needs them.
-    let mut bitcode_members: Vec<(String, &'static [u8])> = Vec::new();
-    for l in loaded {
-        match l {
-            Loaded::Object(o) => objects.push(o),
-            Loaded::Dylib(p, k, w, d) => dylib_paths.push((p, k, w, d)),
-            Loaded::Bitcode(d) => bitcode.push(d),
-            Loaded::ArchiveBitcode(ms, bc, whole) => {
-                archive_members.extend(ms);
-                if whole {
-                    bitcode.extend(bc.into_iter().map(|(_, d)| d));
-                } else {
-                    bitcode_members.extend(bc);
-                }
-            }
-            Loaded::Archive(ms) => archive_members.extend(ms),
-            Loaded::WholeArchive(ms) => objects.extend(ms),
-            Loaded::ObjcArchive(objc, rest) => {
-                objects.extend(objc);
-                archive_members.extend(rest);
-            }
-        }
-    }
-    // Counted before autolinking appends to the list, so a -r link can warn
-    // about a dylib the USER named without complaining about the ones an
-    // object's own LC_LINKER_OPTION asked for.
-    let explicit_dylibs = dylib_paths.len();
-
-    // AUTOLINKING. Objects carry LC_LINKER_OPTION commands naming libraries
-    // they need, and the compiler relies on the linker to honour them:
-    // `swiftc` passes only -lswiftCore and leaves the other dozen runtime
-    // libraries to these, so ignoring them left every Swift program with
-    // undefined `__swift_FORCE_LOAD_$_*` symbols. Clang modules use the same
-    // mechanism.
-    //
-    // Resolved AFTER the explicit inputs and appended, so an explicitly named
-    // library keeps its position and precedence. Duplicates are dropped —
-    // every object of a Swift program repeats the same requests.
-    {
-        let mut seen: rustc_hash::FxHashSet<String> = dylib_paths
-            .iter()
-            .map(|(p, _, _, _)| p.display().to_string())
-            .collect();
-        let mut wanted_opts: Vec<Vec<String>> = Vec::new();
-        for o in objects.iter().chain(archive_members.iter()) {
-            for opt in &o.linker_options {
-                wanted_opts.push(opt.clone());
-            }
-        }
-        for opt in wanted_opts {
-            let resolved = match opt.split_first() {
-                Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|n| {
-                    find_framework(n, &macho_args.framework_dirs, &macho_args.syslibroot)
-                }),
-                Some((flag, _)) if flag.starts_with("-l") => {
-                    find_lib(&flag[2..], lib_dirs, &macho_args.syslibroot)
-                }
-                // Anything else (e.g. -weak-l..., -needed_framework) is not
-                // modelled; skipping it can only cost a library, and an
-                // unresolved symbol will say so by name.
-                _ => None,
-            };
-            if let Some(p) = resolved
-                && seen.insert(p.display().to_string())
-            {
-                let data = mmap_input(&p)?;
-                let kind = if macho_input::is_tbd(data) {
-                    DylibKind::Tbd
-                } else {
-                    DylibKind::Binary
-                };
-                dylib_paths.push((p, kind, false, data));
-            }
-        }
-    }
+    add_autolinked_dylibs(&mut state, &request)?;
     phase("parse");
-    // --- Link-time optimisation. -------------------------------------------
-    //
-    // Every bitcode input is compiled together into ONE Mach-O object, which
-    // then joins the link as an ordinary one. Doing it here, rather than as
-    // each input is read, is what allows the preserve set below to be
-    // computed from the whole command line.
-    if !bitcode.is_empty() || !bitcode_members.is_empty() {
-        let lib = macho_args
-            .lto_library
-            .clone()
-            .or_else(default_lto_library)
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
-                )
-            })?;
-        // Which bitcode ARCHIVE members the link actually needs. An archive
-        // member joins only when it defines something still wanted, and a
-        // bitcode member has no Mach-O symbol table to decide that from —
-        // libLTO is the only thing that can say what it defines.
-        //
-        // To a fixpoint, because one bitcode member may need another, exactly
-        // as ordinary members do.
-        if !bitcode_members.is_empty() {
-            let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = objects
-                .iter()
-                .flat_map(|o| {
-                    o.symbols
-                        .iter()
-                        .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef() && !s.is_common())
-                        .map(|s| o.sym_name(s).to_vec())
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            if let Some(init) = init {
-                wanted.insert(init.as_bytes().to_vec());
-            }
-            wanted.extend(
-                macho_args
-                    .aliases
-                    .iter()
-                    .map(|(real, _)| real.as_bytes().to_vec()),
-            );
-            for d in &bitcode {
-                wanted.extend(bald_macho_lto::module_symbols(&lib, d)?.undefined);
-            }
-            let syms: Vec<bald_macho_lto::ModuleSymbols> = bitcode_members
-                .iter()
-                .map(|(_, d)| bald_macho_lto::module_symbols(&lib, d))
-                .collect::<Result<Vec<_>>>()?;
-            let mut taken = vec![false; bitcode_members.len()];
-            loop {
-                let mut progress = false;
-                for (i, s) in syms.iter().enumerate() {
-                    if taken[i] || !s.defined.iter().any(|n| wanted.contains(n)) {
-                        continue;
-                    }
-                    taken[i] = true;
-                    progress = true;
-                    wanted.extend(s.undefined.iter().cloned());
-                }
-                if !progress {
-                    break;
-                }
-            }
-            for (i, take) in taken.iter().enumerate() {
-                if *take {
-                    bitcode.push(bitcode_members[i].1);
-                }
-            }
-        }
+    run_lto(&mut state, &request, phase)?;
 
-        // What must survive optimisation. libLTO is otherwise free to
-        // internalise a definition and delete it, and the link then fails on
-        // a symbol the bitcode plainly defined.
-        //
-        //  * anything a NON-bitcode object still refers to;
-        //  * the entry point;
-        //  * for a dylib, everything it could export — its whole purpose is
-        //    to be called by name from outside, and nothing in this image
-        //    refers to those.
-        let mut preserve: Vec<Vec<u8>> = Vec::new();
-        for obj in &objects {
-            for sym in &obj.symbols {
-                if !sym.is_stab() && sym.is_ext() && sym.is_undef() {
-                    preserve.push(obj.sym_name(sym).to_vec());
-                }
-            }
-        }
-        preserve.push(format!("_{entry}").into_bytes());
-        preserve.push(b"_main".to_vec());
-        if let Some(init) = init {
-            preserve.push(init.as_bytes().to_vec());
-        }
-        preserve.extend(
-            macho_args
-                .aliases
-                .iter()
-                .map(|(real, _)| real.as_bytes().to_vec()),
-        );
-        if shared {
-            for d in &bitcode {
-                preserve.extend(bald_macho_lto::module_defined_symbols(&lib, d)?);
-            }
-        }
-        preserve.sort_unstable();
-        preserve.dedup();
-
-        // An archive whose bitcode nobody needs leaves nothing to compile.
-        if !bitcode.is_empty() {
-            let obj = bald_macho_lto::compile(&lib, &bitcode, &preserve)?;
-            // The result is an ordinary Mach-O object. Leaked for the same
-            // reason every other input is: the parsed object borrows these
-            // bytes.
-            let leaked: &'static [u8] = Box::leak(obj.into_boxed_slice());
-            objects.push(macho_input::parse_bytes("<lto>".to_string(), leaked)?);
-            phase("lto");
-        }
-    }
-
-    // The same candidates the Mach-O backend resolves the entry against, so
-    // whichever of them a program actually uses is a root here too. A dylib,
-    // a bundle and -r start without entry roots, but `-init` and `-alias`
-    // still name symbols the linker must pull from archives.
-    let mut link_roots: Vec<String> = if shared || macho_args.bundle || relocatable {
-        Vec::new()
-    } else {
-        vec![
-            format!("_{entry}"),
-            "_main".to_string(),
-            entry.to_string(),
-            "main".to_string(),
-        ]
-    };
-    if let Some(init) = init {
-        link_roots.push(init.to_string());
-    }
-    link_roots.extend(macho_args.aliases.iter().map(|(real, _)| real.clone()));
-    extract_archive_members(&mut objects, archive_members, why_load, &link_roots)?;
+    let roots = archive_link_roots(&request);
+    extract_archive_members(
+        &mut state.objects,
+        state.archive_members,
+        request.why_load,
+        &roots,
+    )?;
     phase("extract");
 
-    // -t: name each input as it is read. Printed after archive extraction so
-    // the list is what the link actually TOOK, which is the question it is
-    // usually asked to answer — an archive contributes only the members that
-    // resolved something.
-    if trace {
-        for o in &objects {
-            println!("{}", o.name);
-        }
-        for (p, _, _, _) in &dylib_paths {
-            println!("{}", p.display());
-        }
+    if request.trace {
+        trace_loaded_inputs(&state.objects, &state.dylibs);
     }
 
     Ok(LoadedInputs {
         paths: paths.into_iter().map(|(path, _, _)| path).collect(),
-        objects,
-        dylib_paths,
+        objects: state.objects,
+        dylib_paths: state.dylibs,
         target_cputype,
         explicit_dylibs,
     })
+}
+
+fn resolve_input_paths(request: &LoadRequest<'_>) -> Result<Vec<(std::path::PathBuf, bool, bool)>> {
+    let mut paths = Vec::with_capacity(request.inputs.len());
+    for input in request.inputs {
+        let path = match &input.kind {
+            InputKind::File(path) => std::path::PathBuf::from(path),
+            InputKind::Lib(name) => find_lib(name, request.lib_dirs, &request.options.syslibroot)
+                .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
+            InputKind::Framework(name) => find_framework(
+                name,
+                &request.options.framework_dirs,
+                &request.options.syslibroot,
+            )
+            .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?,
+        };
+        paths.push((path, input.whole_archive, input.weak));
+    }
+    Ok(paths)
+}
+
+fn load_resolved_inputs(
+    paths: &[(std::path::PathBuf, bool, bool)],
+    target_cputype: i32,
+    objc_load: bool,
+) -> Result<Vec<LoadedInput>> {
+    // Collection remains ordered: first definition wins and section layout
+    // follows command-line order even though parsing happens in parallel.
+    par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
+        load_resolved_input(path, *whole, *weak, target_cputype, objc_load)
+    }))
+}
+
+fn load_resolved_input(
+    path: &std::path::Path,
+    whole_archive: bool,
+    weak: bool,
+    target_cputype: i32,
+    objc_load: bool,
+) -> Result<LoadedInput> {
+    let data = mmap_input_meta(path)?.0;
+    let data = if macho_input::is_fat(data) {
+        macho_input::fat_slice(&path.display().to_string(), data, target_cputype)?
+    } else {
+        data
+    };
+
+    if bald_macho_lto::is_bitcode(data) {
+        return Ok(LoadedInput::Bitcode(data));
+    }
+    if macho_input::is_tbd(data) {
+        return Ok(LoadedInput::Dylib(
+            path.to_path_buf(),
+            DylibKind::Tbd,
+            weak,
+            data,
+        ));
+    }
+    if macho_input::filetype(data) == macho::MH_DYLIB {
+        return Ok(LoadedInput::Dylib(
+            path.to_path_buf(),
+            DylibKind::Binary,
+            weak,
+            data,
+        ));
+    }
+    if data.starts_with(archive::ARCHIVE_MAGIC) || data.starts_with(archive::THIN_MAGIC) {
+        return load_archive(path, data, whole_archive, objc_load);
+    }
+
+    Ok(LoadedInput::Object(macho_input::parse_bytes(
+        path.display().to_string(),
+        data,
+    )?))
+}
+
+fn load_archive(
+    path: &std::path::Path,
+    data: &'static [u8],
+    whole_archive: bool,
+    objc_load: bool,
+) -> Result<LoadedInput> {
+    let thin = data.starts_with(archive::THIN_MAGIC);
+    let name: &'static str = String::leak(path.display().to_string());
+    let members = archive::parse_archive(name, data, thin)?;
+    let (bitcode, macho): (Vec<_>, Vec<_>) = members
+        .into_iter()
+        .partition(|member| bald_macho_lto::is_bitcode(member.data));
+    let bitcode: Vec<(String, &'static [u8])> = bitcode
+        .into_iter()
+        .map(|member| (member.name.to_string(), member.data))
+        .collect();
+    let parsed = par_collect_ok(
+        macho
+            .into_par_iter()
+            .map(|member| macho_input::parse_bytes(member.name.to_string(), member.data)),
+    )?;
+
+    if !bitcode.is_empty() {
+        return Ok(LoadedInput::ArchiveBitcode(parsed, bitcode, whole_archive));
+    }
+    if whole_archive {
+        return Ok(LoadedInput::WholeArchive(parsed));
+    }
+    if objc_load {
+        let (objc, rest) = parsed.into_iter().partition(|object| {
+            object.sections.iter().any(|section| {
+                section.sectname.starts_with("__objc_") || section.sectname == "__cfstring"
+            })
+        });
+        return Ok(LoadedInput::ObjcArchive(objc, rest));
+    }
+    Ok(LoadedInput::Archive(parsed))
+}
+
+fn partition_loaded_inputs(loaded: Vec<LoadedInput>) -> LoadedState {
+    let mut state = LoadedState {
+        objects: Vec::with_capacity(loaded.len()),
+        ..LoadedState::default()
+    };
+    for input in loaded {
+        match input {
+            LoadedInput::Object(object) => state.objects.push(object),
+            LoadedInput::Dylib(path, kind, weak, data) => {
+                state.dylibs.push((path, kind, weak, data));
+            }
+            LoadedInput::Bitcode(data) => state.bitcode.push(data),
+            LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
+                state.archive_members.extend(members);
+                if whole {
+                    state
+                        .bitcode
+                        .extend(bitcode.into_iter().map(|(_, data)| data));
+                } else {
+                    state.bitcode_members.extend(bitcode);
+                }
+            }
+            LoadedInput::Archive(members) => state.archive_members.extend(members),
+            LoadedInput::WholeArchive(members) => state.objects.extend(members),
+            LoadedInput::ObjcArchive(objc, rest) => {
+                state.objects.extend(objc);
+                state.archive_members.extend(rest);
+            }
+        }
+    }
+    state
+}
+
+fn add_autolinked_dylibs(state: &mut LoadedState, request: &LoadRequest<'_>) -> Result<()> {
+    let mut seen: rustc_hash::FxHashSet<String> = state
+        .dylibs
+        .iter()
+        .map(|(path, _, _, _)| path.display().to_string())
+        .collect();
+    let wanted: Vec<Vec<String>> = state
+        .objects
+        .iter()
+        .chain(&state.archive_members)
+        .flat_map(|object| object.linker_options.iter().cloned())
+        .collect();
+
+    for option in wanted {
+        let resolved = match option.split_first() {
+            Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|name| {
+                find_framework(
+                    name,
+                    &request.options.framework_dirs,
+                    &request.options.syslibroot,
+                )
+            }),
+            Some((flag, _)) if flag.starts_with("-l") => {
+                find_lib(&flag[2..], request.lib_dirs, &request.options.syslibroot)
+            }
+            _ => None,
+        };
+        let Some(path) = resolved else {
+            continue;
+        };
+        if !seen.insert(path.display().to_string()) {
+            continue;
+        }
+        let data = mmap_input(&path)?;
+        let kind = if macho_input::is_tbd(data) {
+            DylibKind::Tbd
+        } else {
+            DylibKind::Binary
+        };
+        state.dylibs.push((path, kind, false, data));
+    }
+    Ok(())
+}
+
+fn run_lto(
+    state: &mut LoadedState,
+    request: &LoadRequest<'_>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<()> {
+    if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
+        return Ok(());
+    }
+    let library = request
+        .options
+        .lto_library
+        .clone()
+        .or_else(default_lto_library)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
+            )
+        })?;
+
+    select_bitcode_archive_members(state, request, &library)?;
+    if state.bitcode.is_empty() {
+        return Ok(());
+    }
+
+    let preserve = lto_preserve_set(state, request, &library)?;
+    let object = bald_macho_lto::compile(&library, &state.bitcode, &preserve)?;
+    let leaked = Box::leak(object.into_boxed_slice());
+    state
+        .objects
+        .push(macho_input::parse_bytes("<lto>".to_string(), leaked)?);
+    phase("lto");
+    Ok(())
+}
+
+fn select_bitcode_archive_members(
+    state: &mut LoadedState,
+    request: &LoadRequest<'_>,
+    library: &std::path::Path,
+) -> Result<()> {
+    if state.bitcode_members.is_empty() {
+        return Ok(());
+    }
+    let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = state
+        .objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| {
+                    !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
+                })
+                .map(|symbol| object.sym_name(symbol).to_vec())
+        })
+        .collect();
+    if let Some(init) = request.init {
+        wanted.insert(init.as_bytes().to_vec());
+    }
+    wanted.extend(
+        request
+            .options
+            .aliases
+            .iter()
+            .map(|(real, _)| real.as_bytes().to_vec()),
+    );
+    for module in &state.bitcode {
+        wanted.extend(bald_macho_lto::module_symbols(library, module)?.undefined);
+    }
+
+    let symbols: Vec<bald_macho_lto::ModuleSymbols> = state
+        .bitcode_members
+        .iter()
+        .map(|(_, module)| bald_macho_lto::module_symbols(library, module))
+        .collect::<Result<_>>()?;
+    let mut selected = vec![false; state.bitcode_members.len()];
+    loop {
+        let mut progress = false;
+        for (index, symbols) in symbols.iter().enumerate() {
+            if selected[index] || !symbols.defined.iter().any(|name| wanted.contains(name)) {
+                continue;
+            }
+            selected[index] = true;
+            progress = true;
+            wanted.extend(symbols.undefined.iter().cloned());
+        }
+        if !progress {
+            break;
+        }
+    }
+    for (index, selected) in selected.into_iter().enumerate() {
+        if selected {
+            state.bitcode.push(state.bitcode_members[index].1);
+        }
+    }
+    Ok(())
+}
+
+fn lto_preserve_set(
+    state: &LoadedState,
+    request: &LoadRequest<'_>,
+    library: &std::path::Path,
+) -> Result<Vec<Vec<u8>>> {
+    let mut preserve: Vec<Vec<u8>> = state
+        .objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.is_undef())
+                .map(|symbol| object.sym_name(symbol).to_vec())
+        })
+        .collect();
+    preserve.push(format!("_{}", request.entry).into_bytes());
+    preserve.push(b"_main".to_vec());
+    if let Some(init) = request.init {
+        preserve.push(init.as_bytes().to_vec());
+    }
+    preserve.extend(
+        request
+            .options
+            .aliases
+            .iter()
+            .map(|(real, _)| real.as_bytes().to_vec()),
+    );
+    if request.shared {
+        for module in &state.bitcode {
+            preserve.extend(bald_macho_lto::module_defined_symbols(library, module)?);
+        }
+    }
+    preserve.sort_unstable();
+    preserve.dedup();
+    Ok(preserve)
+}
+
+fn archive_link_roots(request: &LoadRequest<'_>) -> Vec<String> {
+    let mut roots = if request.shared || request.options.bundle || request.relocatable {
+        Vec::new()
+    } else {
+        vec![
+            format!("_{}", request.entry),
+            "_main".to_string(),
+            request.entry.to_string(),
+            "main".to_string(),
+        ]
+    };
+    if let Some(init) = request.init {
+        roots.push(init.to_string());
+    }
+    roots.extend(request.options.aliases.iter().map(|(real, _)| real.clone()));
+    roots
+}
+
+fn trace_loaded_inputs(
+    objects: &[macho_input::MachoObject],
+    dylibs: &[(std::path::PathBuf, DylibKind, bool, &'static [u8])],
+) {
+    for object in objects {
+        println!("{}", object.name);
+    }
+    for (path, _, _, _) in dylibs {
+        println!("{}", path.display());
+    }
 }
