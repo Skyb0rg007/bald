@@ -101,7 +101,7 @@ log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use PGO Wild)"
 
 # --- ld64.lld symlink (Mach-O flavor of LLD) ------------------------------
 # lld is a multiplexer selected by argv[0]; Ubuntu ships lld-NN but not the
-# ld64.lld alias, so the Mach-O differential test in tests/macho.rs
+# ld64.lld alias, so the Mach-O differential test in tests/macho_core.rs
 # (dylib_is_consumable_by_ld64) silently skips without it. Symlink it so that
 # test runs. The ELF/binutils/clang/musl/static-glibc toolchains the rest of
 # the test suite and benchmarks use are already provided by the base image.

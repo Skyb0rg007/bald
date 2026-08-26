@@ -28,7 +28,7 @@ arithmetic, which is what a differential is for.
 
 Weak and common symbols are deliberately absent from the generator, though a
 weak/strong pair is exactly what exposed a real bug (see
-weak_definition_yields_to_strong_in_either_order in tests/macho.rs). Two
+weak_definition_yields_to_strong_in_either_order in tests/macho_fixups.rs). Two
 further LEGITIMATE differences make them unusable here: ld64.lld discards the
 atom of a weak definition that lost, where bald keeps its bytes in __text, and
 ld64.lld relaxes a GOT load of an image-local symbol into adrp+add where bald

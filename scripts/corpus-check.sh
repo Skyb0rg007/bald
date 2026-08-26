@@ -83,7 +83,7 @@ echo "== 3b. ICF at scale: template-heavy C++ folds and still runs correctly =="
 # where $1 of line 2 is .text. On Mach-O `size` reports page-rounded SEGMENTS
 # instead, so the fold assertion has no resolution at all — it read
 # "text 16384 -> 16384" and failed even once folding worked.
-# Mach-O ICF is real and covered elsewhere: crates/bald/tests/macho.rs for
+# Mach-O ICF is real and covered elsewhere: tests/macho_icf_dynamic.rs for
 # the specific guarantees, and scripts/difftest-macho-icf.py for randomized
 # with/without-folding runs.
 elfcc=0
