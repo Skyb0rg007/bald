@@ -1,5 +1,7 @@
+use bald_script_expr::*;
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::*;
+use bald_script_sections::*;
 
 pub trait TopParser {
     fn script_into(&mut self, acc: &mut Acc) -> Result<(), String>;

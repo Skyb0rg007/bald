@@ -27,4 +27,4 @@ bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve = { path = "../bald-resolve" }
-bald-script = { path = "../bald-script" }
+bald-script-sections = { path = "../bald-script-sections" }

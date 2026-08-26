@@ -210,7 +210,7 @@ fn finish_bin(
         // `*(COMMON)` in a script names the section commons belong to; the
         // built-in answer is `.bss`.
         let cname = match opts.script.and_then(|sc| sc.common_place()) {
-            Some(bald_script::Place::Into { name, .. }) => name,
+            Some(bald_script_sections::Place::Into { name, .. }) => name,
             _ => b".bss",
         };
         let bss = outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS);

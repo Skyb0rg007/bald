@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::*;
 use bald_layout_script_state::{LayoutEnv, ObjSym, Region};
 use bald_layout_types::{OutputSection, ScriptWrite, ehdr_size};
-use bald_script::{Command, SecCommand, Sections};
+use bald_script_sections::{Command, SecCommand, Sections};
 
 /// Inputs for building a linker-script-declared program header table.
 pub struct DeclaredPhdrInputs<'a> {
@@ -132,7 +132,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 headers_size,
                 page,
             };
-            paddr = bald_script::eval(e, &env).map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
+            paddr =
+                bald_script_expr::eval(e, &env).map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
         }
         if let Some(e) = &d.flags {
             let env = LayoutEnv {
@@ -152,8 +153,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 headers_size,
                 page,
             };
-            flags =
-                bald_script::eval(e, &env).map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
+            flags = bald_script_expr::eval(e, &env)
+                .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
         }
         out.push(Phdr {
             p_type: d.p_type,
@@ -187,7 +188,7 @@ pub fn data_writes(
     if sites.is_empty() {
         return Ok(Vec::new());
     }
-    let cenv = bald_script::ConstEnv {
+    let cenv = bald_script_expr::ConstEnv {
         max_page_size: page,
         common_page_size: 0x1000,
     };
@@ -195,11 +196,11 @@ pub fn data_writes(
         .regions()
         .iter()
         .map(|r| {
-            let origin = bald_script::eval(&r.origin, &cenv).unwrap_or(0);
+            let origin = bald_script_expr::eval(&r.origin, &cenv).unwrap_or(0);
             Ok(Region {
                 name: r.name.clone(),
                 origin,
-                length: bald_script::eval(&r.length, &cenv).unwrap_or(0),
+                length: bald_script_expr::eval(&r.length, &cenv).unwrap_or(0),
                 cursor: origin,
             })
         })
@@ -207,7 +208,7 @@ pub fn data_writes(
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     // Data commands by id, in one pass over the script.
-    let mut by_id: FxHashMap<u32, &bald_script::DataCommand> = FxHashMap::default();
+    let mut by_id: FxHashMap<u32, &bald_script_sections::DataCommand> = FxHashMap::default();
     for cmd in &sc.commands {
         if let Command::Output(os) = cmd {
             for c in &os.body {
@@ -239,7 +240,7 @@ pub fn data_writes(
             headers_size,
             page,
         };
-        let value = bald_script::eval(&d.expr, &env)
+        let value = bald_script_expr::eval(&d.expr, &env)
             .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;
         let mut pattern = [0u8; 8];
         pattern.copy_from_slice(&value.to_le_bytes());

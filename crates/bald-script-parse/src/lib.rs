@@ -1,6 +1,4 @@
-pub use bald_script_parse_state::{IncludeLoader, ParsedScript};
-
-use bald_script_parse_state::{Acc, Parser, State};
+use bald_script_parse_state::{Acc, IncludeLoader, ParsedScript, Parser, State};
 use bald_script_parse_top::TopParser;
 
 pub fn parse(text: &str) -> Result<ParsedScript, String> {

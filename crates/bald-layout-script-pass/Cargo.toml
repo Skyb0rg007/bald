@@ -12,4 +12,3 @@ bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-script-walk = { path = "../bald-layout-script-walk" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-script = { path = "../bald-script" }

@@ -71,7 +71,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
         let keep = opts.script.is_some_and(|script| {
             matches!(
                 script.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
-                Some(bald_script::Place::Into { keep: true, .. })
+                Some(bald_script_sections::Place::Into { keep: true, .. })
             )
         });
         let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;

@@ -1,5 +1,4 @@
-pub use bald_script_sections::*;
-pub use bald_version_script::Pattern;
+use bald_script_sections::*;
 
 /// One `INPUT(...)`/`GROUP(...)` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]

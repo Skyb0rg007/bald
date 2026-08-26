@@ -1,4 +1,7 @@
+use bald_script_expr::*;
 use bald_script_parse_state::*;
+use bald_script_sections::*;
+use bald_version_script::Pattern;
 
 pub trait ExprParser {
     fn section_body_command(&mut self) -> Result<SecCommand, String>;

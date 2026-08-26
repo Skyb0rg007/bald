@@ -157,15 +157,15 @@ pub fn splitmix64(x: u64) -> u64 {
 }
 
 pub fn apply_script_order(
-    sc: &bald_script::Sections,
+    sc: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
     contribs: &[Contrib],
     opts: &Options,
     files: &[FileRef],
     link_order_inputs: &[(u32, u32)],
 ) -> Result<Vec<ScriptSecPlan>> {
-    use bald_script::SecCommand;
-    let cenv = bald_script::ConstEnv {
+    use bald_script_sections::SecCommand;
+    let cenv = bald_script_expr::ConstEnv {
         max_page_size: opts.page_size,
         common_page_size: PAGE_SIZE_DEFAULT,
     };
@@ -214,22 +214,22 @@ pub fn apply_script_order(
     // Only a spec that asked for an order pays for one.
     for rank in 0..nspecs {
         let kind = sc.sort_kind(rank as u32);
-        if kind == bald_script::SortKind::None {
+        if kind == bald_script_sections::SortKind::None {
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
         sorted[range].sort_by(|a, b| {
             match kind {
-                bald_script::SortKind::ByName => a.name.cmp(b.name),
+                bald_script_sections::SortKind::ByName => a.name.cmp(b.name),
                 // Strictest alignment first, which is what packs the section.
-                bald_script::SortKind::ByAlignment => b.align.cmp(&a.align),
+                bald_script_sections::SortKind::ByAlignment => b.align.cmp(&a.align),
                 // `.init_array.5` runs before `.init_array.10`: the suffix is
                 // a number, and comparing it as text is only right while the
                 // compiler zero-pads it.
-                bald_script::SortKind::ByInitPriority => {
+                bald_script_sections::SortKind::ByInitPriority => {
                     init_priority_of(a.name).cmp(&init_priority_of(b.name))
                 }
-                bald_script::SortKind::None => std::cmp::Ordering::Equal,
+                bald_script_sections::SortKind::None => std::cmp::Ordering::Equal,
             }
             .then_with(|| (a.file, a.shndx).cmp(&(b.file, b.shndx)))
         });
@@ -246,7 +246,7 @@ pub fn apply_script_order(
     };
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
     for cmd in sc.commands.iter() {
-        let bald_script::Command::Output(os) = cmd else {
+        let bald_script_sections::Command::Output(os) = cmd else {
             continue;
         };
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
@@ -274,7 +274,7 @@ pub fn apply_script_order(
         }
         let subalign = match &os.subalign {
             Some(e) => Some(
-                bald_script::eval(e, &cenv)
+                bald_script_expr::eval(e, &cenv)
                     .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
             ),
             None => None,
@@ -282,7 +282,7 @@ pub fn apply_script_order(
         let mut sec_align = outsecs[idx as usize].align;
         // `: ALIGN(n)` raises the output section's own alignment.
         for e in os.alignments() {
-            if let Ok(a) = bald_script::eval(e, &cenv) {
+            if let Ok(a) = bald_script_expr::eval(e, &cenv) {
                 sec_align = sec_align.max(a.max(1));
             }
         }
@@ -302,7 +302,7 @@ pub fn apply_script_order(
         for c in &os.body {
             match c {
                 SecCommand::Assign(a) if a.is_dot() => match a.dot_step(&cenv) {
-                    Some(bald_script::DotStep::Align(n)) => {
+                    Some(bald_script_expr::DotStep::Align(n)) => {
                         items.push(ScriptItem::Align(n.max(1)));
                         // An INSERT script's sections are placed by the
                         // ordinary layout, which only knows the section's
@@ -315,7 +315,9 @@ pub fn apply_script_order(
                             sec_align = sec_align.max(n.max(1));
                         }
                     }
-                    Some(bald_script::DotStep::Advance(n)) => items.push(ScriptItem::Advance(n)),
+                    Some(bald_script_expr::DotStep::Advance(n)) => {
+                        items.push(ScriptItem::Advance(n))
+                    }
                     // Anything else: the script computed an address, and
                     // only layout can evaluate it (`. = untrain_thunk | (1 <<
                     // 21)` in the kernel's `.text`).

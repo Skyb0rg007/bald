@@ -8,4 +8,6 @@ anyhow.workspace = true
 bald-args-types = { path = "../bald-args-types" }
 bald-args-values = { path = "../bald-args-values" }
 bald-script = { path = "../bald-script" }
+bald-script-parse-state = { path = "../bald-script-parse-state" }
+bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }

@@ -474,7 +474,7 @@ pub struct GcInputs<'a> {
     pub entry: &'a str,
     pub undefined: &'a [String],
     pub keep_exported: bool,
-    pub script: Option<&'a bald_script::Sections>,
+    pub script: Option<&'a bald_script_sections::Sections>,
 }
 
 /// Run the compact GC engine after symbol resolution for links whose options

@@ -6,7 +6,8 @@ use bald_layout_script_order::align_up;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{Event, LayoutEnv, PassInputs, PassResult, Region};
 use bald_layout_types::{OutputSection, Placement, ReplayOut};
-use bald_script::{Command, Expr, SecCommand, Sections};
+use bald_script_expr::Expr;
+use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 
 use crate::{events, replay, segments};
@@ -274,7 +275,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
                     headers_size: inputs.headers_size,
                     page: inputs.layout.page,
                 };
-                let value = match bald_script::eval(expression, &environment) {
+                let value = match bald_script_expr::eval(expression, &environment) {
                     Ok(value) => value,
                     Err(message) => {
                         eval_error = Some(message);
@@ -431,7 +432,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
     }
 
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
-        bald_script::eval(expression, &self.environment(dot, &self.empty_body_symbols))
+        bald_script_expr::eval(expression, &self.environment(dot, &self.empty_body_symbols))
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
 
@@ -506,7 +507,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
 }
 
 fn initialize_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
-    let environment = bald_script::ConstEnv {
+    let environment = bald_script_expr::ConstEnv {
         max_page_size: page,
         common_page_size: 0x1000,
     };
@@ -514,9 +515,9 @@ fn initialize_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
         .regions()
         .iter()
         .map(|region| {
-            let origin = bald_script::eval(&region.origin, &environment)
+            let origin = bald_script_expr::eval(&region.origin, &environment)
                 .map_err(|message| anyhow::anyhow!("memory region `{}`: {message}", region.name))?;
-            let length = bald_script::eval(&region.length, &environment)
+            let length = bald_script_expr::eval(&region.length, &environment)
                 .map_err(|message| anyhow::anyhow!("memory region `{}`: {message}", region.name))?;
             Ok(Region {
                 name: region.name.clone(),

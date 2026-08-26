@@ -24,4 +24,3 @@ bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-layout-script-pass = { path = "../bald-layout-script-pass" }
 bald-resolve = { path = "../bald-resolve" }
-bald-script = { path = "../bald-script" }

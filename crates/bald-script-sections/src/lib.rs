@@ -1,5 +1,5 @@
-pub use bald_script_expr::*;
-pub use bald_version_script::Pattern;
+use bald_script_expr::*;
+use bald_version_script::Pattern;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKind {

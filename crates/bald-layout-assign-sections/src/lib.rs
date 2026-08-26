@@ -91,7 +91,7 @@ fn order_sections(
 
 fn report_orphans(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    sc: &bald_script::Sections,
+    sc: &bald_script_sections::Sections,
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
     opts: &Options<'_>,
@@ -135,7 +135,7 @@ fn report_orphans(
 }
 
 fn script_object_symbols(
-    sc: Option<&bald_script::Sections>,
+    sc: Option<&bald_script_sections::Sections>,
     resolution: &Resolution,
     files: &[FileRef],
     placements: &[&mut [Placement]],
@@ -893,7 +893,10 @@ pub fn prepare(
     })
 }
 
-fn provided_syms(sc: &bald_script::Sections, resolution: &Resolution) -> FxHashSet<Vec<u8>> {
+fn provided_syms(
+    sc: &bald_script_sections::Sections,
+    resolution: &Resolution,
+) -> FxHashSet<Vec<u8>> {
     sc.symbols()
         .iter()
         .filter(|(_, provide, _)| *provide)

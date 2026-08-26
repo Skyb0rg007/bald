@@ -3,7 +3,8 @@
 use rustc_hash::FxHashMap;
 
 use bald_layout_types::{OutputSection, Placement, ScriptSecPlan, Segment};
-use bald_script::{Env, Sections};
+use bald_script_expr::Env;
+use bald_script_sections::Sections;
 
 pub struct LayoutEnv<'a> {
     pub sc: &'a Sections,

@@ -122,7 +122,7 @@ pub(super) fn bin(
             // script that discards `.note.*` means the merged property note
             // as well.
             let script_place = script.and_then(|sc| sc.place(obj.name, in_name, shdr.sh_flags));
-            if script_place == Some(bald_script::Place::Discard) {
+            if script_place == Some(bald_script_sections::Place::Discard) {
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,
@@ -144,7 +144,7 @@ pub(super) fn bin(
             // are mergeable, and `&&` short-circuits, so the other 99% skip the
             // section_bytes hashmap lookup and the relas_for slice build.
             if !relocatable
-                && !matches!(script_place, Some(bald_script::Place::Into { .. }))
+                && !matches!(script_place, Some(bald_script_sections::Place::Into { .. }))
                 && shdr.sh_flags & SHF_MERGE != 0
                 && is_mergeable(
                     shdr,
@@ -204,7 +204,7 @@ pub(super) fn bin(
             // A SECTIONS command decides where this section goes; only the
             // sections it never names fall back to the rule above.
             let mut rank = ORPHAN_RANK;
-            if let Some(bald_script::Place::Into {
+            if let Some(bald_script_sections::Place::Into {
                 name: into,
                 rank: r,
                 ..

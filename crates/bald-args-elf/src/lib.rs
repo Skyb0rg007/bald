@@ -348,7 +348,7 @@ pub struct ElfArgs {
     /// the arguments: INPUT/GROUP entries join the input list, ENTRY()
     /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
     /// library path.
-    pub script_sections: Option<std::sync::Arc<bald_script::Sections>>,
+    pub script_sections: Option<std::sync::Arc<bald_script_sections::Sections>>,
     /// `OUTPUT_FORMAT(...)` from a `-T` script: the target it was written
     /// for. Checked against the architecture the objects turn out to be,
     /// so a script for another machine is refused rather than half-applied.

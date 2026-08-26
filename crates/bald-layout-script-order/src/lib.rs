@@ -3,7 +3,7 @@
 use bald_elf::*;
 use bald_layout_script_state::Replayed;
 use bald_layout_types::{OutputSection, Segment};
-use bald_script::Sections;
+use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 
 pub fn align_up(v: u64, a: u64) -> u64 {
@@ -76,7 +76,7 @@ pub fn orphans(
         .map(|(_, o)| o)
         .filter(|o| {
             !sc.commands.iter().any(
-                |cmd| matches!(cmd, bald_script::Command::Output(os) if os.name_bytes == o.name),
+                |cmd| matches!(cmd, bald_script_sections::Command::Output(os) if os.name_bytes == o.name),
             )
         })
         .map(|o| o.name)
@@ -96,7 +96,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
-            bald_script::Command::Output(os) => Some((ci as i64, os.name_bytes)),
+            bald_script_sections::Command::Output(os) => Some((ci as i64, os.name_bytes)),
             _ => None,
         })
         .map(|(ci, name)| match outsecs.iter().find(|o| o.name == name) {

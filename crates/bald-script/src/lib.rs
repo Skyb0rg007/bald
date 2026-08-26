@@ -19,16 +19,16 @@
 //! section pattern is expected and multiplication where an expression is,
 //! and `-` likewise splits between a filename character and an operator.
 
-pub use bald_script_expr::*;
-pub use bald_script_sections::*;
-pub use bald_version_script::Pattern;
+#[cfg(test)]
+use bald_script_expr::*;
+use bald_script_sections::*;
 
 #[cfg(test)]
 use bald_script_parse_expr::ExprParser;
 #[cfg(test)]
 use bald_script_parse_state::{Parser, State};
 
-pub use bald_script_parse_state::{IncludeLoader, NoCrossRefs, ScriptInput};
+use bald_script_parse_state::{IncludeLoader, NoCrossRefs, ScriptInput};
 
 /// A parsed linker script.
 #[derive(Debug, Default)]

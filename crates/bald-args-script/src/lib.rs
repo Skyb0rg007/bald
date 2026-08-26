@@ -52,7 +52,7 @@ pub fn read_remap_file(
 }
 
 pub struct LinkerScriptState<'a> {
-    pub sections: &'a mut Option<std::sync::Arc<bald_script::Sections>>,
+    pub sections: &'a mut Option<std::sync::Arc<bald_script_sections::Sections>>,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
@@ -119,7 +119,7 @@ pub enum ScriptInputs {
     /// A file list alongside a SECTIONS command. The script cannot be an
     /// input of its own then — reading it as one would reject it for the
     /// SECTIONS it carries — so its entries join the list directly.
-    Entries(Vec<bald_script::ScriptInput>),
+    Entries(Vec<bald_script_parse_state::ScriptInput>),
 }
 
 /// Read and parse a `-T` linker script, applying everything in it that is
@@ -211,7 +211,7 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
 /// like any other -l; a relative name resolves against the script's own
 /// directory first, as GNU ld resolves it.
 pub fn push_script_inputs(
-    entries: Vec<bald_script::ScriptInput>,
+    entries: Vec<bald_script_parse_state::ScriptInput>,
     script_path: &str,
     inputs: &mut Vec<Input>,
     whole_archive: bool,

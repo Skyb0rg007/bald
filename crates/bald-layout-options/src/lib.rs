@@ -163,7 +163,7 @@ pub struct Options<'a> {
     /// where it is silent bald's own rules still apply (orphan sections keep
     /// their usual output name and are placed among the script's sections by
     /// the ordinary ranking).
-    pub script: Option<&'a bald_script::Sections>,
+    pub script: Option<&'a bald_script_sections::Sections>,
     /// `FORCE_COMMON_ALLOCATION` in a script: allocate common symbols even
     /// in a relocatable link, where they would otherwise stay tentative.
     pub force_common: bool,

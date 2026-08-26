@@ -59,7 +59,10 @@ fn collectable_sections(obj: &ObjectFile) -> &'static [u64] {
 
 /// Sections a script's `KEEP(...)` names: roots, whatever references them.
 /// A script that keeps nothing pays one branch for the whole link.
-pub fn script_keep_roots(files: &[FileRef], sc: &bald_script::Sections) -> Vec<(u32, u32)> {
+pub fn script_keep_roots(
+    files: &[FileRef],
+    sc: &bald_script_sections::Sections,
+) -> Vec<(u32, u32)> {
     if !sc.has_keep() {
         return Vec::new();
     }
@@ -76,7 +79,7 @@ pub fn script_keep_roots(files: &[FileRef], sc: &bald_script::Sections) -> Vec<(
                     }
                     matches!(
                         sc.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
-                        Some(bald_script::Place::Into { keep: true, .. })
+                        Some(bald_script_sections::Place::Into { keep: true, .. })
                     )
                     .then_some((fi as u32, si as u32))
                 })

@@ -261,7 +261,7 @@ pub fn classify_all(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     strip_debug: bool,
-    script: Option<&bald_script::Sections>,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Result<Option<PreClass>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
     if total_sections < PARALLEL_BIN_SECTION_CUTOFF
@@ -284,7 +284,7 @@ fn prepass_file(
     obj: &ObjectFile,
     comdat_mask: Option<&[bool]>,
     strip_debug: bool,
-    script: Option<&bald_script::Sections>,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Result<PreFile> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     let mut packed_buf = (obj.sections.len() <= PACKED_SECTION_LIMIT)
@@ -341,10 +341,10 @@ fn prepass_file(
             Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
             None => None,
         };
-        if placed == Some(bald_script::Place::Discard) {
+        if placed == Some(bald_script_sections::Place::Discard) {
             continue;
         }
-        let claimed = matches!(placed, Some(bald_script::Place::Into { .. }));
+        let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         let class = if !claimed
             && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
@@ -363,7 +363,7 @@ fn prepass_file(
             PreSec::EhFrame
         } else {
             let (oname, rank) = match placed {
-                Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+                Some(bald_script_sections::Place::Into { name, rank, .. }) => (name, rank),
                 _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
             };
             // Under a script the priority sort does not run: the script's
@@ -440,7 +440,7 @@ fn prepass_file(
 pub fn pack_file(
     file_idx: usize,
     obj: &ObjectFile,
-    script: Option<&bald_script::Sections>,
+    script: Option<&bald_script_sections::Sections>,
     pre: PreFile,
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
@@ -501,7 +501,7 @@ pub fn pack_file(
                     match script
                         .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
                     {
-                        Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+                        Some(bald_script_sections::Place::Into { name, rank, .. }) => (name, rank),
                         _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
                     }
                 } else {
@@ -595,7 +595,7 @@ pub fn classify_file(
     strip_debug: bool,
     deletions: &Deletions,
     incremental: bool,
-    script: Option<&bald_script::Sections>,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Result<&'static mut FileBin> {
     let classes = arena_slice(obj.sections.len(), SecClass::Dropped);
     // The FileBin is built IN the arena from the start: its inline chunk
@@ -658,11 +658,11 @@ pub fn classify_file(
             Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
             None => None,
         };
-        if placed == Some(bald_script::Place::Discard) {
+        if placed == Some(bald_script_sections::Place::Discard) {
             classes[shndx] = SecClass::Dropped;
             continue;
         }
-        let claimed = matches!(placed, Some(bald_script::Place::Into { .. }));
+        let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
             && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
@@ -696,7 +696,7 @@ pub fn classify_file(
             continue;
         }
         let (name, rank) = match placed {
-            Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+            Some(bald_script_sections::Place::Into { name, rank, .. }) => (name, rank),
             _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
         };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {

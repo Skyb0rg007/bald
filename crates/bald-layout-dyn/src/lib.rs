@@ -180,7 +180,7 @@ fn dynamic_sections_disabled(dsos: &[bald_dynamic::SharedObject], opts: &Options
     let discarded_by_script = opts.script.is_some_and(|script| {
         script.insert().is_none()
             && script.place("", b".dynamic", SHF_ALLOC | SHF_WRITE)
-                == Some(bald_script::Place::Discard)
+                == Some(bald_script_sections::Place::Discard)
     });
     (!opts.shared && !opts.pie && dsos.is_empty()) || discarded_by_script
 }
