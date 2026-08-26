@@ -1,0 +1,13 @@
+[package]
+name = "bald-macho-driver-dylibs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-input-storage = { path = "../bald-input-storage" }
+bald-macho-driver-load = { path = "../bald-macho-driver-load" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-link = { path = "../bald-macho-link" }

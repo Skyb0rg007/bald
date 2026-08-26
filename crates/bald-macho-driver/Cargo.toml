@@ -5,23 +5,15 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-macho = { path = "../bald-args-macho" }
+bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
+bald-macho-driver-load = { path = "../bald-macho-driver-load" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-input-archive = { path = "../bald-input-archive" }
 bald-input-cache = { path = "../bald-input-cache" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-macho = { path = "../bald-macho" }
 bald-macho-icf = { path = "../bald-macho-icf" }
-bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-link = { path = "../bald-macho-link" }
-bald-macho-lto = { path = "../bald-macho-lto" }
 bald-macho-rel = { path = "../bald-macho-rel" }
 bald-timing = { path = "../bald-timing" }
-bytemuck.workspace = true
-rayon.workspace = true
-rustc-hash.workspace = true

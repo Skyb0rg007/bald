@@ -1362,24 +1362,49 @@ name = "bald-macho-driver"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-archive-extract",
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-macho",
  "bald-fast-relink-commit",
  "bald-fast-relink-probe",
+ "bald-input-cache",
+ "bald-macho-driver-dylibs",
+ "bald-macho-driver-load",
+ "bald-macho-icf",
+ "bald-macho-link",
+ "bald-macho-rel",
+ "bald-timing",
+]
+
+[[package]]
+name = "bald-macho-driver-dylibs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-storage",
+ "bald-macho-driver-load",
+ "bald-macho-input",
+ "bald-macho-link",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-driver-load"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-archive-extract",
+ "bald-args-common",
+ "bald-args-macho",
  "bald-input-archive",
  "bald-input-cache",
  "bald-input-load",
  "bald-input-storage",
  "bald-macho",
- "bald-macho-icf",
  "bald-macho-input",
  "bald-macho-link",
  "bald-macho-lto",
- "bald-macho-rel",
- "bald-timing",
- "bytemuck",
  "rayon",
  "rustc-hash",
 ]
