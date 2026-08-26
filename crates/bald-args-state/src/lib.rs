@@ -5,6 +5,8 @@ use bald_args_elf::{
     Bsymbolic, BuildId, DebugCompress, HashStyle, Magic, MemtagMode, OrphanHandling, SectionOrder,
     UndefAction, Unresolved, ZFlags,
 };
+use bald_args_macho::MachoArgs;
+use bald_args_pe::PeArgs;
 
 #[derive(Default)]
 pub struct ParseState {
@@ -14,9 +16,9 @@ pub struct ParseState {
     pub elf_link: ElfLinkState,
     pub elf_dynamic: ElfDynamicState,
     pub diagnostics: DiagnosticsState,
-    pub macho: MachoState,
+    pub macho: MachoArgs,
     pub script: ScriptState,
-    pub pe: PeState,
+    pub pe: PeArgs,
     pub optimization: OptimizationState,
     pub input_stack: Vec<SavedInputState>,
 }
@@ -58,7 +60,6 @@ impl ParseState {
 pub struct InputState {
     pub inputs: Vec<Input>,
     pub lib_dirs: Vec<PathBuf>,
-    pub framework_dirs: Vec<PathBuf>,
     pub as_needed: bool,
     pub whole_archive: bool,
     pub link_static: bool,
@@ -186,34 +187,6 @@ pub struct DiagnosticsState {
     pub cref: bool,
 }
 
-pub struct MachoState {
-    pub arch: Option<String>,
-    pub dead_strip: bool,
-    pub bundle: bool,
-    pub objc_load: bool,
-    pub discard_locals: bool,
-    pub undefined_dynamic: bool,
-    pub flat_namespace: bool,
-    pub compatibility_version: Option<u32>,
-    pub current_version: Option<u32>,
-    pub dependency_info: Option<PathBuf>,
-    pub sectcreate: Vec<(String, String, PathBuf)>,
-    pub sectalign: Vec<(String, String, u32)>,
-    pub segprot: Vec<(String, i32, i32)>,
-    pub aliases: Vec<(String, String)>,
-    pub lto_library: Option<PathBuf>,
-    pub unexported_symbols: Option<Vec<String>>,
-    pub order_file: Option<Vec<String>>,
-    pub headerpad: Option<u64>,
-    pub headerpad_max: bool,
-    pub no_fixup_chains: bool,
-    pub ignore_optimization_hints: bool,
-    pub exported_symbols: Option<Vec<String>>,
-    pub syslibroot: Option<PathBuf>,
-    pub platform_version: (u32, u32, u32),
-    pub why_load: bool,
-}
-
 #[derive(Default)]
 pub struct ScriptState {
     pub script_sections: Option<std::sync::Arc<bald_script_sections::Sections>>,
@@ -221,27 +194,6 @@ pub struct ScriptState {
     pub startup_file: Option<String>,
     pub output_from_script: Option<String>,
     pub script_entry: Option<String>,
-}
-
-pub struct PeState {
-    pub subsystem: Option<String>,
-    pub stack_reserve: u64,
-    pub stack_commit: u64,
-    pub heap_reserve: u64,
-    pub heap_commit: u64,
-    pub os_version: (u16, u16),
-    pub image_version: (u16, u16),
-    pub subsystem_version: (u16, u16),
-    pub file_alignment: u32,
-    pub section_alignment: u32,
-    pub pdb: Option<PathBuf>,
-    pub out_implib: Option<PathBuf>,
-    pub output_def: Option<PathBuf>,
-    pub export_all_symbols: bool,
-    pub exports: Vec<String>,
-    pub definitions: Vec<PathBuf>,
-    pub large_address_aware: bool,
-    pub no_default_libraries: bool,
 }
 
 pub struct OptimizationState {
@@ -398,63 +350,6 @@ impl Default for DiagnosticsState {
             print_symbol_order: None,
             trace_symbols: Vec::new(),
             cref: false,
-        }
-    }
-}
-
-impl Default for MachoState {
-    fn default() -> Self {
-        Self {
-            arch: None,
-            dead_strip: false,
-            bundle: false,
-            objc_load: false,
-            discard_locals: false,
-            undefined_dynamic: false,
-            flat_namespace: false,
-            compatibility_version: None,
-            current_version: None,
-            dependency_info: None,
-            sectcreate: Vec::new(),
-            sectalign: Vec::new(),
-            segprot: Vec::new(),
-            aliases: Vec::new(),
-            lto_library: None,
-            unexported_symbols: None,
-            order_file: None,
-            headerpad: None,
-            headerpad_max: false,
-            no_fixup_chains: false,
-            ignore_optimization_hints: false,
-            exported_symbols: None,
-            syslibroot: None,
-            platform_version: (1, 11 << 16, 11 << 16),
-            why_load: false,
-        }
-    }
-}
-
-impl Default for PeState {
-    fn default() -> Self {
-        Self {
-            subsystem: None,
-            stack_reserve: 0x10_0000,
-            stack_commit: 0x1000,
-            heap_reserve: 0x10_0000,
-            heap_commit: 0x1000,
-            os_version: (6, 0),
-            image_version: (0, 0),
-            subsystem_version: (6, 0),
-            file_alignment: 0x200,
-            section_alignment: 0x1000,
-            pdb: None,
-            out_implib: None,
-            output_def: None,
-            export_all_symbols: false,
-            exports: Vec::new(),
-            definitions: Vec::new(),
-            large_address_aware: true,
-            no_default_libraries: false,
         }
     }
 }

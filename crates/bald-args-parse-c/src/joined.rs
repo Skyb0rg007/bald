@@ -221,7 +221,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             state.common.soname = Some(s["--soname=".len()..].to_string())
         }
         s if s.starts_with("-h") && s.len() > 2 => state.common.soname = Some(s[2..].to_string()),
-        s if s.starts_with("-F") => state.input.framework_dirs.push(PathBuf::from(&s[2..])),
+        s if s.starts_with("-F") => state.macho.framework_dirs.push(PathBuf::from(&s[2..])),
         s if s.starts_with("-L") => state.input.lib_dirs.push(PathBuf::from(&s[2..])),
         s if s.starts_with("-l") => state.input.inputs.push(Input {
             kind: InputKind::Lib(s[2..].to_string()),

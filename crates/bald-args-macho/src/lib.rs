@@ -34,3 +34,36 @@ pub struct MachoArgs {
     /// `-why_load`: report the symbol that selected each archive member.
     pub why_load: bool,
 }
+
+impl Default for MachoArgs {
+    fn default() -> Self {
+        Self {
+            framework_dirs: Vec::new(),
+            arch: None,
+            dead_strip: false,
+            bundle: false,
+            objc_load: false,
+            discard_locals: false,
+            undefined_dynamic: false,
+            flat_namespace: false,
+            compatibility_version: None,
+            current_version: None,
+            dependency_info: None,
+            sectcreate: Vec::new(),
+            lto_library: None,
+            aliases: Vec::new(),
+            segprot: Vec::new(),
+            sectalign: Vec::new(),
+            order_file: None,
+            unexported_symbols: None,
+            headerpad: None,
+            headerpad_max: false,
+            syslibroot: None,
+            platform_version: (1, 11 << 16, 11 << 16),
+            no_fixup_chains: false,
+            ignore_optimization_hints: false,
+            exported_symbols: None,
+            why_load: false,
+        }
+    }
+}

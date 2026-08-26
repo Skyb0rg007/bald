@@ -16,7 +16,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             state.common.entry_explicit = true;
         }
         "-L" | "--library-path" => state.input.lib_dirs.push(PathBuf::from(next("-L")?)),
-        "-F" => state.input.framework_dirs.push(PathBuf::from(next("-F")?)),
+        "-F" => state.macho.framework_dirs.push(PathBuf::from(next("-F")?)),
         // -weak_framework differs only in how dyld treats a missing
         // symbol at runtime; the search is the same, and bald does not
         // yet distinguish weak imports here.

@@ -33,3 +33,28 @@ pub struct PeArgs {
     /// directives.
     pub no_default_libraries: bool,
 }
+
+impl Default for PeArgs {
+    fn default() -> Self {
+        Self {
+            subsystem: None,
+            stack_reserve: 0x10_0000,
+            stack_commit: 0x1000,
+            heap_reserve: 0x10_0000,
+            heap_commit: 0x1000,
+            os_version: (6, 0),
+            image_version: (0, 0),
+            subsystem_version: (6, 0),
+            file_alignment: 0x200,
+            section_alignment: 0x1000,
+            pdb: None,
+            out_implib: None,
+            output_def: None,
+            export_all_symbols: false,
+            exports: Vec::new(),
+            definitions: Vec::new(),
+            large_address_aware: true,
+            no_default_libraries: false,
+        }
+    }
+}

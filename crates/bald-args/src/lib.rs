@@ -12,13 +12,11 @@ use bald_args_diagnostics::Diagnostics;
 #[cfg(test)]
 use bald_args_elf::HashStyle;
 use bald_args_elf::{Bsymbolic, ElfArgs, OrphanHandling};
-use bald_args_macho::MachoArgs;
-use bald_args_pe::PeArgs;
 use bald_args_types::Args;
 
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
-    MachoState, OptimizationState, ParseState, PeState, ScriptState,
+    OptimizationState, ParseState, ScriptState,
 };
 use bald_args_values::{canonical_option, expand_sysroot_path};
 
@@ -269,107 +267,6 @@ fn build_common_args(
         trace,
         image_base,
         relocatable,
-    }
-}
-
-fn build_macho_args(framework_dirs: Vec<PathBuf>, state: MachoState) -> MachoArgs {
-    let MachoState {
-        arch,
-        dead_strip,
-        bundle,
-        objc_load,
-        discard_locals,
-        undefined_dynamic,
-        flat_namespace,
-        compatibility_version,
-        current_version,
-        dependency_info,
-        sectcreate,
-        sectalign,
-        segprot,
-        aliases,
-        lto_library,
-        unexported_symbols,
-        order_file,
-        headerpad,
-        headerpad_max,
-        no_fixup_chains,
-        ignore_optimization_hints,
-        exported_symbols,
-        syslibroot,
-        platform_version,
-        why_load,
-    } = state;
-    MachoArgs {
-        framework_dirs,
-        arch,
-        dead_strip,
-        bundle,
-        objc_load,
-        discard_locals,
-        undefined_dynamic,
-        flat_namespace,
-        compatibility_version,
-        current_version,
-        dependency_info,
-        sectcreate,
-        lto_library,
-        aliases,
-        segprot,
-        sectalign,
-        order_file,
-        unexported_symbols,
-        headerpad,
-        headerpad_max,
-        syslibroot,
-        platform_version,
-        no_fixup_chains,
-        ignore_optimization_hints,
-        exported_symbols,
-        why_load,
-    }
-}
-
-fn build_pe_args(state: PeState) -> PeArgs {
-    let PeState {
-        subsystem,
-        stack_reserve,
-        stack_commit,
-        heap_reserve,
-        heap_commit,
-        os_version,
-        image_version,
-        subsystem_version,
-        file_alignment,
-        section_alignment,
-        pdb,
-        out_implib,
-        output_def,
-        export_all_symbols,
-        exports,
-        definitions,
-        large_address_aware,
-        no_default_libraries,
-    } = state;
-    PeArgs {
-        subsystem,
-        stack_reserve,
-        stack_commit,
-        heap_reserve,
-        heap_commit,
-        os_version,
-        image_version,
-        subsystem_version,
-        file_alignment,
-        section_alignment,
-        pdb,
-        out_implib,
-        output_def,
-        export_all_symbols,
-        exports,
-        definitions,
-        large_address_aware,
-        no_default_libraries,
     }
 }
 
@@ -640,7 +537,6 @@ fn finish_parse(diagnostics: &Diagnostics, mut state: ParseState) -> Result<Args
     let InputState {
         inputs,
         lib_dirs,
-        framework_dirs,
         as_needed: _,
         whole_archive: _,
         link_static: _,
@@ -674,8 +570,8 @@ fn finish_parse(diagnostics: &Diagnostics, mut state: ParseState) -> Result<Args
     );
     Ok(Args {
         common,
-        macho: build_macho_args(framework_dirs, macho),
-        pe: build_pe_args(pe),
+        macho,
+        pe,
         elf,
     })
 }
