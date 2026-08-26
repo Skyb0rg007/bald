@@ -581,13 +581,13 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // A keyword nobody acts on is said out loud rather than swallowed.
+    // An unknown keyword is rejected rather than silently swallowing a typo.
     let mut t2 = TestDir::new();
     t2.compile("zz.s", ".globl _start\n_start:\n ret\n", &[]);
     let (_, out) = t2.link(&["-z", "bogus-keyword"]);
-    assert!(out.status.success());
+    assert!(!out.status.success());
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("-z bogus-keyword ignored"),
+        String::from_utf8_lossy(&out.stderr).contains("unknown -z option: bogus-keyword"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
