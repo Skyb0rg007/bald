@@ -173,7 +173,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         s if s.starts_with("--warn-backrefs-exclude") => {
             bail!("{s} is not implemented: Bald does not perform --warn-backrefs diagnostics")
         }
-        s if s == "--rsp-quoting=posix" => {}
+        "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason
         "--optimize-bb-jumps" => bail!(
             "--optimize-bb-jumps is not implemented: it rewrites jumps between \

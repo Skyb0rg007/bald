@@ -36,7 +36,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                 &s["--symbol-ordering-file=".len()..],
             )?
         }
-        s if s == "--color-diagnostics=never" => {}
+        "--color-diagnostics=never" => {}
         s if s.starts_with("--color-diagnostics=") => {
             bail!("{s} is not implemented: Bald emits plain-text diagnostics")
         }
