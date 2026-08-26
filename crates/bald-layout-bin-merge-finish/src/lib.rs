@@ -7,6 +7,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::*;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
+use bald_layout_merge_types::{
+    FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, align_up,
+};
+use bald_layout_options::Options;
+use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 

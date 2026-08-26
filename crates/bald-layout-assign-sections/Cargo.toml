@@ -19,5 +19,8 @@ bald-layout-script-output = { path = "../bald-layout-script-output" }
 bald-layout-script-pass = { path = "../bald-layout-script-pass" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-options = { path = "../bald-layout-options" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-resolve = { path = "../bald-resolve" }
 bald-script-sections = { path = "../bald-script-sections" }

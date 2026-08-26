@@ -18,6 +18,8 @@ bald-layout-assign = { path = "../bald-layout-assign" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-options = { path = "../bald-layout-options" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-veneer = { path = "../bald-layout-veneer" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }

@@ -16,6 +16,7 @@ use bald_layout_assign_symbols::{
 };
 use bald_layout_bin::Bin;
 use bald_layout_dyn::DynShape;
+use bald_layout_options::Options;
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 

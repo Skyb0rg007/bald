@@ -3,7 +3,8 @@ use rustc_hash::FxHashMap;
 use bald_elf::STT_OBJECT;
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::{DynInfo, Options};
+use bald_layout_options::Options;
+use bald_layout_types::DynInfo;
 use bald_resolve::Resolution;
 
 use crate::base::dynamic_metadata;

@@ -10,7 +10,8 @@ use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
-use bald_layout_types::{Deletions, Options};
+use bald_layout_options::Options;
+use bald_layout_types::Deletions;
 
 /// Classify input sections, fold them into output sections, and scatter their
 /// final placements. Large ordinary links use the parallel implementation;

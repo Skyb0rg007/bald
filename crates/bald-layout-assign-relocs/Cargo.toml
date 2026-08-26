@@ -11,4 +11,5 @@ bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-resolve = { path = "../bald-resolve" }

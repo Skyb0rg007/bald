@@ -2,10 +2,12 @@ use std::cell::{Cell, RefCell};
 
 use anyhow::{Result, bail};
 use bald_elf::{SHF_TLS, SHT_NOBITS};
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_order::align_up;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{Event, LayoutEnv, PassInputs, PassResult, Region};
-use bald_layout_types::{OutputSection, Placement, ReplayOut};
+use bald_layout_script_types::ReplayOut;
+use bald_layout_types::Placement;
 use bald_script_expr::Expr;
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;

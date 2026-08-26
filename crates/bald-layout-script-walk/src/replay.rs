@@ -1,5 +1,6 @@
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::Replayed;
-use bald_layout_types::{OutputSection, ReplayOut};
+use bald_layout_script_types::ReplayOut;
 
 pub fn collect(
     replay: Vec<ReplayOut>,

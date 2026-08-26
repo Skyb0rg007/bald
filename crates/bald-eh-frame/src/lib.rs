@@ -16,8 +16,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_input_types::{FileRef, ObjectFile};
+use bald_layout_script_types::{EhFrames, Frag, FragKind};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotTarget, Placement};
-pub use bald_layout_types::{EhFrames, Frag, FragKind};
 use bald_resolve::Resolution;
 
 // DW_EH_PE pointer encodings

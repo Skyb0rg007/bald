@@ -1,6 +1,7 @@
 //! Architecture-specific PLT and dynamic relocation emission.
 
 use bald_elf::*;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_types::Layout;
 use bald_output_apply::{write32, write64};
 
@@ -19,9 +20,9 @@ use bald_output_apply::{write32, write64};
 pub fn write_plt_i386(
     out: &mut [u8],
     d: &bald_layout_types::DynInfo,
-    plt: &bald_layout_types::OutputSection,
-    gp: &bald_layout_types::OutputSection,
-    rp: &bald_layout_types::OutputSection,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
     layout: &Layout,
 ) {
     let pic = layout.shared || layout.pie;
@@ -87,9 +88,9 @@ pub fn write_plt_i386(
 pub fn write_plt_aarch64(
     out: &mut [u8],
     d: &bald_layout_types::DynInfo,
-    plt: &bald_layout_types::OutputSection,
-    gp: &bald_layout_types::OutputSection,
-    rp: &bald_layout_types::OutputSection,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
     layout: &Layout,
 ) {
     // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
@@ -149,9 +150,9 @@ pub fn write_plt_aarch64(
 pub fn write_plt_riscv64(
     out: &mut [u8],
     d: &bald_layout_types::DynInfo,
-    plt: &bald_layout_types::OutputSection,
-    gp: &bald_layout_types::OutputSection,
-    rp: &bald_layout_types::OutputSection,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
     layout: &Layout,
 ) {
     // High 20 bits of `v` (auipc), with the +0x800 low-part carry.

@@ -14,6 +14,7 @@ use bald_layout_bin_names::{
     incremental_pad_eligible, incremental_slot, is_placed, name_irrelevant_type, output_name_from,
 };
 use bald_layout_bin_script::ORPHAN_RANK;
+use bald_layout_merge_types::align_up;
 use bald_layout_types::*;
 
 /// Per-section binning verdict from the parallel classification pass.

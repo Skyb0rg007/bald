@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
-use bald_layout_types::Options;
+use bald_layout_options::Options;
 
 pub struct LinkOptionsInputs<'a> {
     pub args: &'a LinkArgs<'a>,

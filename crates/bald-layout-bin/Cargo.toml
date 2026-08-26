@@ -26,5 +26,8 @@ bald-layout-bin-order = { path = "../bald-layout-bin-order" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-options = { path = "../bald-layout-options" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-resolve = { path = "../bald-resolve" }
 bald-script-sections = { path = "../bald-script-sections" }

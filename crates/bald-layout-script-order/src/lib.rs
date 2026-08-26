@@ -1,8 +1,9 @@
 //! Script output-section ordering and orphan placement.
 
 use bald_elf::*;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::Replayed;
-use bald_layout_types::{OutputSection, Segment};
+use bald_layout_types::Segment;
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 

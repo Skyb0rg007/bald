@@ -21,4 +21,5 @@ bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-layout-script-pass = { path = "../bald-layout-script-pass" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-options = { path = "../bald-layout-options" }
 bald-resolve = { path = "../bald-resolve" }

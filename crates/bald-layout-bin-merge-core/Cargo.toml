@@ -7,4 +7,4 @@ edition.workspace = true
 bytemuck.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true
-bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }

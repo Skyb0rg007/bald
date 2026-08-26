@@ -1,6 +1,6 @@
 use bald_elf::SHF_ALLOC;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::Event;
-use bald_layout_types::OutputSection;
 use bald_script_sections::{Command, Sections};
 
 pub fn build(

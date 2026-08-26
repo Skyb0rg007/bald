@@ -12,6 +12,8 @@ use bald_input_types::FileRef;
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 pub use bald_layout_dyn_scan::{ScanPre, ScanPrepare, scan_pre, scan_prepare};
+use bald_layout_options::Options;
+use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_types::*;
 pub use bald_reloc::relr_addresses;
 use bald_resolve::Resolution;

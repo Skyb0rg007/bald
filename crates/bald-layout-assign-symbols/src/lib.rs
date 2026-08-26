@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use bald_elf::*;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileRef, ObjectFile};
+use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::*;
 
 pub type InputSymbolId = (u32, u32);

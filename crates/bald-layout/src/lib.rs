@@ -11,6 +11,8 @@ use bald_layout_assign::assign_addresses;
 use bald_layout_assign::validate_elf_program_header_count;
 use bald_resolve::Resolution;
 
+use bald_layout_merge_types::MergeRoot;
+use bald_layout_options::Options;
 use bald_layout_types::*;
 
 use bald_layout_relax as relax;

@@ -16,10 +16,12 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_order::*;
 use bald_layout_script_output::*;
 use bald_layout_script_state::*;
-use bald_layout_types::{OutputSection, Placement, ScriptSecPlan, ehdr_size, phdr_size};
+use bald_layout_script_types::ScriptSecPlan;
+use bald_layout_types::{Placement, ehdr_size, phdr_size};
 
 /// Lay the image out under the script. `extras` is the number of program
 /// headers that are not LOAD segments; the LOAD count depends on the

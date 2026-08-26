@@ -15,4 +15,4 @@ bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }

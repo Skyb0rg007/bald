@@ -7,7 +7,7 @@ use bald_elf::*;
 use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep_roots};
 use bald_input_storage::arena_slice_zeroed;
 use bald_input_types::FileRef;
-use bald_layout_types::MergeRoot;
+use bald_layout_merge_types::MergeRoot;
 use bald_resolve::{Definition, Resolution};
 
 /// Flat per-section liveness bitmap with atomic test-and-set marking, so

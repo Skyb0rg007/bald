@@ -178,7 +178,7 @@ pub fn write_eh_frame(
             }
         }
 
-        if let bald_eh_frame::FragKind::Fde { cie, pc_enc } = frag.kind {
+        if let bald_layout_script_types::FragKind::Fde { cie, pc_enc } = frag.kind {
             // Rewrite the CIE pointer: distance from this field back to the
             // (possibly deduplicated, relocated) owning CIE.
             let cie_addr = osec.addr + layout.eh.frags[cie as usize].out_off;

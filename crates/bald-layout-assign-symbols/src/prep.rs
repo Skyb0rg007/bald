@@ -1,6 +1,8 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_options::Options;
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 

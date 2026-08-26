@@ -23,6 +23,8 @@ bald-input-types = { path = "../bald-input-types" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout = { path = "../bald-layout" }
 bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output = { path = "../bald-output" }
 bald-output-rel = { path = "../bald-output-rel" }

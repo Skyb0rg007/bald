@@ -6,7 +6,7 @@ use std::hash::Hasher;
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 
-use bald_layout_types::{MergeFrag, MergeWrite, align_up};
+use bald_layout_merge_types::{MergeFrag, MergeWrite, align_up};
 
 /// Dedup shard count and selector: fragments partition by content, so the
 /// merge layout that falls out is deterministic. Use middle hash bits: the

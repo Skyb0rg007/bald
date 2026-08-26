@@ -2,7 +2,9 @@
 
 use rustc_hash::FxHashMap;
 
-use bald_layout_types::{OutputSection, Placement, ScriptSecPlan, Segment};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_script_types::{ScriptSecPlan, ScriptWrite};
+use bald_layout_types::{Placement, Segment};
 use bald_script_expr::Env;
 use bald_script_sections::Sections;
 
@@ -234,7 +236,7 @@ pub type PassResult = (
 pub struct Replayed {
     pub dots: Vec<(u32, u32, u64)>,
     pub data: Vec<(u32, u32, u64, u8)>,
-    pub fills: Vec<bald_layout_types::ScriptWrite>,
+    pub fills: Vec<ScriptWrite>,
     /// (output section, offset) of the common symbols' block.
     pub commons_base: Option<(u32, u64)>,
 }

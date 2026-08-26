@@ -8,5 +8,4 @@ rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }

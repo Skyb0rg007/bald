@@ -1,6 +1,7 @@
 use bald_elf::{SHF_ALLOC, SHF_TLS};
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_output::congruent;
-use bald_layout_types::{OutputSection, Segment};
+use bald_layout_types::Segment;
 
 pub fn layout(
     outsecs: &mut [OutputSection],

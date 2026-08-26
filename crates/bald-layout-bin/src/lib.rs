@@ -33,6 +33,9 @@ pub use bald_layout_bin_names::{incremental_slot, link_warnings};
 use bald_layout_bin_names::{output_name, output_name_from};
 pub use bald_layout_bin_script::replay_script_section;
 pub use bald_layout_bin_types::{Bin, BinCore, PreLayout};
+use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
+use bald_layout_options::Options;
+use bald_layout_script_types::ScriptItem;
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 

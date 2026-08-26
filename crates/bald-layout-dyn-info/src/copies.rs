@@ -2,7 +2,9 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::{DynInfo, OutSecs, align_up};
+use bald_layout_merge_types::align_up;
+use bald_layout_script_types::OutSecs;
+use bald_layout_types::DynInfo;
 use bald_resolve::Resolution;
 
 use crate::base::dynamic_metadata;

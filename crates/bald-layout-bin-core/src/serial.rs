@@ -12,6 +12,9 @@ use bald_layout_bin_names::{
 };
 use bald_layout_bin_script::{Contrib, ORPHAN_RANK, apply_script_order};
 use bald_layout_bin_types::BinCore;
+use bald_layout_merge_types::align_up;
+use bald_layout_options::Options;
+use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 
 pub(super) fn bin(

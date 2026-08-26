@@ -3,6 +3,8 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::Phdr;
+use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection};
+use bald_layout_script_types::{EhFrames, ScriptWrite};
 use bald_layout_types::*;
 
 pub struct Prepared {

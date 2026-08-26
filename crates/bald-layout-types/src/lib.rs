@@ -2,9 +2,8 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-pub use bald_layout_merge_types::*;
-pub use bald_layout_options::*;
-pub use bald_layout_script_types::*;
+use bald_layout_merge_types::*;
+use bald_layout_script_types::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;

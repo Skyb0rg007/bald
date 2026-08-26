@@ -6,7 +6,7 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_types::FileRef;
-use bald_layout_types::Options;
+use bald_layout_options::Options;
 use bald_resolve::Resolution;
 
 #[derive(Default, Clone, Copy)]

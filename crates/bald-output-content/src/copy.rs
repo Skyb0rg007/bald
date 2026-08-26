@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache as cache;
 use bald_input_types::FileRef;
+use bald_layout_merge_types::MergeWrite;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_output_apply::{Job, apply_relocations};
 use bald_output_io::copy_bytes;
@@ -139,7 +140,7 @@ impl CopyContext<'_> {
                 return;
             }
             let base = output_section.offset as usize;
-            let write_chunk = |writes: &[bald_layout_types::MergeWrite]| {
+            let write_chunk = |writes: &[MergeWrite]| {
                 for write in writes {
                     let destination = base + write.out_off as usize;
                     let destination = unsafe {

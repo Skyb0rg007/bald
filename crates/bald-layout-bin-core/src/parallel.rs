@@ -12,6 +12,9 @@ use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
+use bald_layout_merge_types::align_up;
+use bald_layout_options::Options;
+use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 
 const SEC_CACHE_BITS: u32 = 6;

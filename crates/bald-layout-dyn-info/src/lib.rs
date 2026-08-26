@@ -11,6 +11,8 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{DynamicSelection, RefFlags};
+use bald_layout_options::Options;
+use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 use bald_resolve::Resolution;
 

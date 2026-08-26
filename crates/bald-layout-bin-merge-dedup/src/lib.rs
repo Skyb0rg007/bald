@@ -13,7 +13,7 @@ use bald_layout_bin_merge_scan::{
     MergePipeline, scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
 };
 use bald_layout_bin_names::output_name;
-use bald_layout_types::*;
+use bald_layout_merge_types::{MergeFrag, MergeWrite};
 
 /// The SHF_MERGE fragment scan, runnable ahead of binning (opaque: the
 /// fragment tables are keyed to the merge-input order both sides derive

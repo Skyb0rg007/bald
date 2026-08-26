@@ -4,7 +4,8 @@ use rustc_hash::FxHashMap;
 use bald_elf::*;
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
-use bald_layout_types::{DynInfo, GlobalSet, Options};
+use bald_layout_options::Options;
+use bald_layout_types::{DynInfo, GlobalSet};
 use bald_resolve::{Definition, Resolution};
 
 use crate::base::dynamic_metadata;

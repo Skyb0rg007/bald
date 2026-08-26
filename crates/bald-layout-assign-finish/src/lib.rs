@@ -10,6 +10,7 @@ use bald_layout_assign_state::{
     PreparedSynthetic,
 };
 use bald_layout_assign_symbols::section_sym_value;
+use bald_layout_options::Options;
 use bald_layout_types::*;
 use bald_resolve::Resolution;
 

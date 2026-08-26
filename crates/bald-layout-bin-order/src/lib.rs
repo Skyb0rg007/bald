@@ -7,7 +7,9 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
 use bald_input_types::FileRef;
-use bald_layout_types::{Deletions, MERGE_SEC, Options, OutputSection, Placement, align_up};
+use bald_layout_merge_types::{OutputSection, align_up};
+use bald_layout_options::Options;
+use bald_layout_types::{Deletions, MERGE_SEC, Placement};
 
 /// Move the sections in `wanted` to the front of their output sections, in
 /// the order given, leaving everything else where it was. Both
