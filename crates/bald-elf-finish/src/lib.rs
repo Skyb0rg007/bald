@@ -1,3 +1,6 @@
+mod post_resolution;
+mod resolution;
+
 use anyhow::Result;
 use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
@@ -73,7 +76,7 @@ pub fn finish_link_expanded(
             Some(r)
         },
     );
-    let mut discarded = discarded?;
+    let discarded = discarded?;
     let gc_pre: Option<bald_gc::GcPre> = match gc_pre {
         Some(r) => Some(r?),
         None => None,
@@ -110,329 +113,34 @@ pub fn finish_link_expanded(
     })?;
     let arch = opts.arch;
     let e_flags = opts.e_flags;
-    // The whole of binning's parallel front half (classify, fold, scatter,
-    // merge prescan) reads only parsed sections, the comdat masks, and the
-    // options — nothing resolution produces — so it runs on the same join
-    // as resolve() and fills its serial stretches. gc-sections rewrites the
-    // discard masks afterwards, which would invalidate the result, so links
-    // using it bin inside layout as before (relax/thunk re-layouts already
-    // pass None).
-    let empty_dels = bald_layout_types::Deletions::default();
-    // The staged gc overlaps the mark with resolve's own tail AND the
-    // classify/prescan arm: the target table is built from the phase-2 view
-    // (object-file section definitions are final there), and the drain —
-    // whose frontier parallelizes poorly — fills both arms' spare capacity.
-    // A --defsym can override a section definition after phase 2, so links
-    // carrying one take the monolithic post-resolve path instead. The gate
-    // depends only on the arguments, so both join arms agree on the
-    // handoff before the precompute has run.
-    let fused_gc = args.gc_sections
-        && !args.common.relocatable
-        && args.defsyms.is_empty()
-        && args.defsym_aliases.is_empty()
-        && args.just_symbols.is_empty();
-    // --just-symbols: another program's symbols, at the addresses it gave
-    // them, without a byte of its content. They enter the link the way
-    // --defsym does — as absolute definitions — because that is exactly what
-    // they are.
-    let just_symbols = load_just_symbols(&args.just_symbols)?;
-    // Names the script assigns: resolution binds object references to them,
-    // and layout gives them their values.
-    let script_syms: Vec<(&str, bool, bool)> = args
-        .script_sections
-        .as_ref()
-        .map(|sc| sc.symbols())
-        .unwrap_or_default();
-    let resolve_finish = |mid: resolve::ResolveMid| {
-        resolve::resolve_finish(
-            mid,
-            resolve::ResolveInputs {
-                files: &files,
-                dsos: &dsos,
-                // A relocatable link resolves like a shared library: undefined
-                // symbols are legitimate and stay undefined in the output.
-                shared: args.common.shared || args.common.relocatable,
-                relocatable: args.common.relocatable,
-                defsyms: &args.defsyms,
-                defsym_aliases: &args.defsym_aliases,
-                undefined: &undefined,
-                no_undefined: args.no_undefined,
-                unresolved: args.unresolved,
-                undef_action: args.undef_action,
-                ignore_unresolved: &args.ignore_unresolved,
-                just_symbols: &just_symbols,
-                script_symbols: &script_syms,
-            },
-        )
-    };
-    // The precompute finished in the pre-resolve join, so the fused gc's
-    // resolve arm takes it straight from a slot the moment phase 2 is
-    // done — no cross-arm handoff, no waiting on the classify arm.
-    let gc_pre_slot = std::sync::Mutex::new(gc_pre);
-    type ArmA = (
-        Option<resolve::ResolveMid>,
-        Option<resolve::Resolution>,
-        Option<bald_gc::GcEarly>,
-    );
-    let (arm_a, pre_core) = rayon::join(
-        || -> anyhow::Result<ArmA> {
-            let mid =
-                resolve::resolve_mid(&files, &discarded, phase1, args.common.allow_multiple_def);
-            if !fused_gc {
-                return Ok((Some(mid), None, None));
-            }
-            // Poison is not propagated here or anywhere else in this file: a
-            // poisoned lock means another thread ALREADY panicked, and
-            // unwrapping would bury that first failure under a second one.
-            // Take the guard and let the original error surface.
-            let gp = gc_pre_slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take()
-                .expect("fused gate implies the precompute ran");
-            let mut early = bald_gc::gc_early(&files, &mid, gp, &args.common.entry);
-            let (resolution_res, _) = rayon::join(
-                || resolve_finish(mid),
-                || bald_gc::gc_drain(&mut early, &files),
-            );
-            Ok((None, Some(resolution_res?), Some(early)))
-        },
-        || -> anyhow::Result<Option<bald_layout_bin::PreLayout>> {
-            if args.common.relocatable {
-                return Ok(None);
-            }
-            let strip_debug = args.common.strip_debug || args.common.strip_all;
-            let Some(pre) = bald_layout_bin::classify_all(
-                &files,
-                &discarded,
-                strip_debug,
-                args.script_sections.as_deref(),
-            )?
-            else {
-                return Ok(None);
-            };
-            // gc-sections rewrites the discard masks after resolve, so only
-            // the name-heavy pre-pass is safe to keep; packing and the rest
-            // of binning run inside layout against the final masks. Non-gc
-            // links carry the whole BinCore straight through.
-            if args.gc_sections || args.common.icf != IcfArg::None {
-                // The merge-fragment scan+dedup is gc-invariant AND
-                // resolution-independent, so it also fits this arm's
-                // window; the staged gc keeps its own window for the mark.
-                let ps = match merge_pipeline.as_ref() {
-                    Some(pipeline) if pipeline.has_scans() => {
-                        bald_layout_bin::prescan_merge_pipelined(
-                            &files,
-                            &pre,
-                            &file_indices,
-                            pipeline,
-                        )?
-                    }
-                    _ => bald_layout_bin::prescan_merge(&files, &pre)?,
-                };
-                Ok(Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))))
-            } else {
-                Ok(Some(bald_layout_bin::PreLayout::Core(
-                    bald_layout_bin::bin_core(
-                        &files,
-                        &discarded,
-                        &opts,
-                        &empty_dels,
-                        Some(pre),
-                        None,
-                    )?,
-                )))
-            }
-        },
-    );
-    let (mid, resolution_done, early_done) = arm_a?;
-    let pre_core = pre_core?;
-    let gc_pre = gc_pre_slot.into_inner().expect("gc precompute slot");
-    // --print-gc-sections: what garbage collection removes is the diff
-    // against the masks going in, since those already carry the COMDAT
-    // losers, which gc did not remove and ld does not report. Snapshotted
-    // only when the flag asked for it.
-    let pre_gc_masks: Option<Vec<Option<Vec<bool>>>> =
-        (args.print_gc_sections && args.gc_sections && !args.common.relocatable)
-            .then(|| discarded.clone());
-    let mut resolution;
-    let merge_roots = if fused_gc {
-        resolution = resolution_done.expect("fused arm returns a resolution");
-        timer.phase("resolve");
-        let early = early_done.expect("fused arm returns the mark state");
-        bald_gc::gc_finish(
-            early,
-            bald_gc::GcInputs {
-                files: &files,
-                resolution: &resolution,
-                discarded: &mut discarded,
-                entry: &args.common.entry,
-                undefined: &undefined,
-                keep_exported: args.common.shared || args.gc_keep_exported,
-                script: args.script_sections.as_deref(),
-            },
-        )
-    } else {
-        resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
-        timer.phase("resolve");
-        if args.gc_sections && !args.common.relocatable {
-            bald_gc::gc_sections(
-                bald_gc::GcInputs {
-                    files: &files,
-                    resolution: &resolution,
-                    discarded: &mut discarded,
-                    entry: &args.common.entry,
-                    undefined: &undefined,
-                    keep_exported: args.common.shared || args.gc_keep_exported,
-                    script: args.script_sections.as_deref(),
-                },
-                gc_pre.as_ref(),
-            )?
-        } else {
-            None
-        }
-    };
-    if let Some(before) = pre_gc_masks {
-        for (fi, obj) in files.iter().enumerate() {
-            // A file with no COMDAT groups has no mask at all going in; gc
-            // gives it one, and everything in it is gc's doing.
-            let Some(now) = &discarded[fi] else { continue };
-            let was = before[fi].as_deref().unwrap_or(&[]);
-            for (shndx, shdr) in obj.sections.iter().enumerate() {
-                if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
-                    println!(
-                        "bald: removing unused section '{}' in file '{}'",
-                        String::from_utf8_lossy(obj.section_name(shdr)),
-                        obj.name
-                    );
-                }
-            }
-        }
-    }
-    // --no-define-common / INHIBIT_COMMON_ALLOCATION: a common symbol stops
-    // being storage this library provides and becomes one it imports. The
-    // shape already exists — it is what an undefined symbol in a shared
-    // library is — so the whole option is this rewrite: .dynsym gets a UND
-    // entry and every reference gets a dynamic relocation, which is exactly
-    // what ld's output for the same link contains.
-    if args.no_define_common {
-        for global in &mut resolution.globals {
-            if matches!(global.def, resolve::Definition::Common { .. }) {
-                global.def = resolve::Definition::Dynamic {
-                    dso: resolve::NO_DSO,
-                    sym_type: bald_elf::STT_OBJECT,
-                    size: 0,
-                    weak: false,
-                };
-            }
-        }
-    }
-    // --why-live: read the surviving graph backwards and say what kept each
-    // matching symbol. After the sweep, so the answer is about the sections
-    // that are actually in the output.
-    if !args.why_live.is_empty() {
-        if !args.gc_sections {
-            bald_args_diagnostics::warn(format_args!(
-                "--why-live: nothing was collected, so everything is live (--gc-sections)"
-            ));
-        }
-        for chain in bald_gc::why_live(
-            &files,
-            &resolution,
-            &discarded,
-            &args.common.entry,
-            &args.why_live,
-        )? {
-            let place = |&(f, s): &(u32, u32)| {
-                let obj = &files[f as usize];
-                format!(
-                    "{}:({})",
-                    obj.name,
-                    String::from_utf8_lossy(obj.section_name(&obj.sections[s as usize]))
-                )
-            };
-            let mut steps = chain.steps.iter();
-            let first = steps.next().expect("a chain starts with its symbol");
-            println!(
-                "bald: live symbol: {} in {}",
-                String::from_utf8_lossy(&chain.symbol),
-                place(first)
-            );
-            for step in steps {
-                println!(">>> referenced by {}", place(step));
-            }
-            println!(">>> which is {}", chain.root_reason);
-        }
-    }
-    timer.phase("gc");
-    if let Some(path) = &args.print_symbol_counts {
-        timer.exclude(|| write_symbol_counts(path, &files, &dsos, &resolution, &archive_counts))?;
-    }
-    // --icf: fold identical executable sections. Runs on the post-gc masks
-    // (dead sections can't be representatives) and marks every folded
-    // section discarded — binning, the relocation scan, and eh_frame then
-    // treat it exactly like a dropped COMDAT loser; layout redirects its
-    // placement to the representative afterwards. x86-64 only for now
-    // (relax/thunk re-layouts on other arches re-bin without fold state).
-    let mut icf_folds: Vec<((u32, u32), (u32, u32))> = Vec::new();
-    if args.common.icf != IcfArg::None
-        && matches!(arch, bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64)
-        && !args.common.relocatable
-    {
-        let mode = match args.common.icf {
-            IcfArg::Safe => bald_icf::IcfMode::Safe,
-            IcfArg::All => bald_icf::IcfMode::All,
-            IcfArg::None => unreachable!(),
-        };
-        // --keep-unique: the sections defining those symbols keep their own
-        // addresses, whatever they are identical to.
-        let keep_unique: rustc_hash::FxHashSet<(u32, u32)> = args
-            .keep_unique
-            .iter()
-            .filter_map(|name| {
-                let g = resolution.lookup(name.as_bytes())?;
-                let resolve::Definition::Section(r) = g.def else {
-                    return None;
-                };
-                Some((
-                    r.file,
-                    files[r.file as usize].sym_real_shndx(r.sym as usize)?,
-                ))
-            })
-            .collect();
-        icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode, arch, &keep_unique);
-        // --print-icf-sections: what folded into what, in lld's shape — the
-        // representative, then each section that went away into it.
-        if args.print_icf_sections {
-            let mut by_rep: rustc_hash::FxHashMap<(u32, u32), Vec<(u32, u32)>> =
-                rustc_hash::FxHashMap::default();
-            for &(gone, rep) in &icf_folds {
-                by_rep.entry(rep).or_default().push(gone);
-            }
-            let describe = |(f, s): (u32, u32)| {
-                let obj = &files[f as usize];
-                format!(
-                    "{}:({})",
-                    obj.name,
-                    String::from_utf8_lossy(obj.section_name(&obj.sections[s as usize]))
-                )
-            };
-            let mut reps: Vec<_> = by_rep.into_iter().collect();
-            reps.sort();
-            for (rep, mut gone) in reps {
-                println!("bald: selected section {}", describe(rep));
-                gone.sort();
-                for g in gone {
-                    println!("bald:   removing identical section {}", describe(g));
-                }
-            }
-        }
-        for &((f, s), _) in &icf_folds {
-            discarded[f as usize]
-                .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])[s as usize] =
-                true;
-        }
-    }
+    let resolution::ResolutionOutput {
+        mut discarded,
+        mut resolution,
+        merge_roots,
+        pre_core,
+    } = resolution::run(resolution::ResolutionRequest {
+        args,
+        timer,
+        files: &files,
+        dsos: &dsos,
+        undefined: &undefined,
+        file_indices: &file_indices,
+        merge_pipeline: merge_pipeline.as_ref(),
+        opts: &opts,
+        phase1,
+        discarded,
+        gc_pre,
+    })?;
+    let icf_folds = post_resolution::apply(post_resolution::PostResolutionRequest {
+        args,
+        timer,
+        files: &files,
+        dsos: &dsos,
+        archive_counts: &archive_counts,
+        arch,
+        resolution: &mut resolution,
+        discarded: &mut discarded,
+    })?;
 
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
