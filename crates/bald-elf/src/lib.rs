@@ -3,8 +3,6 @@
 //! Input files are mmapped and these `Pod` structs are cast directly onto the
 //! mapped bytes — no parsing into intermediate representations, no copies.
 
-pub use bald_elf_abi::*;
-pub use bald_elf_relr::encode_relr;
 use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];

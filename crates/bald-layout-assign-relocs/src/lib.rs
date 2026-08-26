@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
+use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::par_collect_ok;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{FragMap, OutputSection};

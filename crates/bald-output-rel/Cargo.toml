@@ -8,6 +8,7 @@ anyhow.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
+use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{c_str, c_str_hash, c_str_hash2};
 
 /// Merge RISC-V processor flags according to the ELF psABI. Capability bits

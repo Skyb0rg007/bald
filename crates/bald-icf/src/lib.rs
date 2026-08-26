@@ -19,6 +19,7 @@
 //! the documented contract of the flag everywhere it exists.
 
 use bald_elf::*;
+use bald_elf_abi::Rela;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_resolve::{Definition, Resolution};
 use rayon::prelude::*;

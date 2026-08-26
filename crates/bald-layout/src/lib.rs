@@ -59,7 +59,7 @@ pub fn compute(
         return Ok(l0);
     }
     let mut addrs = bald_layout_dyn::relr_addresses(files, resolution, &l0)?;
-    let relr_bytes = bald_elf::encode_relr(&mut addrs).len() as u64 * 8;
+    let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
     opts.relr_hint

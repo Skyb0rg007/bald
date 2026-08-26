@@ -5,7 +5,7 @@ pub mod prep;
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection};

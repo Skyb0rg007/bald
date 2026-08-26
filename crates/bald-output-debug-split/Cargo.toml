@@ -7,4 +7,3 @@ edition.workspace = true
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-layout-types = { path = "../bald-layout-types" }
-

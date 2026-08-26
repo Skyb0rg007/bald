@@ -11,6 +11,7 @@ pub fn load_just_symbols(
     paths: &[String],
 ) -> Result<Vec<(String, u64)>> {
     use bald_elf::*;
+    use bald_elf_abi::{Ehdr, Shdr, Sym};
     use std::path::Path;
     let mut out = Vec::new();
     for path in paths {

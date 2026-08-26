@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHasher;
 
 use bald_elf::*;
+use bald_elf_abi::Shdr;
 use bald_input_cache as cache;
 use bald_input_storage::{
     arena_box, arena_slice_sparse_prefault, arena_slice_zeroed, par_collect_ok,

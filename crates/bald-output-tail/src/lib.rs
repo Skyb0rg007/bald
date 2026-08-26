@@ -3,6 +3,7 @@ use std::mem::size_of;
 use rayon::prelude::*;
 
 use bald_elf::*;
+use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_types::{Layout, SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 

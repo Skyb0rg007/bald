@@ -9,5 +9,6 @@ bytemuck.workspace = true
 rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }

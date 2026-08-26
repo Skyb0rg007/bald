@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
+use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, valid_section_header_entsize};
 
 #[derive(Clone, Copy)]
 pub struct DsoSym {

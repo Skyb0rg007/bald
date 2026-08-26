@@ -3,6 +3,7 @@ use std::mem::size_of;
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
+use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_input_cache as cache;
 use bald_input_elf32 as elf32;
 use bald_input_name::{c_str, c_str_hash2};

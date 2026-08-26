@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 
 use bald_elf::*;
+use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32, Shdr};
 use bald_layout_types::{EHDR_SIZE, Layout, ehdr_size, phdr_size, shdr_size};
 
 pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {

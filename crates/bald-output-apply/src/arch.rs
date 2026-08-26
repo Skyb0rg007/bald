@@ -3,6 +3,7 @@
 use anyhow::Result;
 
 use bald_elf::*;
+use bald_elf_abi::Rela;
 use bald_input_types::ObjectFile;
 use bald_layout_types::{DynInfo, GlobalSet, GotEntry, Layout};
 use bald_output_apply_types::Job;

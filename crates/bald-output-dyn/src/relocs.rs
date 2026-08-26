@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 
 use bald_elf::*;
+use bald_elf_abi::Rela;
 use bald_input_types::FileRef;
 use bald_layout_types::{DynInfo, GotEntry, GotTarget, Layout, MERGE_SEC};
 use bald_output_plt::put_reloc;
@@ -419,7 +420,7 @@ pub(super) fn write_relr(
         return Ok(());
     };
     let mut addresses = bald_reloc::relr_addresses(files, resolution, layout)?;
-    let words = bald_elf::encode_relr(&mut addresses);
+    let words = bald_elf_relr::encode_relr(&mut addresses);
     let section = &layout.outsecs[relr_sec as usize];
     debug_assert_eq!(words.len() as u64 * 8, section.size, "relr size mismatch");
     let mut offset = section.offset as usize;

@@ -196,7 +196,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         return None;
     }
     if u16::from_le_bytes([data[0x3a], data[0x3b]]) as usize
-        != std::mem::size_of::<bald_elf::Shdr>()
+        != std::mem::size_of::<bald_elf_abi::Shdr>()
     {
         return None;
     }

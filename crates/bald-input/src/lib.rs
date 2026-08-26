@@ -28,6 +28,7 @@ use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 use bald_args_common::{Input, InputKind};
 use bald_elf::*;
+use bald_elf_abi::{Ehdr, Shdr, Sym};
 
 /// Cast a byte range of `data` to a slice of `T`, validating bounds. Never
 /// fails on alignment: if the range is already naturally aligned (the common

@@ -4,6 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-relr = { path = "../bald-elf-relr" }
 bytemuck.workspace = true

@@ -21,6 +21,7 @@
 use anyhow::{Result, bail};
 
 use bald_elf::*;
+use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_input_storage::aligned_static_copy;
 
 /// Whether these bytes are a 32-bit ELF file.

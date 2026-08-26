@@ -8,6 +8,7 @@ anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-input-storage = { path = "../bald-input-storage" }

@@ -3,6 +3,7 @@
 use rayon::prelude::*;
 
 use bald_elf::*;
+use bald_elf_abi::Chdr;
 use bald_input_cache as cache;
 use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;

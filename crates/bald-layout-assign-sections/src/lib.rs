@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
+use bald_elf_abi::Phdr;
 use bald_input_types::FileRef;
 use bald_layout_assign_state::*;
 use bald_layout_bin::Bin;

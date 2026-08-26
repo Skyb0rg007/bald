@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf_abi::{Rela, Sym};
 use bald_input_types::FileRef;
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,

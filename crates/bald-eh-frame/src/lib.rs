@@ -351,14 +351,14 @@ pub fn frag_bytes(files: &[FileRef], frag: &Frag) -> Result<&'static [u8]> {
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
 }
 
-fn relas_in(relas: &[bald_elf::Rela], start: usize, end: usize) -> &[bald_elf::Rela] {
+fn relas_in(relas: &[bald_elf_abi::Rela], start: usize, end: usize) -> &[bald_elf_abi::Rela] {
     // Relocations are sorted by r_offset (standard for compiler output).
     let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
     let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
     &relas[lo..hi]
 }
 
-pub fn relas_for_frag(obj: &ObjectFile, frag: &Frag) -> Result<&'static [bald_elf::Rela]> {
+pub fn relas_for_frag(obj: &ObjectFile, frag: &Frag) -> Result<&'static [bald_elf_abi::Rela]> {
     let relas = obj.relas_for(frag.shndx as usize)?;
     let start = frag.in_off as usize;
     let end = start + frag.len as usize;

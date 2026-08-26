@@ -1,6 +1,7 @@
 //! Dynamic string and symbol table emission.
 
 use bald_elf::*;
+use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache as cache;
 use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};

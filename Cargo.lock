@@ -218,6 +218,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bytemuck",
  "rustc-hash",
 ]
@@ -228,6 +229,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -240,8 +242,6 @@ dependencies = [
 name = "bald-elf"
 version = "0.1.0"
 dependencies = [
- "bald-elf-abi",
- "bald-elf-relr",
  "bytemuck",
 ]
 
@@ -329,6 +329,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input",
  "bald-input-load",
  "bald-input-types",
@@ -540,6 +541,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache",
  "bald-input-storage",
  "bald-input-types",
@@ -575,6 +577,7 @@ name = "bald-icf"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-resolve",
  "rayon",
@@ -589,6 +592,7 @@ dependencies = [
  "bald-args-common",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-archive",
  "bald-input-cache",
  "bald-input-cache-fingerprint",
@@ -637,6 +641,7 @@ name = "bald-input-cache-fingerprint"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "rustc-hash",
 ]
@@ -698,6 +703,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -761,6 +767,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache",
  "bald-input-elf32",
  "bald-input-name",
@@ -779,6 +786,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-elf32",
  "bald-input-name",
  "bald-input-storage",
@@ -804,6 +812,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-name",
  "bald-input-storage",
  "bytemuck",
@@ -819,6 +828,7 @@ dependencies = [
  "bald-dynamic",
  "bald-eh-frame",
  "bald-elf",
+ "bald-elf-relr",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-assign",
@@ -845,6 +855,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-finish",
@@ -868,7 +879,7 @@ name = "bald-layout-assign-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
@@ -884,6 +895,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -901,6 +913,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-bin",
@@ -924,6 +937,7 @@ name = "bald-layout-assign-state"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -936,6 +950,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -1086,6 +1101,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache",
  "bald-input-storage",
  "bald-input-types",
@@ -1102,6 +1118,7 @@ name = "bald-layout-bin-names"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
 ]
 
@@ -1154,6 +1171,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -1241,6 +1259,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -1273,6 +1292,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-types",
  "rustc-hash",
@@ -1283,6 +1303,7 @@ name = "bald-layout-script-order"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-types",
@@ -1296,6 +1317,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-merge-types",
  "bald-layout-script-state",
  "bald-layout-script-types",
@@ -1368,6 +1390,7 @@ version = "0.1.0"
 dependencies = [
  "bald-args-elf",
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "rustc-hash",
@@ -1411,6 +1434,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bytemuck",
  "libc",
 ]
@@ -1842,6 +1866,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache",
  "bald-input-types",
  "bald-layout-types",
@@ -1875,6 +1900,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -1951,6 +1977,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
@@ -1967,6 +1994,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache",
  "bald-input-storage",
  "bald-input-types",
@@ -2027,6 +2055,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-relr",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -2046,6 +2076,7 @@ name = "bald-output-dyn-meta"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-types",
  "bald-output-apply",
  "bytemuck",
@@ -2056,6 +2087,7 @@ name = "bald-output-dyn-symbols"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache",
  "bald-input-types",
  "bald-layout-types",
@@ -2087,6 +2119,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-cache-patch",
  "bald-layout-types",
  "bytemuck",
@@ -2099,6 +2132,7 @@ name = "bald-output-plt"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply",
@@ -2127,6 +2161,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-bin",
  "bald-layout-merge-types",
@@ -2143,6 +2178,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-bin",
  "bald-layout-types",
@@ -2156,6 +2192,7 @@ name = "bald-output-synthetic"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-types",
  "bald-output-apply",
  "bald-output-build",
@@ -2168,6 +2205,7 @@ name = "bald-output-tail"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-abi",
  "bald-layout-types",
  "bald-output-patch",
  "bald-output-view",
@@ -2382,6 +2420,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-types",
  "bald-layout-types",
  "bald-reloc-scan",
@@ -2425,6 +2464,7 @@ version = "0.1.0"
 dependencies = [
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-input-materialize",
  "bald-input-types",
  "bald-resolve-types",
@@ -2477,6 +2517,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-env",
  "bald-input-types",
  "bald-pool",

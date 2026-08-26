@@ -10,6 +10,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf::*;
+use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
 use bald_input_types::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_merge_types::OutputSection;

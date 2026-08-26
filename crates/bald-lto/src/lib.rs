@@ -793,6 +793,7 @@ impl LtoPlugin {
 /// selection without duplicate-symbol errors.
 pub fn synthetic_object(syms: &[PluginSym]) -> Vec<u8> {
     use bald_elf::*;
+    use bald_elf_abi::{Ehdr, Shdr, Sym};
     let mut strtab: Vec<u8> = vec![0];
     let mut symtab: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
     for s in syms {

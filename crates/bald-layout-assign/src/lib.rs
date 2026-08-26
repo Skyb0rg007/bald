@@ -3,6 +3,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_elf::*;
+use bald_elf_abi::Sym;
 use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_assign_finish::{FinishInputs, finish};

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
+use bald_elf_abi::{Ehdr, Shdr, Sym, valid_section_header_entsize};
 use bald_input_elf32 as elf32;
 use bald_input_name::{c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};

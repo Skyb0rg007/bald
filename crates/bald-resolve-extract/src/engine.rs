@@ -1,6 +1,7 @@
 use rayon::prelude::*;
 
 use bald_elf::*;
+use bald_elf_abi::Sym;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};

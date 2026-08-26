@@ -2,6 +2,7 @@
 
 use anyhow::{Result, bail};
 use bald_elf::*;
+use bald_elf_abi::{Rela, Sym};
 use rustc_hash::FxHashMap;
 
 use bald_input_types::FileRef;

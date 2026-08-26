@@ -10,6 +10,7 @@ anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input = { path = "../bald-input" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-types = { path = "../bald-input-types" }

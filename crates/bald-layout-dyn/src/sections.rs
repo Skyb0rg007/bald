@@ -1,4 +1,5 @@
 use bald_elf::*;
+use bald_elf_abi::REL32_SIZE;
 use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;

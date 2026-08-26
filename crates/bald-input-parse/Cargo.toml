@@ -10,6 +10,7 @@ miniz_oxide.workspace = true
 rustc-hash.workspace = true
 ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-name = { path = "../bald-input-name" }

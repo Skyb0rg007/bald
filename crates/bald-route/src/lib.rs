@@ -276,7 +276,7 @@ impl WorkloadRecord {
                     self.live.relocations = self
                         .live
                         .relocations
-                        .saturating_add(size / std::mem::size_of::<bald_elf::Rela>() as u64);
+                        .saturating_add(size / std::mem::size_of::<bald_elf_abi::Rela>() as u64);
                 }
                 if section.sh_flags & SHF_ALLOC != 0 {
                     self.live.alloc_sections += 1;

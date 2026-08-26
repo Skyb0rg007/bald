@@ -8,3 +8,4 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }

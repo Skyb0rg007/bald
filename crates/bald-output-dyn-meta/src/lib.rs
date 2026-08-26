@@ -1,6 +1,7 @@
 //! ELF dynamic hash and symbol-version table emission.
 
 use bald_elf::*;
+use bald_elf_abi::Sym;
 use bald_layout_types::{DynInfo, Layout};
 use bald_output_apply::write32;
 

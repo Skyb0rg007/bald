@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }

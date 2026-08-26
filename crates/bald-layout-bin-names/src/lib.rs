@@ -1,6 +1,7 @@
 //! Input-section naming, filtering, and warning policy.
 
 use bald_elf::*;
+use bald_elf_abi::Shdr;
 use bald_input_types::{FileRef, incremental_slot_of};
 
 /// Map an input section name to its output section name (mold-style binning).

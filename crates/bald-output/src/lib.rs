@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use std::path::Path;
 
 use bald_elf::*;
+use bald_elf_abi::Rel32;
 use bald_input_cache as cache;
 use bald_input_types::FileRef;
 use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};

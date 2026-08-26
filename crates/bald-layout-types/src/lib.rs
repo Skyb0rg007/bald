@@ -7,6 +7,7 @@ use bald_layout_script_types::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
+use bald_elf_abi::{Phdr, Rela, Sym};
 
 pub const BASE_ADDR: u64 = 0x40_0000;
 pub const PAGE: u64 = 0x1000;

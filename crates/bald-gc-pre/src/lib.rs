@@ -9,6 +9,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 
 use bald_elf::*;
+use bald_elf_abi::Shdr;
 use bald_input_cache as cache;
 use bald_input_storage::{arena_slice_zeroed, par_collect_ok};
 use bald_input_types::{FileRef, ObjectFile};
