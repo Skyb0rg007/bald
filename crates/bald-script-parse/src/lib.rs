@@ -1,11 +1,12 @@
-use bald_script_parse_state::{Acc, IncludeLoader, ParsedScript, Parser, State};
+use bald_script_parse_state::{Acc, Parser, State};
 use bald_script_parse_top::TopParser;
+use bald_script_types::{IncludeLoader, Script};
 
-pub fn parse(text: &str) -> Result<ParsedScript, String> {
+pub fn parse(text: &str) -> Result<Script, String> {
     parse_with(text, None)
 }
 
-pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<ParsedScript, String> {
+pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script, String> {
     let mut state = State::default();
     let mut acc = Acc::default();
     {

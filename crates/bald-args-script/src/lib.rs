@@ -119,7 +119,7 @@ pub enum ScriptInputs {
     /// A file list alongside a SECTIONS command. The script cannot be an
     /// input of its own then — reading it as one would reject it for the
     /// SECTIONS it carries — so its entries join the list directly.
-    Entries(Vec<bald_script_parse_state::ScriptInput>),
+    Entries(Vec<bald_script_types::ScriptInput>),
 }
 
 /// Read and parse a `-T` linker script, applying everything in it that is
@@ -157,8 +157,8 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
         included.borrow_mut().push(fnv1a(text.as_bytes()));
         Ok(text)
     };
-    let script = bald_script::Script::parse_with(&text, Some(&load))
-        .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    let script =
+        bald_script::parse_with(&text, Some(&load)).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
     state.aux_files.extend(included_files.into_inner());
     for h in included.into_inner() {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;
@@ -211,7 +211,7 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
 /// like any other -l; a relative name resolves against the script's own
 /// directory first, as GNU ld resolves it.
 pub fn push_script_inputs(
-    entries: Vec<bald_script_parse_state::ScriptInput>,
+    entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
     inputs: &mut Vec<Input>,
     whole_archive: bool,

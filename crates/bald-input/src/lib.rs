@@ -718,13 +718,13 @@ struct ScriptEntry {
 /// here — a script that also lays out the image has to arrive through `-T`,
 /// where layout can see it. Returns None for anything that is not a script,
 /// which is what turns a genuinely unrecognized file into a clear error.
-fn parse_input_script(data: &[u8]) -> Option<bald_script::Script> {
+fn parse_input_script(data: &[u8]) -> Option<bald_script_types::Script> {
     // Scripts are text and small; the bound keeps a stray binary out of the
     // parser rather than describing any real script.
     if data.len() > (1 << 20) || !data.is_ascii() {
         return None;
     }
-    let script = bald_script::Script::parse(&String::from_utf8_lossy(data)).ok()?;
+    let script = bald_script::parse(&String::from_utf8_lossy(data)).ok()?;
     let empty = script.inputs.is_empty() && script.sections.is_none() && script.entry.is_none();
     (!empty).then_some(script)
 }

@@ -15,6 +15,7 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-args-common = { path = "../bald-args-common" }
 bald-script = { path = "../bald-script" }
+bald-script-types = { path = "../bald-script-types" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-scan = { path = "../bald-input-scan" }

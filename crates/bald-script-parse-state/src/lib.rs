@@ -1,58 +1,8 @@
 use bald_script_sections::*;
-
-/// One `INPUT(...)`/`GROUP(...)` entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptInput {
-    pub path: String,
-    pub as_needed: bool,
-}
-
-/// One `NOCROSSREFS` / `NOCROSSREFS_TO` command: output sections that must
-/// not reference each other, which is how an OVERLAY says that only one of
-/// its members is resident at a time.
-#[derive(Debug, Clone)]
-pub struct NoCrossRefs {
-    /// `NOCROSSREFS_TO`: only references *to* the first section are an
-    /// error, and only from the rest.
-    pub to_only: bool,
-    pub sections: Vec<String>,
-}
-
-/// Callback used to load a file named by an `INCLUDE` command.
-pub type IncludeLoader<'a> = dyn Fn(&str) -> Result<String, String> + 'a;
-
-/// A parsed linker script.
-#[derive(Debug, Default)]
-pub struct ParsedScript {
-    /// `ENTRY(symbol)`.
-    pub entry: Option<String>,
-    /// `OUTPUT_FORMAT(...)`: the format the script was written for.
-    pub output_format: Option<String>,
-    /// `OUTPUT("name")`: where to write, when `-o` did not say.
-    pub output: Option<String>,
-    /// `STARTUP(file)`: an input file, placed before every other.
-    pub startup: Option<String>,
-    /// `EXTERN(sym ...)`: undefined references the link must satisfy.
-    pub externs: Vec<String>,
-    /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
-    pub force_common: bool,
-    /// `INHIBIT_COMMON_ALLOCATION`: the spelling of `--no-define-common`
-    /// that lives in a script.
-    pub inhibit_common: bool,
-    /// The body of each `VERSION { ... }` command, verbatim: it is the
-    /// version-script grammar, which `bald_version_script` already reads.
-    pub version: Vec<String>,
-    /// `NOCROSSREFS` groups the link must check.
-    pub no_cross_refs: Vec<NoCrossRefs>,
-    /// `INPUT`/`GROUP` file lists, in order.
-    pub inputs: Vec<ScriptInput>,
-    /// `SEARCH_DIR(...)` paths.
-    pub search_dirs: Vec<String>,
-    pub sections: Option<Sections>,
-}
+use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
 impl Acc {
-    pub fn finish(mut self, mut st: State) -> Result<ParsedScript, String> {
+    pub fn finish(mut self, mut st: State) -> Result<Script, String> {
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
         // An INSERT script adds sections to a layout it does not own, so it
         // cannot give one an address, a region or a load address of its own.
@@ -221,7 +171,7 @@ pub struct State {
 /// accumulators as the file that included it.
 #[derive(Default)]
 pub struct Acc {
-    pub script: ParsedScript,
+    pub script: Script,
     pub commands: Vec<Command>,
     pub insert: Option<Insert>,
     pub regions: Vec<MemoryRegion>,

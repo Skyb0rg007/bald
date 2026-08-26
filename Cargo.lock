@@ -163,8 +163,8 @@ dependencies = [
  "bald-args-common",
  "bald-args-values",
  "bald-script",
- "bald-script-parse-state",
  "bald-script-sections",
+ "bald-script-types",
  "bald-version-script",
 ]
 
@@ -632,6 +632,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-script",
+ "bald-script-types",
  "bytemuck",
  "getrandom",
  "libc",
@@ -2545,6 +2546,7 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",
+ "bald-script-types",
  "bald-version-script",
 ]
 
@@ -2558,6 +2560,7 @@ version = "0.1.0"
 dependencies = [
  "bald-script-parse-state",
  "bald-script-parse-top",
+ "bald-script-types",
 ]
 
 [[package]]
@@ -2575,6 +2578,7 @@ name = "bald-script-parse-state"
 version = "0.1.0"
 dependencies = [
  "bald-script-sections",
+ "bald-script-types",
 ]
 
 [[package]]
@@ -2585,6 +2589,7 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-sections",
+ "bald-script-types",
  "bald-version-script",
 ]
 
@@ -2595,6 +2600,13 @@ dependencies = [
  "bald-script-expr",
  "bald-version-script",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-types"
+version = "0.1.0"
+dependencies = [
+ "bald-script-sections",
 ]
 
 [[package]]

@@ -19,76 +19,26 @@
 //! section pattern is expected and multiplication where an expression is,
 //! and `-` likewise splits between a filename character and an operator.
 
-#[cfg(test)]
-use bald_script_expr::*;
-use bald_script_sections::*;
+use bald_script_types::{IncludeLoader, Script};
 
-#[cfg(test)]
-use bald_script_parse_expr::ExprParser;
-#[cfg(test)]
-use bald_script_parse_state::{Parser, State};
-
-use bald_script_parse_state::{IncludeLoader, NoCrossRefs, ScriptInput};
-
-/// A parsed linker script.
-#[derive(Debug, Default)]
-pub struct Script {
-    /// `ENTRY(symbol)`.
-    pub entry: Option<String>,
-    /// `OUTPUT_FORMAT(...)`: the format the script was written for.
-    pub output_format: Option<String>,
-    /// `OUTPUT("name")`: where to write, when `-o` did not say.
-    pub output: Option<String>,
-    /// `STARTUP(file)`: an input file, placed before every other.
-    pub startup: Option<String>,
-    /// `EXTERN(sym ...)`: undefined references the link must satisfy.
-    pub externs: Vec<String>,
-    /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
-    pub force_common: bool,
-    /// `INHIBIT_COMMON_ALLOCATION`: the spelling of `--no-define-common`
-    /// that lives in a script.
-    pub inhibit_common: bool,
-    /// The body of each `VERSION { ... }` command, verbatim: it is the
-    /// version-script grammar, which `bald_version_script` already reads.
-    pub version: Vec<String>,
-    /// `NOCROSSREFS` groups the link must check.
-    pub no_cross_refs: Vec<NoCrossRefs>,
-    /// `INPUT`/`GROUP` file lists, in order.
-    pub inputs: Vec<ScriptInput>,
-    /// `SEARCH_DIR(...)` paths.
-    pub search_dirs: Vec<String>,
-    pub sections: Option<Sections>,
+/// Parse a script that includes no other file.
+pub fn parse(text: &str) -> Result<Script, String> {
+    parse_with(text, None)
 }
 
-impl Script {
-    /// Parse a script that includes no other file.
-    pub fn parse(text: &str) -> Result<Script, String> {
-        Self::parse_with(text, None)
-    }
-
-    /// Parse a script, resolving `INCLUDE "file"` through `load`.
-    pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script, String> {
-        let parsed = bald_script_parse::parse_with(text, load)?;
-        Ok(Self {
-            entry: parsed.entry,
-            output_format: parsed.output_format,
-            output: parsed.output,
-            startup: parsed.startup,
-            externs: parsed.externs,
-            force_common: parsed.force_common,
-            inhibit_common: parsed.inhibit_common,
-            version: parsed.version,
-            no_cross_refs: parsed.no_cross_refs,
-            inputs: parsed.inputs,
-            search_dirs: parsed.search_dirs,
-            sections: parsed.sections,
-        })
-    }
+/// Parse a script, resolving `INCLUDE "file"` through `load`.
+pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script, String> {
+    bald_script_parse::parse_with(text, load)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_script_expr::*;
+    use bald_script_parse_expr::ExprParser;
+    use bald_script_parse_state::{Parser, State};
+    use bald_script_sections::*;
+    use bald_script_types::ScriptInput;
 
     struct TestEnv {
         dot: u64,
@@ -175,7 +125,7 @@ mod tests {
     }
 
     fn parse(src: &str) -> Script {
-        Script::parse(src).unwrap_or_else(|e| panic!("{src}\n-> {e}"))
+        super::parse(src).unwrap_or_else(|e| panic!("{src}\n-> {e}"))
     }
 
     #[test]
@@ -356,11 +306,11 @@ mod tests {
             ("SECTIONS { .t : { *(.text) }", "unterminated"),
             ("frobnicate { }", "unknown script command"),
         ] {
-            let e = Script::parse(src).unwrap_err();
+            let e = super::parse(src).unwrap_err();
             assert!(e.contains(needle), "{src}\n-> {e}");
         }
         // INCLUDE needs somewhere to read from; `-T` always provides one.
-        let e = Script::parse("SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";").unwrap_err();
+        let e = super::parse("SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";").unwrap_err();
         assert!(e.contains("INCLUDE"), "{e}");
     }
 
@@ -605,10 +555,10 @@ mod tests {
 
 #[cfg(test)]
 mod probe2 {
-    use super::*;
+    use bald_script_sections::Place;
     #[test]
     fn firmware_script_routes_rodata() {
-        let s = Script::parse(
+        let s = super::parse(
             "MEMORY { flash (rx) : ORIGIN = 0x08000000, LENGTH = 512K
                       ram  (rwx) : ORIGIN = 0x20000000, LENGTH = 128K }
              SECTIONS {

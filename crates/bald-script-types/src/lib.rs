@@ -1,0 +1,49 @@
+use bald_script_sections::Sections;
+
+/// One `INPUT(...)`/`GROUP(...)` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptInput {
+    pub path: String,
+    pub as_needed: bool,
+}
+
+/// One `NOCROSSREFS` / `NOCROSSREFS_TO` command.
+#[derive(Debug, Clone)]
+pub struct NoCrossRefs {
+    /// `NOCROSSREFS_TO`: only references *to* the first section are an
+    /// error, and only from the rest.
+    pub to_only: bool,
+    pub sections: Vec<String>,
+}
+
+/// Callback used to load a file named by an `INCLUDE` command.
+pub type IncludeLoader<'a> = dyn Fn(&str) -> Result<String, String> + 'a;
+
+/// A parsed linker script.
+#[derive(Debug, Default)]
+pub struct Script {
+    /// `ENTRY(symbol)`.
+    pub entry: Option<String>,
+    /// `OUTPUT_FORMAT(...)`: the format the script was written for.
+    pub output_format: Option<String>,
+    /// `OUTPUT("name")`: where to write, when `-o` did not say.
+    pub output: Option<String>,
+    /// `STARTUP(file)`: an input file, placed before every other.
+    pub startup: Option<String>,
+    /// `EXTERN(sym ...)`: undefined references the link must satisfy.
+    pub externs: Vec<String>,
+    /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
+    pub force_common: bool,
+    /// `INHIBIT_COMMON_ALLOCATION`: the spelling of `--no-define-common`
+    /// that lives in a script.
+    pub inhibit_common: bool,
+    /// The bodies of `VERSION { ... }` commands.
+    pub version: Vec<String>,
+    /// `NOCROSSREFS` groups the link must check.
+    pub no_cross_refs: Vec<NoCrossRefs>,
+    /// `INPUT`/`GROUP` file lists, in order.
+    pub inputs: Vec<ScriptInput>,
+    /// `SEARCH_DIR(...)` paths.
+    pub search_dirs: Vec<String>,
+    pub sections: Option<Sections>,
+}
