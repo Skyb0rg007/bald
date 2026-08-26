@@ -107,20 +107,3 @@ pub fn mark_available_dsos(
     }
     added
 }
-/// Does this input file's name identify an archive member from a library
-/// listed in --exclude-libs? Member names carry their origin as
-/// "path/libfoo.a(member.o)"; entries match the archive basename with or
-/// without the lib prefix / .a suffix, and "ALL" matches every archive.
-pub fn excluded_from_exports(file_name: &str, exclude_libs: &[String]) -> bool {
-    if exclude_libs.is_empty() {
-        return false;
-    }
-    let Some(paren) = file_name.rfind('(') else {
-        return false; // not an archive member
-    };
-    let archive = &file_name[..paren];
-    let base = archive.rsplit('/').next().unwrap_or(archive);
-    exclude_libs
-        .iter()
-        .any(|e| e == "ALL" || base == e || base == format!("lib{e}.a") || base == format!("{e}.a"))
-}

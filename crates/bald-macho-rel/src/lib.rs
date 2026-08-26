@@ -64,10 +64,10 @@ mod layout;
 mod reachability;
 mod relocations;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::path::Path;
 
-use bald_macho_core::Arch;
+use bald_macho_core::validate_architecture;
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutputSpec, write_output};
 use bald_macho_rel_symbols::{
@@ -80,7 +80,11 @@ pub fn write(
     objects: &mut [MachoObject],
     platform_version: (u32, u32, u32),
 ) -> Result<()> {
-    let arch = validate_arch(objects)?;
+    let arch = validate_architecture(
+        objects
+            .iter()
+            .map(|object| (object.name.as_str(), object.cputype)),
+    )?;
     bald_macho_atoms::split_atoms(objects);
     let objects: &[MachoObject] = objects;
 
@@ -121,21 +125,4 @@ pub fn write(
         syms: &syms,
         strtab: &strtab,
     })
-}
-
-fn validate_arch(objects: &[MachoObject]) -> Result<Arch> {
-    let arch = objects
-        .first()
-        .and_then(|object| Arch::from_cputype(object.cputype))
-        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
-    for object in objects {
-        if Arch::from_cputype(object.cputype) != Some(arch) {
-            bail!(
-                "{}: mixed or unsupported architecture (cputype {:#x})",
-                object.name,
-                object.cputype
-            );
-        }
-    }
-    Ok(arch)
 }

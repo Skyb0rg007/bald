@@ -3,9 +3,10 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
+use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::FileRef;
-use bald_layout_dyn_common::{excluded_from_exports, quick_tag, split_symver};
+use bald_layout_dyn_common::{quick_tag, split_symver};
 use bald_layout_options::Options;
 use bald_layout_types::{GlobalSet, Placement};
 use bald_reloc::scan_file;
@@ -104,7 +105,7 @@ pub fn scan_prepare(
                     // After LTO the defining file is the plugin's own object,
                     // so the file-name test cannot see where the symbol came
                     // from; the names recorded at claim time carry it across.
-                    if excluded_from_exports(obj.name, exclude_libs)
+                    if archive_member_is_excluded(obj.name, exclude_libs)
                         || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
                     {
                         return false;
@@ -254,7 +255,7 @@ pub fn scan_prepare(
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
-                    !excluded_from_exports(obj.name, exclude_libs)
+                    !archive_member_is_excluded(obj.name, exclude_libs)
                         && matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Common { .. } => matches!(g.visibility(), 0 | 3),

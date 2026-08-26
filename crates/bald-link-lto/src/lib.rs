@@ -16,6 +16,7 @@ use bald_args_elf::LinkArgs;
 use bald_gcc_lto_route::*;
 use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
+use bald_input_name::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_scan::scan_lazy_symbols;
 use bald_input_types::{LazySym, RawInput};
@@ -57,20 +58,6 @@ fn default_plugin() -> Option<String> {
 /// stops applying. Recording the names while the members are still
 /// identifiable is what keeps it working across LTO.
 pub type ExcludedLtoSymbols = rustc_hash::FxHashSet<Vec<u8>>;
-
-fn excluded_archive(file_name: &str, exclude_libs: &[String]) -> bool {
-    if exclude_libs.is_empty() {
-        return false;
-    }
-    let Some(paren) = file_name.rfind('(') else {
-        return false;
-    };
-    let archive = &file_name[..paren];
-    let base = archive.rsplit('/').next().unwrap_or(archive);
-    exclude_libs
-        .iter()
-        .any(|e| e == "ALL" || base == e || base == format!("lib{e}.a") || base == format!("{e}.a"))
-}
 
 /// Drop only unreachable lazy IR archive members before the plugin handshake.
 /// Regular lazy members stay available for references introduced by codegen.
@@ -437,7 +424,7 @@ fn claim_inputs<'a>(
                 };
                 if let Some(handle) = handle {
                     let symbols = plugin.take_symbols(handle);
-                    if excluded_archive(unit.name, &args.exclude_libs) {
+                    if archive_member_is_excluded(unit.name, &args.exclude_libs) {
                         for symbol in &symbols {
                             if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
                                 excluded_symbols.insert(symbol.name.clone());

@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use bald_macho::*;
 use bald_macho_core::*;
-use bald_macho_dyld as macho_dyld;
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_input::MachoObject;
 use bald_macho_reloc::*;
@@ -168,7 +167,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         .get(at..at + 8)
                         .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
                         .unwrap_or(0);
-                    macho_dyld::chained::decode_auth(f).0
+                    bald_macho_chained::decode_auth(f).0
                 });
                 if reloc_is_import(obj, *r, imports) {
                     continue; // bound, not rebased
@@ -248,7 +247,7 @@ pub fn collect_direct_binds(
                         .get(at..at + 8)
                         .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
                         .unwrap_or(0);
-                    macho_dyld::chained::decode_auth(f)
+                    bald_macho_chained::decode_auth(f)
                 });
                 let Some(ord) = import_ord(obj, *r, imports) else {
                     continue;

@@ -3,8 +3,10 @@ mod dylibs;
 mod sections;
 mod symbols;
 
-use anyhow::{Result, bail};
-use bald_macho_core::{Arch, Def, MachoOpts, OutSec, OutputKind, Placement, TEXT_BASE};
+use anyhow::Result;
+use bald_macho_core::{
+    Arch, Def, MachoOpts, OutSec, OutputKind, Placement, TEXT_BASE, validate_architecture,
+};
 use bald_macho_input::{MachoDylib, MachoObject};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -39,7 +41,11 @@ pub fn prepare(
     weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared> {
-    let arch = validate_architecture(&objects)?;
+    let arch = validate_architecture(
+        objects
+            .iter()
+            .map(|object| (object.name.as_str(), object.cputype)),
+    )?;
     let bundle = opts.kind == OutputKind::Bundle;
     let dylib = opts.kind == OutputKind::Dylib || bundle;
     let dynamic_exe = !dylib && !dylibs.is_empty();
@@ -91,21 +97,4 @@ pub fn prepare(
         alias_common_targets,
         weak_imports,
     })
-}
-
-fn validate_architecture(objects: &[MachoObject]) -> Result<Arch> {
-    let arch = objects
-        .first()
-        .and_then(|object| Arch::from_cputype(object.cputype))
-        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
-    for object in objects {
-        if Arch::from_cputype(object.cputype) != Some(arch) {
-            bail!(
-                "{}: mixed or unsupported architecture (cputype {:#x})",
-                object.name,
-                object.cputype
-            );
-        }
-    }
-    Ok(arch)
 }

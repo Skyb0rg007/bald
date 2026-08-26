@@ -423,7 +423,7 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
         dylib,
         arm64e,
     } = input;
-    use macho_dyld::chained::{Fixup, FixupKind, Import, SegmentSpan};
+    use bald_macho_chained::{Fixup, FixupKind, Import, SegmentSpan};
     let mut imports = Vec::new();
     let mut import_indices: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     let mut fixups = Vec::new();
@@ -481,6 +481,6 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
         offset: data_vmaddr - base + data_vmsize,
         size: 0,
     });
-    macho_dyld::chained::build(output, &spans, &mut fixups, &imports, page, arm64e)
+    bald_macho_chained::build(output, &spans, &mut fixups, &imports, page, arm64e)
         .map_err(anyhow::Error::msg)
 }

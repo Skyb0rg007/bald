@@ -1257,6 +1257,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -1449,6 +1450,7 @@ dependencies = [
  "bald-gcc-lto-route",
  "bald-input",
  "bald-input-load",
+ "bald-input-name",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-types",
@@ -1622,6 +1624,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-chained",
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-input",
@@ -1732,6 +1735,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-chained",
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-input",
@@ -1831,8 +1835,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-chained",
  "bald-macho-core",
- "bald-macho-dyld",
  "bald-macho-input",
  "bald-macho-reloc-target",
  "rustc-hash",

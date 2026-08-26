@@ -639,7 +639,7 @@ pub fn apply_relocs_arm64(
             // scheme, which the chained record carries instead.
             ARM64_RELOC_AUTHENTICATED_POINTER => {
                 let f = read_field(out, field, 8);
-                let (_, addend) = bald_macho_dyld::chained::decode_auth(f);
+                let (_, addend) = bald_macho_chained::decode_auth(f);
                 write_field(out, field, 8, s.wrapping_add(addend as u64));
             }
             ARM64_RELOC_UNSIGNED => {

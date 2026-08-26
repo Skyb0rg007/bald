@@ -62,6 +62,25 @@ impl Arch {
     }
 }
 
+/// Validate a non-empty set of Mach-O input names and CPU types.
+pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)>) -> Result<Arch> {
+    let (_, first_cputype) = inputs
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
+    let arch = Arch::from_cputype(first_cputype)
+        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
+    for (name, cputype) in inputs {
+        if Arch::from_cputype(cputype) != Some(arch) {
+            bail!(
+                "{}: mixed or unsupported architecture (cputype {:#x})",
+                name,
+                cputype
+            );
+        }
+    }
+    Ok(arch)
+}
+
 /// What kind of Mach-O image to produce.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
