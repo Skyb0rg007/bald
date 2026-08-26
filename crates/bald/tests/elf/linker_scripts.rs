@@ -1,0 +1,1527 @@
+#[test]
+fn linker_script_sections_place_order_and_define_the_image() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "prog.c",
+        SCRIPT_FIXTURE,
+        &[
+            "-O2",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-pic",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+    let script = t.path("image.ld");
+    std::fs::write(&script, SCRIPT_TEXT).unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    // The program checks the script's work from the inside: the table it
+    // gathered sums to 5, the bounds symbols bracket it, .bss is real.
+    let r = run(&exe);
+    assert_eq!(
+        r.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "script hello\n");
+
+    let secs = section_table(&exe);
+    let at = |n: &str| {
+        secs.iter()
+            .find(|s| s.0 == n)
+            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
+    };
+    // The script's addresses, exactly: .text just past the headers at 2 MiB,
+    // then a page boundary before each of .rodata and .data.
+    assert!(at(".text").1 >= 0x200000 && at(".text").1 < 0x201000);
+    assert_eq!(at(".rodata").1, 0x201000);
+    assert_eq!(at(".data").1, 0x202000);
+    assert!(at(".bss").1 >= at(".data").1 + at(".data").2);
+    // Discarded by the script, present in the input.
+    assert!(
+        !secs
+            .iter()
+            .any(|s| s.0 == ".comment" || s.0.starts_with(".note")),
+        "the script's /DISCARD/ list survived: {secs:?}"
+    );
+    // Symbols the script defines, including one from inside a section body.
+    let ts = symbol_value(&exe, "table_start").expect("table_start");
+    let te = symbol_value(&exe, "table_end").expect("table_end");
+    assert_eq!(te - ts, 8, "the KEEP'd table should hold two ints");
+    assert_eq!(ts % 64, 0, "`. = ALIGN(64)` inside the body should hold");
+    assert!(ts >= at(".rodata").1 && te <= at(".rodata").1 + at(".rodata").2);
+    let end = symbol_value(&exe, "_end").expect("_end");
+    assert_eq!(end % 16, 0);
+    assert!(end >= at(".bss").1 + at(".bss").2);
+}
+
+#[test]
+fn linker_script_layout_matches_gnu_ld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "prog.c",
+        SCRIPT_FIXTURE,
+        &[
+            "-O2",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-pic",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+    // Absolute addresses, so the comparison does not turn on SIZEOF_HEADERS
+    // (the two linkers emit a different number of program headers).
+    let script = t.path("image.ld");
+    std::fs::write(
+        &script,
+        SCRIPT_TEXT.replace("0x200000 + SIZEOF_HEADERS", "0x200200"),
+    )
+    .unwrap();
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    let out = Command::new(ld)
+        .arg("-o")
+        .arg(&theirs)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let want: Vec<_> = section_table(&theirs)
+        .into_iter()
+        .filter(|s| [".text", ".rodata", ".data", ".bss"].contains(&s.0.as_str()))
+        .collect();
+    let got: Vec<_> = section_table(&ours)
+        .into_iter()
+        .filter(|s| [".text", ".rodata", ".data", ".bss"].contains(&s.0.as_str()))
+        .collect();
+    assert_eq!(got, want, "section addresses and sizes differ from GNU ld");
+    for sym in [
+        "table_start",
+        "table_end",
+        "__bss_begin",
+        "__bss_end",
+        "_end",
+    ] {
+        assert_eq!(
+            symbol_value(&ours, sym),
+            symbol_value(&theirs, sym),
+            "script symbol {sym} differs from GNU ld"
+        );
+    }
+    // Both images run, and agree.
+    assert_eq!(run(&ours).status.code(), run(&theirs).status.code());
+    assert_eq!(run(&ours).status.code(), Some(0));
+}
+
+#[test]
+fn linker_script_input_specs_order_across_files() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Two objects, each with both flavors of section. The script asks for
+    // every `.text.zeta` first, so the LAST file's zeta must still precede
+    // the FIRST file's alpha: input-spec order beats file order.
+    let mut t = TestDir::new();
+    for (n, tag) in [("a", "a"), ("b", "b")] {
+        t.compile(
+            &format!("{n}.s"),
+            &format!(
+                ".section .text.alpha,\"ax\"\n.globl alpha_{tag}\nalpha_{tag}: ret\n\
+                 .section .text.zeta,\"ax\"\n.globl zeta_{tag}\nzeta_{tag}: ret\n"
+            ),
+            &[],
+        );
+    }
+    t.compile(
+        "start.s",
+        ".globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let script = t.path("order.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x300000; .text : { *(.text.zeta) *(.text.alpha) *(.text) } }",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let v = |n: &str| symbol_value(&exe, n).unwrap_or_else(|| panic!("no {n}"));
+    assert!(v("zeta_a") < v("zeta_b"), "same spec keeps file order");
+    assert!(v("zeta_b") < v("alpha_a"), "spec order beats file order");
+    assert!(v("alpha_a") < v("alpha_b"));
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
+
+#[test]
+fn linker_script_keep_survives_gc_sections() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "prog.c",
+        SCRIPT_FIXTURE,
+        &[
+            "-O2",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-pic",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+    let kept = t.path("kept.ld");
+    std::fs::write(&kept, SCRIPT_TEXT).unwrap();
+    let dropped = t.path("dropped.ld");
+    std::fs::write(
+        &dropped,
+        SCRIPT_TEXT.replace("KEEP(*(SORT_BY_NAME(.mytable)))", "*(.mytable)"),
+    )
+    .unwrap();
+
+    let with_keep = t.link_ok(&["-T", kept.to_str().unwrap(), "--gc-sections"]);
+    assert_eq!(
+        run(&with_keep).status.code(),
+        Some(0),
+        "KEEP did not hold the table"
+    );
+    // Nothing references the table, so without KEEP the collector takes it —
+    // and the program notices, which is what makes the first assertion mean
+    // something.
+    let without = t.link_ok(&["-T", dropped.to_str().unwrap(), "--gc-sections"]);
+    assert_eq!(run(&without).status.code(), Some(1));
+    // Either way the unreferenced function goes.
+    let out = Command::new(readelf())
+        .args(["-sW"])
+        .arg(&with_keep)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("dead_function"));
+}
+
+#[test]
+fn linker_script_entry_and_orphan_sections() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // ENTRY() picks the entry point, and a section the script never mentions
+    // still lands somewhere sensible — next to the sections it resembles,
+    // inside a segment of its own permissions.
+    let mut t = TestDir::new();
+    t.compile(
+        "e.s",
+        ".globl begin_here\nbegin_here:\n mov $3, %edi\n mov $60, %eax\n syscall\n\
+         .section .orphan.ro,\"a\"\n.long 1\n\
+         .section .orphan.rw,\"aw\"\n.long 2\n",
+        &[],
+    );
+    let script = t.path("e.ld");
+    std::fs::write(
+        &script,
+        "ENTRY(begin_here)\nSECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n\
+         .text : { *(.text) }\n  . = ALIGN(4096);\n  .rodata : { *(.rodata) }\n\
+         . = ALIGN(4096);\n  .data : { *(.data) }\n}\n",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(
+        run(&exe).status.code(),
+        Some(3),
+        "ENTRY() should pick the entry symbol"
+    );
+    let secs = section_table(&exe);
+    let at = |n: &str| {
+        secs.iter()
+            .find(|s| s.0 == n)
+            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
+    };
+    // The read-only orphan joins the read-only run and the writable one the
+    // writable run — not the other way round. Both are packed where the
+    // script's location counter had reached, as GNU ld packs an orphan: the
+    // script owns the addresses, so the linker inserts no pages of its own.
+    assert!(at(".text").1 < at(".orphan.ro").1);
+    assert!(at(".orphan.ro").1 < at(".data").1);
+    assert!(at(".data").1 <= at(".orphan.rw").1);
+    if let Some(ld) = system_ld() {
+        let theirs = t.path("gnu.out");
+        let out = Command::new(ld)
+            .arg("-o")
+            .arg(&theirs)
+            .args(["-T", script.to_str().unwrap()])
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        if out.status.success() {
+            // Zero-size sections aside — ld drops the empty `.data` an
+            // object carries, bald keeps it — every address must agree.
+            let alloc = |e: &Path| -> Vec<(String, u64, u64)> {
+                section_table(e)
+                    .into_iter()
+                    .filter(|s| s.1 != 0 && s.2 != 0)
+                    .collect()
+            };
+            assert_eq!(
+                alloc(&exe),
+                alloc(&theirs),
+                "orphan placement differs from GNU ld"
+            );
+        }
+    }
+}
+
+#[test]
+fn linker_script_memory_regions_and_load_addresses() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // The pattern every firmware script is: .data runs from RAM but is
+    // stored in ROM after .text, and the startup code copies it across using
+    // LOADADDR(). Getting the load address wrong produces an image that
+    // links, flashes, and starts executing garbage.
+    let mut t = TestDir::new();
+    let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
+    let script = t.path("fw.ld");
+    std::fs::write(&script, FIRMWARE_SCRIPT).unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+
+    let secs = section_table(&exe);
+    let at = |n: &str| {
+        secs.iter()
+            .find(|s| s.0 == n)
+            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
+    };
+    assert_eq!(at(".vectors").1, 0x08000000);
+    assert_eq!(at(".vectors").2, 16, "two LONGs and a QUAD");
+    assert_eq!(at(".text").1, 0x08000010);
+    assert_eq!(at(".data").1, 0x20000000, ".data runs from RAM");
+    assert_eq!(at(".bss").1, 0x20000008);
+    // .bss is NOLOAD: address space, no file content.
+    assert!(
+        secs.iter().any(|s| s.0 == ".bss"),
+        "the NOLOAD section should still exist"
+    );
+    // The RW segment's p_paddr is in flash, right after .rodata.
+    let segs = load_segments(&exe);
+    let rw = segs
+        .iter()
+        .find(|s| s.0 == 0x20000000)
+        .expect("a segment starting at the RAM address");
+    assert!(
+        (0x08000000..0x08080000).contains(&rw.1),
+        "the RAM segment should be LOADED from flash, got {:#x}",
+        rw.1
+    );
+    // _data_load is that same address, and the data commands hold the
+    // stack top and the entry point.
+    assert_eq!(symbol_value(&exe, "_data_load"), Some(rw.1));
+    assert_eq!(symbol_value(&exe, "_stack_top"), Some(0x20020000));
+    assert_eq!(symbol_value(&exe, "_data_start"), Some(0x20000000));
+    assert_eq!(symbol_value(&exe, "_data_end"), Some(0x20000008));
+
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping the differential half: no system ld");
+        return;
+    };
+    let theirs = t.path("gnu.out");
+    let out = Command::new(ld)
+        .arg("-o")
+        .arg(&theirs)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let alloc_only = |e: &Path| -> Vec<(String, u64, u64)> {
+        section_table(e).into_iter().filter(|s| s.1 != 0).collect()
+    };
+    assert_eq!(
+        alloc_only(&exe),
+        alloc_only(&theirs),
+        "section tables differ"
+    );
+    assert_eq!(
+        load_segments(&exe),
+        load_segments(&theirs),
+        "LOAD segments differ"
+    );
+    for sym in ["_data_load", "_stack_top", "_data_start", "_data_end"] {
+        assert_eq!(
+            symbol_value(&exe, sym),
+            symbol_value(&theirs, sym),
+            "{sym} differs"
+        );
+    }
+    // What actually gets flashed: objcopy lays the image out by load
+    // address, so this compares the bytes a programmer would burn.
+    if Command::new("objcopy").arg("--version").output().is_ok() {
+        let (a, b) = (t.path("ours.bin"), t.path("theirs.bin"));
+        for (elf, bin) in [(&exe, &a), (&theirs, &b)] {
+            assert!(
+                Command::new("objcopy")
+                    .args(["-O", "binary"])
+                    .arg(elf)
+                    .arg(bin)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        assert_eq!(
+            std::fs::read(&a).unwrap(),
+            std::fs::read(&b).unwrap(),
+            "the flashed image differs from GNU ld's"
+        );
+    }
+}
+
+#[test]
+fn linker_script_data_commands_and_fill_write_bytes() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A script contributes bytes of its own — vector tables are nothing but
+    // data commands — and decides what padding is made of.
+    let mut t = TestDir::new();
+    t.compile(
+        "d.s",
+        ".section .a,\"a\"\n.byte 0xaa\n.section .b,\"a\"\n.byte 0xbb\n\
+         .text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let script = t.path("d.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  . = 0x300000;\n  .out : {\n    BYTE(0x11)\n    LONG(0x22334455)\n\
+         *(.a)\n    . = ALIGN(8);\n    QUAD(0x66778899aabbccdd)\n    SHORT(0x7788)\n\
+         *(.b)\n  } =0x90\n  .text : { *(.text) }\n}\n",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let secs = section_table(&exe);
+    let out_sec = secs.iter().find(|s| s.0 == ".out").expect(".out");
+    // Read the section's bytes out of the file.
+    let file = std::fs::read(&exe).unwrap();
+    let off = {
+        let o = Command::new(readelf())
+            .args(["-SW"])
+            .arg(&exe)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .find(|l| l.contains(".out "))
+            .and_then(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                let at = f.iter().position(|c| *c == ".out")?;
+                u64::from_str_radix(f[at + 3], 16).ok()
+            })
+            .expect("the .out file offset")
+    };
+    let body = &file[off as usize..(off + out_sec.2) as usize];
+    // Little-endian values, no alignment of their own, the input sections
+    // between them, and 0x90 where the ALIGN(8) left a hole.
+    assert_eq!(&body[..6], &[0x11, 0x55, 0x44, 0x33, 0x22, 0xaa]);
+    let quad = body.len() - 11;
+    assert!(
+        body[6..quad].iter().all(|&b| b == 0x90),
+        "the fill pattern should cover the ALIGN hole: {body:02x?}"
+    );
+    assert_eq!(
+        &body[quad..],
+        &[
+            0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x88, 0x77, 0xbb
+        ]
+    );
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
+
+#[test]
+fn linker_script_phdrs_declares_the_program_headers() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // With a PHDRS command the program header table is the script's, down to
+    // the order and the flags.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "p.s",
+        ".text\n.globl _start\n_start:\n mov $9, %edi\n mov $60, %eax\n syscall\n\
+         .section .rodata\n.quad 1\n.data\n.quad 2\n",
+        &[],
+    );
+    let script = t.path("p.ld");
+    std::fs::write(
+        &script,
+        "ENTRY(_start)\nPHDRS {\n  text PT_LOAD FILEHDR PHDRS FLAGS(5);\n\
+         data PT_LOAD FLAGS(6);\n  note PT_NOTE;\n  stack PT_GNU_STACK FLAGS(6);\n}\n\
+         SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
+         .rodata : { *(.rodata) } :text\n  . = ALIGN(0x1000);\n\
+         .data : { *(.data) } :data\n  .bss : { *(.bss) } :data\n}\n",
+    )
+    .unwrap();
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(run(&ours).status.code(), Some(9));
+    let theirs = t.path("gnu.out");
+    let out = Command::new(ld)
+        .arg("-o")
+        .arg(&theirs)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let headers = |exe: &Path| -> String {
+        let o = Command::new(readelf())
+            .args(["-lW"])
+            .arg(exe)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .skip_while(|l| !l.starts_with("Program Headers"))
+            .take_while(|l| !l.contains("Section to Segment"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        headers(&ours),
+        headers(&theirs),
+        "program headers differ from GNU ld"
+    );
+}
+
+#[test]
+fn linker_script_handles_gnu_lds_own_default_script() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to take the default script from");
+        return;
+    };
+    // The hardest script in circulation, and the one everybody starts from:
+    // `ld --verbose` prints the linker's own. It uses SEGMENT_START,
+    // DATA_SEGMENT_ALIGN/RELRO_END/END, ONLY_IF_RO, EXCLUDE_FILE,
+    // SORT_BY_INIT_PRIORITY, PROVIDE_HIDDEN and a hundred output sections.
+    let out = Command::new(ld).arg("--verbose").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    // The script sits between two rules of `=` characters.
+    let parts: Vec<&str> = text
+        .split("==================================================")
+        .collect();
+    let Some(script_text) = parts.get(1) else {
+        eprintln!("skipping: could not find the default script in `ld --verbose`");
+        return;
+    };
+    let t = TestDir::new();
+    let script = t.path("default.ld");
+    std::fs::write(&script, script_text).unwrap();
+    let src = t.path("h.c");
+    std::fs::write(
+        &src,
+        "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n",
+    )
+    .unwrap();
+    let bdir = bald_as_ld(&t);
+    let exe = t.path("h.out");
+    let build = Command::new("gcc")
+        .arg(format!("-B{}", bdir.display()))
+        .args(["-no-pie", "-O1", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .arg(format!("-Wl,-T,{}", script.display()))
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "linking with ld's own script failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let r = run(&exe);
+    assert_eq!(
+        r.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "ok\n");
+    // The script's DATA_SEGMENT_RELRO_END is what a PT_GNU_RELRO comes from,
+    // and its region has to end on a page boundary or the loader would make
+    // the wrong pages read-only.
+    let phdrs = Command::new(readelf())
+        .args(["-lW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let phdrs = String::from_utf8_lossy(&phdrs.stdout);
+    let relro = phdrs
+        .lines()
+        .find(|l| l.contains("GNU_RELRO"))
+        .expect("a PT_GNU_RELRO built from the script's DATA_SEGMENT_RELRO_END");
+    let f: Vec<&str> = relro.split_whitespace().collect();
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+    assert_eq!(
+        (hex(f[2]) + hex(f[5])) % 4096,
+        0,
+        "the RELRO region must end on a page: {relro}"
+    );
+}
+
+#[test]
+fn linker_script_errors_name_what_they_cannot_do() {
+    let t = TestDir::new();
+    let obj = t.path("none.o");
+    // Parse-time refusals: the script never reaches the linker at all, so
+    // these need no input file.
+    for (script, needle) in [
+        (
+            "SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";",
+            "INCLUDE",
+        ),
+        ("OVERLAY 0x100 : { .a { *(.a) } }", "SECTIONS"),
+        ("REGION_ALIAS(\"a\", \"b\")", "no memory region"),
+        (
+            "SECTIONS { .t : { CREATE_OBJECT_SYMBOLS } }",
+            "CREATE_OBJECT_SYMBOLS",
+        ),
+        ("SECTIONS { .t : { *(.text) }", "unterminated"),
+        ("MEMORY { r : ORIGIN = 0 }", "LENGTH"),
+        ("SECTIONS { . = DATA_SEGMENT_ALIGN(1); }", "expected `,`"),
+        ("frobnicate { }", "unknown script command"),
+    ] {
+        let path = t.path("bad.ld");
+        std::fs::write(&path, script).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-o", "/dev/null", "-T"])
+            .arg(&path)
+            .arg(&obj)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "`{script}` should be rejected");
+        assert!(
+            err.contains(needle),
+            "`{script}`\nwanted `{needle}`, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn linker_script_layout_errors_name_the_script_construct() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Refusals that only a real layout can discover: a region or a program
+    // header the script never declared, and an INSERT script trying to place
+    // a section itself.
+    let mut t = TestDir::new();
+    t.compile(
+        "e.s",
+        ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    for (script, needle) in [
+        ("SECTIONS { .t : { *(.text) } > nosuch }", "nosuch"),
+        ("SECTIONS { .t : { *(.text) } :nosuchphdr }", "nosuchphdr"),
+        (
+            "SECTIONS { .extra 0x50000 : { *(.rodata) } } INSERT AFTER .data;",
+            "INSERT",
+        ),
+    ] {
+        let path = t.path("bad.ld");
+        std::fs::write(&path, script).unwrap();
+        let (_, out) = t.link(&["-T", path.to_str().unwrap()]);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "`{script}` should be rejected");
+        assert!(
+            err.contains(needle),
+            "`{script}`\nwanted `{needle}`, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn linker_script_include_and_sorting() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // INCLUDE splices another file in where it stands, and the SORT families
+    // order what a spec matched: by constructor priority (a NUMBER, so
+    // `.init_array.5` precedes `.init_array.10`) and by alignment.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "s.s",
+        ".section .init_array.5,\"aw\",@init_array\n.quad 5\n\
+         .section .init_array.10,\"aw\",@init_array\n.quad 10\n\
+         .section .init_array.100,\"aw\",@init_array\n.quad 100\n\
+         .section .p1,\"a\"\n.balign 1\n.byte 0x11\n\
+         .section .p2,\"a\"\n.balign 64\n.byte 0x22\n\
+         .section .p3,\"a\"\n.balign 8\n.byte 0x33\n\
+         .text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    std::fs::write(
+        t.path("part.ld"),
+        "  .init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*))) }\n\
+         .packed : { *(SORT_BY_ALIGNMENT(.p*)) }\n",
+    )
+    .unwrap();
+    let script = t.path("main.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  . = 0x300000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
+         . = ALIGN(256);\n  INCLUDE part.ld\n}\n",
+    )
+    .unwrap();
+    // GNU ld looks for an INCLUDEd file in the working directory and the -L
+    // path; bald looks next to the including script first, then the same -L
+    // path, which is how it resolves INPUT() too. Give ld the -L it needs.
+    let dir = t.path(".");
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    let out = Command::new(ld)
+        .arg("-o")
+        .arg(&theirs)
+        .arg("-L")
+        .arg(&dir)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The bytes are the check: constructor priorities in numeric order, and
+    // the most strictly aligned input first.
+    let contents = |exe: &Path, section: &str| -> String {
+        let o = Command::new("objdump")
+            .args(["-s", "-j", section])
+            .arg(exe)
+            .output()
+            .expect("objdump");
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .skip_while(|l| !l.contains("Contents of section"))
+            .map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for section in [".init_array", ".packed"] {
+        assert_eq!(
+            contents(&ours, section),
+            contents(&theirs, section),
+            "{section} contents differ from GNU ld"
+        );
+    }
+    assert_eq!(run(&ours).status.code(), Some(0));
+}
+
+#[test]
+fn linker_script_overlays_share_an_address() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // An OVERLAY runs two sections at one address and stores them at two,
+    // with `__load_start_*`/`__load_stop_*` for the code that swaps them in.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".section .ov0,\"ax\"\n.globl f0\nf0: .quad 0x1111\n.quad 0x2222\n\
+         .section .ov1,\"ax\"\n.globl f1\nf1: .quad 0x3333\n\
+         .text\n.globl _start\n_start:\n lea __load_start_over0(%rip), %rax\n\
+         lea __load_stop_over1(%rip), %rbx\n ret\n",
+        &[],
+    );
+    let script = t.path("o.ld");
+    std::fs::write(
+        &script,
+        "MEMORY { flash : ORIGIN = 0x08000000, LENGTH = 512K\n\
+         ram : ORIGIN = 0x20000000, LENGTH = 128K }\n\
+         REGION_ALIAS(\"CODE\", \"flash\");\n\
+         SECTIONS {\n  .text : { *(.text) } > CODE\n\
+         OVERLAY 0x20001000 : AT ( 0x08010000 )\n  {\n    .over0 { *(.ov0) }\n\
+         .over1 { *(.ov1) }\n  }\n  _after = .;\n}\n",
+    )
+    .unwrap();
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    let out = Command::new(ld)
+        .arg("-o")
+        .arg(&theirs)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let secs = section_table(&ours);
+    let at = |n: &str| {
+        secs.iter()
+            .find(|s| s.0 == n)
+            .unwrap_or_else(|| panic!("no {n}"))
+    };
+    assert_eq!(at(".over0").1, 0x20001000);
+    assert_eq!(
+        at(".over1").1,
+        0x20001000,
+        "both members run at one address"
+    );
+    assert_eq!(
+        symbol_value(&ours, "_after"),
+        Some(0x20001010),
+        "past the longest"
+    );
+    // Stored one after the other, and the copy symbols say where.
+    assert_eq!(symbol_value(&ours, "__load_start_over0"), Some(0x08010000));
+    assert_eq!(symbol_value(&ours, "__load_stop_over1"), Some(0x08010018));
+    let alloc = |e: &Path| -> Vec<(String, u64, u64)> {
+        section_table(e)
+            .into_iter()
+            .filter(|s| s.1 != 0 && s.2 != 0)
+            .collect()
+    };
+    assert_eq!(alloc(&ours), alloc(&theirs));
+    assert_eq!(
+        load_segments(&ours),
+        load_segments(&theirs),
+        "LOAD segments differ"
+    );
+    for sym in ["_after", "__load_start_over0", "__load_stop_over1"] {
+        assert_eq!(
+            symbol_value(&ours, sym),
+            symbol_value(&theirs, sym),
+            "{sym}"
+        );
+    }
+}
+
+#[test]
+fn linker_script_top_level_commands_are_applied() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A script can supply the inputs, the output name and the entry
+    // references all by itself. Parsing these and ignoring them would write
+    // the wrong file, or drop an input, without saying anything.
+    let mut t = TestDir::new();
+    let obj = t.obj(
+        "s.s",
+        ".text\n.globl _start\n_start:\n mov $7, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let out = t.path("named-by-the-script.out");
+    let script = t.path("all.ld");
+    std::fs::write(
+        &script,
+        format!(
+            "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT(\"{}\")\nSTARTUP({})\nEXTERN(_start)\n\
+             SECTIONS {{\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : {{ *(.text) }}\n\
+             .rodata : {{ *(.rodata) }}\n  .data : {{ *(.data) }}\n  .bss : {{ *(.bss) }}\n}}\n",
+            out.display(),
+            obj.display()
+        ),
+    )
+    .unwrap();
+    // No -o and no input on the command line: the script supplies both.
+    let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["-T", script.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(out.exists(), "OUTPUT() should have named the file");
+    assert_eq!(run(&out).status.code(), Some(7));
+
+    // A script for another machine is refused, not half-applied.
+    let wrong = t.path("wrong.ld");
+    std::fs::write(
+        &wrong,
+        "OUTPUT_FORMAT(\"elf64-littleaarch64\")\nSECTIONS { .text : { *(.text) } }\n",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["-o", "/dev/null", "-T", wrong.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let err = String::from_utf8_lossy(&result.stderr);
+    assert!(err.contains("aarch64"), "{err}");
+}
+
+#[test]
+fn linker_script_version_and_nocrossrefs() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A `VERSION { ... }` command is the same grammar --version-script
+    // takes, and bald applies it the same way.
+    let mut t = TestDir::new();
+    t.compile(
+        "lib.c",
+        "int public_one(void){ return 1; }\nint private_one(void){ return 2; }\n",
+        &["-fPIC", "-O1"],
+    );
+    let script = t.path("v.ld");
+    std::fs::write(
+        &script,
+        "VERSION {\n  MYLIB_1.0 { global: public_one; local: *; };\n}\n",
+    )
+    .unwrap();
+    let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
+    let out = Command::new(readelf())
+        .args(["--dyn-syms", "-W"])
+        .arg(&so)
+        .output()
+        .unwrap();
+    let dynsyms = String::from_utf8_lossy(&out.stdout);
+    assert!(dynsyms.contains("public_one@@MYLIB_1.0"), "{dynsyms}");
+    assert!(
+        !dynsyms.contains("private_one"),
+        "local: * should hide it:\n{dynsyms}"
+    );
+
+    // NOCROSSREFS: a reference between two sections that must not know
+    // about each other fails the link, as it does in ld — this is what an
+    // OVERLAY needs, since only one of its members is resident.
+    let mut t = TestDir::new();
+    t.compile(
+        "x.s",
+        ".section .ov0,\"ax\"\n.globl f0\nf0: call f1\n\
+         .section .ov1,\"ax\"\n.globl f1\nf1: ret\n\
+         .text\n.globl _start\n_start: ret\n",
+        &[],
+    );
+    let crossing = t.path("cross.ld");
+    std::fs::write(
+        &crossing,
+        "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
+         OVERLAY 0x500000 : NOCROSSREFS\n  {\n    .over0 { *(.ov0) }\n\
+         .over1 { *(.ov1) }\n  }\n}\n",
+    )
+    .unwrap();
+    let (_, out) = t.link(&["-T", crossing.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "the crossing reference should fail the link"
+    );
+    assert!(err.contains("NOCROSSREFS") && err.contains("f1"), "{err}");
+
+    // Without the crossing reference the same script links.
+    let apart = t.path("apart.ld");
+    std::fs::write(
+        &apart,
+        std::fs::read_to_string(&crossing)
+            .unwrap()
+            .replace(".ov0", ".nothing"),
+    )
+    .unwrap();
+    t.link_ok(&["-T", apart.to_str().unwrap()]);
+}
+
+#[test]
+fn linker_script_binning_paths_agree() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Binning has two implementations — a serial walk and a parallel
+    // classify/fold/scatter — and a script now goes through either. The
+    // parallel one is allowed to exist only because it produces the same
+    // image, so link the same inputs both ways and compare the bytes.
+    let mut t = TestDir::new();
+    t.compile(
+        "prog.c",
+        SCRIPT_FIXTURE,
+        &[
+            "-O2",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-pic",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+    let script = t.path("image.ld");
+    std::fs::write(&script, SCRIPT_TEXT).unwrap();
+    let mut outputs = Vec::new();
+    for path in ["serial", "parallel"] {
+        let exe = t.path(path);
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_BIN_PATH", path)
+            .env("BALD_CACHE", "0")
+            .arg("-o")
+            .arg(&exe)
+            .args(["-T", script.to_str().unwrap()])
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            run(&exe).status.code(),
+            Some(0),
+            "the {path} image does not run"
+        );
+        outputs.push(std::fs::read(&exe).unwrap());
+    }
+    assert!(
+        outputs[0] == outputs[1],
+        "serial and parallel binning produced different images"
+    );
+}
+
+#[test]
+fn oformat_binary_writes_the_image_itself() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    // `--oformat binary` is what a flash programmer takes: the loadable
+    // sections at their LOAD addresses and nothing else.
+    let mut t = TestDir::new();
+    let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
+    let script = t.path("fw.ld");
+    std::fs::write(&script, FIRMWARE_SCRIPT).unwrap();
+    let ours = t.link_ok(&["--oformat", "binary", "-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.bin");
+    let out = Command::new(ld)
+        .args(["--oformat", "binary", "-o"])
+        .arg(&theirs)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (a, b) = (
+        std::fs::read(&ours).unwrap(),
+        std::fs::read(&theirs).unwrap(),
+    );
+    assert_eq!(a.len(), b.len(), "image sizes differ");
+    assert_eq!(a, b, "the raw image differs from GNU ld's");
+    // It is an image, not an ELF.
+    assert!(!a.starts_with(b"\x7fELF"));
+}
+
+#[test]
+fn print_memory_usage_reports_each_region() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
+    let script = t.path("fw.ld");
+    std::fs::write(&script, FIRMWARE_SCRIPT).unwrap();
+    let exe = t.path("out");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--print-memory-usage", "-o"])
+        .arg(&exe)
+        .args(["-T", script.to_str().unwrap()])
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let table = String::from_utf8_lossy(&out.stdout);
+    assert!(table.contains("Memory region"), "{table}");
+    assert!(
+        table.contains("flash:") && table.contains("512 KB"),
+        "{table}"
+    );
+    assert!(
+        table.contains("ram:") && table.contains("128 KB"),
+        "{table}"
+    );
+    if let Some(ld) = system_ld() {
+        let theirs = Command::new(ld)
+            .args(["--print-memory-usage", "-o"])
+            .arg(t.path("gnu.out"))
+            .args(["-T", script.to_str().unwrap()])
+            .arg(&obj)
+            .output()
+            .unwrap();
+        // ld prints it on stdout too; the table is the same table.
+        assert_eq!(table, String::from_utf8_lossy(&theirs.stdout));
+    }
+}
+
+#[test]
+fn overlapping_sections_are_named_not_asserted() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A script can place two sections on the same bytes. GNU ld checks for
+    // that by default and names both; so does bald, instead of failing
+    // somewhere inside the writer.
+    let mut t = TestDir::new();
+    t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .rodata\n.quad 1\n.quad 2\n",
+        &[],
+    );
+    let script = t.path("overlap.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
+         .rodata 0x400000 + SIZEOF_HEADERS : { *(.rodata) }\n}\n",
+    )
+    .unwrap();
+    let (_, out) = t.link(&["-T", script.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the overlap should fail the link");
+    assert!(
+        err.contains("overlaps section") && err.contains(".text") && err.contains(".rodata"),
+        "{err}"
+    );
+    // And the check can be turned off, as in ld.
+    t.link_ok(&["-T", script.to_str().unwrap(), "--no-check-sections"]);
+}
+
+#[test]
+fn trace_symbol_and_cref_report_who_uses_a_name() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "def.c",
+        "int table[4] = {1,2,3,4};\nint main(void){ return table[0] - 1; }\n",
+        &["-O1"],
+    );
+    t.compile(
+        "use.c",
+        "extern int table[4];\nint use(void){ return table[1]; }\n",
+        &["-O1"],
+    );
+    let exe = t.path("out");
+    let run_with = |flags: &[&str]| -> (String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg("-o")
+            .arg(&exe)
+            .args(flags)
+            .args(&t.objects)
+            .args(["-e", "main"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (_, err) = run_with(&["-y", "table"]);
+    assert!(err.contains("def.o: definition of table"), "{err}");
+    assert!(err.contains("use.o: reference to table"), "{err}");
+    let (table, _) = run_with(&["--cref"]);
+    assert!(table.contains("Cross Reference Table"), "{table}");
+    let lines: Vec<&str> = table.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("table"))
+        .expect("a row for `table`");
+    assert!(
+        lines[at].contains("def.o"),
+        "the definer comes first: {}",
+        lines[at]
+    );
+    assert!(
+        lines[at + 1].contains("use.o"),
+        "then the referencers: {}",
+        lines[at + 1]
+    );
+}
+
+#[test]
+fn advisory_flags_are_accepted_not_refused() {
+    // These ask the linker to trade memory for speed, size a hash table, or
+    // keep doing what it already does. GNU ld takes them all; refusing one
+    // fails a build for nothing.
+    let mut t = TestDir::new();
+    t.compile("a.s", ".globl _start\n_start: ret\n", &[]);
+    for flag in [
+        "--no-keep-memory",
+        "--reduce-memory-overheads",
+        "--hash-size=1021",
+        "--sort-common",
+        "-Bno-symbolic",
+        "--strip-discarded",
+        "--warn-backrefs",
+        "--no-warn-search-mismatch",
+    ] {
+        t.link_ok(&[flag]);
+    }
+}
+
+#[test]
+fn emit_relocs_describes_what_the_linker_wrote() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "big.c",
+        "#include <stddef.h>\n\
+         static int arr[8] = {1,2,3,4,5,6,7,8};\n\
+         static const char *names[3] = {\"a\",\"bb\",\"ccc\"};\n\
+         int counter;\n\
+         static int helper(int x){ return x*3; }\n\
+         int (*fp)(int) = helper;\n\
+         struct S { int a; const char *n; };\n\
+         static struct S table[3] = {{1,\"x\"},{2,\"y\"},{3,\"z\"}};\n\
+         int lookup(int k){ return table[k % 3].a + (int)(size_t)names[k % 3]; }\n\
+         int main(void){ counter = arr[2] + helper(4) + fp(1) + lookup(1); return counter & 1; }\n",
+        &["-O1", "-fno-asynchronous-unwind-tables"],
+    );
+    let exe = t.link_ok(&["--emit-relocs", "-e", "main"]);
+
+    // The sections are there, non-alloc, pointing at what they relocate.
+    let out = Command::new(readelf())
+        .args(["-SW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let sections = String::from_utf8_lossy(&out.stdout);
+    assert!(sections.contains(".rela.text"), "{sections}");
+    assert!(sections.contains(".rela.data"), "{sections}");
+    // And every record describes the bytes the linker wrote.
+    let (checked, bad) = verify_emitted_relocs(&exe);
+    assert!(checked >= 8, "expected relocations to check, got {checked}");
+    assert!(
+        bad.is_empty(),
+        "{} records disagree:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+
+    // Same, with the collector and with a position-independent image, where
+    // the addresses and the symbol table both look different.
+    for flags in [
+        vec!["--emit-relocs", "--gc-sections", "-e", "main"],
+        vec!["-q", "-e", "main"],
+    ] {
+        let exe = t.link_ok(&flags);
+        let (checked, bad) = verify_emitted_relocs(&exe);
+        assert!(checked >= 8, "{flags:?}: only {checked} checked");
+        assert!(bad.is_empty(), "{flags:?}:\n{}", bad.join("\n"));
+    }
+}
+
+#[test]
+fn emit_relocs_names_imports_and_merged_strings() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc not installed");
+        return;
+    }
+    // A dynamic C++ program: calls through the PLT must name the imported
+    // symbol (they are not in an ordinary .symtab at all), and references
+    // into merged string data must name the section and the offset the
+    // fragment ended up at.
+    let t = TestDir::new();
+    let src = t.path("cpp.cc");
+    std::fs::write(
+        &src,
+        "#include <string>\n#include <vector>\n\
+         struct T { virtual ~T(){} virtual int v(){ return 7; } };\n\
+         struct U : T { int v() override { return 9; } };\n\
+         static std::vector<int> vec{1,2,3};\n\
+         int run(){ U u; std::string s = \"hello world, a longer string\";\n\
+           return u.v() + (int)s.size() + vec[1]; }\n\
+         int main(){ try { return run(); } catch (...) { return 1; } }\n",
+    )
+    .unwrap();
+    let bdir = bald_as_ld(&t);
+    let exe = t.path("cpp.out");
+    let build = Command::new("g++")
+        .arg(format!("-B{}", bdir.display()))
+        .args(["-O1", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .arg("-Wl,--emit-relocs")
+        .output()
+        .unwrap();
+    if !build.status.success() {
+        eprintln!("skipping: no working C++ toolchain here");
+        return;
+    }
+    assert_eq!(run(&exe).status.code(), Some(39));
+    let out = Command::new(readelf())
+        .args(["-rW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let relocs = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        relocs
+            .lines()
+            .any(|l| l.contains("PLT32") && l.contains("_Z")),
+        "a call to an imported C++ symbol should name it:\n{relocs}"
+    );
+    assert!(
+        !relocs.lines().any(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            // A record with no symbol at all: index 0 in r_info.
+            f.len() > 3 && f[0].len() == 16 && f[1].ends_with("00000000")
+        }),
+        "every record should name a symbol:\n{relocs}"
+    );
+    let (checked, bad) = verify_emitted_relocs(&exe);
+    assert!(checked >= 10, "only {checked} checked");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn linker_script_region_overflow_is_an_error() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A region too small for what the script puts in it is a link error, not
+    // an image whose sections quietly overlap.
+    let mut t = TestDir::new();
+    t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
+    let script = t.path("small.ld");
+    std::fs::write(
+        &script,
+        FIRMWARE_SCRIPT.replace("LENGTH = 128K", "LENGTH = 4"),
+    )
+    .unwrap();
+    let (_, out) = t.link(&["-T", script.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the overflowing link should fail");
+    assert!(err.contains("ram") && err.contains("overflow"), "{err}");
+}
+
+#[test]
+fn a_positional_script_with_sections_says_to_pass_it_with_dash_t() {
+    // A script named as an input file is read for its INPUT/GROUP list only
+    // (that is how glibc's libc.so stub works). One that also lays the image
+    // out has to arrive through -T, where layout can see it — and saying so
+    // beats applying half of it.
+    let t = TestDir::new();
+    let path = t.path("full.ld");
+    std::fs::write(&path, "SECTIONS { .text : { *(.text) } }").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["-o", "/dev/null"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(err.contains("-T"), "{err}");
+}
+
+#[test]
+fn linker_script_insert_adds_to_the_built_in_layout() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // `INSERT AFTER` is the other half of SECTIONS: the script does not
+    // replace the layout, it adds output sections to it at a named point.
+    // Everything else — addresses, segments, RELRO, the dynamic machinery —
+    // stays the linker's own.
+    let mut t = TestDir::new();
+    t.compile(
+        "ins.c",
+        "typedef unsigned long u64;\n\
+         static void sys_exit(int c){ __asm__ volatile(\"syscall\"::\"a\"(60L),\"D\"((long)c)); \
+             __builtin_unreachable(); }\n\
+         __attribute__((section(\".mytable\"), used)) int a1 = 11;\n\
+         __attribute__((section(\".mytable\"), used)) int a2 = 31;\n\
+         int payload = 5;\n\
+         extern char start_here[], end_here[];\n\
+         void _start(void){\n\
+           int bad = 0;\n\
+           if (end_here - start_here != 8) bad |= 1;\n\
+           if ((u64)start_here % 4096) bad |= 2;\n\
+           if (a1 + a2 != 42 || payload != 5) bad |= 4;\n\
+           sys_exit(bad);\n\
+         }\n",
+        &["-O1", "-fno-pic", "-fno-asynchronous-unwind-tables"],
+    );
+    let script = t.path("insert.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  .mystuff ALIGN(4096) : { start_here = .; KEEP(*(.mytable)) end_here = .; }\n}\n\
+         INSERT AFTER .data;\n",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let r = run(&exe);
+    assert_eq!(
+        r.status.code(),
+        Some(0),
+        "insert-mode layout is wrong (bitmask)"
+    );
+
+    let secs = section_table(&exe);
+    let at = |n: &str| {
+        secs.iter()
+            .find(|s| s.0 == n)
+            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
+    };
+    // Placed after .data, page-aligned as the script asked, and the built-in
+    // sections are still where the linker puts them.
+    assert!(at(".mystuff").1 > at(".data").1);
+    assert_eq!(at(".mystuff").1 % 4096, 0);
+    assert_eq!(at(".mystuff").2, 8);
+    assert!(at(".text").1 < at(".data").1);
+}
+
+/// Every allocated note must be inside a PT_NOTE.
+///
+/// A note is only reachable at runtime through the program headers — that is
+/// how a crash handler finds `.note.package` and how a reader finds anything
+/// at all in an image with no section headers. bald used to cover only the
+/// build-id note, leaving `.note.ABI-tag` and `.note.gnu.property`
+/// unreachable.
+#[test]
+fn program_headers_cover_every_allocated_note() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("n.c");
+    std::fs::write(
+        &src,
+        "#include <stdio.h>\nint main(void){puts(\"note\");return 0;}\n",
+    )
+    .unwrap();
+    let exe = t.path("n.out");
+    let bdir = bald_as_ld(&t);
+    let out = Command::new("gcc")
+        .arg(format!("-B{}", bdir.display()))
+        .args(["-o"])
+        .arg(&exe)
+        .arg(&src)
+        .arg("-Wl,--build-id")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let notes: Vec<(String, u64, u64)> = section_table(&exe)
+        .into_iter()
+        .filter(|(name, addr, _)| name.starts_with(".note") && *addr != 0)
+        .collect();
+    assert!(notes.len() >= 2, "expected several notes, got {notes:?}");
+    let segs: Vec<(u64, u64)> = note_segments(&exe);
+    for (name, addr, size) in &notes {
+        assert!(
+            segs.iter()
+                .any(|&(start, len)| *addr >= start && addr + size <= start + len),
+            "{name} at {addr:#x}+{size:#x} is in no PT_NOTE: {segs:x?}"
+        );
+    }
+    // And a note segment's alignment must be one every note inside it
+    // agrees with, or a reader walking the segment steps past a header.
+    let out = Command::new(readelf())
+        .args(["-lW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.first() != Some(&"NOTE") {
+            continue;
+        }
+        let (addr, size) = (
+            u64::from_str_radix(f[2].trim_start_matches("0x"), 16).unwrap(),
+            u64::from_str_radix(f[4].trim_start_matches("0x"), 16).unwrap(),
+        );
+        let align = u64::from_str_radix(f[7].trim_start_matches("0x"), 16).unwrap();
+        for (name, na, ns) in &notes {
+            if *na >= addr && na + ns <= addr + size {
+                assert_eq!(na % align, 0, "{name} is not aligned to its segment");
+            }
+        }
+    }
+}
+

@@ -1,0 +1,729 @@
+#[test]
+fn minimal_exit_code() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        r#"
+    .globl _start
+    .text
+_start:
+    mov $60, %rax
+    mov $42, %rdi
+    syscall
+"#,
+        &[],
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(42));
+}
+
+#[test]
+fn c_code_with_data_rodata_and_bss() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        r#"
+long write(int fd, const void *buf, unsigned long n) {
+    long ret;
+    __asm__ volatile("syscall" : "=a"(ret) : "a"(1), "D"(fd), "S"(buf), "d"(n)
+                     : "rcx", "r11", "memory");
+    return ret;
+}
+void exit(int code) {
+    __asm__ volatile("syscall" :: "a"(60), "D"(code));
+    __builtin_unreachable();
+}
+const char msg[] = "hello from bald\n";   /* .rodata */
+int initialized = 40;                     /* .data */
+int zeroed[1000];                         /* .bss */
+void _start(void) {
+    zeroed[123] = 2;
+    write(1, msg, sizeof(msg) - 1);
+    exit(initialized + zeroed[123]);
+}
+"#,
+        PLAIN,
+    );
+    let exe = t.link_ok(&[]);
+    let out = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "hello from bald\n");
+    assert_eq!(out.status.code(), Some(42));
+}
+
+#[test]
+fn multiple_files_cross_references() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.c",
+        r#"
+extern int add(int, int);
+extern int base_value;
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) { exit(add(base_value, 7)); }
+"#,
+        PLAIN,
+    );
+    t.compile(
+        "b.c",
+        "extern int base_value; int add(int a, int b) { return a + b + base_value; }",
+        PLAIN,
+    );
+    t.compile("c.c", "int base_value = 10;", PLAIN);
+    let exe = t.link_ok(&[]);
+    // 10 + 7 + 10 = 27
+    assert_eq!(run(&exe).status.code(), Some(27));
+}
+
+#[test]
+fn pic_objects_with_got_relaxation() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Default modern codegen: extern data via REX_GOTPCRELX (relaxed to lea),
+    // extern calls via PLT32 (resolved to direct calls).
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        r#"
+extern int shared_counter;
+extern int bump(void);
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) {
+    bump();
+    bump();
+    exit(shared_counter);
+}
+"#,
+        PIC,
+    );
+    t.compile(
+        "counter.c",
+        "int shared_counter = 5; int bump(void) { return ++shared_counter; }",
+        PIC,
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(7));
+}
+
+#[test]
+fn legacy_gotpcrel_local_relaxation() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Rust uses plain (non-X) GOTPCREL for -fno-plt calls and address loads.
+    // Once the final definition is known to bind locally, the exact call/mov
+    // instruction forms can use the same length-preserving direct rewrites as
+    // GOTPCRELX and need no GOT slot. Force the legacy relocations here: modern
+    // GNU as otherwise upgrades these forms to GOTPCRELX automatically.
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "legacy-got.s",
+        r#"
+    .globl _start
+    .text
+_start:
+    call *local_fn@GOTPCREL(%rip)
+    mov %eax, %edi
+    mov local_data@GOTPCREL(%rip), %rax
+    add (%rax), %edi
+    mov $60, %eax
+    syscall
+
+    .globl local_fn
+local_fn:
+    mov $9, %eax
+    ret
+
+    .data
+    .globl local_data
+local_data:
+    .long 24
+"#,
+        &["-Wa,-mrelax-relocations=no"],
+    );
+    let relocs = Command::new(readelf())
+        .args(["-r", "-W"])
+        .arg(&obj)
+        .output()
+        .expect("run readelf");
+    assert!(
+        String::from_utf8_lossy(&relocs.stdout).contains("R_X86_64_GOTPCREL "),
+        "fixture did not contain legacy GOTPCREL"
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(33));
+    let sections = Command::new(readelf())
+        .args(["-S", "-W"])
+        .arg(&exe)
+        .output()
+        .expect("run readelf");
+    assert!(sections.status.success());
+    let got_size = String::from_utf8_lossy(&sections.stdout)
+        .lines()
+        .find_map(|line| {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let name = words.iter().position(|word| *word == ".got")?;
+            u64::from_str_radix(words.get(name + 4)?, 16).ok()
+        })
+        .unwrap_or(0);
+    assert_eq!(
+        got_size, 0,
+        "local legacy GOTPCREL references should not allocate GOT slots"
+    );
+}
+
+#[test]
+fn legacy_gotpcrel_weak_undefined_keeps_slot() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A weak undefined symbol's GOT slot must remain zero. Rewriting this mov
+    // to lea would produce the image base instead and defeat the null guard.
+    let mut t = TestDir::new();
+    t.compile(
+        "legacy-weak.s",
+        r#"
+    .weak missing
+    .globl _start
+    .text
+_start:
+    mov missing@GOTPCREL(%rip), %rax
+    test %rax, %rax
+    jne 1f
+    mov $21, %edi
+    jmp 2f
+1:
+    mov $99, %edi
+2:
+    mov $60, %eax
+    syscall
+"#,
+        &["-Wa,-mrelax-relocations=no"],
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(21));
+}
+
+#[test]
+fn legacy_gotpcrel_data_bytes_keep_slot() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Plain GOTPCREL is also valid data. Even bytes that happen to look like
+    // an indirect call must not be rewritten outside an executable section.
+    let mut t = TestDir::new();
+    t.compile(
+        "legacy-data.s",
+        r#"
+    .data
+probe:
+    .byte 0xff, 0x15
+    .long target@GOTPCREL-4
+
+    .globl target
+target:
+    .quad 0
+
+    .text
+    .globl _start
+_start:
+    mov $60, %eax
+    xor %edi, %edi
+    syscall
+"#,
+        &[],
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let sections = Command::new(readelf())
+        .args(["-S", "-W"])
+        .arg(&exe)
+        .output()
+        .expect("run readelf");
+    assert!(sections.status.success());
+    let got_size = String::from_utf8_lossy(&sections.stdout)
+        .lines()
+        .find_map(|line| {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let name = words.iter().position(|word| *word == ".got")?;
+            u64::from_str_radix(words.get(name + 4)?, 16).ok()
+        })
+        .unwrap_or(0);
+    assert!(got_size > 0, "legacy GOTPCREL data must retain a GOT slot");
+}
+
+#[test]
+fn real_got_slot_non_relaxable() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // `add foo@GOTPCREL(%rip), %rax` cannot be relaxed to lea by our current
+    // rules, so it exercises the real GOT path: the slot must contain the
+    // absolute address of the symbol.
+    let mut t = TestDir::new();
+    t.compile(
+        "got.s",
+        r#"
+    .globl _start
+    .text
+_start:
+    xor %rax, %rax
+    addq target@GOTPCREL(%rip), %rax   # rax = &target (loaded from GOT)
+    mov (%rax), %edi                   # edi = target = 33
+    mov $60, %rax
+    syscall
+
+    .data
+    .globl target
+target:
+    .long 33
+"#,
+        &[],
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(33));
+}
+
+#[test]
+fn weak_symbol_overridden_by_strong() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "weak.c",
+        r#"
+__attribute__((weak)) int value(void) { return 1; }
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) { exit(value()); }
+"#,
+        PLAIN,
+    );
+    t.compile("strong.c", "int value(void) { return 9; }", PLAIN);
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(9));
+}
+
+#[test]
+fn weak_undefined_resolves_to_zero() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "weakundef.c",
+        r#"
+__attribute__((weak)) extern int missing;
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) { exit(&missing == 0 ? 21 : 99); }
+"#,
+        PLAIN,
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(21));
+}
+
+#[test]
+fn common_symbols_merge() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let flags: Vec<&str> = PLAIN.iter().copied().chain(["-fcommon"]).collect();
+    t.compile(
+        "c1.c",
+        r#"
+int shared[4];   /* tentative definition */
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+extern void set(void);
+void _start(void) { set(); exit(shared[2]); }
+"#,
+        &flags,
+    );
+    t.compile(
+        "c2.c",
+        "int shared[4]; void set(void) { shared[2] = 17; }",
+        &flags,
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(17));
+}
+
+#[test]
+fn custom_entry_point() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "entry.s",
+        r#"
+    .globl begin_here
+    .text
+begin_here:
+    mov $60, %rax
+    mov $5, %rdi
+    syscall
+"#,
+        &[],
+    );
+    let exe = t.link_ok(&["-e", "begin_here"]);
+    assert_eq!(run(&exe).status.code(), Some(5));
+}
+
+#[test]
+fn linker_defined_symbols() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "linkdef.c",
+        r#"
+extern char __bss_start[], _end[], __ehdr_start[];
+int big[4096];
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) {
+    /* ELF magic at __ehdr_start, and .bss covers `big` */
+    int ok = __ehdr_start[1] == 'E' && __ehdr_start[2] == 'L' && __ehdr_start[3] == 'F';
+    long bss_size = _end - __bss_start;
+    ok = ok && bss_size >= (long)sizeof(big);
+    exit(ok ? 11 : 99);
+}
+"#,
+        PLAIN,
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(11));
+}
+
+#[test]
+fn undefined_symbol_is_an_error() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "undef.c",
+        "extern int nowhere(void); void _start(void) { nowhere(); }",
+        PLAIN,
+    );
+    let (_, out) = t.link(&[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("undefined symbol") && stderr.contains("nowhere"),
+        "unexpected error output: {stderr}"
+    );
+}
+
+#[test]
+fn duplicate_symbol_is_an_error() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "d1.c",
+        "int clash(void) { return 1; } void _start(void) {}",
+        PLAIN,
+    );
+    t.compile("d2.c", "int clash(void) { return 2; }", PLAIN);
+    let (_, out) = t.link(&[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("duplicate symbol") && stderr.contains("clash"),
+        "unexpected error output: {stderr}"
+    );
+}
+
+#[test]
+fn many_objects_stress() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // 60 objects with cross-file calls and data references; catches layout
+    // and offset bugs that small tests miss.
+    let mut t = TestDir::new();
+    let n = 60;
+    for i in 0..n {
+        let next_decl = if i + 1 < n {
+            format!("extern int step{}(int);", i + 1)
+        } else {
+            String::new()
+        };
+        let body = if i + 1 < n {
+            format!("return step{}(x + val{});", i + 1, i)
+        } else {
+            format!("return x + val{i};")
+        };
+        t.compile(
+            &format!("s{i}.c"),
+            &format!("{next_decl}\nint val{i} = 1;\nint step{i}(int x) {{ {body} }}"),
+            PLAIN,
+        );
+    }
+    t.compile(
+        "main.c",
+        r#"
+extern int step0(int);
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) { exit(step0(0)); }
+"#,
+        PLAIN,
+    );
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(60));
+}
+
+#[test]
+fn archive_basic_extraction() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int lib_fn(int); void _start(void) {{ exit(lib_fn(4)); }}"),
+        PLAIN,
+    );
+    let a = t.obj(
+        "a.c",
+        "extern int helper(int); int lib_fn(int x) { return helper(x) + 1; }",
+        PLAIN,
+    );
+    let b = t.obj("b.c", "int helper(int x) { return x * 10; }", PLAIN);
+    t.archive("libtest.a", &[&a, &b], "rcs");
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(41));
+}
+
+#[test]
+fn archive_members_are_lazy() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // The unused member defines `_start` too — a duplicate-symbol error if it
+    // were extracted. Lazy semantics must leave it alone.
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int wanted(void); void _start(void) {{ exit(wanted()); }}"),
+        PLAIN,
+    );
+    let used = t.obj("used.c", "int wanted(void) { return 8; }", PLAIN);
+    let unused = t.obj(
+        "unused.c",
+        "void _start(void) {} int unrelated(void) { return 1; }",
+        PLAIN,
+    );
+    t.archive("liblazy.a", &[&used, &unused], "rcs");
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(8));
+}
+
+#[test]
+fn archive_circular_deps_without_groups() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // memberA needs memberB and vice versa, split across two archives listed
+    // once each. GNU ld needs --start-group for this; the fixpoint doesn't.
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int ping(int); void _start(void) {{ exit(ping(3)); }}"),
+        PLAIN,
+    );
+    let ping = t.obj(
+        "ping.c",
+        "extern int pong(int); int ping(int x) { return x <= 0 ? 0 : 1 + pong(x - 1); }",
+        PLAIN,
+    );
+    let pong = t.obj(
+        "pong.c",
+        "extern int ping(int); int pong(int x) { return x <= 0 ? 0 : 1 + ping(x - 1); }",
+        PLAIN,
+    );
+    t.archive("libping.a", &[&ping], "rcs");
+    t.archive("libpong.a", &[&pong], "rcs");
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(3));
+}
+
+#[test]
+fn library_search_with_dash_l() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!(
+            "{EXIT_HELPERS} extern int from_lib(void); void _start(void) {{ exit(from_lib()); }}"
+        ),
+        PLAIN,
+    );
+    let m = t.obj("m.c", "int from_lib(void) { return 23; }", PLAIN);
+    let lib = t.path("libm23.a");
+    let out = Command::new("ar")
+        .arg("rcs")
+        .arg(&lib)
+        .arg(&m)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let dir = t.dir.path().to_str().unwrap().to_string();
+    let exe = t.link_ok(&["-L", &dir, "-lm23"]);
+    assert_eq!(run(&exe).status.code(), Some(23));
+}
+
+#[test]
+fn sysroot_expands_marked_library_search_paths() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int rooted(void); void _start(void) {{ exit(rooted()); }}"),
+        PLAIN,
+    );
+    let member = t.obj("rooted.c", "int rooted(void) { return 31; }", PLAIN);
+    let sysroot = t.path("sdk");
+    let libdir = sysroot.join("usr/lib");
+    std::fs::create_dir_all(&libdir).unwrap();
+    let archive = libdir.join("librooted.a");
+    let ar = Command::new("ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&member)
+        .output()
+        .unwrap();
+    assert!(ar.status.success());
+
+    let root_arg = format!("--sysroot={}", sysroot.display());
+    let exe = t.link_ok(&[&root_arg, "-L=/usr/lib", "-lrooted"]);
+    assert_eq!(run(&exe).status.code(), Some(31));
+}
+
+#[test]
+fn missing_library_is_an_error() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} void _start(void) {{ exit(0); }}"),
+        PLAIN,
+    );
+    let dir = t.dir.path().to_str().unwrap().to_string();
+    let (_, out) = t.link(&["-L", &dir, "-lnothere"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("-lnothere"), "unexpected error: {stderr}");
+}
+
+#[test]
+fn thin_archive() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!(
+            "{EXIT_HELPERS} extern int thin_fn(void); void _start(void) {{ exit(thin_fn()); }}"
+        ),
+        PLAIN,
+    );
+    let m = t.obj("thin_member.c", "int thin_fn(void) { return 29; }", PLAIN);
+    t.archive("libthin.a", &[&m], "rcsT");
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(29));
+}
+
+#[test]
+fn weak_definition_prevents_extraction() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A weak definition in an eager object satisfies references; the archive
+    // member with the strong definition must NOT be pulled in.
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!(
+            "{EXIT_HELPERS}
+__attribute__((weak)) int value(void) {{ return 6; }}
+void _start(void) {{ exit(value()); }}"
+        ),
+        PLAIN,
+    );
+    let strong = t.obj(
+        "strong.c",
+        // Poison pill: extracting this member would also redefine _start.
+        "int value(void) { return 66; } void _start(void) {}",
+        PLAIN,
+    );
+    t.archive("libweak.a", &[&strong], "rcs");
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(6));
+}
+
+#[test]
+fn common_symbol_upgraded_by_archive_definition() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // A tentative (common) definition in an eager file; the archive holds the
+    // real initialized definition. The member must be extracted.
+    let mut t = TestDir::new();
+    let flags: Vec<&str> = PLAIN.iter().copied().chain(["-fcommon"]).collect();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} int setting; void _start(void) {{ exit(setting); }}"),
+        &flags,
+    );
+    let real = t.obj("real.c", "int setting = 31;", &flags);
+    t.archive("libreal.a", &[&real], "rcs");
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(31));
+}
+
