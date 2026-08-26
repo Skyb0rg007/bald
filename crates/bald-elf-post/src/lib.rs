@@ -72,23 +72,3 @@ pub fn post_process_debug(args: &LinkArgs<'_>) -> Result<()> {
     }
     Ok(())
 }
-
-pub fn report_mem(tag: &str) {
-    if bald_env::memory_stats() {
-        let arena = bald_input_storage::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
-        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        let get = |key: &str| {
-            status
-                .lines()
-                .find(|line| line.starts_with(key))
-                .unwrap_or("")
-                .to_string()
-        };
-        eprintln!(
-            "mem[{tag}]: arena={:.1}MB  {}  {}",
-            arena as f64 / 1e6,
-            get("RssAnon"),
-            get("VmHWM")
-        );
-    }
-}

@@ -4,14 +4,6 @@
 //! returns an owned transaction plan. `bald-fast-relink-commit` owns every
 //! mutation, while general parse-result caching remains in `bald-input-cache`.
 
-macro_rules! fast_debug {
-    ($($token:tt)*) => {
-        if bald_env::patch_debug() {
-            eprintln!("bald-fast-debug: {}", format!($($token)*));
-        }
-    };
-}
-
 mod inspect;
 mod manifest;
 mod stat_sweep;
@@ -27,13 +19,10 @@ use bald_input_cache_state::{Loaded, args_identity, session, stat_path};
 pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> FastVerdict {
     use FastVerdict::Full;
 
-    fast_debug!("fast_relink: enter");
     let Some(session) = session() else {
-        fast_debug!("no loaded cache or output path");
         return Full;
     };
     let Some(loaded) = session.loaded() else {
-        fast_debug!("no loaded cache or output path");
         return Full;
     };
     let output = session.output_path();
@@ -44,13 +33,6 @@ pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> Fas
         && rename_args_hash != 0
         && loaded.rename_args_hash == rename_args_hash;
     if (!strict_args_match && !rename_args_match) || loaded.notes.is_empty() {
-        fast_debug!(
-            "args mismatch (stored {:x}/{:x} vs {:x}/{:x}) or empty notes",
-            loaded.args_hash,
-            loaded.rename_args_hash,
-            args_hash,
-            rename_args_hash
-        );
         return Full;
     }
     if !output_is_current(loaded, output) {
@@ -107,7 +89,6 @@ fn output_is_current(loaded: &Loaded, output: &std::path::Path) -> bool {
         loaded.out_dev,
     );
     if !metadata.is_file() || identity != expected {
-        fast_debug!("output stat mismatch: {identity:?} vs stored {expected:?}");
         return false;
     }
     true

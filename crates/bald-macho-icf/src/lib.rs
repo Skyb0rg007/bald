@@ -473,22 +473,9 @@ pub fn compute_live(
     }
 
     let mut work: Vec<(usize, usize)> = Vec::new();
-    // Diagnostic only: BALD_WHYLIVE=<symbol> prints the chain of atoms that
-    // kept <symbol> alive, back to the root that started it.
-    let why = bald_env::macho_why_live();
-    let mut parent: FxHashMap<(usize, usize), (usize, usize)> = FxHashMap::default();
-    const ROOT: (usize, usize) = (usize::MAX, usize::MAX);
-    let tracing = why.is_some();
-    let mark = |live: &mut Vec<Vec<bool>>,
-                parent: &mut FxHashMap<(usize, usize), (usize, usize)>,
-                work: &mut Vec<(usize, usize)>,
-                from: (usize, usize),
-                a: (usize, usize)| {
+    let mark = |live: &mut Vec<Vec<bool>>, work: &mut Vec<(usize, usize)>, a: (usize, usize)| {
         if !live[a.0][a.1] {
             live[a.0][a.1] = true;
-            if tracing {
-                parent.insert(a, from);
-            }
             work.push(a);
         }
     };
@@ -496,7 +483,7 @@ pub fn compute_live(
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
             if is_root_section(sec) {
-                mark(&mut live, &mut parent, &mut work, ROOT, (oi, si));
+                mark(&mut live, &mut work, (oi, si));
             }
         }
         // Symbols the compiler pinned, and — for a dylib, or any link that
@@ -510,7 +497,7 @@ pub fn compute_live(
             if pinned || exported {
                 let si = obj.sym_sect[syi] as usize;
                 if si < obj.sections.len() {
-                    mark(&mut live, &mut parent, &mut work, ROOT, (oi, si));
+                    mark(&mut live, &mut work, (oi, si));
                 }
             }
         }
@@ -521,7 +508,7 @@ pub fn compute_live(
     for cand in root_candidates {
         if let Some(v) = defs.get(cand.as_slice()) {
             for a in v.clone() {
-                mark(&mut live, &mut parent, &mut work, ROOT, a);
+                mark(&mut live, &mut work, a);
             }
         }
     }
@@ -538,7 +525,7 @@ pub fn compute_live(
     while let Some((oi, si)) = work.pop() {
         if let Some(tables) = lsda_of.get(&(oi, si)).cloned() {
             for a in tables {
-                mark(&mut live, &mut parent, &mut work, (oi, si), a);
+                mark(&mut live, &mut work, a);
             }
         }
         let obj = &objects[oi];
@@ -581,7 +568,7 @@ pub fn compute_live(
                 };
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for a in v.clone() {
-                        mark(&mut live, &mut parent, &mut work, (oi, si), a);
+                        mark(&mut live, &mut work, a);
                     }
                 }
             }
@@ -603,7 +590,7 @@ pub fn compute_live(
                 };
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for a in v.clone() {
-                        mark(&mut live, &mut parent, &mut work, (oi, si), a);
+                        mark(&mut live, &mut work, a);
                     }
                 }
             }
@@ -618,83 +605,18 @@ pub fn compute_live(
                     && let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize)
                     && (ts as usize) < obj.sections.len()
                 {
-                    mark(
-                        &mut live,
-                        &mut parent,
-                        &mut work,
-                        (oi, si),
-                        (oi, ts as usize),
-                    );
+                    mark(&mut live, &mut work, (oi, ts as usize));
                 }
                 // A reference by NAME can land in another object.
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for &a in v {
-                        mark(&mut live, &mut parent, &mut work, (oi, si), a);
+                        mark(&mut live, &mut work, a);
                     }
                 }
             } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1)
                 && ts < obj.sections.len()
             {
-                mark(&mut live, &mut parent, &mut work, (oi, si), (oi, ts));
-            }
-        }
-    }
-    if let Some(target) = &why {
-        let name_of = |(oi, si): (usize, usize)| -> String {
-            let obj = &objects[oi];
-            let sec = &obj.sections[si];
-            for (syi, sym) in obj.symbols.iter().enumerate() {
-                if !sym.is_stab() && sym.is_defined_sect() && obj.sym_sect[syi] as usize == si {
-                    return format!(
-                        "{} [{},{}] {}",
-                        String::from_utf8_lossy(obj.sym_name(sym)),
-                        sec.segname,
-                        sec.sectname,
-                        obj.name
-                    );
-                }
-            }
-            format!("<anon> [{},{}] {}", sec.segname, sec.sectname, obj.name)
-        };
-        // Every definition, with the atom it landed in — guessing at one
-        // sent the first attempt chasing the wrong object.
-        if let Some(v) = defs.get(target.as_bytes()) {
-            eprintln!("whylive: {} definition(s) of {target}", v.len());
-            for &(oi, si) in v {
-                let obj = &objects[oi];
-                let sec = &obj.sections[si];
-                let nsyms = obj
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .filter(|(syi, sy)| {
-                        !sy.is_stab() && sy.is_defined_sect() && obj.sym_sect[*syi] as usize == si
-                    })
-                    .count();
-                eprintln!(
-                    "  atom[{oi},{si}] {} bytes, {nsyms} symbol(s), [{},{}] {}  live={}",
-                    sec.size, sec.segname, sec.sectname, obj.name, live[oi][si]
-                );
-            }
-        }
-        match defs.get(target.as_bytes()).and_then(|v| v.first().copied()) {
-            None => eprintln!("whylive: {target} is defined in no input"),
-            Some(start) => {
-                let mut at = Some(start);
-                let mut n = 0;
-                while let Some(a) = at {
-                    if a == ROOT {
-                        eprintln!("  <ROOT>");
-                        break;
-                    }
-                    eprintln!("  {}", name_of(a));
-                    at = parent.get(&a).copied();
-                    n += 1;
-                    if n > 30 {
-                        eprintln!("  ...");
-                        break;
-                    }
-                }
+                mark(&mut live, &mut work, (oi, ts));
             }
         }
     }

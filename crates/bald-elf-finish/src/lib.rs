@@ -8,7 +8,7 @@ use bald_elf_memory::{
     build_primed_route_pool, early_sparse_prepopulate_mib, late_sparse_prepopulate_mib,
     live_file_section_bytes,
 };
-use bald_elf_post::{post_process_debug, report_mem};
+use bald_elf_post::post_process_debug;
 use bald_elf_reports::write_symbol_counts;
 use bald_layout as layout;
 use bald_output as output;
@@ -655,7 +655,6 @@ pub fn finish_link_expanded(
     timer.phase("compress-debug");
 
     // Phase 4: parallel copy + relocate into the output mmap.
-    report_mem("pre-write");
     let streaming_write = output::streaming_write_route(&layout, layout_prepopulate.is_some());
     let write_workers =
         streaming_write.then_some(if layout.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
@@ -687,7 +686,6 @@ pub fn finish_link_expanded(
     if args.oformat_binary {
         output::write_binary_image(&args.common.output, &layout)?;
     }
-    report_mem("post-write");
     timer.phase("write");
     if args.gdb_index || args.separate_debug_file.is_some() {
         post_process_debug(args)?;

@@ -55,7 +55,6 @@ pub(crate) fn sweep(manifest: &InputManifest) -> Option<Vec<Candidate<'_>>> {
             .iter()
             .any(|(verdict, _)| *verdict == FileVerdict::Error)
     {
-        fast_debug!("miss reappeared or stat error");
         return None;
     }
     Some(

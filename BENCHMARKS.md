@@ -4673,7 +4673,7 @@ linker build.
 - `STT_FILE` symbols emitted; `.L` locals dropped from `.symtab`.
 - Byte-identity references are write-once (`bench-setup.sh` used to overwrite
   the oracle on every run).
-- `mid9`/`mid61`/`mid201` corpora, `BALD_STATS`, and direct-exec benchmark
+- `mid9`/`mid61`/`mid201` corpora, `--stats`, and direct-exec benchmark
   harnesses.
 
 ### Where it leaves the linker
@@ -5012,7 +5012,7 @@ direct-linker, source/corpus-keyed results.
 Two independent accounting errors survived because both biased the story in
 plausible directions.
 
-First, `BALD_STATS` used `getrusage(RUSAGE_SELF)`. GCC LTO runs WPA and LTRANS
+First, `--stats` used `getrusage(RUSAGE_SELF)`. GCC LTO runs WPA and LTRANS
 in descendants, so Doxygen's 11.5-second `lto` bucket printed `x0.02 cpus` and
 only Bald's 18,110 minor faults. It was then incorrectly described as an
 external, immutable GCC floor. The wall time was real, but the inference was
@@ -5172,7 +5172,7 @@ confirmation is `/tmp/gcc-lto-thp-finalsource-vs-wild-3-round288.json`.
 ## Update - 2026-08-14 (round 287): cap saturated GCC LTO backend concurrency
 
 Doxygen's 12.9-second link is dominated by Bald-controlled GCC plugin work.
-`BALD_STATS` attributes 12,905 ms of wall time to the GCC plugin/LTO backend
+`--stats` attributes 12,905 ms of wall time to the GCC plugin/LTO backend
 and only about 35 ms to Bald's parse, resolve, layout, and write phases
 combined. Round 289 corrects the omitted descendant CPU/fault accounting and
 the resulting false claim that this bucket was an immutable floor. The
@@ -5293,7 +5293,7 @@ The 251-MiB corpus is
 
 ## Update - 2026-08-14 (round 285): route GCC's automatic LTO into enough balanced partitions
 
-Ninja's near-tie was not an ordinary linker bottleneck. `BALD_STATS` attributes
+Ninja's near-tie was not an ordinary linker bottleneck. `--stats` attributes
 1,213 ms of its roughly 1,226-ms link to GCC's LTO plugin; Bald's own parse,
 resolution, layout, and write work totals about 4 ms. Exec tracing showed that
 Bald and Wild pass the same plugin options, both request `-fwpa=96`, and both
@@ -13460,7 +13460,7 @@ the whole standing: bald needs less machine and gets less of it. **At wild's
 occupancy and its own cycle count, bald would finish W6 in about 0.68x wild's
 time** — a 1.5x win rather than a 1.21x loss. That is the headroom claim r141
 made on bad evidence, restated on good evidence, and it now points at
-`BALD_STATS`' per-phase `cpus` column (x0.02 startup, x6.9 extract, x8.7
+`--stats`' per-phase `cpus` column (x0.02 startup, x6.9 extract, x8.7
 expand) rather than at a locality hunt.
 
 ### cachegrind, scored against the machine
@@ -15050,9 +15050,7 @@ phase marks were the signal, and they agreed across workloads and thread
 counts. When the box is noisier than the effect, measure the thing that
 changed, not the wall.
 
-Tooling: `BALD_STATS` now does what `--stats` does, so a link whose argv a
-build system owns can be profiled without hand-building a binary with stats
-forced on.
+Tooling: `--stats` records the phase profile used for these comparisons.
 
 ## Update — 2026-07-25 (round 114): the replay harness was in the measurement — W9/W10 ratios corrected
 

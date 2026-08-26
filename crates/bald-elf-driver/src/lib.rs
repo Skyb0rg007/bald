@@ -64,10 +64,8 @@ pub fn link(
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<()> {
     let automatic_route_deferred = input_estimate.is_none();
-    // BALD_STATS matches --stats, for links whose argv a build system owns
-    // (the same escape hatch BALD_LAYOUT_STATS and BALD_GC_STATS provide).
     let mut timer = Timer::new(
-        args.common.stats || bald_env::stats(),
+        args.common.stats,
         route::enabled(),
         &bald_input::ARENA_TOTAL,
     );
@@ -542,12 +540,6 @@ fn prepare_link_expanded(
     };
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_expanded(&raw));
-    }
-    if bald_env::cache_stats() {
-        eprintln!(
-            "cache: {} per-file table hits",
-            bald_input::cache::lookup_counts().0
-        );
     }
     let (raw, lto, excluded_lto_symbols) = lto::run(raw, args)?;
     if lto.is_some() {

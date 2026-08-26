@@ -51,9 +51,6 @@ macro_rules! presence_flags {
 }
 
 presence_flags!(
-    stats => "BALD_STATS",
-    fork_stats => "BALD_FORK_STATS",
-    cache_stats => "BALD_CACHE_STATS",
     layout_stats => "BALD_LAYOUT_STATS",
     bin_stats => "BALD_BIN_STATS",
     gc_stats => "BALD_GC_STATS",
@@ -62,8 +59,6 @@ presence_flags!(
     lto_stats => "BALD_LTO_STATS",
     write_stats => "BALD_WRITE_STATS",
     icf_stats => "BALD_ICF_STATS",
-    memory_stats => "BALD_MEM",
-    patch_debug => "BALD_PATCH_DEBUG",
 );
 
 pub fn cache() -> &'static CacheMode {
@@ -106,13 +101,6 @@ optional_usize!(rayon_threads, "RAYON_NUM_THREADS");
 pub fn aarch64_branch_range() -> i64 {
     static VALUE: OnceLock<i64> = OnceLock::new();
     *VALUE.get_or_init(|| parse("BALD_AARCH64_BRANCH_RANGE").unwrap_or(1 << 27))
-}
-
-pub fn macho_why_live() -> Option<&'static str> {
-    static VALUE: OnceLock<Option<String>> = OnceLock::new();
-    VALUE
-        .get_or_init(|| std::env::var("BALD_WHYLIVE").ok())
-        .as_deref()
 }
 
 pub fn route_dir() -> Option<&'static Path> {

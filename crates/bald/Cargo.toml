@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf-driver = { path = "../bald-elf-driver" }

@@ -151,49 +151,22 @@ pub fn build_patch_file(
     new_chash: u64,
     verified_mtime_ns: Option<u64>,
 ) -> Option<PatchFile> {
-    macro_rules! rej {
-        ($($t:tt)*) => {
-            if bald_env::patch_debug() {
-                eprintln!("bald-patch-debug [{}]: {}", c.path, format!($($t)*));
-            }
-        };
-    }
-    let Some(cached) = cached else {
-        rej!("no cache entry");
-        return None;
-    };
+    let cached = cached?;
     if cached.patch.is_empty() {
-        rej!("no patch blob");
         return None;
     }
-    let pb = match decode_patch_blob(cached.patch) {
-        Some(p) => p,
-        None => {
-            rej!("blob decode failed");
-            return None;
-        }
-    };
-    let fp = match fingerprint(&data) {
-        Some(f) => f,
-        None => {
-            rej!("fingerprint failed");
-            return None;
-        }
-    };
+    let pb = decode_patch_blob(cached.patch)?;
+    let fp = fingerprint(&data)?;
     if fp.arch != pb.arch {
-        rej!("architecture changed {:?} -> {:?}", pb.arch, fp.arch);
         return None;
     }
     if fp.secs.len() != pb.sechash.len() {
-        rej!("section count {} != {}", fp.secs.len(), pb.sechash.len());
         return None;
     }
     if fp.shdr_hash != pb.shdr_hash {
-        rej!("masked shdr hash mismatch");
         return None;
     }
     if fp.strtab_hash != pb.strtab_hash {
-        rej!("strtab hash mismatch");
         return None;
     }
     let patch_blob_file_off = cached.patch_file_off;
@@ -214,12 +187,6 @@ pub fn build_patch_file(
         if sec.sechash == pb.sechash[i] && !size_drift {
             continue;
         }
-        rej!(
-            "sec {i}: drift (size {} -> {}, winmatch {})",
-            pb.sizes[i],
-            sec.size,
-            sec.winhash == pb.winhash[i]
-        );
         // A drifted RELA table is judged by its target's verdict: a
         // resize validates the rela records pairwise (and stores the new
         // snapshot); anything else keeps rela drift fatal.
@@ -242,7 +209,6 @@ pub fn build_patch_file(
         }
         // Drift. Only allowed in eligible sections.
         if pb.flags[i] & 1 == 0 {
-            rej!("sec {i}: ineligible drift");
             return None;
         }
         let sechash_field_off = patch_blob_file_off + pb.sechash_off + i * 8;
@@ -270,7 +236,6 @@ pub fn build_patch_file(
             // window-restore patch (valid for every relocation type —
             // restored windows carry the relaxation rewrites verbatim).
             if job_size != sec.size as u64 {
-                rej!("sec {i}: job size mismatch");
                 return None;
             }
             let windows = match sec.rela {
@@ -313,18 +278,12 @@ pub fn build_patch_file(
         // context-free relocation types (no GOT/TLS forms, whose stored
         // form depends on relaxation decisions read from source bytes).
         if !pb.incremental || !cached.incremental {
-            rej!(
-                "sec {i}: size drift without incremental slack (pb {}, hdr {})",
-                pb.incremental,
-                cached.incremental
-            );
             return None;
         }
         // The slot slack only exists where the layout actually padded the
         // section (.text* execinstr); writing or zeroing past a section
         // that sits flush against its neighbor would corrupt the output.
         if pb.flags[i] & 2 == 0 {
-            rej!("sec {i}: size drift in an unpadded section");
             return None;
         }
         let old_size = pb.sizes[i] as u64;
@@ -332,18 +291,10 @@ pub fn build_patch_file(
             || bald_input_types::incremental_slot_of(sec.size as u64)
                 != bald_input_types::incremental_slot_of(old_size)
         {
-            rej!(
-                "sec {i}: slot change {}({}) -> {}({})",
-                old_size,
-                bald_input_types::incremental_slot_of(old_size),
-                sec.size,
-                bald_input_types::incremental_slot_of(sec.size as u64)
-            );
             return None;
         }
         let (snap_off, snap_len) = pb.rela_snap[i];
         if snap_len == 0 && sec.rela.is_some() {
-            rej!("sec {i}: no rela snapshot");
             return None;
         }
         let old_rela = &pb.blob[snap_off as usize..(snap_off + snap_len) as usize];
@@ -352,18 +303,12 @@ pub fn build_patch_file(
             None => &[],
         };
         if old_rela.len() != new_rela.len() {
-            rej!(
-                "sec {i}: rela count changed {} -> {}",
-                old_rela.len() / 24,
-                new_rela.len() / 24
-            );
             return None;
         }
         let mut transplants = Vec::with_capacity(old_rela.len() / 24);
         for (o, n) in old_rela.chunks_exact(24).zip(new_rela.chunks_exact(24)) {
             // r_info and r_addend must match pairwise; r_offset may move.
             if o[8..24] != n[8..24] {
-                rej!("sec {i}: rela info/addend drift");
                 return None;
             }
             let rtype = rd_u32(o, 8);
@@ -379,13 +324,7 @@ pub fn build_patch_file(
                 (Arch::Aarch64, R_AARCH64_PREL64) => PatchReloc::Pc(8),
                 (Arch::Aarch64, R_AARCH64_PREL32) => PatchReloc::Pc(4),
                 (Arch::Aarch64, R_AARCH64_PREL16) => PatchReloc::Pc(2),
-                _ => {
-                    rej!(
-                        "sec {i}: {:?} reloc type {rtype} not transplantable",
-                        fp.arch
-                    );
-                    return None;
-                }
+                _ => return None,
             };
             let old_off = rd_u64(o, 0);
             let new_off = rd_u64(n, 0);
@@ -395,7 +334,6 @@ pub fn build_patch_file(
             // the slot is the readable bound, not the layout-time size.
             let slot = bald_input_types::incremental_slot_of(old_size);
             if old_off + width > slot || new_off + width > sec.size as u64 {
-                rej!("sec {i}: transplant offset out of bounds");
                 return None;
             }
             transplants.push((old_off as u32, new_off as u32, kind));
@@ -425,7 +363,6 @@ pub fn build_patch_file(
     for i in deferred_rela {
         let target = fp.rela_target[i] as usize;
         if !resized[target] {
-            rej!("sec {i}: rela drift but target {target} not resized");
             return None;
         }
         secs.push(PatchSec {
@@ -448,7 +385,6 @@ pub fn build_patch_file(
             || fp.masked_symtab_hash != pb.masked_symtab_hash
             || fp.sym_sizes.len() != pb.sym_sizes.len()
         {
-            rej!("symtab drift beyond st_size");
             return None;
         }
         let sec = &fp.secs[i];
@@ -465,13 +401,11 @@ pub fn build_patch_file(
             let st_info = e[4];
             let st_shndx = u16::from_le_bytes([e[6], e[7]]) as usize;
             if st_shndx >= nsec || !patched[st_shndx] {
-                rej!("sym {k}: size drift outside a patched section");
                 return None;
             }
             let new_size = rd_u64(e, 16);
             if let Some(&slot) = pb.sym_slots.get(&(k as u32)) {
                 if pb.out_symtab_off == 0 {
-                    rej!("sym {k}: no recorded output symtab");
                     return None;
                 }
                 writes.push((pb.out_symtab_off + slot as u64 * 24 + 16, new_size, 8));
@@ -487,7 +421,6 @@ pub fn build_patch_file(
                 && let Some(&slot) = pb.dynsym_slots.get(&(k as u32))
             {
                 if pb.out_dynsym_off == 0 {
-                    rej!("sym {k}: no recorded output dynsym");
                     return None;
                 }
                 writes.push((pb.out_dynsym_off + slot as u64 * 24 + 16, new_size, 8));
@@ -511,10 +444,7 @@ pub fn build_patch_file(
     }
     if defer_eh {
         let i = pb.eh_shndx as usize;
-        let Some(eh) = fp.eh.as_ref() else {
-            rej!("eh_frame unparseable");
-            return None;
-        };
+        let eh = fp.eh.as_ref()?;
         // The output's FDE bytes are the input's verbatim except the fields
         // the linker writes: the CIE-pointer at record+4 and every
         // relocated field (pc_begin, LSDA pointer). So the repair is a
@@ -530,7 +460,6 @@ pub fn build_patch_file(
             || eh.struct_hash != pb.eh_struct_hash
             || eh.fdes.len() != pb.fdes.len()
         {
-            rej!("eh_frame structural drift");
             return None;
         }
         let sec = &fp.secs[i];
@@ -540,7 +469,6 @@ pub fn build_patch_file(
         if let Some(j) = (0..nsec).find(|&j| fp.rela_target[j] as usize == i)
             && fp.secs[j].sechash != pb.sechash[j]
         {
-            rej!("eh_frame rela drift");
             return None;
         }
         // Per-FDE restore windows from the CURRENT relas (verified equal to
@@ -556,17 +484,13 @@ pub fn build_patch_file(
                     }
                     (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64) => 8,
                     (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32) => 4,
-                    _ => {
-                        rej!("eh_frame {:?} reloc type {rtype} unsupported", fp.arch);
-                        return None;
-                    }
+                    _ => return None,
                 };
                 relas.push((rd_u64(r, 0), width));
             }
         }
-        for (k, (nf, of)) in eh.fdes.iter().zip(&pb.fdes).enumerate() {
+        for (nf, of) in eh.fdes.iter().zip(&pb.fdes) {
             if nf.in_off != of.in_off || nf.len != of.len {
-                rej!("fde {k}: layout drift");
                 return None;
             }
             if of.out_off == u64::MAX {
@@ -582,7 +506,6 @@ pub fn build_patch_file(
                     continue;
                 }
                 if rel + width as usize > len {
-                    rej!("fde {k}: reloc crosses record end");
                     return None;
                 }
                 windows.push((rel, rel + width as usize));

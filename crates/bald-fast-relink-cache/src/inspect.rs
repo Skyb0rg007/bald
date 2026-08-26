@@ -38,7 +38,6 @@ pub(crate) fn inspect(
         .sum::<u64>()
         > MAX_REHASH_BYTES
     {
-        fast_debug!("rehash cap exceeded");
         return None;
     }
     if positional_rename && candidates.len() > MAX_PATCH_FILES {
@@ -60,27 +59,18 @@ fn inspect_candidate(
 ) -> Option<Inspected> {
     let check = candidate.check;
     let (data, verified_mtime_ns) = if let Some(observed) = observed {
-        let Some((data, mtime_ns)) =
-            read_stable_patch_candidate(check.path, observed, MAX_REHASH_BYTES)
-        else {
-            fast_debug!("candidate raced or cannot be read {}", check.path);
-            return None;
-        };
+        let (data, mtime_ns) = read_stable_patch_candidate(check.path, observed, MAX_REHASH_BYTES)?;
         (data, Some(mtime_ns))
     } else {
         let data = match std::fs::read(check.path) {
             Ok(data) => data,
-            Err(_) => {
-                fast_debug!("cannot read {}", check.path);
-                return None;
-            }
+            Err(_) => return None,
         };
         (data, None)
     };
     let new_content_hash = probe_hash(&data);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {
-            fast_debug!("size raced for {}", check.path);
             return None;
         }
         if new_content_hash == check.chash {
@@ -92,15 +82,9 @@ fn inspect_candidate(
         }
     }
     if !can_patch {
-        fast_debug!("patch disabled or too many files");
         return None;
     }
-    let Some(patch_file) =
-        build_patch_file(loaded, check, data, new_content_hash, verified_mtime_ns)
-    else {
-        fast_debug!("shape check rejected {}", check.path);
-        return None;
-    };
+    let patch_file = build_patch_file(loaded, check, data, new_content_hash, verified_mtime_ns)?;
     Some(Inspected::Patch(patch_file))
 }
 
@@ -137,10 +121,7 @@ fn inspect_parallel(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Ins
             )
         })
         .collect();
-    let Some(inspected) = inspected else {
-        fast_debug!("parallel shape check rejected");
-        return None;
-    };
+    let inspected = inspected?;
     Some(collect(inspected))
 }
 
@@ -186,10 +167,7 @@ fn inspect_bulk_rename(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<
             }
         })
         .collect();
-    let Some(probed) = probed else {
-        fast_debug!("parallel rename content proof raced or failed");
-        return None;
-    };
+    let probed = probed?;
     let mut result = Inspection::default();
     let mut changed = Vec::new();
     for item in probed {
@@ -201,7 +179,6 @@ fn inspect_bulk_rename(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<
         }
     }
     if changed.len() > MAX_PATCH_FILES {
-        fast_debug!("too many content changes inside positional rename");
         return None;
     }
     let built: Option<Vec<PatchFile>> = changed
@@ -210,10 +187,7 @@ fn inspect_bulk_rename(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<
             build_patch_file(loaded, candidates[index].check, data, hash, mtime)
         })
         .collect();
-    let Some(built) = built else {
-        fast_debug!("renamed input shape check rejected");
-        return None;
-    };
+    let built = built?;
     result.patch_files = built;
     Some(result)
 }

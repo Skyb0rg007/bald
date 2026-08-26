@@ -34,39 +34,10 @@ pub fn fork_early_exit() -> Option<i32> {
         if pid > 0 {
             // Parent: wait for the success byte.
             libc::close(fds[1]);
-            // `BALD_FORK_STATS` stamps the parent's wake and its last
-            // instruction, both in CLOCK_MONOTONIC, so the release path can be
-            // differenced against the child's stamp in main.rs and against a
-            // clock outside the process. Measured that way the parent wakes
-            // ~0.03 ms after the notify and is reaped ~0.16 ms after `_exit`
-            // — see the table in main.rs.
-            let t0 = std::time::Instant::now();
-            let dbg = bald_env::fork_stats();
             let mut buf = [0u8; 1];
             loop {
                 let n = libc::read(fds[0], buf.as_mut_ptr().cast(), 1);
                 if n == 1 {
-                    if dbg {
-                        // Stamp the wake before printing it: the write itself
-                        // must not be charged to the wake latency.
-                        let mut woke = libc::timespec {
-                            tv_sec: 0,
-                            tv_nsec: 0,
-                        };
-                        libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut woke);
-                        let mut exit = libc::timespec {
-                            tv_sec: 0,
-                            tv_nsec: 0,
-                        };
-                        eprintln!(
-                            "fork.parent_woke_mono {}.{:09} after {:.3} ms in read()",
-                            woke.tv_sec,
-                            woke.tv_nsec,
-                            t0.elapsed().as_secs_f64() * 1e3,
-                        );
-                        libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut exit);
-                        eprintln!("fork.exit_at_mono {}.{:09}", exit.tv_sec, exit.tv_nsec);
-                    }
                     libc::_exit(0); // output is on disk; child cleans up
                 }
                 if n == 0 {

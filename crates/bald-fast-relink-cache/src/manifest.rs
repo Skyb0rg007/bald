@@ -31,7 +31,6 @@ pub(crate) fn decode(
 ) -> Option<InputManifest> {
     let notes = loaded.notes;
     if notes.len() < 16 {
-        fast_debug!("notes too short");
         return None;
     }
     let read_u32 =
@@ -46,7 +45,6 @@ pub(crate) fn decode(
     let mut files = Vec::with_capacity(file_count);
     for _ in 0..file_count {
         if position + NOTE_HEADER_LEN > notes.len() {
-            fast_debug!("note header out of bounds at {position}");
             return None;
         }
         let path_len = read_u32(position);
@@ -56,11 +54,9 @@ pub(crate) fn decode(
         let mtime_field_off = loaded.notes_off + position + 16;
         position += NOTE_HEADER_LEN;
         if position + path_len > notes.len() {
-            fast_debug!("note path out of bounds at {position} len {path_len}");
             return None;
         }
         let Ok(path) = std::str::from_utf8(&notes[position..position + path_len]) else {
-            fast_debug!("note path not utf8 at {position}");
             return None;
         };
         let path_field_off = loaded.notes_off + position;
@@ -80,17 +76,14 @@ pub(crate) fn decode(
     let mut misses = Vec::with_capacity(miss_count);
     for _ in 0..miss_count {
         if position + 8 > notes.len() {
-            fast_debug!("miss header out of bounds");
             return None;
         }
         let path_len = read_u32(position);
         position += 8;
         if position + path_len > notes.len() {
-            fast_debug!("miss path out of bounds");
             return None;
         }
         let Ok(path) = std::str::from_utf8(&notes[position..position + path_len]) else {
-            fast_debug!("miss path not utf8");
             return None;
         };
         position = (position + path_len).next_multiple_of(8);
@@ -136,31 +129,26 @@ fn decode_rename(
     let mut old_direct = Vec::with_capacity(direct_count);
     for _ in 0..direct_count {
         if position + 8 > notes.len() {
-            fast_debug!("direct-input header out of bounds");
             return None;
         }
         let path_len =
             u32::from_le_bytes(notes[position..position + 4].try_into().unwrap()) as usize;
         position += 8;
         if position + path_len > notes.len() {
-            fast_debug!("direct-input path out of bounds");
             return None;
         }
         let Ok(path) = std::str::from_utf8(&notes[position..position + path_len]) else {
-            fast_debug!("direct-input path not utf8");
             return None;
         };
         old_direct.push((path, loaded.notes_off + position));
         position = (position + path_len).next_multiple_of(8);
     }
     if position != notes.len() {
-        fast_debug!("notes have trailing bytes");
         return None;
     }
 
     let current = current_direct_inputs();
     if old_direct.len() != current.len() {
-        fast_debug!("direct-input count changed");
         return None;
     }
     let mut forward: rustc_hash::FxHashMap<&str, &str> = Default::default();
@@ -171,7 +159,6 @@ fn decode_rename(
             || forward.get(old).is_some_and(|&seen| seen != new)
             || reverse.get(new).is_some_and(|&seen| seen != *old)
         {
-            fast_debug!("ambiguous or differently-sized positional rename");
             return None;
         }
         forward.insert(old, new);
@@ -181,7 +168,6 @@ fn decode_rename(
         }
     }
     if writes.is_empty() {
-        fast_debug!("relaxed hash matched without a positional rename");
         return None;
     }
 
@@ -197,7 +183,6 @@ fn decode_rename(
         writes.push((check.path_field_off, new.to_owned()));
         if let Some(entry) = loaded.index.get(check.cache_path.as_bytes()) {
             if entry.path_len != new.len() {
-                fast_debug!("cache-entry path length changed");
                 return None;
             }
             writes.push((entry.path_off, new.to_owned()));

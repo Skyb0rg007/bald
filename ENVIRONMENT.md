@@ -10,7 +10,6 @@ where one exists.
 | Variable | Values | Effect |
 |---|---|---|
 | BALD_CACHE | unset, 0/off, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
-| BALD_STATS | presence | Enables the same phase statistics as --stats. |
 | RAYON_NUM_THREADS | positive integer | Overrides automatic worker-pool sizing when --threads is absent. |
 
 ## Diagnostics
@@ -20,19 +19,14 @@ otherwise ignored.
 
 | Variable | Output |
 |---|---|
-| BALD_CACHE_STATS | Cache lookup counts. |
 | BALD_EXTRACT_STATS | Archive-extraction timings. |
-| BALD_FORK_STATS | Early-exit/fork timestamps. |
 | BALD_GC_STATS | Garbage-collection timings and counts. |
 | BALD_ICF_STATS | Identical-code-folding timings and counts. |
 | BALD_LAYOUT_STATS | Layout and dynamic-layout timings. |
 | BALD_LTO_STATS | LTO selection, claim, and backend timings. |
-| BALD_MEM | End-of-link memory use. |
-| BALD_PATCH_DEBUG | Fast-relink proof and patch rejection reasons. |
 | BALD_RESOLVE_STATS | Symbol-resolution timings and counts. |
 | BALD_BIN_STATS | Output-section binning and merge timings. |
 | BALD_WRITE_STATS | Output allocation, population, and write timings. |
-| BALD_WHYLIVE=symbol | Mach-O dead-strip retention chain for one symbol. |
 
 ## Benchmark and validation overrides
 

@@ -234,7 +234,7 @@ impl AlignArena {
     }
 }
 
-/// Total bytes ever handed out by all arenas (diagnostic; see BALD_MEM).
+/// Total bytes ever handed out by all arenas.
 pub static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static COMPACT_WIDE_ARENA: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
