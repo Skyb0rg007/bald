@@ -344,15 +344,17 @@ fn build(
         bin.placements[f as usize][s as usize] = rep;
     }
     assign_addresses(
-        diagnostics,
-        files,
+        bald_layout_assign::AssignInputs {
+            diagnostics,
+            files,
+            options: opts,
+            deletions,
+            folds,
+            incremental_recording: bald_input_cache_state::incremental_enabled(cache),
+        },
         resolution,
         bin,
         shape,
-        opts,
-        deletions,
-        folds,
-        bald_input_cache_state::incremental_enabled(cache),
     )
 }
 

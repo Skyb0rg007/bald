@@ -22,6 +22,16 @@ use bald_resolve_types::{Definition, Resolution};
 
 pub type SectionFold = ((u32, u32), (u32, u32));
 
+#[derive(Clone, Copy)]
+pub struct AssignInputs<'a, 'opts> {
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
+    pub files: &'a [FileRef],
+    pub options: &'a Options<'opts>,
+    pub deletions: &'a Deletions,
+    pub folds: &'a [SectionFold],
+    pub incremental_recording: bool,
+}
+
 type GlobalOut = (Sym, &'static [u8], Option<(u32, u32)>);
 type FastGlobalOut = (Sym, &'static [u8]);
 type FileSymbols = (
@@ -587,16 +597,19 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
 }
 
 pub fn assign_addresses(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    files: &[FileRef],
+    inputs: AssignInputs<'_, '_>,
     resolution: &mut Resolution,
     bin: Bin,
     shape: DynShape,
-    opts: &Options,
-    deletions: &Deletions,
-    folds: &[SectionFold],
-    incremental_recording: bool,
 ) -> Result<Layout> {
+    let AssignInputs {
+        diagnostics,
+        files,
+        options: opts,
+        deletions,
+        folds,
+        incremental_recording,
+    } = inputs;
     let Prepared {
         mut layout,
         symbols,
