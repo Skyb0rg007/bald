@@ -29,4 +29,5 @@ libc.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+bald-test-support = { path = "../bald-test-support" }
 tempfile.workspace = true

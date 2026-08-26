@@ -43,6 +43,7 @@ dependencies = [
  "bald-response",
  "bald-route",
  "bald-subprocess",
+ "bald-test-support",
  "bald-timing",
  "bald-version-script",
  "libc",
@@ -2468,6 +2469,13 @@ name = "bald-subprocess"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "bald-test-support"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

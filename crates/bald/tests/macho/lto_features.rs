@@ -581,13 +581,10 @@ fn bundle_output_loads_through_dlopen() {
     }
 
     // The real test: the loader accepts it and the symbol is callable.
-    let py = Command::new("python3")
-        .arg("-c")
-        .arg(format!(
-            "import ctypes,sys; sys.exit(ctypes.CDLL({:?}).plugin_entry())",
-            bundle.display().to_string()
-        ))
-        .output();
+    let py = bald_test_support::python::run(
+        "import ctypes,sys; sys.exit(ctypes.CDLL(sys.argv[1]).plugin_entry())",
+        &[bundle.as_os_str()],
+    );
     match py {
         Ok(o) if o.status.code().is_some() => assert_eq!(
             o.status.code(),
@@ -1457,4 +1454,3 @@ fn chained_imports_preserve_wide_and_negative_addends() {
     );
     assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
 }
-

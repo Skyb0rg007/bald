@@ -138,7 +138,7 @@ fn relr_shared_library_loads_and_runs() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    if !relr_prereqs() || Command::new("python3").arg("--version").output().is_err() {
+    if !relr_prereqs() || !bald_test_support::python::available() {
         eprintln!("skipping: gcc/python3 unavailable");
         return;
     }
@@ -169,14 +169,11 @@ int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(readelf_dynamic(&so).contains("(RELR)"), "no DT_RELR in .so");
-    let py = Command::new("python3")
-        .arg("-c")
-        .arg(format!(
-            "import ctypes; lib=ctypes.CDLL(r'{}'); assert lib.total()==90, lib.total()",
-            so.display()
-        ))
-        .output()
-        .unwrap();
+    let py = bald_test_support::python::run(
+        "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); assert lib.total()==90, lib.total()",
+        &[so.as_os_str()],
+    )
+    .unwrap();
     assert!(
         py.status.success(),
         "dlopen: {}",
@@ -423,4 +420,3 @@ fn compress_debug_sections_zstd_roundtrips() {
         "zstd output not deterministic"
     );
 }
-
