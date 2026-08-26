@@ -36,64 +36,50 @@ use bald_layout_script_types::ScriptItem;
 use bald_layout_types::*;
 use bald_resolve_types::{Definition, Resolution};
 
+#[derive(Clone, Copy)]
+pub struct BinInputs<'a, 'opts> {
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
+    pub cache: bald_input_cache_state::CacheRef<'a>,
+    pub files: &'a [FileRef],
+    pub resolution: &'a Resolution,
+    pub options: &'a Options<'opts>,
+    pub deletions: &'a Deletions,
+    pub merge_roots: Option<&'a [MergeRoot]>,
+}
+
 pub fn bin_sections(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    files: &[FileRef],
-    resolution: &Resolution,
+    inputs: BinInputs<'_, '_>,
     discarded: &[Option<Vec<bool>>],
-    opts: &Options,
-    deletions: &Deletions,
     pre: Option<PreClass>,
-    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
-    let core = bin_core(cache, files, discarded, opts, deletions, pre, None)?;
-    bin_finish(
-        diagnostics,
-        cache,
-        files,
-        resolution,
-        opts,
-        deletions,
-        core,
-        merge_roots,
-    )
+    let core = bin_core(
+        inputs.cache,
+        inputs.files,
+        discarded,
+        inputs.options,
+        inputs.deletions,
+        pre,
+        None,
+    )?;
+    bin_finish(inputs, core)
 }
 
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
-pub fn bin_finish(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    files: &[FileRef],
-    resolution: &Resolution,
-    opts: &Options,
-    deletions: &Deletions,
-    core: BinCore,
-    merge_roots: Option<&[MergeRoot]>,
-) -> Result<Bin> {
-    finish_bin(
+pub fn bin_finish(inputs: BinInputs<'_, '_>, core: BinCore) -> Result<Bin> {
+    finish_bin(inputs, core)
+}
+
+fn finish_bin(inputs: BinInputs<'_, '_>, core: BinCore) -> Result<Bin> {
+    let BinInputs {
         diagnostics,
         cache,
         files,
         resolution,
-        opts,
+        options: opts,
         deletions,
-        core,
         merge_roots,
-    )
-}
-
-fn finish_bin(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    files: &[FileRef],
-    resolution: &Resolution,
-    opts: &Options,
-    deletions: &Deletions,
-    core: BinCore,
-    merge_roots: Option<&[MergeRoot]>,
-) -> Result<Bin> {
+    } = inputs;
     let BinCore {
         mut outsecs,
         mut placements,

@@ -209,6 +209,15 @@ fn build(
         merge_roots,
         folds,
     } = *inputs;
+    let bin_inputs = bald_layout_bin::BinInputs {
+        diagnostics,
+        cache,
+        files,
+        resolution,
+        options: opts,
+        deletions,
+        merge_roots,
+    };
     // The relocation scan reads only each placement's `out_sec` and the
     // output sections' flags — binning's serial tail (ctor re-sort, merge
     // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
@@ -251,18 +260,7 @@ fn build(
             .map(|p| (p.as_ptr() as usize, p.len()))
             .collect();
         let (bin_res, scan_res) = rayon::join(
-            || {
-                bald_layout_bin::bin_finish(
-                    diagnostics,
-                    cache,
-                    files,
-                    resolution,
-                    opts,
-                    deletions,
-                    core,
-                    merge_roots,
-                )
-            },
+            || bald_layout_bin::bin_finish(bin_inputs, core),
             || {
                 bald_layout_dyn_scan::scan_pre(
                     files,
@@ -278,17 +276,7 @@ fn build(
         (bin_res?, Some(scan_res?))
     } else {
         debug_assert!(pre.is_none());
-        let bin = bald_layout_bin::bin_sections(
-            diagnostics,
-            cache,
-            files,
-            resolution,
-            discarded,
-            opts,
-            deletions,
-            None,
-            merge_roots,
-        )?;
+        let bin = bald_layout_bin::bin_sections(bin_inputs, discarded, None)?;
         (bin, None)
     };
     if let Some(isl) = islands {

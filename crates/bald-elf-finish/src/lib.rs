@@ -171,15 +171,18 @@ pub fn finish_link_expanded(
             anyhow::bail!("-r cannot be combined with -shared or -pie");
         }
         // -r keeps relocations, so nothing is relaxed.
+        let deletions = Default::default();
         let bin = bald_layout_bin::bin_sections(
-            diagnostics,
-            input_context.cache(),
-            &files,
-            &resolution,
+            bald_layout_bin::BinInputs {
+                diagnostics,
+                cache: input_context.cache(),
+                files: &files,
+                resolution: &resolution,
+                options: &opts,
+                deletions: &deletions,
+                merge_roots: None,
+            },
             &discarded,
-            &opts,
-            &Default::default(),
-            None,
             None,
         )?;
         timer.phase("layout");
