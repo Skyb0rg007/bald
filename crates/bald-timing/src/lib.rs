@@ -1,7 +1,6 @@
 //! Link-phase timing, resource accounting, and Chrome trace output.
 
 use anyhow::{Context, Result};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// One measured link phase.
@@ -30,7 +29,7 @@ pub struct Timer {
     last_usage: ResourceUsage,
     last_arena: usize,
     samples: Vec<PhaseSample>,
-    arena_total: &'static AtomicUsize,
+    arena_total: fn() -> usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -137,7 +136,7 @@ impl Timer {
         trace: bool,
         start: Instant,
         pre_fork_usage: Option<Usage>,
-        arena_total: &'static AtomicUsize,
+        arena_total: fn() -> usize,
     ) -> Self {
         // Kernel resource counters start at exec (and therefore include the
         // loader/pre-main work that `start`'s wall clock cannot observe). In a
@@ -190,7 +189,7 @@ impl Timer {
             let child_faults =
                 (usage.children.minor_faults - self.last_usage.children.minor_faults).max(0);
             let faults = own_faults + child_faults;
-            let arena = self.arena_total.load(Ordering::Relaxed);
+            let arena = (self.arena_total)();
             let total = now.duration_since(self.start);
             if self.print {
                 if child_cpu > 0.0 || child_faults > 0 {
@@ -237,10 +236,10 @@ impl Timer {
         }
         let before_wall = Instant::now();
         let before_usage = resource_usage();
-        let before_arena = self.arena_total.load(Ordering::Relaxed);
+        let before_arena = (self.arena_total)();
         let result = observe();
         let after_usage = resource_usage();
-        let arena_after = self.arena_total.load(Ordering::Relaxed);
+        let arena_after = (self.arena_total)();
         let elapsed = before_wall.elapsed();
         self.start += elapsed;
         self.last += elapsed;

@@ -235,27 +235,22 @@ impl AlignArena {
 }
 
 /// Total bytes ever handed out by all arenas.
-pub static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static COMPACT_WIDE_ARENA: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-static RANDOM_MMAP_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
 const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
 static COMPACT_ARENA_BASE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 static COMPACT_ARENA_TOP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+pub fn arena_total() -> usize {
+    ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Use a compact first per-thread arena when a very wide, byte-light
 /// link is likely to hand each worker only a few tiny objects.
 pub fn configure_compact_wide_arena(enabled: bool) {
     COMPACT_WIDE_ARENA.store(enabled, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Suppress speculative file readahead for giant sparse-access links. Their
-/// selected archive members are copied in output order, not archive order;
-/// normal sequential readahead therefore creates pages that no nearby worker
-/// consumes and contends with output page-cache insertion.
-pub fn configure_random_mmap_input(enabled: bool) {
-    RANDOM_MMAP_INPUT.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Carve one zero-filled first block from a single process-wide reservation.
@@ -333,10 +328,6 @@ pub fn arena_alloc(len: usize) -> &'static mut [u8] {
 
 pub fn arena_shrink_last(buf: &'static mut [u8], used: usize, dirtied: usize) -> &'static mut [u8] {
     ALIGN_ARENA.with(|arena| arena.shrink_last(buf, used, dirtied))
-}
-
-pub fn random_mmap_input() -> bool {
-    RANDOM_MMAP_INPUT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Copy bytes into a leaked 8-byte-aligned buffer. Used for archive members,

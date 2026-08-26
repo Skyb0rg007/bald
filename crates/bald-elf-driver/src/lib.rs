@@ -206,7 +206,8 @@ fn link_full(
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
     let workers = rayon::current_num_threads();
-    let layout_prepopulate = start_layout_prepopulate(args, workers)?;
+    let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(args, workers)?;
+    input_context.set_random_mmap_input(random_mmap_input);
     let expanded = if input_estimate.prefer_known_len {
         input::expand_inputs_known_lengths_with_stats(
             input_context,
@@ -367,7 +368,9 @@ fn link_full_two_stage(
         }
         timer.phase("fast-relink");
     }
-    let layout_prepopulate = start_layout_prepopulate(args, plan.post_workers)?;
+    let (layout_prepopulate, random_mmap_input) =
+        start_layout_prepopulate(args, plan.post_workers)?;
+    input_context.set_random_mmap_input(random_mmap_input);
     let expanded = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths_with_stats(

@@ -6,7 +6,7 @@ use memmap2::Mmap;
 
 use bald_input_cache as cache;
 use bald_input_name::metadata_identity;
-use bald_input_storage::{arena_alloc, arena_shrink_last, random_mmap_input};
+use bald_input_storage::{arena_alloc, arena_shrink_last};
 
 pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
@@ -17,6 +17,7 @@ pub struct InputContext<'a> {
     record_dependencies: bool,
     verbose: bool,
     remap: Option<Remap>,
+    random_mmap_input: std::sync::atomic::AtomicBool,
 }
 
 impl<'a> InputContext<'a> {
@@ -32,6 +33,7 @@ impl<'a> InputContext<'a> {
             record_dependencies,
             verbose,
             remap,
+            random_mmap_input: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -53,6 +55,13 @@ impl<'a> InputContext<'a> {
 
     pub fn verbose(&self) -> bool {
         self.verbose
+    }
+
+    /// Suppress speculative readahead when a giant link will consume selected
+    /// archive members in output order rather than mapping order.
+    pub fn set_random_mmap_input(&self, enabled: bool) {
+        self.random_mmap_input
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -211,7 +220,10 @@ fn mmap_opened(
     }
     .with_context(|| format!("cannot mmap {}", path.display()))?;
     #[cfg(target_os = "linux")]
-    if random_mmap_input() {
+    if context
+        .random_mmap_input
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
         unsafe {
             libc::madvise(
                 mmap.as_ptr() as *mut libc::c_void,

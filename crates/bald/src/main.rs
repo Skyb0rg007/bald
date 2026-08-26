@@ -189,7 +189,7 @@ fn main() {
         parsed.common.time_trace.is_some(),
         timing_start,
         pre_fork_usage,
-        &bald_input_storage::ARENA_TOTAL,
+        bald_input_storage::arena_total,
     );
     // After the fork (threads do not survive it), before any rayon use.
     //

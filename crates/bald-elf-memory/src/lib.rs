@@ -2,7 +2,6 @@ use anyhow::Result;
 use bald_args_common::InputKind;
 use bald_args_elf::LinkArgs;
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
-use bald_input_storage as input_storage;
 use bald_input_types::FileRef;
 use bald_output as output;
 use bald_pool as pool;
@@ -14,7 +13,7 @@ pub fn configure_compact_wide_arena(
     estimate: InputEstimate,
     expansion_workers: usize,
 ) {
-    input_storage::configure_compact_wide_arena(
+    bald_input_storage::configure_compact_wide_arena(
         expansion_workers > 32
             && args.common.inputs.len() <= 64
             && estimate
@@ -26,16 +25,15 @@ pub fn configure_compact_wide_arena(
 pub fn start_layout_prepopulate(
     args: &LinkArgs<'_>,
     link_workers: usize,
-) -> Result<Option<output::LayoutPrepopulate>> {
-    input_storage::configure_random_mmap_input(false);
+) -> Result<(Option<output::LayoutPrepopulate>, bool)> {
     if !cfg!(target_os = "linux") || args.common.relocatable {
-        return Ok(None);
+        return Ok((None, false));
     }
     let mib = if let Some(mib) = compact_layout_prepopulate_mib(args) {
         mib
     } else if args.common.inputs.len() < 200 {
         let Some(mib) = moderate_gc_prepopulate_mib(args) else {
-            return Ok(None);
+            return Ok((None, false));
         };
         mib
     } else {
@@ -63,7 +61,7 @@ pub fn start_layout_prepopulate(
             )
         } else {
             let Some(mib) = moderate_gc_prepopulate_mib(args) else {
-                return Ok(None);
+                return Ok((None, false));
             };
             mib
         }
@@ -86,8 +84,8 @@ pub fn start_layout_prepopulate(
     };
     let prepared =
         output::LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
-    input_storage::configure_random_mmap_input(streaming_write && prepared.is_some());
-    Ok(prepared)
+    let random_mmap_input = streaming_write && prepared.is_some();
+    Ok((prepared, random_mmap_input))
 }
 
 /// A small command can still hide a substantial output behind either Rust's
