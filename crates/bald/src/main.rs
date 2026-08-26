@@ -33,7 +33,8 @@ fn main() {
     // its hash (with aux-input content folded in after parse) keys the
     // null-link fast path.
     let argv: Vec<&'static str> = cmdline_args().collect();
-    let parsed = match args::parse(argv.iter().copied()) {
+    let diagnostics = args::Diagnostics::default();
+    let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("bald: {e}");
@@ -46,9 +47,6 @@ fn main() {
     }
     // --print-output-format: the name of what this link would write.
     // -w/--no-warnings, before anything can warn.
-    if parsed.common.no_warnings {
-        bald_args::silence_warnings();
-    }
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
@@ -79,7 +77,6 @@ fn main() {
                 .map(|(_, to)| to.clone())
         }))
     };
-    bald_args::set_error_limit(parsed.error_limit);
     // --time-trace: arm the phase recorder before any Timer is built.
     if parsed.common.time_trace.is_some() {
         bald_timing::enable_trace();
@@ -289,6 +286,7 @@ fn main() {
     );
     match link(
         &input_context,
+        &diagnostics,
         &parsed,
         input_format,
         defer_pool,
@@ -298,7 +296,7 @@ fn main() {
     ) {
         Ok(()) => {
             let dependencies = input_context.dependencies();
-            if let Err(e) = write_side_reports(&parsed, &argv, &dependencies) {
+            if let Err(e) = write_side_reports(&diagnostics, &parsed, &argv, &dependencies) {
                 eprintln!("bald: {e:#}");
                 std::process::exit(1);
             }
@@ -318,8 +316,8 @@ fn main() {
             // --fatal-warnings: the link ran, but a link that warned did not
             // succeed. Remove the output rather than leave a file behind that
             // a build would happily use.
-            if parsed.common.fatal_warnings && bald_args::warnings() > 0 {
-                let n = bald_args::warnings();
+            if parsed.common.fatal_warnings && diagnostics.warnings() > 0 {
+                let n = diagnostics.warnings();
                 eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
                 let _ = std::fs::remove_file(&parsed.common.output);
                 for p in output::take_deferred_unlinks() {
@@ -357,7 +355,7 @@ fn main() {
             // elsewhere, so the tar and the trace are written before the
             // error takes the process down.
             let dependencies = input_context.dependencies();
-            if let Err(side) = write_side_reports(&parsed, &argv, &dependencies) {
+            if let Err(side) = write_side_reports(&diagnostics, &parsed, &argv, &dependencies) {
                 eprintln!("bald: {side:#}");
             }
             for p in output::take_deferred_unlinks() {
@@ -370,6 +368,7 @@ fn main() {
 
 fn link(
     input_context: &bald_input_load::InputContext<'_>,
+    diagnostics: &args::Diagnostics,
     args: &args::Args,
     input_format: InputFormat,
     defer_pool: bool,
@@ -408,6 +407,7 @@ fn link(
             let mut timer = Timer::new(args.common.stats, false, &bald_input_storage::ARENA_TOTAL);
             return bald_macho_driver::link(
                 input_context,
+                diagnostics,
                 bald_macho_driver::LinkRequest {
                     inputs: &args.common.inputs,
                     lib_dirs: &args.common.lib_dirs,
@@ -459,6 +459,7 @@ fn link(
     }
     bald_elf_driver::link(
         input_context,
+        diagnostics,
         &elf_args,
         defer_pool,
         input_estimate,
@@ -471,6 +472,7 @@ fn link(
 /// and the reproduction tar. Both are written after the link, wherever it
 /// ended.
 fn write_side_reports(
+    diagnostics: &args::Diagnostics,
     args: &args::Args,
     argv: &[&'static str],
     dependencies: &[std::path::PathBuf],
@@ -487,7 +489,7 @@ fn write_side_reports(
             argv,
             env!("CARGO_PKG_VERSION"),
             |file, error| {
-                bald_args::warn(format_args!(
+                diagnostics.warn(format_args!(
                     "--reproduce: cannot read {}: {error}",
                     file.display()
                 ));

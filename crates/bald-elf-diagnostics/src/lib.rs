@@ -7,6 +7,7 @@ use rayon::prelude::*;
 
 pub fn check_and_compress(
     input_context: &bald_input_load::InputContext<'_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_>,
     files: &[bald_input_types::FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -76,7 +77,7 @@ pub fn check_and_compress(
         if args.error_execstack {
             anyhow::bail!("{what}");
         }
-        bald_args_diagnostics::warn(format_args!("{what}"));
+        diagnostics.warn(format_args!("{what}"));
     }
     if args.warn_rwx_segments {
         for seg in &layout.segments {
@@ -91,7 +92,7 @@ pub fn check_and_compress(
             if args.error_rwx_segments {
                 anyhow::bail!("{what}");
             }
-            bald_args_diagnostics::warn(format_args!("{what}"));
+            diagnostics.warn(format_args!("{what}"));
         }
     }
 
@@ -116,7 +117,7 @@ pub fn check_and_compress(
                     })
             });
             if referenced {
-                bald_args_diagnostics::warn(format_args!("{}", text.trim_end_matches('\0')));
+                diagnostics.warn(format_args!("{}", text.trim_end_matches('\0')));
             }
         }
     }
@@ -143,7 +144,14 @@ pub fn check_and_compress(
                 })
             })
             .collect();
-        check_shlib_undefined(input_context, args, dsos, resolution, &retained)?;
+        check_shlib_undefined(
+            input_context,
+            diagnostics,
+            args,
+            dsos,
+            resolution,
+            &retained,
+        )?;
     }
 
     // A script's NOCROSSREFS: check it now that every section has an output

@@ -1,9 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-pub use bald_args_diagnostics::{
-    apply_error_limit, set_error_limit, silence_warnings, warn, warnings,
-};
+use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ZOptions;
 use bald_args_types::*;
 use bald_elf::{
@@ -13,7 +11,10 @@ use bald_elf::{
 
 /// One `--compress-sections` rule: the glob and what to do with what it
 /// matches.
-pub fn parse_compress_rule(text: &str) -> Result<(String, DebugCompress)> {
+pub fn parse_compress_rule(
+    diagnostics: &Diagnostics,
+    text: &str,
+) -> Result<(String, DebugCompress)> {
     let (glob, scheme) = text
         .rsplit_once('=')
         .with_context(|| format!("--compress-sections={text}: expected <glob>=<scheme>"))?;
@@ -25,7 +26,7 @@ pub fn parse_compress_rule(text: &str) -> Result<(String, DebugCompress)> {
         None => (scheme, None),
     };
     if let Some(l) = level {
-        warn(format_args!(
+        diagnostics.warn(format_args!(
             "--compress-sections: level {l} ignored, bald compresses at one level"
         ));
     }
@@ -287,7 +288,7 @@ pub fn canonical_option(arg: &'static str) -> Option<&'static str> {
         .then(|| &*String::leak(format!("--{rest}")))
 }
 
-pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
+pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         "execstack" => z.execstack = Some(true),
         "noexecstack" => z.execstack = Some(false),
@@ -357,7 +358,7 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         s if s.starts_with("common-page-size=") || s.starts_with("cet-report=") => {}
         // Anything else is a request nobody is acting on. ld says so rather
         // than swallowing it, and a typo in a build script deserves the same.
-        other => warn(format_args!("-z {other} ignored")),
+        other => diagnostics.warn(format_args!("-z {other} ignored")),
     }
     Ok(())
 }

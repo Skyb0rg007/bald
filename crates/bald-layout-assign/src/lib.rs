@@ -586,6 +586,7 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
 }
 
 pub fn assign_addresses(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     resolution: &mut Resolution,
     bin: Bin,
@@ -599,7 +600,7 @@ pub fn assign_addresses(
         mut layout,
         symbols,
         emit_reloc_secs,
-    } = prepare(files, resolution, bin, shape, opts, deletions)?;
+    } = prepare(diagnostics, files, resolution, bin, shape, opts, deletions)?;
     let prep = prepare_globals(GlobalPrepRequest {
         vaddr: symbols.vaddr,
         base: layout.image.base,

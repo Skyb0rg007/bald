@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
@@ -52,14 +53,13 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         // --compress-sections=<glob>=<zlib|zstd|none>: the general form
         // of --compress-debug-sections. Last matching rule wins, as in
         // lld.
-        s if s.starts_with("--compress-sections=") => state
-            .elf_layout
-            .compress_rules
-            .push(parse_compress_rule(&s["--compress-sections=".len()..])?),
+        s if s.starts_with("--compress-sections=") => state.elf_layout.compress_rules.push(
+            parse_compress_rule(diagnostics, &s["--compress-sections=".len()..])?,
+        ),
         "--compress-sections" => state
             .elf_layout
             .compress_rules
-            .push(parse_compress_rule(next(arg)?)?),
+            .push(parse_compress_rule(diagnostics, next(arg)?)?),
         // Diagnostics that write a file of their own. None of them
         // changes the output; all of them answer a question about the
         // link that only the linker can answer.

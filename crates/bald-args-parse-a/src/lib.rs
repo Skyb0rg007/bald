@@ -12,6 +12,7 @@ use bald_args_types::*;
 use bald_args_values::*;
 
 pub fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
@@ -25,5 +26,5 @@ pub fn handle<I: Iterator<Item = &'static str>>(
     if elf::handle(arg, argv, state)? {
         return Ok(true);
     }
-    reporting::handle(arg, argv, state)
+    reporting::handle(diagnostics, arg, argv, state)
 }

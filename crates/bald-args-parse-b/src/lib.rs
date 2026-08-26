@@ -12,17 +12,18 @@ use bald_args_types::*;
 use bald_args_values::*;
 
 pub fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
 ) -> Result<bool> {
-    if core::handle(arg, argv, state)? {
+    if core::handle(diagnostics, arg, argv, state)? {
         return Ok(true);
     }
     if compat::handle(arg, argv, state)? {
         return Ok(true);
     }
-    if layout::handle(arg, argv, state)? {
+    if layout::handle(diagnostics, arg, argv, state)? {
         return Ok(true);
     }
     pe::handle(arg, argv, state)

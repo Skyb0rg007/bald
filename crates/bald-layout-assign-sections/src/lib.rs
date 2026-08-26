@@ -35,6 +35,7 @@ pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
 }
 
 fn order_sections(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &mut [OutputSection],
     placements: &[&mut [Placement]],
     opts: &Options<'_>,
@@ -48,7 +49,7 @@ fn order_sections(
         // Script order, with the sections it never named slotted in by their
         // ordinary rank (see `script::order_keys`).
         Some(sc) if sc.insert().is_none() => {
-            report_orphans(sc, outsecs, placements, opts)?;
+            report_orphans(diagnostics, sc, outsecs, placements, opts)?;
             let keys = script::order_keys(sc, outsecs);
             script_anchors = script::anchors(&keys);
             order.sort_by_key(|&i| keys[i as usize]);
@@ -87,6 +88,7 @@ fn order_sections(
 }
 
 fn report_orphans(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     sc: &bald_script::Sections,
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
@@ -116,7 +118,7 @@ fn report_orphans(
         if fatal {
             eprintln!("bald: error: orphan section `{name}' is not named by the script");
         } else {
-            bald_args_diagnostics::warn(format_args!(
+            diagnostics.warn(format_args!(
                 "orphan section `{name}' is not named by the script"
             ));
         }
@@ -173,6 +175,7 @@ fn script_object_symbols(
 }
 
 fn build_load_segments(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &[OutputSection],
     order: &[u32],
     opts: &Options<'_>,
@@ -224,7 +227,7 @@ fn build_load_segments(
             }
         }
         if !demoted {
-            bald_args_diagnostics::warn(format_args!(
+            diagnostics.warn(format_args!(
                 "--execute-only: the only executable segment also carries the ELF headers, \
                  which the loader must read; it stays readable"
             ));
@@ -590,6 +593,7 @@ fn layout_non_allocated_sections(outsecs: &mut [OutputSection], order: &[u32], o
 }
 
 pub fn prepare(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     resolution: &Resolution,
     bin: Bin,
@@ -674,7 +678,7 @@ pub fn prepare(
         deletions,
     )?;
 
-    let (order, script_anchors) = order_sections(&mut outsecs, &placements, opts)?;
+    let (order, script_anchors) = order_sections(diagnostics, &mut outsecs, &placements, opts)?;
 
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
     // RELRO is a page-granular region the linker inserts padding to create.
@@ -741,7 +745,7 @@ pub fn prepare(
     };
 
     let (segments, one_segment) =
-        build_load_segments(&outsecs, &order, opts, script_plan.is_some());
+        build_load_segments(diagnostics, &outsecs, &order, opts, script_plan.is_some());
     let phnum = match &script_plan {
         Some(p) => p.phnum,
         None => segments.len() as u64 + extra_phdrs,

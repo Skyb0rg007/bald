@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-args-script = { path = "../bald-args-script" }
 bald-args-state = { path = "../bald-args-state" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-types = { path = "../bald-args-types" }
 bald-args-values = { path = "../bald-args-values" }
 bald-elf = { path = "../bald-elf" }

@@ -63,6 +63,7 @@ name = "bald-args"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
@@ -101,6 +102,7 @@ name = "bald-args-parse-a"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-script",
  "bald-args-state",
  "bald-args-types",
@@ -115,6 +117,7 @@ name = "bald-args-parse-b"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-script",
  "bald-args-state",
  "bald-args-types",
@@ -129,6 +132,7 @@ name = "bald-args-parse-c"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-script",
  "bald-args-state",
  "bald-args-types",
@@ -274,6 +278,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
@@ -798,6 +803,7 @@ name = "bald-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-dynamic",
  "bald-eh-frame",
  "bald-elf",
@@ -824,6 +830,7 @@ name = "bald-layout-assign"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf",
  "bald-input-storage",
  "bald-input-types",

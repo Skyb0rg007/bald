@@ -32,6 +32,7 @@ pub struct LinkRequest<'a> {
 
 pub fn link(
     input_context: &InputContext<'_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     request: LinkRequest<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
@@ -96,7 +97,7 @@ pub fn link(
     // A partial link does not bind against dylibs and has a separate writer.
     if relocatable {
         if explicit_dylibs > 0 {
-            bald_args_diagnostics::warn(format_args!(
+            diagnostics.warn(format_args!(
                 "-r ignores dynamic libraries on the command line"
             ));
         }

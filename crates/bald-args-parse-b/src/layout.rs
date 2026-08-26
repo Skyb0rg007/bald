@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
@@ -75,12 +76,14 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             .push(s["--undefined-glob=".len()..].to_string()),
         "--error-limit" => {
             state.diagnostics.error_limit =
-                parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
+                parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize;
+            diagnostics.set_error_limit(state.diagnostics.error_limit);
         }
         s if s.starts_with("--error-limit=") => {
             state.diagnostics.error_limit = parse_u64(&s["--error-limit=".len()..])
                 .map_err(|e| anyhow::anyhow!("--error-limit: {e}"))?
-                as usize
+                as usize;
+            diagnostics.set_error_limit(state.diagnostics.error_limit);
         }
         // ---- semantics bald can carry out
         "--no-allow-multiple-definition" => state.elf_link.z.allow_multiple_def = false,

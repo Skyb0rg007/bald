@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
@@ -146,7 +147,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         ),
         // --add-needed is --copy-dt-needed-entries under gold's name, and
         // gets the same warning rather than silence.
-        "--add-needed" => warn(format_args!(
+        "--add-needed" => diagnostics.warn(format_args!(
             "--add-needed is not implemented: a reference must name its own library"
         )),
         // ---- options that describe what bald already does

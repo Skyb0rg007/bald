@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
@@ -91,7 +92,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         // against libraries only named by DT_NEEDED. bald resolves
         // against the link line, so saying nothing would be a lie about
         // which symbols can be found.
-        "--copy-dt-needed-entries" => warn(format_args!(
+        "--copy-dt-needed-entries" => diagnostics.warn(format_args!(
             "--copy-dt-needed-entries is not implemented: a reference must name its own library"
         )),
         s if s.starts_with("--hash-size=") => {}

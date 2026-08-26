@@ -21,6 +21,7 @@ use bald_timing::Timer;
 
 pub fn finish_link_expanded(
     input_context: &InputContext<'_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     prepared: PreparedLink,
@@ -127,6 +128,7 @@ pub fn finish_link_expanded(
         pre_core,
     } = resolution::run(
         input_context,
+        diagnostics,
         resolution::ResolutionRequest {
             args,
             timer,
@@ -141,16 +143,19 @@ pub fn finish_link_expanded(
             gc_pre,
         },
     )?;
-    let icf_folds = post_resolution::apply(post_resolution::PostResolutionRequest {
-        args,
-        timer,
-        files: &files,
-        dsos: &dsos,
-        archive_counts: &archive_counts,
-        arch,
-        resolution: &mut resolution,
-        discarded: &mut discarded,
-    })?;
+    let icf_folds = post_resolution::apply(
+        diagnostics,
+        post_resolution::PostResolutionRequest {
+            args,
+            timer,
+            files: &files,
+            dsos: &dsos,
+            archive_counts: &archive_counts,
+            arch,
+            resolution: &mut resolution,
+            discarded: &mut discarded,
+        },
+    )?;
 
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
@@ -164,6 +169,7 @@ pub fn finish_link_expanded(
         }
         // -r keeps relocations, so nothing is relaxed.
         let bin = bald_layout_bin::bin_sections(
+            diagnostics,
             input_context.cache(),
             &files,
             &resolution,
@@ -184,7 +190,7 @@ pub fn finish_link_expanded(
         )?;
         timer.phase("write");
         if args.gdb_index || args.separate_debug_file.is_some() {
-            post_process_debug(args)?;
+            post_process_debug(diagnostics, args)?;
             timer.phase("debug-split");
         }
         if let Some(plugin) = &mut lto {
@@ -227,6 +233,7 @@ pub fn finish_link_expanded(
     }
     drop(early_sparse_prepopulate);
     let mut layout = layout::compute(
+        diagnostics,
         input_context.cache(),
         layout::LayoutInputs {
             files: &files,
@@ -243,6 +250,7 @@ pub fn finish_link_expanded(
 
     let debug_blobs = bald_elf_diagnostics::check_and_compress(
         input_context,
+        diagnostics,
         args,
         &files,
         &dsos,
@@ -287,7 +295,7 @@ pub fn finish_link_expanded(
     }
     timer.phase("write");
     if args.gdb_index || args.separate_debug_file.is_some() {
-        post_process_debug(args)?;
+        post_process_debug(diagnostics, args)?;
         timer.phase("debug-split");
     }
 

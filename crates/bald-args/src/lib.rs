@@ -8,8 +8,8 @@
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
+pub use bald_args_diagnostics::Diagnostics;
 pub use bald_args_types::*;
-pub use bald_args_values::{apply_error_limit, set_error_limit, silence_warnings, warn, warnings};
 
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
@@ -20,11 +20,21 @@ use bald_args_values::{canonical_option, expand_sysroot_path};
 #[cfg(test)]
 use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
 
-pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
-    finish_parse(parse_options(&mut argv)?)
+pub fn parse<I: Iterator<Item = &'static str>>(argv: I) -> Result<Args> {
+    parse_with_diagnostics(&Diagnostics::default(), argv)
 }
 
-fn parse_options<I: Iterator<Item = &'static str>>(argv: &mut I) -> Result<ParseState> {
+pub fn parse_with_diagnostics<I: Iterator<Item = &'static str>>(
+    diagnostics: &Diagnostics,
+    mut argv: I,
+) -> Result<Args> {
+    finish_parse(diagnostics, parse_options(diagnostics, &mut argv)?)
+}
+
+fn parse_options<I: Iterator<Item = &'static str>>(
+    diagnostics: &Diagnostics,
+    argv: &mut I,
+) -> Result<ParseState> {
     let mut state = ParseState::default();
 
     while let Some(arg) = argv.next() {
@@ -79,13 +89,13 @@ fn parse_options<I: Iterator<Item = &'static str>>(argv: &mut I) -> Result<Parse
         }
         // One dash or two: the same option either way.
         let arg: &'static str = canonical_option(arg).unwrap_or(arg);
-        if bald_args_parse_a::handle(arg, argv, &mut state)? {
+        if bald_args_parse_a::handle(diagnostics, arg, argv, &mut state)? {
             continue;
         }
-        if bald_args_parse_b::handle(arg, argv, &mut state)? {
+        if bald_args_parse_b::handle(diagnostics, arg, argv, &mut state)? {
             continue;
         }
-        bald_args_parse_c::handle(arg, argv, &mut state)?;
+        bald_args_parse_c::handle(diagnostics, arg, argv, &mut state)?;
     }
     Ok(state)
 }
@@ -98,7 +108,7 @@ struct FinalizedPaths {
 
 /// Apply cross-option and linker-script semantics after positional parsing,
 /// while the related state is still grouped by concern.
-fn finalize_state(state: &mut ParseState) -> Result<FinalizedPaths> {
+fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState) -> Result<FinalizedPaths> {
     if let Some(file) = state.script.startup_file.take() {
         state.input.inputs.insert(
             0,
@@ -131,7 +141,7 @@ fn finalize_state(state: &mut ParseState) -> Result<FinalizedPaths> {
                     .set_discard_orphans();
             }
         }
-        _ => warn(format_args!(
+        _ => diagnostics.warn(format_args!(
             "--orphan-handling has nothing to act on without a SECTIONS script"
         )),
     }
@@ -599,12 +609,12 @@ fn build_elf_args(
     }
 }
 
-fn finish_parse(mut state: ParseState) -> Result<Args> {
+fn finish_parse(diagnostics: &Diagnostics, mut state: ParseState) -> Result<Args> {
     let FinalizedPaths {
         auxiliary_files: aux_files,
         separate_debug_file,
         time_trace,
-    } = finalize_state(&mut state)?;
+    } = finalize_state(diagnostics, &mut state)?;
     // STARTUP(file) in a script is an input, and the first one of all.
     let ParseState {
         input,

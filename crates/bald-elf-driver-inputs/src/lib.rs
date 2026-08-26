@@ -106,6 +106,7 @@ pub fn write_dependency_file(
 /// resolvable, and it is walked only when the check runs.
 pub fn check_shlib_undefined(
     input_context: &input::InputContext<'_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_>,
     dsos: &[bald_dynamic::SharedObject],
     resolution: &resolve::Resolution,
@@ -229,7 +230,7 @@ pub fn check_shlib_undefined(
         let Some(path) = found else {
             // ld warns and carries on; whatever it could not rule out is
             // reported below on its own.
-            bald_args_diagnostics::warn(format_args!(
+            diagnostics.warn(format_args!(
                 "{text}, needed by {from}, not found (try -rpath)"
             ));
             continue;
@@ -259,10 +260,7 @@ pub fn check_shlib_undefined(
         .collect();
     missing.sort();
     missing.dedup();
-    anyhow::bail!(
-        "{}",
-        bald_args_diagnostics::apply_error_limit(missing).join("\n")
-    );
+    anyhow::bail!("{}", diagnostics.apply_error_limit(missing).join("\n"));
 }
 
 /// `--undefined-glob=<pattern>`: every symbol an archive member DEFINES that

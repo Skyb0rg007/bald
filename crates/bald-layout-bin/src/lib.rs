@@ -37,6 +37,7 @@ use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
 pub fn bin_sections(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     resolution: &Resolution,
@@ -47,12 +48,22 @@ pub fn bin_sections(
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
     let core = bin_core(cache, files, discarded, opts, deletions, pre, None)?;
-    bin_finish(cache, files, resolution, opts, deletions, core, merge_roots)
+    bin_finish(
+        diagnostics,
+        cache,
+        files,
+        resolution,
+        opts,
+        deletions,
+        core,
+        merge_roots,
+    )
 }
 
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
 pub fn bin_finish(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     resolution: &Resolution,
@@ -61,10 +72,20 @@ pub fn bin_finish(
     core: BinCore,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
-    finish_bin(cache, files, resolution, opts, deletions, core, merge_roots)
+    finish_bin(
+        diagnostics,
+        cache,
+        files,
+        resolution,
+        opts,
+        deletions,
+        core,
+        merge_roots,
+    )
 }
 
 fn finish_bin(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     files: &[FileRef],
     resolution: &Resolution,
@@ -97,6 +118,7 @@ fn finish_bin(
         &mut placements,
     );
     ordering::apply_symbol_order(
+        diagnostics,
         files,
         resolution,
         opts,
@@ -112,8 +134,16 @@ fn finish_bin(
         &mut outsecs,
         &mut placements,
     )?;
-    ordering::apply_section_order(files, opts, deletions, &mut outsecs, &mut placements);
+    ordering::apply_section_order(
+        diagnostics,
+        files,
+        opts,
+        deletions,
+        &mut outsecs,
+        &mut placements,
+    );
     let link_order_targets = ordering::apply_link_order(
+        diagnostics,
         files,
         opts,
         deletions,

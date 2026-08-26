@@ -2,7 +2,10 @@ use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
 use bald_output as output;
 
-fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
+fn build_gdb_index(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    image: &[u8],
+) -> Result<Option<Vec<u8>>> {
     let section = |name: &[u8]| -> Result<&[u8]> {
         Ok(output::debug_split::section(image, name)?.unwrap_or(&[]))
     };
@@ -17,13 +20,13 @@ fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
         pubtypes: section(b".debug_gnu_pubtypes")?,
     };
     if sections.info.is_empty() {
-        bald_args_diagnostics::warn(format_args!(
+        diagnostics.warn(format_args!(
             "--gdb-index: no .debug_info in the output, so no index was built"
         ));
         return Ok(None);
     }
     if sections.pubnames.is_empty() && sections.pubtypes.is_empty() {
-        bald_args_diagnostics::warn(format_args!(
+        diagnostics.warn(format_args!(
             "--gdb-index: the inputs have no .debug_gnu_pubnames \
              (compile with -ggnu-pubnames); the index has no symbol table"
         ));
@@ -32,13 +35,16 @@ fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
 }
 
 /// Apply debug transformations which need the completed output image.
-pub fn post_process_debug(args: &LinkArgs<'_>) -> Result<()> {
+pub fn post_process_debug(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    args: &LinkArgs<'_>,
+) -> Result<()> {
     let output = &args.common.output;
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
     if args.gdb_index
-        && let Some(index) = build_gdb_index(&image)?
+        && let Some(index) = build_gdb_index(diagnostics, &image)?
     {
         image = output::debug_split::add_section(
             &image,

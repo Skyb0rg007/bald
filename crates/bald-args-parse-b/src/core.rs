@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &'static str,
     argv: &mut I,
     state: &mut ParseState,
@@ -24,7 +25,10 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                 println!("bald: no target-specific options; see --help");
                 std::process::exit(0);
             }
-            "-w" | "--no-warnings" => state.common.no_warnings = true,
+            "-w" | "--no-warnings" => {
+                state.common.no_warnings = true;
+                diagnostics.silence();
+            }
             "--verbose" => state.elf_link.verbose = true,
             s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
             // --gc-sections normally keeps a shared library's exports alive;
@@ -111,9 +115,11 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             // the `-m <emu>` or joined `-m<emu>` spelling).
             "-m" => check_emulation(next("-m")?)?,
             s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
-            "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
+            "-z" => handle_z(diagnostics, next("-z")?, &mut state.elf_link.z)?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
-            s if s.starts_with("-z") && s.len() > 2 => handle_z(&s[2..], &mut state.elf_link.z)?,
+            s if s.starts_with("-z") && s.len() > 2 => {
+                handle_z(diagnostics, &s[2..], &mut state.elf_link.z)?
+            }
             "--pack-dyn-relocs" => match next(arg)? {
                 "relr" => state.elf_link.z.pack_relative_relocs = true,
                 "none" => state.elf_link.z.pack_relative_relocs = false,

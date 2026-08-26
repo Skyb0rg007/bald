@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }

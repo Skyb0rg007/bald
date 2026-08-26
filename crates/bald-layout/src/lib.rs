@@ -41,12 +41,13 @@ pub struct LayoutInputs<'a> {
 /// the size hint rides out-of-band in `opts.relr_hint` so the hot
 /// `LayoutInputs` shared across those passes stays immutable.
 pub fn compute(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     inputs: LayoutInputs<'_>,
     resolution: &mut Resolution,
     pre: Option<bald_layout_bin::PreLayout>,
 ) -> Result<Layout> {
-    let l0 = compute_inner(cache, &inputs, resolution, pre)?;
+    let l0 = compute_inner(diagnostics, cache, &inputs, resolution, pre)?;
     let LayoutInputs {
         files,
         options: opts,
@@ -61,13 +62,14 @@ pub fn compute(
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
     opts.relr_hint
         .store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
-    let l1 = compute_inner(cache, &inputs, resolution, None);
+    let l1 = compute_inner(diagnostics, cache, &inputs, resolution, None);
     opts.relr_hint
         .store(0, std::sync::atomic::Ordering::Relaxed);
     l1
 }
 
 fn compute_inner(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
@@ -83,10 +85,10 @@ fn compute_inner(
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
-    let layout = build(cache, inputs, resolution, None, &empty, pre)?;
+    let layout = build(diagnostics, cache, inputs, resolution, None, &empty, pre)?;
     if opts.arch == Arch::Riscv64 {
         return match opts.relax {
-            true => relax_layout(cache, inputs, resolution, layout),
+            true => relax_layout(diagnostics, cache, inputs, resolution, layout),
             false => Ok(layout),
         };
     }
@@ -117,7 +119,15 @@ fn compute_inner(
             positions: &positions,
             counts: &counts,
         };
-        let mut layout = build(cache, inputs, resolution, Some(&islands), &empty, None)?;
+        let mut layout = build(
+            diagnostics,
+            cache,
+            inputs,
+            resolution,
+            Some(&islands),
+            &empty,
+            None,
+        )?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
         if r.counts
             .iter()
@@ -140,6 +150,7 @@ fn compute_inner(
 /// the fast path already produced a correct unrelaxed layout, returned as-is
 /// when nothing relaxes.
 fn relax_layout(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
@@ -158,7 +169,7 @@ fn relax_layout(
     }
     let mut prev_total = usize::MAX;
     for _ in 0..16 {
-        let layout = build(cache, &inputs, resolution, None, &dels, None)?;
+        let layout = build(diagnostics, cache, &inputs, resolution, None, &dels, None)?;
         let next = relax::plan(files, &layout)?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
@@ -173,13 +184,14 @@ fn relax_layout(
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.
-    build(cache, &inputs, resolution, None, &dels, None)
+    build(diagnostics, cache, &inputs, resolution, None, &dels, None)
 }
 
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
 /// given per-boundary slot counts (present only while resolving out-of-range
 /// branches; the fast path passes None and adds nothing).
 fn build(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'_>,
     inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
@@ -237,6 +249,7 @@ fn build(
         let (bin_res, scan_res) = rayon::join(
             || {
                 bald_layout_bin::bin_finish(
+                    diagnostics,
                     cache,
                     files,
                     resolution,
@@ -262,6 +275,7 @@ fn build(
     } else {
         debug_assert!(pre.is_none());
         let bin = bald_layout_bin::bin_sections(
+            diagnostics,
             cache,
             files,
             resolution,
@@ -338,6 +352,7 @@ fn build(
         bin.placements[f as usize][s as usize] = rep;
     }
     assign_addresses(
+        diagnostics,
         files,
         resolution,
         bin,

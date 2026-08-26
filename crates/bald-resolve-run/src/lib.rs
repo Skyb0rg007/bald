@@ -799,6 +799,7 @@ fn resolve_defsym_aliases(
 /// Confirm unresolved candidates are actually relocation-referenced, then
 /// apply the requested ignore/warn/report/fail policy.
 fn diagnose_undefined(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     candidates: Vec<(u32, u32, u8)>,
     globals: &[Global],
     file_globals: &[&'static mut [u32]],
@@ -875,7 +876,7 @@ fn diagnose_undefined(
     }
     warnings.sort();
     for text in warnings {
-        bald_args_diagnostics::warn(format_args!("{text}"));
+        diagnostics.warn(format_args!("{text}"));
     }
     reports.sort();
     for text in reports {
@@ -886,7 +887,11 @@ fn diagnose_undefined(
 /// The merge and classify tail of resolution: concatenate the shard tables,
 /// rebase the per-file indices, then bind DSO imports, linker-defined names,
 /// --defsym injections, and undefined-symbol diagnostics.
-pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Resolution> {
+pub fn resolve_finish(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    mid: ResolveMid,
+    inputs: ResolveInputs<'_>,
+) -> Result<Resolution> {
     let MergedResolution {
         mut globals,
         file_globals,
@@ -910,6 +915,7 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
         &mut errors,
     );
     diagnose_undefined(
+        diagnostics,
         undef_candidates,
         &globals,
         &file_globals,
@@ -922,10 +928,7 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.
         errors.sort();
-        bail!(
-            "{}",
-            bald_args_diagnostics::apply_error_limit(errors).join("\n")
-        );
+        bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
     }
 
     Ok(Resolution {
