@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result};
 use bald_archive_extract as archive_extract;
-use bald_args_types as args;
+use bald_args_common::{Input, InputKind};
+use bald_args_pe::PeArgs;
 use bald_coff as coff;
 use bald_input_format::is_module_definition_input;
 use bald_pe_write as pe;
@@ -369,24 +370,50 @@ fn next_pe_default_library(
     Ok(None)
 }
 
+/// Format-neutral inputs the PE backend shares with the other drivers.
+pub struct LinkRequest<'a> {
+    pub inputs: &'a [Input],
+    pub lib_dirs: &'a [std::path::PathBuf],
+    pub output: &'a std::path::Path,
+    pub entry: &'a str,
+    pub shared: bool,
+    pub image_base: Option<u64>,
+    pub allow_multiple_definition: bool,
+    pub options: &'a PeArgs,
+}
+
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
-pub fn link(args: &args::Args) -> Result<()> {
+pub fn link(request: LinkRequest<'_>) -> Result<()> {
+    let LinkRequest {
+        inputs,
+        lib_dirs,
+        output,
+        entry: requested_entry,
+        shared,
+        image_base,
+        allow_multiple_definition,
+        options: pe_args,
+    } = request;
     // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
     // have no entry point; an executable defaults to the CRT entry. Compute
     // this before archive extraction because an entry living in a library is
     // itself a reachability root even when no relocation names it.
-    let dll = args.shared;
-    if !dll && (args.out_implib.is_some() || args.output_def.is_some() || args.export_all_symbols) {
+    let dll = shared;
+    if !dll
+        && (pe_args.out_implib.is_some()
+            || pe_args.output_def.is_some()
+            || pe_args.export_all_symbols)
+    {
         anyhow::bail!("--out-implib, --output-def, and --export-all-symbols require -shared/--dll");
     }
-    let side_outputs: Vec<_> = [&args.pdb, &args.out_implib, &args.output_def]
+    let side_outputs: Vec<_> = [&pe_args.pdb, &pe_args.out_implib, &pe_args.output_def]
         .into_iter()
         .flatten()
         .collect();
     for (i, side) in side_outputs.iter().enumerate() {
-        if *side == &args.output {
+        if side.as_path() == output {
             anyhow::bail!("PE side-output path must differ from the image output path");
         }
         if side_outputs[..i].contains(side) {
@@ -398,21 +425,21 @@ pub fn link(args: &args::Args) -> Result<()> {
     } else {
         "mainCRTStartup"
     };
-    let entry = if args.entry == "_start" {
+    let entry = if requested_entry == "_start" {
         default_entry.to_string()
     } else {
-        args.entry.clone()
+        requested_entry.to_string()
     };
 
     // Resolve inputs to concrete file paths: plain object/library files, and
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut module_definition: Option<pe::ModuleDefinition> = None;
-    for input in &args.inputs {
+    for input in inputs {
         match &input.kind {
-            args::InputKind::File(p) => {
+            InputKind::File(p) => {
                 let path = std::path::PathBuf::from(p);
-                if is_module_definition_input(args, &path) {
+                if is_module_definition_input(&pe_args.definitions, &path) {
                     if module_definition.is_some() {
                         anyhow::bail!("a PE link accepts only one module-definition (.def) file");
                     }
@@ -428,11 +455,11 @@ pub fn link(args: &args::Args) -> Result<()> {
                 }
             }
             // Frameworks are a Mach-O concept; a PE link cannot use one.
-            args::InputKind::Framework(name) => {
+            InputKind::Framework(name) => {
                 anyhow::bail!("-framework {name} is a Mach-O option, but this is a PE link")
             }
-            args::InputKind::Lib(name) => {
-                let found = args.lib_dirs.iter().find_map(|d| {
+            InputKind::Lib(name) => {
+                let found = lib_dirs.iter().find_map(|d| {
                     for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
                         let p = d.join(&cand);
                         if p.exists() {
@@ -457,14 +484,14 @@ pub fn link(args: &args::Args) -> Result<()> {
         .iter()
         .map(std::fs::read)
         .collect::<std::io::Result<_>>()?;
-    let mut explicit_exports = args.pe_exports.clone();
+    let mut explicit_exports = pe_args.exports.clone();
     if let Some(definition) = &module_definition {
         explicit_exports.extend(definition.exports.iter().cloned());
     }
     let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &explicit_exports)?;
         let Some((path, source)) =
-            next_pe_default_library(&objects, &paths, &args.lib_dirs, args.no_default_libraries)?
+            next_pe_default_library(&objects, &paths, lib_dirs, pe_args.no_default_libraries)?
         else {
             break (objects, imports);
         };
@@ -487,12 +514,12 @@ pub fn link(args: &args::Args) -> Result<()> {
         .as_ref()
         .and_then(|definition| definition.name.clone())
         .or_else(|| {
-            args.output
+            output
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "a.dll".to_string());
-    let subsystem = match args.subsystem.as_deref() {
+    let subsystem = match pe_args.subsystem.as_deref() {
         Some(s) if s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui") => {
             pe::SUBSYSTEM_GUI
         }
@@ -503,19 +530,16 @@ pub fn link(args: &args::Args) -> Result<()> {
         .first()
         .map(|o| o.header.machine)
         .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
-    if args.pdb.as_ref().is_some_and(|pdb| pdb == &args.output) {
-        anyhow::bail!("--pdb path must differ from the PE output path");
-    }
     // lld-link parses ordinary PE header options before `/DEF`, then applies
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut image_base = args.image_base;
-    let mut stack_reserve = args.pe_stack_reserve;
-    let mut stack_commit = args.pe_stack_commit;
-    let mut heap_reserve = args.pe_heap_reserve;
-    let mut heap_commit = args.pe_heap_commit;
-    let mut image_version = args.pe_image_version;
+    let mut image_base = image_base;
+    let mut stack_reserve = pe_args.stack_reserve;
+    let mut stack_commit = pe_args.stack_commit;
+    let mut heap_reserve = pe_args.heap_reserve;
+    let mut heap_commit = pe_args.heap_commit;
+    let mut image_version = pe_args.image_version;
     if let Some(definition) = &module_definition {
         if let Some(value) = definition.image_base.filter(|&value| value != 0) {
             image_base = Some(value);
@@ -551,45 +575,45 @@ pub fn link(args: &args::Args) -> Result<()> {
         dll_name,
         subsystem,
         machine,
-        file_alignment: args.pe_file_alignment,
-        section_alignment: args.pe_section_alignment,
+        file_alignment: pe_args.file_alignment,
+        section_alignment: pe_args.section_alignment,
         stack_reserve,
         stack_commit,
         heap_reserve,
         heap_commit,
-        os_version: args.pe_os_version,
+        os_version: pe_args.os_version,
         image_version,
-        subsystem_version: args.pe_subsystem_version,
-        pdb_path: args
+        subsystem_version: pe_args.subsystem_version,
+        pdb_path: pe_args
             .pdb
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
-        export_all_symbols: args.export_all_symbols,
+        export_all_symbols: pe_args.export_all_symbols,
         exports: explicit_exports,
-        large_address_aware: args.pe_large_address_aware,
-        allow_multiple_definition: args.allow_multiple_def,
+        large_address_aware: pe_args.large_address_aware,
+        allow_multiple_definition,
         ..Default::default()
     };
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
     }
     let linked = pe::link_with_pdb(&objects, &imports, &opts)?;
-    if let (Some(path), Some(pdb)) = (&args.pdb, linked.pdb) {
+    if let (Some(path), Some(pdb)) = (&pe_args.pdb, linked.pdb) {
         std::fs::write(path, pdb)
             .with_context(|| format!("cannot create PDB file {}", path.display()))?;
     }
-    if let Some(path) = &args.output_def {
+    if let Some(path) = &pe_args.output_def {
         std::fs::write(path, pe::definition_file(&opts.dll_name, &linked.exports))
             .with_context(|| format!("cannot create definition file {}", path.display()))?;
     }
-    if let Some(path) = &args.out_implib {
+    if let Some(path) = &pe_args.out_implib {
         std::fs::write(
             path,
             pe::import_library(opts.machine, &opts.dll_name, &linked.exports),
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;
     }
-    std::fs::write(&args.output, &linked.image)
-        .with_context(|| format!("cannot create output file {}", args.output.display()))?;
+    std::fs::write(output, &linked.image)
+        .with_context(|| format!("cannot create output file {}", output.display()))?;
     Ok(())
 }

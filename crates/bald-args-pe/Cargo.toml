@@ -1,0 +1,5 @@
+[package]
+name = "bald-args-pe"
+version.workspace = true
+edition.workspace = true
+

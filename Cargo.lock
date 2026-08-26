@@ -75,6 +75,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-common"
+version = "0.1.0"
+
+[[package]]
 name = "bald-args-diagnostics"
 version = "0.1.0"
 
@@ -121,6 +125,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-pe"
+version = "0.1.0"
+
+[[package]]
 name = "bald-args-script"
 version = "0.1.0"
 dependencies = [
@@ -144,6 +152,8 @@ dependencies = [
 name = "bald-args-types"
 version = "0.1.0"
 dependencies = [
+ "bald-args-common",
+ "bald-args-pe",
  "bald-script",
  "bald-version-script",
 ]
@@ -1873,7 +1883,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-archive-extract",
- "bald-args-types",
+ "bald-args-common",
+ "bald-args-pe",
  "bald-coff",
  "bald-input-format",
  "bald-pe-write",

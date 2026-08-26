@@ -1,5 +1,8 @@
 use std::path::PathBuf;
 
+pub use bald_args_common::{Input, InputKind};
+pub use bald_args_pe::PeArgs;
+
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
 /// order of input sections inside their output section. A debugging aid —
 /// code that depends on an order nothing promised shows up as a program that
@@ -58,51 +61,6 @@ pub enum UndefAction {
     /// kept and the link succeeds — for the case where a partly-wrong
     /// executable is more use than none.
     ReportOnly,
-}
-
-/// A positional input: an object/archive path, or a -l library reference.
-/// Order is preserved — it determines symbol resolution precedence.
-pub enum InputKind {
-    /// A directly named input file. Borrowed from the leaked command line —
-    /// on a many-object link these are thousands of paths, and owning them
-    /// meant an allocation (and a UTF-8 revalidation per use) each. Kept as
-    /// `str` so it doubles as the object's display name without conversion.
-    File(&'static str),
-    Lib(String),
-    /// `-framework Foo`: resolved to `Foo.framework/Foo` (or its `.tbd` stub)
-    /// under the framework search paths. Positional like `-l`, and for the
-    /// same reason — which definition wins depends on where it appears.
-    Framework(String),
-}
-
-pub struct Input {
-    pub kind: InputKind,
-    /// A plain positional file token from the expanded command line. Inputs
-    /// synthesized by scripts or special options stay false, which keeps the
-    /// rename-tolerant cache identity deliberately narrow.
-    pub direct: bool,
-    /// --as-needed was in effect: a resulting shared object is recorded as
-    /// DT_NEEDED only if the link actually binds to one of its symbols.
-    pub as_needed: bool,
-    /// --whole-archive was in effect: every member of a resulting archive is
-    /// pulled into the link unconditionally, not just on-demand.
-    pub whole_archive: bool,
-    /// `-weak_framework` / `-weak_library` / `-weak-l`: the dependency may be
-    /// missing at runtime, so it is recorded as LC_LOAD_WEAK_DYLIB and every
-    /// symbol taken from it is a weak import.
-    pub weak: bool,
-    /// `--start-lib` was in effect: this object is linked in only if it
-    /// resolves something, exactly as an archive member would be.
-    pub lazy: bool,
-    /// `-b binary` was in effect: this input is a data file to embed, not
-    /// an object to link — its bytes become a `.data` section with the
-    /// `_binary_*_start`/`_end`/`_size` symbols around them.
-    pub binary: bool,
-    /// -Bstatic (a.k.a. -dn/-non_shared) was in effect: resolve this -l against
-    /// lib<name>.a only, ignoring any lib<name>.so. Positional, toggled off by
-    /// -Bdynamic. Compiler drivers (notably rustc) bracket their static rlibs
-    /// this way while leaving system libraries dynamic.
-    pub link_static: bool,
 }
 
 /// The .note.gnu.build-id descriptor to emit.
@@ -611,39 +569,7 @@ pub struct Args {
     /// On by default, as in GNU ld — a script places sections by hand, and
     /// two of them landing on the same bytes is a mistake worth a name.
     pub check_sections: bool,
-    /// --subsystem <name>: Windows PE subsystem (console/windows/...).
-    pub subsystem: Option<String>,
-    /// PE32+ optional-header controls. They are harmless for other formats
-    /// and retain the Windows defaults until the corresponding GNU option is
-    /// present.
-    pub pe_stack_reserve: u64,
-    pub pe_stack_commit: u64,
-    pub pe_heap_reserve: u64,
-    pub pe_heap_commit: u64,
-    pub pe_os_version: (u16, u16),
-    pub pe_image_version: (u16, u16),
-    pub pe_subsystem_version: (u16, u16),
-    pub pe_file_alignment: u32,
-    pub pe_section_alignment: u32,
-    /// `--pdb FILE`: emit a PE CodeView record and the matching PDB file.
-    pub pdb: Option<PathBuf>,
-    /// MinGW DLL side outputs and automatic export selection.
-    pub out_implib: Option<PathBuf>,
-    pub output_def: Option<PathBuf>,
-    pub export_all_symbols: bool,
-    /// Explicit PE exports from `/EXPORT:<spec>` or `--export <spec>`.
-    /// Kept verbatim for the PE writer, which shares their grammar with
-    /// object-embedded `.drectve` `/EXPORT:` records.
-    pub pe_exports: Vec<String>,
-    /// Module-definition inputs named explicitly with `/DEF:<path>`.
-    /// They remain in `inputs` as well so input ordering, reproduction, and
-    /// the ordinary no-input check continue to see the file.
-    pub pe_definitions: Vec<PathBuf>,
-    pub pe_large_address_aware: bool,
-    /// `-nostdlib`: for PE, suppress libraries requested by COFF
-    /// `/DEFAULTLIB:` directives. Compiler drivers already apply this option
-    /// before invoking an ELF linker, so other backends need no extra action.
-    pub no_default_libraries: bool,
+    pub pe: PeArgs,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
     /// producing an executable image.
     pub relocatable: bool,

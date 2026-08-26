@@ -522,24 +522,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         trace_symbols,
         cref,
         emit_relocs,
-        subsystem,
-        pe_stack_reserve,
-        pe_stack_commit,
-        pe_heap_reserve,
-        pe_heap_commit,
-        pe_os_version,
-        pe_image_version,
-        pe_subsystem_version,
-        pe_file_alignment,
-        pe_section_alignment,
-        pdb,
-        out_implib,
-        output_def,
-        export_all_symbols,
-        pe_exports,
-        pe_definitions,
-        pe_large_address_aware,
-        no_default_libraries,
+        pe: bald_args_types::PeArgs {
+            subsystem,
+            stack_reserve: pe_stack_reserve,
+            stack_commit: pe_stack_commit,
+            heap_reserve: pe_heap_reserve,
+            heap_commit: pe_heap_commit,
+            os_version: pe_os_version,
+            image_version: pe_image_version,
+            subsystem_version: pe_subsystem_version,
+            file_alignment: pe_file_alignment,
+            section_alignment: pe_section_alignment,
+            pdb,
+            out_implib,
+            output_def,
+            export_all_symbols,
+            exports: pe_exports,
+            definitions: pe_definitions,
+            large_address_aware: pe_large_address_aware,
+            no_default_libraries,
+        },
         relocatable,
         plugin,
         plugin_opts,
@@ -847,6 +849,7 @@ mod tests {
         assert_eq!(
             p(&["--subsystem", "windows", "o.o"])
                 .unwrap()
+                .pe
                 .subsystem
                 .as_deref(),
             Some("windows")
@@ -854,11 +857,12 @@ mod tests {
         assert_eq!(
             p(&["--subsystem=console", "o.o"])
                 .unwrap()
+                .pe
                 .subsystem
                 .as_deref(),
             Some("console")
         );
-        assert_eq!(p(&["o.o"]).unwrap().subsystem, None);
+        assert_eq!(p(&["o.o"]).unwrap().pe.subsystem, None);
     }
 
     #[test]
@@ -880,17 +884,17 @@ mod tests {
             "o.o",
         ])
         .unwrap();
-        assert_eq!((a.pe_stack_reserve, a.pe_stack_commit), (0x300000, 0x8000));
-        assert_eq!((a.pe_heap_reserve, a.pe_heap_commit), (0x400000, 0x9000));
-        assert_eq!((a.pe_file_alignment, a.pe_section_alignment), (1024, 8192));
-        assert_eq!(a.pe_os_version, (10, 2));
-        assert_eq!(a.pe_image_version, (3, 4));
-        assert_eq!(a.pe_subsystem_version, (7, 5));
-        assert_eq!(a.subsystem.as_deref(), Some("windows"));
+        assert_eq!((a.pe.stack_reserve, a.pe.stack_commit), (0x300000, 0x8000));
+        assert_eq!((a.pe.heap_reserve, a.pe.heap_commit), (0x400000, 0x9000));
+        assert_eq!((a.pe.file_alignment, a.pe.section_alignment), (1024, 8192));
+        assert_eq!(a.pe.os_version, (10, 2));
+        assert_eq!(a.pe.image_version, (3, 4));
+        assert_eq!(a.pe.subsystem_version, (7, 5));
+        assert_eq!(a.pe.subsystem.as_deref(), Some("windows"));
         assert!(p(&["--stack=4096,8192", "o.o"]).is_err());
         assert!(p(&["--file-alignment=768", "o.o"]).is_err());
         assert_eq!(
-            p(&["--pdb=app.pdb", "o.o"]).unwrap().pdb.as_deref(),
+            p(&["--pdb=app.pdb", "o.o"]).unwrap().pe.pdb.as_deref(),
             Some(std::path::Path::new("app.pdb"))
         );
         let pe = p(&[
@@ -903,15 +907,15 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(
-            pe.out_implib.as_deref(),
+            pe.pe.out_implib.as_deref(),
             Some(std::path::Path::new("app.lib"))
         );
         assert_eq!(
-            pe.output_def.as_deref(),
+            pe.pe.output_def.as_deref(),
             Some(std::path::Path::new("app.def"))
         );
-        assert!(pe.export_all_symbols);
-        assert!(!pe.pe_large_address_aware);
+        assert!(pe.pe.export_all_symbols);
+        assert!(!pe.pe.large_address_aware);
     }
 
     #[test]
@@ -926,7 +930,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(
-            args.pe_exports,
+            args.pe.exports,
             [
                 "public=internal,@7,DATA",
                 "forwarded=KERNEL32.GetCurrentProcessId",
@@ -934,7 +938,7 @@ mod tests {
             ]
         );
         assert_eq!(paths(&args), ["F:/tmp/exports.txt", "F:/tmp/input.obj"]);
-        assert_eq!(args.pe_definitions, [PathBuf::from("/tmp/exports.txt")]);
+        assert_eq!(args.pe.definitions, [PathBuf::from("/tmp/exports.txt")]);
         assert!(p(&["/EXPORT:", "o.obj"]).is_err());
         assert!(p(&["/DEF:", "o.obj"]).is_err());
         assert!(p(&["--export=", "o.obj"]).is_err());

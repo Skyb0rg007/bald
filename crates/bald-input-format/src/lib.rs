@@ -74,12 +74,11 @@ fn is_module_definition_path(path: &std::path::Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("def"))
 }
 
-pub fn is_module_definition_input(args: &args::Args, path: &std::path::Path) -> bool {
-    is_module_definition_path(path)
-        || args
-            .pe_definitions
-            .iter()
-            .any(|definition| definition == path)
+pub fn is_module_definition_input(
+    definitions: &[std::path::PathBuf],
+    path: &std::path::Path,
+) -> bool {
+    is_module_definition_path(path) || definitions.iter().any(|definition| definition == path)
 }
 
 /// Determine the backend once. Archives are skipped while looking for an
@@ -94,7 +93,7 @@ pub fn detect(args: &args::Args) -> InputFormat {
             args::InputKind::Lib(_) => continue,
             args::InputKind::File(path) => std::path::Path::new(path),
         };
-        if is_module_definition_input(args, path) {
+        if is_module_definition_input(&args.pe.definitions, path) {
             saw_module_definition = true;
             continue;
         }

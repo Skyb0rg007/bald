@@ -423,16 +423,25 @@ fn link(
             if defer_pool {
                 pool::install(args.threads);
             }
-            return bald_pe_driver::link(args);
+            return bald_pe_driver::link(bald_pe_driver::LinkRequest {
+                inputs: &args.inputs,
+                lib_dirs: &args.lib_dirs,
+                output: &args.output,
+                entry: &args.entry,
+                shared: args.shared,
+                image_base: args.image_base,
+                allow_multiple_definition: args.allow_multiple_def,
+                options: &args.pe,
+            });
         }
         InputFormat::Elf => {}
     }
-    if args.pdb.is_some()
-        || args.out_implib.is_some()
-        || args.output_def.is_some()
-        || args.export_all_symbols
-        || !args.pe_exports.is_empty()
-        || !args.pe_definitions.is_empty()
+    if args.pe.pdb.is_some()
+        || args.pe.out_implib.is_some()
+        || args.pe.output_def.is_some()
+        || args.pe.export_all_symbols
+        || !args.pe.exports.is_empty()
+        || !args.pe.definitions.is_empty()
     {
         anyhow::bail!(
             "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link"
