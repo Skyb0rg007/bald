@@ -11,7 +11,7 @@ use bald_layout_assign::assign_addresses;
 use bald_layout_assign::validate_elf_program_header_count;
 use bald_resolve::Resolution;
 
-pub use bald_layout_types::*;
+use bald_layout_types::*;
 
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;

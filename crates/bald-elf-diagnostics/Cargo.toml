@@ -13,8 +13,9 @@ bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-load = { path = "../bald-input-load" }
-bald-layout = { path = "../bald-layout" }
 bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-options = { path = "../bald-layout-options" }
+bald-layout-types = { path = "../bald-layout-types" }
 bald-output = { path = "../bald-output" }
 bald-reloc = { path = "../bald-reloc" }
 bald-resolve = { path = "../bald-resolve" }

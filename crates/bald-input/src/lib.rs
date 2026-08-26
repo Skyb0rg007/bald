@@ -10,18 +10,19 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
-pub use bald_input_load::*;
-pub use bald_input_materialize::*;
-pub use bald_input_name::{c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
-pub use bald_input_parse::{parse_object, parse_object_or_lto, parse_relocatable_lto_object};
-pub(crate) use bald_input_scan::scan_member_retained;
-pub use bald_input_scan::{is_bitcode, scan_lazy_symbols, scan_member};
-pub use bald_input_storage::*;
-pub use bald_input_types::*;
+use bald_input_load::*;
+use bald_input_materialize::*;
+#[cfg(test)]
+use bald_input_name::{c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
+use bald_input_parse::{parse_object, parse_object_or_lto};
+use bald_input_scan::is_bitcode;
+use bald_input_scan::scan_member_retained;
+use bald_input_storage::*;
+use bald_input_types::*;
 
-pub use bald_input_archive as archive;
-pub use bald_input_cache as cache;
-pub use bald_input_elf32 as elf32;
+use bald_input_archive as archive;
+use bald_input_cache as cache;
+use bald_input_elf32 as elf32;
 
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 

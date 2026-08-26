@@ -735,7 +735,11 @@ pub fn is_coff(data: &[u8]) -> bool {
         )
 }
 
-pub use bald_coff_archive::*;
+#[cfg(test)]
+use bald_coff_archive::{
+    ARCHIVE_MAGIC, Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE,
+    parse_short_import,
+};
 
 #[cfg(test)]
 mod tests {

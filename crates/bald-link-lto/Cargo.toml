@@ -9,6 +9,10 @@ bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-input = { path = "../bald-input" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-resolve = { path = "../bald-resolve" }
 bald-version-script = { path = "../bald-version-script" }

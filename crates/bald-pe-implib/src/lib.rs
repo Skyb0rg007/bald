@@ -3,9 +3,9 @@
 //! carry the DLL and symbol names directly and are understood by lld-link,
 //! GNU-compatible tools, and bald's own archive reader.
 
-use bald_coff::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMPORT_NAME_NAME, IMPORT_NAME_ORDINAL,
-    IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
+use bald_coff::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
+use bald_coff_archive::{
+    IMPORT_NAME_NAME, IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
 };
 use bald_pe_write_types::ExportSymbol;
 

@@ -26,7 +26,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args",
+ "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-types",
  "bald-bumpalloc",
  "bald-elf-driver",
  "bald-fast-relink",
@@ -262,8 +264,9 @@ dependencies = [
  "bald-elf-reports",
  "bald-input-load",
  "bald-input-types",
- "bald-layout",
  "bald-layout-bin",
+ "bald-layout-options",
+ "bald-layout-types",
  "bald-output",
  "bald-reloc",
  "bald-resolve",
@@ -291,7 +294,10 @@ dependencies = [
  "bald-gc",
  "bald-icf",
  "bald-input",
+ "bald-input-cache",
  "bald-input-load",
+ "bald-input-materialize",
+ "bald-input-types",
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-types",
@@ -323,6 +329,8 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-input",
+ "bald-input-load",
+ "bald-input-types",
  "bald-resolve",
  "bald-version-script",
  "bytemuck",
@@ -440,7 +448,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
- "bald-layout",
+ "bald-layout-types",
  "bald-resolve",
  "rustc-hash",
 ]
@@ -698,6 +706,7 @@ dependencies = [
  "bald-args",
  "bald-args-common",
  "bald-coff",
+ "bald-coff-archive",
  "bald-elf",
  "bald-input-archive",
  "bald-input-load",
@@ -1338,6 +1347,10 @@ dependencies = [
  "bald-args-elf",
  "bald-gcc-lto-route",
  "bald-input",
+ "bald-input-load",
+ "bald-input-parse",
+ "bald-input-scan",
+ "bald-input-types",
  "bald-lto",
  "bald-resolve",
  "bald-version-script",
@@ -2130,6 +2143,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-pe",
  "bald-coff",
+ "bald-coff-archive",
  "bald-input-format",
  "bald-pe-write",
  "rustc-hash",
@@ -2147,6 +2161,7 @@ name = "bald-pe-implib"
 version = "0.1.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-archive",
  "bald-pe-write-types",
 ]
 
@@ -2202,6 +2217,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-pe-export",
  "bald-pe-import",
  "bald-pe-pdb",
@@ -2219,6 +2235,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-pe-import",
  "bald-pe-write-types",
  "rustc-hash",
@@ -2230,6 +2247,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-pe-export",
  "bald-pe-import",
  "bald-pe-write-plan",

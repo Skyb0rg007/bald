@@ -5,6 +5,7 @@ use bald_archive_extract as archive_extract;
 use bald_args_common::{Input, InputKind};
 use bald_args_pe::PeArgs;
 use bald_coff as coff;
+use bald_coff_archive as coff_archive;
 use bald_input_format::is_module_definition_input;
 use bald_pe_write as pe;
 
@@ -85,29 +86,30 @@ fn extract_coff_inputs<'a>(
     datas: &'a [Vec<u8>],
     entry: &str,
     explicit_exports: &[String],
-) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff::ShortImport>)> {
-    let mut imports: Vec<coff::ShortImport> = Vec::new();
+) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
+    let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. And member bytes by (data index, offset).
     let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
     let mut ar_member: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
-    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), coff::ShortImport> = Default::default();
+    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), coff_archive::ShortImport> =
+        Default::default();
     for (i, d) in datas.iter().enumerate() {
-        if coff::is_archive(d) {
-            let ar = coff::Archive::parse(d)?;
+        if coff_archive::is_archive(d) {
+            let ar = coff_archive::Archive::parse(d)?;
             for (name, off) in &ar.index {
                 ar_index.entry(name.clone()).or_insert((i, *off));
             }
             for (off, member) in ar.members {
                 match member {
-                    coff::Member::Import(import) => {
+                    coff_archive::Member::Import(import) => {
                         ar_import.insert((i, off), import);
                     }
-                    coff::Member::Coff(bytes) => {
+                    coff_archive::Member::Coff(bytes) => {
                         ar_member.insert((i, off), bytes);
                     }
-                    coff::Member::Meta => {}
+                    coff_archive::Member::Meta => {}
                 }
             }
         } else if coff::is_coff(d) {

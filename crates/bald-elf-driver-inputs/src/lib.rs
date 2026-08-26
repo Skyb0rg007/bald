@@ -2,10 +2,12 @@ use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_args_elf::LinkArgs;
 use bald_input as input;
+use bald_input_load::{InputContext, mmap_input};
+use bald_input_types::RawInput;
 use bald_resolve as resolve;
 
 pub fn load_just_symbols(
-    input_context: &input::InputContext<'_>,
+    input_context: &InputContext<'_>,
     paths: &[String],
 ) -> Result<Vec<(String, u64)>> {
     use bald_elf::*;
@@ -13,8 +15,8 @@ pub fn load_just_symbols(
     let mut out = Vec::new();
     for path in paths {
         let p = Path::new(path);
-        let data = input::mmap_input(input_context, p)
-            .with_context(|| format!("--just-symbols {path}"))?;
+        let data =
+            mmap_input(input_context, p).with_context(|| format!("--just-symbols {path}"))?;
         let ehdr: &Ehdr = bytemuck::from_bytes(
             data.get(..std::mem::size_of::<Ehdr>())
                 .with_context(|| format!("--just-symbols {path}: not an ELF file"))?,
@@ -105,7 +107,7 @@ pub fn write_dependency_file(
 /// chain is what keeps the check from reporting things that are perfectly
 /// resolvable, and it is walked only when the check runs.
 pub fn check_shlib_undefined(
-    input_context: &input::InputContext<'_>,
+    input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_>,
     dsos: &[bald_dynamic::SharedObject],
@@ -237,7 +239,7 @@ pub fn check_shlib_undefined(
             ));
             continue;
         };
-        let Ok(data) = input::mmap_input(input_context, &path) else {
+        let Ok(data) = mmap_input(input_context, &path) else {
             continue;
         };
         let name = path.display().to_string();
@@ -275,7 +277,7 @@ pub fn check_shlib_undefined(
 /// would cost every link that never asked.
 pub fn expand_undefined_globs(
     args: &LinkArgs<'_>,
-    lazy_symbols: impl Iterator<Item = &'static [bald_input::LazySym]>,
+    lazy_symbols: impl Iterator<Item = &'static [bald_input_types::LazySym]>,
 ) -> Vec<String> {
     let mut out = args.undefined.clone();
     if args.undefined_glob.is_empty() {
@@ -290,9 +292,9 @@ pub fn expand_undefined_globs(
     for syms in lazy_symbols {
         for sym in syms {
             let name = match sym {
-                bald_input::LazySym::Def(n)
-                | bald_input::LazySym::StrongDef(n)
-                | bald_input::LazySym::Common(n) => *n,
+                bald_input_types::LazySym::Def(n)
+                | bald_input_types::LazySym::StrongDef(n)
+                | bald_input_types::LazySym::Common(n) => *n,
                 _ => continue,
             };
             if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
@@ -315,14 +317,11 @@ pub fn expand_undefined_globs(
 /// pulling a library in at that point could extract members that change the
 /// fixpoint's own answer — a loop lld guards with a work list and bald does
 /// not have; it says so rather than half-obeying.
-pub fn dependent_library_inputs(
-    args: &LinkArgs<'_>,
-    raw: &[input::RawInput],
-) -> Result<Vec<Input>> {
+pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result<Vec<Input>> {
     if !args.dependent_libraries
         || !raw
             .iter()
-            .any(|u| matches!(u, input::RawInput::Object(o) if o.has_deplibs))
+            .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
     {
         return Ok(Vec::new());
     }
@@ -331,8 +330,8 @@ pub fn dependent_library_inputs(
     let mut from_member = false;
     for unit in raw {
         let obj = match unit {
-            input::RawInput::Object(obj) if obj.has_deplibs => obj,
-            input::RawInput::Member(m) => {
+            RawInput::Object(obj) if obj.has_deplibs => obj,
+            RawInput::Member(m) => {
                 // A member's own section table was never parsed here; the
                 // summary knows nothing about `.deplibs`. Noting the
                 // possibility is cheap and the alternative is silence.
@@ -400,9 +399,9 @@ pub fn dependent_library_inputs(
 /// Expand the `.deplibs` requests of the objects just read and append them,
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
 pub fn append_dependent_libraries(
-    input_context: &input::InputContext<'_>,
+    input_context: &InputContext<'_>,
     args: &LinkArgs<'_>,
-    raw: &mut Vec<input::RawInput>,
+    raw: &mut Vec<RawInput>,
 ) -> Result<()> {
     let extra = dependent_library_inputs(args, raw)?;
     if extra.is_empty() {

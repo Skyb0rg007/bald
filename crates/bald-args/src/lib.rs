@@ -7,8 +7,8 @@
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
-pub use bald_args_diagnostics::Diagnostics;
-pub use bald_args_types::*;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_types::*;
 
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,

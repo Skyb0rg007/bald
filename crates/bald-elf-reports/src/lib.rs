@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
 use bald_input_types as input;
-use bald_layout as layout;
+use bald_layout_types as layout;
 use bald_resolve as resolve;
 
 pub fn render_map(

@@ -7,6 +7,7 @@ mod synthetics;
 
 use anyhow::Result;
 use bald_coff::*;
+use bald_coff_archive::ShortImport;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_export as export;

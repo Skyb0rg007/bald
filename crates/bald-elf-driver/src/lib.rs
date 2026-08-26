@@ -23,7 +23,10 @@ use bald_elf_memory::{
 use bald_elf_reports::{loaded_unit_name, raw_unit_name, write_extraction_reports};
 use bald_fast_relink::{cached_fast_relink, complete_fast_relink, recent_fast_relink};
 use bald_input as input;
+use bald_input_cache as input_cache;
 use bald_input_load::InputContext;
+use bald_input_materialize as input_materialize;
+use bald_input_types as input_types;
 use bald_link_lto as lto;
 use bald_output as output;
 use bald_pool as pool;
@@ -73,7 +76,7 @@ pub fn link(
     // hashes (validated per file — see bald_input::cache) so unchanged
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
-    input::cache::set_incremental(
+    input_cache::set_incremental(
         input_context.cache(),
         args.incremental && !args.common.relocatable && args.common.icf == IcfArg::None,
     );
@@ -85,7 +88,7 @@ pub fn link(
         || args.separate_debug_file.is_some()
         || args.gdb_index
     {
-        input::cache::veto_null(input_context.cache());
+        input_cache::veto_null(input_context.cache());
     }
 
     // After one successful warm relink, a cached automatic route uses its
@@ -468,10 +471,10 @@ fn link_full_two_stage(
 }
 
 fn prepare_large_raw_archive(
-    cache: input::cache::CacheRef<'_>,
+    cache: input_cache::CacheRef<'_>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    raw: Vec<input::RawInput>,
+    raw: Vec<input_types::RawInput>,
     lto: Option<bald_lto::LtoPlugin>,
     mut route_record: Option<route::WorkloadRecord>,
     layout_prepopulate: Option<output::LayoutPrepopulate>,
@@ -479,11 +482,11 @@ fn prepare_large_raw_archive(
     let lazy_bytes: usize = raw
         .iter()
         .filter_map(|unit| match unit {
-            input::RawInput::Member(member) => Some(member.data.len()),
+            input_types::RawInput::Member(member) => Some(member.data.len()),
             _ => None,
         })
         .sum();
-    let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(raw.len()));
+    let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(raw.len()));
     let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
         bald_layout_bin::MergePipeline::new(
             raw.len(),
@@ -495,7 +498,7 @@ fn prepare_large_raw_archive(
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8)
         .then(|| bald_gc::GcPipeline::new(raw.len()));
-    let analyze = |idx: usize, obj: &'static input::ObjectFile| {
+    let analyze = |idx: usize, obj: &'static input_types::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(cache, idx, obj);
         }
@@ -514,8 +517,8 @@ fn prepare_large_raw_archive(
     let undefined = expand_undefined_globs(
         args,
         raw.iter().filter_map(|u| match u {
-            input::RawInput::Member(m) => Some(m.syms),
-            input::RawInput::Lto(u) => u.syms,
+            input_types::RawInput::Member(m) => Some(m.syms),
+            input_types::RawInput::Lto(u) => u.syms,
             _ => None,
         }),
     );
@@ -526,14 +529,14 @@ fn prepare_large_raw_archive(
             &args.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
-                .then_some(&analyze as &(dyn Fn(usize, &'static input::ObjectFile) + Sync)),
+                .then_some(&analyze as &(dyn Fn(usize, &'static input_types::ObjectFile) + Sync)),
             why.take(),
         )
     };
     let live = if let Some(gp) = gc_pipeline.as_ref() {
         rayon::join(select, || {
             raw.par_iter().enumerate().for_each(|(idx, unit)| {
-                if let input::RawInput::Object(obj) = unit {
+                if let input_types::RawInput::Object(obj) = unit {
                     gp.fill(cache, idx, obj);
                 }
             })
@@ -550,12 +553,12 @@ fn prepare_large_raw_archive(
         write_extraction_reports(args, &live, &why_records, raw.len(), &name_of)
     })?;
     timer.phase("extract");
-    let input::MaterializedInputs {
+    let input_materialize::MaterializedInputs {
         files,
         dsos,
         file_indices,
         dso_indices,
-    } = input::materialize_selected_raw(raw, &live, pre.as_ref())?;
+    } = input_materialize::materialize_selected_raw(raw, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -587,7 +590,7 @@ fn prepare_link_expanded(
     input_context: &InputContext<'_>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    raw: Vec<input::RawInput>,
+    raw: Vec<input_types::RawInput>,
     plan: PrepareLinkPlan,
 ) -> Result<PreparedLink> {
     let PrepareLinkPlan {
@@ -617,7 +620,7 @@ fn prepare_link_expanded(
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
-        input::cache::veto_null(input_context.cache());
+        input_cache::veto_null(input_context.cache());
     }
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_post_lto(&raw));
@@ -632,12 +635,12 @@ fn prepare_link_expanded(
     const DIRECT_RAW_EXTRACTION_MEMBERS: usize = 8_192;
     let raw_members = raw
         .iter()
-        .filter(|unit| matches!(unit, input::RawInput::Member(_)))
+        .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))
         .count();
     if raw_members >= DIRECT_RAW_EXTRACTION_MEMBERS
         && !raw
             .iter()
-            .any(|unit| matches!(unit, input::RawInput::Lto(_)))
+            .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
     {
         timer.phase("parse");
         return prepare_large_raw_archive(
@@ -650,7 +653,7 @@ fn prepare_link_expanded(
             layout_prepopulate,
         );
     }
-    let loaded = input::materialize_raw(raw)?;
+    let loaded = input_materialize::materialize_raw(raw)?;
     timer.phase("parse");
 
     // Phase 2: archive member extraction (reachability fixpoint over cheap
@@ -666,11 +669,11 @@ fn prepare_link_expanded(
     let lazy_bytes: usize = loaded
         .iter()
         .filter_map(|f| match f {
-            input::LoadedFile::Lazy { data, .. } => Some(data.len()),
+            input_types::LoadedFile::Lazy { data, .. } => Some(data.len()),
             _ => None,
         })
         .sum();
-    let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
+    let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(loaded.len()));
     let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
         bald_layout_bin::MergePipeline::new(
             loaded.len(),
@@ -682,7 +685,7 @@ fn prepare_link_expanded(
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8)
         .then(|| bald_gc::GcPipeline::new(loaded.len()));
-    let analyze = |idx: usize, obj: &'static input::ObjectFile| {
+    let analyze = |idx: usize, obj: &'static input_types::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(input_context.cache(), idx, obj);
         }
@@ -701,7 +704,7 @@ fn prepare_link_expanded(
     let undefined = expand_undefined_globs(
         args,
         loaded.iter().filter_map(|f| match f {
-            input::LoadedFile::Lazy { syms, .. } => Some(*syms),
+            input_types::LoadedFile::Lazy { syms, .. } => Some(*syms),
             _ => None,
         }),
     );
@@ -712,7 +715,7 @@ fn prepare_link_expanded(
             &args.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
-                .then_some(&analyze as &(dyn Fn(usize, &'static input::ObjectFile) + Sync)),
+                .then_some(&analyze as &(dyn Fn(usize, &'static input_types::ObjectFile) + Sync)),
             why.take(),
         )
     };
@@ -722,7 +725,7 @@ fn prepare_link_expanded(
     let live = if let Some(gp) = gc_pipeline.as_ref() {
         rayon::join(select, || {
             loaded.par_iter().enumerate().for_each(|(idx, f)| {
-                if let input::LoadedFile::Eager(obj) = f {
+                if let input_types::LoadedFile::Eager(obj) = f {
                     gp.fill(input_context.cache(), idx, obj);
                 }
             })
@@ -739,12 +742,12 @@ fn prepare_link_expanded(
         write_extraction_reports(args, &live, &why_records, loaded.len(), &name_of)
     })?;
     timer.phase("extract");
-    let input::MaterializedInputs {
+    let input_materialize::MaterializedInputs {
         files,
         dsos,
         file_indices,
         dso_indices,
-    } = input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
+    } = input_materialize::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }

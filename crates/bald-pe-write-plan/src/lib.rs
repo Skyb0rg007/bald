@@ -10,6 +10,7 @@ pub use bald_pe_write_types::ExportSymbol;
 
 use anyhow::{Context, Result, bail};
 use bald_coff::*;
+use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub const SUBSYSTEM_CONSOLE: u16 = 3;

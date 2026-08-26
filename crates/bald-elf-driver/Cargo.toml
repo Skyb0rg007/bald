@@ -20,7 +20,10 @@ bald-fast-relink = { path = "../bald-fast-relink" }
 bald-gc = { path = "../bald-gc" }
 bald-icf = { path = "../bald-icf" }
 bald-input = { path = "../bald-input" }
+bald-input-cache = { path = "../bald-input-cache" }
 bald-input-load = { path = "../bald-input-load" }
+bald-input-materialize = { path = "../bald-input-materialize" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout = { path = "../bald-layout" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-types = { path = "../bald-layout-types" }

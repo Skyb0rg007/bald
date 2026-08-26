@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-export = { path = "../bald-pe-export" }
 bald-pe-import = { path = "../bald-pe-import" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }

@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_coff::*;
+use bald_coff_archive::ShortImport;
 use bald_pe_write_plan::*;
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;

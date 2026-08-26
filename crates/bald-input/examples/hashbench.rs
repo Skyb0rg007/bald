@@ -21,7 +21,7 @@ fn main() {
     for _ in 0..15 {
         let t = std::time::Instant::now();
         for &off in &offsets {
-            let (_, h, c) = bald_input::c_str_hash2(&strtab, off);
+            let (_, h, c) = bald_input_name::c_str_hash2(&strtab, off);
             sink = sink.wrapping_add(h ^ c);
         }
         best = best.min(t.elapsed().as_nanos());

@@ -11,6 +11,8 @@ bald-fast-relink = { path = "../bald-fast-relink" }
 bald-version-script = { path = "../bald-version-script" }
 bald-pool = { path = "../bald-pool" }
 bald-args = { path = "../bald-args" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-types = { path = "../bald-args-types" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }

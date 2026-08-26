@@ -14,10 +14,11 @@ use std::ffi::c_int;
 use bald_args_common::{Input, InputKind};
 use bald_args_elf::LinkArgs;
 use bald_gcc_lto_route::*;
-use bald_input::{
-    InputContext, LazySym, RawInput, expand_inputs, mmap_input, parse_object,
-    parse_relocatable_lto_object, scan_lazy_symbols,
-};
+use bald_input::expand_inputs;
+use bald_input_load::{InputContext, mmap_input};
+use bald_input_parse::{parse_object, parse_relocatable_lto_object};
+use bald_input_scan::scan_lazy_symbols;
+use bald_input_types::{LazySym, RawInput};
 use bald_lto::{
     InputFdPolicy, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPO_DYN,
     LDPO_EXEC, LDPO_PIE, LDPO_REL, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF,

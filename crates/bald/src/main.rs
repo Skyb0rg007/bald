@@ -1,4 +1,6 @@
 use bald_args as args;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_types::Args;
 use bald_fast_relink::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
 use bald_output as output;
@@ -32,7 +34,7 @@ fn main() {
     // its hash (with aux-input content folded in after parse) keys the
     // null-link fast path.
     let argv: Vec<&'static str> = cmdline_args().collect();
-    let diagnostics = args::Diagnostics::default();
+    let diagnostics = Diagnostics::default();
     let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(a) => a,
         Err(e) => {
@@ -375,9 +377,9 @@ fn main() {
 
 fn link(
     input_context: &bald_input_load::InputContext<'_>,
-    diagnostics: &args::Diagnostics,
+    diagnostics: &Diagnostics,
     deferred_unlinks: &output::DeferredUnlinks,
-    args: &args::Args,
+    args: &Args,
     timer: &mut Timer,
     input_format: InputFormat,
     defer_pool: bool,
@@ -479,8 +481,8 @@ fn link(
 /// and the reproduction tar. Both are written after the link, wherever it
 /// ended.
 fn write_side_reports(
-    diagnostics: &args::Diagnostics,
-    args: &args::Args,
+    diagnostics: &Diagnostics,
+    args: &Args,
     argv: &[&'static str],
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],

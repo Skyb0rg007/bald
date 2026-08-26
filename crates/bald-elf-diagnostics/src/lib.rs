@@ -13,8 +13,8 @@ pub fn check_and_compress(
     discarded: &[Option<Vec<bool>>],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &bald_resolve::Resolution,
-    layout: &mut bald_layout::Layout,
-    opts: &bald_layout::Options<'_>,
+    layout: &mut bald_layout_types::Layout,
+    opts: &bald_layout_options::Options<'_>,
 ) -> Result<Vec<(u32, Vec<u8>)>> {
     // -y/--trace-symbol and --cref: who defines a name and who reaches for
     // it. Both are one walk over the input symbol tables, taken only when

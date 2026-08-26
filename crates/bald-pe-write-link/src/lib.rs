@@ -7,7 +7,8 @@ mod relocations;
 mod symbols;
 
 use anyhow::{Result, bail};
-use bald_coff::{CoffObject, ShortImport};
+use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{LinkOutput, PeOptions};
 use bald_pe_write_prepare::prepare;

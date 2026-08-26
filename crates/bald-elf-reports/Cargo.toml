@@ -9,6 +9,6 @@ anyhow.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout = { path = "../bald-layout" }
+bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve = { path = "../bald-resolve" }
 rustc-hash.workspace = true

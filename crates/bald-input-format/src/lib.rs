@@ -2,6 +2,7 @@
 
 use bald_args_common::{Input, InputKind};
 use bald_coff as coff;
+use bald_coff_archive as coff_archive;
 use bald_input_archive as archive;
 #[cfg(test)]
 use bald_macho as macho;
@@ -58,11 +59,11 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
     // A short-import member is unmistakably COFF but is not itself a COFF
     // object. Regular import libraries can consist entirely of these records.
     if !thin
-        && let Ok(archive) = coff::Archive::parse(data)
+        && let Ok(archive) = coff_archive::Archive::parse(data)
         && archive
             .members
             .iter()
-            .any(|(_, member)| matches!(member, coff::Member::Import(_)))
+            .any(|(_, member)| matches!(member, coff_archive::Member::Import(_)))
     {
         return Some(InputFormat::Coff);
     }
@@ -186,7 +187,7 @@ mod input_format_tests {
         short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
         short_import[6..8].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         short_import[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
-        short_import[18..20].copy_from_slice(&(coff::IMPORT_NAME_NAME << 2).to_le_bytes());
+        short_import[18..20].copy_from_slice(&(coff_archive::IMPORT_NAME_NAME << 2).to_le_bytes());
         short_import[20..].copy_from_slice(names);
         assert_eq!(archived_format(&short_import), InputFormat::Coff);
     }
