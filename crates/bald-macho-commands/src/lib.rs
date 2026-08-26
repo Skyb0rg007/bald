@@ -97,7 +97,7 @@ pub struct CommandLinkedit {
 
 pub fn write_header_and_commands(
     out: &mut [u8],
-    c: &CommandInputs,
+    commands: &CommandInputs,
     out_secs: &[OutSec],
     text_out: &[usize],
     _data_out: &[usize],
@@ -106,57 +106,64 @@ pub fn write_header_and_commands(
         header,
         segments,
         linkedit,
-    } = c;
-    // dyld installs the real thread-local accessor only for images that
-    // ADVERTISE descriptors. Emitting a correct __thread_vars section is not
-    // enough: without this flag dyld never walks it, every descriptor keeps
-    // the __tlv_bootstrap placeholder, and the first access aborts in
-    // _tlv_bootstrap_error. ld64 sets it whenever such a section exists.
+    } = commands;
+    let mach_header = build_mach_header(header, segments, linkedit, out_secs);
+    out[..32].copy_from_slice(bytemuck::bytes_of(&mach_header));
+
+    let mut offset = 32;
+    write_segment_commands(out, &mut offset, header, segments, out_secs, text_out);
+    write_dyld_commands(out, &mut offset, header, linkedit);
+    write_symbol_commands(out, &mut offset, linkedit);
+    write_dylib_identity(out, &mut offset, header);
+
+    if header.dylib {
+        write_dependencies(out, &mut offset, header);
+    }
+
+    write_function_starts(out, &mut offset, linkedit);
+    write_uuid_and_build_version(out, &mut offset, header);
+
+    if header.dynamic_exe {
+        write_dynamic_executable_commands(out, &mut offset, header, segments);
+    } else if !header.dylib {
+        write_unix_thread(out, &mut offset, header.arch, segments.entry_addr);
+    }
+
+    write_code_signature(out, &mut offset, linkedit);
+}
+
+fn build_mach_header(
+    header: &CommandHeader<'_>,
+    segments: &CommandSegments,
+    linkedit: &CommandLinkedit,
+    out_secs: &[OutSec],
+) -> MachHeader64 {
+    // dyld only installs the real thread-local accessor for images advertising
+    // descriptors, even when the section contents themselves are correct.
     let has_tlv = out_secs
         .iter()
-        .any(|s| s.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
+        .any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
     let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 };
 
-    // The counts below assume ONE data segment, which was true when __DATA
-    // was the only one. The adjustment is SIGNED: splitting out __DATA_CONST
-    // adds a command, and an image with no data at all — which happens, and
-    // which several tests link — now emits none where the count still
-    // expected one.
-    //
-    // Getting this wrong does not truncate the file; the later commands are
-    // still written. It makes everything after them invisible, including
-    // LC_CODE_SIGNATURE, and arm64 kills an unsigned image with no
-    // diagnostic. Counting one too MANY is just as bad in the other
-    // direction: dyld reads whatever follows as a load command.
-    let seg_delta = segments.data_segs.len() as i64 - 1;
-    let adjust = |n: u32| -> u32 { (n as i64 + seg_delta).max(0) as u32 };
-
-    // Every command set also ends with LC_CODE_SIGNATURE (+1).
-    // -flat_namespace: dyld resolves by name across every loaded image, which
-    // is precisely what MH_TWOLEVEL says the image does NOT do.
+    // The historical command counts assumed one data segment. The signed
+    // adjustment also handles images with no data segment at all.
+    let segment_delta = segments.data_segs.len() as i64 - 1;
+    let adjust = |count: u32| (count as i64 + segment_delta).max(0) as u32;
     let two_level = if header.flat_namespace {
         0
     } else {
         MH_TWOLEVEL
     };
+
     let (filetype, flags, ncmds) = if header.dylib {
-        // TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, ID_DYLIB, BUILD,
-        // CODE_SIGNATURE, and one LC_LOAD_DYLIB per dependency. A dylib with
-        // no undefined symbols keeps MH_NOUNDEFS; imports clear it.
         let flags = if linkedit.nundef == 0 {
             MH_NOUNDEFS | MH_DYLDLINK | two_level
         } else {
             MH_DYLDLINK | two_level
         } | tlv_flag;
-        // +1 when chained: LC_DYLD_INFO_ONLY is one command, the chained
-        // scheme is two (fixups + exports trie). Getting this wrong does not
-        // truncate the file — the later commands are still written — it makes
-        // everything after them INVISIBLE, including LC_CODE_SIGNATURE, and
-        // arm64 kills an unsigned image with no diagnostic.
         (
             if header.bundle { MH_BUNDLE } else { MH_DYLIB },
             flags,
-            // A bundle omits LC_ID_DYLIB.
             adjust(
                 11 - header.bundle as u32
                     + header.chained as u32
@@ -165,8 +172,6 @@ pub fn write_header_and_commands(
             ),
         )
     } else if header.dynamic_exe {
-        // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
-        // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
             MH_DYLDLINK | two_level | MH_PIE | tlv_flag,
@@ -178,10 +183,10 @@ pub fn write_header_and_commands(
             ),
         )
     } else {
-        // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
-        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(10u32 + 1))
+        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(11))
     };
-    let hdr = MachHeader64 {
+
+    MachHeader64 {
         magic: MH_MAGIC_64,
         cputype: header.cputype,
         cpusubtype: header.cpusubtype,
@@ -190,14 +195,19 @@ pub fn write_header_and_commands(
         sizeofcmds: segments.sizeofcmds,
         flags,
         reserved: 0,
-    };
-    out[..32].copy_from_slice(bytemuck::bytes_of(&hdr));
+    }
+}
 
-    let mut off = 32usize;
-
-    // __PAGEZERO (executables only).
+fn write_segment_commands(
+    out: &mut [u8],
+    offset: &mut usize,
+    header: &CommandHeader<'_>,
+    segments: &CommandSegments,
+    out_secs: &[OutSec],
+    text_out: &[usize],
+) {
     if !header.dylib {
-        let pz = SegmentCommand64 {
+        let page_zero = SegmentCommand64 {
             cmd: LC_SEGMENT_64,
             cmdsize: 72,
             segname: to_name16("__PAGEZERO"),
@@ -210,13 +220,12 @@ pub fn write_header_and_commands(
             nsects: 0,
             flags: 0,
         };
-        put(out, &mut off, bytemuck::bytes_of(&pz));
+        put(out, offset, bytemuck::bytes_of(&page_zero));
     }
 
-    // __TEXT (with sections).
     write_segment_with_sects(
         out,
-        &mut off,
+        offset,
         out_secs,
         &SegmentInputs {
             name: "__TEXT",
@@ -231,28 +240,26 @@ pub fn write_header_and_commands(
         },
     );
 
-    // The data segments, each with its own sections and protections.
-    for seg in &segments.data_segs {
+    for segment in &segments.data_segs {
         write_segment_with_sects(
             out,
-            &mut off,
+            offset,
             out_secs,
             &SegmentInputs {
-                name: &seg.name,
-                vmaddr: seg.vmaddr,
-                vmsize: seg.vmsize,
-                fileoff: seg.fileoff,
-                filesize: seg.filesize,
-                maxprot: seg.maxprot,
-                initprot: seg.initprot,
-                flags: seg.flags,
-                members: &seg.members,
+                name: &segment.name,
+                vmaddr: segment.vmaddr,
+                vmsize: segment.vmsize,
+                fileoff: segment.fileoff,
+                filesize: segment.filesize,
+                maxprot: segment.maxprot,
+                initprot: segment.initprot,
+                flags: segment.flags,
+                members: &segment.members,
             },
         );
     }
 
-    // __LINKEDIT.
-    let le = SegmentCommand64 {
+    let linkedit = SegmentCommand64 {
         cmd: LC_SEGMENT_64,
         cmdsize: 72,
         segname: to_name16("__LINKEDIT"),
@@ -265,13 +272,19 @@ pub fn write_header_and_commands(
         nsects: 0,
         flags: 0,
     };
-    put(out, &mut off, bytemuck::bytes_of(&le));
+    put(out, offset, bytemuck::bytes_of(&linkedit));
+}
 
-    // dyld metadata: either the classic opcode streams in one LC_DYLD_INFO_ONLY,
-    // or the two linkedit_data_commands the chained scheme uses. Both commands
-    // are emitted in the chained case even when the exports trie is empty, so
-    // the command count matches what sizeofcmds reserved.
-    if (header.dylib || header.dynamic_exe) && header.chained {
+fn write_dyld_commands(
+    out: &mut [u8],
+    offset: &mut usize,
+    header: &CommandHeader<'_>,
+    linkedit: &CommandLinkedit,
+) {
+    if !(header.dylib || header.dynamic_exe) {
+        return;
+    }
+    if header.chained {
         for (cmd, dataoff, size) in [
             (
                 LC_DYLD_CHAINED_FIXUPS,
@@ -284,47 +297,48 @@ pub fn write_header_and_commands(
                 linkedit.export_size,
             ),
         ] {
-            let ld = LinkeditDataCommand {
+            let command = LinkeditDataCommand {
                 cmd,
                 cmdsize: LINKEDIT_DATA_CMD_SIZE,
                 dataoff: if size > 0 { dataoff } else { 0 },
                 datasize: size,
             };
-            put(out, &mut off, bytemuck::bytes_of(&ld));
+            put(out, offset, bytemuck::bytes_of(&command));
         }
-    }
-    if (header.dylib || header.dynamic_exe) && !header.chained {
-        let di = DyldInfoCommand {
-            cmd: LC_DYLD_INFO_ONLY,
-            cmdsize: DYLD_INFO_CMD_SIZE,
-            rebase_off: if linkedit.rebase_size > 0 {
-                linkedit.rebase_off
-            } else {
-                0
-            },
-            rebase_size: linkedit.rebase_size,
-            bind_off: if linkedit.bind_size > 0 {
-                linkedit.bind_off
-            } else {
-                0
-            },
-            bind_size: linkedit.bind_size,
-            weak_bind_off: 0,
-            weak_bind_size: 0,
-            lazy_bind_off: 0,
-            lazy_bind_size: 0,
-            export_off: if linkedit.export_size > 0 {
-                linkedit.export_off
-            } else {
-                0
-            },
-            export_size: linkedit.export_size,
-        };
-        put(out, &mut off, bytemuck::bytes_of(&di));
+        return;
     }
 
-    // LC_SYMTAB.
-    let st = SymtabCommand {
+    let command = DyldInfoCommand {
+        cmd: LC_DYLD_INFO_ONLY,
+        cmdsize: DYLD_INFO_CMD_SIZE,
+        rebase_off: if linkedit.rebase_size > 0 {
+            linkedit.rebase_off
+        } else {
+            0
+        },
+        rebase_size: linkedit.rebase_size,
+        bind_off: if linkedit.bind_size > 0 {
+            linkedit.bind_off
+        } else {
+            0
+        },
+        bind_size: linkedit.bind_size,
+        weak_bind_off: 0,
+        weak_bind_size: 0,
+        lazy_bind_off: 0,
+        lazy_bind_size: 0,
+        export_off: if linkedit.export_size > 0 {
+            linkedit.export_off
+        } else {
+            0
+        },
+        export_size: linkedit.export_size,
+    };
+    put(out, offset, bytemuck::bytes_of(&command));
+}
+
+fn write_symbol_commands(out: &mut [u8], offset: &mut usize, linkedit: &CommandLinkedit) {
+    let symtab = SymtabCommand {
         cmd: LC_SYMTAB,
         cmdsize: SYMTAB_CMD_SIZE,
         symoff: linkedit.symoff,
@@ -332,11 +346,9 @@ pub fn write_header_and_commands(
         stroff: linkedit.stroff,
         strsize: linkedit.strsize,
     };
-    put(out, &mut off, bytemuck::bytes_of(&st));
+    put(out, offset, bytemuck::bytes_of(&symtab));
 
-    // LC_DYSYMTAB: defined externals then undefined imports; the indirect
-    // symbol table backs __stubs/__got.
-    let dst = DysymtabCommand {
+    let dysymtab = DysymtabCommand {
         cmd: LC_DYSYMTAB,
         cmdsize: DYSYMTAB_CMD_SIZE,
         ilocalsym: 0,
@@ -362,79 +374,75 @@ pub fn write_header_and_commands(
         locreloff: 0,
         nlocrel: 0,
     };
-    put(out, &mut off, bytemuck::bytes_of(&dst));
+    put(out, offset, bytemuck::bytes_of(&dysymtab));
+}
 
-    // LC_ID_DYLIB (dylibs): the install name other images record as NEEDED.
-    // A bundle has none — nothing links against it, it is dlopen'd by path.
-    if header.dylib && !header.bundle {
-        let name = header.install_name.as_bytes();
-        let cmdsize = align_u32(24 + name.len() as u32 + 1, 8);
-        let idc = DylibCommand {
-            cmd: LC_ID_DYLIB,
-            cmdsize,
-            name_off: 24,
-            timestamp: 1,
-            current_version: header.current_version.unwrap_or(0x1_0000),
-            compatibility_version: header.compatibility_version.unwrap_or(0x1_0000),
-        };
-        put(out, &mut off, bytemuck::bytes_of(&idc));
-        put(out, &mut off, name);
-        // Pad the name to cmdsize with NULs.
-        let pad = cmdsize as usize - 24 - name.len();
-        for _ in 0..pad {
-            out[off] = 0;
-            off += 1;
-        }
+fn write_dylib_identity(out: &mut [u8], offset: &mut usize, header: &CommandHeader<'_>) {
+    if !header.dylib || header.bundle {
+        return;
     }
+    let name = header.install_name.as_bytes();
+    let cmdsize = align_u32(24 + name.len() as u32 + 1, 8);
+    let command = DylibCommand {
+        cmd: LC_ID_DYLIB,
+        cmdsize,
+        name_off: 24,
+        timestamp: 1,
+        current_version: header.current_version.unwrap_or(0x1_0000),
+        compatibility_version: header.compatibility_version.unwrap_or(0x1_0000),
+    };
+    put(out, offset, bytemuck::bytes_of(&command));
+    put_padded_string(out, offset, name, cmdsize as usize - 24);
+}
 
-    // LC_LOAD_DYLIB per dependency (dylibs; dynamic executables emit theirs
-    // alongside the dyld/main commands below).
-    if header.dylib {
-        for (i, dep) in header.dylib_names.iter().enumerate() {
-            put_load_dylib_kind(
-                out,
-                &mut off,
-                dep,
-                header.weak_dylibs.get(i).copied().unwrap_or(false),
-                header
-                    .dylib_versions
-                    .get(i)
-                    .copied()
-                    .unwrap_or((0x1_0000, 0x1_0000)),
-            );
-        }
-        for rp in &header.rpaths {
-            put_rpath(out, &mut off, rp);
-        }
+fn write_dependencies(out: &mut [u8], offset: &mut usize, header: &CommandHeader<'_>) {
+    for (index, dependency) in header.dylib_names.iter().enumerate() {
+        put_load_dylib_kind(
+            out,
+            offset,
+            dependency,
+            header.weak_dylibs.get(index).copied().unwrap_or(false),
+            header
+                .dylib_versions
+                .get(index)
+                .copied()
+                .unwrap_or((0x1_0000, 0x1_0000)),
+        );
     }
-
-    // LC_FUNCTION_STARTS: emitted always, as ld64 does, so a stripped image
-    // can still be symbolicated. Empty is legal and means "no functions".
-    {
-        let fs = LinkeditDataCommand {
-            cmd: LC_FUNCTION_STARTS,
-            cmdsize: LINKEDIT_DATA_CMD_SIZE,
-            dataoff: if linkedit.func_starts_size > 0 {
-                linkedit.func_starts_off
-            } else {
-                0
-            },
-            datasize: linkedit.func_starts_size,
-        };
-        put(out, &mut off, bytemuck::bytes_of(&fs));
+    for rpath in &header.rpaths {
+        put_rpath(out, offset, rpath);
     }
+}
 
-    // LC_UUID, written as zeros here and filled in once the image is complete
-    // — the UUID is a digest OF the image, so it cannot be known yet. dyld
-    // identifies images by it, and without one a crash report says
-    // "<no uuid>" and cannot symbolicate.
-    put(out, &mut off, &LC_UUID.to_le_bytes());
-    put(out, &mut off, &UUID_CMD_SIZE.to_le_bytes());
-    put(out, &mut off, &[0u8; 16]);
+fn put_padded_string(out: &mut [u8], offset: &mut usize, value: &[u8], field_size: usize) {
+    put(out, offset, value);
+    for _ in value.len()..field_size {
+        out[*offset] = 0;
+        *offset += 1;
+    }
+}
 
-    // LC_BUILD_VERSION, supplied by the compiler driver's -platform_version.
+fn write_function_starts(out: &mut [u8], offset: &mut usize, linkedit: &CommandLinkedit) {
+    let command = LinkeditDataCommand {
+        cmd: LC_FUNCTION_STARTS,
+        cmdsize: LINKEDIT_DATA_CMD_SIZE,
+        dataoff: if linkedit.func_starts_size > 0 {
+            linkedit.func_starts_off
+        } else {
+            0
+        },
+        datasize: linkedit.func_starts_size,
+    };
+    put(out, offset, bytemuck::bytes_of(&command));
+}
+
+fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &CommandHeader<'_>) {
+    put(out, offset, &LC_UUID.to_le_bytes());
+    put(out, offset, &UUID_CMD_SIZE.to_le_bytes());
+    put(out, offset, &[0; 16]);
+
     let (platform, minos, sdk) = header.platform_version;
-    let bv = BuildVersionCommand {
+    let command = BuildVersionCommand {
         cmd: LC_BUILD_VERSION,
         cmdsize: BUILD_VERSION_CMD_SIZE,
         platform,
@@ -442,102 +450,77 @@ pub fn write_header_and_commands(
         sdk,
         ntools: 0,
     };
-    put(out, &mut off, bytemuck::bytes_of(&bv));
+    put(out, offset, bytemuck::bytes_of(&command));
+}
 
-    // Dynamic executable: dyld path, load dylibs, and the LC_MAIN entry.
-    if header.dynamic_exe {
-        // LC_LOAD_DYLINKER: /usr/lib/dyld.
-        const DYLD_PATH: &str = "/usr/lib/dyld";
-        let name = DYLD_PATH.as_bytes();
-        let cmdsize = align_u32(12 + name.len() as u32 + 1, 8);
-        let dl = DylinkerCommand {
-            cmd: LC_LOAD_DYLINKER,
-            cmdsize,
-            name_off: 12,
-        };
-        put(out, &mut off, bytemuck::bytes_of(&dl));
-        put(out, &mut off, name);
-        for _ in 0..(cmdsize as usize - 12 - name.len()) {
-            out[off] = 0;
-            off += 1;
-        }
+fn write_dynamic_executable_commands(
+    out: &mut [u8],
+    offset: &mut usize,
+    header: &CommandHeader<'_>,
+    segments: &CommandSegments,
+) {
+    const DYLD_PATH: &str = "/usr/lib/dyld";
+    let name = DYLD_PATH.as_bytes();
+    let cmdsize = align_u32(12 + name.len() as u32 + 1, 8);
+    let dylinker = DylinkerCommand {
+        cmd: LC_LOAD_DYLINKER,
+        cmdsize,
+        name_off: 12,
+    };
+    put(out, offset, bytemuck::bytes_of(&dylinker));
+    put_padded_string(out, offset, name, cmdsize as usize - 12);
 
-        // LC_MAIN: entry as a file offset from the __TEXT segment start.
-        let main = EntryPointCommand {
-            cmd: LC_MAIN,
-            cmdsize: MAIN_CMD_SIZE,
-            entryoff: segments.entry_addr - segments.base,
-            stacksize: 0,
-        };
-        put(out, &mut off, bytemuck::bytes_of(&main));
+    let main = EntryPointCommand {
+        cmd: LC_MAIN,
+        cmdsize: MAIN_CMD_SIZE,
+        entryoff: segments.entry_addr - segments.base,
+        stacksize: 0,
+    };
+    put(out, offset, bytemuck::bytes_of(&main));
+    write_dependencies(out, offset, header);
+}
 
-        // LC_LOAD_DYLIB per dependency (ordinal = position in this list).
-        for (i, dep) in header.dylib_names.iter().enumerate() {
-            put_load_dylib_kind(
-                out,
-                &mut off,
-                dep,
-                header.weak_dylibs.get(i).copied().unwrap_or(false),
-                header
-                    .dylib_versions
-                    .get(i)
-                    .copied()
-                    .unwrap_or((0x1_0000, 0x1_0000)),
-            );
-        }
-        // LC_RPATH after them: dyld reads the whole list regardless of order,
-        // and keeping the dylibs contiguous keeps their ordinals obvious.
-        for rp in &header.rpaths {
-            put_rpath(out, &mut off, rp);
-        }
-    }
-
-    // LC_UNIXTHREAD (static executables only): initial register state, pc.
-    if !header.dylib && !header.dynamic_exe {
-        let mut thread = Vec::new();
-        thread.extend_from_slice(&LC_UNIXTHREAD.to_le_bytes());
-        match header.arch {
-            Arch::Arm64 => {
-                let ts_size = 8 + 8 + ARM_THREAD_STATE64_COUNT * 4;
-                thread.extend_from_slice(&ts_size.to_le_bytes());
-                thread.extend_from_slice(&ARM_THREAD_STATE64.to_le_bytes());
-                thread.extend_from_slice(&ARM_THREAD_STATE64_COUNT.to_le_bytes());
-                // 34 u64: x0..x28, fp, lr, sp, pc, cpsr(+pad); pc is #32.
-                let mut regs = [0u64; 33];
-                regs[32] = segments.entry_addr;
-                for r in regs {
-                    thread.extend_from_slice(&r.to_le_bytes());
-                }
-                thread.extend_from_slice(&0u32.to_le_bytes()); // cpsr
-                thread.extend_from_slice(&0u32.to_le_bytes()); // pad
+fn write_unix_thread(out: &mut [u8], offset: &mut usize, arch: Arch, entry_addr: u64) {
+    let mut thread = Vec::new();
+    thread.extend_from_slice(&LC_UNIXTHREAD.to_le_bytes());
+    match arch {
+        Arch::Arm64 => {
+            let state_size = 8 + 8 + ARM_THREAD_STATE64_COUNT * 4;
+            thread.extend_from_slice(&state_size.to_le_bytes());
+            thread.extend_from_slice(&ARM_THREAD_STATE64.to_le_bytes());
+            thread.extend_from_slice(&ARM_THREAD_STATE64_COUNT.to_le_bytes());
+            let mut registers = [0u64; 33];
+            registers[32] = entry_addr;
+            for register in registers {
+                thread.extend_from_slice(&register.to_le_bytes());
             }
-            Arch::X86_64 => {
-                let ts_size = 8 + 8 + X86_THREAD_STATE64_COUNT * 4;
-                thread.extend_from_slice(&ts_size.to_le_bytes());
-                thread.extend_from_slice(&X86_THREAD_STATE64.to_le_bytes());
-                thread.extend_from_slice(&X86_THREAD_STATE64_COUNT.to_le_bytes());
-                // 21 u64: rax..r15 (16), rip(16), rflags, cs, fs, gs; rip is #16.
-                let mut regs = [0u64; 21];
-                regs[16] = segments.entry_addr;
-                for r in regs {
-                    thread.extend_from_slice(&r.to_le_bytes());
-                }
+            thread.extend_from_slice(&0u32.to_le_bytes());
+            thread.extend_from_slice(&0u32.to_le_bytes());
+        }
+        Arch::X86_64 => {
+            let state_size = 8 + 8 + X86_THREAD_STATE64_COUNT * 4;
+            thread.extend_from_slice(&state_size.to_le_bytes());
+            thread.extend_from_slice(&X86_THREAD_STATE64.to_le_bytes());
+            thread.extend_from_slice(&X86_THREAD_STATE64_COUNT.to_le_bytes());
+            let mut registers = [0u64; 21];
+            registers[16] = entry_addr;
+            for register in registers {
+                thread.extend_from_slice(&register.to_le_bytes());
             }
         }
-        put(out, &mut off, &thread);
     }
+    put(out, offset, &thread);
+}
 
-    // LC_CODE_SIGNATURE (last): points at the ad-hoc signature in __LINKEDIT.
-    let cs = LinkeditDataCommand {
+fn write_code_signature(out: &mut [u8], offset: &mut usize, linkedit: &CommandLinkedit) {
+    let command = LinkeditDataCommand {
         cmd: LC_CODE_SIGNATURE,
         cmdsize: LINKEDIT_DATA_CMD_SIZE,
         dataoff: linkedit.code_sig_off,
         datasize: linkedit.code_sig_size,
     };
-    put(out, &mut off, bytemuck::bytes_of(&cs));
+    put(out, offset, bytemuck::bytes_of(&command));
 }
-
-/// Values and member sections for one `LC_SEGMENT_64` command.
 pub struct SegmentInputs<'a> {
     pub name: &'a str,
     pub vmaddr: u64,
