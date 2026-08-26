@@ -5,7 +5,9 @@ use bald_elf::{SHF_TLS, SHT_NOBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_order::align_up;
 use bald_layout_script_output::{match_cmd, region_fits};
-use bald_layout_script_state::{Event, LayoutEnv, PassInputs, PassResult, Region};
+use bald_layout_script_state::{
+    Event, LayoutEnv, PassInputs, PassResult, Region, evaluate_memory_regions,
+};
 use bald_layout_script_types::ReplayOut;
 use bald_layout_types::Placement;
 use bald_script_expr::Expr;
@@ -73,7 +75,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
             })
             .collect();
         Ok(Self {
-            regions: initialize_regions(sections, inputs.layout.page)?,
+            regions: evaluate_memory_regions(sections, inputs.layout.page)?,
             body_assignments,
             symbols: FxHashMap::default(),
             replay: Vec::new(),
@@ -506,29 +508,6 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
             self.assertion_failures.into_inner(),
         )
     }
-}
-
-fn initialize_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
-    let environment = bald_script_expr::ConstEnv {
-        max_page_size: page,
-        common_page_size: 0x1000,
-    };
-    sections
-        .regions()
-        .iter()
-        .map(|region| {
-            let origin = bald_script_expr::eval(&region.origin, &environment)
-                .map_err(|message| anyhow::anyhow!("memory region `{}`: {message}", region.name))?;
-            let length = bald_script_expr::eval(&region.length, &environment)
-                .map_err(|message| anyhow::anyhow!("memory region `{}`: {message}", region.name))?;
-            Ok(Region {
-                name: region.name.clone(),
-                origin,
-                length,
-                cursor: origin,
-            })
-        })
-        .collect()
 }
 
 fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {

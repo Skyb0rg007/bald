@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::*;
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_state::{LayoutEnv, ObjSym, Region};
+use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::ehdr_size;
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -191,23 +191,7 @@ pub fn data_writes(
     if sites.is_empty() {
         return Ok(Vec::new());
     }
-    let cenv = bald_script_expr::ConstEnv {
-        max_page_size: page,
-        common_page_size: 0x1000,
-    };
-    let regions: Vec<Region> = sc
-        .regions()
-        .iter()
-        .map(|r| {
-            let origin = bald_script_expr::eval(&r.origin, &cenv).unwrap_or(0);
-            Ok(Region {
-                name: r.name.clone(),
-                origin,
-                length: bald_script_expr::eval(&r.length, &cenv).unwrap_or(0),
-                cursor: origin,
-            })
-        })
-        .collect::<Result<_>>()?;
+    let regions = evaluate_memory_regions(sc, page)?;
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     // Data commands by id, in one pass over the script.

@@ -1,5 +1,6 @@
 //! Shared linker-script layout state and expression environment.
 
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_layout_merge_types::OutputSection;
@@ -110,6 +111,37 @@ pub struct Region {
     /// Next free address; the section that does not fit is an error, not an
     /// overlap discovered at run time.
     pub cursor: u64,
+}
+
+/// Evaluate the constant ORIGIN and LENGTH expressions for every MEMORY
+/// region. Layout and late data-command emission must use the same checked
+/// representation: substituting zero here can silently place bytes at the
+/// wrong address.
+pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
+    let environment = bald_script_expr::ConstEnv {
+        max_page_size: page,
+        common_page_size: 0x1000,
+    };
+    sections
+        .regions()
+        .iter()
+        .map(|region| {
+            let origin =
+                bald_script_expr::eval(&region.origin, &environment).map_err(|message| {
+                    anyhow::anyhow!("memory region `{}` ORIGIN: {message}", region.name)
+                })?;
+            let length =
+                bald_script_expr::eval(&region.length, &environment).map_err(|message| {
+                    anyhow::anyhow!("memory region `{}` LENGTH: {message}", region.name)
+                })?;
+            Ok(Region {
+                name: region.name.clone(),
+                origin,
+                length,
+                cursor: origin,
+            })
+        })
+        .collect()
 }
 
 impl Env for LayoutEnv<'_> {

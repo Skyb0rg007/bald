@@ -660,6 +660,16 @@ fn linker_script_layout_errors_name_the_script_construct() {
     );
     for (script, needle) in [
         ("SECTIONS { .t : { *(.text) } > nosuch }", "nosuch"),
+        (
+            "MEMORY { flash : ORIGIN = missing, LENGTH = 1K }\n\
+             SECTIONS { .text : { *(.text) } > flash }",
+            "memory region `flash` ORIGIN",
+        ),
+        (
+            "MEMORY { flash : ORIGIN = 0x10000, LENGTH = missing }\n\
+             SECTIONS { .text : { *(.text) } > flash }",
+            "memory region `flash` LENGTH",
+        ),
         ("SECTIONS { .t : { *(.text) } :nosuchphdr }", "nosuchphdr"),
         (
             "SECTIONS { .extra 0x50000 : { *(.rodata) } } INSERT AFTER .data;",
