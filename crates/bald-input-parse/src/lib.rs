@@ -69,14 +69,58 @@ fn object_parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut 
 /// Returns the object already arena-boxed: constructing in place spares
 /// each caller two ~150-byte `ObjectFile` moves through the
 /// `Result<Option<Self>>` rewraps (measured per-file on the profile).
-fn object_parse_impl(
-    name: &'static str,
-    data: &'static [u8],
+#[derive(Clone, Copy)]
+struct ParseOptions {
     probe_lto: bool,
     allow_slim_lto: bool,
     cache_key: Option<cache::Key>,
     prehashed_globals: Option<&'static [GsymMeta]>,
-) -> Result<Option<&'static mut ObjectFile>> {
+}
+
+#[derive(Clone, Copy)]
+struct Headers {
+    data: &'static [u8],
+    ehdr: &'static Ehdr,
+    sections: &'static [Shdr],
+    shstrtab: &'static [u8],
+}
+
+struct SectionScan {
+    symtab: Option<&'static Shdr>,
+    shndx_ext: Option<&'static Shdr>,
+    groups: Vec<u32>,
+    has_relocations: bool,
+    has_compressed: bool,
+    has_lto: bool,
+    has_linkonce: bool,
+    has_cg_profile: bool,
+    has_deplibs: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SymbolTables {
+    symbols: &'static [Sym],
+    strtab: &'static [u8],
+    shndx_ext: &'static [u32],
+    first_global: usize,
+}
+
+type CachedTables = (&'static [GsymMeta], &'static [GsymMeta], &'static [u32]);
+
+#[derive(Clone, Copy)]
+struct CacheLookup {
+    tables: Option<CachedTables>,
+    probe: u64,
+}
+
+struct ComdatTables {
+    groups: &'static [ComdatGroup],
+    order: &'static [u32],
+    offsets: &'static [u32; NAME_SHARDS + 1],
+    signatures: &'static [GsymMeta],
+}
+
+fn parse_headers(name: &str, data: &'static [u8]) -> Result<Headers> {
     // A 32-bit object becomes the 64-bit object it would have been
     // before anything below looks at it: every path from here on casts
     // the bytes into 64-bit shapes.
@@ -117,20 +161,31 @@ fn object_parse_impl(
     let sections: &'static [Shdr] =
         aligned_slice::<Shdr>(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section header table"))?;
-
-    // --- One fused walk over the section headers. This used to be five
-    // separate passes (bounds validation, symtab search, slim-LTO name
-    // probe, RELA/GROUP mapping, compressed-section scan) plus a
-    // pre-parse `.gnu.lto_*` probe by the caller; each pass re-fetched
-    // headers and names. The single sweep reads each header once and
-    // each section name at most once.
     let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
         sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
     } else {
         ehdr.e_shstrndx as usize
     };
     let shstrtab = section_data(data, sections, shstrndx, name)?;
+    Ok(Headers {
+        data,
+        ehdr,
+        sections,
+        shstrtab,
+    })
+}
 
+/// One fused walk over the section headers. This used to be five
+/// separate passes (bounds validation, symtab search, slim-LTO name
+/// probe, RELA/GROUP mapping, compressed-section scan) plus a
+/// pre-parse `.gnu.lto_*` probe by the caller; each pass re-fetched
+/// headers and names. The single sweep reads each header once and
+/// each section name at most once.
+fn scan_sections(
+    name: &str,
+    headers: Headers,
+    options: ParseOptions,
+) -> Result<Option<SectionScan>> {
     let mut symtab: Option<&Shdr> = None;
     let mut shndx_ext_hdr: Option<&Shdr> = None;
     let mut group_sections = Vec::new();
@@ -140,12 +195,12 @@ fn object_parse_impl(
     let mut has_linkonce = false;
     let mut has_cg_profile = false;
     let mut has_deplibs = false;
-    for (i, shdr) in sections.iter().enumerate() {
+    for (i, shdr) in headers.sections.iter().enumerate() {
         // `.gnu.lto_*` marks LTO intermediate representation. When the
         // caller asked for the probe (the expansion path, where a plugin
         // may claim the file), stop immediately — the bits are the
         // plugin's problem, not ours.
-        let nm = name_at(shstrtab, shdr.sh_name);
+        let nm = name_at(headers.shstrtab, shdr.sh_name);
         // Extracted archive members arrive with parser-native global
         // metadata from `scan_member`. That same header walk already
         // proved the member has no `.gnu.lto_*` section (members that do
@@ -154,8 +209,8 @@ fn object_parse_impl(
         // `.gnu.lto_` and `.gnu.linkonce.` share their first six bytes,
         // so the common case pays one comparison for both.
         if nm.starts_with(b".gnu.l") {
-            if prehashed_globals.is_none() && nm.starts_with(b".gnu.lto_") {
-                if probe_lto {
+            if options.prehashed_globals.is_none() && nm.starts_with(b".gnu.lto_") {
+                if options.probe_lto {
                     return Ok(None);
                 }
                 any_lto_name = true;
@@ -184,24 +239,36 @@ fn object_parse_impl(
         // left unchecked above.
         let fits = (shdr.sh_offset as usize)
             .checked_add(shdr.sh_size as usize)
-            .is_some_and(|end| end <= data.len());
+            .is_some_and(|end| end <= headers.data.len());
         if !fits {
             let (off, size) = (shdr.sh_offset, shdr.sh_size);
             bail!(
                 "{name}: section {i} extends past the file (offset {off}, size {size}, file size {})",
-                data.len()
+                headers.data.len()
             );
         }
     }
+    Ok(Some(SectionScan {
+        symtab,
+        shndx_ext: shndx_ext_hdr,
+        groups: group_sections,
+        has_relocations: any_rela,
+        has_compressed: any_compressed,
+        has_lto: any_lto_name,
+        has_linkonce,
+        has_cg_profile,
+        has_deplibs,
+    }))
+}
 
-    // The symbol table (at most one SHT_SYMTAB per object).
+fn parse_symbol_tables(name: &str, headers: Headers, scan: &SectionScan) -> Result<SymbolTables> {
     let mut symbols: &'static [Sym] = &[];
     let mut strtab: &'static [u8] = &[];
     let mut shndx_ext: &'static [u32] = &[];
     let mut first_global = 0usize;
-    if let Some(shdr) = symtab {
+    if let Some(shdr) = scan.symtab {
         let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
-        symbols = aligned_slice::<Sym>(data, shdr.sh_offset, count, "symbol table")
+        symbols = aligned_slice::<Sym>(headers.data, shdr.sh_offset, count, "symbol table")
             .with_context(|| format!("{name}: bad symbol table"))?;
         // sh_info is the index of the first global symbol; a malformed
         // object can set it past the table, so clamp it. Every consumer
@@ -211,10 +278,15 @@ fn object_parse_impl(
         // entry; symbols whose st_shndx is SHN_XINDEX take their real
         // index from it. Loaded before validation so XINDEX entries can
         // be bounds-checked here, making sym_shndx() infallible.
-        if let Some(xh) = shndx_ext_hdr {
+        if let Some(xh) = scan.shndx_ext {
             let count = (xh.sh_size / 4) as usize;
-            let tab = aligned_slice::<u32>(data, xh.sh_offset, count, "extended section indices")
-                .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
+            let tab = aligned_slice::<u32>(
+                headers.data,
+                xh.sh_offset,
+                count,
+                "extended section indices",
+            )
+            .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
             if tab.len() < symbols.len() {
                 bail!("{name}: SHT_SYMTAB_SHNDX shorter than the symbol table");
             }
@@ -226,11 +298,13 @@ fn object_parse_impl(
         // malformed and would panic downstream.
         if let Some((i, bad)) = symbols.iter().enumerate().find(|(i, s)| {
             if s.st_shndx == SHN_XINDEX {
-                shndx_ext.get(*i).is_none_or(|&x| x as usize >= shnum)
+                shndx_ext
+                    .get(*i)
+                    .is_none_or(|&x| x as usize >= headers.sections.len())
             } else {
                 s.st_shndx != SHN_UNDEF
                     && s.st_shndx < SHN_LORESERVE
-                    && (s.st_shndx as usize) >= shnum
+                    && (s.st_shndx as usize) >= headers.sections.len()
             }
         }) {
             bail!(
@@ -240,29 +314,51 @@ fn object_parse_impl(
                 } else {
                     bad.st_shndx as u32
                 },
-                shnum
+                headers.sections.len()
             );
         }
-        strtab = section_data(data, sections, shdr.sh_link as usize, name)?;
+        strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
     }
+    Ok(SymbolTables {
+        symbols,
+        strtab,
+        shndx_ext,
+        first_global,
+    })
+}
 
+fn reject_slim_lto(
+    name: &str,
+    symbols: SymbolTables,
+    has_lto: bool,
+    allow_slim_lto: bool,
+) -> Result<()> {
     // GCC slim LTO objects (default -flto) carry only intermediate
     // representation — the __gnu_lto_slim marker means there is no
     // machine code to link. Erroring beats silently linking an object
     // whose every function is missing. (Fat LTO objects lack the marker
     // and link fine via their machine-code sections.)
     if !allow_slim_lto
-        && any_lto_name
+        && has_lto
         && symbols
+            .symbols
             .iter()
-            .any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
+            .any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
     {
         bail!(
             "{name}: GCC LTO object with no machine code (slim LTO). \
                  bald does not run LTO; recompile with -ffat-lto-objects, or without -flto"
         );
     }
+    Ok(())
+}
 
+fn parse_relocations(
+    name: &str,
+    headers: Headers,
+    symbols: SymbolTables,
+    has_relocations: bool,
+) -> Result<(&'static [&'static [Rela]], usize)> {
     // Map each section to its RELA section so relocation application can
     // find relocations in O(1) per section. Symbol indices are validated
     // up front ONLY for relocations targeting SHF_ALLOC sections: those
@@ -274,21 +370,21 @@ fn object_parse_impl(
     // anyway, and eagerly streaming megabytes of debug relocation
     // records here just to re-check what the consumer checks measured
     // ~1M instructions and ~65k cache misses per link.
-    let relas: &'static mut [&'static [Rela]] = arena_slice(shnum, &[] as &[Rela]);
+    let relas: &'static mut [&'static [Rela]] = arena_slice(headers.sections.len(), &[] as &[Rela]);
     let mut alloc_rela_count = 0usize;
-    let nsyms = symbols.len() as u32;
-    if any_rela {
-        for shdr in sections {
+    let nsyms = symbols.symbols.len() as u32;
+    if has_relocations {
+        for shdr in headers.sections {
             if shdr.sh_type != SHT_RELA {
                 continue;
             }
             let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
             let secrelas: &'static [Rela] =
-                aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
+                aligned_slice::<Rela>(headers.data, shdr.sh_offset, count, "relocations")
                     .with_context(|| format!("{name}: bad relocation section"))?;
             let target = shdr.sh_info as usize;
-            if target < shnum
-                && sections[target].sh_flags & SHF_ALLOC != 0
+            if target < headers.sections.len()
+                && headers.sections[target].sh_flags & SHF_ALLOC != 0
                 && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms)
             {
                 bail!(
@@ -297,8 +393,8 @@ fn object_parse_impl(
                     nsyms
                 );
             }
-            if target < shnum {
-                if sections[target].sh_flags & SHF_ALLOC != 0 {
+            if target < headers.sections.len() {
+                if headers.sections[target].sh_flags & SHF_ALLOC != 0 {
                     alloc_rela_count -= relas[target].len();
                     alloc_rela_count += secrelas.len();
                 }
@@ -306,28 +402,44 @@ fn object_parse_impl(
             }
         }
     }
+    Ok((&*relas, alloc_rela_count))
+}
 
+type DecompressedSections = rustc_hash::FxHashMap<u32, (&'static [u8], u64)>;
+
+fn parse_compressed_sections(
+    name: &str,
+    headers: Headers,
+    has_compressed: bool,
+) -> Result<Option<&'static DecompressedSections>> {
     // Decompress SHF_COMPRESSED sections (compiled with -gz) up front so
     // every downstream consumer — sizing, copying, relocation offsets —
     // sees the uncompressed content the relocations were computed against.
     let mut decompressed = rustc_hash::FxHashMap::default();
-    if any_compressed {
-        for (i, shdr) in sections.iter().enumerate() {
-            let is_zdebug = name_at(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
+    if has_compressed {
+        for (i, shdr) in headers.sections.iter().enumerate() {
+            let is_zdebug = name_at(headers.shstrtab, shdr.sh_name).starts_with(b".zdebug_");
             if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
                 continue;
             }
-            let raw = section_data(data, sections, i, name)?;
+            let raw = section_data(headers.data, headers.sections, i, name)?;
             let (bytes, align) = decompress_section(raw, shdr, is_zdebug).with_context(|| {
                 format!(
                     "{name}: cannot decompress section {}",
-                    String::from_utf8_lossy(c_str(shstrtab, shdr.sh_name))
+                    String::from_utf8_lossy(c_str(headers.shstrtab, shdr.sh_name))
                 )
             })?;
             decompressed.insert(i as u32, (bytes, align));
         }
     }
-    let decompressed = (!decompressed.is_empty()).then(|| &*arena_box(decompressed));
+    Ok((!decompressed.is_empty()).then(|| &*arena_box(decompressed)))
+}
+
+fn lookup_cache(
+    headers: Headers,
+    symbols: SymbolTables,
+    cache_key: Option<cache::Key>,
+) -> CacheLookup {
     // Warm-relink cache: after the file passes every validator (size,
     // mtime_ns, table shapes, and a content probe over the whole
     // symtab), the previous link's hash tables — per-global name
@@ -335,106 +447,124 @@ fn object_parse_impl(
     // the cache mmap, skipping every c_str_hash2 scan below. Both
     // paths record their tables so the teardown child can refresh the
     // cache off the critical path.
-    let mut served: Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> = None;
+    let mut tables = None;
     let mut probe = 0u64;
     if let Some(key) = cache_key
-        && symbols.len() > first_global
+        && symbols.symbols.len() > symbols.first_global
     {
         // The probe pins the symtab (every st_name offset) AND the
         // section-name string table, so the cached name-length tables
         // below are covered by content, not just mtime.
-        probe = cache::probe_hash(bytemuck::cast_slice(symbols))
-            ^ cache::probe_hash(shstrtab).rotate_left(1);
-        served = cache::lookup(
+        probe = cache::probe_hash(bytemuck::cast_slice(symbols.symbols))
+            ^ cache::probe_hash(headers.shstrtab).rotate_left(1);
+        tables = cache::lookup(
             key,
-            data.len() as u64,
-            symbols.len() as u32,
-            first_global as u32,
-            strtab.len() as u64,
+            headers.data.len() as u64,
+            symbols.symbols.len() as u32,
+            symbols.first_global as u32,
+            symbols.strtab.len() as u64,
             probe,
         );
     }
+    CacheLookup { tables, probe }
+}
 
+fn global_symbol_metadata(
+    symbols: SymbolTables,
+    lookup: CacheLookup,
+    prehashed_globals: Option<&'static [GsymMeta]>,
+) -> &'static [GsymMeta] {
     // Name-length + deterministic route + keyed identity hash for every
     // global. Build this before COMDAT decoding: most group signatures
     // name a global symbol, so their metadata can be reused instead of
     // scanning and hashing the same long mangled name twice.
-    let gsym_meta: &'static [GsymMeta] = if symbols.len() > first_global {
-        let nglobals = symbols.len() - first_global;
-        match served {
+    if symbols.symbols.len() > symbols.first_global {
+        let nglobals = symbols.symbols.len() - symbols.first_global;
+        match lookup.tables {
             Some((m, _, _)) => m,
-            None if prehashed_globals.is_some_and(|m| m.len() == nglobals) => {
-                prehashed_globals.unwrap()
-            }
-            None => {
-                let m = arena_slice_zeroed::<GsymMeta>(nglobals);
-                for (i, sym) in symbols[first_global..].iter().enumerate() {
-                    let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
-                    m[i] = GsymMeta {
-                        len: nm.len() as u32,
-                        _pad: 0,
-                        h,
-                        c,
-                    };
+            None => match prehashed_globals {
+                Some(metadata) if metadata.len() == nglobals => metadata,
+                _ => {
+                    let m = arena_slice_zeroed::<GsymMeta>(nglobals);
+                    for (i, sym) in symbols.symbols[symbols.first_global..].iter().enumerate() {
+                        let (nm, h, c) = c_str_hash2(symbols.strtab, sym.st_name);
+                        m[i] = GsymMeta {
+                            len: nm.len() as u32,
+                            _pad: 0,
+                            h,
+                            c,
+                        };
+                    }
+                    m
                 }
-                m
-            }
+            },
         }
     } else {
         &[]
-    };
+    }
+}
 
-    let mut sig_meta: &'static [GsymMeta] = &[];
-    let (comdat_groups, comdat_order, comdat_offsets): (
-        &'static [ComdatGroup],
-        &'static [u32],
-        &'static [u32; NAME_SHARDS + 1],
-    ) = if group_sections.is_empty() {
-        (&[], &[], &COMDAT_OFFSETS_ZERO)
-    } else {
+fn parse_comdat_tables(
+    name: &str,
+    headers: Headers,
+    scan: &SectionScan,
+    symbols: SymbolTables,
+    globals: &'static [GsymMeta],
+    lookup: CacheLookup,
+) -> Result<ComdatTables> {
+    if scan.groups.is_empty() {
+        return Ok(ComdatTables {
+            groups: &[],
+            order: &[],
+            offsets: &COMDAT_OFFSETS_ZERO,
+            signatures: &[],
+        });
+    }
+    let tables = {
         let empty = ComdatGroup {
             confirm: 0,
             content: &[],
             sig_len: 0,
             shard: 0,
         };
-        let out = arena_slice(group_sections.len(), empty);
-        let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
-        let cached_sigs = served.map(|(_, s, _)| s);
+        let out = arena_slice(scan.groups.len(), empty);
+        let sig_out = arena_slice_zeroed::<GsymMeta>(scan.groups.len());
+        let cached_sigs = lookup.tables.map(|(_, signatures, _)| signatures);
         let mut shard_counts = [0u32; NAME_SHARDS];
         let mut n = 0usize;
-        for &gsec in &group_sections {
-            let shdr = &sections[gsec as usize];
+        for &gsec in &scan.groups {
+            let shdr = &headers.sections[gsec as usize];
             let count = (shdr.sh_size / 4) as usize;
-            let content = aligned_slice::<u32>(data, shdr.sh_offset, count, "section group")
-                .with_context(|| format!("{name}: bad section group"))?;
+            let content =
+                aligned_slice::<u32>(headers.data, shdr.sh_offset, count, "section group")
+                    .with_context(|| format!("{name}: bad section group"))?;
             if content.is_empty() || content[0] & GRP_COMDAT == 0 {
                 continue;
             }
             let sig_idx = shdr.sh_info as usize;
-            if sig_idx >= symbols.len() {
+            if sig_idx >= symbols.symbols.len() {
                 bail!("{name}: group signature symbol index out of range");
             }
-            let st_name = symbols[sig_idx].st_name as usize;
-            if st_name >= strtab.len() {
+            let st_name = symbols.symbols[sig_idx].st_name as usize;
+            if st_name >= symbols.strtab.len() {
                 bail!("{name}: group signature name offset out of range");
             }
             // Row n of the cached table IS the n-th emitted group —
             // the emission order is a pure function of the file
             // bytes the validators pinned down.
-            let known = cached_sigs
-                .and_then(|s| s.get(n))
-                .copied()
-                .or_else(|| (sig_idx >= first_global).then(|| gsym_meta[sig_idx - first_global]));
+            let known = cached_sigs.and_then(|s| s.get(n)).copied().or_else(|| {
+                (sig_idx >= symbols.first_global).then(|| globals[sig_idx - symbols.first_global])
+            });
             let (sig, hash, confirm) = match known.and_then(|GsymMeta { len, h, c, .. }| {
-                strtab
+                symbols
+                    .strtab
                     .get(st_name..)
                     .and_then(|rest| rest.get(..len as usize))
                     .map(|sig| (sig, h, c))
             }) {
                 Some(x) => x,
                 None => {
-                    let (nm, h, c) = c_str_hash2(strtab, symbols[sig_idx].st_name);
+                    let (nm, h, c) = c_str_hash2(symbols.strtab, symbols.symbols[sig_idx].st_name);
                     (nm, h, c)
                 }
             };
@@ -454,7 +584,6 @@ fn object_parse_impl(
             shard_counts[shard as usize] += 1;
             n += 1;
         }
-        sig_meta = &sig_out[..n];
         let mut offsets = [0u32; NAME_SHARDS + 1];
         for sh in 0..NAME_SHARDS {
             offsets[sh + 1] = offsets[sh] + shard_counts[sh];
@@ -466,63 +595,119 @@ fn object_parse_impl(
             order[cursor[sh] as usize] = gi as u32;
             cursor[sh] += 1;
         }
-        (&out[..n], &*order, &*arena_box(offsets))
-    };
-
-    let sec_name_lens: &'static [u32] = match served {
-        // The cached lengths derive from shstrtab + sh_name, both
-        // pinned by the probe; the count check is defensive.
-        Some((_, _, sl)) if sl.len() == sections.len() => sl,
-        _ => {
-            let m = arena_slice_zeroed::<u32>(sections.len());
-            for (i, shdr) in sections.iter().enumerate() {
-                m[i] = if section_name_is_lazy(shdr.sh_type) {
-                    SEC_NAME_LAZY
-                } else {
-                    c_str_static(shstrtab, shdr.sh_name).len() as u32
-                };
-            }
-            m
+        ComdatTables {
+            groups: &out[..n],
+            order: &*order,
+            offsets: &*arena_box(offsets),
+            signatures: &sig_out[..n],
         }
     };
+    Ok(tables)
+}
 
-    if let Some(key) = cache_key
-        && symbols.len() > first_global
+fn section_name_lengths(headers: Headers, lookup: CacheLookup) -> &'static [u32] {
+    match lookup.tables {
+        // The cached lengths derive from shstrtab + sh_name, both
+        // pinned by the probe; the count check is defensive.
+        Some((_, _, lengths)) if lengths.len() == headers.sections.len() => lengths,
+        _ => {
+            let lengths = arena_slice_zeroed::<u32>(headers.sections.len());
+            for (i, shdr) in headers.sections.iter().enumerate() {
+                lengths[i] = if section_name_is_lazy(shdr.sh_type) {
+                    SEC_NAME_LAZY
+                } else {
+                    c_str_static(headers.shstrtab, shdr.sh_name).len() as u32
+                };
+            }
+            lengths
+        }
+    }
+}
+
+fn record_cache(
+    key: Option<cache::Key>,
+    headers: Headers,
+    symbols: SymbolTables,
+    lookup: CacheLookup,
+    globals: &'static [GsymMeta],
+    comdats: &ComdatTables,
+    section_name_lengths: &'static [u32],
+) {
+    if let Some(key) = key
+        && symbols.symbols.len() > symbols.first_global
     {
         cache::record(&cache::ParsedFileRecord {
             key,
-            data,
-            nsyms: symbols.len() as u32,
-            first_global: first_global as u32,
-            strtab_len: strtab.len() as u64,
-            symtab_hash: probe,
-            meta: gsym_meta,
-            sig: sig_meta,
-            seclens: sec_name_lens,
-            hit: served.is_some(),
+            data: headers.data,
+            nsyms: symbols.symbols.len() as u32,
+            first_global: symbols.first_global as u32,
+            strtab_len: symbols.strtab.len() as u64,
+            symtab_hash: lookup.probe,
+            meta: globals,
+            sig: comdats.signatures,
+            seclens: section_name_lengths,
+            hit: lookup.tables.is_some(),
         });
     }
+}
+
+fn object_parse_impl(
+    name: &'static str,
+    data: &'static [u8],
+    probe_lto: bool,
+    allow_slim_lto: bool,
+    cache_key: Option<cache::Key>,
+    prehashed_globals: Option<&'static [GsymMeta]>,
+) -> Result<Option<&'static mut ObjectFile>> {
+    let options = ParseOptions {
+        probe_lto,
+        allow_slim_lto,
+        cache_key,
+        prehashed_globals,
+    };
+    let headers = parse_headers(name, data)?;
+    let Some(scan) = scan_sections(name, headers, options)? else {
+        return Ok(None);
+    };
+    let symbols = parse_symbol_tables(name, headers, &scan)?;
+    reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
+    let (relas, alloc_rela_count) =
+        parse_relocations(name, headers, symbols, scan.has_relocations)?;
+    let decompressed = parse_compressed_sections(name, headers, scan.has_compressed)?;
+    let lookup = lookup_cache(headers, symbols, options.cache_key);
+    let gsym_meta = global_symbol_metadata(symbols, lookup, options.prehashed_globals);
+    let comdats = parse_comdat_tables(name, headers, &scan, symbols, gsym_meta, lookup)?;
+    let sec_name_lens = section_name_lengths(headers, lookup);
+    record_cache(
+        options.cache_key,
+        headers,
+        symbols,
+        lookup,
+        gsym_meta,
+        &comdats,
+        sec_name_lens,
+    );
 
     Ok(Some(arena_box(ObjectFile {
         name,
-        data,
-        e_machine: ehdr.e_machine,
-        e_flags: ehdr.e_flags,
-        gnu_osabi: ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
-        has_linkonce,
-        has_cg_profile,
-        has_deplibs,
-        sections,
-        shstrtab,
-        symbols,
-        strtab,
-        shndx_ext,
-        first_global,
+        data: headers.data,
+        e_machine: headers.ehdr.e_machine,
+        e_flags: headers.ehdr.e_flags,
+        gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+        has_linkonce: scan.has_linkonce,
+        has_cg_profile: scan.has_cg_profile,
+        has_deplibs: scan.has_deplibs,
+        sections: headers.sections,
+        shstrtab: headers.shstrtab,
+        symbols: symbols.symbols,
+        strtab: symbols.strtab,
+        shndx_ext: symbols.shndx_ext,
+        first_global: symbols.first_global,
         relas,
         alloc_rela_count,
-        comdat_groups,
-        comdat_order,
-        comdat_offsets,
+        comdat_groups: comdats.groups,
+        comdat_order: comdats.order,
+        comdat_offsets: comdats.offsets,
         gsym_meta,
         sec_name_lens,
         decompressed,
