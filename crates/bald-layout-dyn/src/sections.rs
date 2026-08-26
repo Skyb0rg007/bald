@@ -1,0 +1,447 @@
+use bald_elf::*;
+use bald_layout_types::*;
+use bald_resolve::{Definition, Resolution};
+
+use crate::relocations::DynamicRelocCounts;
+
+#[derive(Clone, Copy)]
+pub(super) struct IfuncRouting {
+    pub in_jmprel: bool,
+    pub in_rela_dyn: bool,
+}
+
+impl IfuncRouting {
+    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool) -> Self {
+        let loader_present = has_dynamic_info && (shared || has_dsos);
+        Self {
+            in_jmprel: loader_present,
+            in_rela_dyn: has_dynamic_info && !loader_present,
+        }
+    }
+}
+
+pub(super) struct IfuncSections {
+    pub iplt: Option<u32>,
+    pub igot: Option<u32>,
+    pub rela_iplt: Option<u32>,
+}
+
+pub(super) struct DynamicSectionPlan {
+    pub counts: DynamicRelocCounts,
+    pub ifunc: IfuncRouting,
+    pub relr_ok: bool,
+    pub relr_hint: u64,
+    pub has_dsos: bool,
+}
+
+pub(super) fn configure_dynamic_sections(
+    info: &mut DynInfo,
+    outsecs: &mut OutSecs,
+    resolution: &Resolution,
+    got: &GotTable,
+    iplt: &IpltTable,
+    plan: DynamicSectionPlan,
+    opts: &Options,
+) {
+    let nsym = (info.dynsyms.len() + info.copy_aliases.len()) as u64 + 1;
+    let word = opts.arch.word_size();
+    let rel_bytes = if opts.arch.is_32bit() { REL32_SIZE } else { 24 };
+
+    configure_interpreter(info, outsecs, plan.has_dsos, opts);
+    configure_symbol_tables(info, outsecs, nsym, word, opts);
+    configure_version_sections(info, outsecs, nsym, word);
+
+    let tls_reloc_count = count_tls_relocations(info, resolution, got, opts.shared);
+    let use_relr = plan.relr_ok && plan.counts.relative > 0;
+    let relr_relative = if use_relr { plan.counts.relative } else { 0 };
+    let irelative_count = if plan.ifunc.in_rela_dyn {
+        iplt.keys.len() as u64
+    } else {
+        0
+    };
+    let dynamic_reloc_count = (info.glob_dat.len() + info.copies.len()) as u64
+        + tls_reloc_count
+        + (plan.counts.relative - relr_relative)
+        + irelative_count
+        + plan.counts.symbolic;
+    info.relacount = plan.counts.relative - relr_relative;
+
+    configure_dynamic_relocations(
+        info,
+        outsecs,
+        dynamic_reloc_count,
+        use_relr,
+        plan.relr_hint,
+        word,
+        rel_bytes,
+        opts,
+    );
+    configure_plt_relocations(info, outsecs, iplt, plan.ifunc, word, rel_bytes, opts);
+    let init_fini_tags = configure_init_fini(info, outsecs, resolution, opts);
+    configure_dynamic_flags(info, got, opts);
+    configure_dynamic_table(
+        info,
+        outsecs,
+        dynamic_reloc_count,
+        use_relr,
+        init_fini_tags,
+        word,
+        opts,
+    );
+}
+
+fn configure_interpreter(
+    info: &mut DynInfo,
+    outsecs: &mut OutSecs,
+    has_dsos: bool,
+    opts: &Options,
+) {
+    if !opts.shared && has_dsos {
+        info.interp_sec = Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
+        outsecs[info.interp_sec.unwrap() as usize].size = opts.interp.len() as u64 + 1;
+    }
+}
+
+fn configure_symbol_tables(
+    info: &mut DynInfo,
+    outsecs: &mut OutSecs,
+    nsym: u64,
+    word: u64,
+    opts: &Options,
+) {
+    info.dynsym_sec = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
+    let section = &mut outsecs[info.dynsym_sec as usize];
+    section.align = word;
+    section.size = nsym * sym_size(opts.arch);
+
+    info.dynstr_sec = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
+    outsecs[info.dynstr_sec as usize].size = info.dynstr.len() as u64;
+
+    if opts.hash_style != bald_args_elf::HashStyle::Gnu {
+        let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
+        let section = &mut outsecs[hash as usize];
+        section.align = word;
+        section.size = 8 + 4 * (nsym.max(1) + nsym);
+        info.hash_sec = Some(hash);
+    }
+    if opts.hash_style != bald_args_elf::HashStyle::Sysv {
+        let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
+        let section = &mut outsecs[hash as usize];
+        section.align = word;
+        section.size = 16 + word + 4 + info.gnu_hash_nexports as u64 * 4;
+        info.gnu_hash_sec = Some(hash);
+    }
+}
+
+fn configure_version_sections(info: &mut DynInfo, outsecs: &mut OutSecs, nsym: u64, word: u64) {
+    if !info.verneeds.is_empty() || !info.verdefs.is_empty() {
+        let versym = outsecs.get_sec(b".gnu.version", SHF_ALLOC, SHT_GNU_VERSYM);
+        let section = &mut outsecs[versym as usize];
+        section.align = 2;
+        section.size = nsym * 2;
+        info.gnu_version_sec = Some(versym);
+    }
+    if !info.verneeds.is_empty() {
+        let verneed = outsecs.get_sec(b".gnu.version_r", SHF_ALLOC, SHT_GNU_VERNEED);
+        let size = info
+            .verneeds
+            .iter()
+            .map(|version| 16 + version.auxes.len() as u64 * 16)
+            .sum();
+        let section = &mut outsecs[verneed as usize];
+        section.align = word;
+        section.size = size;
+        info.gnu_version_r_sec = Some(verneed);
+    }
+    if !info.verdefs.is_empty() {
+        let verdef = outsecs.get_sec(b".gnu.version_d", SHF_ALLOC, SHT_GNU_VERDEF);
+        let size = info
+            .verdefs
+            .iter()
+            .map(|version| 20 + 8 + u64::from(version.parent_name_off.is_some()) * 8)
+            .sum();
+        let section = &mut outsecs[verdef as usize];
+        section.align = 4;
+        section.size = size;
+        info.gnu_version_d_sec = Some(verdef);
+    }
+}
+
+fn count_tls_relocations(
+    info: &DynInfo,
+    resolution: &Resolution,
+    got: &GotTable,
+    shared: bool,
+) -> u64 {
+    let uses_dynsym = |target: GotTarget| {
+        matches!(target, GotTarget::Global(gidx) if matches!(
+            resolution.globals[gidx as usize].def,
+            Definition::Dynamic { .. }
+        ) || info.preemptible.contains(&gidx))
+    };
+    got.entries
+        .iter()
+        .map(|&(entry, _)| match entry {
+            GotEntry::TpOff(target) => u64::from(uses_dynsym(target) || shared),
+            GotEntry::TlsIndex(target) => 1 + u64::from(uses_dynsym(target)),
+            GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => 1,
+            GotEntry::Addr(_) => 0,
+        })
+        .sum()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn configure_dynamic_relocations(
+    info: &mut DynInfo,
+    outsecs: &mut OutSecs,
+    count: u64,
+    use_relr: bool,
+    relr_hint: u64,
+    word: u64,
+    rel_bytes: u64,
+    opts: &Options,
+) {
+    if count > 0 {
+        let (name, section_type) = if opts.arch.is_32bit() {
+            (b".rel.dyn".as_slice(), SHT_REL)
+        } else {
+            (b".rela.dyn".as_slice(), SHT_RELA)
+        };
+        let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
+        let section = &mut outsecs[index as usize];
+        section.align = word;
+        section.size = count * rel_bytes;
+        info.rela_dyn_sec = Some(index);
+    }
+    if use_relr {
+        let index = outsecs.get_sec(
+            b".relr.dyn",
+            SHF_ALLOC,
+            if opts.android_relr_tags {
+                SHT_ANDROID_RELR
+            } else {
+                SHT_RELR
+            },
+        );
+        let section = &mut outsecs[index as usize];
+        section.align = 8;
+        section.size = relr_hint;
+        info.relr_dyn_sec = Some(index);
+    }
+}
+
+fn configure_plt_relocations(
+    info: &mut DynInfo,
+    outsecs: &mut OutSecs,
+    iplt: &IpltTable,
+    routing: IfuncRouting,
+    word: u64,
+    rel_bytes: u64,
+    opts: &Options,
+) {
+    let ifunc_count = if routing.in_jmprel {
+        iplt.keys.len() as u64
+    } else {
+        0
+    };
+    if info.plt_syms.is_empty() && ifunc_count == 0 {
+        return;
+    }
+
+    let (name, section_type) = if opts.arch.is_32bit() {
+        (b".rel.plt".as_slice(), SHT_REL)
+    } else {
+        (b".rela.plt".as_slice(), SHT_RELA)
+    };
+    let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
+    let section = &mut outsecs[rela_plt as usize];
+    section.align = word;
+    section.size = (info.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
+    info.rela_plt_sec = Some(rela_plt);
+
+    if info.plt_syms.is_empty() {
+        return;
+    }
+    let plt_count = info.plt_syms.len() as u64;
+    let plt = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+    let section = &mut outsecs[plt as usize];
+    section.align = 16;
+    section.size = opts.arch.plt0_size() + plt_count * PLT_ENTRY_SIZE;
+    info.plt_sec = Some(plt);
+
+    let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let section = &mut outsecs[got_plt as usize];
+    section.align = word;
+    section.size = (opts.arch.got_plt_reserved() + plt_count) * word;
+    info.got_plt_sec = Some(got_plt);
+}
+
+fn configure_init_fini(
+    info: &mut DynInfo,
+    outsecs: &OutSecs,
+    resolution: &Resolution,
+    opts: &Options,
+) -> u64 {
+    let find = |name: &[u8]| {
+        outsecs
+            .iter()
+            .position(|section| section.name == name)
+            .map(|index| index as u32)
+    };
+    info.init_sec = find(b".init");
+    info.fini_sec = find(b".fini");
+    info.init_array_sec = find(b".init_array");
+    info.fini_array_sec = find(b".fini_array");
+
+    let defined_symbol = |name: Option<&str>| {
+        let name = name?;
+        matches!(
+            resolution.lookup(name.as_bytes())?.def,
+            Definition::Section(_) | Definition::Absolute(_)
+        )
+        .then(|| name.as_bytes().to_vec())
+    };
+    info.init_name = defined_symbol(opts.init);
+    info.fini_name = defined_symbol(opts.fini);
+
+    u64::from(info.init_name.is_some() || info.init_sec.is_some())
+        + u64::from(info.fini_name.is_some() || info.fini_sec.is_some())
+        + u64::from(info.init_array_sec.is_some()) * 2
+        + u64::from(info.fini_array_sec.is_some()) * 2
+}
+
+fn configure_dynamic_flags(info: &mut DynInfo, got: &GotTable, opts: &Options) {
+    info.dt_flags = 0;
+    if opts.now && opts.relro {
+        info.dt_flags |= DF_BIND_NOW;
+    }
+    if opts.shared && opts.bsymbolic == bald_args_elf::Bsymbolic::All && opts.dynamic_list.is_none()
+    {
+        info.dt_flags |= DF_SYMBOLIC;
+    }
+    if opts.shared
+        && got
+            .entries
+            .iter()
+            .any(|(entry, _)| matches!(entry, GotEntry::TpOff(_)))
+    {
+        info.dt_flags |= DF_STATIC_TLS;
+    }
+    info.dt_flags_1 = (u64::from(opts.pie && !opts.shared) * DF_1_PIE)
+        | (u64::from(info.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW)
+        | opts.dt_flags_1;
+    info.dt_flags |= opts.dt_flags;
+}
+
+fn configure_dynamic_table(
+    info: &mut DynInfo,
+    outsecs: &mut OutSecs,
+    dynamic_reloc_count: u64,
+    use_relr: bool,
+    init_fini_tags: u64,
+    word: u64,
+    opts: &Options,
+) {
+    info.dyn_count = info.needed_off.len() as u64
+        + 4
+        + u64::from(!opts.shared)
+        + u64::from(info.hash_sec.is_some())
+        + u64::from(info.gnu_hash_sec.is_some())
+        + u64::from(info.soname_off.is_some())
+        + u64::from(info.runpath_off.is_some())
+        + u64::from(info.audit_off.is_some())
+        + u64::from(info.depaudit_off.is_some())
+        + info.filter_offs.len() as u64
+        + info.auxiliary_offs.len() as u64
+        + init_fini_tags
+        + if dynamic_reloc_count > 0 { 3 } else { 0 }
+        + u64::from(info.relacount > 0)
+        + if use_relr { 3 } else { 0 }
+        + if info.plt_sec.is_some() { 4 } else { 0 }
+        + u64::from(info.gnu_version_sec.is_some())
+        + if info.gnu_version_r_sec.is_some() {
+            2
+        } else {
+            0
+        }
+        + if info.gnu_version_d_sec.is_some() {
+            2
+        } else {
+            0
+        }
+        + u64::from(info.dt_flags_1 != 0)
+        + u64::from(info.dt_flags != 0)
+        + 1
+        + opts.spare_dynamic_tags;
+    info.dynamic_sec = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
+    let section = &mut outsecs[info.dynamic_sec as usize];
+    section.align = 8;
+    section.size = info.dyn_count * word * 2;
+}
+
+pub(super) fn configure_ifunc_sections(
+    outsecs: &mut OutSecs,
+    iplt: &IpltTable,
+    routing: IfuncRouting,
+    opts: &Options,
+) -> IfuncSections {
+    if iplt.keys.is_empty() {
+        return IfuncSections {
+            iplt: None,
+            igot: None,
+            rela_iplt: None,
+        };
+    }
+
+    let count = iplt.keys.len() as u64;
+    let word = opts.arch.word_size();
+    let rel_bytes = if opts.arch.is_32bit() { REL32_SIZE } else { 24 };
+    let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+    outsecs[iplt_section as usize].align = 16;
+    outsecs[iplt_section as usize].size = count * IPLT_ENTRY_SIZE;
+
+    let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    outsecs[igot_section as usize].align = word;
+    outsecs[igot_section as usize].size = count * word;
+
+    let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
+        None
+    } else {
+        let (name, section_type) = if opts.arch.is_32bit() {
+            (b".rel.iplt".as_slice(), SHT_REL)
+        } else {
+            (b".rela.iplt".as_slice(), SHT_RELA)
+        };
+        let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
+        outsecs[section_index as usize].align = word;
+        outsecs[section_index as usize].size = count * rel_bytes;
+        Some(section_index)
+    };
+    IfuncSections {
+        iplt: Some(iplt_section),
+        igot: Some(igot_section),
+        rela_iplt,
+    }
+}
+
+pub(super) fn configure_got_section(
+    outsecs: &mut OutSecs,
+    got: &GotTable,
+    resolution: &Resolution,
+    dynamic: bool,
+) -> Option<u32> {
+    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() {
+        return None;
+    }
+    let flags = if dynamic {
+        SHF_ALLOC | SHF_WRITE
+    } else {
+        SHF_ALLOC
+    };
+    let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
+    let section = &mut outsecs[index as usize];
+    section.flags |= flags;
+    section.align = 8;
+    section.size = got.size;
+    Some(index)
+}
