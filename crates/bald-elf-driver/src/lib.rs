@@ -188,18 +188,49 @@ pub fn link(
         );
     }
     if defer_pool {
-        pool::install_sized(
+        let executor = pool::build_sized(
             args.common.threads,
             args.common.inputs.len(),
             input_estimate.bytes,
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,
-        );
+        )?;
+        if automatic_route_deferred {
+            configure_compact_wide_arena(args, input_estimate, executor.current_num_threads());
+        }
+        return pool::install_one_shot(executor, || {
+            link_full_scoped(
+                input_context,
+                diagnostics,
+                deferred_unlinks,
+                args,
+                input_estimate,
+                timer,
+            )
+        });
     }
     if automatic_route_deferred {
         configure_compact_wide_arena(args, input_estimate, rayon::current_num_threads());
     }
 
+    link_full_scoped(
+        input_context,
+        diagnostics,
+        deferred_unlinks,
+        args,
+        input_estimate,
+        timer,
+    )
+}
+
+fn link_full_scoped(
+    input_context: &InputContext<'_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    deferred_unlinks: &DeferredUnlinks,
+    args: &LinkArgs<'_>,
+    input_estimate: InputEstimate,
+    timer: &mut Timer,
+) -> Result<()> {
     // Keep the full link in one pool execution context. No jobs are spawned
     // into this outer scope; it is Rayon's public enter-the-pool operation.
     // Nested parallel operations can then enqueue directly from a worker

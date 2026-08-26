@@ -203,8 +203,8 @@ fn main() {
     //
     // The cutoff sits under the one in the fast-relink cache proof, which only
     // reaches for rayon at 64 files or more; below that the check is serial
-    // and cannot trigger rayon's own lazy pool (which would size itself to
-    // the logical CPU count and make our later `build_global` a no-op).
+    // and cannot trigger Rayon's lazy global executor before Bald enters its
+    // explicitly sized local one.
     // Above the cutoff the check's parallel stat sweep is worth far more
     // than the pool costs — 2000 inputs measure 0.67 ms parallel against
     // 2.34 ms serial.
@@ -212,7 +212,7 @@ fn main() {
     let defer_pool = parsed.common.inputs.len() < POOL_BEFORE_CHECK;
     // The forced two-stage control remains an ELF-only measurement facility.
     // Normal ELF links with no explicit width may independently select the
-    // automatic route. Mach-O and COFF retain their established global pool.
+    // automatic route. Mach-O and COFF retain their established single pool.
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
@@ -262,19 +262,29 @@ fn main() {
             })
             .flatten()
     });
-    if fixed_macho_pool && !defer_pool {
-        pool::install(parsed.common.threads);
+    let initial_pool = if fixed_macho_pool && !defer_pool {
+        pool::build(parsed.common.threads).map(Some)
     } else if let Some(estimate) =
         input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
     {
-        pool::install_sized(
+        pool::build_sized(
             parsed.common.threads,
             parsed.common.inputs.len(),
             estimate.bytes,
             estimate.two_direct_files,
             estimate.small_dynamic_link,
-        );
-    }
+        )
+        .map(Some)
+    } else {
+        Ok(None)
+    };
+    let initial_pool = match initial_pool {
+        Ok(pool) => pool,
+        Err(error) => {
+            eprintln!("bald: cannot create worker pool: {error}");
+            std::process::exit(1);
+        }
+    };
     let cache_session = if input_format != InputFormat::Coff {
         bald_input_cache_state::open_for_output(&parsed.common.output, args_hash, rename_args_hash)
     } else {
@@ -293,15 +303,29 @@ fn main() {
         route_bootstrap_workers,
         automatic_route,
     };
-    match link(
-        &input_context,
-        &diagnostics,
-        &deferred_unlinks,
-        &parsed,
-        &mut timer,
-        input_format,
-        execution,
-    ) {
+    let link_result = match initial_pool {
+        Some(pool) => pool::install_one_shot(pool, || {
+            link(
+                &input_context,
+                &diagnostics,
+                &deferred_unlinks,
+                &parsed,
+                &mut timer,
+                input_format,
+                execution,
+            )
+        }),
+        None => link(
+            &input_context,
+            &diagnostics,
+            &deferred_unlinks,
+            &parsed,
+            &mut timer,
+            input_format,
+            execution,
+        ),
+    };
+    match link_result {
         Ok(()) => {
             let dependencies = input_context.dependencies();
             if let Err(e) =
@@ -399,13 +423,13 @@ fn link(
                     .automatic_route
                     .map(|route| route.bootstrap_workers)
             })
-            // Without a route the non-deferred pool was installed before
-            // entering `link`, so this is a read rather than lazy creation.
+            // Without a route the non-deferred pool was entered before this
+            // call, so this is a read rather than lazy global creation.
             .unwrap_or_else(rayon::current_num_threads);
         bald_elf_memory::configure_compact_wide_arena(&elf_args, estimate, expansion_workers);
     }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
-    // deferred pool has to be installed before handing either one off.
+    // deferred pool has to be entered before handing either one off.
     // A SECTIONS command is an ELF layout: the Mach-O and PE backends have
     // no place to apply one, and applying nothing quietly would produce an
     // image that ignores what the script asked for.
@@ -414,38 +438,33 @@ fn link(
     }
     match input_format {
         InputFormat::Macho => {
-            if execution.defer_pool {
-                pool::install(args.common.threads);
-            }
-            return bald_macho_driver::link(
-                input_context,
-                diagnostics,
-                bald_macho_driver::LinkRequest {
-                    inputs: &args.common.inputs,
-                    lib_dirs: &args.common.lib_dirs,
-                    output: &args.common.output,
-                    entry: &args.common.entry,
-                    strip_all: args.common.strip_all,
-                    strip_debug: args.common.strip_debug,
-                    icf: args.common.icf,
-                    shared: args.common.shared,
-                    soname: args.common.soname.as_deref(),
-                    relocatable: args.common.relocatable,
-                    rpaths: &args.common.rpath,
-                    init: args.common.init.as_deref(),
-                    map_file: args.common.map_file.as_deref(),
-                    trace: args.common.trace,
-                    why_load: args.macho.why_load,
-                    options: &args.macho,
-                },
-                timer,
-            );
+            let request = bald_macho_driver::LinkRequest {
+                inputs: &args.common.inputs,
+                lib_dirs: &args.common.lib_dirs,
+                output: &args.common.output,
+                entry: &args.common.entry,
+                strip_all: args.common.strip_all,
+                strip_debug: args.common.strip_debug,
+                icf: args.common.icf,
+                shared: args.common.shared,
+                soname: args.common.soname.as_deref(),
+                relocatable: args.common.relocatable,
+                rpaths: &args.common.rpath,
+                init: args.common.init.as_deref(),
+                map_file: args.common.map_file.as_deref(),
+                trace: args.common.trace,
+                why_load: args.macho.why_load,
+                options: &args.macho,
+            };
+            let run = || bald_macho_driver::link(input_context, diagnostics, request, timer);
+            return if execution.defer_pool {
+                pool::install_one_shot(pool::build(args.common.threads)?, run)
+            } else {
+                run()
+            };
         }
         InputFormat::Coff => {
-            if execution.defer_pool {
-                pool::install(args.common.threads);
-            }
-            return bald_pe_driver::link(bald_pe_driver::LinkRequest {
+            let request = bald_pe_driver::LinkRequest {
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
                 output: &args.common.output,
@@ -454,7 +473,13 @@ fn link(
                 image_base: args.common.image_base,
                 allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
-            });
+            };
+            let run = || bald_pe_driver::link(request);
+            return if execution.defer_pool {
+                pool::install_one_shot(pool::build(args.common.threads)?, run)
+            } else {
+                run()
+            };
         }
         InputFormat::Elf => {}
     }

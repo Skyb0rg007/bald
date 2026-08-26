@@ -324,9 +324,6 @@ pub fn threads(requested: Option<usize>) -> usize {
     (logical / logical_per_core()).max(8)
 }
 
-/// Install the global rayon pool. Must run after the early fork (the child
-/// does the linking) and before any rayon use; a failure here is not fatal —
-/// rayon falls back to its own default pool.
 /// Pool width for a link with `inputs` input arguments totalling roughly
 /// `bytes`, when the caller could price them.
 ///
@@ -482,13 +479,13 @@ fn automatic_single_workers(
     workers
 }
 
-pub fn install_sized(
+pub fn build_sized(
     requested: Option<usize>,
     inputs: usize,
     bytes: Option<u64>,
     two_direct_files: bool,
     small_dynamic_link: bool,
-) {
+) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let explicit = requested.is_some() || bald_env::rayon_threads_configured();
     // Before the pool exists, so the workers inherit the mask. An explicit
     // worker count is a deliberate choice about how much machine to use, so
@@ -518,21 +515,32 @@ pub fn install_sized(
     if !explicit {
         n = automatic_single_workers(inputs, bytes, full, two_direct_files, small_dynamic_link);
     }
-    install_n(n);
+    build_n(n)
 }
 
-pub fn install(requested: Option<usize>) {
+pub fn build(requested: Option<usize>) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     if requested.is_none() && !bald_env::rayon_threads_configured() {
         pin_to_performance_cores();
     }
     let n = threads(requested);
-    install_n(n);
+    build_n(n)
 }
 
-fn install_n(n: usize) {
-    let _ = rayon::ThreadPoolBuilder::new()
-        .num_threads(n)
-        .build_global();
+fn build_n(n: usize) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    rayon::ThreadPoolBuilder::new().num_threads(n).build()
+}
+
+/// Run one link stage in an explicitly owned pool, then keep its workers alive
+/// past the caller-visible completion boundary. Bald is a one-shot process;
+/// dropping the executor here would put thread teardown on the critical path.
+pub fn install_one_shot<OP, R>(pool: rayon::ThreadPool, operation: OP) -> R
+where
+    OP: FnOnce() -> R + Send,
+    R: Send,
+{
+    let result = pool.install(operation);
+    std::mem::forget(pool);
+    result
 }
 
 #[cfg(test)]
