@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_input_types::FileRef;
 use bald_layout_bin::Bin;
-use bald_layout_types::{DROPPED, EHDR_SIZE, ehdr_size, shdr_size, sym_size};
+use bald_layout_types::{DROPPED, EHDR_SIZE, OutputSection, ehdr_size, shdr_size, sym_size};
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve::Resolution;
 use std::path::Path;
@@ -20,6 +20,622 @@ use std::path::Path;
 fn align_up(v: u64, align: u64) -> u64 {
     let a = align.max(1);
     (v + a - 1) & !(a - 1)
+}
+
+struct SectionNames {
+    table: Vec<u8>,
+    contents: Vec<u32>,
+    relocations: Vec<u32>,
+    stack_note: u32,
+    group: u32,
+    symbols: u32,
+    strings: u32,
+    section_names: u32,
+    extended_indices: u32,
+}
+
+struct TableOffsets {
+    symbols: u64,
+    symbol_size: u64,
+    strings: u64,
+    section_names: u64,
+    extended_indices: u64,
+    extended_indices_size: u64,
+    section_headers: u64,
+    total: u64,
+}
+
+struct OutputLayout {
+    names: SectionNames,
+    sections: Vec<u64>,
+    relocations: Vec<u64>,
+    groups: Vec<(u32, Vec<u32>)>,
+    group_offsets: Vec<u64>,
+    tables: TableOffsets,
+    class32: bool,
+    relocation_entry_size: u64,
+    section_count: usize,
+    section_name_table_index: usize,
+    needs_extended_indices: bool,
+}
+
+impl OutputLayout {
+    fn symbol_table_index(&self) -> u32 {
+        (self.section_count - 3 - self.needs_extended_indices as usize) as u32
+    }
+}
+
+fn build_section_names(
+    outsecs: &[OutputSection],
+    relocations: &[Vec<Rela>],
+    class32: bool,
+    needs_extended_indices: bool,
+) -> SectionNames {
+    let mut table = vec![0];
+    let mut contents = Vec::with_capacity(outsecs.len());
+    for section in outsecs {
+        contents.push(table.len() as u32);
+        table.extend_from_slice(section.name);
+        table.push(0);
+    }
+    let stack_note = table.len() as u32;
+    table.extend_from_slice(b".note.GNU-stack\0");
+    let group = table.len() as u32;
+    table.extend_from_slice(b".group\0");
+    let mut relocation_names = Vec::with_capacity(outsecs.len());
+    for (index, section) in outsecs.iter().enumerate() {
+        if relocations[index].is_empty() {
+            relocation_names.push(0);
+            continue;
+        }
+        relocation_names.push(table.len() as u32);
+        // The section name must advertise the table representation a reader
+        // will decode: i386 uses REL, every 64-bit target uses RELA.
+        table.extend_from_slice(if class32 {
+            b".rel".as_slice()
+        } else {
+            b".rela"
+        });
+        table.extend_from_slice(section.name);
+        table.push(0);
+    }
+    let symbols = table.len() as u32;
+    table.extend_from_slice(b".symtab\0");
+    let strings = table.len() as u32;
+    table.extend_from_slice(b".strtab\0");
+    let section_names = table.len() as u32;
+    table.extend_from_slice(b".shstrtab\0");
+    let extended_indices = table.len() as u32;
+    if needs_extended_indices {
+        table.extend_from_slice(b".symtab_shndx\0");
+    }
+    SectionNames {
+        table,
+        contents,
+        relocations: relocation_names,
+        stack_note,
+        group,
+        symbols,
+        strings,
+        section_names,
+        extended_indices,
+    }
+}
+
+struct PayloadLayout {
+    sections: Vec<u64>,
+    relocations: Vec<u64>,
+    groups: Vec<(u32, Vec<u32>)>,
+    group_offsets: Vec<u64>,
+    end: u64,
+}
+
+fn layout_payload(
+    outsecs: &[OutputSection],
+    plan: &mut RelPlan,
+    arch: Arch,
+    relocation_entry_size: u64,
+) -> PayloadLayout {
+    let mut offset = ehdr_size(arch);
+    let mut sections = Vec::with_capacity(plan.n_content);
+    for section in outsecs {
+        if section.is_nobits() {
+            sections.push(offset);
+        } else {
+            offset = align_up(offset, section.align);
+            sections.push(offset);
+            offset += section.size;
+        }
+    }
+    offset = align_up(offset, 8);
+    let mut relocations = Vec::with_capacity(plan.n_content);
+    for entries in &plan.out_relas {
+        relocations.push(offset);
+        offset += entries.len() as u64 * relocation_entry_size;
+    }
+
+    let first_relocation_index = (1 + plan.n_groups + plan.n_content + 1) as u32;
+    let mut relocation_section_indices = vec![None; plan.n_content];
+    let mut next_relocation_index = first_relocation_index;
+    for (index, entries) in plan.out_relas.iter().enumerate() {
+        if !entries.is_empty() {
+            relocation_section_indices[index] = Some(next_relocation_index);
+            next_relocation_index += 1;
+        }
+    }
+    let groups = plan
+        .groups
+        .iter_mut()
+        .map(|group| {
+            let mut members = std::mem::take(&mut group.members);
+            members.extend(
+                group
+                    .rela_members
+                    .iter()
+                    .filter_map(|&index| relocation_section_indices[index]),
+            );
+            (group.sig_sym, members)
+        })
+        .collect::<Vec<_>>();
+    offset = align_up(offset, 4);
+    let mut group_offsets = Vec::with_capacity(groups.len());
+    for (_, members) in &groups {
+        group_offsets.push(offset);
+        offset += 4 + members.len() as u64 * 4;
+    }
+    PayloadLayout {
+        sections,
+        relocations,
+        groups,
+        group_offsets,
+        end: offset,
+    }
+}
+
+fn layout_output(outsecs: &[OutputSection], plan: &mut RelPlan, arch: Arch) -> OutputLayout {
+    let class32 = arch.is_32bit();
+    let needs_extended_indices = plan.sym_xindex.is_some();
+    let relocation_entry_size = if class32 {
+        REL32_SIZE
+    } else {
+        std::mem::size_of::<Rela>() as u64
+    };
+    let names = build_section_names(outsecs, &plan.out_relas, class32, needs_extended_indices);
+    let payload = layout_payload(outsecs, plan, arch, relocation_entry_size);
+
+    let symbol_offset = align_up(payload.end, 8);
+    let symbol_size = plan.syms.len() as u64 * sym_size(arch);
+    let string_offset = symbol_offset + symbol_size;
+    let section_name_offset = string_offset + plan.strtab.len() as u64;
+    let extended_index_offset = align_up(section_name_offset + names.table.len() as u64, 4);
+    let extended_index_size = if needs_extended_indices {
+        (plan.syms.len() * 4) as u64
+    } else {
+        0
+    };
+    let section_header_offset = align_up(extended_index_offset + extended_index_size, 8);
+    let relocation_section_count = plan
+        .out_relas
+        .iter()
+        .filter(|entries| !entries.is_empty())
+        .count();
+    let section_count = 1
+        + plan.n_groups
+        + plan.n_content
+        + 1
+        + relocation_section_count
+        + 3
+        + needs_extended_indices as usize;
+    let section_name_table_index = section_count - 1 - needs_extended_indices as usize;
+    let total = section_header_offset + section_count as u64 * shdr_size(arch);
+
+    OutputLayout {
+        names,
+        sections: payload.sections,
+        relocations: payload.relocations,
+        groups: payload.groups,
+        group_offsets: payload.group_offsets,
+        tables: TableOffsets {
+            symbols: symbol_offset,
+            symbol_size,
+            strings: string_offset,
+            section_names: section_name_offset,
+            extended_indices: extended_index_offset,
+            extended_indices_size: extended_index_size,
+            section_headers: section_header_offset,
+            total,
+        },
+        class32,
+        relocation_entry_size,
+        section_count,
+        section_name_table_index,
+        needs_extended_indices,
+    }
+}
+struct EmitContext<'a> {
+    files: &'a [FileRef],
+    bin: &'a Bin,
+    plan: &'a RelPlan,
+    layout: &'a OutputLayout,
+    arch: Arch,
+    e_flags: u32,
+}
+
+fn create_output(path: &Path, size: u64) -> Result<memmap2::MmapMut> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .with_context(|| format!("cannot create output file {}", path.display()))?;
+    file.set_len(size)?;
+    unsafe { memmap2::MmapMut::map_mut(&file) }
+        .with_context(|| format!("cannot mmap output file {}", path.display()))
+}
+
+fn copy_section_contents(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
+    let outsecs = &context.bin.outsecs.secs;
+    // Fill alignment gaps in executable sections with instructions rather
+    // than zero bytes, which can desynchronise objtool's decoder.
+    let mut filled = vec![0u64; outsecs.len()];
+    for (file_index, object) in context.files.iter().enumerate() {
+        for (section_index, placement) in context.bin.placements[file_index].iter().enumerate() {
+            if placement.out_sec == DROPPED {
+                continue;
+            }
+            let output_section = &outsecs[placement.out_sec as usize];
+            if output_section.is_nobits() {
+                continue;
+            }
+            let bytes = object.section_bytes(section_index)?;
+            let destination =
+                (context.layout.sections[placement.out_sec as usize] + placement.offset) as usize;
+            if output_section.flags & SHF_EXECINSTR != 0 {
+                let gap = &mut filled[placement.out_sec as usize];
+                if placement.offset > *gap {
+                    let start =
+                        (context.layout.sections[placement.out_sec as usize] + *gap) as usize;
+                    code_fill(context.arch, &mut out[start..destination]);
+                }
+                *gap = (*gap).max(placement.offset + bytes.len() as u64);
+            }
+            out[destination..destination + bytes.len()].copy_from_slice(bytes);
+        }
+    }
+    Ok(())
+}
+
+fn write_i386_addends(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
+    if !context.layout.class32 {
+        return Ok(());
+    }
+    let outsecs = &context.bin.outsecs.secs;
+    // REL carries its addend in the relocated field. Section concatenation
+    // may have rebased a section-symbol addend, so write the final value back
+    // before narrowing the planned RELA-shaped records.
+    for (section_index, relocations) in context.plan.out_relas.iter().enumerate() {
+        if outsecs[section_index].is_nobits() {
+            if relocations.iter().any(|relocation| {
+                i386_rel_addend_width(relocation.rtype()).is_some() && relocation.r_addend != 0
+            }) {
+                bail!(
+                    "cannot encode a nonzero i386 REL addend in NOBITS section {}",
+                    String::from_utf8_lossy(outsecs[section_index].name)
+                );
+            }
+            continue;
+        }
+        for relocation in relocations {
+            let Some(width) = i386_rel_addend_width(relocation.rtype()) else {
+                continue;
+            };
+            let relocation_offset = relocation.r_offset;
+            let at = (context.layout.sections[section_index] + relocation_offset) as usize;
+            let field = out.get_mut(at..at + width).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "i386 relocation at {:#x} is outside section {}",
+                    relocation_offset,
+                    String::from_utf8_lossy(outsecs[section_index].name)
+                )
+            })?;
+            match width {
+                1 => field[0] = relocation.r_addend as u8,
+                2 => field.copy_from_slice(&(relocation.r_addend as u16).to_le_bytes()),
+                4 => field.copy_from_slice(&(relocation.r_addend as u32).to_le_bytes()),
+                _ => unreachable!(),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_synthetic_sections(context: &EmitContext<'_>, out: &mut [u8]) {
+    if let Some(section) = context.bin.gnu_property_sec {
+        let offset = context.layout.sections[section as usize] as usize;
+        out[offset..offset + 4].copy_from_slice(&4u32.to_le_bytes());
+        out[offset + 4..offset + 8]
+            .copy_from_slice(&(context.bin.gnu_properties.len() as u32 * 16).to_le_bytes());
+        out[offset + 8..offset + 12].copy_from_slice(&NT_GNU_PROPERTY_TYPE_0.to_le_bytes());
+        out[offset + 12..offset + 16].copy_from_slice(b"GNU\0");
+        for (index, &(property_type, value)) in context.bin.gnu_properties.iter().enumerate() {
+            let property_offset = offset + 16 + index * 16;
+            out[property_offset..property_offset + 4].copy_from_slice(&property_type.to_le_bytes());
+            out[property_offset + 4..property_offset + 8].copy_from_slice(&4u32.to_le_bytes());
+            out[property_offset + 8..property_offset + 12].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    if let (Some(section), Some(attributes)) = (
+        context.bin.riscv_attributes_sec,
+        &context.bin.riscv_attributes,
+    ) {
+        let offset = context.layout.sections[section as usize] as usize;
+        out[offset..offset + attributes.len()].copy_from_slice(attributes);
+    }
+}
+
+fn write_payload_tables(context: &EmitContext<'_>, out: &mut [u8]) {
+    for (section_index, relocations) in context.plan.out_relas.iter().enumerate() {
+        let offset = context.layout.relocations[section_index] as usize;
+        if context.layout.class32 {
+            let narrowed = relocations.iter().map(Rel32::from).collect::<Vec<_>>();
+            let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
+            out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        } else {
+            let bytes: &[u8] = bytemuck::cast_slice(relocations);
+            out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        }
+    }
+    for ((_, members), &group_offset) in context
+        .layout
+        .groups
+        .iter()
+        .zip(&context.layout.group_offsets)
+    {
+        let mut offset = group_offset as usize;
+        out[offset..offset + 4].copy_from_slice(&GRP_COMDAT.to_le_bytes());
+        offset += 4;
+        for &member in members {
+            out[offset..offset + 4].copy_from_slice(&member.to_le_bytes());
+            offset += 4;
+        }
+    }
+
+    if context.layout.class32 {
+        let narrowed = context
+            .plan
+            .syms
+            .iter()
+            .map(Sym32::from)
+            .collect::<Vec<_>>();
+        let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
+        let offset = context.layout.tables.symbols as usize;
+        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+    } else {
+        let bytes: &[u8] = bytemuck::cast_slice(&context.plan.syms);
+        let offset = context.layout.tables.symbols as usize;
+        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+    let string_offset = context.layout.tables.strings as usize;
+    out[string_offset..string_offset + context.plan.strtab.len()]
+        .copy_from_slice(&context.plan.strtab);
+    let name_offset = context.layout.tables.section_names as usize;
+    out[name_offset..name_offset + context.layout.names.table.len()]
+        .copy_from_slice(&context.layout.names.table);
+    if let Some(extended_indices) = &context.plan.sym_xindex {
+        for (index, &value) in extended_indices.iter().enumerate() {
+            let offset = context.layout.tables.extended_indices as usize + index * 4;
+            out[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+}
+
+fn write_elf_header(context: &EmitContext<'_>, out: &mut [u8]) {
+    let mut ident = [0u8; 16];
+    ident[..4].copy_from_slice(&ELF_MAGIC);
+    ident[4] = ELFCLASS64;
+    ident[5] = ELFDATA2LSB;
+    ident[6] = EV_CURRENT;
+    if context.files.iter().any(|file| file.gnu_osabi) {
+        ident[EI_OSABI] = ELFOSABI_GNU;
+    }
+    let header = Ehdr {
+        e_ident: ident,
+        e_type: ET_REL,
+        e_machine: context.arch.e_machine(),
+        e_version: 1,
+        e_entry: 0,
+        e_phoff: 0,
+        e_shoff: context.layout.tables.section_headers,
+        e_flags: context.e_flags,
+        e_ehsize: ehdr_size(context.arch) as u16,
+        e_phentsize: 0,
+        e_phnum: 0,
+        e_shentsize: shdr_size(context.arch) as u16,
+        // Counts in the reserved range escape through section header zero.
+        e_shnum: if context.layout.section_count >= SHN_LORESERVE as usize {
+            0
+        } else {
+            context.layout.section_count as u16
+        },
+        e_shstrndx: if context.layout.section_name_table_index >= SHN_LORESERVE as usize {
+            SHN_XINDEX
+        } else {
+            context.layout.section_name_table_index as u16
+        },
+    };
+    if context.layout.class32 {
+        let header = Ehdr32::from(&header);
+        out[..ehdr_size(context.arch) as usize].copy_from_slice(bytemuck::bytes_of(&header));
+    } else {
+        out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&header));
+    }
+}
+
+fn primary_section_headers(context: &EmitContext<'_>) -> Vec<Shdr> {
+    let outsecs = &context.bin.outsecs.secs;
+    let symbol_table_index = context.layout.symbol_table_index();
+    let mut headers = vec![bytemuck::Zeroable::zeroed()];
+    for ((signature, members), &offset) in context
+        .layout
+        .groups
+        .iter()
+        .zip(&context.layout.group_offsets)
+    {
+        headers.push(Shdr {
+            sh_name: context.layout.names.group,
+            sh_type: SHT_GROUP,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: offset,
+            sh_size: 4 + members.len() as u64 * 4,
+            sh_link: symbol_table_index,
+            sh_info: *signature,
+            sh_addralign: 4,
+            sh_entsize: 4,
+        });
+    }
+    for (index, section) in outsecs.iter().enumerate() {
+        headers.push(Shdr {
+            sh_name: context.layout.names.contents[index],
+            sh_type: section.sh_type,
+            sh_flags: section.flags,
+            sh_addr: 0,
+            sh_offset: context.layout.sections[index],
+            sh_size: section.size,
+            sh_link: 0,
+            sh_info: 0,
+            sh_addralign: section.align,
+            sh_entsize: section.entsize,
+        });
+    }
+    headers.push(Shdr {
+        sh_name: context.layout.names.stack_note,
+        sh_type: SHT_PROGBITS,
+        sh_flags: if context.bin.stack_exec {
+            SHF_EXECINSTR
+        } else {
+            0
+        },
+        sh_addr: 0,
+        sh_offset: 0,
+        sh_size: 0,
+        sh_link: 0,
+        sh_info: 0,
+        sh_addralign: 1,
+        sh_entsize: 0,
+    });
+    headers
+}
+
+fn append_relocation_headers(context: &EmitContext<'_>, headers: &mut Vec<Shdr>) {
+    let outsecs = &context.bin.outsecs.secs;
+    let symbol_table_index = context.layout.symbol_table_index();
+    for (index, relocations) in context.plan.out_relas.iter().enumerate() {
+        if relocations.is_empty() {
+            continue;
+        }
+        headers.push(Shdr {
+            sh_name: context.layout.names.relocations[index],
+            sh_type: if context.layout.class32 {
+                SHT_REL
+            } else {
+                SHT_RELA
+            },
+            // A relocation section is a member of the same COMDAT group as
+            // its target and must carry SHF_GROUP as well.
+            sh_flags: SHF_INFO_LINK | (outsecs[index].flags & SHF_GROUP),
+            sh_addr: 0,
+            sh_offset: context.layout.relocations[index],
+            sh_size: relocations.len() as u64 * context.layout.relocation_entry_size,
+            sh_link: symbol_table_index,
+            sh_info: context.plan.shndx_of[index],
+            sh_addralign: context.arch.word_size(),
+            sh_entsize: context.layout.relocation_entry_size,
+        });
+    }
+}
+
+fn append_table_headers(context: &EmitContext<'_>, headers: &mut Vec<Shdr>) {
+    let symbol_table_index = context.layout.symbol_table_index();
+    headers.push(Shdr {
+        sh_name: context.layout.names.symbols,
+        sh_type: SHT_SYMTAB,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: context.layout.tables.symbols,
+        sh_size: context.layout.tables.symbol_size,
+        sh_link: symbol_table_index + 1,
+        sh_info: context.plan.first_global,
+        sh_addralign: context.arch.word_size(),
+        sh_entsize: sym_size(context.arch),
+    });
+    headers.push(Shdr {
+        sh_name: context.layout.names.strings,
+        sh_type: SHT_STRTAB,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: context.layout.tables.strings,
+        sh_size: context.plan.strtab.len() as u64,
+        sh_link: 0,
+        sh_info: 0,
+        sh_addralign: 1,
+        sh_entsize: 0,
+    });
+    headers.push(Shdr {
+        sh_name: context.layout.names.section_names,
+        sh_type: SHT_STRTAB,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: context.layout.tables.section_names,
+        sh_size: context.layout.names.table.len() as u64,
+        sh_link: 0,
+        sh_info: 0,
+        sh_addralign: 1,
+        sh_entsize: 0,
+    });
+    if context.layout.needs_extended_indices {
+        headers.push(Shdr {
+            sh_name: context.layout.names.extended_indices,
+            sh_type: SHT_SYMTAB_SHNDX,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: context.layout.tables.extended_indices,
+            sh_size: context.layout.tables.extended_indices_size,
+            sh_link: symbol_table_index,
+            sh_info: 0,
+            sh_addralign: 4,
+            sh_entsize: 4,
+        });
+    }
+}
+
+fn write_section_headers(context: &EmitContext<'_>, out: &mut [u8]) {
+    let mut headers = primary_section_headers(context);
+    append_relocation_headers(context, &mut headers);
+    append_table_headers(context, &mut headers);
+    // Section header zero carries values that no longer fit in the ELF
+    // header's reserved-range u16 fields.
+    if context.layout.section_count >= SHN_LORESERVE as usize {
+        headers[0].sh_size = context.layout.section_count as u64;
+    }
+    if context.layout.section_name_table_index >= SHN_LORESERVE as usize {
+        headers[0].sh_link = context.layout.section_name_table_index as u32;
+    }
+    debug_assert_eq!(
+        headers.len(),
+        context.layout.section_count,
+        "section header count"
+    );
+    let offset = context.layout.tables.section_headers as usize;
+    if context.layout.class32 {
+        let narrowed = headers.iter().map(Shdr32::from).collect::<Vec<_>>();
+        let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
+        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+    } else {
+        let bytes: &[u8] = bytemuck::cast_slice(&headers);
+        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
 }
 
 pub fn write(
@@ -30,449 +646,22 @@ pub fn write(
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
-    let outsecs = &bin.outsecs.secs;
-    let placements = &bin.placements;
-
-    let RelPlan {
-        n_groups,
-        n_content,
-        shndx_of,
-        syms,
-        strtab,
-        first_global,
-        groups,
-        out_relas,
-        sym_xindex,
-    } = plan_relocatable(files, resolution, bin)?;
-    let needs_xindex = sym_xindex.is_some();
-    // --- Layout: headers, contents, note, rela tables, symtab, strtabs.
-    let mut shstrtab: Vec<u8> = vec![0];
-    let mut sec_name_off = Vec::with_capacity(n_content);
-    for osec in outsecs.iter() {
-        sec_name_off.push(shstrtab.len() as u32);
-        shstrtab.extend_from_slice(osec.name);
-        shstrtab.push(0);
-    }
-    // The target is settled before any offset is computed: a 32-bit output's
-    // every table is a different size.
-    let class32 = arch.is_32bit();
-    // i386 relocations are REL: eight bytes, and the addend stays in the
-    // section content where it has been since the input was widened.
-    let rel_entsize = if class32 {
-        REL32_SIZE
-    } else {
-        std::mem::size_of::<Rela>() as u64
-    };
-    let stack_note_name = shstrtab.len() as u32;
-    shstrtab.extend_from_slice(b".note.GNU-stack\0");
-    let group_name = shstrtab.len() as u32;
-    shstrtab.extend_from_slice(b".group\0");
-    let mut rela_name_off = Vec::with_capacity(n_content);
-    for (i, osec) in outsecs.iter().enumerate() {
-        if out_relas[i].is_empty() {
-            rela_name_off.push(0);
-        } else {
-            rela_name_off.push(shstrtab.len() as u32);
-            // The name says which form the table is in, and a reader that
-            // finds `.rela.text` holding REL entries has been lied to.
-            shstrtab.extend_from_slice(if class32 {
-                b".rel".as_slice()
-            } else {
-                b".rela"
-            });
-            shstrtab.extend_from_slice(osec.name);
-            shstrtab.push(0);
-        }
-    }
-    let symtab_name = shstrtab.len() as u32;
-    shstrtab.extend_from_slice(b".symtab\0");
-    let strtab_name = shstrtab.len() as u32;
-    shstrtab.extend_from_slice(b".strtab\0");
-    let shstrtab_name = shstrtab.len() as u32;
-    shstrtab.extend_from_slice(b".shstrtab\0");
-    let xindex_name = shstrtab.len() as u32;
-    if needs_xindex {
-        shstrtab.extend_from_slice(b".symtab_shndx\0");
-    }
-
-    let mut off = ehdr_size(arch);
-    let mut sec_off = Vec::with_capacity(n_content);
-    for osec in outsecs.iter() {
-        if osec.is_nobits() {
-            sec_off.push(off);
-            continue;
-        }
-        off = align_up(off, osec.align);
-        sec_off.push(off);
-        off += osec.size;
-    }
-    let mut rela_off = Vec::with_capacity(n_content);
-    off = align_up(off, 8);
-    for relas in &out_relas {
-        rela_off.push(off);
-        off += relas.len() as u64 * rel_entsize;
-    }
-    // Assign header indices to the non-empty rela tables, then complete
-    // each group's member list with its sections' rela headers.
-    let first_rela_shndx = (1 + n_groups + n_content + 1) as u32;
-    let mut rela_shndx_of: Vec<Option<u32>> = vec![None; n_content];
-    {
-        let mut next = first_rela_shndx;
-        for (i, relas) in out_relas.iter().enumerate() {
-            if !relas.is_empty() {
-                rela_shndx_of[i] = Some(next);
-                next += 1;
-            }
-        }
-    }
-    let groups: Vec<(u32, Vec<u32>)> = groups
-        .into_iter()
-        .map(|g| {
-            let mut members = g.members;
-            members.extend(g.rela_members.iter().filter_map(|&i| rela_shndx_of[i]));
-            (g.sig_sym, members)
-        })
-        .collect();
-    // Group contents: one GRP_COMDAT word + one per member.
-    let mut group_off = Vec::with_capacity(groups.len());
-    off = align_up(off, 4);
-    for (_, members) in &groups {
-        group_off.push(off);
-        off += 4 + members.len() as u64 * 4;
-    }
-    let symtab_off = align_up(off, 8);
-    let symtab_size = syms.len() as u64 * sym_size(arch);
-    let strtab_off = symtab_off + symtab_size;
-    let shstrtab_off = strtab_off + strtab.len() as u64;
-    let xindex_off = align_up(shstrtab_off + shstrtab.len() as u64, 4);
-    let xindex_size = if needs_xindex {
-        (syms.len() * 4) as u64
-    } else {
-        0
-    };
-    let shoff = align_up(xindex_off + xindex_size, 8);
-    // null + groups + contents + stack note + rela tables + symtab + strtab
-    // + shstrtab [+ .symtab_shndx]
-    let n_rela_secs = out_relas.iter().filter(|r| !r.is_empty()).count();
-    let shnum = 1 + n_groups + n_content + 1 + n_rela_secs + 3 + needs_xindex as usize;
-    let shstrndx = shnum - 1 - needs_xindex as usize;
-    let total = shoff + (shnum as u64) * shdr_size(arch);
-
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))?;
-    file.set_len(total)?;
-    let mut map = unsafe { memmap2::MmapMut::map_mut(&file) }
-        .with_context(|| format!("cannot mmap output file {}", path.display()))?;
-    let out: &mut [u8] = &mut map;
-
-    // Section contents. Padding between contributions of an executable
-    // section is filled with no-ops rather than left zero: a reader that
-    // decodes the section — objtool does, on the kernel's `vmlinux.o` —
-    // desynchronises on a run of zeroes that is not a multiple of the
-    // instruction they decode to. Contributions of one section are laid out
-    // in increasing offset order, so this is a cursor per section rather
-    // than a sort.
-    let mut filled: Vec<u64> = vec![0; outsecs.len()];
-    for (fi, obj) in files.iter().enumerate() {
-        for (shndx, p) in placements[fi].iter().enumerate() {
-            if p.out_sec == DROPPED {
-                continue;
-            }
-            let osec = &outsecs[p.out_sec as usize];
-            if osec.is_nobits() {
-                continue;
-            }
-            let bytes = obj.section_bytes(shndx)?;
-            let dst = (sec_off[p.out_sec as usize] + p.offset) as usize;
-            if osec.flags & SHF_EXECINSTR != 0 {
-                let gap = &mut filled[p.out_sec as usize];
-                if p.offset > *gap {
-                    let from = (sec_off[p.out_sec as usize] + *gap) as usize;
-                    bald_elf::code_fill(arch, &mut out[from..dst]);
-                }
-                *gap = (*gap).max(p.offset + bytes.len() as u64);
-            }
-            out[dst..dst + bytes.len()].copy_from_slice(bytes);
-        }
-    }
-    // REL has no explicit addend. Rewriting a section-symbol relocation can
-    // change its addend when several input sections are concatenated, so put
-    // every final addend back into the relocation site before narrowing the
-    // table. Merely copying the input bytes is insufficient for that case.
-    if class32 {
-        for (i, relas) in out_relas.iter().enumerate() {
-            if outsecs[i].is_nobits() {
-                if relas
-                    .iter()
-                    .any(|r| i386_rel_addend_width(r.rtype()).is_some() && r.r_addend != 0)
-                {
-                    bail!(
-                        "cannot encode a nonzero i386 REL addend in NOBITS section {}",
-                        String::from_utf8_lossy(outsecs[i].name)
-                    );
-                }
-                continue;
-            }
-            for rela in relas {
-                let Some(width) = i386_rel_addend_width(rela.rtype()) else {
-                    continue;
-                };
-                let rel_offset = rela.r_offset;
-                let at = (sec_off[i] + rel_offset) as usize;
-                let field = out.get_mut(at..at + width).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "i386 relocation at {:#x} is outside section {}",
-                        rel_offset,
-                        String::from_utf8_lossy(outsecs[i].name)
-                    )
-                })?;
-                match width {
-                    1 => field[0] = rela.r_addend as u8,
-                    2 => field.copy_from_slice(&(rela.r_addend as u16).to_le_bytes()),
-                    4 => field.copy_from_slice(&(rela.r_addend as u32).to_le_bytes()),
-                    _ => unreachable!(),
-                }
-            }
-        }
-    }
-    // Merged property note contents (bin sized it; we fill it).
-    if let Some(gp) = bin.gnu_property_sec {
-        let o = sec_off[gp as usize] as usize;
-        out[o..o + 4].copy_from_slice(&4u32.to_le_bytes());
-        out[o + 4..o + 8].copy_from_slice(&(bin.gnu_properties.len() as u32 * 16).to_le_bytes());
-        out[o + 8..o + 12].copy_from_slice(&NT_GNU_PROPERTY_TYPE_0.to_le_bytes());
-        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (k, &(pr_type, value)) in bin.gnu_properties.iter().enumerate() {
-            let p = o + 16 + k * 16;
-            out[p..p + 4].copy_from_slice(&pr_type.to_le_bytes());
-            out[p + 4..p + 8].copy_from_slice(&4u32.to_le_bytes());
-            out[p + 8..p + 12].copy_from_slice(&value.to_le_bytes());
-        }
-    }
-    if let (Some(sec), Some(attributes)) = (bin.riscv_attributes_sec, &bin.riscv_attributes) {
-        let offset = sec_off[sec as usize] as usize;
-        out[offset..offset + attributes.len()].copy_from_slice(attributes);
-    }
-    // Relocation tables, symtab, string tables.
-    for (i, relas) in out_relas.iter().enumerate() {
-        let o = rela_off[i] as usize;
-        if class32 {
-            // Back to REL. The final addend was written into the section
-            // content above, so it is now safe to drop the explicit field.
-            let narrowed: Vec<Rel32> = relas.iter().map(Rel32::from).collect();
-            let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-            out[o..o + bytes.len()].copy_from_slice(bytes);
-        } else {
-            let bytes: &[u8] = bytemuck::cast_slice(relas);
-            out[o..o + bytes.len()].copy_from_slice(bytes);
-        }
-    }
-    for ((_, members), &goff) in groups.iter().zip(&group_off) {
-        let mut o = goff as usize;
-        out[o..o + 4].copy_from_slice(&GRP_COMDAT.to_le_bytes());
-        o += 4;
-        for &m in members {
-            out[o..o + 4].copy_from_slice(&m.to_le_bytes());
-            o += 4;
-        }
-    }
-    let narrowed_syms: Vec<Sym32>;
-    let sym_bytes: &[u8] = if class32 {
-        narrowed_syms = syms.iter().map(Sym32::from).collect();
-        bytemuck::cast_slice(&narrowed_syms)
-    } else {
-        bytemuck::cast_slice(&syms)
-    };
-    out[symtab_off as usize..symtab_off as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
-    out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
-    out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()].copy_from_slice(&shstrtab);
-    if let Some(sym_xindex) = &sym_xindex {
-        // One u32 per symbol, zero for everything that fitted in st_shndx.
-        for (i, &value) in sym_xindex.iter().enumerate() {
-            let o = xindex_off as usize + i * 4;
-            out[o..o + 4].copy_from_slice(&value.to_le_bytes());
-        }
-    }
-
-    // ELF header.
-    let mut ident = [0u8; 16];
-    ident[..4].copy_from_slice(&ELF_MAGIC);
-    ident[4] = ELFCLASS64;
-    ident[5] = ELFDATA2LSB;
-    ident[6] = EV_CURRENT;
-    if files.iter().any(|f| f.gnu_osabi) {
-        ident[EI_OSABI] = ELFOSABI_GNU;
-    }
-    let ehdr = Ehdr {
-        e_ident: ident,
-        e_type: ET_REL,
-        e_machine: arch.e_machine(),
-        e_version: 1,
-        e_entry: 0,
-        e_phoff: 0,
-        e_shoff: shoff,
+    let mut plan = plan_relocatable(files, resolution, bin)?;
+    let layout = layout_output(&bin.outsecs.secs, &mut plan, arch);
+    let mut output = create_output(path, layout.tables.total)?;
+    let context = EmitContext {
+        files,
+        bin,
+        plan: &plan,
+        layout: &layout,
+        arch,
         e_flags,
-        e_ehsize: ehdr_size(arch) as u16,
-        e_phentsize: 0,
-        e_phnum: 0,
-        e_shentsize: shdr_size(arch) as u16,
-        // Past SHN_LORESERVE both fields escape into section header 0,
-        // filled in below. A plain `as u16` here wrapped 70,013 sections to
-        // 4,477 and produced an object readelf could not name a section in.
-        e_shnum: if shnum >= SHN_LORESERVE as usize {
-            0
-        } else {
-            shnum as u16
-        },
-        e_shstrndx: if shstrndx >= SHN_LORESERVE as usize {
-            SHN_XINDEX
-        } else {
-            shstrndx as u16
-        },
     };
-    if class32 {
-        let narrow = Ehdr32::from(&ehdr);
-        out[..ehdr_size(arch) as usize].copy_from_slice(bytemuck::bytes_of(&narrow));
-    } else {
-        out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
-    }
-
-    // Section headers.
-    let symtab_shndx = (shnum - 3 - needs_xindex as usize) as u32;
-    let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
-    for ((sig_sym, members), &goff) in groups.iter().zip(&group_off) {
-        shdrs.push(Shdr {
-            sh_name: group_name,
-            sh_type: SHT_GROUP,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: goff,
-            sh_size: 4 + members.len() as u64 * 4,
-            sh_link: symtab_shndx,
-            sh_info: *sig_sym,
-            sh_addralign: 4,
-            sh_entsize: 4,
-        });
-    }
-    for (i, osec) in outsecs.iter().enumerate() {
-        shdrs.push(Shdr {
-            sh_name: sec_name_off[i],
-            sh_type: osec.sh_type,
-            sh_flags: osec.flags,
-            sh_addr: 0,
-            sh_offset: sec_off[i],
-            sh_size: osec.size,
-            sh_link: 0,
-            sh_info: 0,
-            sh_addralign: osec.align,
-            sh_entsize: osec.entsize,
-        });
-    }
-    // .note.GNU-stack: empty marker; executable flag mirrors the inputs.
-    shdrs.push(Shdr {
-        sh_name: stack_note_name,
-        sh_type: SHT_PROGBITS,
-        sh_flags: if bin.stack_exec { SHF_EXECINSTR } else { 0 },
-        sh_addr: 0,
-        sh_offset: 0,
-        sh_size: 0,
-        sh_link: 0,
-        sh_info: 0,
-        sh_addralign: 1,
-        sh_entsize: 0,
-    });
-    for (i, relas) in out_relas.iter().enumerate() {
-        if relas.is_empty() {
-            continue;
-        }
-        shdrs.push(Shdr {
-            sh_name: rela_name_off[i],
-            sh_type: if class32 { SHT_REL } else { SHT_RELA },
-            // A relocation section belongs to the same COMDAT group its
-            // target does — it is listed as a member of that group — and ELF
-            // requires every member to carry SHF_GROUP. Bald listed them and
-            // left the flag off, which GNU ld sets.
-            sh_flags: SHF_INFO_LINK | (outsecs[i].flags & SHF_GROUP),
-            sh_addr: 0,
-            sh_offset: rela_off[i],
-            sh_size: relas.len() as u64 * rel_entsize,
-            sh_link: symtab_shndx,
-            sh_info: shndx_of[i],
-            sh_addralign: arch.word_size(),
-            sh_entsize: rel_entsize,
-        });
-    }
-    shdrs.push(Shdr {
-        sh_name: symtab_name,
-        sh_type: SHT_SYMTAB,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: symtab_off,
-        sh_size: symtab_size,
-        sh_link: symtab_shndx + 1, // .strtab follows
-        sh_info: first_global,
-        sh_addralign: arch.word_size(),
-        sh_entsize: sym_size(arch),
-    });
-    shdrs.push(Shdr {
-        sh_name: strtab_name,
-        sh_type: SHT_STRTAB,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: strtab_off,
-        sh_size: strtab.len() as u64,
-        sh_link: 0,
-        sh_info: 0,
-        sh_addralign: 1,
-        sh_entsize: 0,
-    });
-    shdrs.push(Shdr {
-        sh_name: shstrtab_name,
-        sh_type: SHT_STRTAB,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: shstrtab_off,
-        sh_size: shstrtab.len() as u64,
-        sh_link: 0,
-        sh_info: 0,
-        sh_addralign: 1,
-        sh_entsize: 0,
-    });
-    if needs_xindex {
-        shdrs.push(Shdr {
-            sh_name: xindex_name,
-            sh_type: SHT_SYMTAB_SHNDX,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: xindex_off,
-            sh_size: xindex_size,
-            sh_link: symtab_shndx, // the table it extends
-            sh_info: 0,
-            sh_addralign: 4,
-            sh_entsize: 4,
-        });
-    }
-    // Section header 0 carries what the ELF header could not: the real
-    // section count in sh_size, the real .shstrtab index in sh_link.
-    if shnum >= SHN_LORESERVE as usize {
-        shdrs[0].sh_size = shnum as u64;
-    }
-    if shstrndx >= SHN_LORESERVE as usize {
-        shdrs[0].sh_link = shstrndx as u32;
-    }
-    debug_assert_eq!(shdrs.len(), shnum, "section header count");
-    let narrowed_shdrs: Vec<Shdr32>;
-    let shdr_bytes: &[u8] = if class32 {
-        narrowed_shdrs = shdrs.iter().map(Shdr32::from).collect();
-        bytemuck::cast_slice(&narrowed_shdrs)
-    } else {
-        bytemuck::cast_slice(&shdrs)
-    };
-    out[shoff as usize..shoff as usize + shdr_bytes.len()].copy_from_slice(shdr_bytes);
+    copy_section_contents(&context, &mut output)?;
+    write_i386_addends(&context, &mut output)?;
+    write_synthetic_sections(&context, &mut output);
+    write_payload_tables(&context, &mut output);
+    write_elf_header(&context, &mut output);
+    write_section_headers(&context, &mut output);
     Ok(())
 }
