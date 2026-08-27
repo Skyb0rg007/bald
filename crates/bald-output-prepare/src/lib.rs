@@ -9,7 +9,7 @@ use std::path::Path;
 
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::{JobLayout, build_jobs};
 use bald_output_io::{DeferredUnlinks, LayoutPrepopulate, open_output};
 
@@ -40,8 +40,8 @@ pub struct OpenPlanRequest<'a, 'link> {
 pub struct OpenPlan {
     pub output: Result<OpenedOutput>,
     pub jobs: Vec<Job>,
-    pub spans: Vec<(u32, u32, u32)>,
-    pub job_gaps: Vec<(u32, u32)>,
+    pub spans: Vec<JobSpan>,
+    pub job_gaps: Vec<JobGap>,
     pub upfront: Vec<(u64, u64)>,
 }
 
@@ -97,8 +97,8 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
         (Vec::new(), Vec::new())
     };
     let mut job_gaps = Vec::with_capacity(jobs.len());
-    for &(section, start, len) in &spans {
-        let section_jobs = &mut jobs[start as usize..(start + len) as usize];
+    for &span in &spans {
+        let section_jobs = &mut jobs[span.start as usize..(span.start + span.len) as usize];
         if section_jobs
             .windows(2)
             .any(|pair| pair[0].out_off > pair[1].out_off)
@@ -106,22 +106,25 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
             section_jobs.sort_unstable_by_key(|job| job.out_off);
         }
         if reused {
-            let output = &job_layout.outsecs[section as usize];
+            let output = &job_layout.outsecs[span.output_section.index()];
             let mut previous_end = output.offset;
             for job in section_jobs.iter() {
-                job_gaps.push(((job.out_off - previous_end) as u32, 0));
+                job_gaps.push(JobGap {
+                    leading: (job.out_off - previous_end) as u32,
+                    trailing: 0,
+                });
                 previous_end = job.out_off + job.size;
             }
             if let Some(last) = job_gaps.last_mut() {
-                last.1 = (output.offset + output.size - previous_end) as u32;
+                last.trailing = (output.offset + output.size - previous_end) as u32;
             }
         }
     }
     let mut upfront = Vec::new();
     if reused {
         let mut cursor = 0;
-        for &(section, _, _) in &spans {
-            let output = &job_layout.outsecs[section as usize];
+        for span in &spans {
+            let output = &job_layout.outsecs[span.output_section.index()];
             if output.offset > cursor {
                 upfront.push((cursor, output.offset));
             }

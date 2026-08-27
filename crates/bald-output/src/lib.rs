@@ -13,7 +13,7 @@ use bald_layout_merge_types::{MergeWriteGroup, OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::align_up;
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 #[cfg(all(test, windows))]
@@ -259,8 +259,8 @@ struct ParallelWriteRequest<'a, 'link> {
     layout: &'a Layout<'link>,
     interp_path: &'a str,
     jobs: &'a [Job],
-    spans: &'a [(u32, u32, u32)],
-    job_gaps: &'a [(u32, u32)],
+    spans: &'a [JobSpan],
+    job_gaps: &'a [JobGap],
     reused: bool,
     prepared_covers_output: bool,
     retained_merge_bytes: u64,

@@ -7,7 +7,7 @@ use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWriteGroup, OutputSectionId};
 use bald_layout_types::Layout;
-use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_patch::DigestPartial;
 use bald_output_synthetic::{IpltLayout, NoteLayout, VeneerLayout, write as write_synthetic};
 use bald_parallel_write::SharedMut;
@@ -118,8 +118,8 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
 
 pub struct CopyPlan<'a> {
     pub jobs: &'a [Job],
-    pub spans: &'a [(u32, u32, u32)],
-    pub job_gaps: &'a [(u32, u32)],
+    pub spans: &'a [JobSpan],
+    pub job_gaps: &'a [JobGap],
     pub ordered_chunk_bytes: Option<u64>,
 }
 

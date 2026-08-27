@@ -10,7 +10,7 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Layout, Placement};
 use bald_output_apply::apply_relocations;
-use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_types::{Job, JobSpan, RelocationLayout};
 use bald_output_io::copy_bytes;
 use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
@@ -87,8 +87,8 @@ pub fn compress_sections<'link>(
     );
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
-    for &(sec, start, len) in &spans {
-        span_of[sec as usize] = (start, len);
+    for &span in &spans {
+        span_of[span.output_section.index()] = (span.start, span.len);
     }
     // Output sections that receive SHF_MERGE fragments (`.debug_str`,
     // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
@@ -230,8 +230,7 @@ pub fn compress_sections<'link>(
 
 /// Build the copy jobs, grouped by output section, ascending in file order
 /// within each group — the flat list the write phase consumes, plus one span
-/// `(outsec, start, len)` per non-empty group in ascending output-offset
-/// order.
+/// one [`JobSpan`] per non-empty group in ascending output-offset order.
 ///
 /// This is a counting sort in three stages. Stage 1 fans out over input
 /// files: each file's kept sections become jobs in an arena slice, tagged
@@ -261,7 +260,7 @@ pub fn build_jobs<'link>(
     layout: JobLayout<'_, 'link>,
     record: bool,
     in_place_cursors: bool,
-) -> (Vec<Job>, Vec<(u32, u32, u32)>) {
+) -> (Vec<Job>, Vec<JobSpan>) {
     let nsec = layout.outsecs.len();
     let record = record && cache_session.is_some();
     #[derive(Clone, Copy)]
@@ -352,18 +351,23 @@ pub fn build_jobs<'link>(
             totals[s] += c;
         }
     }
-    let mut order: Vec<u32> = (0..nsec as u32)
-        .filter(|&i| totals[i as usize] > 0)
+    let mut order: Vec<OutputSectionId> = (0..nsec)
+        .filter(|&i| totals[i] > 0)
+        .map(OutputSectionId::from_usize)
         .collect();
-    order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
-    let mut spans: Vec<(u32, u32, u32)> = Vec::with_capacity(order.len());
+    order.sort_unstable_by_key(|&section| layout.outsecs[section.index()].offset);
+    let mut spans: Vec<JobSpan> = Vec::with_capacity(order.len());
     // Per-outsec base slot; unreached sections keep 0 and are never scattered.
     let mut base = vec![0u32; nsec];
     let mut cursor = 0u32;
-    for &i in &order {
-        base[i as usize] = cursor;
-        spans.push((i, cursor, totals[i as usize]));
-        cursor += totals[i as usize];
+    for &section in &order {
+        base[section.index()] = cursor;
+        spans.push(JobSpan {
+            output_section: section,
+            start: cursor,
+            len: totals[section.index()],
+        });
+        cursor += totals[section.index()];
     }
     let total_jobs = cursor as usize;
     // starts[file * nsec + outsec]: where this file's run for that section

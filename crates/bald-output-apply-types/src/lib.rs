@@ -1,4 +1,4 @@
-//! Shared relocation-application job descriptions.
+//! Shared output-copy and relocation-application job descriptions.
 
 use bald_elf::Arch;
 use bald_input_types::{GlobalId, InputSectionId};
@@ -17,6 +17,26 @@ pub struct Job {
 }
 
 const _: [(); 32] = [(); std::mem::size_of::<Job>()];
+
+/// One contiguous run of copy jobs targeting the same output section.
+#[derive(Clone, Copy)]
+pub struct JobSpan {
+    pub output_section: OutputSectionId,
+    pub start: u32,
+    pub len: u32,
+}
+
+const _: [(); 12] = [(); std::mem::size_of::<JobSpan>()];
+
+/// Bytes to clear immediately before and after a copy job when reusing an
+/// existing output file.
+#[derive(Clone, Copy)]
+pub struct JobGap {
+    pub leading: u32,
+    pub trailing: u32,
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<JobGap>()];
 
 /// Dynamic-linking facts consulted while applying static relocations.
 ///

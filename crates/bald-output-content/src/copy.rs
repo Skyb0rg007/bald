@@ -7,7 +7,7 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::apply_relocations;
-use bald_output_apply_types::{Job, RelocationLayout};
+use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_io::copy_bytes;
 use bald_output_patch::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
@@ -29,18 +29,20 @@ struct JobWriter<'a, 'link> {
 }
 
 impl JobWriter<'_, '_> {
-    fn run(&self, job: &Job, gap: Option<(u32, u32)>) {
-        if let Some((lead, trail)) = gap {
+    fn run(&self, job: &Job, gap: Option<JobGap>) {
+        if let Some(gap) = gap {
             let start = job.out_off as usize;
             let end = (job.out_off + job.size) as usize;
             // SAFETY: validated jobs and their recorded gaps form disjoint,
             // in-bounds ranges, and this worker owns this job.
             unsafe {
-                if lead > 0 {
-                    self.output.range(start - lead as usize..start).fill(0);
+                if gap.leading > 0 {
+                    self.output
+                        .range(start - gap.leading as usize..start)
+                        .fill(0);
                 }
-                if trail > 0 {
-                    self.output.range(end..end + trail as usize).fill(0);
+                if gap.trailing > 0 {
+                    self.output.range(end..end + gap.trailing as usize).fill(0);
                 }
             }
         }
@@ -126,7 +128,7 @@ impl MergeWriter<'_> {
 
 struct OrderedCopy<'a, 'writer, 'link> {
     jobs: &'a [Job],
-    spans: &'a [(u32, u32, u32)],
+    spans: &'a [JobSpan],
     writer: &'writer JobWriter<'a, 'link>,
     merge: MergeWriter<'a>,
 }
@@ -135,9 +137,9 @@ impl OrderedCopy<'_, '_, '_> {
     fn run(self, chunk_bytes: u64, overlap_merge: bool) {
         let mut pieces = Vec::<(usize, usize, usize)>::new();
         let mut span_piece_counts = Vec::with_capacity(self.spans.len());
-        for (span_index, &(_, start, len)) in self.spans.iter().enumerate() {
-            let end = start as usize + len as usize;
-            let mut first = start as usize;
+        for (span_index, span) in self.spans.iter().enumerate() {
+            let end = span.start as usize + span.len as usize;
+            let mut first = span.start as usize;
             let mut count = 0usize;
             while first < end {
                 let base = self.jobs[first].out_off;
@@ -192,13 +194,12 @@ impl OrderedCopy<'_, '_, '_> {
             end_chunk,
             digest.early_partials,
         );
-        if self.merge.outsecs[self.spans[span_index].0 as usize].flags & SHF_ALLOC != 0
+        if self.merge.outsecs[self.spans[span_index].output_section.index()].flags & SHF_ALLOC != 0
             || pieces_left[span_index].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) != 1
         {
             return;
         }
-        let (output_section, _, _) = self.spans[span_index];
-        let output_section = &self.merge.outsecs[output_section as usize];
+        let output_section = &self.merge.outsecs[self.spans[span_index].output_section.index()];
         let first_chunk = (output_section.offset as usize)
             .div_ceil(DIGEST_CHUNK)
             .max(1);
