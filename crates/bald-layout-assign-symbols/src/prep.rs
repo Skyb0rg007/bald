@@ -1,7 +1,8 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
-use bald_layout_merge_types::OutputSection;
+use bald_input_types::GlobalId;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
@@ -28,9 +29,9 @@ pub struct GlobalPrepRequest<'a, 'opts, 'link> {
     pub opts: &'a Options<'opts>,
     pub resolution: &'a mut Resolution<'link>,
     pub dyn_info: &'a mut Option<DynInfo>,
-    pub common_sec: Option<u32>,
-    pub common_sec_base: Option<(u32, u64)>,
-    pub common_offsets: &'a [(u32, u64)],
+    pub common_sec: Option<OutputSectionId>,
+    pub common_sec_base: Option<(OutputSectionId, u64)>,
+    pub common_offsets: &'a [(GlobalId, u64)],
     pub order: &'a [u32],
     pub tls: Option<TlsInfo>,
     pub incremental_recording: bool,
@@ -113,13 +114,13 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     // from the replay at the final address, not from binning's provisional
     // pass, so the offsets recorded there are rebased onto it.
     if let Some(csec) = common_sec {
-        let base_addr = outsecs[csec as usize].addr;
+        let base_addr = outsecs[csec.index()].addr;
         let shift = match common_sec_base {
             Some((sec, base)) if sec == csec => base,
             _ => 0,
         };
         for (gidx, offset) in common_offsets {
-            resolution.globals[*gidx as usize].value = base_addr + shift + offset;
+            resolution.globals[gidx.index()].value = base_addr + shift + offset;
         }
     }
     // Output section index (in the section header table) per outsec. Static

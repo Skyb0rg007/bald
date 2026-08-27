@@ -266,7 +266,7 @@ pub struct Replayed {
     pub data: Vec<(u32, OutputSectionId, u64, u8)>,
     pub fills: Vec<ScriptWrite>,
     /// (output section, offset) of the common symbols' block.
-    pub commons_base: Option<(u32, u64)>,
+    pub commons_base: Option<(OutputSectionId, u64)>,
 }
 
 /// One command of the script, or one output section to place, in the order

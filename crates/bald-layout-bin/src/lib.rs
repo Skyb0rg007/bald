@@ -15,7 +15,7 @@ use rustc_hash::FxHasher;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_layout_bin_attrs::{
     is_and_property, is_or_property, merge_riscv_attributes, parse_gnu_properties,
 };
@@ -207,7 +207,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     }
 
     // --- Allocate common symbols in .bss.
-    let mut common_offsets: Vec<(u32, u64)> = Vec::new(); // (global idx, offset in .bss)
+    let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
     // -r keeps commons tentative (SHN_COMMON in the output symtab); the
     // final link allocates them.
     let has_commons = (!relocatable || opts.force_common)
@@ -224,7 +224,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
             _ => b".bss",
         };
         let bss = outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
-        common_sec = Some(bss.get());
+        common_sec = Some(bss);
         // In a script-planned section the commons are a block the replay
         // reserves: their offsets are relative to it, and rebased once the
         // section's body has been laid out at a real address.
@@ -239,7 +239,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
                 {
                     align = align.max(calign);
                     size = align_up(size, calign);
-                    common_offsets.push((gidx as u32, size));
+                    common_offsets.push((GlobalId::from_usize(gidx), size));
                     size += csize;
                 }
             }
@@ -251,7 +251,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
                     let osec = &mut outsecs[bss.index()];
                     osec.align = osec.align.max(align);
                     osec.size = align_up(osec.size, align);
-                    common_offsets.push((gidx as u32, osec.size));
+                    common_offsets.push((GlobalId::from_usize(gidx), osec.size));
                     osec.size += size;
                 }
             }

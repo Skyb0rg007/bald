@@ -371,7 +371,7 @@ struct AssignedAddresses {
     segments: Vec<Segment>,
     vaddr: u64,
     file_data_end: u64,
-    common_sec_base: Option<(u32, u64)>,
+    common_sec_base: Option<(OutputSectionId, u64)>,
     script_writes: Vec<ScriptWrite>,
     script_syms: FxHashMap<Vec<u8>, u64>,
     script_phdrs: Option<Vec<Phdr>>,

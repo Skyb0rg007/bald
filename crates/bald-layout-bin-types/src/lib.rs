@@ -1,6 +1,6 @@
 //! Shared binary-layout phase state and results.
 
-use bald_input_types::InputSectionId;
+use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWriteGroup, OutputSectionId};
@@ -18,11 +18,11 @@ pub struct Bin<'link> {
     pub merge_inputs: Vec<InputSectionId>,
     pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
-    /// (global idx, offset in .bss) per common symbol.
-    pub common_offsets: Vec<(u32, u64)>,
+    /// (global, offset in .bss) per common symbol.
+    pub common_offsets: Vec<(GlobalId, u64)>,
     /// Output section the common symbols were allocated in (`.bss`, or
     /// wherever a script's `*(COMMON)` put them).
-    pub common_sec: Option<u32>,
+    pub common_sec: Option<OutputSectionId>,
     /// The body of each script output section, to be replayed against the
     /// address layout gives it. A replacing script re-runs these; an INSERT
     /// script keeps the offsets binning already wrote from them.

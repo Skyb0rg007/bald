@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use anyhow::{Result, bail};
 use bald_elf::{SHF_TLS, SHT_NOBITS};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_order::align_up;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
@@ -34,7 +34,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     symbols: FxHashMap<Vec<u8>, u64>,
     replay: Vec<ReplayOut>,
     local_dots: FxHashMap<u32, u64>,
-    commons_base: Option<(u32, u64)>,
+    commons_base: Option<(OutputSectionId, u64)>,
     relro_end: Cell<Option<(u64, u64)>>,
     data_segment: Cell<Option<u64>>,
     placed: Vec<bool>,
@@ -314,7 +314,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.local_dots
             .extend(output.dots.iter().map(|&(id, _, offset)| (id, offset)));
         if let Some(base) = output.commons_base {
-            self.commons_base = Some((section as u32, base));
+            self.commons_base = Some((OutputSectionId::from_usize(section), base));
         }
         self.replay.push(output);
         Ok(())

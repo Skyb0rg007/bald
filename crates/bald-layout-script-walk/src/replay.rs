@@ -1,11 +1,11 @@
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Replayed;
 use bald_layout_script_types::ReplayOut;
 
 pub fn collect(
     replay: Vec<ReplayOut>,
     outsecs: &[OutputSection],
-    commons_base: Option<(u32, u64)>,
+    commons_base: Option<(OutputSectionId, u64)>,
 ) -> Replayed {
     let mut combined = Replayed {
         commons_base,
