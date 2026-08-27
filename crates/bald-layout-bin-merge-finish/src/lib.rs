@@ -11,7 +11,6 @@ use bald_layout_bin_merge_dedup::PreDedupN;
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, align_up,
 };
-use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 use bald_resolve_types::{Definition, Resolution};
@@ -42,7 +41,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     merge_inputs: &[(u32, u32)],
-    opts: &Options,
+    script: Option<&bald_script_sections::Sections>,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
@@ -74,7 +73,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     for (si, &(fi, shndx)) in merge_inputs.iter().enumerate() {
         let obj = files[fi as usize];
         let shdr = &obj.sections[shndx as usize];
-        let keep = opts.script.is_some_and(|script| {
+        let keep = script.is_some_and(|script| {
             matches!(
                 script.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
                 Some(bald_script_sections::Place::Into { keep: true, .. })
@@ -355,7 +354,8 @@ pub struct MergeDedupContext<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
-    pub options: &'a Options<'opts>,
+    pub gc_sections: bool,
+    pub script: Option<&'opts bald_script_sections::Sections>,
     pub merge_inputs: &'a [(u32, u32)],
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
@@ -371,7 +371,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         storage,
         files,
         resolution,
-        options: opts,
+        gc_sections,
+        script,
         merge_inputs,
         merge_roots,
     } = context;
@@ -380,7 +381,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // relocation and copy paths. GC reads those offsets before it compacts
     // them, so prove the content-only shard sizes at this existing barrier;
     // no branch is added to either per-fragment dedup loop.
-    if opts.gc_sections {
+    if gc_sections {
         for shard in &pd.shards {
             for (ni, &size) in shard.sizes.iter().enumerate() {
                 if size > u32::MAX as u64 {
@@ -392,14 +393,14 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
-    let filtered_names = if opts.gc_sections {
+    let filtered_names = if gc_sections {
         gc_merge_fragments::<SHARDS, OFFSETS>(
             &mut pd,
             files,
             resolution,
             placements,
             merge_inputs,
-            opts,
+            script,
             merge_roots,
         )?
     } else {

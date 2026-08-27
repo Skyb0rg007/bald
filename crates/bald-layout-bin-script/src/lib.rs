@@ -6,7 +6,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::*;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::align_up;
-use bald_layout_options::Options;
 use bald_layout_script_types::{OutSecs, ReplayOut, ScriptItem, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::*;
 
@@ -163,13 +162,13 @@ pub fn apply_script_order(
     sc: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
     contribs: &[Contrib<'_>],
-    opts: &Options,
+    page_size: u64,
     files: &[FileRef],
     link_order_inputs: &[(u32, u32)],
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script_sections::SecCommand;
     let cenv = bald_script_expr::ConstEnv {
-        max_page_size: opts.page_size,
+        max_page_size: page_size,
         common_page_size: PAGE_SIZE_DEFAULT,
     };
     let insert_mode = sc.insert().is_some();

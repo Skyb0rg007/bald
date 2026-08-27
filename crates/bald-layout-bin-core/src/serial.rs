@@ -318,9 +318,14 @@ pub(super) fn bin<'link>(
     // named the section, its input specs decide the order instead: replay
     // the section's body over the contributions it collected.
     let script_plans = match script {
-        Some(sc) => {
-            apply_script_order(sc, &mut outsecs, &contribs, opts, files, &link_order_inputs)?
-        }
+        Some(sc) => apply_script_order(
+            sc,
+            &mut outsecs,
+            &contribs,
+            opts.page_size,
+            files,
+            &link_order_inputs,
+        )?,
         None => Vec::new(),
     };
     Ok(BinCore {

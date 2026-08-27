@@ -314,7 +314,14 @@ pub(super) fn bin<'link>(
             for v in &per_file {
                 contribs.extend_from_slice(v);
             }
-            apply_script_order(sc, &mut outsecs, &contribs, opts, files, &link_order_inputs)?
+            apply_script_order(
+                sc,
+                &mut outsecs,
+                &contribs,
+                opts.page_size,
+                files,
+                &link_order_inputs,
+            )?
         }
     };
     Ok(BinCore {

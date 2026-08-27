@@ -179,7 +179,8 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
             storage,
             files,
             resolution,
-            options: opts,
+            gc_sections: opts.gc_sections,
+            script: opts.script,
             merge_inputs: &merge_inputs,
             merge_roots,
         };

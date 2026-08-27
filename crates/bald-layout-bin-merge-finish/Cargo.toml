@@ -15,6 +15,5 @@ bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
