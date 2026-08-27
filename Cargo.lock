@@ -1211,6 +1211,7 @@ dependencies = [
 name = "bald-layout-bin-types"
 version = "0.1.0"
 dependencies = [
+ "bald-input-types",
  "bald-layout-bin-classify",
  "bald-layout-bin-merge-dedup",
  "bald-layout-merge-types",
@@ -1422,6 +1423,7 @@ name = "bald-layout-script-types"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-input-types",
  "bald-layout-merge-types",
  "rustc-hash",
 ]

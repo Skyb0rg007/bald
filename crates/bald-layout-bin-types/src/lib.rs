@@ -1,5 +1,6 @@
 //! Shared binary-layout phase state and results.
 
+use bald_input_types::InputSectionId;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSectionId};
@@ -76,9 +77,9 @@ pub struct BinCore<'link> {
     pub property_inputs: Vec<(u32, u32)>,
     pub riscv_attribute_inputs: Vec<(u32, u32)>,
     pub priority_inputs: Vec<(u32, u32)>,
-    /// SHF_LINK_ORDER inputs, as (file, section). Empty for almost every
-    /// link; when it is not, layout has ordering to honor.
-    pub link_order_inputs: Vec<(u32, u32)>,
+    /// SHF_LINK_ORDER inputs. Empty for almost every link; when it is not,
+    /// layout has ordering to honor.
+    pub link_order_inputs: Vec<InputSectionId>,
     pub stack_exec: bool,
     pub has_eh_frame: bool,
     pub prescanned: Option<PreDedup<'link>>,

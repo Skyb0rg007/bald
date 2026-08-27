@@ -4,7 +4,7 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSectionId, align_up};
 use bald_layout_script_types::{OutSecs, ReplayOut, ScriptItem, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::Placement;
@@ -20,8 +20,7 @@ pub struct Contrib<'link> {
     pub rank: u32,
     /// Input section name — the sort key under SORT_BY_NAME.
     pub name: &'link [u8],
-    pub file: u32,
-    pub shndx: u32,
+    pub section: InputSectionId,
     pub align: u64,
     /// Bytes the output cursor advances (the section's size, plus any
     /// --incremental growth slot).
@@ -78,8 +77,7 @@ pub fn replay_script_section(
     for item in &plan.items {
         match *item {
             ScriptItem::Input {
-                file,
-                shndx,
+                section,
                 align,
                 advance,
             } => {
@@ -87,7 +85,7 @@ pub fn replay_script_section(
                 let start = align_up(rel, a);
                 pad(rel, start, &fill, &mut out);
                 rel = start;
-                placements[file as usize][shndx as usize].offset = rel;
+                placements[section.file().index()][section.section().index()].offset = rel;
                 rel += advance;
             }
             // Against the ABSOLUTE address: the script asked for a boundary
@@ -164,7 +162,7 @@ pub fn apply_script_order(
     contribs: &[Contrib<'_>],
     page_size: u64,
     files: &[FileRef],
-    link_order_inputs: &[(u32, u32)],
+    link_order_inputs: &[InputSectionId],
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script_sections::SecCommand;
     let cenv = bald_script_expr::ConstEnv {
@@ -233,7 +231,7 @@ pub fn apply_script_order(
                 }
                 bald_script_sections::SortKind::None => std::cmp::Ordering::Equal,
             }
-            .then_with(|| (a.file, a.shndx).cmp(&(b.file, b.shndx)))
+            .then_with(|| a.section.cmp(&b.section))
         });
     }
     let contribs = sorted;
@@ -337,8 +335,7 @@ pub fn apply_script_order(
                     for c in &contribs[spec_range(spec.rank)] {
                         sec_align = sec_align.max(subalign.unwrap_or(c.align).max(1));
                         items.push(ScriptItem::Input {
-                            file: c.file,
-                            shndx: c.shndx,
+                            section: c.section,
                             align: c.align,
                             advance: c.advance,
                         });
@@ -368,8 +365,7 @@ pub fn apply_script_order(
         let subalign = plan.subalign;
         for c in &contribs[orphan_range(osec_i)] {
             plan.items.push(ScriptItem::Input {
-                file: c.file,
-                shndx: c.shndx,
+                section: c.section,
                 align: c.align,
                 advance: c.advance,
             });
@@ -393,20 +389,20 @@ pub fn apply_script_order(
 /// the script put it.
 fn order_link_order_items(
     files: &[FileRef],
-    link_order_inputs: &[(u32, u32)],
+    link_order_inputs: &[InputSectionId],
     plans: &mut [ScriptSecPlan],
 ) {
     if link_order_inputs.is_empty() {
         return;
     }
-    let marked: FxHashSet<(u32, u32)> = link_order_inputs.iter().copied().collect();
+    let marked: FxHashSet<InputSectionId> = link_order_inputs.iter().copied().collect();
     // Where every input section sits in the plans: the target's position is
     // its place in this order, which is what SHF_LINK_ORDER is about.
-    let mut pos: FxHashMap<(u32, u32), (usize, usize)> = FxHashMap::default();
+    let mut pos: FxHashMap<InputSectionId, (usize, usize)> = FxHashMap::default();
     for (pi, plan) in plans.iter().enumerate() {
         for (ii, item) in plan.items.iter().enumerate() {
-            if let ScriptItem::Input { file, shndx, .. } = item {
-                pos.insert((*file, *shndx), (pi, ii));
+            if let ScriptItem::Input { section, .. } = item {
+                pos.insert(*section, (pi, ii));
             }
         }
     }
@@ -416,7 +412,7 @@ fn order_link_order_items(
             .iter()
             .enumerate()
             .filter(|(_, item)| {
-                matches!(item, ScriptItem::Input { file, shndx, .. } if marked.contains(&(*file, *shndx)))
+                matches!(item, ScriptItem::Input { section, .. } if marked.contains(section))
             })
             .map(|(ii, _)| ii)
             .collect();
@@ -425,17 +421,20 @@ fn order_link_order_items(
         }
         let mut moved: Vec<ScriptItem> = slots.iter().map(|&ii| plan.items[ii].clone()).collect();
         moved.sort_by_key(|item| {
-            let ScriptItem::Input { file, shndx, .. } = item else {
-                return ((usize::MAX, usize::MAX), 0, 0);
+            let ScriptItem::Input { section, .. } = item else {
+                return (
+                    (usize::MAX, usize::MAX),
+                    InputSectionId::from_u32(u32::MAX, u32::MAX),
+                );
             };
-            let obj = &files[*file as usize];
-            let link = obj.sections[*shndx as usize].sh_link;
+            let obj = &files[section.file().index()];
+            let link = obj.sections[section.section().index()].sh_link;
+            let target = InputSectionId::from_u32(section.file().get(), link);
             (
-                pos.get(&(*file, link))
+                pos.get(&target)
                     .copied()
                     .unwrap_or((usize::MAX, usize::MAX)),
-                *file,
-                *shndx,
+                *section,
             )
         });
         for (&ii, item) in slots.iter().zip(moved) {

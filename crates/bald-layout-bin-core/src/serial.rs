@@ -7,7 +7,7 @@ use bald_elf::{
     SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_storage::{LinkStorage, arena_slice};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     incremental_pad_eligible, incremental_slot, is_linker_ir_section, is_placed,
@@ -237,7 +237,7 @@ pub(super) fn bin<'link>(
                 }
             }
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                link_order_inputs.push((file_idx as u32, shndx as u32));
+                link_order_inputs.push(InputSectionId::from_usize(file_idx, shndx));
             }
             // Bare `--unique`: an orphan input section gets an output
             // section to itself. Under a SECTIONS command an orphan is what
@@ -309,8 +309,7 @@ pub(super) fn bin<'link>(
                     out_sec: idx,
                     rank,
                     name: in_name,
-                    file: file_idx as u32,
-                    shndx: shndx as u32,
+                    section: InputSectionId::from_usize(file_idx, shndx),
                     align,
                     advance,
                 });

@@ -4,6 +4,7 @@ use bald_elf::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
     SHT_PREINIT_ARRAY,
 };
+use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use rustc_hash::FxHashMap;
 
@@ -30,8 +31,7 @@ pub struct ScriptWrite {
 pub enum ScriptItem {
     /// An input section: `advance` is its size plus any --incremental slack.
     Input {
-        file: u32,
-        shndx: u32,
+        section: InputSectionId,
         align: u64,
         advance: u64,
     },

@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use bald_elf::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, arena_slice, arena_slice_zeroed, par_collect_ok};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
@@ -95,7 +95,11 @@ pub(super) fn bin<'link>(
             merge_inputs.push((fi as u32, shndx));
         }
         priority_inputs.extend(fb.priority_secs.iter().map(|&shndx| (fi as u32, shndx)));
-        link_order_inputs.extend(fb.link_order_secs.iter().map(|&shndx| (fi as u32, shndx)));
+        link_order_inputs.extend(
+            fb.link_order_secs
+                .iter()
+                .map(|&shndx| InputSectionId::from_u32(fi as u32, shndx)),
+        );
     }
 
     // Serial fold: chunk bases, in file order. Chunk names are the
@@ -291,8 +295,7 @@ pub(super) fn bin<'link>(
                             out_sec,
                             rank: c.rank,
                             name: obj.section_name(shdr),
-                            file: fi as u32,
-                            shndx: shndx as u32,
+                            section: InputSectionId::from_usize(fi, shndx),
                             align,
                             advance,
                         });
