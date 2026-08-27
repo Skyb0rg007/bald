@@ -1093,6 +1093,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-script-sections",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]

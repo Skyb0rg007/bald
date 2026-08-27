@@ -13,9 +13,10 @@ use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::align_up;
-use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
+
+use crate::BinOptions;
 
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
@@ -25,7 +26,7 @@ pub(super) fn bin<'link>(
     cache: bald_input_cache_state::CacheRef<'link>,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    opts: &Options,
+    opts: BinOptions<'_, '_>,
     deletions: &Deletions,
     pre: Option<PreClass<'link>>,
     prescanned_in: Option<Prescanned<'link>>,

@@ -59,7 +59,7 @@ pub fn bin_sections<'link>(
         inputs.cache,
         inputs.files,
         discarded,
-        inputs.options,
+        bald_layout_bin_core::options(inputs.options),
         inputs.deletions,
         pre,
         None,

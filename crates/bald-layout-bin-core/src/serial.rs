@@ -13,15 +13,16 @@ use bald_layout_bin_names::{
 use bald_layout_bin_script::{Contrib, ORPHAN_RANK, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::align_up;
-use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
+
+use crate::BinOptions;
 
 pub(super) fn bin<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    opts: &Options,
+    opts: BinOptions<'_, '_>,
     deletions: &Deletions,
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.strip_debug;

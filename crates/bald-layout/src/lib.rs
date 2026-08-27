@@ -271,6 +271,7 @@ fn build<'link>(
         deletions,
         merge_roots,
     };
+    let bin_options = bald_layout_bin_core::options(opts);
     let scan_options = bald_layout_dyn_scan::ScanOptions {
         arch: opts.arch,
         pie: opts.pie,
@@ -309,14 +310,21 @@ fn build<'link>(
                         cache,
                         files,
                         discarded,
-                        opts,
+                        bin_options,
                         deletions,
                         Some(p),
                         prescan,
                     )
                 }
                 None => bald_layout_bin_core::bin_core(
-                    storage, cache, files, discarded, opts, deletions, None, None,
+                    storage,
+                    cache,
+                    files,
+                    discarded,
+                    bin_options,
+                    deletions,
+                    None,
+                    None,
                 ),
             },
             || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),
