@@ -203,7 +203,7 @@ pub fn finish_link_expanded(
         }
         if let Some(plugin) = &mut lto {
             if !args.save_temps {
-                plugin.cleanup();
+                plugin.cleanup()?;
             }
             timer.phase("lto-cleanup");
         }
@@ -310,7 +310,7 @@ pub fn finish_link_expanded(
 
     // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {
-        plugin.cleanup();
+        plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
     if let Some(record) = &route_record {

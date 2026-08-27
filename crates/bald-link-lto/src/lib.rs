@@ -164,13 +164,16 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
     } else {
         InputFdPolicy::RetainThroughFinish
     };
-    let plugin = LtoPlugin::load(
+    let mut plugin = LtoPlugin::load(
         &plugin_path,
         &options,
         &args.common.output.display().to_string(),
         output_type,
         fd_policy,
     )?;
+    if args.save_temps {
+        plugin.preserve_temporaries_on_drop();
+    }
     Ok(PluginSetup {
         plugin,
         gcc,
@@ -517,7 +520,7 @@ pub fn run(
     if claimed.is_empty() {
         // Fat LTO objects the plugin declined, or a false positive: nothing
         // to do. (The plugin is dropped; its onload state is torn down.)
-        plugin.cleanup();
+        plugin.cleanup()?;
         return Ok((kept, None, ExcludedLtoSymbols::default()));
     }
 
