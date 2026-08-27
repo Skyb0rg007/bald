@@ -87,7 +87,7 @@ pub struct PreparedScript {
 }
 
 pub struct PreparedSymbols {
-    pub by_name: FxHashMap<Vec<u8>, u32>,
+    pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
     pub common_offsets: Vec<(GlobalId, u64)>,
     pub common_sec: Option<OutputSectionId>,
     pub common_sec_base: Option<(OutputSectionId, u64)>,

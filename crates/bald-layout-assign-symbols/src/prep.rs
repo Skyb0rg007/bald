@@ -25,7 +25,7 @@ pub struct GlobalPrepRequest<'a, 'opts, 'link> {
     pub vaddr: u64,
     pub base: u64,
     pub outsecs: &'a [OutputSection],
-    pub by_name: &'a FxHashMap<Vec<u8>, u32>,
+    pub by_name: &'a FxHashMap<Vec<u8>, OutputSectionId>,
     pub opts: &'a Options<'opts>,
     pub resolution: &'a mut Resolution<'link>,
     pub dyn_info: &'a mut Option<DynInfo>,
@@ -64,7 +64,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
         .unwrap_or(base);
     let bss_start = by_name
         .get(b".bss".as_slice())
-        .map(|&i| outsecs[i as usize].addr)
+        .map(|section| outsecs[section.index()].addr)
         .unwrap_or(file_backed_end);
     // End of the executable region, for the traditional etext/_etext/__etext.
     let exec_end = outsecs
@@ -80,7 +80,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     let gp_anchor = by_name
         .get(b".sdata".as_slice())
         .or_else(|| by_name.get(b".data".as_slice()))
-        .map(|&i| outsecs[i as usize].addr)
+        .map(|section| outsecs[section.index()].addr)
         .unwrap_or(bss_start)
         .wrapping_add(0x800);
     // Only when something referenced the name, because that reference is
@@ -103,7 +103,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     if let Some(d) = dyn_info.as_mut()
         && !d.copies.is_empty()
     {
-        let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
+        let bss_addr = outsecs[by_name.get(b".bss".as_slice()).unwrap().index()].addr;
         for (_, off) in &mut d.copies {
             *off += bss_addr;
         }

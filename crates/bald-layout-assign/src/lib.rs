@@ -115,8 +115,8 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
         self.symbols
             .by_name
             .get(name)
-            .map(|&i| {
-                let section = &self.layout.sections.outsecs[i as usize];
+            .map(|section| {
+                let section = &self.layout.sections.outsecs[section.index()];
                 (section.addr, section.addr + section.size)
             })
             .unwrap_or((0, 0))

@@ -940,10 +940,7 @@ pub fn prepare<'link>(
             },
         },
         symbols: PreparedSymbols {
-            by_name: by_name
-                .into_iter()
-                .map(|(name, section)| (name, section.get()))
-                .collect(),
+            by_name,
             common_offsets,
             common_sec,
             common_sec_base,
