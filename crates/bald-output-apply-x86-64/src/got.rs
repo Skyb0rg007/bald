@@ -46,7 +46,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         Kind::GotPc64 => write64_at_off(dst, off, (layout.got_addr as i64 + a - p) as u64),
         Kind::GotOffset64 => write64_at_off(dst, off, (s + a - layout.got_addr as i64) as u64),
         Kind::Got64 => {
-            let slot = got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
+            let slot = got_addr_offset(job.section.file().get(), obj, resolution, layout, sym_idx)?;
             write64_at_off(dst, off, (slot as i64 + a) as u64);
         }
         Kind::PltOffset64 => {
@@ -57,7 +57,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 s,
                 sym_idx,
                 obj.first_global,
-                resolution.file_globals[job.file as usize],
+                resolution.file_globals[job.section.file().index()],
                 shared_dyn,
                 layout.outsecs,
             );
@@ -68,7 +68,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             // link-time address) may become lea/direct; imports and
             // undefined-weak symbols keep the GOT slot.
             let use_kind = if bald_reloc::gotpcrel_relaxable(
-                job.file,
+                job.section.file().get(),
                 obj,
                 resolution,
                 layout.dynamic.as_ref().map(|dynamic| dynamic.preemptible),
@@ -79,7 +79,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     src,
                     rela.r_offset,
                     a,
-                    obj.sections[job.shndx as usize].sh_flags & SHF_EXECINSTR != 0,
+                    obj.sections[job.section.section().index()].sh_flags & SHF_EXECINSTR != 0,
                 )
             } else {
                 GotUse::Slot
@@ -104,7 +104,13 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 }
                 GotUse::Slot => {
                     let got_entry = layout.got_addr
-                        + got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
+                        + got_addr_offset(
+                            job.section.file().get(),
+                            obj,
+                            resolution,
+                            layout,
+                            sym_idx,
+                        )?;
                     let v = got_entry as i64 + a - p;
                     check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
                     write32_at_off(dst, off, v as u32);

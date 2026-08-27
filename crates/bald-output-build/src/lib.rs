@@ -125,14 +125,21 @@ pub fn compress_sections<'link>(
         // Job-assembled sections (.debug_info, .debug_line, …): copy + relocate.
         for job in jobs {
             let rel = (job.out_off - osec.offset) as usize;
-            let obj = &files[job.file as usize];
-            let shndx = job.shndx as usize;
+            let obj = &files[job.section.file().index()];
+            let shndx = job.section.section().index();
             let Ok(src) = obj.section_bytes(shndx) else {
                 ok = false;
                 break;
             };
             let dst = &mut scratch[rel..rel + job.size as usize];
-            copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, src));
+            copy_bytes(
+                dst,
+                &layout.deletions.relaxed(
+                    job.section.file().get(),
+                    job.section.section().get(),
+                    src,
+                ),
+            );
             if apply_relocations(job, dst, obj, resolution, &relocation_layout, src).is_err() {
                 ok = false;
                 break;
@@ -402,8 +409,7 @@ pub fn build_jobs<'link>(
                     staged.size as u64
                 };
                 let job = Job {
-                    file: f as u32,
-                    shndx: staged.shndx,
+                    section: InputSectionId::from_u32(f as u32, staged.shndx),
                     out_off,
                     size,
                     addr: osec.addr + out_off - osec.offset,
@@ -434,8 +440,7 @@ pub fn build_jobs<'link>(
                     staged.size as u64
                 };
                 let job = Job {
-                    file: f as u32,
-                    shndx: staged.shndx,
+                    section: InputSectionId::from_u32(f as u32, staged.shndx),
                     out_off,
                     size,
                     addr: osec.addr + out_off - osec.offset,

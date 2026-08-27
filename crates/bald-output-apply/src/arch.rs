@@ -60,23 +60,23 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
     // kept TLSDESC descriptor a 16-byte TlsDesc slot.
     let got_slot = match rtype {
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
-            let target = got_target(job.file, obj, resolution, rela.sym())?;
+            let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
             Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(target)))
         }
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            let target = got_target(job.file, obj, resolution, rela.sym())?;
+            let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
             Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target)))
         }
         R_AARCH64_TLSDESC_ADR_PAGE21
         | R_AARCH64_TLSDESC_LD64_LO12
         | R_AARCH64_TLSDESC_ADD_LO12
         | R_AARCH64_TLSDESC_CALL => {
-            let target = got_target(job.file, obj, resolution, rela.sym())?;
+            let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
             if layout.shared {
                 Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(target)))
             } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
                 bald_reloc::interposable_gidx(
-                    job.file,
+                    job.section.file().get(),
                     obj,
                     resolution,
                     dynamic.preemptible,
@@ -99,7 +99,8 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
         && let Some(dynamic) = shared_dyn
         && sym_idx >= obj.first_global
     {
-        let global = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
+        let global =
+            resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
         if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
             branch_symbol = dynamic.plt_addr(layout.outsecs, global) as i64;
             branch_addend = 0;
@@ -137,7 +138,7 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
     let got_slot = match input.rtype {
         R_386_GOT32 | R_386_GOT32X => {
             let target = got_target(
-                input.job.file,
+                input.job.section.file().get(),
                 input.obj,
                 input.resolution,
                 input.rela.sym(),
@@ -146,7 +147,7 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
         }
         R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
             let target = got_target(
-                input.job.file,
+                input.job.section.file().get(),
                 input.obj,
                 input.resolution,
                 input.rela.sym(),
@@ -155,7 +156,7 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
         }
         R_386_TLS_GD | R_386_TLS_GD_32 => {
             let target = got_target(
-                input.job.file,
+                input.job.section.file().get(),
                 input.obj,
                 input.resolution,
                 input.rela.sym(),

@@ -49,12 +49,16 @@ impl JobWriter<'_, '_> {
         // the parallel iterator assigns this job to one worker.
         let destination = unsafe { self.output.range(start..start + job.size as usize) };
         let result = (|| -> Result<()> {
-            let object = &self.files[job.file as usize];
-            let section_index = job.shndx as usize;
+            let object = &self.files[job.section.file().index()];
+            let section_index = job.section.section().index();
             let source = object.section_bytes(section_index)?;
             copy_bytes(
                 destination,
-                &self.layout.deletions.relaxed(job.file, job.shndx, source),
+                &self.layout.deletions.relaxed(
+                    job.section.file().get(),
+                    job.section.section().get(),
+                    source,
+                ),
             );
             apply_relocations(
                 job,
@@ -346,8 +350,7 @@ fn run_fresh(
                         .deletions
                         .total(file_index as u32, section_index as u32);
                 let job = Job {
-                    file: file_index as u32,
-                    shndx: section_index as u32,
+                    section: InputSectionId::from_usize(file_index, section_index),
                     out_off: output_offset,
                     size,
                     addr: output_section.addr + placement.offset,

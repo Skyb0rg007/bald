@@ -156,15 +156,17 @@ pub fn apply_section<'link>(
     layout: &RelocationLayout<'_, 'link>,
     input: &'link [u8],
 ) -> Result<()> {
-    let shndx = job.shndx as usize;
+    let shndx = job.section.section().index();
     let relas = obj.relas_for(shndx)?;
-    let values = &layout.values[job.file as usize];
+    let values = &layout.values[job.section.file().index()];
     let tp = layout.tp_addr as i64;
     // With relaxation, `dst` holds the compacted image and a relocation's
     // input offset maps to a shifted output offset (identity when unrelaxed).
     // Resolve this section's deletions once; each relocation then remaps its
     // offset with a binary search, avoiding a per-relocation map lookup.
-    let sec_dels = layout.deletions.section(job.file, shndx as u32);
+    let sec_dels = layout
+        .deletions
+        .section(job.section.file().get(), job.section.section().get());
     let rmap = |o: u64| match sec_dels {
         Some(sd) => sd.remap(o),
         None => o,
@@ -202,7 +204,8 @@ pub fn apply_section<'link>(
         if let Some(dynamic) = layout.dynamic.as_ref() {
             let i = idx as usize;
             if dynamic.shared && i >= obj.first_global {
-                let gidx = resolution.file_globals[job.file as usize][i - obj.first_global];
+                let gidx =
+                    resolution.file_globals[job.section.file().index()][i - obj.first_global];
                 if dynamic.preemptible.contains(&gidx) && dynamic.plt_map.contains_key(&gidx) {
                     return Ok(dynamic.plt_addr(layout.outsecs, gidx) as i64);
                 }
@@ -213,7 +216,7 @@ pub fn apply_section<'link>(
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let slot_of = |sym: u32, kind: fn(bald_layout_types::GotTarget) -> GotEntry| -> Result<i64> {
-        let t = got_target(job.file, obj, resolution, sym)?;
+        let t = got_target(job.section.file().get(), obj, resolution, sym)?;
         Ok((layout.got_addr + layout.got.offset_of(kind(t))) as i64)
     };
     let got_slot = |sym: u32| slot_of(sym, GotEntry::Addr);
@@ -350,10 +353,11 @@ pub fn apply_section<'link>(
             // original jalr, target within ±1 MB by construction.
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
                 let v = call_target(rela.sym())? + rela.r_addend - p;
-                if layout
-                    .deletions
-                    .deleted_at(job.file, shndx as u32, rela.r_offset + 4)
-                {
+                if layout.deletions.deleted_at(
+                    job.section.file().get(),
+                    job.section.section().get(),
+                    rela.r_offset + 4,
+                ) {
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
                 } else {
@@ -457,10 +461,11 @@ pub fn apply_section<'link>(
                 // and `off` now names whatever moved up into its place —
                 // writing a high part there would corrupt a live
                 // instruction.
-                if !layout
-                    .deletions
-                    .deleted_at(job.file, shndx as u32, rela.r_offset)
-                {
+                if !layout.deletions.deleted_at(
+                    job.section.file().get(),
+                    job.section.section().get(),
+                    rela.r_offset,
+                ) {
                     let insn =
                         set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - tp);
                     write32(dst, off, insn);

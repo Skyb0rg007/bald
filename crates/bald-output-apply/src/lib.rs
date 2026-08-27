@@ -91,12 +91,12 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    let shndx = job.shndx as usize;
+    let shndx = job.section.section().index();
     let relas = obj.relas_for(shndx)?;
-    let values = &layout.values[job.file as usize];
+    let values = &layout.values[job.section.file().index()];
     // Resliced to `values.len()` (equal by construction) so the shared
     // `sym_idx < values.len()` guard also elides this table's bounds check.
-    let merge_sym = &layout.merge_sym[job.file as usize][..values.len()];
+    let merge_sym = &layout.merge_sym[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
     // PLT routing applies only when emitting a shared library; hoist the
     // Option + flag probe out of the per-relocation PC32/PLT32 arm.

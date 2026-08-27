@@ -1,21 +1,22 @@
 //! Shared relocation-application job descriptions.
 
 use bald_elf::Arch;
-use bald_input_types::GlobalId;
+use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{Deletions, GlobalSet, GotTable, Layout, PLT_ENTRY_SIZE, Placement};
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy)]
 pub struct Job {
-    pub file: u32,
-    pub shndx: u32,
+    pub section: InputSectionId,
     /// Absolute file offset in the output.
     pub out_off: u64,
     pub size: u64,
     /// Virtual address of this input section's placement.
     pub addr: u64,
 }
+
+const _: [(); 32] = [(); std::mem::size_of::<Job>()];
 
 /// Dynamic-linking facts consulted while applying static relocations.
 ///
