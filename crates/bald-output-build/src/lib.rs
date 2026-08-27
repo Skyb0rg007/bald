@@ -7,7 +7,8 @@ use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, Layout, MERGE_SEC, Placement};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::Job;
 use bald_output_io::copy_bytes;
@@ -71,7 +72,19 @@ pub fn compress_sections<'link>(
         }
         scheme
     };
-    let (all_jobs, spans) = build_jobs(storage, None, files, layout, false, false);
+    let (all_jobs, spans) = build_jobs(
+        storage,
+        None,
+        files,
+        JobLayout {
+            outsecs: &layout.outsecs,
+            placements: &layout.placements,
+            icf_folded: &layout.icf_folded,
+            deletions: &layout.deletions,
+        },
+        false,
+        false,
+    );
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
     for &(sec, start, len) in &spans {
@@ -229,11 +242,19 @@ pub fn compress_sections<'link>(
 /// idle workers yield-spin around it: 2.07 ms at 1 thread, 3.26 ms at 32).
 /// The 4-core-era note that this loop was not worth parallelizing was true
 /// there and is not true on a many-core host.
+#[derive(Clone, Copy)]
+pub struct JobLayout<'a, 'link> {
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    pub icf_folded: &'a rustc_hash::FxHashSet<(u32, u32)>,
+    pub deletions: &'a Deletions,
+}
+
 pub fn build_jobs<'link>(
     storage: &'link LinkStorage,
     cache_session: cache::CacheRef<'_>,
     files: &[FileRef<'link>],
-    layout: &Layout<'link>,
+    layout: JobLayout<'_, 'link>,
     record: bool,
     in_place_cursors: bool,
 ) -> (Vec<Job>, Vec<(u32, u32, u32)>) {

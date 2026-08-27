@@ -11,7 +11,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_apply_types::Job;
-use bald_output_build::build_jobs;
+use bald_output_build::{JobLayout, build_jobs};
 use bald_output_io::{DeferredUnlinks, LayoutPrepopulate, open_output};
 
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
@@ -88,7 +88,12 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
             storage,
             cache,
             files,
-            layout,
+            JobLayout {
+                outsecs: &layout.outsecs,
+                placements: &layout.placements,
+                icf_folded: &layout.icf_folded,
+                deletions: &layout.deletions,
+            },
             true,
             streaming_write && !giant_write,
         )

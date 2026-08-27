@@ -2063,6 +2063,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply",
  "bald-output-apply-types",
@@ -2073,6 +2074,7 @@ dependencies = [
  "bytemuck",
  "miniz_oxide",
  "rayon",
+ "rustc-hash",
  "ruzstd",
 ]
 
