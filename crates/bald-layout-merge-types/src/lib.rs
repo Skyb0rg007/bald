@@ -39,6 +39,18 @@ impl OutputSectionId {
 
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<OutputSectionId>()];
 
+/// An output section carrying SHF_LINK_ORDER and the output section it
+/// describes. Both values are output-section identities, not ELF indices;
+/// the output writer translates them only when it emits section headers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkOrderTarget {
+    pub section: OutputSectionId,
+    pub target: OutputSectionId,
+}
+
+const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<LinkOrderTarget>()];
+
 /// A relocation root for one input fragment of an SHF_MERGE section.
 ///
 /// Section GC discovers these while it is already streaming relocations.

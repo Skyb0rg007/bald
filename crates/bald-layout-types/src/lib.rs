@@ -2,7 +2,9 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection, OutputSectionId};
+use bald_layout_merge_types::{
+    FragMap, LinkOrderTarget, MergeWriteGroup, OutputSection, OutputSectionId,
+};
 use bald_layout_script_types::{EhFrames, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -813,7 +815,7 @@ pub struct Layout<'link> {
     /// .note.gnu.build-id section, if --build-id was requested.
     /// Output sections that carry SHF_LINK_ORDER, with the output section
     /// their `sh_link` names: (section, target).
-    pub link_order_targets: Vec<(u32, u32)>,
+    pub link_order_targets: Vec<LinkOrderTarget>,
     /// PT_NOTE segments: (file offset, address, size, alignment). One per
     /// run of allocated note sections that sit together and agree on
     /// alignment — a note is only reachable through one of these.

@@ -8,7 +8,7 @@ use bald_elf::{
     SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
 };
 use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{LinkOrderTarget, OutputSection};
 use bald_layout_types::{SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
@@ -18,7 +18,7 @@ pub struct TailLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub order: &'a [u32],
     pub emit_relocs: &'a [(u32, u32, Vec<Rela>)],
-    pub link_order_targets: &'a [(u32, u32)],
+    pub link_order_targets: &'a [LinkOrderTarget],
     pub verneed_count: u32,
     pub verdef_count: u32,
 }
@@ -271,11 +271,14 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             // SHF_LINK_ORDER survives into the output, pointing at the
             // output section this one describes — the header a reader
             // needs to know the two run in parallel.
-            let (sh_flags, sh_link) =
-                match layout.link_order_targets.iter().find(|&&(sec, _)| sec == i) {
-                    Some(&(_, target)) => (osec.flags | SHF_LINK_ORDER, shndx_of(target)),
-                    None => (osec.flags, sh_link),
-                };
+            let (sh_flags, sh_link) = match layout
+                .link_order_targets
+                .iter()
+                .find(|target| target.section.get() == i)
+            {
+                Some(target) => (osec.flags | SHF_LINK_ORDER, shndx_of(target.target.get())),
+                None => (osec.flags, sh_link),
+            };
             shdrs.push(Shdr {
                 sh_name: name_offsets[k],
                 sh_type: osec.sh_type,
