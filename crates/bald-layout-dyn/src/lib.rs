@@ -183,24 +183,37 @@ pub fn build_dynamic_shape(
             )?)
         };
 
+    let base_relative_dynamic = dyn_info
+        .as_ref()
+        .map(|info| bald_reloc::BaseRelativeDynamic {
+            preemptible: &info.preemptible,
+            shared: info.shared,
+            plt_map: &info.plt_map,
+            copies: &info.copies,
+        });
     finalize_global_flags(
         files,
         resolution,
-        dyn_info.as_ref(),
+        base_relative_dynamic,
         &preemptible,
         &mut global_flags,
     );
     let mut counts = count_abs64_dynamic_relocations(
         files,
         resolution,
-        dyn_info.as_ref(),
+        dyn_info.is_some(),
         &preemptible,
         &global_flags,
         &abs64_sites,
         pic,
     )?;
-    counts.relative +=
-        count_got_relative_relocations(files, dyn_info.as_ref(), &global_flags, &got, pic);
+    counts.relative += count_got_relative_relocations(
+        files,
+        dyn_info.as_ref().map(|info| info.glob_dat.as_slice()),
+        &global_flags,
+        &got,
+        pic,
+    );
     let ifunc_routing = IfuncRouting::new(dyn_info.is_some(), opts.shared, !dsos.is_empty());
     if let Some(info) = &mut dyn_info {
         configure_dynamic_sections(

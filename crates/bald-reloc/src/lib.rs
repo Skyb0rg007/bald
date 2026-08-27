@@ -11,6 +11,14 @@ use bald_layout_types::*;
 use bald_reloc_scan::*;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 use bald_resolve_types::{Definition, Resolution};
+
+#[derive(Clone, Copy)]
+pub struct BaseRelativeDynamic<'a> {
+    pub preemptible: &'a GlobalSet,
+    pub shared: bool,
+    pub plt_map: &'a rustc_hash::FxHashMap<u32, u32>,
+    pub copies: &'a [(u32, u64)],
+}
 /// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
     files: &[FileRef],
@@ -80,12 +88,12 @@ pub fn build_global_flags(
 pub fn base_relative_global(
     files: &[FileRef],
     resolution: &Resolution,
-    dyn_info: Option<&DynInfo>,
+    dynamic: Option<BaseRelativeDynamic<'_>>,
     gidx: u32,
 ) -> bool {
     // A preemptible export's address is chosen by the loader (it may be
     // interposed): a symbolic dynamic relocation binds it, never RELATIVE.
-    if dyn_info.is_some_and(|d| d.preemptible.contains(&gidx)) {
+    if dynamic.is_some_and(|d| d.preemptible.contains(&gidx)) {
         return false;
     }
     match resolution.globals[gidx as usize].def {
@@ -98,7 +106,7 @@ pub fn base_relative_global(
         // slots are loader-filled instead. In a shared library an import is
         // never baked in as a canonical address — a 64-bit reference becomes a
         // symbolic dynamic relocation so pointer equality holds process-wide.
-        Definition::Dynamic { .. } => dyn_info.is_some_and(|d| {
+        Definition::Dynamic { .. } => dynamic.is_some_and(|d| {
             !d.shared && (d.plt_map.contains_key(&gidx) || d.copies.iter().any(|(g, _)| *g == gidx))
         }),
     }
@@ -110,7 +118,7 @@ pub fn base_relative_target(
     file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
-    dyn_info: Option<&DynInfo>,
+    dynamic: Option<BaseRelativeDynamic<'_>>,
     sym_idx: u32,
 ) -> bool {
     let i = sym_idx as usize;
@@ -119,7 +127,7 @@ pub fn base_relative_target(
     }
     if i >= obj.first_global {
         let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-        base_relative_global(files, resolution, dyn_info, gidx)
+        base_relative_global(files, resolution, dynamic, gidx)
     } else {
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()
