@@ -1,11 +1,11 @@
 use bald_elf::SHF_ALLOC;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Event;
 use bald_script_sections::{Command, Sections};
 
 pub fn build(
     sections: &Sections,
-    order: &[u32],
+    order: &[OutputSectionId],
     outsecs: &[OutputSection],
     anchors: &[i64],
 ) -> Vec<Event> {
@@ -22,7 +22,7 @@ pub fn build(
         command_index += 1;
     }
     for &section in order {
-        let section = section as usize;
+        let section = section.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {
             continue;
         }

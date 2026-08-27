@@ -227,7 +227,7 @@ impl Env for LayoutEnv<'_> {
 #[derive(Clone, Copy)]
 pub struct ScriptLayoutInputs<'a> {
     pub sections: &'a Sections,
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub script_dots: &'a [(u32, OutputSectionId, u64)],
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     // The PROVIDE names that took effect: something referenced them and

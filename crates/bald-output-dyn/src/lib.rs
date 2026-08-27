@@ -10,7 +10,7 @@ use anyhow::Result;
 
 use bald_elf::Arch;
 use bald_input_types::{FileRef, SectionRelocationId};
-use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, Placement};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
@@ -20,7 +20,7 @@ use bald_resolve_types::Resolution;
 pub struct DynamicLayout<'a, 'link> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
     pub got: &'a GotTable,

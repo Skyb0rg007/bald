@@ -15,7 +15,7 @@ use rustc_hash::FxHashMap;
 pub struct SymbolLayout<'a, 'link> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
     pub tls_vaddr: u64,
@@ -62,7 +62,7 @@ pub fn write_symbols<'link>(
     // Output section index (in the section header table) per outsec.
     let mut sec_shndx = vec![0u16; layout.outsecs.len()];
     for (pos, &i) in layout.order.iter().enumerate() {
-        sec_shndx[i as usize] = (pos + 1) as u16;
+        sec_shndx[i.index()] = (pos + 1) as u16;
     }
     let bss_shndx = layout
         .outsecs

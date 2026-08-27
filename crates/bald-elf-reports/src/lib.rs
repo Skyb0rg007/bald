@@ -14,14 +14,14 @@ pub fn render_map(
     let mut out = String::new();
     let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
     for &i in &layout.order {
-        let osec = &layout.outsecs[i as usize];
+        let osec = &layout.outsecs[i.index()];
         let name = String::from_utf8_lossy(&osec.name);
         let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
         for (fi, obj) in files.iter().enumerate() {
             for (shndx, p) in layout.placements[fi].iter().enumerate() {
                 if p.out_sec
                     .output_section()
-                    .is_some_and(|section| section.get() == i)
+                    .is_some_and(|section| section == i)
                 {
                     let (size, _) = obj.section_geometry(shndx);
                     let _ = writeln!(

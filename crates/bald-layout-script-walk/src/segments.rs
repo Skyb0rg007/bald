@@ -1,11 +1,11 @@
 use bald_elf::{SHF_ALLOC, SHF_TLS};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_output::congruent;
 use bald_layout_types::Segment;
 
 pub fn layout(
     outsecs: &mut [OutputSection],
-    order: &[u32],
+    order: &[OutputSectionId],
     headers_size: u64,
     base: u64,
     page: u64,
@@ -16,7 +16,7 @@ pub fn layout(
     let mut previous_delta = 0u64;
     let mut image_end = base;
     for (position, &index) in order.iter().enumerate() {
-        let section = index as usize;
+        let section = index.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {
             continue;
         }

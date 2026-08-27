@@ -9,7 +9,7 @@ use bald_elf_abi::Rel32;
 use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
-use bald_layout_merge_types::{MergeWriteGroup, OutputSection};
+use bald_layout_merge_types::{MergeWriteGroup, OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
@@ -196,11 +196,11 @@ struct SectionNames {
     shstrtab: u32,
 }
 
-fn section_names(outsecs: &[OutputSection], order: &[u32]) -> SectionNames {
+fn section_names(outsecs: &[OutputSection], order: &[OutputSectionId]) -> SectionNames {
     let mut bytes = vec![0];
     let mut offsets = Vec::with_capacity(outsecs.len());
     for &i in order {
-        let section = &outsecs[i as usize];
+        let section = &outsecs[i.index()];
         offsets.push(bytes.len() as u32);
         bytes.extend_from_slice(&section.name);
         bytes.push(0);

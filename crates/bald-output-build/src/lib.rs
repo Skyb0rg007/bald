@@ -206,7 +206,7 @@ pub fn compress_sections<'link>(
     let order = layout.order.clone();
     let mut cursor: Option<u64> = None;
     for i in order {
-        let osec = &mut layout.outsecs[i as usize];
+        let osec = &mut layout.outsecs[i.index()];
         if osec.flags & SHF_ALLOC != 0 {
             continue;
         }

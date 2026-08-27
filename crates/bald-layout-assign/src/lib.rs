@@ -82,11 +82,11 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
             .sections
             .order
             .iter()
-            .map(|&i| &layout.sections.outsecs[i as usize])
+            .map(|section| &layout.sections.outsecs[section.index()])
             .zip(layout.sections.order.iter())
             .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
             .filter(|_| !prep.sec_shndx.is_empty())
-            .map(|(o, &i)| (o.addr, o.addr + o.size, prep.sec_shndx[i as usize]))
+            .map(|(o, section)| (o.addr, o.addr + o.size, prep.sec_shndx[section.index()]))
             .collect();
         by_addr.sort_unstable();
         let absolute_syms = opts

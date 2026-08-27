@@ -2,7 +2,7 @@
 
 use bald_elf::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_elf_abi::Phdr;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Replayed;
 use bald_layout_types::Segment;
 use bald_script_sections::Sections;
@@ -206,7 +206,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
 /// Move the script's output sections next to the section its `INSERT`
 /// names, keeping them in script order. Everything else keeps the ordinary
 /// ranking — an INSERT script adds to the layout, it does not own it.
-pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<u32>) {
+pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>) {
     let Some(ins) = sc.insert() else {
         return;
     };
@@ -214,17 +214,17 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<u3
     let anchor = ins.section.as_bytes();
     let Some(at) = order
         .iter()
-        .position(|&i| outsecs[i as usize].name.as_ref() == anchor)
+        .position(|section| outsecs[section.index()].name.as_ref() == anchor)
     else {
         // Nothing to insert next to: leave the sections where their own rank
         // put them rather than moving them somewhere arbitrary.
         return;
     };
-    let mut moved: Vec<u32> = Vec::new();
+    let mut moved: Vec<OutputSectionId> = Vec::new();
     for n in &names {
         if let Some(p) = order
             .iter()
-            .position(|&i| outsecs[i as usize].name.as_ref() == *n)
+            .position(|section| outsecs[section.index()].name.as_ref() == *n)
         {
             moved.push(order.remove(p));
         }
@@ -232,7 +232,7 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<u3
     // The anchor may have shifted while the script's own sections came out.
     let at = order
         .iter()
-        .position(|&i| outsecs[i as usize].name.as_ref() == anchor)
+        .position(|section| outsecs[section.index()].name.as_ref() == anchor)
         .map(|p| if ins.after { p + 1 } else { p })
         .unwrap_or(at);
     order.splice(at..at, moved);

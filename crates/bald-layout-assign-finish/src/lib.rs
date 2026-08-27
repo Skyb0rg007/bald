@@ -173,8 +173,8 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
     let note_segs: Vec<(u64, u64, u64, u64)> = note_groups
         .iter()
         .map(|&(first, last)| {
-            let start = &outsecs[order[first] as usize];
-            let end = &outsecs[order[last] as usize];
+            let start = &outsecs[order[first].index()];
+            let end = &outsecs[order[last].index()];
             (
                 start.offset,
                 start.addr,

@@ -32,7 +32,7 @@ pub struct GlobalPrepRequest<'a, 'opts, 'link> {
     pub common_sec: Option<OutputSectionId>,
     pub common_sec_base: Option<(OutputSectionId, u64)>,
     pub common_offsets: &'a [(GlobalId, u64)],
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub tls: Option<TlsInfo>,
     pub incremental_recording: bool,
 }
@@ -136,7 +136,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     if emit_symtab {
         sec_shndx.resize(outsecs.len(), 0u16);
         for (pos, &i) in order.iter().enumerate() {
-            sec_shndx[i as usize] = (pos + 1) as u16;
+            sec_shndx[i.index()] = (pos + 1) as u16;
         }
     }
     let bss_shndx = if emit_symtab {

@@ -52,11 +52,13 @@ fn order_sections(
     placements: &[&mut [Placement]],
     script: Option<&bald_script_sections::Sections>,
     orphan_handling: bald_args_elf::OrphanHandling,
-) -> Result<(Vec<u32>, Vec<i64>)> {
+) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
     for osec in &mut *outsecs {
         osec.rank = section_rank(&osec.name, osec.flags, osec.sh_type);
     }
-    let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
+    let mut order: Vec<OutputSectionId> = (0..outsecs.len())
+        .map(OutputSectionId::from_usize)
+        .collect();
     let mut script_anchors = Vec::new();
     match script {
         // Script order, with the sections it never named slotted in by their
@@ -65,14 +67,14 @@ fn order_sections(
             report_orphans(diagnostics, sc, outsecs, placements, orphan_handling)?;
             let keys = order_keys(sc, outsecs);
             script_anchors = anchors(&keys);
-            order.sort_by_key(|&i| keys[i as usize]);
+            order.sort_by_key(|section| keys[section.index()]);
         }
         // An INSERT script only adds sections: rank the image as usual, then
         // move the script's own sections to where its INSERT points.
         script => {
             order.sort_by(|&a, &b| {
-                let a = &outsecs[a as usize];
-                let b = &outsecs[b as usize];
+                let a = &outsecs[a.index()];
+                let b = &outsecs[b.index()];
                 (a.rank, a.name.as_ref()).cmp(&(b.rank, b.name.as_ref()))
             });
             if let Some(sc) = script {
@@ -93,9 +95,9 @@ fn order_sections(
     if let Some(align) = tls_align
         && let Some(&first) = order
             .iter()
-            .find(|&&i| outsecs[i as usize].flags & SHF_TLS != 0)
+            .find(|section| outsecs[section.index()].flags & SHF_TLS != 0)
     {
-        let osec = &mut outsecs[first as usize];
+        let osec = &mut outsecs[first.index()];
         osec.align = osec.align.max(align);
     }
     Ok((order, script_anchors))
@@ -197,7 +199,7 @@ fn script_object_symbols(
 fn build_load_segments(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &[OutputSection],
-    order: &[u32],
+    order: &[OutputSectionId],
     magic: bald_args_elf::Magic,
     rosegment: bool,
     section_start: &[(String, u64)],
@@ -209,10 +211,10 @@ fn build_load_segments(
     if !scripted {
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
-            if outsecs[i as usize].flags & SHF_ALLOC == 0 {
+            if outsecs[i.index()].flags & SHF_ALLOC == 0 {
                 continue;
             }
-            let perm = match outsecs[i as usize].perm() {
+            let perm = match outsecs[i.index()].perm() {
                 PF_R if !rosegment => PF_R | PF_X,
                 p => p,
             };
@@ -230,7 +232,7 @@ fn build_load_segments(
             // its permissions match the previous one.
             let placed = section_start
                 .iter()
-                .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name.as_ref());
+                .any(|(name, _)| name.as_bytes() == outsecs[i.index()].name.as_ref());
             match segments.last_mut() {
                 Some(seg) if seg.flags == perm && !placed => seg.last = pos,
                 _ => segments.push(empty_segment(perm, pos)),
@@ -273,18 +275,18 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
 
 fn validate_section_addresses(
     outsecs: &[OutputSection],
-    order: &[u32],
+    order: &[OutputSectionId],
     check_sections: bool,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<()> {
     if !check_sections {
         return Ok(());
     }
-    let mut placed: Vec<u32> = order
+    let mut placed: Vec<OutputSectionId> = order
         .iter()
         .copied()
         .filter(|&i| {
-            let section = &outsecs[i as usize];
+            let section = &outsecs[i.index()];
             section.flags & SHF_ALLOC != 0
                 && section.size != 0
                 // A TLS NOBITS section is a thread-block image, not a range
@@ -292,14 +294,14 @@ fn validate_section_addresses(
                 && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         })
         .collect();
-    placed.sort_by_key(|&i| outsecs[i as usize].addr);
-    let overlay_of = |i: u32| -> Option<u32> {
+    placed.sort_by_key(|section| outsecs[section.index()].addr);
+    let overlay_of = |section: OutputSectionId| -> Option<u32> {
         script
-            .and_then(|sc| sc.output(&outsecs[i as usize].name))
+            .and_then(|sc| sc.output(&outsecs[section.index()].name))
             .and_then(|os| os.overlay)
     };
     for pair in placed.windows(2) {
-        let (a, b) = (&outsecs[pair[0] as usize], &outsecs[pair[1] as usize]);
+        let (a, b) = (&outsecs[pair[0].index()], &outsecs[pair[1].index()]);
         if overlay_of(pair[0]).is_some() && overlay_of(pair[0]) == overlay_of(pair[1]) {
             continue;
         }
@@ -358,7 +360,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     magic: bald_args_elf::Magic,
     now: bool,
     resolution: &'a Resolution<'link>,
-    order: &'a [u32],
+    order: &'a [OutputSectionId],
     script_dots: &'a [(u32, OutputSectionId, u64)],
     script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
     base: u64,
@@ -504,7 +506,7 @@ fn assign_addresses(
 
 struct BuiltinLayout<'a, 'opts> {
     outsecs: &'a mut [OutputSection],
-    order: &'a [u32],
+    order: &'a [OutputSectionId],
     segments: &'a mut [Segment],
     section_start: &'opts [(String, u64)],
     magic: bald_args_elf::Magic,
@@ -540,14 +542,14 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             *off = align_up(*off, page);
         }
         let placed_addr = section_start.iter().find_map(|(name, addr)| {
-            (name.as_bytes() == outsecs[order[seg.first] as usize].name.as_ref()).then_some(*addr)
+            (name.as_bytes() == outsecs[order[seg.first].index()].name.as_ref()).then_some(*addr)
         });
         if let Some(addr) = placed_addr {
             if addr < *vaddr {
                 bail!(
                     "--section-start: {} at {addr:#x} would overlap the layout \
                      already assigned up to {vaddr:#x}",
-                    String::from_utf8_lossy(&outsecs[order[seg.first] as usize].name),
+                    String::from_utf8_lossy(&outsecs[order[seg.first].index()].name),
                 );
             }
             *off = align_up(*off, page) + (addr & (page - 1));
@@ -564,7 +566,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         let mut prev_relro = false;
         let mut wrote_writable = false;
         for &sec in &order[seg.first..=seg.last] {
-            let section = &mut outsecs[sec as usize];
+            let section = &mut outsecs[sec.index()];
             if magic == bald_args_elf::Magic::NMagic
                 && !wrote_writable
                 && section.flags & SHF_WRITE != 0
@@ -611,9 +613,13 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-fn layout_non_allocated_sections(outsecs: &mut [OutputSection], order: &[u32], off: &mut u64) {
+fn layout_non_allocated_sections(
+    outsecs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    off: &mut u64,
+) {
     for &i in order {
-        let section = &mut outsecs[i as usize];
+        let section = &mut outsecs[i.index()];
         if section.flags & SHF_ALLOC != 0 {
             continue;
         }
@@ -975,10 +981,10 @@ fn provided_syms(
 /// disagree on alignment go in separate segments — a consumer walks a
 /// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
 /// which is why a glibc link comes out with two of them.
-fn note_groups(outsecs: &[OutputSection], order: &[u32]) -> Vec<(usize, usize)> {
+fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<(usize, usize)> {
     let mut groups: Vec<(usize, usize)> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
-        let osec = &outsecs[i as usize];
+        let osec = &outsecs[i.index()];
         if osec.sh_type != SHT_NOTE || osec.flags & SHF_ALLOC == 0 || osec.size == 0 {
             continue;
         }
@@ -987,7 +993,7 @@ fn note_groups(outsecs: &[OutputSection], order: &[u32]) -> Vec<(usize, usize)> 
             // gap between them is the alignment padding, which the note
             // walker skips the same way it skips a note's own padding.
             Some(last)
-                if last.1 + 1 == pos && outsecs[order[last.1] as usize].align == osec.align =>
+                if last.1 + 1 == pos && outsecs[order[last.1].index()].align == osec.align =>
             {
                 last.1 = pos
             }

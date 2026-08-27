@@ -67,7 +67,7 @@ pub fn assign(
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
     let mut nseg = order
         .iter()
-        .filter(|&&i| outsecs[i as usize].flags & SHF_ALLOC != 0)
+        .filter(|section| outsecs[section.index()].flags & SHF_ALLOC != 0)
         .count()
         .clamp(1, 8) as u64;
     // The walk is iterated rather than solved: the header size depends on how

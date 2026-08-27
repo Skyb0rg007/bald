@@ -15,7 +15,7 @@ use bald_script_sections::{Command, SecCommand, Sections};
 pub struct DeclaredPhdrInputs<'a> {
     pub sections: &'a Sections,
     pub output_sections: &'a [OutputSection],
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub symbols: &'a FxHashMap<Vec<u8>, u64>,
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     pub headers_size: u64,
@@ -43,7 +43,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let mut current: Vec<usize> = Vec::new();
     for &i in order {
-        let si = i as usize;
+        let si = i.index();
         if outsecs[si].flags & SHF_ALLOC == 0 {
             continue;
         }

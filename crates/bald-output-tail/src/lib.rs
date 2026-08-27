@@ -8,7 +8,7 @@ use bald_elf::{
     SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
 };
 use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
-use bald_layout_merge_types::{LinkOrderTarget, OutputSection};
+use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_types::{OutputRelocationSection, SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
@@ -16,7 +16,7 @@ use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 pub struct TailLayout<'a> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub emit_relocs: &'a [OutputRelocationSection],
     pub link_order_targets: &'a [LinkOrderTarget],
     pub verneed_count: u32,
@@ -192,7 +192,7 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             layout
                 .order
                 .iter()
-                .position(|&i| layout.outsecs[i as usize].name.as_ref() == name)
+                .position(|section| layout.outsecs[section.index()].name.as_ref() == name)
                 .map(|p| (p + 1) as u32)
                 .unwrap_or(0)
         };
@@ -202,28 +202,23 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
         let symtab_shndx = layout.order.len() as u32 + 1;
-        let shndx_of = |outsec: u32| -> u32 {
+        let shndx_of = |outsec: OutputSectionId| -> u32 {
             layout
                 .order
                 .iter()
-                .position(|&i| i == outsec)
+                .position(|&section| section == outsec)
                 .map(|p| (p + 1) as u32)
                 .unwrap_or(0)
         };
-        let emit_target: std::collections::BTreeMap<u32, u32> = layout
+        let emit_target: std::collections::BTreeMap<OutputSectionId, u32> = layout
             .emit_relocs
             .iter()
-            .map(|relocations| {
-                (
-                    relocations.section.get(),
-                    shndx_of(relocations.target.get()),
-                )
-            })
+            .map(|relocations| (relocations.section, shndx_of(relocations.target)))
             .collect();
 
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
         for (k, &i) in layout.order.iter().enumerate() {
-            let osec = &layout.outsecs[i as usize];
+            let osec = &layout.outsecs[i.index()];
             if let Some(&target) = emit_target.get(&i) {
                 shdrs.push(Shdr {
                     sh_name: name_offsets[k],
@@ -279,9 +274,9 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             let (sh_flags, sh_link) = match layout
                 .link_order_targets
                 .iter()
-                .find(|target| target.section.get() == i)
+                .find(|target| target.section == i)
             {
-                Some(target) => (osec.flags | SHF_LINK_ORDER, shndx_of(target.target.get())),
+                Some(target) => (osec.flags | SHF_LINK_ORDER, shndx_of(target.target)),
                 None => (osec.flags, sh_link),
             };
             shdrs.push(Shdr {

@@ -750,7 +750,7 @@ pub struct Layout<'link> {
     pub gnu_osabi: bool,
     pub outsecs: Vec<OutputSection>,
     /// Output sections in address order (indices into `outsecs`).
-    pub order: Vec<u32>,
+    pub order: Vec<OutputSectionId>,
     /// placements[file][shndx]
     pub placements: Vec<&'link mut [Placement]>,
     /// --icf: sections folded into a representative. Their placements

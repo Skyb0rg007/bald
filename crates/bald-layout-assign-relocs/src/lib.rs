@@ -10,7 +10,7 @@ use bald_elf::{
 use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::{LinkStorage, aligned_copy, par_collect_ok};
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
     Deletions, MERGE_SEC, OutputRelocationPlan, OutputRelocationSection, Placement, SymChunk,
 };
@@ -24,7 +24,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub emit_reloc_secs: &'a [OutputRelocationPlan],
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
-    pub order: &'a [u32],
+    pub order: &'a [OutputSectionId],
     pub sec_shndx: &'a [u16],
     pub local_chunks: &'a [SymChunk<'link>],
     pub local_idxs: &'a [&'link [u32]],
@@ -64,8 +64,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // One STT_SECTION local per output section, in section-header order —
     // minus the relocation sections this flag is creating, which ld does
     // not name either and no record points at.
-    let named_sec = |i: u32| {
-        let osec = &outsecs[i as usize];
+    let named_sec = |section: OutputSectionId| {
+        let osec = &outsecs[section.index()];
         osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
     };
     let section_syms: Vec<(Sym, &'link [u8])> = order
@@ -77,20 +77,20 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     st_name: 0,
                     st_info: (STB_LOCAL << 4) | STT_SECTION,
                     st_other: 0,
-                    st_shndx: sec_shndx[i as usize],
-                    st_value: outsecs[i as usize].addr,
+                    st_shndx: sec_shndx[i.index()],
+                    st_value: outsecs[i.index()].addr,
                     st_size: 0,
                 },
                 // Named, as ld names them: a reader showing a relocation
                 // against a section should print the section.
-                aligned_copy(storage, &outsecs[i as usize].name),
+                aligned_copy(storage, &outsecs[i.index()].name),
             )
         })
         .collect();
     // outsec index -> its section symbol's index in the output table.
     let mut section_sym: Vec<u32> = vec![0; outsecs.len()];
     for (k, &i) in order.iter().filter(|&&i| named_sec(i)).enumerate() {
-        section_sym[i as usize] = (1 + n_file_locals + k) as u32;
+        section_sym[i.index()] = (1 + n_file_locals + k) as u32;
     }
     // gidx -> its slot among the globals, which follow every local.
     let first_global_out = (1 + n_file_locals + section_syms.len()) as u32;

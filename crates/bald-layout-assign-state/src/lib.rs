@@ -34,7 +34,7 @@ pub struct PreparedSections<'link> {
     pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
     pub link_order_targets: Vec<LinkOrderTarget>,
-    pub order: Vec<u32>,
+    pub order: Vec<OutputSectionId>,
 }
 
 pub struct PreparedMetadata {
