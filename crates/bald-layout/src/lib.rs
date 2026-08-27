@@ -19,6 +19,16 @@ use bald_layout_types::*;
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
 
+fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
+    relax::RelaxLayout {
+        outsecs: &layout.outsecs,
+        placements: &layout.placements,
+        values: &layout.values,
+        gp_addr: layout.gp_addr,
+        tp_addr: layout.tp_addr,
+    }
+}
+
 pub type InputSectionId = (u32, u32);
 pub type SectionFold = (InputSectionId, InputSectionId);
 
@@ -226,7 +236,7 @@ fn relax_layout<'link>(
         ..*inputs
     };
     let files = inputs.files;
-    let mut dels = relax::plan(files, &unrelaxed)?;
+    let mut dels = relax::plan(files, relax_state(&unrelaxed))?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
@@ -242,7 +252,7 @@ fn relax_layout<'link>(
             None,
             relr_size_hint,
         )?;
-        let next = relax::plan(files, &layout)?;
+        let next = relax::plan(files, relax_state(&layout))?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
             return Ok(layout);

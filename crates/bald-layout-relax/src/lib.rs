@@ -34,6 +34,7 @@
 use bald_elf::*;
 use bald_elf_abi::Rela;
 use bald_input_types::FileRef;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_types::*;
 use rustc_hash::FxHashMap;
 
@@ -53,12 +54,12 @@ pub const TP_REG: u8 = 4;
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
 /// block does not move when text shrinks.
-fn tp_reachable(values: &[u64], layout: &Layout, sym: u32, addend: i64) -> bool {
+fn tp_reachable(values: &[u64], tp_addr: u64, sym: u32, addend: i64) -> bool {
     let i = sym as usize;
     if i >= values.len() || values[i] == DEFERRED_VALUE {
         return false;
     }
-    let tprel = values[i] as i64 + addend - layout.tp_addr as i64;
+    let tprel = values[i] as i64 + addend - tp_addr as i64;
     (-2048..2048).contains(&tprel)
 }
 
@@ -96,7 +97,16 @@ impl GpWindow {
 
 /// Compute the deletions for every relaxable section given the current layout
 /// (whose addresses reflect the previous pass's deletions).
-pub fn plan(files: &[FileRef], layout: &Layout) -> anyhow::Result<Deletions> {
+#[derive(Clone, Copy)]
+pub struct RelaxLayout<'a, 'link> {
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    pub values: &'a [&'link [u64]],
+    pub gp_addr: Option<u64>,
+    pub tp_addr: u64,
+}
+
+pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     let mut out = Deletions::default();
     // Where a gp-relative access may point, and how much of the ±2 KB reach
     // to leave unspent there.
@@ -218,10 +228,11 @@ pub fn plan(files: &[FileRef], layout: &Layout) -> anyhow::Result<Deletions> {
                                     && a.r_offset == r.r_offset + 4
                                     && relaxable(relas, j)
                             })
-                            && tp_reachable(values, layout, r.sym(), r.r_addend)
+                            && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
                     }
                     R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
-                        relaxable(relas, i) && tp_reachable(values, layout, r.sym(), r.r_addend)
+                        relaxable(relas, i)
+                            && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
                     }
                     _ => continue,
                 };
@@ -297,21 +308,18 @@ pub fn plan(files: &[FileRef], layout: &Layout) -> anyhow::Result<Deletions> {
                                 )
                         });
                         if !next_is_hi {
-                            let lows: Vec<(u32, u8)> = relas
-                                .iter()
-                                .filter(|r| {
-                                    matches!(r.rtype(), R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S)
-                                        && obj.symbols.get(r.sym() as usize).is_some_and(|l| {
-                                            l.st_shndx as usize == shndx && l.st_value == off
-                                        })
-                                })
-                                .map(|r| (r.r_offset as u32, GP_REG))
-                                .collect();
+                            let rebase_start = rebase.len();
+                            rebase.extend(relas.iter().filter_map(|r| {
+                                (matches!(r.rtype(), R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S)
+                                    && obj.symbols.get(r.sym() as usize).is_some_and(|label| {
+                                        label.st_shndx as usize == shndx && label.st_value == off
+                                    }))
+                                .then_some((r.r_offset as u32, GP_REG))
+                            }));
                             // A high part no low part names is not a pair.
-                            if !lows.is_empty() {
+                            if rebase.len() > rebase_start {
                                 dels.push((off as u32, 4));
                                 deleted += 4;
-                                rebase.extend(lows);
                             }
                         }
                     }
