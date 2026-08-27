@@ -5,10 +5,11 @@ mod merge;
 
 use anyhow::Result;
 use bald_input_types::FileRef;
+use bald_layout_merge_types::MergeWriteGroup;
 use bald_layout_types::Layout;
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_patch::DigestPartial;
-use bald_output_synthetic::write as write_synthetic;
+use bald_output_synthetic::{IpltLayout, NoteLayout, VeneerLayout, write as write_synthetic};
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 
@@ -28,7 +29,94 @@ pub struct CopyInputs<'a, 'link> {
     pub cache: bald_input_cache_state::CacheRef<'link>,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
-    pub layout: &'a Layout<'link>,
+    pub layout: ContentLayout<'a, 'link>,
+}
+
+/// Immutable final-layout state consumed by content workers.
+///
+/// This snapshot is assembled once at the output boundary. Its nested views
+/// keep worker code independent of the full final-layout phase bag.
+#[derive(Clone, Copy)]
+pub struct ContentLayout<'a, 'link> {
+    relocation: RelocationLayout<'a, 'link>,
+    icf_folded: &'a rustc_hash::FxHashSet<(u32, u32)>,
+    merge_inputs: &'a [(u32, u32)],
+    merge_writes: &'a [MergeWriteGroup],
+    veneers: &'a [(u64, u64)],
+    got_sec: Option<u32>,
+    iplt: Option<IpltLayout<'a>>,
+    notes: NoteLayout<'a>,
+}
+
+impl<'a, 'link> ContentLayout<'a, 'link> {
+    pub fn from_layout(layout: &'a Layout<'link>) -> Self {
+        let relocation = RelocationLayout::from_layout(layout);
+        Self {
+            relocation,
+            icf_folded: &layout.icf_folded,
+            merge_inputs: &layout.merge_inputs,
+            merge_writes: &layout.merge_writes,
+            veneers: &layout.veneers,
+            got_sec: layout.got_sec,
+            iplt: layout.ifunc_sections.map(|sections| IpltLayout {
+                arch: layout.arch,
+                outsecs: &layout.outsecs,
+                sections,
+                resolvers: &layout.iplt_resolvers,
+                pic: layout.pie || layout.shared,
+                got_base: layout.got_base,
+            }),
+            notes: NoteLayout {
+                outsecs: &layout.outsecs,
+                gnu_property: layout
+                    .gnu_property_sec
+                    .map(|section| (section, layout.gnu_properties.as_slice())),
+                riscv_attributes: layout.riscv_attributes_sec.zip(
+                    layout
+                        .riscv_attributes
+                        .as_ref()
+                        .map(|attributes| attributes.as_slice()),
+                ),
+                package: layout
+                    .package_note_sec
+                    .zip(layout.package_metadata.as_deref()),
+                memtag: layout
+                    .memtag_note_sec
+                    .map(|section| (section, layout.memtag_bits)),
+                build_id: layout
+                    .build_id_sec
+                    .map(|section| (section, layout.build_id.as_ref().map_or(0, |id| id.len()))),
+            },
+        }
+    }
+
+    fn code_fill(self) -> bald_output_code_fill::CodeFillLayout<'a, 'link> {
+        bald_output_code_fill::CodeFillLayout {
+            arch: self.relocation.arch,
+            outsecs: self.relocation.outsecs,
+            placements: self.relocation.placements,
+            deletions: self.relocation.deletions,
+            veneers: self.veneers,
+        }
+    }
+
+    fn got(self) -> got::GotLayout<'a, 'link> {
+        got::GotLayout {
+            arch: self.relocation.arch,
+            outsecs: self.relocation.outsecs,
+            got_sec: self.got_sec,
+            got: self.relocation.got,
+            values: self.relocation.values,
+            tls_base: self.relocation.tls_vaddr,
+            tp_addr: self.relocation.tp_addr,
+            shared: self.relocation.shared,
+            preemptible: self
+                .relocation
+                .dynamic
+                .as_ref()
+                .map(|dynamic| dynamic.preemptible),
+        }
+    }
 }
 
 pub struct CopyPlan<'a> {
@@ -67,50 +155,25 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 bald_output_code_fill::write_code_fill(
                     output,
                     copy.inputs.files,
-                    bald_output_code_fill::CodeFillLayout {
-                        arch: copy.inputs.layout.arch,
-                        outsecs: &copy.inputs.layout.outsecs,
-                        placements: &copy.inputs.layout.placements,
-                        deletions: &copy.inputs.layout.deletions,
-                        veneers: &copy.inputs.layout.veneers,
-                    },
+                    copy.inputs.layout.code_fill(),
                 );
             }
         },
         || -> Result<()> {
             let overlapped_merge = copy::run(&copy, &copy_error, output_view)?;
-            got::write(
-                output,
-                copy.inputs.resolution,
-                got::GotLayout {
-                    arch: copy.inputs.layout.arch,
-                    outsecs: &copy.inputs.layout.outsecs,
-                    got_sec: copy.inputs.layout.got_sec,
-                    got: &copy.inputs.layout.got,
-                    values: &copy.inputs.layout.values,
-                    tls_base: copy.inputs.layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
-                    tp_addr: copy.inputs.layout.tp_addr,
-                    shared: copy.inputs.layout.shared,
-                    preemptible: copy
-                        .inputs
-                        .layout
-                        .dynamic
-                        .as_ref()
-                        .map(|dynamic| &dynamic.preemptible),
-                },
-            );
+            got::write(output, copy.inputs.resolution, copy.inputs.layout.got());
             if copy.inputs.layout.merge_writes.is_empty() {
                 merge::write_discovered(
                     output_view,
                     copy.inputs.files,
-                    &copy.inputs.layout.merge_inputs,
-                    &copy.inputs.layout.merge,
-                    &copy.inputs.layout.outsecs,
+                    copy.inputs.layout.merge_inputs,
+                    copy.inputs.layout.relocation.merge,
+                    copy.inputs.layout.relocation.outsecs,
                 )?;
             } else if !overlapped_merge {
                 copy::write_retained_merge(
-                    &copy.inputs.layout.merge_writes,
-                    &copy.inputs.layout.outsecs,
+                    copy.inputs.layout.merge_writes,
+                    copy.inputs.layout.relocation.outsecs,
                     output_view,
                     copy.early_digest,
                     false,
@@ -120,42 +183,13 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             write_synthetic(
                 output,
                 debug_blobs,
-                &layout.outsecs,
-                layout
-                    .ifunc_sections
-                    .map(|sections| bald_output_synthetic::IpltLayout {
-                        arch: layout.arch,
-                        outsecs: &layout.outsecs,
-                        sections,
-                        resolvers: &layout.iplt_resolvers,
-                        pic: layout.pie || layout.shared,
-                        got_base: layout.got_base,
-                    }),
-                bald_output_synthetic::VeneerLayout {
-                    outsecs: &layout.outsecs,
-                    veneers: &layout.veneers,
+                layout.relocation.outsecs,
+                layout.iplt,
+                VeneerLayout {
+                    outsecs: layout.relocation.outsecs,
+                    veneers: layout.veneers,
                 },
-                bald_output_synthetic::NoteLayout {
-                    outsecs: &layout.outsecs,
-                    gnu_property: layout
-                        .gnu_property_sec
-                        .map(|section| (section, layout.gnu_properties.as_slice())),
-                    riscv_attributes: layout.riscv_attributes_sec.zip(
-                        layout
-                            .riscv_attributes
-                            .as_ref()
-                            .map(|attributes| attributes.as_slice()),
-                    ),
-                    package: layout
-                        .package_note_sec
-                        .zip(layout.package_metadata.as_deref()),
-                    memtag: layout
-                        .memtag_note_sec
-                        .map(|section| (section, layout.memtag_bits)),
-                    build_id: layout.build_id_sec.map(|section| {
-                        (section, layout.build_id.as_ref().map_or(0, |id| id.len()))
-                    }),
-                },
+                layout.notes,
             );
             Ok(())
         },

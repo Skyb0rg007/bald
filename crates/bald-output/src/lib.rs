@@ -406,7 +406,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         cache,
                         files,
                         resolution,
-                        layout,
+                        layout: bald_output_content::ContentLayout::from_layout(layout),
                     },
                     plan: bald_output_content::CopyPlan {
                         jobs,
@@ -571,7 +571,8 @@ fn write_auxiliary_content(
 struct BuildIdRequest<'a, 'link> {
     cache: cache::CacheRef<'link>,
     out: &'a mut [u8],
-    layout: &'a Layout<'link>,
+    descriptor: Option<usize>,
+    build_id: Option<&'a bald_args_elf::BuildId>,
     content_partials: &'a Option<Vec<DigestPartial>>,
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
@@ -582,27 +583,24 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     let BuildIdRequest {
         cache,
         out,
-        layout,
+        descriptor,
+        build_id,
         content_partials,
         tail_partials,
         boundary_chunk,
         tail_chunk,
     } = request;
-    let Some(section) = layout.build_id_sec else {
+    let Some(descriptor) = descriptor else {
         return;
     };
-    let descriptor = layout.outsecs[section as usize].offset as usize + 16;
-    let kind = match &layout.build_id {
+    let kind = match build_id {
         Some(bald_args_elf::BuildId::Hash(_)) => 1,
         Some(bald_args_elf::BuildId::Hex(_)) => 2,
         None => 0,
     };
-    let len = layout
-        .build_id
-        .as_ref()
-        .map_or(0, |id| id.len().min(bald_layout_types::BUILD_ID_LEN));
+    let len = build_id.map_or(0, |id| id.len().min(bald_layout_types::BUILD_ID_LEN));
     cache::record_build_id(cache, descriptor as u64, len as u32, kind);
-    match &layout.build_id {
+    match build_id {
         Some(bald_args_elf::BuildId::Hex(bytes)) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
         }
@@ -883,7 +881,10 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     write_build_id(BuildIdRequest {
         cache,
         out,
-        layout,
+        descriptor: layout
+            .build_id_sec
+            .map(|section| layout.outsecs[section as usize].offset as usize + 16),
+        build_id: layout.build_id.as_ref(),
         content_partials: &content_partials,
         tail_partials: &tail_partials,
         boundary_chunk,

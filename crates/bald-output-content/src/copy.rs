@@ -220,23 +220,20 @@ pub(super) fn run(
 ) -> Result<bool> {
     let output_len = output.len();
     validate_jobs(request.plan.jobs, output_len)?;
-    let overlap_merge = should_overlap_merge(
-        &request.inputs.layout.merge_writes,
-        request.mode,
-        output_len,
-    );
+    let overlap_merge =
+        should_overlap_merge(request.inputs.layout.merge_writes, request.mode, output_len);
     let layout = request.inputs.layout;
     let writer = JobWriter {
         files: request.inputs.files,
         resolution: request.inputs.resolution,
-        layout: RelocationLayout::from_layout(layout),
-        icf_folded: &layout.icf_folded,
+        layout: layout.relocation,
+        icf_folded: layout.icf_folded,
         error: copy_error,
         output,
     };
     let merge = MergeWriter {
-        groups: &request.inputs.layout.merge_writes,
-        outsecs: &request.inputs.layout.outsecs,
+        groups: request.inputs.layout.merge_writes,
+        outsecs: request.inputs.layout.relocation.outsecs,
         output,
         early_digest: request.early_digest,
     };
@@ -265,13 +262,7 @@ pub(super) fn run(
         bald_output_code_fill::write_code_fill(
             output,
             request.inputs.files,
-            bald_output_code_fill::CodeFillLayout {
-                arch: request.inputs.layout.arch,
-                outsecs: &request.inputs.layout.outsecs,
-                placements: &request.inputs.layout.placements,
-                deletions: &request.inputs.layout.deletions,
-                veneers: &request.inputs.layout.veneers,
-            },
+            request.inputs.layout.code_fill(),
         );
     }
     Ok(overlap_merge)
