@@ -50,7 +50,12 @@ struct RelrPolicy {
 }
 
 impl RelrPolicy {
-    fn determine(dsos: &[bald_dynamic::SharedObject], opts: &Options, pic: bool) -> Self {
+    fn determine(
+        dsos: &[bald_dynamic::SharedObject],
+        opts: &Options,
+        pic: bool,
+        size_hint: u64,
+    ) -> Self {
         let needs_marker = opts.pack_relative_relocs && pic && (opts.shared || !dsos.is_empty());
         let provider = needs_marker
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
@@ -59,7 +64,7 @@ impl RelrPolicy {
         Self {
             provider,
             enabled: opts.pack_relative_relocs && pic && (!needs_marker || provider.is_some()),
-            size_hint: opts.relr_hint.load(std::sync::atomic::Ordering::Relaxed),
+            size_hint,
         }
     }
 }
@@ -71,10 +76,11 @@ pub fn build_dynamic_shape(
     outsecs: &mut OutSecs,
     placements: &[&mut [Placement]],
     opts: &Options,
+    relr_size_hint: u64,
     pre: Option<ScanPre>,
 ) -> Result<DynShape> {
     let pic = opts.pie || opts.shared;
-    let relr = RelrPolicy::determine(dsos, opts, pic);
+    let relr = RelrPolicy::determine(dsos, opts, pic, relr_size_hint);
     let DynamicInputs {
         exports,
         export_node,

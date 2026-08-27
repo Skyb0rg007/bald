@@ -41,9 +41,9 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
 /// by a two-pass: `.relr.dyn` sized 0 for pass 1 gives the correct encoded
 /// WORD COUNT (invariant under the uniform shift its real size imposes),
 /// then pass 2 sizes it exactly and re-lays-out. The non-RELR path is a
-/// single `compute_inner` call, byte-for-byte the same code as before RELR;
-/// the size hint rides out-of-band in `opts.relr_hint` so the hot
-/// `LayoutInputs` shared across those passes stays immutable.
+/// single `compute_inner` call. The size hint is explicit pass state rather
+/// than mutable configuration, so the shared `LayoutInputs` remains immutable
+/// and independent layout computations cannot interfere with one another.
 pub fn compute<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'link>,
@@ -51,7 +51,7 @@ pub fn compute<'link>(
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
 ) -> Result<Layout<'link>> {
-    let l0 = compute_inner(diagnostics, cache, &inputs, resolution, pre)?;
+    let l0 = compute_inner(diagnostics, cache, &inputs, resolution, pre, 0)?;
     let LayoutInputs {
         files,
         options: opts,
@@ -64,12 +64,7 @@ pub fn compute<'link>(
     let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
-    opts.relr_hint
-        .store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
-    let l1 = compute_inner(diagnostics, cache, &inputs, resolution, None);
-    opts.relr_hint
-        .store(0, std::sync::atomic::Ordering::Relaxed);
-    l1
+    compute_inner(diagnostics, cache, &inputs, resolution, None, relr_bytes)
 }
 
 fn compute_inner<'link>(
@@ -78,6 +73,7 @@ fn compute_inner<'link>(
     inputs: &LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
     let LayoutInputs {
         files,
@@ -89,10 +85,26 @@ fn compute_inner<'link>(
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
-    let layout = build(diagnostics, cache, inputs, resolution, None, &empty, pre)?;
+    let layout = build(
+        diagnostics,
+        cache,
+        inputs,
+        resolution,
+        None,
+        &empty,
+        pre,
+        relr_size_hint,
+    )?;
     if opts.arch == Arch::Riscv64 {
         return match opts.relax {
-            true => relax_layout(diagnostics, cache, inputs, resolution, layout),
+            true => relax_layout(
+                diagnostics,
+                cache,
+                inputs,
+                resolution,
+                layout,
+                relr_size_hint,
+            ),
             false => Ok(layout),
         };
     }
@@ -131,6 +143,7 @@ fn compute_inner<'link>(
             Some(&islands),
             &empty,
             None,
+            relr_size_hint,
         )?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
         if r.counts
@@ -159,6 +172,7 @@ fn relax_layout<'link>(
     inputs: &LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     unrelaxed: Layout<'link>,
+    relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
     // ICF folding is not supported on RISC-V; keep re-layout passes explicitly
     // fold-free rather than relying on the caller's current architecture gate.
@@ -173,7 +187,16 @@ fn relax_layout<'link>(
     }
     let mut prev_total = usize::MAX;
     for _ in 0..16 {
-        let layout = build(diagnostics, cache, &inputs, resolution, None, &dels, None)?;
+        let layout = build(
+            diagnostics,
+            cache,
+            &inputs,
+            resolution,
+            None,
+            &dels,
+            None,
+            relr_size_hint,
+        )?;
         let next = relax::plan(files, &layout)?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
@@ -188,7 +211,16 @@ fn relax_layout<'link>(
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.
-    build(diagnostics, cache, &inputs, resolution, None, &dels, None)
+    build(
+        diagnostics,
+        cache,
+        &inputs,
+        resolution,
+        None,
+        &dels,
+        None,
+        relr_size_hint,
+    )
 }
 
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
@@ -202,6 +234,7 @@ fn build<'link>(
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
     let LayoutInputs {
         storage,
@@ -303,6 +336,7 @@ fn build<'link>(
                 &mut bin.outsecs,
                 &bin.placements,
                 opts,
+                relr_size_hint,
                 shape_pre,
             )
         },

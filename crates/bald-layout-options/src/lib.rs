@@ -89,12 +89,6 @@ pub struct Options<'a> {
     pub now: bool,
     pub pack_relative_relocs: bool,
     pub hash_style: bald_args_elf::HashStyle,
-    /// Out-of-band size hint (bytes) for `.relr.dyn`, threaded through layout
-    /// without perturbing the hot-path signatures. 0 on pass 1 (the section is
-    /// sized to nothing); pass 2 sets it to the exact encoded size. See
-    /// `bald_layout::compute`. Atomic so `Options` stays `Sync` (it is shared
-    /// across threads during concurrent pre-layout).
-    pub relr_hint: std::sync::atomic::AtomicU64,
     /// Compress output `.debug_*` sections (SHF_COMPRESSED zlib/zstd).
     pub compress_debug: bald_args_elf::DebugCompress,
     /// `--compress-sections=<glob>=<scheme>`: the general form, for any
