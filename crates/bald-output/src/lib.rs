@@ -10,7 +10,7 @@ use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};
-use bald_output_apply_eh::write_eh_frame;
+use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::Job;
 use bald_output_build::align_up;
 use bald_output_dyn::write_dynamic;
@@ -317,7 +317,19 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         // SAFETY: this arm writes only synthetic dynamic and EH sections.
         let out = unsafe { content_view.as_mut_slice() };
         write_dynamic(cache, out, files, resolution, layout, interp_path)?;
-        write_eh_frame(cache, out, files, layout)
+        write_eh_frame(
+            cache,
+            out,
+            files,
+            EhLayout {
+                arch: layout.arch,
+                outsecs: &layout.outsecs,
+                eh_sec: layout.eh_sec,
+                eh_hdr_sec: layout.eh_hdr_sec,
+                eh: &layout.eh,
+                values: &layout.values,
+            },
+        )
     };
     let content_side = || -> Result<()> {
         // SAFETY: this arm owns input content and its padding ranges.

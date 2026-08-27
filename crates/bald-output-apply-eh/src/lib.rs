@@ -4,7 +4,8 @@ use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
-use bald_layout_types::Layout;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_script_types::EhFrames;
 use bald_output_apply_util::{check_i32, write32, write64};
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
@@ -88,11 +89,21 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
     })
 }
 
-pub fn write_eh_frame(
+#[derive(Clone, Copy)]
+pub struct EhLayout<'a, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub eh_sec: Option<u32>,
+    pub eh_hdr_sec: Option<u32>,
+    pub eh: &'a EhFrames,
+    pub values: &'a [&'link [u64]],
+}
+
+pub fn write_eh_frame<'link>(
     cache_session: cache::CacheRef<'_>,
     out: &mut [u8],
-    files: &[FileRef],
-    layout: &Layout,
+    files: &[FileRef<'link>],
+    layout: EhLayout<'_, 'link>,
 ) -> Result<()> {
     let Some(eh_sec) = layout.eh_sec else {
         return Ok(());
