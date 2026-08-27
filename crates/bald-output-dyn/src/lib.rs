@@ -88,7 +88,14 @@ pub fn write_dynamic<'link>(
         layout.arch,
         &layout.outsecs,
         layout.shared || layout.pie,
-        dynamic,
+        plt::PltLayout {
+            plt_sec: dynamic.plt_sec,
+            got_plt_sec: dynamic.got_plt_sec,
+            rela_plt_sec: dynamic.rela_plt_sec,
+            dynamic_sec: dynamic.dynamic_sec,
+            symbols: &dynamic.plt_syms,
+            dynsym_map: &dynamic.dynsym_map,
+        },
     );
     let relocation_layout = relocs::RelocationLayout {
         arch: layout.arch,

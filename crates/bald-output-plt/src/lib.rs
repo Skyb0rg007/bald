@@ -3,7 +3,14 @@
 use bald_elf::*;
 use bald_elf_abi::{Rel32, Rela};
 use bald_layout_merge_types::OutputSection;
+use bald_layout_types::DynsymMap;
 use bald_output_apply_util::{write32, write64};
+
+#[derive(Clone, Copy)]
+pub struct PltSymbols<'a> {
+    pub symbols: &'a [u32],
+    pub dynsym_map: &'a DynsymMap,
+}
 
 /// Write the i386 PLT.
 ///
@@ -19,7 +26,7 @@ use bald_output_apply_util::{write32, write64};
 /// relocation index and falls into PLT0.
 pub fn write_plt_i386(
     out: &mut [u8],
-    d: &bald_layout_types::DynInfo,
+    symbols: PltSymbols<'_>,
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
@@ -43,7 +50,7 @@ pub fn write_plt_i386(
         write32(out, p0 + 8, (gp.addr + 8) as u32);
     }
     out[p0 + 12..p0 + 16].fill(0x90);
-    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + (1 + i as u64) * 16;
         let slot_off = (3 + i as u64) * 4;
         let slot_addr = gp.addr + slot_off;
@@ -78,7 +85,8 @@ pub fn write_plt_i386(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | Arch::X86.r_jump_slot() as u64,
+            r_info: ((symbols.dynsym_map.index(gidx) as u64) << 32)
+                | Arch::X86.r_jump_slot() as u64,
             r_addend: 0,
         };
         let mut at = (rp.offset + i as u64 * 8) as usize;
@@ -92,7 +100,7 @@ pub fn write_plt_i386(
 /// start pointing at PLT0 so the first call resolves through the loader.
 pub fn write_plt_aarch64(
     out: &mut [u8],
-    d: &bald_layout_types::DynInfo,
+    symbols: PltSymbols<'_>,
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
@@ -126,7 +134,7 @@ pub fn write_plt_aarch64(
         write32(out, p0 + 20 + k * 4, 0xd503_201f); // nop
     }
 
-    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * 16;
         let slot_addr = gp.addr + (3 + i as u64) * 8;
         let e = (plt.offset + 32 + i as u64 * 16) as usize;
@@ -138,7 +146,8 @@ pub fn write_plt_aarch64(
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | Arch::Aarch64.r_jump_slot() as u64,
+            r_info: ((symbols.dynsym_map.index(gidx) as u64) << 32)
+                | Arch::Aarch64.r_jump_slot() as u64,
             r_addend: 0,
         };
         let off = (rp.offset + i as u64 * 24) as usize;
@@ -153,7 +162,7 @@ pub fn write_plt_aarch64(
 /// resolver, [1] link_map); entry slots begin at [2].
 pub fn write_plt_riscv64(
     out: &mut [u8],
-    d: &bald_layout_types::DynInfo,
+    symbols: PltSymbols<'_>,
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
@@ -176,7 +185,7 @@ pub fn write_plt_riscv64(
     write32(out, p0 + 28, 0x000e_0067); // jr t3
 
     let reserved = Arch::Riscv64.got_plt_reserved();
-    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * 16;
         let slot_addr = gp.addr + (reserved + i as u64) * 8;
         let e = (plt.offset + 32 + i as u64 * 16) as usize;
@@ -193,7 +202,8 @@ pub fn write_plt_riscv64(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | Arch::Riscv64.r_jump_slot() as u64,
+            r_info: ((symbols.dynsym_map.index(gidx) as u64) << 32)
+                | Arch::Riscv64.r_jump_slot() as u64,
             r_addend: 0,
         };
         let off = (rp.offset + i as u64 * 24) as usize;
