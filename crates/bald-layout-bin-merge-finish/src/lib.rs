@@ -7,13 +7,25 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile};
-use bald_layout_bin_merge_dedup::PreDedupN;
+use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, OutputSectionId, align_up,
 };
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Placement};
 use bald_resolve_types::{Definition, Resolution};
+
+/// Identity of one deduplicated fragment before GC compacts shard-local
+/// offsets. The layout matches the old `(name, shard, offset)` tuple.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct MergeFragmentKey {
+    name: MergeNameId,
+    shard: u32,
+    offset: u32,
+}
+
+const _: [(); 12] = [(); std::mem::size_of::<MergeFragmentKey>()];
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.
@@ -80,7 +92,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             )
         });
         let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
-        wholly_live_names[pd.sec_ni[si] as usize] &= whole;
+        wholly_live_names[pd.sec_ni[si].index()] &= whole;
         if whole {
             live[si].fill(true);
         }
@@ -127,7 +139,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 return Ok(());
             }
             let si = merge_index[target_file as usize][target_sec as usize];
-            if si == u32::MAX || wholly_live_names[pd.sec_ni[si as usize] as usize] {
+            if si == u32::MAX || wholly_live_names[pd.sec_ni[si as usize].index()] {
                 return Ok(());
             }
             let rep = pd.representatives[si as usize] as usize;
@@ -221,9 +233,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Convert occurrence liveness to deduplicated-fragment liveness. The key
     // is (canonical output name, content shard, old shard-local offset): one
     // live duplicate therefore keeps its single shared output copy.
-    let mut live_unique: FxHashSet<(u32, u32, u32)> = FxHashSet::default();
+    let mut live_unique: FxHashSet<MergeFragmentKey> = FxHashSet::default();
     for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
-        if wholly_live_names[pd.sec_ni[si] as usize] {
+        if wholly_live_names[pd.sec_ni[si].index()] {
             continue;
         }
         let rep = pd.representatives[si] as usize;
@@ -233,7 +245,11 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 if live[si][e.fi as usize] {
-                    live_unique.insert((pd.sec_ni[si], sh as u32, frags[e.fi as usize].out_off));
+                    live_unique.insert(MergeFragmentKey {
+                        name: pd.sec_ni[si],
+                        shard: sh as u32,
+                        offset: frags[e.fi as usize].out_off,
+                    });
                 }
             }
         }
@@ -245,8 +261,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if pd.representatives[si] as usize != si {
             continue;
         }
-        let ni = pd.sec_ni[si] as usize;
-        if wholly_live_names[ni] {
+        let name = pd.sec_ni[si];
+        if wholly_live_names[name.index()] {
             continue;
         }
         let frags = pd.frag_tables[si]
@@ -257,7 +273,11 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let f = frags[e.fi as usize];
                 if f.owned {
                     owners += 1;
-                    kept += live_unique.contains(&(ni as u32, sh as u32, f.out_off)) as usize;
+                    kept += live_unique.contains(&MergeFragmentKey {
+                        name,
+                        shard: sh as u32,
+                        offset: f.out_off,
+                    }) as usize;
                 }
             }
         }
@@ -268,7 +288,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
 
     // Reassign compact shard-local offsets in the original owner order, then
     // rewrite every duplicate's map through the same table.
-    let mut remap: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
+    let mut remap: FxHashMap<MergeFragmentKey, u32> = FxHashMap::default();
     let mut new_sizes: Vec<Vec<u64>> = pd.shards.iter().map(|s| s.sizes.clone()).collect();
     for sizes in &mut new_sizes {
         for (ni, size) in sizes.iter_mut().enumerate() {
@@ -281,8 +301,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if pd.representatives[si] as usize != si {
             continue;
         }
-        let ni = pd.sec_ni[si];
-        if wholly_live_names[ni as usize] {
+        let name = pd.sec_ni[si];
+        if wholly_live_names[name.index()] {
             continue;
         }
         let section = merge_inputs[si];
@@ -295,11 +315,15 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 let f = frags[e.fi as usize];
-                let key = (ni, sh as u32, f.out_off);
+                let key = MergeFragmentKey {
+                    name,
+                    shard: sh as u32,
+                    offset: f.out_off,
+                };
                 if !f.owned || !live_unique.contains(&key) {
                     continue;
                 }
-                let local = &mut new_sizes[sh][ni as usize];
+                let local = &mut new_sizes[sh][name.index()];
                 let new = align_up(*local, align);
                 *local = new + f.len as u64;
                 remap.insert(key, new as u32);
@@ -310,8 +334,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if pd.representatives[si] as usize != si {
             continue;
         }
-        let ni = pd.sec_ni[si];
-        if wholly_live_names[ni as usize] {
+        let name = pd.sec_ni[si];
+        if wholly_live_names[name.index()] {
             continue;
         }
         let frags = pd.frag_tables[si]
@@ -320,7 +344,11 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 let f = &mut frags[e.fi as usize];
-                match remap.get(&(ni, sh as u32, f.out_off)) {
+                match remap.get(&MergeFragmentKey {
+                    name,
+                    shard: sh as u32,
+                    offset: f.out_off,
+                }) {
                     Some(&new) => f.out_off = new,
                     None => {
                         f.out_off = 0;
@@ -429,28 +457,27 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         outsecs[idx.index()].align = outsecs[idx.index()].align.max(name_align[ni]);
         osec_of.push(idx);
     }
-    let sec_out: Vec<OutputSectionId> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
+    let sec_out: Vec<OutputSectionId> = sec_ni.iter().map(|&name| osec_of[name.index()]).collect();
     let noutsec = outsecs.len();
 
     // Lay the shard regions end to end within each output section. Keeping
     // this array monomorphized is important: the previous adaptive design's
     // per-section allocation erased the large-link parallel win.
-    let mut ni_of_osec: Vec<u32> = vec![u32::MAX; noutsec];
+    let mut name_of_output: Vec<Option<MergeNameId>> = vec![None; noutsec];
     for (ni, &os) in osec_of.iter().enumerate() {
-        ni_of_osec[os.index()] = ni as u32;
+        name_of_output[os.index()] = Some(MergeNameId::from_usize(ni));
     }
     let mut shard_base = vec![[0u64; SHARDS]; noutsec];
     for osec_i in 0..noutsec {
-        let ni = ni_of_osec[osec_i];
-        if ni == u32::MAX {
+        let Some(name) = name_of_output[osec_i] else {
             continue;
-        }
+        };
         for (sh, shard) in shards.iter().enumerate() {
-            if shard.sizes[ni as usize] > 0 {
+            if shard.sizes[name.index()] > 0 {
                 let osec = &mut outsecs[osec_i];
                 let base = align_up(osec.size, osec.align);
                 shard_base[osec_i][sh] = base;
-                osec.size = base + shard.sizes[ni as usize];
+                osec.size = base + shard.sizes[name.index()];
             }
         }
         if outsecs[osec_i].size > u32::MAX as u64 {
@@ -520,7 +547,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                 }
                 let mut writes: Vec<MergeWrite> = Vec::new();
                 for (si, &section) in merge_inputs.iter().enumerate() {
-                    if representatives[si] as usize != si || sec_ni[si] as usize != ni {
+                    if representatives[si] as usize != si || sec_ni[si].index() != ni {
                         continue;
                     }
                     let Some(frags) = frag_tables[si].as_deref() else {

@@ -30,6 +30,26 @@ pub struct Prescanned<'link> {
     pub dedup: PreDedup<'link>,
 }
 
+/// Index of one canonical output name within an SHF_MERGE dedup pass.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MergeNameId(u32);
+
+impl MergeNameId {
+    #[inline]
+    pub fn from_usize(value: usize) -> Self {
+        debug_assert!(u32::try_from(value).is_ok());
+        Self(value as u32)
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<MergeNameId>()];
+
 /// Scan AND dedup merge fragments from the pre-pass alone — for gc links
 /// this runs CONCURRENTLY with the gc mark. Its scan and initial dedup depend
 /// only on input contents; the completed mark is applied to those fragment
@@ -171,7 +191,7 @@ pub struct PreDedupN<'link, const OFFSETS: usize> {
     /// Max input alignment per name.
     pub name_align: Vec<u64>,
     /// Name index per merge input.
-    pub sec_ni: Vec<u32>,
+    pub sec_ni: Vec<MergeNameId>,
     pub representatives: Vec<u32>,
     /// Only whole-section representatives own a fragment table. Exact
     /// duplicates share that table after it has been rebased.
@@ -220,7 +240,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let mut names: Vec<&'link [u8]> = Vec::new();
     let mut name_meta: Vec<(u64, u32)> = Vec::new();
     let mut name_align: Vec<u64> = Vec::new();
-    let mut sec_ni: Vec<u32> = Vec::with_capacity(nsec);
+    let mut sec_ni: Vec<MergeNameId> = Vec::with_capacity(nsec);
     let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
     for &section in merge_inputs {
         let obj = &files[section.file().index()];
@@ -244,7 +264,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         };
         let align = shdr.sh_addralign.max(1);
         name_align[ni] = name_align[ni].max(align);
-        sec_ni.push(ni as u32);
+        sec_ni.push(MergeNameId::from_usize(ni));
         sec_align.push(align);
     }
     // The fragment tables don't depend on interning order — allocate them in
@@ -282,7 +302,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let mut representative_frags_by_name = vec![0usize; nnames];
     for (si, scan) in scanned.iter().enumerate() {
         if representatives[si] as usize == si {
-            representative_frags_by_name[sec_ni[si] as usize] += scan.0.len();
+            representative_frags_by_name[sec_ni[si].index()] += scan.0.len();
         }
     }
     let representative_frags: usize = representative_frags_by_name.iter().sum();
@@ -368,9 +388,9 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let ni = sec_ni[si];
                 let align = sec_align[si];
                 let data = merge_data[si];
-                let table = &mut tables[ni as usize];
-                let local = &mut local[ni as usize];
-                let output = writes.as_mut().map(|w| &mut w[ni as usize]);
+                let table = &mut tables[ni.index()];
+                let local = &mut local[ni.index()];
+                let output = writes.as_mut().map(|w| &mut w[ni.index()]);
                 if long_compare && align == 1 {
                     dedup_fragment_slice_long::<false>(
                         own, data, table, fragments, align, local, output,
