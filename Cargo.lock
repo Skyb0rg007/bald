@@ -1307,7 +1307,6 @@ dependencies = [
  "bald-elf",
  "bald-input-types",
  "bald-layout-dyn-common",
- "bald-layout-options",
  "bald-resolve-types",
  "rustc-hash",
 ]

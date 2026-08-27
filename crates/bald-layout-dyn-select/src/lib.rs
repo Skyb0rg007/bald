@@ -6,7 +6,6 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_types::FileRef;
-use bald_layout_options::Options;
 use bald_resolve_types::Resolution;
 
 #[derive(Default, Clone, Copy)]
@@ -32,11 +31,32 @@ pub struct DynamicSelection {
     pub effective_dynamic: FxHashMap<u32, EffectiveDynamic>,
 }
 
+#[derive(Clone, Copy)]
+pub struct InputOrder<'a> {
+    pub positional: bool,
+    pub file_positions: &'a [usize],
+    pub dso_positions: &'a [usize],
+}
+
+#[derive(Clone, Copy)]
+pub struct UnresolvedPolicy {
+    pub shared: bool,
+    pub no_undefined: bool,
+    pub unresolved: bald_args_elf::Unresolved,
+    pub allow_shlib_undefined: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct SelectionOptions<'a> {
+    pub order: InputOrder<'a>,
+    pub unresolved: UnresolvedPolicy,
+}
+
 pub fn select_dynamic_inputs<'link>(
     files: &[FileRef<'link>],
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    options: SelectionOptions<'_>,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],
     naked_dynamic_imports: &[u32],
@@ -45,7 +65,7 @@ pub fn select_dynamic_inputs<'link>(
         files,
         dsos,
         resolution,
-        opts,
+        options,
         import_flags,
         import_order,
         naked_dynamic_imports,
@@ -53,7 +73,7 @@ pub fn select_dynamic_inputs<'link>(
     let loader_scope = scope::build(
         dsos,
         resolution,
-        opts.shared,
+        options.unresolved.shared,
         naked_dynamic_imports,
         &used_dsos,
         &dso_identities,

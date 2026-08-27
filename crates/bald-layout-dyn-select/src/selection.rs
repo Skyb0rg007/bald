@@ -6,10 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::mark_available_dsos;
-use bald_layout_options::Options;
 use bald_resolve_types::{Definition, Resolution};
 
-use crate::RefFlags;
+use crate::{InputOrder, RefFlags, SelectionOptions, UnresolvedPolicy};
 
 #[derive(Default)]
 struct Demand {
@@ -50,7 +49,7 @@ pub(super) fn select_needed<'link>(
     files: &[FileRef<'link>],
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    options: SelectionOptions<'_>,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],
     naked_dynamic_imports: &[u32],
@@ -60,32 +59,32 @@ pub(super) fn select_needed<'link>(
     let mut schedule = RegularSchedule::default();
     collect_initial_demands(
         resolution,
-        opts,
+        options.order,
         import_flags,
         import_order,
         naked_dynamic_imports,
         &mut state,
         &mut schedule,
     );
-    if opts.positional_input_order
+    if options.order.positional
         && (resolution.has_common || !resolution.positional_history.is_empty())
     {
-        collect_history_events(files, dsos, resolution, opts, &mut schedule);
-    } else if !opts.positional_input_order && resolution.has_common {
+        collect_history_events(files, dsos, resolution, options.order, &mut schedule);
+    } else if !options.order.positional && resolution.has_common {
         collect_nonpositional_common(dsos, resolution, &mut state);
     }
     schedule.events.sort_unstable_by_key(|event| event.0);
     walk_occurrences(
         dsos,
         resolution,
-        opts,
+        options.order,
         &identities,
         &mut state,
         &mut schedule,
     );
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
     forgive_naked_dso_demands(resolution, naked_dynamic_imports, &mut state);
-    check_unresolved(dsos, opts, &state)?;
+    check_unresolved(dsos, options.unresolved, &state)?;
     Ok((state.used_dsos, identities))
 }
 
@@ -106,7 +105,7 @@ fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<u32> {
 
 fn collect_initial_demands<'link>(
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    order: InputOrder<'_>,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],
     naked_dynamic_imports: &[u32],
@@ -120,10 +119,10 @@ fn collect_initial_demands<'link>(
         } = global.def
             && dso != bald_resolve_types::NO_DSO
         {
-            if opts.positional_input_order {
+            if order.positional {
                 let position = match global.strong_reference() {
-                    Some(bald_resolve_types::StrongReference::File(file)) => opts
-                        .file_input_indices
+                    Some(bald_resolve_types::StrongReference::File(file)) => order
+                        .file_positions
                         .get(file as usize)
                         .copied()
                         .unwrap_or(0),
@@ -153,13 +152,14 @@ fn collect_initial_demands<'link>(
         if dso == bald_resolve_types::NO_DSO {
             continue;
         }
-        if opts.positional_input_order {
+        if order.positional {
             let Some(bald_resolve_types::StrongReference::File(file)) = global.strong_reference()
             else {
                 continue;
             };
             schedule.events.push((
-                opts.file_input_indices
+                order
+                    .file_positions
                     .get(file as usize)
                     .copied()
                     .unwrap_or(0),
@@ -175,7 +175,7 @@ fn collect_history_events<'link>(
     files: &[FileRef<'link>],
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    order: InputOrder<'_>,
     schedule: &mut RegularSchedule<'link>,
 ) {
     // Final resolution forgets definitions and references displaced by a
@@ -233,7 +233,8 @@ fn collect_history_events<'link>(
         }
         historical_globals.insert(global_index);
         schedule.events.push((
-            opts.file_input_indices
+            order
+                .file_positions
                 .get(file as usize)
                 .copied()
                 .unwrap_or(0),
@@ -245,7 +246,8 @@ fn collect_history_events<'link>(
             && relevant_globals.contains(&global)
         {
             schedule.events.push((
-                opts.file_input_indices
+                order
+                    .file_positions
                     .get(file as usize)
                     .copied()
                     .unwrap_or(0),
@@ -256,7 +258,7 @@ fn collect_history_events<'link>(
     collect_common_positions(
         files,
         resolution,
-        opts,
+        order,
         &common_globals,
         &mut schedule.events,
     );
@@ -268,7 +270,8 @@ fn collect_history_events<'link>(
         if let Definition::Section(definition) = global.def {
             schedule.scheduled_definitions.insert(global_index);
             schedule.events.push((
-                opts.file_input_indices
+                order
+                    .file_positions
                     .get(definition.file as usize)
                     .copied()
                     .unwrap_or(0),
@@ -312,7 +315,7 @@ fn mark_referenced_dso_definitions(
 fn collect_common_positions<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    order: InputOrder<'_>,
     common_globals: &FxHashSet<u32>,
     events: &mut Vec<(usize, RegularEvent<'link>)>,
 ) {
@@ -331,7 +334,7 @@ fn collect_common_positions<'link>(
             }
             positioned.insert(global_index);
             events.push((
-                opts.file_input_indices.get(file).copied().unwrap_or(0),
+                order.file_positions.get(file).copied().unwrap_or(0),
                 RegularEvent::CommonDefinition(resolution.globals[global_index as usize].name),
             ));
         }
@@ -359,18 +362,18 @@ fn collect_nonpositional_common<'link>(
 fn walk_occurrences<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    order: InputOrder<'_>,
     identities: &[u32],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
     for (index, dso) in dsos.iter().enumerate() {
-        let position = opts
-            .dso_input_indices
+        let position = order
+            .dso_positions
             .get(index)
             .copied()
             .unwrap_or(usize::MAX);
-        if opts.positional_input_order {
+        if order.positional {
             apply_regular_before(position, dsos, state, schedule);
             apply_definitions_before(position, dsos, resolution, state, schedule);
         }
@@ -386,7 +389,7 @@ fn walk_occurrences<'link>(
             continue;
         }
         retain_direct_dso(index, dsos, identities, state);
-        record_strong_references(index, position, dsos, resolution, opts, state, schedule);
+        record_strong_references(index, position, dsos, resolution, order, state, schedule);
     }
 }
 
@@ -515,7 +518,7 @@ fn record_strong_references<'link>(
     dso_position: usize,
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    order: InputOrder<'_>,
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
@@ -534,7 +537,7 @@ fn record_strong_references<'link>(
             reference.name,
             dso_position,
             resolution,
-            opts,
+            order,
             state,
             schedule,
         );
@@ -552,11 +555,11 @@ fn regular_definition_available<'link>(
     name: &[u8],
     dso_position: usize,
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    order: InputOrder<'_>,
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) -> bool {
-    if !opts.positional_input_order {
+    if !order.positional {
         return resolution.lookup(name).is_some_and(|global| {
             matches!(
                 global.def,
@@ -576,8 +579,8 @@ fn regular_definition_available<'link>(
             if state.available_regular_defs.contains(name) {
                 return true;
             }
-            let position = opts
-                .file_input_indices
+            let position = order
+                .file_positions
                 .get(definition.file as usize)
                 .copied()
                 .unwrap_or(0);
@@ -628,20 +631,20 @@ fn forgive_naked_dso_demands(
 
 fn check_unresolved(
     dsos: &[bald_dynamic::SharedObject],
-    opts: &Options<'_>,
+    policy: UnresolvedPolicy,
     state: &DemandState,
 ) -> Result<()> {
-    let report_regular = opts.no_undefined
-        || match opts.unresolved {
-            bald_args_elf::Unresolved::Default => !opts.shared,
+    let report_regular = policy.no_undefined
+        || match policy.unresolved {
+            bald_args_elf::Unresolved::Default => !policy.shared,
             bald_args_elf::Unresolved::IgnoreAll
             | bald_args_elf::Unresolved::IgnoreInObjectFiles => false,
             bald_args_elf::Unresolved::ReportAll
             | bald_args_elf::Unresolved::IgnoreInSharedLibs => true,
         };
-    let report_dso = !opts.allow_shlib_undefined
-        && match opts.unresolved {
-            bald_args_elf::Unresolved::Default => !opts.shared,
+    let report_dso = !policy.allow_shlib_undefined
+        && match policy.unresolved {
+            bald_args_elf::Unresolved::Default => !policy.shared,
             bald_args_elf::Unresolved::IgnoreAll
             | bald_args_elf::Unresolved::IgnoreInSharedLibs => false,
             bald_args_elf::Unresolved::ReportAll

@@ -102,7 +102,19 @@ pub fn build_dynamic_shape(
             files,
             dsos,
             resolution,
-            opts,
+            bald_layout_dyn_select::SelectionOptions {
+                order: bald_layout_dyn_select::InputOrder {
+                    positional: opts.positional_input_order,
+                    file_positions: opts.file_input_indices,
+                    dso_positions: opts.dso_input_indices,
+                },
+                unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                    shared: opts.shared,
+                    no_undefined: opts.no_undefined,
+                    unresolved: opts.unresolved,
+                    allow_shlib_undefined: opts.allow_shlib_undefined,
+                },
+            },
             &import_flags,
             &import_order,
             &naked_dynamic_imports,
