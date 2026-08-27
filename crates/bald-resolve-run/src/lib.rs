@@ -156,7 +156,16 @@ struct ShardOut<'link> {
     globals: Vec<Global<'link>>,
     errors: Vec<String>,
     saw_common: bool,
-    positional_history: Vec<PositionalHistory>,
+    positional_history: Vec<UnrebasedPositionalHistory>,
+}
+
+/// Shard-local history recorded before global-table concatenation. Keeping
+/// this private prevents an unrebased index from escaping as a `GlobalId`.
+#[derive(Clone, Copy)]
+enum UnrebasedPositionalHistory {
+    Demand { global: u32, file: FileId },
+    WeakDefinition { global: u32, file: FileId },
+    CommonDefinition { global: u32 },
 }
 
 const SHARD_SHIFT: u32 = 28;
@@ -394,19 +403,21 @@ pub fn resolve_mid<'link>(
                                 if g.rank == RANK_UNDEF
                                     && let Some(StrongReference::File(file)) = g.strong_ref
                                 {
-                                    positional_history.push(PositionalHistory::Demand {
+                                    positional_history.push(UnrebasedPositionalHistory::Demand {
                                         global: gidx,
-                                        file: file.get(),
+                                        file,
                                     });
                                 }
                                 if g.rank == RANK_WEAK {
                                     let Definition::Section(definition) = g.def else {
                                         unreachable!("weak winner is a section definition")
                                     };
-                                    positional_history.push(PositionalHistory::WeakDefinition {
-                                        global: gidx,
-                                        file: definition.file.get(),
-                                    });
+                                    positional_history.push(
+                                        UnrebasedPositionalHistory::WeakDefinition {
+                                            global: gidx,
+                                            file: definition.file,
+                                        },
+                                    );
                                 }
                                 g.def = Definition::Common {
                                     size: sym.st_size,
@@ -443,23 +454,24 @@ pub fn resolve_mid<'link>(
                         if g.rank == RANK_UNDEF
                             && let Some(StrongReference::File(file)) = g.strong_ref
                         {
-                            positional_history.push(PositionalHistory::Demand {
-                                global: gidx,
-                                file: file.get(),
-                            });
+                            positional_history
+                                .push(UnrebasedPositionalHistory::Demand { global: gidx, file });
                         }
                         match g.rank {
                             RANK_WEAK => {
                                 let Definition::Section(definition) = g.def else {
                                     unreachable!("weak winner is a section definition")
                                 };
-                                positional_history.push(PositionalHistory::WeakDefinition {
-                                    global: gidx,
-                                    file: definition.file.get(),
-                                });
+                                positional_history.push(
+                                    UnrebasedPositionalHistory::WeakDefinition {
+                                        global: gidx,
+                                        file: definition.file,
+                                    },
+                                );
                             }
-                            RANK_COMMON => positional_history
-                                .push(PositionalHistory::CommonDefinition { global: gidx }),
+                            RANK_COMMON => positional_history.push(
+                                UnrebasedPositionalHistory::CommonDefinition { global: gidx },
+                            ),
                             _ => {}
                         }
                         g.def = Definition::Section(SymRef {
@@ -550,7 +562,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
                 globals: mut shard_globals,
                 errors,
                 saw_common: _,
-                mut positional_history,
+                positional_history,
             } = out;
             // SAFETY: this shard owns [base, base + len), every Global is
             // moved exactly once, and the source is forgotten before drop.
@@ -566,13 +578,28 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
             for entry in map.iter_mut() {
                 entry.2 += base;
             }
-            for history in &mut positional_history {
-                match history {
-                    PositionalHistory::Demand { global, .. }
-                    | PositionalHistory::WeakDefinition { global, .. }
-                    | PositionalHistory::CommonDefinition { global } => *global += base,
-                }
-            }
+            let positional_history: Vec<PositionalHistory> = positional_history
+                .into_iter()
+                .map(|history| match history {
+                    UnrebasedPositionalHistory::Demand { global, file } => {
+                        PositionalHistory::Demand {
+                            global: GlobalId::from_u32(global + base),
+                            file,
+                        }
+                    }
+                    UnrebasedPositionalHistory::WeakDefinition { global, file } => {
+                        PositionalHistory::WeakDefinition {
+                            global: GlobalId::from_u32(global + base),
+                            file,
+                        }
+                    }
+                    UnrebasedPositionalHistory::CommonDefinition { global } => {
+                        PositionalHistory::CommonDefinition {
+                            global: GlobalId::from_u32(global + base),
+                        }
+                    }
+                })
+                .collect();
             (map, errors, positional_history)
         })
         .collect::<Vec<_>>();

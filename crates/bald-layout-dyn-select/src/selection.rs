@@ -180,14 +180,14 @@ fn collect_history_events<'link>(
     for &history in &resolution.positional_history {
         match history {
             bald_resolve_types::PositionalHistory::Demand { global, file } => {
-                after_reference.push((GlobalId::from_u32(global), FileId::from_u32(file)));
+                after_reference.push((global, file));
             }
             bald_resolve_types::PositionalHistory::WeakDefinition { global, .. } => {
-                historical_globals.insert(GlobalId::from_u32(global));
+                historical_globals.insert(global);
             }
             bald_resolve_types::PositionalHistory::CommonDefinition { global } => {
-                historical_globals.insert(GlobalId::from_u32(global));
-                prior_common_globals.insert(GlobalId::from_u32(global));
+                historical_globals.insert(global);
+                prior_common_globals.insert(global);
             }
         }
     }
@@ -233,15 +233,10 @@ fn collect_history_events<'link>(
     }
     for &history in &resolution.positional_history {
         if let bald_resolve_types::PositionalHistory::WeakDefinition { global, file } = history
-            && relevant_globals.contains(&GlobalId::from_u32(global))
+            && relevant_globals.contains(&global)
         {
-            let global = GlobalId::from_u32(global);
             schedule.events.push((
-                order
-                    .file_positions
-                    .get(file as usize)
-                    .copied()
-                    .unwrap_or(0),
+                order.file_positions.get(file.index()).copied().unwrap_or(0),
                 RegularEvent::Definition(resolution.globals[global.index()].name),
             ));
         }

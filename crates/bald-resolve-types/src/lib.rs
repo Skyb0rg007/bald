@@ -139,12 +139,12 @@ const _: [(); std::mem::size_of::<Option<u32>>()] =
 #[derive(Clone, Copy, Debug)]
 pub enum PositionalHistory {
     /// A strong reference preceded the name's first regular definition.
-    Demand { global: u32, file: u32 },
+    Demand { global: GlobalId, file: FileId },
     /// A winning weak definition was later displaced by a stronger one.
-    WeakDefinition { global: u32, file: u32 },
+    WeakDefinition { global: GlobalId, file: FileId },
     /// A winning COMMON definition was later displaced by a strong one.
     /// COMMON does not retain a source SymRef; its file is recovered lazily.
-    CommonDefinition { global: u32 },
+    CommonDefinition { global: GlobalId },
 }
 
 impl Global<'_> {
