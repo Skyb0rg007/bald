@@ -406,9 +406,9 @@ fn main() {
             if parsed.common.fatal_warnings && diagnostics.warnings() > 0 {
                 let n = diagnostics.warnings();
                 eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
-                let _ = std::fs::remove_file(&parsed.common.output);
+                remove_file_reporting(&parsed.common.output, "failed output");
                 for p in deferred_unlinks.take() {
-                    let _ = std::fs::remove_file(p);
+                    remove_file_reporting(&p, "superseded output");
                 }
                 std::process::exit(1);
             }
@@ -424,7 +424,7 @@ fn main() {
             // ran concurrently with the write phase. Here it happens in the
             // lingering teardown child, invisible to the build.
             for p in deferred_unlinks.take() {
-                let _ = std::fs::remove_file(p);
+                remove_file_after_success(&p);
             }
             if bald_input_cache_state::needs_direct_inputs(cache_session.as_ref()) {
                 bald_input_cache_state::set_direct_inputs(
@@ -452,7 +452,7 @@ fn main() {
                 eprintln!("bald: {side:#}");
             }
             for p in deferred_unlinks.take() {
-                let _ = std::fs::remove_file(p);
+                remove_file_reporting(&p, "superseded output");
             }
             std::process::exit(1);
         }
@@ -461,6 +461,24 @@ fn main() {
     // remains the bulk reclamation boundary; reusable callers can instead
     // drop their `LinkStorage` after all borrowed link data is gone.
     std::mem::forget(link_storage);
+}
+
+fn remove_file_reporting(path: &std::path::Path, description: &str) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "bald: cannot remove {description} {}: {error}",
+            path.display()
+        );
+    }
+}
+
+/// Successful forked links reach this point after stdout/stderr and the
+/// parent-completion pipe have been closed. Cleanup must remain off the
+/// caller-visible path, and there is deliberately no channel left to report it.
+fn remove_file_after_success(path: &std::path::Path) {
+    let _cleanup_result = std::fs::remove_file(path);
 }
 
 fn link<'arg: 'link, 'link>(
