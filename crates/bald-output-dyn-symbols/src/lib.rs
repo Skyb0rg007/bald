@@ -5,7 +5,7 @@ use bald_elf::{
 };
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement};
 use bald_resolve_types::Resolution;
@@ -28,9 +28,9 @@ pub struct DynamicSymbols<'a> {
     pub interp_sec: Option<u32>,
     pub dynstr_sec: u32,
     pub dynstr: &'a [u8],
-    pub dynsyms: &'a [u32],
+    pub dynsyms: &'a [GlobalId],
     pub dynsym_name_offs: &'a [u32],
-    pub dynsym_undef_overrides: &'a FxHashMap<u32, (u8, u64)>,
+    pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
     pub copies: &'a [(u32, u64)],
     pub plt_map: &'a FxHashMap<u32, u32>,
     pub canonical_plts: &'a GlobalSet,
@@ -83,7 +83,7 @@ pub fn write_symbols<'link>(
     };
     debug_assert_eq!(dynamic.dynsyms.len(), dynamic.dynsym_name_offs.len());
     for (&gidx, &name_off) in dynamic.dynsyms.iter().zip(dynamic.dynsym_name_offs) {
-        let g = &resolution.globals[gidx as usize];
+        let g = &resolution.globals[gidx.index()];
         let (st_info, shndx, size, value) = match g.def {
             bald_resolve_types::Definition::Dynamic {
                 sym_type: resolved_type,
@@ -96,13 +96,16 @@ pub fn write_symbols<'link>(
                     .get(&gidx)
                     .copied()
                     .unwrap_or((resolved_type, size));
-                let copy = dynamic.copies.iter().find(|(gi, _)| *gi == gidx);
-                let plt = dynamic.plt_map.contains_key(&gidx);
+                let copy = dynamic.copies.iter().find(|(gi, _)| *gi == gidx.get());
+                let plt = dynamic.plt_map.contains_key(&gidx.get());
                 let (shndx, value, size) = match copy {
                     Some(&(_, addr)) => (bss_shndx, addr, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
-                    None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
+                    None if plt
+                        && !layout.shared
+                        && dynamic.canonical_plts.contains(&gidx.get()) =>
+                    {
                         (SHN_UNDEF, g.value, 0)
                     }
                     None => (SHN_UNDEF, 0, 0),

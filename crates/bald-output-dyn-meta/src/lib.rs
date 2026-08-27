@@ -2,6 +2,7 @@
 
 use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
 use bald_elf_abi::Sym;
+use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{VerDef, VerNeed};
 use bald_output_apply_util::write32;
@@ -14,7 +15,7 @@ pub struct HashLayout<'a> {
     pub dynsym_hashes: &'a [(u32, u32)],
     pub hash_sec: Option<u32>,
     pub gnu_hash_sec: Option<u32>,
-    pub gnu_hash_symoffset: u32,
+    pub gnu_hash_symoffset: DynamicSymbolId,
     pub gnu_hash_nexports: u32,
 }
 
@@ -60,7 +61,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
     // reject absent names in O(1).
     if let Some(gh_sec) = layout.gnu_hash_sec {
         let g0 = sec(gh_sec).offset as usize;
-        let symoffset = layout.gnu_hash_symoffset;
+        let symoffset = layout.gnu_hash_symoffset.get();
         let nexp = layout.gnu_hash_nexports;
         const BLOOM_SHIFT: u32 = 6;
         write32(out, g0, 1); // nbuckets

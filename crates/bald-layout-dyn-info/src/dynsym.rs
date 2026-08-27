@@ -29,30 +29,33 @@ pub(super) fn build(
 ) -> Summary {
     let copy_set: FxHashSet<u32> = info.copies.iter().map(|(global, _)| *global).collect();
     let export_set = GlobalSet::from_slice(&info.exports, resolution.globals.len());
-    let tail_import = |global: &u32| {
-        info.canonical_plts.contains(global)
-            && !copy_set.contains(global)
-            && !export_set.contains(global)
+    let tail_import = |global: &GlobalId| {
+        info.canonical_plts.contains(&global.get())
+            && !copy_set.contains(&global.get())
+            && !export_set.contains(&global.get())
     };
-    let undefined_imports: Vec<u32> = import_order
+    let undefined_imports: Vec<GlobalId> = import_order
         .iter()
-        .map(|global| global.get())
+        .copied()
         .filter(|global| {
-            !copy_set.contains(global) && !export_set.contains(global) && !tail_import(global)
+            !copy_set.contains(&global.get())
+                && !export_set.contains(&global.get())
+                && !tail_import(global)
         })
         .collect();
-    let canonical_imports: Vec<u32> = import_order
-        .iter()
-        .map(|global| global.get())
-        .filter(tail_import)
-        .collect();
+    let canonical_imports: Vec<GlobalId> =
+        import_order.iter().copied().filter(tail_import).collect();
     let canonical_dynsyms = canonical_imports.len() as u32;
-    let order: Vec<u32> = undefined_imports
+    let order: Vec<GlobalId> = undefined_imports
         .iter()
         .copied()
         .chain(canonical_imports)
-        .chain(info.copies.iter().map(|(global, _)| *global))
-        .chain(info.exports.iter().copied())
+        .chain(
+            info.copies
+                .iter()
+                .map(|(global, _)| GlobalId::from_u32(*global)),
+        )
+        .chain(info.exports.iter().copied().map(GlobalId::from_u32))
         .collect();
     // Large export tables cache hashes and build their multi-MiB dynstr in
     // parallel. Ordinary tables retain the simpler serial path.
@@ -81,7 +84,7 @@ fn build_large(
     resolution: &Resolution,
     policy: DynsymPolicy,
     explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
-    order: Vec<u32>,
+    order: Vec<GlobalId>,
 ) {
     info.dynsym_map.make_dense(resolution.globals.len());
     // Export classification already parsed every `.symver` spelling. With no
@@ -92,9 +95,9 @@ fn build_large(
             let (prefix, exports) = order.split_at(export_start);
             prefix
                 .par_iter()
-                .map(|&global| split_symver(resolution.globals[global as usize].name).0)
+                .map(|&global| split_symver(resolution.globals[global.index()].name).0)
                 .chain(exports.par_iter().map(|&global| {
-                    let name = resolution.globals[global as usize].name;
+                    let name = resolution.globals[global.index()].name;
                     debug_assert!(!name.contains(&b'@'));
                     name
                 }))
@@ -102,7 +105,7 @@ fn build_large(
         } else {
             order
                 .par_iter()
-                .map(|&global| split_symver(resolution.globals[global as usize].name).0)
+                .map(|&global| split_symver(resolution.globals[global.index()].name).0)
                 .collect()
         };
     let mut offsets = Vec::with_capacity(names.len());
@@ -131,7 +134,7 @@ fn build_large(
     let first_index = info.dynsyms.len() as u32 + 1;
     for (index, &global) in order.iter().enumerate() {
         info.dynsym_map.insert(
-            GlobalId::from_u32(global),
+            global,
             DynamicSymbolId::from_u32(first_index + index as u32),
         );
     }
@@ -139,17 +142,17 @@ fn build_large(
     info.dynsym_name_offs = offsets;
 }
 
-fn build_small(info: &mut DynInfo, resolution: &Resolution, order: Vec<u32>) {
+fn build_small(info: &mut DynInfo, resolution: &Resolution, order: Vec<GlobalId>) {
     info.dynsyms.reserve(order.len());
     info.dynsym_name_offs.reserve(order.len());
     info.dynsym_map.reserve(order.len());
     for global in order {
         let index = info.dynsyms.len() as u32 + 1;
         info.dynsym_map
-            .insert(GlobalId::from_u32(global), DynamicSymbolId::from_u32(index));
+            .insert(global, DynamicSymbolId::from_u32(index));
         info.dynsyms.push(global);
         info.dynsym_name_offs.push(info.dynstr.len() as u32);
-        let base = split_symver(resolution.globals[global as usize].name).0;
+        let base = split_symver(resolution.globals[global.index()].name).0;
         info.dynstr.extend_from_slice(base);
         info.dynstr.push(0);
     }
@@ -177,10 +180,8 @@ fn insert_participating(
         info.dynstr.extend_from_slice(name);
         info.dynstr.push(0);
     }
-    info.dynsyms.splice(
-        insertion..insertion,
-        participating.iter().map(|global| global.get()),
-    );
+    info.dynsyms
+        .splice(insertion..insertion, participating.iter().copied());
     info.dynsym_name_offs
         .splice(insertion..insertion, name_offsets);
     if cached_hashes {
@@ -193,9 +194,7 @@ fn insert_participating(
         info.dynsym_map.reserve(info.dynsyms.len());
     }
     for (index, &global) in info.dynsyms.iter().enumerate() {
-        info.dynsym_map.insert(
-            GlobalId::from_u32(global),
-            DynamicSymbolId::from_u32(index as u32 + 1),
-        );
+        info.dynsym_map
+            .insert(global, DynamicSymbolId::from_u32(index as u32 + 1));
     }
 }

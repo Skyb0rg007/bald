@@ -9,7 +9,7 @@ mod versions;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_dyn_select::{DynamicSelection, RefFlags};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, GlobalSet};
@@ -142,6 +142,6 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {
     copies::allocate(&mut info, dsos, resolution, outsecs, &effective_dynamic);
     let defined = (info.copies.len() + info.exports.len()) as u32 + dynsym.canonical_dynsyms;
     info.gnu_hash_nexports = defined + info.copy_aliases.len() as u32;
-    info.gnu_hash_symoffset = 1 + info.dynsyms.len() as u32 - defined;
+    info.gnu_hash_symoffset = DynamicSymbolId::from_u32(1 + info.dynsyms.len() as u32 - defined);
     Ok(info)
 }

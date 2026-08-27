@@ -467,11 +467,11 @@ pub struct DynInfo {
     /// symbolic R_X86_64_64 in a shared library).
     pub abs_imports: Vec<u32>,
     /// gidx per dynsym entry (dynsym index = position + 1).
-    pub dynsyms: Vec<u32>,
+    pub dynsyms: Vec<GlobalId>,
     /// Sparse (type, size) corrections for undefined dynsyms whose actual
     /// retained provider differs from resolution's first DSO, or whose type
     /// comes only from a retained direct DSO reference.
-    pub dynsym_undef_overrides: FxHashMap<u32, (u8, u64)>,
+    pub dynsym_undef_overrides: FxHashMap<GlobalId, (u8, u64)>,
     /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry,
     /// including copy aliases. Large export tables build it while appending
     /// dynstr; ordinary dynamic links leave it empty.
@@ -505,7 +505,7 @@ pub struct DynInfo {
     pub hash_sec: Option<u32>,
     pub gnu_hash_sec: Option<u32>,
     /// .dynsym index of the first exported (hashed) symbol; imports precede it.
-    pub gnu_hash_symoffset: u32,
+    pub gnu_hash_symoffset: DynamicSymbolId,
     /// Number of exported symbols in .gnu.hash (copies + aliases).
     pub gnu_hash_nexports: u32,
     pub rela_dyn_sec: Option<u32>,
