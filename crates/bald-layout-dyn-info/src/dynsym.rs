@@ -1,8 +1,8 @@
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_args_elf::HashStyle;
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
-use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, DynsymMap, GlobalSet};
 use bald_resolve_types::Resolution;
 
@@ -11,10 +11,17 @@ pub(super) struct Summary {
     pub cached_hashes: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct DynsymPolicy {
+    pub shared: bool,
+    pub export_dynamic: bool,
+    pub hash_style: HashStyle,
+}
+
 pub(super) fn build(
     info: &mut DynInfo,
     resolution: &Resolution,
-    opts: &Options<'_>,
+    policy: DynsymPolicy,
     import_order: &[u32],
     participating_naked: &[u32],
     explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
@@ -46,7 +53,7 @@ pub(super) fn build(
     // parallel. Ordinary tables retain the simpler serial path.
     let cached_hashes = info.copies.len() + info.exports.len() >= 4_096;
     if cached_hashes {
-        build_large(info, resolution, opts, explicit_versions, order);
+        build_large(info, resolution, policy, explicit_versions, order);
     } else {
         build_small(info, resolution, order);
     }
@@ -55,7 +62,7 @@ pub(super) fn build(
         resolution,
         participating_naked,
         undefined_imports.len(),
-        opts,
+        policy.hash_style,
         cached_hashes,
     );
     Summary {
@@ -67,32 +74,32 @@ pub(super) fn build(
 fn build_large(
     info: &mut DynInfo,
     resolution: &Resolution,
-    opts: &Options<'_>,
+    policy: DynsymPolicy,
     explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
     order: Vec<u32>,
 ) {
     info.dynsym_map.make_dense(resolution.globals.len());
     // Export classification already parsed every `.symver` spelling. With no
     // explicit versions the contiguous export tail therefore needs no rescan.
-    let names: Vec<&[u8]> = if (opts.shared || opts.export_dynamic) && explicit_versions.is_empty()
-    {
-        let export_start = order.len() - info.exports.len();
-        let (prefix, exports) = order.split_at(export_start);
-        prefix
-            .par_iter()
-            .map(|&global| split_symver(resolution.globals[global as usize].name).0)
-            .chain(exports.par_iter().map(|&global| {
-                let name = resolution.globals[global as usize].name;
-                debug_assert!(!name.contains(&b'@'));
-                name
-            }))
-            .collect()
-    } else {
-        order
-            .par_iter()
-            .map(|&global| split_symver(resolution.globals[global as usize].name).0)
-            .collect()
-    };
+    let names: Vec<&[u8]> =
+        if (policy.shared || policy.export_dynamic) && explicit_versions.is_empty() {
+            let export_start = order.len() - info.exports.len();
+            let (prefix, exports) = order.split_at(export_start);
+            prefix
+                .par_iter()
+                .map(|&global| split_symver(resolution.globals[global as usize].name).0)
+                .chain(exports.par_iter().map(|&global| {
+                    let name = resolution.globals[global as usize].name;
+                    debug_assert!(!name.contains(&b'@'));
+                    name
+                }))
+                .collect()
+        } else {
+            order
+                .par_iter()
+                .map(|&global| split_symver(resolution.globals[global as usize].name).0)
+                .collect()
+        };
     let mut offsets = Vec::with_capacity(names.len());
     let mut next = info.dynstr.len();
     for name in &names {
@@ -113,7 +120,7 @@ fn build_large(
                 unsafe { output.range(offset as usize..offset as usize + name.len() + 1) };
             destination[..name.len()].copy_from_slice(name);
             destination[name.len()] = 0;
-            dynamic_symbol_hashes(name, opts.hash_style)
+            dynamic_symbol_hashes(name, policy.hash_style)
         })
         .collect();
     let first_index = info.dynsyms.len() as u32 + 1;
@@ -144,7 +151,7 @@ fn insert_participating(
     resolution: &Resolution,
     participating: &[u32],
     insertion: usize,
-    opts: &Options<'_>,
+    hash_style: HashStyle,
     cached_hashes: bool,
 ) {
     if participating.is_empty() {
@@ -156,7 +163,7 @@ fn insert_participating(
         let name = split_symver(resolution.globals[global as usize].name).0;
         name_offsets.push(info.dynstr.len() as u32);
         if cached_hashes {
-            hashes.push(dynamic_symbol_hashes(name, opts.hash_style));
+            hashes.push(dynamic_symbol_hashes(name, hash_style));
         }
         info.dynstr.extend_from_slice(name);
         info.dynstr.push(0);

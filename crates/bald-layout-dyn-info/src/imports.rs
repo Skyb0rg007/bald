@@ -4,7 +4,6 @@ use rustc_hash::FxHashMap;
 use bald_elf::*;
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
-use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, GlobalSet};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -18,11 +17,17 @@ struct ImportCandidate<'a> {
     flags: RefFlags,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ImportPolicy {
+    pub arch: Arch,
+    pub shared: bool,
+}
+
 pub(super) fn classify(
     info: &mut DynInfo,
     files: &[FileRef],
     resolution: &Resolution,
-    opts: &Options<'_>,
+    policy: ImportPolicy,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],
     effective: &FxHashMap<u32, EffectiveDynamic>,
@@ -56,7 +61,7 @@ pub(super) fn classify(
         if flags.got {
             info.glob_dat.push(global_index);
         }
-        if opts.shared {
+        if policy.shared {
             classify_shared(
                 info,
                 global_index,
@@ -76,7 +81,7 @@ pub(super) fn classify(
                     size,
                     flags,
                 },
-                opts.arch,
+                policy.arch,
             )?;
         }
     }

@@ -1,9 +1,9 @@
 use rustc_hash::FxHashMap;
 
+use bald_args_elf::HashStyle;
 use bald_elf::STT_OBJECT;
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_options::Options;
 use bald_layout_types::DynInfo;
 use bald_resolve_types::Resolution;
 
@@ -13,7 +13,7 @@ pub(super) fn build_copy_aliases<'link>(
     info: &mut DynInfo,
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
-    opts: &Options<'_>,
+    hash_style: HashStyle,
     effective: &FxHashMap<u32, EffectiveDynamic>,
     cache_hashes: bool,
 ) -> Vec<Option<(u32, &'link [u8])>> {
@@ -46,7 +46,7 @@ pub(super) fn build_copy_aliases<'link>(
             let offset = info.dynstr.len() as u32;
             if cache_hashes {
                 info.dynsym_hashes
-                    .push(dynamic_symbol_hashes(name, opts.hash_style));
+                    .push(dynamic_symbol_hashes(name, hash_style));
             }
             info.dynstr.extend_from_slice(name);
             info.dynstr.push(0);

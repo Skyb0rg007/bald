@@ -11,17 +11,37 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{DynamicSelection, RefFlags};
-use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 use bald_resolve_types::Resolution;
 
-pub struct DynInfoRequest<'a, 'opts> {
+/// The dynamic-symbol builder's complete option surface.
+///
+/// Keeping this separate from layout's much larger option set makes the
+/// subsystem boundary explicit and prevents unrelated output policy from
+/// becoming an implicit dependency of symbol selection.
+#[derive(Clone, Copy)]
+pub struct DynInfoOptions<'a> {
+    pub arch: bald_elf::Arch,
+    pub shared: bool,
+    pub export_dynamic: bool,
+    pub hash_style: bald_args_elf::HashStyle,
+    pub soname: Option<&'a str>,
+    pub output_basename: &'a str,
+    pub rpath: Option<&'a str>,
+    pub audit: Option<&'a str>,
+    pub depaudit: Option<&'a str>,
+    pub filter: &'a [String],
+    pub auxiliary: &'a [String],
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+}
+
+pub struct DynInfoRequest<'a> {
     pub files: &'a [FileRef<'a>],
     pub dsos: &'a [bald_dynamic::SharedObject<'a>],
     pub resolution: &'a Resolution<'a>,
     pub outsecs: &'a mut OutSecs,
-    pub opts: &'a Options<'opts>,
+    pub options: DynInfoOptions<'a>,
     pub import_flags: &'a FxHashMap<u32, RefFlags>,
     pub import_order: &'a [u32],
     pub exports: Vec<u32>,
@@ -32,13 +52,13 @@ pub struct DynInfoRequest<'a, 'opts> {
     pub relr_provider: Option<u32>,
 }
 
-pub fn build_dyn_info(request: DynInfoRequest<'_, '_>) -> Result<DynInfo> {
+pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {
     let DynInfoRequest {
         files,
         dsos,
         resolution,
         outsecs,
-        opts,
+        options,
         import_flags,
         import_order,
         exports,
@@ -54,33 +74,59 @@ pub fn build_dyn_info(request: DynInfoRequest<'_, '_>) -> Result<DynInfo> {
         participating_naked,
         effective_dynamic,
     } = selection;
-    let mut info = base::new_info(opts, preemptible);
+    let mut info = base::new_info(options.arch, options.shared, preemptible);
     base::record_undef_overrides(&mut info, resolution, &effective_dynamic);
     imports::classify(
         &mut info,
         files,
         resolution,
-        opts,
+        imports::ImportPolicy {
+            arch: options.arch,
+            shared: options.shared,
+        },
         import_flags,
         import_order,
         &effective_dynamic,
     )?;
-    let export_versions =
-        versions::build_definitions(&mut info, opts, exports, &export_node, &explicit_ver);
+    let export_versions = versions::build_definitions(
+        &mut info,
+        options.version_script,
+        options.soname.unwrap_or(options.output_basename),
+        exports,
+        &export_node,
+        &explicit_ver,
+    );
     let dynsym = dynsym::build(
         &mut info,
         resolution,
-        opts,
+        dynsym::DynsymPolicy {
+            shared: options.shared,
+            export_dynamic: options.export_dynamic,
+            hash_style: options.hash_style,
+        },
         import_order,
         &participating_naked,
         &explicit_ver,
     );
-    strings::append_loader_strings(&mut info, dsos, &used_dsos, &dso_identities, opts);
+    strings::append_loader_strings(
+        &mut info,
+        dsos,
+        &used_dsos,
+        &dso_identities,
+        strings::LoaderStrings {
+            soname: options.soname,
+            rpath: options.rpath,
+            audit: options.audit,
+            depaudit: options.depaudit,
+            filter: options.filter,
+            auxiliary: options.auxiliary,
+        },
+    );
     let alias_versions = aliases::build_copy_aliases(
         &mut info,
         dsos,
         resolution,
-        opts,
+        options.hash_style,
         &effective_dynamic,
         dynsym.cached_hashes,
     );

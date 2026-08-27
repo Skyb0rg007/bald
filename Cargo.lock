@@ -1260,17 +1260,18 @@ name = "bald-layout-dyn-info"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-select",
  "bald-layout-merge-types",
- "bald-layout-options",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-parallel-write",
  "bald-resolve-types",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]
