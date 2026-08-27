@@ -1,4 +1,3 @@
-use std::mem::size_of;
 use std::sync::atomic::Ordering;
 
 use bald_input_cache_fingerprint::{
@@ -6,15 +5,14 @@ use bald_input_cache_fingerprint::{
     patch_blob_len, probe_hash,
 };
 use bald_input_cache_format::{
-    ENTRY_LEN, GcPreParts, HDR_ARGS, HDR_BID_KIND, HDR_BID_LEN, HDR_BID_OFF, HDR_EXE_ID,
-    HDR_INCREMENTAL, HDR_LEN, HDR_NOTES_LEN, HDR_NOTES_OFF, HDR_OUT_DEV, HDR_OUT_INO,
-    HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS, KEYS_LEN, Key, MAGIC, MergeScanSec, exe_identity,
+    CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, GcPreParts, Key,
+    MergeScanSec, cache_notes_encoded_len, encode_cache_notes,
 };
 use bald_input_cache_io::{stat_path, write_at};
 use bald_input_cache_state::{
-    CacheRef, Note, PendingCacheData, Record, append_record_merge_scans, args_identity,
-    build_id_record, cache_stale, direct_inputs, fast_relink_committed, incremental_enabled,
-    loaded_cache, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
+    CacheRef, PendingCacheData, Record, append_record_merge_scans, args_identity, build_id_record,
+    cache_stale, direct_inputs, fast_relink_committed, incremental_enabled, loaded_cache,
+    mark_cache_stale, null_allowed, output_symbol_tables, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
     take_pending_cache_data,
 };
@@ -43,12 +41,8 @@ pub fn finalize_output_best_effort(cache: CacheRef<'_>) {
     }
     let (size, mtime_ns, ino, dev) = identity;
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) {
-        let mut bytes = [0u8; 32];
-        bytes[0..8].copy_from_slice(&size.to_le_bytes());
-        bytes[8..16].copy_from_slice(&mtime_ns.to_le_bytes());
-        bytes[16..24].copy_from_slice(&ino.to_le_bytes());
-        bytes[24..32].copy_from_slice(&dev.to_le_bytes());
-        ignore_best_effort_io(write_at(&file, &bytes, HDR_OUT_SIZE as u64));
+        let patch = CacheHeader::output_identity_patch((size, mtime_ns, ino, dev));
+        ignore_best_effort_io(write_at(&file, patch.bytes(), patch.offset() as u64));
     }
 }
 
@@ -255,7 +249,7 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     let count = records.len();
     let incremental = incremental_enabled(cache);
     let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables(cache);
-    let paths_off = HDR_LEN + KEYS_LEN + count * ENTRY_LEN;
+    let paths_off = CacheHeader::data_offset(count).expect("cache entry table size overflow");
     let paths_len: usize = records.iter().map(|r| r.path.len()).sum();
     let mut meta_off = (paths_off + paths_len).next_multiple_of(align_of::<GsymMeta>());
     // Patch-support fingerprints, one per record (None when the object is
@@ -288,58 +282,75 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     }
     let notes_off = meta_off.next_multiple_of(8);
     let direct_inputs = direct_inputs(cache);
-    let notes_len = notes_encoded_len(&notes, &misses, &direct_inputs);
+    let notes_len = cache_notes_encoded_len(
+        notes.iter().map(|note| note.path.as_str()),
+        misses.iter().map(String::as_str),
+        direct_inputs.iter().copied(),
+    )
+    .expect("cache notes size overflow");
     let total = notes_off + notes_len;
     let mut buf = vec![0u8; total];
-    buf[..8].copy_from_slice(MAGIC);
-    buf[8..12].copy_from_slice(&(ENTRY_LEN as u32).to_le_bytes());
-    buf[12..16].copy_from_slice(&(size_of::<GsymMeta>() as u32).to_le_bytes());
-    buf[16..24].copy_from_slice(&(count as u64).to_le_bytes());
-    buf[24..32].copy_from_slice(&(total as u64).to_le_bytes());
-    buf[HDR_ARGS..HDR_ARGS + 8].copy_from_slice(&eff_args.to_le_bytes());
-    buf[HDR_RENAME_ARGS..HDR_RENAME_ARGS + 8].copy_from_slice(&eff_rename_args.to_le_bytes());
     let (osz, omt, oino, odev) = out_stat.unwrap_or((0, 0, 0, 0));
-    buf[HDR_OUT_SIZE..HDR_OUT_SIZE + 8].copy_from_slice(&osz.to_le_bytes());
-    buf[HDR_OUT_MTIME..HDR_OUT_MTIME + 8].copy_from_slice(&omt.to_le_bytes());
-    buf[HDR_OUT_INO..HDR_OUT_INO + 8].copy_from_slice(&oino.to_le_bytes());
-    buf[HDR_OUT_DEV..HDR_OUT_DEV + 8].copy_from_slice(&odev.to_le_bytes());
-    buf[HDR_NOTES_OFF..HDR_NOTES_OFF + 8].copy_from_slice(&(notes_off as u64).to_le_bytes());
-    buf[HDR_NOTES_LEN..HDR_NOTES_LEN + 8].copy_from_slice(&(notes_len as u64).to_le_bytes());
     let (build_id_offset, build_id_len, build_id_kind) = build_id_record(cache);
-    buf[HDR_BID_OFF..HDR_BID_OFF + 8].copy_from_slice(&build_id_offset.to_le_bytes());
-    buf[HDR_EXE_ID..HDR_EXE_ID + 8].copy_from_slice(&exe_identity().to_le_bytes());
-    buf[HDR_BID_LEN..HDR_BID_LEN + 4].copy_from_slice(&build_id_len.to_le_bytes());
-    buf[HDR_BID_KIND] = build_id_kind;
-    buf[HDR_INCREMENTAL] = incremental as u8;
-    notes_encode_into(
-        &notes,
-        &misses,
-        &direct_inputs,
+    CacheHeader {
+        entry_count: count,
+        args_hash: eff_args,
+        rename_args_hash: eff_rename_args,
+        output: CacheOutputIdentity {
+            size: osz,
+            mtime_ns: omt,
+            inode: oino,
+            device: odev,
+        },
+        notes_offset: notes_off,
+        notes_len,
+        build_id_offset,
+        build_id_len,
+        build_id_kind,
+        incremental,
+        recent_relink: false,
+    }
+    .encode_into(session.name_hash_keys(), &mut buf);
+    encode_cache_notes(
+        notes.iter().map(|note| CacheNoteRecord {
+            path: note.path.as_str(),
+            size: note.size,
+            mtime_ns: note.mtime_ns,
+            // Hashing every input here is the point of writing the cache in
+            // the lingering child: the parent/build system is already free.
+            content_hash: probe_hash(note.data),
+        }),
+        misses.iter().map(String::as_str),
+        direct_inputs.iter().copied(),
         &mut buf[notes_off..notes_off + notes_len],
     );
-    // The keys the metas were hashed with (either loaded from the previous
-    // cache or this process's fresh random draw).
-    for (i, k) in session.name_hash_keys().words().iter().enumerate() {
-        buf[HDR_LEN + i * 8..HDR_LEN + i * 8 + 8].copy_from_slice(&k.to_le_bytes());
-    }
     let mut path_cursor = paths_off;
     for (i, r) in records.iter().enumerate() {
-        let e = HDR_LEN + KEYS_LEN + i * ENTRY_LEN;
-        buf[e..e + 8].copy_from_slice(&(path_cursor as u64).to_le_bytes());
-        buf[e + 8..e + 12].copy_from_slice(&(r.path.len() as u32).to_le_bytes());
-        buf[e + 16..e + 24].copy_from_slice(&r.size.to_le_bytes());
-        buf[e + 24..e + 32].copy_from_slice(&r.mtime_ns.to_le_bytes());
-        buf[e + 32..e + 36].copy_from_slice(&r.nsyms.to_le_bytes());
-        buf[e + 36..e + 40].copy_from_slice(&r.first_global.to_le_bytes());
-        buf[e + 40..e + 48].copy_from_slice(&r.strtab_len.to_le_bytes());
-        buf[e + 56..e + 64].copy_from_slice(&r.symtab_hash.to_le_bytes());
         let (moff, soff, sloff, gpoff, gplen, msoff, mslen, pboff, pblen) = entry_meta_offs[i];
-        buf[e + 48..e + 56].copy_from_slice(&(moff as u64).to_le_bytes());
-        buf[e + 64..e + 68].copy_from_slice(&(r.meta.len() as u32).to_le_bytes());
-        buf[e + 72..e + 80].copy_from_slice(&(soff as u64).to_le_bytes());
-        buf[e + 80..e + 84].copy_from_slice(&(r.sig.len() as u32).to_le_bytes());
-        buf[e + 88..e + 96].copy_from_slice(&(sloff as u64).to_le_bytes());
-        buf[e + 96..e + 100].copy_from_slice(&(r.seclens.len() as u32).to_le_bytes());
+        CacheEntryRecord {
+            path_offset: path_cursor,
+            path_len: r.path.len(),
+            size: r.size,
+            mtime_ns: r.mtime_ns,
+            symbol_count: r.nsyms,
+            first_global: r.first_global,
+            string_table_len: r.strtab_len,
+            metadata_offset: moff,
+            symbol_table_hash: r.symtab_hash,
+            metadata_count: r.meta.len(),
+            signature_offset: soff,
+            signature_count: r.sig.len(),
+            section_lengths_offset: sloff,
+            section_lengths_count: r.seclens.len(),
+            gc_precompute_offset: gpoff,
+            gc_precompute_len: gplen,
+            merge_scan_offset: msoff,
+            merge_scan_len: mslen,
+            patch_offset: pboff,
+            patch_len: pblen,
+        }
+        .encode_at(&mut buf, i)
+        .expect("cache entry fields exceed their wire representation");
         buf[path_cursor..path_cursor + r.path.len()].copy_from_slice(r.path.as_bytes());
         path_cursor += r.path.len();
         let mb: &[u8] = bytemuck::cast_slice(r.meta);
@@ -348,18 +359,12 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
         buf[soff..soff + sb.len()].copy_from_slice(sb);
         let slb: &[u8] = bytemuck::cast_slice(r.seclens);
         buf[sloff..sloff + slb.len()].copy_from_slice(slb);
-        buf[e + 104..e + 112].copy_from_slice(&(gpoff as u64).to_le_bytes());
-        buf[e + 112..e + 116].copy_from_slice(&(gplen as u32).to_le_bytes());
         if let Some(p) = r.gcpre {
             p.encode_into(&mut buf[gpoff..gpoff + gplen]);
         }
-        buf[e + 120..e + 128].copy_from_slice(&(msoff as u64).to_le_bytes());
-        buf[e + 128..e + 132].copy_from_slice(&(mslen as u32).to_le_bytes());
         if mslen > 0 {
             mergescan_encode_into(&r.mergescan, &mut buf[msoff..msoff + mslen]);
         }
-        buf[e + 136..e + 144].copy_from_slice(&(pboff as u64).to_le_bytes());
-        buf[e + 144..e + 148].copy_from_slice(&(pblen as u32).to_le_bytes());
         if pblen > 0 {
             encode_patch_blob(
                 &PatchBlobInputs {
@@ -402,62 +407,6 @@ fn replace_cache_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
                 temporary.display()
             ),
         )),
-    }
-}
-
-/// Notes blob: `u32 nnotes, u32 nmisses, u32 ndirect, u32 pad`, then per note `u32 path_len,
-/// u32 pad, u64 size, u64 mtime_ns, u64 content_hash, path bytes,
-/// pad-to-8`; per miss `u32 path_len, u32 pad, path bytes, pad-to-8`; then
-/// direct input paths in expanded-argv order under that same path record.
-/// The content hash lets the null link tolerate mtime-only churn: a file
-/// whose stat changed but whose bytes hash the same is the same input.
-const NOTE_HDR: usize = 32;
-fn notes_encoded_len(notes: &[Note], misses: &[String], direct_inputs: &[&str]) -> usize {
-    let mut n = 16usize;
-    for note in notes {
-        n += NOTE_HDR + note.path.len();
-        n = n.next_multiple_of(8);
-    }
-    for p in misses {
-        n += 8 + p.len();
-        n = n.next_multiple_of(8);
-    }
-    for p in direct_inputs {
-        n += 8 + p.len();
-        n = n.next_multiple_of(8);
-    }
-    n
-}
-
-fn notes_encode_into(notes: &[Note], misses: &[String], direct_inputs: &[&str], buf: &mut [u8]) {
-    buf[0..4].copy_from_slice(&(notes.len() as u32).to_le_bytes());
-    buf[4..8].copy_from_slice(&(misses.len() as u32).to_le_bytes());
-    buf[8..12].copy_from_slice(&(direct_inputs.len() as u32).to_le_bytes());
-    let mut off = 16usize;
-    for note in notes {
-        // Hashing every input here is the whole point of writing the cache
-        // in the lingering teardown child: hundreds of MB of archives hash
-        // AFTER the parent (and the build system) have been released.
-        let chash = probe_hash(note.data);
-        buf[off..off + 4].copy_from_slice(&(note.path.len() as u32).to_le_bytes());
-        buf[off + 8..off + 16].copy_from_slice(&note.size.to_le_bytes());
-        buf[off + 16..off + 24].copy_from_slice(&note.mtime_ns.to_le_bytes());
-        buf[off + 24..off + 32].copy_from_slice(&chash.to_le_bytes());
-        off += NOTE_HDR;
-        buf[off..off + note.path.len()].copy_from_slice(note.path.as_bytes());
-        off = (off + note.path.len()).next_multiple_of(8);
-    }
-    for p in misses {
-        buf[off..off + 4].copy_from_slice(&(p.len() as u32).to_le_bytes());
-        off += 8;
-        buf[off..off + p.len()].copy_from_slice(p.as_bytes());
-        off = (off + p.len()).next_multiple_of(8);
-    }
-    for p in direct_inputs {
-        buf[off..off + 4].copy_from_slice(&(p.len() as u32).to_le_bytes());
-        off += 8;
-        buf[off..off + p.len()].copy_from_slice(p.as_bytes());
-        off = (off + p.len()).next_multiple_of(8);
     }
 }
 

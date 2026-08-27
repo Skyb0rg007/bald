@@ -1,4 +1,4 @@
-use bald_input_cache_format::{GcPreParts, HDR_RECENT_RELINK, Loaded, MergeScanSec, load};
+use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
 use bald_input_types::GsymMeta;
 use std::path::PathBuf;
@@ -541,7 +541,8 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheRef<'_>, value: bool) {
     let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
         return;
     };
-    ignore_best_effort_io(write_at(&file, &[value as u8], HDR_RECENT_RELINK as u64));
+    let patch = CacheHeader::recent_relink_patch(value);
+    ignore_best_effort_io(write_at(&file, patch.bytes(), patch.offset() as u64));
 }
 
 /// Force the output's dirty pages to disk BEFORE recording its stat.

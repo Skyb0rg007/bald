@@ -1,8 +1,5 @@
 use bald_fast_relink_plan::CacheRenamePlan;
-use bald_input_cache_bytes::{read_u32, read_u64};
-use bald_input_cache_format::Loaded;
-
-const NOTE_HEADER_LEN: usize = 32;
+use bald_input_cache_format::{CacheNotesCursor, Loaded};
 
 pub(crate) struct InputManifest<'link> {
     pub files: Vec<FileCheck<'link>>,
@@ -19,7 +16,9 @@ pub(crate) struct FileCheck<'link> {
     pub size: u64,
     pub mtime_ns: u64,
     pub chash: u64,
+    pub size_field_off: usize,
     pub mtime_field_off: usize,
+    pub chash_field_off: usize,
     pub path_field_off: usize,
 }
 
@@ -30,71 +29,38 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     prove_rename: bool,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> Option<InputManifest<'link>> {
-    let notes = loaded.notes;
-    if notes.len() < 16 {
-        return None;
-    }
-    let file_count = read_u32(notes, 0) as usize;
-    let miss_count = read_u32(notes, 4) as usize;
-    let direct_count = read_u32(notes, 8) as usize;
-    let mut position = 16;
+    let (mut cursor, counts) = CacheNotesCursor::new(loaded.notes, loaded.notes_off)?;
 
     // Decode both lists before the filesystem sweep. `mtime_field_off` is the
     // absolute cache-file position used by a later accepted repair plan.
-    let mut files = Vec::with_capacity(file_count);
-    for _ in 0..file_count {
-        if position + NOTE_HEADER_LEN > notes.len() {
-            return None;
-        }
-        let path_len = read_u32(notes, position) as usize;
-        let size = read_u64(notes, position + 8);
-        let mtime_ns = read_u64(notes, position + 16);
-        let chash = read_u64(notes, position + 24);
-        let mtime_field_off = loaded.notes_off + position + 16;
-        position += NOTE_HEADER_LEN;
-        if position + path_len > notes.len() {
-            return None;
-        }
-        let Ok(path) = std::str::from_utf8(&notes[position..position + path_len]) else {
-            return None;
-        };
-        let path_field_off = loaded.notes_off + position;
-        position = (position + path_len).next_multiple_of(8);
+    let mut files = Vec::with_capacity(counts.notes);
+    for _ in 0..counts.notes {
+        let note = cursor.next_note()?;
         files.push(FileCheck {
-            cache_path: path,
-            path,
+            cache_path: note.path,
+            path: note.path,
             renamed: false,
-            size,
-            mtime_ns,
-            chash,
-            mtime_field_off,
-            path_field_off,
+            size: note.size,
+            mtime_ns: note.mtime_ns,
+            chash: note.content_hash,
+            size_field_off: note.size_field_offset,
+            mtime_field_off: note.mtime_field_offset,
+            chash_field_off: note.content_hash_field_offset,
+            path_field_off: note.path_field_offset,
         });
     }
 
-    let mut misses = Vec::with_capacity(miss_count);
-    for _ in 0..miss_count {
-        if position + 8 > notes.len() {
-            return None;
-        }
-        let path_len = read_u32(notes, position) as usize;
-        position += 8;
-        if position + path_len > notes.len() {
-            return None;
-        }
-        let Ok(path) = std::str::from_utf8(&notes[position..position + path_len]) else {
-            return None;
-        };
-        position = (position + path_len).next_multiple_of(8);
-        misses.push(path);
+    let mut misses = Vec::with_capacity(counts.misses);
+    for _ in 0..counts.misses {
+        misses.push(cursor.next_path()?.path);
     }
 
     let rename = prove_rename.then(|| {
         decode_rename(
             loaded,
             &mut files,
-            position,
-            direct_count,
+            &mut cursor,
+            counts.direct_inputs,
             args_hash,
             rename_args_hash,
             current_direct_inputs,
@@ -115,7 +81,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
 fn decode_rename<'arg: 'link, 'link>(
     loaded: &Loaded<'link>,
     files: &mut [FileCheck<'link>],
-    mut position: usize,
+    cursor: &mut CacheNotesCursor<'link>,
     direct_count: usize,
     args_hash: u64,
     rename_args_hash: u64,
@@ -124,25 +90,12 @@ fn decode_rename<'arg: 'link, 'link>(
     // A relaxed command match is only an invitation to prove a positional
     // rename. Same-length paths let the validated cache be retargeted in
     // place; any count, length, or mapping ambiguity rejects the fast path.
-    let notes = loaded.notes;
     let mut old_direct = Vec::with_capacity(direct_count);
     for _ in 0..direct_count {
-        if position + 8 > notes.len() {
-            return None;
-        }
-        let path_len =
-            u32::from_le_bytes(notes[position..position + 4].try_into().unwrap()) as usize;
-        position += 8;
-        if position + path_len > notes.len() {
-            return None;
-        }
-        let Ok(path) = std::str::from_utf8(&notes[position..position + path_len]) else {
-            return None;
-        };
-        old_direct.push((path, loaded.notes_off + position));
-        position = (position + path_len).next_multiple_of(8);
+        let path = cursor.next_path()?;
+        old_direct.push((path.path, path.field_offset));
     }
-    if position != notes.len() {
+    if !cursor.is_finished() {
         return None;
     }
 

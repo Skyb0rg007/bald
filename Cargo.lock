@@ -511,7 +511,6 @@ name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
  "bald-fast-relink-plan",
- "bald-input-cache-bytes",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",

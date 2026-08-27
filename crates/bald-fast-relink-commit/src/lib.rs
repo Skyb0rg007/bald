@@ -1,8 +1,8 @@
 //! Cache and output bookkeeping committed after a fast-relink proof is accepted.
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
-use bald_input_cache_format::{HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_ARGS};
-use bald_input_cache_io::{StatIdentity, stat_id, stat_path, touch_modified, write_at};
+use bald_input_cache_format::{CacheHeader, CacheHeaderPatch};
+use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{
     CacheRef, CacheSession, mark_fast_relink_committed, sync_output_best_effort,
@@ -30,7 +30,7 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) -> std::io::Resu
             // The output mtime is the null-link commit marker. Leave its old
             // value intact when an earlier field failed so the next run
             // rejects this cache instead of accepting a partial update.
-            write_commit_marker_best_effort(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME);
+            write_commit_marker_best_effort(file, CacheHeader::output_mtime_patch(mtime_ns));
         }
     }
     mark_fast_relink_committed(cache);
@@ -71,7 +71,7 @@ pub fn commit_patch(cache: CacheRef<'_>, plan: &FastPatchPlan) {
     if let Some((_, identity)) = stat_path(out) {
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
-        write_commit_marker_best_effort(&file, &encode_identity(identity), HDR_OUT_SIZE);
+        write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
     }
 }
 
@@ -99,7 +99,7 @@ fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bo
     // Invalidate the only route which could interpret a partly-renamed
     // manifest. The strict hash still names the OLD command until every path
     // field is in place, and the relaxed hash is restored as the final marker.
-    if write_at(file, &0u64.to_le_bytes(), HDR_RENAME_ARGS as u64).ok() != Some(8) {
+    if !write_header_patch(file, &CacheHeader::rename_args_hash_patch(0)) {
         return false;
     }
     for (offset, path) in &plan.writes {
@@ -107,16 +107,13 @@ fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bo
             return false;
         }
     }
-    if write_at(file, &plan.args_hash.to_le_bytes(), HDR_ARGS as u64).ok() != Some(8) {
+    if !write_header_patch(file, &CacheHeader::args_hash_patch(plan.args_hash)) {
         return false;
     }
-    write_at(
+    write_header_patch(
         file,
-        &plan.rename_args_hash.to_le_bytes(),
-        HDR_RENAME_ARGS as u64,
+        &CacheHeader::rename_args_hash_patch(plan.rename_args_hash),
     )
-    .ok()
-        == Some(8)
 }
 
 fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) -> bool {
@@ -137,16 +134,10 @@ fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) -> bool {
             &patch_file.new_chash.to_le_bytes(),
             patch_file.note_chash_off,
         );
-        // The note's stored SIZE moves with a drift patch (record layout:
-        // size sits 8 bytes before the mtime field).
-        let Some(size_offset) = patch_file.note_mtime_off.checked_sub(8) else {
-            valid = false;
-            continue;
-        };
         valid &= write_exact_at(
             file,
             &(patch_file.data.len() as u64).to_le_bytes(),
-            size_offset,
+            patch_file.note_size_off,
         );
         for &(offset, value) in &patch_file.symsize_commits {
             valid &= write_exact_at(file, &value.to_le_bytes(), offset);
@@ -238,11 +229,10 @@ fn commit_patch_mapped(
             patch_file.note_chash_off,
             &patch_file.new_chash.to_le_bytes(),
         );
-        if let Some(size_offset) = patch_file.note_mtime_off.checked_sub(8) {
-            fields_valid &= write_field(size_offset, &(patch_file.data.len() as u64).to_le_bytes());
-        } else {
-            fields_valid = false;
-        }
+        fields_valid &= write_field(
+            patch_file.note_size_off,
+            &(patch_file.data.len() as u64).to_le_bytes(),
+        );
         for &(offset, value) in &patch_file.symsize_commits {
             fields_valid &= write_field(offset, &value.to_le_bytes());
         }
@@ -266,36 +256,38 @@ fn commit_patch_mapped(
         }
     }
     if let Some(rename) = &plan.cache.rename {
-        fields_valid &= write_field(HDR_RENAME_ARGS, &0u64.to_le_bytes());
+        let invalid = CacheHeader::rename_args_hash_patch(0);
+        fields_valid &= write_field(invalid.offset(), invalid.bytes());
         for (offset, path) in &rename.writes {
             fields_valid &= write_field(*offset, path.as_bytes());
         }
-        fields_valid &= write_field(HDR_ARGS, &rename.args_hash.to_le_bytes());
-        fields_valid &= write_field(HDR_RENAME_ARGS, &rename.rename_args_hash.to_le_bytes());
+        let args = CacheHeader::args_hash_patch(rename.args_hash);
+        fields_valid &= write_field(args.offset(), args.bytes());
+        let rename_args = CacheHeader::rename_args_hash_patch(rename.rename_args_hash);
+        fields_valid &= write_field(rename_args.offset(), rename_args.bytes());
     }
     sync_output_best_effort(cache_session);
     if fields_valid && let Some((_, identity)) = stat_path(out) {
         // The output identity is the commit marker. Write it after every
         // per-input field so a rejected/truncated cache mapping leaves the
         // old identity behind and forces a safe full link next time.
-        let _marker_written = write_field(HDR_OUT_SIZE, &encode_identity(identity));
+        let marker = CacheHeader::output_identity_patch(identity);
+        let _marker_written = write_field(marker.offset(), marker.bytes());
     }
     // No flush: readers observe coherent page-cache contents, and stale state
     // after a crash only disables the fast path.
     true
 }
 
-fn encode_identity((size, mtime_ns, inode, device): StatIdentity) -> [u8; 32] {
-    let mut bytes = [0u8; 32];
-    bytes[0..8].copy_from_slice(&size.to_le_bytes());
-    bytes[8..16].copy_from_slice(&mtime_ns.to_le_bytes());
-    bytes[16..24].copy_from_slice(&inode.to_le_bytes());
-    bytes[24..32].copy_from_slice(&device.to_le_bytes());
-    bytes
+fn write_header_patch<const N: usize>(file: &std::fs::File, patch: &CacheHeaderPatch<N>) -> bool {
+    write_exact_at(file, patch.bytes(), patch.offset())
 }
 
-fn write_commit_marker_best_effort(file: &std::fs::File, bytes: &[u8], offset: usize) {
+fn write_commit_marker_best_effort<const N: usize>(
+    file: &std::fs::File,
+    patch: CacheHeaderPatch<N>,
+) {
     // A failure leaves the old identity in place, which safely rejects the
     // cache on the next invocation.
-    let _marker_written = write_exact_at(file, bytes, offset);
+    let _marker_written = write_header_patch(file, &patch);
 }

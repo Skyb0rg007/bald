@@ -79,7 +79,8 @@ pub struct PatchFile {
     pub secs: Vec<PatchSec>,
     /// Stored per-symbol-size refreshes: (cache file offset, new value).
     pub symsize_commits: Vec<(usize, u32)>,
-    // commit offsets: note mtime/chash, entry mtime.
+    // Semantic cache-field offsets supplied by the wire-format decoder.
+    pub note_size_off: usize,
     pub note_mtime_off: usize,
     pub note_chash_off: usize,
     pub entry_mtime_off: usize,
@@ -100,7 +101,7 @@ pub struct PatchPlan {
 pub struct CachedPatch<'a> {
     pub patch: &'a [u8],
     pub patch_file_off: usize,
-    pub entry_off: usize,
+    pub entry_mtime_off: usize,
     pub incremental: bool,
 }
 
@@ -113,8 +114,12 @@ pub struct PatchCandidate<'a> {
     pub size: u64,
     pub mtime_ns: u64,
     pub chash: u64,
+    /// Absolute cache-file offset of this note's size field.
+    pub size_field_off: usize,
     /// Absolute cache-file offset of this note's mtime field.
     pub mtime_field_off: usize,
+    /// Absolute cache-file offset of this note's content-hash field.
+    pub chash_field_off: usize,
     /// Absolute cache-file offset of this note's path bytes.
     pub path_field_off: usize,
 }
@@ -537,9 +542,10 @@ pub fn build_patch_file(
         data,
         secs,
         symsize_commits,
+        note_size_off: c.size_field_off,
         note_mtime_off: c.mtime_field_off,
-        note_chash_off: c.mtime_field_off + 8,
-        entry_mtime_off: cached.entry_off + 24,
+        note_chash_off: c.chash_field_off,
+        entry_mtime_off: cached.entry_mtime_off,
         new_chash,
         verified_mtime_ns,
     })

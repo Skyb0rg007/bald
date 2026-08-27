@@ -1,7 +1,7 @@
 use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{NH_KEY_WORDS, metadata_identity};
+use bald_input_name::{NH_KEY_WORDS, NameHashKeys, metadata_identity};
 use bald_input_types::GsymMeta;
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
@@ -91,7 +91,7 @@ impl<'link> GcPreParts<'link> {
     }
 }
 
-pub const MAGIC: &[u8; 8] = b"BALDHCB\0";
+const MAGIC: &[u8; 8] = b"BALDHCB\0";
 /// v2 header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
 /// (0 = null path disabled), [40..48] output size, [48..56] output
@@ -101,17 +101,17 @@ pub const MAGIC: &[u8; 8] = b"BALDHCB\0";
 /// [101..102] incremental mode, [102..103] recent fast-relink hint,
 /// [104..112] linker identity (see `exe_identity`), [112..120] command
 /// identity with direct input paths replaced by positional markers.
-pub const HDR_LEN: usize = 120;
-pub const HDR_ARGS: usize = 32;
-pub const HDR_OUT_SIZE: usize = 40;
-pub const HDR_OUT_MTIME: usize = 48;
-pub const HDR_OUT_INO: usize = 56;
-pub const HDR_OUT_DEV: usize = 64;
-pub const HDR_NOTES_OFF: usize = 72;
-pub const HDR_NOTES_LEN: usize = 80;
-pub const HDR_BID_OFF: usize = 88;
-pub const HDR_BID_LEN: usize = 96;
-pub const HDR_BID_KIND: usize = 100; // 0 = none, 1 = content hash, 2 = explicit
+const HEADER_LEN: usize = 120;
+const HEADER_ARGS: usize = 32;
+const HEADER_OUT_SIZE: usize = 40;
+const HEADER_OUT_MTIME: usize = 48;
+const HEADER_OUT_INO: usize = 56;
+const HEADER_OUT_DEV: usize = 64;
+const HEADER_NOTES_OFF: usize = 72;
+const HEADER_NOTES_LEN: usize = 80;
+const HEADER_BUILD_ID_OFF: usize = 88;
+const HEADER_BUILD_ID_LEN: usize = 96;
+const HEADER_BUILD_ID_KIND: usize = 100; // 0 = none, 1 = content hash, 2 = explicit
 /// Identity of the bald binary that WROTE this cache.
 ///
 /// The per-file tables here are derived by linker code — fragment shard
@@ -130,15 +130,531 @@ pub const HDR_BID_KIND: usize = 100; // 0 = none, 1 = content hash, 2 = explicit
 /// instance; this fixes the class, at the cost of one full relink after every
 /// linker rebuild — which is the correct behaviour, since the tables are
 /// derived from linker code.
-pub const HDR_EXE_ID: usize = 104;
-pub const HDR_RENAME_ARGS: usize = 112;
-pub const HDR_INCREMENTAL: usize = 101; // layout had --incremental slack
-pub const HDR_RECENT_RELINK: usize = 102; // repeated-warm routing hint
+const HEADER_EXE_ID: usize = 104;
+const HEADER_RENAME_ARGS: usize = 112;
+const HEADER_INCREMENTAL: usize = 101; // layout had --incremental slack
+const HEADER_RECENT_RELINK: usize = 102; // repeated-warm routing hint
 /// The NH key material sits right after the header: the cached confirm
 /// hashes are functions of these keys, so a warm run installs them into its
 /// link-owned name-hash context before hashing anything.
-pub const KEYS_LEN: usize = NH_KEY_WORDS * 8;
-pub const ENTRY_LEN: usize = 152;
+const KEYS_LEN: usize = NH_KEY_WORDS * 8;
+const ENTRY_LEN: usize = 152;
+const ENTRIES_OFFSET: usize = HEADER_LEN + KEYS_LEN;
+
+const ENTRY_PATH_OFF: usize = 0;
+const ENTRY_PATH_LEN: usize = 8;
+const ENTRY_SIZE: usize = 16;
+const ENTRY_MTIME: usize = 24;
+const ENTRY_NSYMS: usize = 32;
+const ENTRY_FIRST_GLOBAL: usize = 36;
+const ENTRY_STRTAB_LEN: usize = 40;
+const ENTRY_META_OFF: usize = 48;
+const ENTRY_SYMTAB_HASH: usize = 56;
+const ENTRY_META_COUNT: usize = 64;
+const ENTRY_SIG_OFF: usize = 72;
+const ENTRY_SIG_COUNT: usize = 80;
+const ENTRY_SECLENS_OFF: usize = 88;
+const ENTRY_SECLENS_COUNT: usize = 96;
+const ENTRY_GCPRE_OFF: usize = 104;
+const ENTRY_GCPRE_LEN: usize = 112;
+const ENTRY_MERGESCAN_OFF: usize = 120;
+const ENTRY_MERGESCAN_LEN: usize = 128;
+const ENTRY_PATCH_OFF: usize = 136;
+const ENTRY_PATCH_LEN: usize = 144;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CacheOutputIdentity {
+    pub size: u64,
+    pub mtime_ns: u64,
+    pub inode: u64,
+    pub device: u64,
+}
+
+impl From<(u64, u64, u64, u64)> for CacheOutputIdentity {
+    fn from((size, mtime_ns, inode, device): (u64, u64, u64, u64)) -> Self {
+        Self {
+            size,
+            mtime_ns,
+            inode,
+            device,
+        }
+    }
+}
+
+impl CacheOutputIdentity {
+    fn encode(self) -> [u8; 32] {
+        let mut bytes = [0u8; 32];
+        bytes[0..8].copy_from_slice(&self.size.to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.mtime_ns.to_le_bytes());
+        bytes[16..24].copy_from_slice(&self.inode.to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.device.to_le_bytes());
+        bytes
+    }
+}
+
+/// A complete decoded cache header. Fixed byte positions stay private to this
+/// crate; writers and in-place repair code use the encoding and patch APIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheHeader {
+    pub entry_count: usize,
+    pub args_hash: u64,
+    pub rename_args_hash: u64,
+    pub output: CacheOutputIdentity,
+    pub notes_offset: usize,
+    pub notes_len: usize,
+    pub build_id_offset: u64,
+    pub build_id_len: u32,
+    pub build_id_kind: u8,
+    pub incremental: bool,
+    pub recent_relink: bool,
+}
+
+impl CacheHeader {
+    pub fn data_offset(entry_count: usize) -> Option<usize> {
+        ENTRIES_OFFSET.checked_add(entry_count.checked_mul(ENTRY_LEN)?)
+    }
+
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < ENTRIES_OFFSET || &data[..8] != MAGIC {
+            return None;
+        }
+        let running_exe = exe_identity();
+        if rd_u32(data, 8) as usize != ENTRY_LEN
+            || rd_u32(data, 12) as usize != size_of::<GsymMeta>()
+            || usize::try_from(rd_u64(data, 24)).ok()? != data.len()
+            || running_exe == 0
+            || rd_u64(data, HEADER_EXE_ID) != running_exe
+        {
+            return None;
+        }
+        let header = Self {
+            entry_count: usize::try_from(rd_u64(data, 16)).ok()?,
+            args_hash: rd_u64(data, HEADER_ARGS),
+            rename_args_hash: rd_u64(data, HEADER_RENAME_ARGS),
+            output: CacheOutputIdentity {
+                size: rd_u64(data, HEADER_OUT_SIZE),
+                mtime_ns: rd_u64(data, HEADER_OUT_MTIME),
+                inode: rd_u64(data, HEADER_OUT_INO),
+                device: rd_u64(data, HEADER_OUT_DEV),
+            },
+            notes_offset: usize::try_from(rd_u64(data, HEADER_NOTES_OFF)).ok()?,
+            notes_len: usize::try_from(rd_u64(data, HEADER_NOTES_LEN)).ok()?,
+            build_id_offset: rd_u64(data, HEADER_BUILD_ID_OFF),
+            build_id_len: rd_u32(data, HEADER_BUILD_ID_LEN),
+            build_id_kind: data[HEADER_BUILD_ID_KIND],
+            incremental: data[HEADER_INCREMENTAL] != 0,
+            recent_relink: data[HEADER_RECENT_RELINK] != 0,
+        };
+        (Self::data_offset(header.entry_count)? <= data.len()).then_some(header)
+    }
+
+    pub fn decode_name_hash_keys(data: &[u8]) -> Option<[u64; NH_KEY_WORDS]> {
+        let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
+        let mut decoded = [0u64; NH_KEY_WORDS];
+        for (i, key) in decoded.iter_mut().enumerate() {
+            *key = rd_u64(keys, i * 8);
+        }
+        Some(decoded)
+    }
+
+    pub fn encode_into(self, name_hash_keys: &NameHashKeys, data: &mut [u8]) {
+        debug_assert!(data.len() >= ENTRIES_OFFSET);
+        data[..8].copy_from_slice(MAGIC);
+        put_u32(data, 8, ENTRY_LEN as u32);
+        put_u32(data, 12, size_of::<GsymMeta>() as u32);
+        put_u64(data, 16, self.entry_count as u64);
+        put_u64(data, 24, data.len() as u64);
+        put_u64(data, HEADER_ARGS, self.args_hash);
+        put_u64(data, HEADER_RENAME_ARGS, self.rename_args_hash);
+        data[HEADER_OUT_SIZE..HEADER_OUT_SIZE + 32].copy_from_slice(&self.output.encode());
+        put_u64(data, HEADER_NOTES_OFF, self.notes_offset as u64);
+        put_u64(data, HEADER_NOTES_LEN, self.notes_len as u64);
+        put_u64(data, HEADER_BUILD_ID_OFF, self.build_id_offset);
+        put_u32(data, HEADER_BUILD_ID_LEN, self.build_id_len);
+        data[HEADER_BUILD_ID_KIND] = self.build_id_kind;
+        data[HEADER_INCREMENTAL] = self.incremental as u8;
+        data[HEADER_RECENT_RELINK] = self.recent_relink as u8;
+        put_u64(data, HEADER_EXE_ID, exe_identity());
+        for (i, key) in name_hash_keys.words().iter().enumerate() {
+            put_u64(data, HEADER_LEN + i * 8, *key);
+        }
+    }
+
+    pub fn args_hash_patch(value: u64) -> CacheHeaderPatch<8> {
+        CacheHeaderPatch::new(HEADER_ARGS, value.to_le_bytes())
+    }
+
+    pub fn rename_args_hash_patch(value: u64) -> CacheHeaderPatch<8> {
+        CacheHeaderPatch::new(HEADER_RENAME_ARGS, value.to_le_bytes())
+    }
+
+    pub fn output_identity_patch(identity: impl Into<CacheOutputIdentity>) -> CacheHeaderPatch<32> {
+        CacheHeaderPatch::new(HEADER_OUT_SIZE, identity.into().encode())
+    }
+
+    pub fn output_mtime_patch(value: u64) -> CacheHeaderPatch<8> {
+        CacheHeaderPatch::new(HEADER_OUT_MTIME, value.to_le_bytes())
+    }
+
+    pub fn recent_relink_patch(value: bool) -> CacheHeaderPatch<1> {
+        CacheHeaderPatch::new(HEADER_RECENT_RELINK, [value as u8])
+    }
+}
+
+pub struct CacheHeaderPatch<const N: usize> {
+    offset: usize,
+    bytes: [u8; N],
+}
+
+impl<const N: usize> CacheHeaderPatch<N> {
+    const fn new(offset: usize, bytes: [u8; N]) -> Self {
+        Self { offset, bytes }
+    }
+
+    pub const fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub const fn bytes(&self) -> &[u8; N] {
+        &self.bytes
+    }
+}
+
+/// The fixed-width portion of one cache entry. Variable-sized data remains in
+/// the main cache buffer and is addressed by these offsets and lengths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CacheEntryRecord {
+    pub path_offset: usize,
+    pub path_len: usize,
+    pub size: u64,
+    pub mtime_ns: u64,
+    pub symbol_count: u32,
+    pub first_global: u32,
+    pub string_table_len: u64,
+    pub metadata_offset: usize,
+    pub symbol_table_hash: u64,
+    pub metadata_count: usize,
+    pub signature_offset: usize,
+    pub signature_count: usize,
+    pub section_lengths_offset: usize,
+    pub section_lengths_count: usize,
+    pub gc_precompute_offset: usize,
+    pub gc_precompute_len: usize,
+    pub merge_scan_offset: usize,
+    pub merge_scan_len: usize,
+    pub patch_offset: usize,
+    pub patch_len: usize,
+}
+
+impl CacheEntryRecord {
+    pub fn decode_at(data: &[u8], index: usize) -> Option<(usize, Self)> {
+        let offset = entry_offset(index)?;
+        let entry = data.get(offset..offset.checked_add(ENTRY_LEN)?)?;
+        Some((
+            offset,
+            Self {
+                path_offset: usize::try_from(rd_u64(entry, ENTRY_PATH_OFF)).ok()?,
+                path_len: rd_u32(entry, ENTRY_PATH_LEN) as usize,
+                size: rd_u64(entry, ENTRY_SIZE),
+                mtime_ns: rd_u64(entry, ENTRY_MTIME),
+                symbol_count: rd_u32(entry, ENTRY_NSYMS),
+                first_global: rd_u32(entry, ENTRY_FIRST_GLOBAL),
+                string_table_len: rd_u64(entry, ENTRY_STRTAB_LEN),
+                metadata_offset: usize::try_from(rd_u64(entry, ENTRY_META_OFF)).ok()?,
+                symbol_table_hash: rd_u64(entry, ENTRY_SYMTAB_HASH),
+                metadata_count: rd_u32(entry, ENTRY_META_COUNT) as usize,
+                signature_offset: usize::try_from(rd_u64(entry, ENTRY_SIG_OFF)).ok()?,
+                signature_count: rd_u32(entry, ENTRY_SIG_COUNT) as usize,
+                section_lengths_offset: usize::try_from(rd_u64(entry, ENTRY_SECLENS_OFF)).ok()?,
+                section_lengths_count: rd_u32(entry, ENTRY_SECLENS_COUNT) as usize,
+                gc_precompute_offset: usize::try_from(rd_u64(entry, ENTRY_GCPRE_OFF)).ok()?,
+                gc_precompute_len: rd_u32(entry, ENTRY_GCPRE_LEN) as usize,
+                merge_scan_offset: usize::try_from(rd_u64(entry, ENTRY_MERGESCAN_OFF)).ok()?,
+                merge_scan_len: rd_u32(entry, ENTRY_MERGESCAN_LEN) as usize,
+                patch_offset: usize::try_from(rd_u64(entry, ENTRY_PATCH_OFF)).ok()?,
+                patch_len: rd_u32(entry, ENTRY_PATCH_LEN) as usize,
+            },
+        ))
+    }
+
+    pub fn encode_at(self, data: &mut [u8], index: usize) -> Option<usize> {
+        let offset = entry_offset(index)?;
+        let entry = data.get_mut(offset..offset.checked_add(ENTRY_LEN)?)?;
+        put_u64(entry, ENTRY_PATH_OFF, self.path_offset as u64);
+        put_u32(entry, ENTRY_PATH_LEN, u32::try_from(self.path_len).ok()?);
+        put_u64(entry, ENTRY_SIZE, self.size);
+        put_u64(entry, ENTRY_MTIME, self.mtime_ns);
+        put_u32(entry, ENTRY_NSYMS, self.symbol_count);
+        put_u32(entry, ENTRY_FIRST_GLOBAL, self.first_global);
+        put_u64(entry, ENTRY_STRTAB_LEN, self.string_table_len);
+        put_u64(entry, ENTRY_META_OFF, self.metadata_offset as u64);
+        put_u64(entry, ENTRY_SYMTAB_HASH, self.symbol_table_hash);
+        put_u32(
+            entry,
+            ENTRY_META_COUNT,
+            u32::try_from(self.metadata_count).ok()?,
+        );
+        put_u64(entry, ENTRY_SIG_OFF, self.signature_offset as u64);
+        put_u32(
+            entry,
+            ENTRY_SIG_COUNT,
+            u32::try_from(self.signature_count).ok()?,
+        );
+        put_u64(entry, ENTRY_SECLENS_OFF, self.section_lengths_offset as u64);
+        put_u32(
+            entry,
+            ENTRY_SECLENS_COUNT,
+            u32::try_from(self.section_lengths_count).ok()?,
+        );
+        put_u64(entry, ENTRY_GCPRE_OFF, self.gc_precompute_offset as u64);
+        put_u32(
+            entry,
+            ENTRY_GCPRE_LEN,
+            u32::try_from(self.gc_precompute_len).ok()?,
+        );
+        put_u64(entry, ENTRY_MERGESCAN_OFF, self.merge_scan_offset as u64);
+        put_u32(
+            entry,
+            ENTRY_MERGESCAN_LEN,
+            u32::try_from(self.merge_scan_len).ok()?,
+        );
+        put_u64(entry, ENTRY_PATCH_OFF, self.patch_offset as u64);
+        put_u32(entry, ENTRY_PATCH_LEN, u32::try_from(self.patch_len).ok()?);
+        Some(offset)
+    }
+
+    pub fn mtime_field_offset(entry_offset: usize) -> Option<usize> {
+        entry_offset.checked_add(ENTRY_MTIME)
+    }
+}
+
+fn entry_offset(index: usize) -> Option<usize> {
+    ENTRIES_OFFSET.checked_add(index.checked_mul(ENTRY_LEN)?)
+}
+
+#[inline]
+fn put_u32(data: &mut [u8], offset: usize, value: u32) {
+    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[inline]
+fn put_u64(data: &mut [u8], offset: usize, value: u64) {
+    data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+const NOTES_HEADER_LEN: usize = 16;
+const NOTE_RECORD_HEADER_LEN: usize = 32;
+const PATH_RECORD_HEADER_LEN: usize = 8;
+
+pub struct CacheNoteRecord<'a> {
+    pub path: &'a str,
+    pub size: u64,
+    pub mtime_ns: u64,
+    pub content_hash: u64,
+}
+
+pub fn cache_notes_encoded_len<N, M, D, NP, MP, DP>(
+    notes: N,
+    misses: M,
+    direct_inputs: D,
+) -> Option<usize>
+where
+    N: Iterator<Item = NP>,
+    M: Iterator<Item = MP>,
+    D: Iterator<Item = DP>,
+    NP: AsRef<str>,
+    MP: AsRef<str>,
+    DP: AsRef<str>,
+{
+    let mut len = NOTES_HEADER_LEN;
+    for path in notes {
+        len = len.checked_add(NOTE_RECORD_HEADER_LEN + path.as_ref().len())?;
+        len = len.next_multiple_of(8);
+    }
+    for path in misses {
+        len = len.checked_add(PATH_RECORD_HEADER_LEN + path.as_ref().len())?;
+        len = len.next_multiple_of(8);
+    }
+    for path in direct_inputs {
+        len = len.checked_add(PATH_RECORD_HEADER_LEN + path.as_ref().len())?;
+        len = len.next_multiple_of(8);
+    }
+    Some(len)
+}
+
+/// Encode the variable-width notes manifest. Callers size `data` with
+/// `cache_notes_encoded_len`; all hashing stays in the teardown caller so the
+/// wire-format crate never reads input files or adds work to the link path.
+pub fn encode_cache_notes<'a, N, M, D, MP, DP>(
+    mut notes: N,
+    mut misses: M,
+    mut direct_inputs: D,
+    data: &mut [u8],
+) where
+    N: ExactSizeIterator<Item = CacheNoteRecord<'a>>,
+    M: ExactSizeIterator<Item = MP>,
+    D: ExactSizeIterator<Item = DP>,
+    MP: AsRef<str>,
+    DP: AsRef<str>,
+{
+    put_u32(
+        data,
+        0,
+        u32::try_from(notes.len()).expect("too many cache notes"),
+    );
+    put_u32(
+        data,
+        4,
+        u32::try_from(misses.len()).expect("too many cache misses"),
+    );
+    put_u32(
+        data,
+        8,
+        u32::try_from(direct_inputs.len()).expect("too many direct inputs"),
+    );
+    let mut offset = NOTES_HEADER_LEN;
+    for note in &mut notes {
+        put_u32(
+            data,
+            offset,
+            u32::try_from(note.path.len()).expect("cache-note path is too long"),
+        );
+        put_u64(data, offset + 8, note.size);
+        put_u64(data, offset + 16, note.mtime_ns);
+        put_u64(data, offset + 24, note.content_hash);
+        offset += NOTE_RECORD_HEADER_LEN;
+        data[offset..offset + note.path.len()].copy_from_slice(note.path.as_bytes());
+        offset = (offset + note.path.len()).next_multiple_of(8);
+    }
+    for path in &mut misses {
+        let path = path.as_ref();
+        put_u32(
+            data,
+            offset,
+            u32::try_from(path.len()).expect("cached input path is too long"),
+        );
+        offset += PATH_RECORD_HEADER_LEN;
+        data[offset..offset + path.len()].copy_from_slice(path.as_bytes());
+        offset = (offset + path.len()).next_multiple_of(8);
+    }
+    for path in &mut direct_inputs {
+        let path = path.as_ref();
+        put_u32(
+            data,
+            offset,
+            u32::try_from(path.len()).expect("cached input path is too long"),
+        );
+        offset += PATH_RECORD_HEADER_LEN;
+        data[offset..offset + path.len()].copy_from_slice(path.as_bytes());
+        offset = (offset + path.len()).next_multiple_of(8);
+    }
+    debug_assert_eq!(offset, data.len());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheNotesCounts {
+    pub notes: usize,
+    pub misses: usize,
+    pub direct_inputs: usize,
+}
+
+pub struct CacheNoteView<'a> {
+    pub path: &'a str,
+    pub size: u64,
+    pub mtime_ns: u64,
+    pub content_hash: u64,
+    pub size_field_offset: usize,
+    pub mtime_field_offset: usize,
+    pub content_hash_field_offset: usize,
+    pub path_field_offset: usize,
+}
+
+pub struct CachePathView<'a> {
+    pub path: &'a str,
+    pub field_offset: usize,
+}
+
+/// Checked cursor over a cache notes manifest. It exposes semantic fields and
+/// absolute repair positions without exposing the record's byte geometry.
+pub struct CacheNotesCursor<'a> {
+    data: &'a [u8],
+    file_offset: usize,
+    position: usize,
+}
+
+impl<'a> CacheNotesCursor<'a> {
+    pub fn new(data: &'a [u8], file_offset: usize) -> Option<(Self, CacheNotesCounts)> {
+        if data.len() < NOTES_HEADER_LEN {
+            return None;
+        }
+        let counts = CacheNotesCounts {
+            notes: rd_u32(data, 0) as usize,
+            misses: rd_u32(data, 4) as usize,
+            direct_inputs: rd_u32(data, 8) as usize,
+        };
+        Some((
+            Self {
+                data,
+                file_offset,
+                position: NOTES_HEADER_LEN,
+            },
+            counts,
+        ))
+    }
+
+    pub fn next_note(&mut self) -> Option<CacheNoteView<'a>> {
+        let record_offset = self.position;
+        let header_end = record_offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
+        if header_end > self.data.len() {
+            return None;
+        }
+        let path_len = rd_u32(self.data, record_offset) as usize;
+        let path_end = header_end.checked_add(path_len)?;
+        let path = std::str::from_utf8(self.data.get(header_end..path_end)?).ok()?;
+        self.position = path_end.next_multiple_of(8);
+        if self.position > self.data.len() {
+            return None;
+        }
+        let field_offset = |relative: usize| {
+            self.file_offset
+                .checked_add(record_offset)?
+                .checked_add(relative)
+        };
+        Some(CacheNoteView {
+            path,
+            size: rd_u64(self.data, record_offset + 8),
+            mtime_ns: rd_u64(self.data, record_offset + 16),
+            content_hash: rd_u64(self.data, record_offset + 24),
+            size_field_offset: field_offset(8)?,
+            mtime_field_offset: field_offset(16)?,
+            content_hash_field_offset: field_offset(24)?,
+            path_field_offset: self.file_offset.checked_add(header_end)?,
+        })
+    }
+
+    pub fn next_path(&mut self) -> Option<CachePathView<'a>> {
+        let record_offset = self.position;
+        let path_offset = record_offset.checked_add(PATH_RECORD_HEADER_LEN)?;
+        if path_offset > self.data.len() {
+            return None;
+        }
+        let path_len = rd_u32(self.data, record_offset) as usize;
+        let path_end = path_offset.checked_add(path_len)?;
+        let path = std::str::from_utf8(self.data.get(path_offset..path_end)?).ok()?;
+        self.position = path_end.next_multiple_of(8);
+        if self.position > self.data.len() {
+            return None;
+        }
+        Some(CachePathView {
+            path,
+            field_offset: self.file_offset.checked_add(path_offset)?,
+        })
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.position == self.data.len()
+    }
+}
 
 /// Identity of a whole regular input file, as the load path saw it.
 #[derive(Clone, Copy)]
@@ -248,40 +764,18 @@ pub fn load<'link>(
     // replaced by rename, so an open mapping stays consistent.
     let mmap = unsafe { memmap2::Mmap::map(&file) }.ok()?;
     let data: &[u8] = &mmap;
-    if data.len() < HDR_LEN || &data[..8] != MAGIC {
-        return None;
-    }
-    if rd_u32(data, 8) as usize != ENTRY_LEN
-        || rd_u32(data, 12) as usize != size_of::<GsymMeta>()
-        || rd_u64(data, 24) as usize != data.len()
-        || data.len() < HDR_LEN + KEYS_LEN
-        // Written by a different bald: its tables may have a different shape.
-        // 0 means the identity could not be determined; treat that as a
-        // mismatch rather than a wildcard, so an unidentifiable linker forces
-        // a full relink instead of trusting whatever is on disk.
-        || exe_identity() == 0
-        || rd_u64(data, HDR_EXE_ID) != exe_identity()
-    {
-        return None;
-    }
+    let header = CacheHeader::decode(data)?;
     // Install the cache's NH keys before any name is hashed; if keys were
     // somehow fixed already (they cannot be at init time), the cached
     // confirm values would be for the wrong keys — drop the cache.
-    let mut keys = [0u64; NH_KEY_WORDS];
-    for (i, k) in keys.iter_mut().enumerate() {
-        *k = rd_u64(data, HDR_LEN + i * 8);
-    }
+    let keys = CacheHeader::decode_name_hash_keys(data)?;
     if !storage.name_hash().install(&keys) {
         return None;
     }
-    let count = rd_u64(data, 16) as usize;
-    let entries_end = (HDR_LEN + KEYS_LEN).checked_add(count.checked_mul(ENTRY_LEN)?)?;
-    if entries_end > data.len() {
-        return None;
-    }
+    let count = header.entry_count;
     let data: &'link [u8] = storage.retain(mmap);
-    let notes_off = rd_u64(data, HDR_NOTES_OFF) as usize;
-    let notes_len = rd_u64(data, HDR_NOTES_LEN) as usize;
+    let notes_off = header.notes_offset;
+    let notes_len = header.notes_len;
     let notes: &'link [u8] = if notes_len > 0
         && notes_off
             .checked_add(notes_len)
@@ -294,24 +788,24 @@ pub fn load<'link>(
     let mut index = rustc_hash::FxHashMap::default();
     index.reserve(count);
     for i in 0..count {
-        let e = HDR_LEN + KEYS_LEN + i * ENTRY_LEN;
-        let path_off = rd_u64(data, e) as usize;
-        let path_len = rd_u32(data, e + 8) as usize;
-        let meta_off = rd_u64(data, e + 48) as usize;
-        let meta_count = rd_u32(data, e + 64) as usize;
+        let (entry_off, entry) = CacheEntryRecord::decode_at(data, i)?;
+        let path_off = entry.path_offset;
+        let path_len = entry.path_len;
+        let meta_off = entry.metadata_offset;
+        let meta_count = entry.metadata_count;
         let meta_len = meta_count.checked_mul(size_of::<GsymMeta>())?;
-        let sig_off = rd_u64(data, e + 72) as usize;
-        let sig_count = rd_u32(data, e + 80) as usize;
+        let sig_off = entry.signature_offset;
+        let sig_count = entry.signature_count;
         let sig_len = sig_count.checked_mul(size_of::<GsymMeta>())?;
-        let sl_off = rd_u64(data, e + 88) as usize;
-        let sl_count = rd_u32(data, e + 96) as usize;
+        let sl_off = entry.section_lengths_offset;
+        let sl_count = entry.section_lengths_count;
         let sl_len = sl_count.checked_mul(size_of::<u32>())?;
-        let gp_off = rd_u64(data, e + 104) as usize;
-        let gp_len = rd_u32(data, e + 112) as usize;
-        let ms_off = rd_u64(data, e + 120) as usize;
-        let ms_len = rd_u32(data, e + 128) as usize;
-        let pb_off = rd_u64(data, e + 136) as usize;
-        let pb_len = rd_u32(data, e + 144) as usize;
+        let gp_off = entry.gc_precompute_offset;
+        let gp_len = entry.gc_precompute_len;
+        let ms_off = entry.merge_scan_offset;
+        let ms_len = entry.merge_scan_len;
+        let pb_off = entry.patch_offset;
+        let pb_len = entry.patch_len;
         if path_off.checked_add(path_len)? > data.len()
             || !meta_off.is_multiple_of(align_of::<GsymMeta>())
             || meta_off.checked_add(meta_len)? > data.len()
@@ -337,19 +831,19 @@ pub fn load<'link>(
         index.insert(
             &data[path_off..path_off + path_len],
             EntryView {
-                size: rd_u64(data, e + 16),
-                mtime_ns: rd_u64(data, e + 24),
-                nsyms: rd_u32(data, e + 32),
-                first_global: rd_u32(data, e + 36),
-                strtab_len: rd_u64(data, e + 40),
-                symtab_hash: rd_u64(data, e + 56),
+                size: entry.size,
+                mtime_ns: entry.mtime_ns,
+                nsyms: entry.symbol_count,
+                first_global: entry.first_global,
+                strtab_len: entry.string_table_len,
+                symtab_hash: entry.symbol_table_hash,
                 meta,
                 sig,
                 seclens,
                 gcpre,
                 mergescan,
                 patch,
-                entry_off: e,
+                entry_off,
                 path_off,
                 path_len,
                 validated: AtomicBool::new(false),
@@ -358,19 +852,130 @@ pub fn load<'link>(
     }
     Some(Loaded {
         index,
-        args_hash: rd_u64(data, HDR_ARGS),
-        rename_args_hash: rd_u64(data, HDR_RENAME_ARGS),
-        out_size: rd_u64(data, HDR_OUT_SIZE),
-        out_mtime_ns: rd_u64(data, HDR_OUT_MTIME),
-        out_ino: rd_u64(data, HDR_OUT_INO),
-        out_dev: rd_u64(data, HDR_OUT_DEV),
+        args_hash: header.args_hash,
+        rename_args_hash: header.rename_args_hash,
+        out_size: header.output.size,
+        out_mtime_ns: header.output.mtime_ns,
+        out_ino: header.output.inode,
+        out_dev: header.output.device,
         notes,
         notes_off,
         base: data.as_ptr() as usize,
-        bid_off: rd_u64(data, HDR_BID_OFF),
-        bid_len: rd_u32(data, HDR_BID_LEN),
-        bid_kind: data[HDR_BID_KIND],
-        incremental: data[HDR_INCREMENTAL] != 0,
-        recent_relink: data[HDR_RECENT_RELINK] != 0,
+        bid_off: header.build_id_offset,
+        bid_len: header.build_id_len,
+        bid_kind: header.build_id_kind,
+        incremental: header.incremental,
+        recent_relink: header.recent_relink,
     })
+}
+
+#[cfg(test)]
+mod wire_format_tests {
+    use super::*;
+    use bald_input_name::NameHashContext;
+
+    #[test]
+    fn header_and_entry_codec_preserve_the_existing_wire_layout() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
+        let data_offset = CacheHeader::data_offset(1).unwrap();
+        let mut data = vec![0u8; data_offset + 64];
+        let header = CacheHeader {
+            entry_count: 1,
+            args_hash: 0x11,
+            rename_args_hash: 0x22,
+            output: CacheOutputIdentity {
+                size: 0x33,
+                mtime_ns: 0x44,
+                inode: 0x55,
+                device: 0x66,
+            },
+            notes_offset: data_offset,
+            notes_len: 64,
+            build_id_offset: 0x77,
+            build_id_len: 20,
+            build_id_kind: 1,
+            incremental: true,
+            recent_relink: false,
+        };
+        header.encode_into(keys, &mut data);
+        let entry = CacheEntryRecord {
+            path_offset: data_offset,
+            path_len: 9,
+            size: 101,
+            mtime_ns: 202,
+            symbol_count: 303,
+            first_global: 4,
+            string_table_len: 505,
+            metadata_offset: data_offset + 8,
+            symbol_table_hash: 606,
+            metadata_count: 7,
+            signature_offset: data_offset + 16,
+            signature_count: 8,
+            section_lengths_offset: data_offset + 24,
+            section_lengths_count: 9,
+            gc_precompute_offset: data_offset + 32,
+            gc_precompute_len: 10,
+            merge_scan_offset: data_offset + 40,
+            merge_scan_len: 11,
+            patch_offset: data_offset + 48,
+            patch_len: 12,
+        };
+        let entry_offset = entry.encode_at(&mut data, 0).unwrap();
+
+        assert_eq!(CacheHeader::decode(&data), Some(header));
+        assert_eq!(
+            CacheHeader::decode_name_hash_keys(&data).unwrap(),
+            *keys.words()
+        );
+        assert_eq!(
+            CacheEntryRecord::decode_at(&data, 0),
+            Some((entry_offset, entry))
+        );
+        assert_eq!(rd_u64(&data, 32), header.args_hash);
+        assert_eq!(rd_u64(&data, 40), header.output.size);
+        assert_eq!(rd_u64(&data, entry_offset + 24), entry.mtime_ns);
+
+        let patch = CacheHeader::output_mtime_patch(909);
+        data[patch.offset()..patch.offset() + patch.bytes().len()].copy_from_slice(patch.bytes());
+        assert_eq!(CacheHeader::decode(&data).unwrap().output.mtime_ns, 909);
+    }
+
+    #[test]
+    fn notes_codec_returns_semantic_repair_offsets() {
+        let encoded_len = cache_notes_encoded_len(
+            ["object.o"].into_iter(),
+            ["missing.a"].into_iter(),
+            ["direct.o"].into_iter(),
+        )
+        .unwrap();
+        let mut data = vec![0u8; encoded_len];
+        encode_cache_notes(
+            [CacheNoteRecord {
+                path: "object.o",
+                size: 10,
+                mtime_ns: 20,
+                content_hash: 30,
+            }]
+            .into_iter(),
+            ["missing.a"].into_iter(),
+            ["direct.o"].into_iter(),
+            &mut data,
+        );
+
+        let file_offset = 1_000;
+        let (mut cursor, counts) = CacheNotesCursor::new(&data, file_offset).unwrap();
+        assert_eq!(counts.notes, 1);
+        assert_eq!(counts.misses, 1);
+        assert_eq!(counts.direct_inputs, 1);
+        let note = cursor.next_note().unwrap();
+        assert_eq!(note.path, "object.o");
+        assert_eq!(note.size_field_offset, file_offset + 24);
+        assert_eq!(note.mtime_field_offset, file_offset + 32);
+        assert_eq!(note.content_hash_field_offset, file_offset + 40);
+        assert_eq!(note.path_field_offset, file_offset + 48);
+        assert_eq!(cursor.next_path().unwrap().path, "missing.a");
+        assert_eq!(cursor.next_path().unwrap().path, "direct.o");
+        assert!(cursor.is_finished());
+    }
 }

@@ -2,7 +2,7 @@ use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::CacheMtimeRepair;
 use bald_input_cache_fingerprint::probe_hash;
-use bald_input_cache_format::Loaded;
+use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::{StatIdentity, read_stable_patch_candidate};
 use bald_input_cache_patch::PatchFile;
 
@@ -219,7 +219,7 @@ fn cache_repair(
             .renamed
             .then(|| loaded.index.get(candidate.cache_path.as_bytes()))
             .flatten()
-            .map(|entry| entry.entry_off + 24),
+            .and_then(|entry| CacheEntryRecord::mtime_field_offset(entry.entry_off)),
         verified_mtime_ns,
     }
 }
@@ -234,11 +234,13 @@ fn build_patch_file(
     let cached = loaded
         .index
         .get(candidate.cache_path.as_bytes())
-        .map(|entry| bald_input_cache_patch::CachedPatch {
-            patch: entry.patch,
-            patch_file_off: entry.patch.as_ptr() as usize - loaded.base,
-            entry_off: entry.entry_off,
-            incremental: loaded.incremental,
+        .and_then(|entry| {
+            Some(bald_input_cache_patch::CachedPatch {
+                entry_mtime_off: CacheEntryRecord::mtime_field_offset(entry.entry_off)?,
+                patch: entry.patch,
+                patch_file_off: entry.patch.as_ptr() as usize - loaded.base,
+                incremental: loaded.incremental,
+            })
         });
     bald_input_cache_patch::build_patch_file(
         cached,
@@ -249,7 +251,9 @@ fn build_patch_file(
             size: candidate.size,
             mtime_ns: candidate.mtime_ns,
             chash: candidate.chash,
+            size_field_off: candidate.size_field_off,
             mtime_field_off: candidate.mtime_field_off,
+            chash_field_off: candidate.chash_field_off,
             path_field_off: candidate.path_field_off,
         },
         data,
