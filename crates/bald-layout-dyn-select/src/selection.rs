@@ -671,7 +671,7 @@ pub(super) fn retained_direct(
     used_dsos: &FxHashSet<DsoId>,
     identities: &[DsoId],
 ) -> Vec<DsoId> {
-    let mut retained = Vec::new();
+    let mut retained: Vec<DsoId> = Vec::new();
     for index in 0..dsos.len() {
         let identity = identities[index];
         let dso = DsoId::from_usize(index);

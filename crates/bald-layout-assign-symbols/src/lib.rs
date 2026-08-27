@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::UninitVec;
@@ -138,14 +138,13 @@ where
 // second time for every defined symbol.
 pub fn section_sym_value(
     obj: &ObjectFile,
-    file_idx: u32,
-    sym_idx: usize,
+    origin: InputSymbolId,
     placed: Option<(u32, &Placement)>,
     outsecs: &[OutputSection],
     merge: &[FragMap],
     deletions: &Deletions,
 ) -> Result<u64> {
-    let sym = &obj.symbols[sym_idx];
+    let sym = &obj.symbols[origin.sym.index()];
     if sym.is_abs() {
         return Ok(sym.st_value);
     }
@@ -200,7 +199,7 @@ pub fn section_sym_value(
     Ok(osec.addr
         + p.offset
         + deletions.remap(
-            InputSectionId::from_u32(file_idx, shndx as u32),
+            InputSectionId::new(origin.file, SectionId::from_usize(shndx)),
             sym.st_value,
         ))
 }

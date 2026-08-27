@@ -146,15 +146,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
                     .get(x as usize)
                     .map(|p| (x, p))
             });
-            section_sym_value(
-                obj,
-                origin.file.get(),
-                origin.sym.index(),
-                placed,
-                &outsecs,
-                &merge,
-                deletions,
-            )
+            section_sym_value(obj, origin, placed, &outsecs, &merge, deletions)
         })
         .collect::<Result<_>>()?;
 

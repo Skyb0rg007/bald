@@ -169,22 +169,15 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                     global.value = 0;
                     return Ok(None);
                 }
-                global.value = section_sym_value(
-                    object,
-                    reference.file.get(),
-                    reference.sym.index(),
-                    placed,
-                    outsecs,
-                    merge,
-                    self.deletions,
-                )
-                .with_context(|| {
-                    format!(
-                        "resolving symbol {} in {}",
-                        String::from_utf8_lossy(global.name),
-                        object.name
-                    )
-                })?;
+                global.value =
+                    section_sym_value(object, reference, placed, outsecs, merge, self.deletions)
+                        .with_context(|| {
+                            format!(
+                                "resolving symbol {} in {}",
+                                String::from_utf8_lossy(global.name),
+                                object.name
+                            )
+                        })?;
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
@@ -500,8 +493,7 @@ fn build_file_symbols<'link>(
                 if !undefined && !dropped {
                     values[index] = section_sym_value(
                         object,
-                        file_index as u32,
-                        index,
+                        InputSymbolId::from_usize(file_index, index),
                         placed,
                         outsecs,
                         merge,
