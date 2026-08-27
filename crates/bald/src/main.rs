@@ -43,7 +43,15 @@ fn main() {
     };
     let argv: Vec<&str> = arguments.iter().collect();
     let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
-        Ok(a) => a,
+        Ok(std::ops::ControlFlow::Continue(args)) => args,
+        Ok(std::ops::ControlFlow::Break(text)) => {
+            use std::io::Write as _;
+            if let Err(error) = std::io::stdout().lock().write_all(text.as_bytes()) {
+                eprintln!("bald: cannot write command output: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Err(e) => {
             eprintln!("bald: {e}");
             std::process::exit(1);

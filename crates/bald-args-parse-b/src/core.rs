@@ -1,14 +1,15 @@
 use super::{
-    DefsymRhs, ParseState, Path, PathBuf, Result, bail, check_emulation, check_package_metadata,
+    DefsymRhs, ParseState, PathBuf, Result, bail, check_emulation, check_package_metadata,
     handle_z, parse_defsym, read_symbol_list,
 };
+use bald_args_state::{ParseAction, PrintRequest};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
     state: &mut ParseState<'arg>,
-) -> Result<bool> {
+) -> Result<ParseAction> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()
             .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
@@ -33,8 +34,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "--disable-multiple-abs-defs is not implemented: it changes duplicate absolute-symbol handling"
             ),
             "--target-help" => {
-                println!("bald: no target-specific options; see --help");
-                std::process::exit(0);
+                return Ok(ParseAction::Print(PrintRequest::TargetHelp));
             }
             "-w" | "--no-warnings" => {
                 state.common.no_warnings = true;
@@ -66,21 +66,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // from the objects, which are not open yet, so this is the
             // default — the target it was built for — as ld's is.
             "--print-output-format" => {
-                println!(
-                    "{}",
-                    if cfg!(target_arch = "aarch64") {
-                        "elf64-littleaarch64"
-                    } else if cfg!(target_arch = "riscv64") {
-                        "elf64-littleriscv"
-                    } else {
-                        "elf64-x86-64"
-                    }
-                );
-                std::process::exit(0);
+                return Ok(ParseAction::Print(PrintRequest::OutputFormat));
             }
             "--print-sysroot" => {
-                println!("{}", state.elf_link.sysroot.as_deref().unwrap_or(Path::new("")).display());
-                std::process::exit(0);
+                return Ok(ParseAction::Print(PrintRequest::Sysroot(
+                    state.elf_link.sysroot.clone().unwrap_or_default(),
+                )));
             }
             "--print-gc-sections" => state.elf_link.print_gc_sections = true,
             "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
@@ -184,7 +175,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             ),
             // Every supported target is little-endian.
             "-EL" => {}
-        _ => return Ok(false),
+        _ => return Ok(ParseAction::Unrecognized),
     }
-    Ok(true)
+    Ok(ParseAction::Handled)
 }

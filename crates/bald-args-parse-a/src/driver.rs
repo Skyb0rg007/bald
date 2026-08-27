@@ -1,10 +1,11 @@
-use super::{Input, InputKind, ParseState, PathBuf, Result, bail, check_input_format, print_help};
+use super::{Input, InputKind, ParseState, PathBuf, Result, bail, check_input_format};
+use bald_args_state::{ParseAction, PrintRequest};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
     state: &mut ParseState<'arg>,
-) -> Result<bool> {
+) -> Result<ParseAction> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()
             .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
@@ -74,12 +75,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
         }
         "-v" | "--version" | "-V" => {
-            println!("bald {}", env!("CARGO_PKG_VERSION"));
-            std::process::exit(0);
+            return Ok(ParseAction::Print(PrintRequest::Version));
         }
         "--help" => {
-            print_help();
-            std::process::exit(0);
+            return Ok(ParseAction::Print(PrintRequest::Help));
         }
         "-static" | "--static" => state.elf_layout.static_mode = true,
         // Positional library-search toggles (GNU ld / Solaris ld spellings).
@@ -142,7 +141,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 lazy: state.input.lazy_objects,
             });
         }
-        _ => return Ok(false),
+        _ => return Ok(ParseAction::Unrecognized),
     }
-    Ok(true)
+    Ok(ParseAction::Handled)
 }

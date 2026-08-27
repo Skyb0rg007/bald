@@ -8,6 +8,20 @@ use bald_args_elf::{
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 
+pub enum ParseAction {
+    Unrecognized,
+    Handled,
+    Print(PrintRequest),
+}
+
+pub enum PrintRequest {
+    Help,
+    Version,
+    TargetHelp,
+    OutputFormat,
+    Sysroot(PathBuf),
+}
+
 #[derive(Default)]
 pub struct ParseState<'arg> {
     pub input: InputState<'arg>,

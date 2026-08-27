@@ -9,11 +9,11 @@ use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_elf::{Bsymbolic, BuildId, Magic, SectionOrder, UndefAction};
 use bald_args_script::{load_dynamic_list, load_version_script, note_aux_file, read_symbol_list};
-use bald_args_state::ParseState;
+use bald_args_state::{ParseAction, ParseState};
 use bald_args_values::{
     check_input_format, fnv1a, parse_address, parse_compress_rule, parse_dylib_version,
     parse_macho_platform, parse_orphan_handling, parse_prot, parse_section_start, parse_u64,
-    parse_unresolved, print_help,
+    parse_unresolved,
 };
 
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -21,15 +21,20 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
     state: &mut ParseState<'arg>,
-) -> Result<bool> {
-    if driver::handle(arg, argv, state)? {
-        return Ok(true);
+) -> Result<ParseAction> {
+    let action = driver::handle(arg, argv, state)?;
+    if !matches!(action, ParseAction::Unrecognized) {
+        return Ok(action);
     }
     if macho::handle(arg, argv, state)? {
-        return Ok(true);
+        return Ok(ParseAction::Handled);
     }
     if elf::handle(arg, argv, state)? {
-        return Ok(true);
+        return Ok(ParseAction::Handled);
     }
-    reporting::handle(diagnostics, arg, argv, state)
+    Ok(if reporting::handle(diagnostics, arg, argv, state)? {
+        ParseAction::Handled
+    } else {
+        ParseAction::Unrecognized
+    })
 }

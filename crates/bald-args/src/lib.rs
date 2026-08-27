@@ -5,6 +5,7 @@
 //! options are rejected explicitly instead of being silently consumed.
 
 use anyhow::{Result, bail};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use bald_args_common::{CommonArgs, Input, InputKind};
@@ -16,28 +17,37 @@ use bald_args_types::Args;
 
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
-    OptimizationState, ParseState, ScriptState,
+    OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
 };
-use bald_args_values::{canonical_option, expand_sysroot_path};
+use bald_args_values::{HELP, canonical_option, expand_sysroot_path};
 
 #[cfg(test)]
 use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
 
-pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> Result<Args<'arg>> {
+/// `Continue` carries a link to execute; `Break` carries the complete stdout
+/// response requested by an informational option such as `--help`.
+pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
+
+pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> Result<ParseOutcome<'arg>> {
     parse_with_diagnostics(&Diagnostics::default(), argv)
 }
 
 pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     mut argv: I,
-) -> Result<Args<'arg>> {
-    finish_parse(diagnostics, parse_options(diagnostics, &mut argv)?)
+) -> Result<ParseOutcome<'arg>> {
+    match parse_options(diagnostics, &mut argv)? {
+        ControlFlow::Continue(state) => finish_parse(diagnostics, state).map(ControlFlow::Continue),
+        ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
+    }
 }
+
+type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: &mut I,
-) -> Result<ParseState<'arg>> {
+) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
 
     while let Some(arg) = argv.next() {
@@ -93,15 +103,37 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         // One dash or two: the same option either way.
         let canonical = canonical_option(arg);
         let arg = canonical.as_deref().unwrap_or(arg);
-        if bald_args_parse_a::handle(diagnostics, arg, argv, &mut state)? {
-            continue;
+        match bald_args_parse_a::handle(diagnostics, arg, argv, &mut state)? {
+            ParseAction::Handled => continue,
+            ParseAction::Print(request) => return Ok(ControlFlow::Break(request)),
+            ParseAction::Unrecognized => {}
         }
-        if bald_args_parse_b::handle(diagnostics, arg, argv, &mut state)? {
-            continue;
+        match bald_args_parse_b::handle(diagnostics, arg, argv, &mut state)? {
+            ParseAction::Handled => continue,
+            ParseAction::Print(request) => return Ok(ControlFlow::Break(request)),
+            ParseAction::Unrecognized => {}
         }
         bald_args_parse_c::handle(diagnostics, arg, argv, &mut state)?;
     }
-    Ok(state)
+    Ok(ControlFlow::Continue(state))
+}
+
+fn print_text(request: PrintRequest) -> String {
+    let text = match request {
+        PrintRequest::Help => HELP.to_string(),
+        PrintRequest::Version => format!("bald {}", env!("CARGO_PKG_VERSION")),
+        PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
+        PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
+            "elf64-littleaarch64"
+        } else if cfg!(target_arch = "riscv64") {
+            "elf64-littleriscv"
+        } else {
+            "elf64-x86-64"
+        }
+        .to_string(),
+        PrintRequest::Sysroot(path) => path.display().to_string(),
+    };
+    format!("{text}\n")
 }
 
 struct FinalizedPaths {

@@ -636,9 +636,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-pub fn print_help() {
-    println!(
-        "bald — a fast ELF linker
+pub const HELP: &str = "bald — a fast ELF linker
 
 USAGE: bald [OPTIONS] <objects/archives>...
 
@@ -676,6 +674,4 @@ OPTIONS:
     /DEF:<file>          Read exports from a PE module-definition file
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --stats         Print per-phase timing to stderr
-    -v, --version   Print version"
-    );
-}
+    -v, --version   Print version";
