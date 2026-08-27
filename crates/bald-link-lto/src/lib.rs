@@ -27,6 +27,44 @@ use bald_lto::{
     LDPR_UNDEF, LtoPlugin, PluginSym,
 };
 
+struct TemporaryFile(std::path::PathBuf);
+
+impl TemporaryFile {
+    fn create(path: &std::path::Path) -> std::io::Result<Self> {
+        std::fs::write(path, b"")?;
+        Ok(Self(path.to_owned()))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryFile {
+    fn drop(&mut self) {
+        let _cleanup_result = std::fs::remove_file(&self.0);
+    }
+}
+
+struct TemporaryDirectory(std::path::PathBuf);
+
+impl TemporaryDirectory {
+    fn create(path: &std::path::Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(path)?;
+        Ok(Self(path.to_owned()))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _cleanup_result = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Candidate GCC plugin locations when the driver didn't pass -plugin.
 fn default_plugin() -> Option<String> {
     for base in [
@@ -89,7 +127,7 @@ fn select_archive_ir(
 struct PluginSetup {
     plugin: LtoPlugin,
     gcc: bool,
-    resolution_path: Option<std::path::PathBuf>,
+    resolution_file: Option<TemporaryFile>,
 }
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
@@ -115,7 +153,7 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
         .and_then(|file| file.to_str())
         .is_some_and(|file| file.contains("lto_plugin"));
     let mut options = args.plugin_opts.clone();
-    let mut resolution_path = None;
+    let mut resolution_file = None;
     if gcc {
         let have_wrapper = options.iter().any(|option| option.ends_with("lto-wrapper"));
         let have_resolution = options
@@ -129,9 +167,14 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
         }
         if !have_resolution {
             let path = std::env::temp_dir().join(format!("bald-lto-{}.res", std::process::id()));
-            std::fs::write(&path, b"").ok();
-            options.push(format!("-fresolution={}", path.display()));
-            resolution_path = Some(path);
+            let file = TemporaryFile::create(&path).with_context(|| {
+                format!(
+                    "cannot create GCC LTO resolution control file {}",
+                    path.display()
+                )
+            })?;
+            options.push(format!("-fresolution={}", file.path().display()));
+            resolution_file = Some(file);
         }
         // SAFETY: plugin setup is serial and no other thread reads the env.
         unsafe {
@@ -177,7 +220,7 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
     Ok(PluginSetup {
         plugin,
         gcc,
-        resolution_path,
+        resolution_file,
     })
 }
 
@@ -246,7 +289,7 @@ struct ClaimedInputs<'a> {
     regular_definitions: FxHashSet<&'a [u8]>,
     dynamic_definitions: FxHashSet<&'a [u8]>,
     regular_references: FxHashSet<&'a [u8]>,
-    temporary_directory: Option<std::path::PathBuf>,
+    temporary_directory: Option<TemporaryDirectory>,
 }
 
 type PluginOutput = (
@@ -309,7 +352,6 @@ struct BackendShape {
     gcc: bool,
     claimed_units: usize,
     claimed_bytes: usize,
-    resolution_path: Option<std::path::PathBuf>,
 }
 
 fn finish_plugin(
@@ -322,7 +364,6 @@ fn finish_plugin(
         gcc,
         claimed_units,
         claimed_bytes,
-        resolution_path,
     } = shape;
     let mut options_routed = false;
     if gcc
@@ -350,11 +391,7 @@ fn finish_plugin(
         install_gcc_ltrans_route(gcc, options_routed, args, claimed_units, claimed_bytes);
     let output = plugin.finish(resolutions);
     drop(ltrans_route);
-    let output = output?;
-    if let Some(path) = resolution_path {
-        std::fs::remove_file(path).ok();
-    }
-    Ok(output)
+    output
 }
 
 /// Offer IR to the plugin while collecting the regular and dynamic symbol
@@ -367,18 +404,28 @@ fn claim_inputs<'a>(
     args: &'a LinkArgs<'_>,
     lto_count: usize,
 ) -> Result<ClaimedInputs<'a>> {
-    let temporary_directory =
+    let temporary_directory_path =
         std::env::temp_dir().join(format!("bald-lto-in-{}", std::process::id()));
-    let mut temporary_created = false;
+    let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
         if std::path::Path::new(name).is_file() {
             return Ok(name.to_string());
         }
-        if !temporary_created {
-            std::fs::create_dir_all(&temporary_directory)?;
-            temporary_created = true;
+        if temporary_directory.is_none() {
+            temporary_directory = Some(
+                TemporaryDirectory::create(&temporary_directory_path).with_context(|| {
+                    format!(
+                        "cannot create LTO temporary directory {}",
+                        temporary_directory_path.display()
+                    )
+                })?,
+            );
         }
-        let path = temporary_directory.join(format!("m{index}.o"));
+        let path = temporary_directory
+            .as_ref()
+            .expect("temporary directory was just created")
+            .path()
+            .join(format!("m{index}.o"));
         std::fs::write(&path, data)
             .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
         Ok(path.display().to_string())
@@ -467,7 +514,7 @@ fn claim_inputs<'a>(
         regular_definitions,
         dynamic_definitions,
         regular_references,
-        temporary_directory: temporary_created.then_some(temporary_directory),
+        temporary_directory,
     })
 }
 
@@ -497,7 +544,7 @@ pub fn run(
     let PluginSetup {
         mut plugin,
         gcc: is_gcc_plugin,
-        resolution_path: res_path,
+        resolution_file,
     } = load_plugin(&raw, args)?;
 
     let ClaimedInputs {
@@ -534,18 +581,16 @@ pub fn run(
             gcc: is_gcc_plugin,
             claimed_units: claimed.len(),
             claimed_bytes,
-            resolution_path: res_path,
         },
     )?;
+    drop(resolution_file);
     let out = integrate_generated(input_context, kept, objs, libs, extra_paths, args)?;
     // The plugin has finished reading the IR, and every generated object has
     // now been mapped. Under -save-temps GCC can place a generated
     // `.debug.temp.o` beside an extracted archive member, so deleting this
     // directory immediately after finish() made that valid output disappear
     // before the mmap above.
-    if let Some(directory) = temporary_directory {
-        std::fs::remove_dir_all(directory).ok();
-    }
+    drop(temporary_directory);
     Ok((out, Some(plugin), excluded_symbols))
 }
 
@@ -618,6 +663,36 @@ fn resolve_one(s: &PluginSym, ci: usize, si: usize, context: &LtoResolutionConte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_resources_report_creation_errors_and_clean_up_on_drop() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "bald-link-lto-resource-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+
+        assert!(TemporaryFile::create(&root.join("missing/control")).is_err());
+
+        let file_path = root.join("control");
+        {
+            let _file = TemporaryFile::create(&file_path).unwrap();
+            assert!(file_path.is_file());
+        }
+        assert!(!file_path.exists());
+
+        let directory_path = root.join("objects");
+        {
+            let directory = TemporaryDirectory::create(&directory_path).unwrap();
+            std::fs::write(directory.path().join("member.o"), b"object").unwrap();
+        }
+        assert!(!directory_path.exists());
+        std::fs::remove_dir(root).unwrap();
+    }
 
     fn ltrans_shape_elf(second_payload: bool) -> Vec<u8> {
         fn put_u16(data: &mut [u8], offset: usize, value: u16) {
