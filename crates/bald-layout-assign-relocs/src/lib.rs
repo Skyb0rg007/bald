@@ -9,7 +9,7 @@ use bald_elf::{
 };
 use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::{LinkStorage, aligned_copy, par_collect_ok};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{Deletions, MERGE_SEC, Placement, SymChunk};
 use bald_resolve_types::Resolution;
@@ -130,7 +130,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 // Relaxation moved this section's bytes about: a surviving
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.
-                let sec_dels = deletions.section(fi as u32, shndx as u32);
+                let sec_dels = deletions.section(InputSectionId::from_usize(fi, shndx));
                 for rela in obj.relas_for(shndx)? {
                     if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
                         continue;

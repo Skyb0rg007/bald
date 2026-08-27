@@ -8,7 +8,7 @@ use bald_input_storage::{
     LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_uninit, arena_slice_zeroed,
     par_collect_ok,
 };
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
@@ -539,7 +539,8 @@ pub fn pack_file<'link>(
                 };
                 let shdr = &obj.sections[shndx];
                 let (sec_size, align) = obj.section_geometry(shndx);
-                let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+                let sec_size =
+                    sec_size - deletions.total(InputSectionId::from_usize(file_idx, shndx));
                 if !align.is_power_of_two() {
                     bail!(
                         "{}: section alignment {} is not a power of two",
@@ -747,7 +748,7 @@ pub fn classify_file<'link>(
             link_order_secs.push(shndx as u32);
         }
         let (sec_size, align) = obj.section_geometry(shndx);
-        let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+        let sec_size = sec_size - deletions.total(InputSectionId::from_usize(file_idx, shndx));
         if !align.is_power_of_two() {
             bail!(
                 "{}: section alignment {} is not a power of two",

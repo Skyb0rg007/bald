@@ -283,7 +283,8 @@ pub(super) fn bin<'link>(
                         let c = &fb.chunks.as_slice()[chunk as usize];
                         let shdr = &obj.sections[shndx];
                         let (sec_size, align) = obj.section_geometry(shndx);
-                        let sec_size = sec_size - deletions.total(fi as u32, shndx as u32);
+                        let sec_size =
+                            sec_size - deletions.total(InputSectionId::from_usize(fi, shndx));
                         let advance = if opts.incremental
                             && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name)
                         {

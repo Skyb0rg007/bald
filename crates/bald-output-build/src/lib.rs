@@ -132,14 +132,7 @@ pub fn compress_sections<'link>(
                 break;
             };
             let dst = &mut scratch[rel..rel + job.size as usize];
-            copy_bytes(
-                dst,
-                &layout.deletions.relaxed(
-                    job.section.file().get(),
-                    job.section.section().get(),
-                    src,
-                ),
-            );
+            copy_bytes(dst, &layout.deletions.relaxed(job.section, src));
             if apply_relocations(job, dst, obj, resolution, &relocation_layout, src).is_err() {
                 ok = false;
                 break;
@@ -317,7 +310,9 @@ pub fn build_jobs<'link>(
                 let out_off = osec.offset + p.offset;
                 // riscv relaxation shrinks the copied span (0 elsewhere).
                 let size = obj.section_geometry(shndx).0
-                    - layout.deletions.total(file_idx as u32, shndx as u32);
+                    - layout
+                        .deletions
+                        .total(InputSectionId::from_usize(file_idx, shndx));
                 out[n].write(StagedJob {
                     shndx: shndx as u32,
                     // The routed outputs are below 4 GiB. Preserve the
@@ -404,7 +399,9 @@ pub fn build_jobs<'link>(
                 };
                 let size = if staged.size == u32::MAX {
                     files[f].section_geometry(staged.shndx as usize).0
-                        - layout.deletions.total(f as u32, staged.shndx)
+                        - layout
+                            .deletions
+                            .total(InputSectionId::from_u32(f as u32, staged.shndx))
                 } else {
                     staged.size as u64
                 };
@@ -435,7 +432,9 @@ pub fn build_jobs<'link>(
                 };
                 let size = if staged.size == u32::MAX {
                     files[f].section_geometry(staged.shndx as usize).0
-                        - layout.deletions.total(f as u32, staged.shndx)
+                        - layout
+                            .deletions
+                            .total(InputSectionId::from_u32(f as u32, staged.shndx))
                 } else {
                     staged.size as u64
                 };

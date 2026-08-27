@@ -250,13 +250,13 @@ fn relax_layout<'link>(
             relr_size_hint,
         )?;
         let next = relax::plan(files, relax_state(&layout))?;
-        let total: usize = next.map.values().map(|v| v.dels.len()).sum();
-        if next.map == dels.map {
+        let total = next.deletion_count();
+        if next == dels {
             return Ok(layout);
         }
         // Guard against a pathological oscillation (should never happen —
         // deletions grow monotonically).
-        if total == prev_total && total == dels.map.values().map(|v| v.dels.len()).sum::<usize>() {
+        if total == prev_total && total == dels.deletion_count() {
             return Ok(layout);
         }
         prev_total = total;

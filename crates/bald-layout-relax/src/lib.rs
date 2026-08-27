@@ -38,7 +38,7 @@ use bald_elf::{
     R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{DEFERRED_VALUE, DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use rustc_hash::FxHashMap;
@@ -355,8 +355,8 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
                 );
                 rebase.sort_unstable();
                 rebase.dedup();
-                out.map.insert(
-                    (file_idx as u32, shndx as u32),
+                out.insert(
+                    InputSectionId::from_usize(file_idx, shndx),
                     bald_layout_types::SectionDels::with_rebase(dels, rebase),
                 );
             }

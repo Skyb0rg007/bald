@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
 use bald_elf_abi::{REL32_SIZE, Rela};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Placement};
 
@@ -30,7 +30,7 @@ pub fn plan_sections(
                 continue;
             };
             let relas = obj.relas_for(shndx)?;
-            let count = match deletions.section(fi as u32, shndx as u32) {
+            let count = match deletions.section(InputSectionId::from_usize(fi, shndx)) {
                 None => relas.len(),
                 Some(section) => relas
                     .iter()

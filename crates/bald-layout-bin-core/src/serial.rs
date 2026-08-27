@@ -282,7 +282,7 @@ pub(super) fn bin<'link>(
             let (sec_size, align) = obj.section_geometry(shndx);
             // riscv relaxation removes bytes from this section; its output is
             // that much shorter (zero for every non-relaxed section).
-            let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+            let sec_size = sec_size - deletions.total(InputSectionId::from_usize(file_idx, shndx));
             if !align.is_power_of_two() {
                 bail!(
                     "{}: section alignment {} is not a power of two",

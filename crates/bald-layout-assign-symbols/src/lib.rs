@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, GlobalId, ObjectFile};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::UninitVec;
@@ -198,5 +198,10 @@ pub fn section_sym_value(
     let osec = &outsecs[p.out_sec.output_index()];
     // A symbol's position within a relaxed section moves down by the bytes
     // deleted before it (identity for every non-relaxed section).
-    Ok(osec.addr + p.offset + deletions.remap(file_idx, shndx as u32, sym.st_value))
+    Ok(osec.addr
+        + p.offset
+        + deletions.remap(
+            InputSectionId::from_u32(file_idx, shndx as u32),
+            sym.st_value,
+        ))
 }

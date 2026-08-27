@@ -185,11 +185,14 @@ impl SectionDels {
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct Deletions {
-    /// (file, shndx) → this section's deletions.
-    pub map: FxHashMap<(u32, u32), SectionDels>,
+    map: FxHashMap<InputSectionId, SectionDels>,
 }
 
 impl Deletions {
+    pub fn insert(&mut self, section: InputSectionId, deletions: SectionDels) {
+        self.map.insert(section, deletions);
+    }
+
     /// Output offset of an input byte at `off`: subtract every deletion that
     /// ends at or before it. Bytes inside a deleted range never survive to be
     /// referenced (deletions cover only removed instruction tails). Deletions
@@ -198,12 +201,12 @@ impl Deletions {
     /// Inline: on every non-relaxed link this is one load and a branch, and
     /// it runs once per section symbol in layout.
     #[inline]
-    pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
+    pub fn remap(&self, section: InputSectionId, off: u64) -> u64 {
         // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
         if self.map.is_empty() {
             return off;
         }
-        match self.map.get(&(file, shndx)) {
+        match self.map.get(&section) {
             Some(sd) => sd.remap(off),
             None => off,
         }
@@ -212,26 +215,29 @@ impl Deletions {
     /// non-relaxed link). Resolve once, then call `SectionDels::remap` per
     /// relocation to skip the repeated map lookup.
     #[inline]
-    pub fn section(&self, file: u32, shndx: u32) -> Option<&SectionDels> {
-        self.map.get(&(file, shndx))
+    pub fn section(&self, section: InputSectionId) -> Option<&SectionDels> {
+        self.map.get(&section)
     }
     /// Total bytes removed from a section (its output size shrinks by this).
-    pub fn total(&self, file: u32, shndx: u32) -> u64 {
+    pub fn total(&self, section: InputSectionId) -> u64 {
         if self.map.is_empty() {
             return 0;
         }
         self.map
-            .get(&(file, shndx))
+            .get(&section)
             .map(|sd| *sd.cum.last().unwrap_or(&0) as u64)
             .unwrap_or(0)
     }
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
+    pub fn deletion_count(&self) -> usize {
+        self.map.values().map(|section| section.dels.len()).sum()
+    }
     /// Whether a deletion begins exactly at `off` — used to tell whether a
     /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
-    pub fn deleted_at(&self, file: u32, shndx: u32, off: u64) -> bool {
-        self.map.get(&(file, shndx)).is_some_and(|sd| {
+    pub fn deleted_at(&self, section: InputSectionId, off: u64) -> bool {
+        self.map.get(&section).is_some_and(|sd| {
             sd.dels
                 .binary_search_by_key(&(off as u32), |&(o, _)| o)
                 .is_ok()
@@ -244,14 +250,13 @@ impl Deletions {
     #[inline]
     pub fn relaxed<'a>(
         &self,
-        file: u32,
-        shndx: u32,
+        section: InputSectionId,
         input: &'a [u8],
     ) -> std::borrow::Cow<'a, [u8]> {
         if self.map.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
-        let Some(sd) = self.map.get(&(file, shndx)) else {
+        let Some(sd) = self.map.get(&section) else {
             return std::borrow::Cow::Borrowed(input);
         };
         let mut out = Vec::with_capacity(input.len());

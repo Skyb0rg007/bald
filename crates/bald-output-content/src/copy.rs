@@ -54,11 +54,7 @@ impl JobWriter<'_, '_> {
             let source = object.section_bytes(section_index)?;
             copy_bytes(
                 destination,
-                &self.layout.deletions.relaxed(
-                    job.section.file().get(),
-                    job.section.section().get(),
-                    source,
-                ),
+                &self.layout.deletions.relaxed(job.section, source),
             );
             apply_relocations(
                 job,
@@ -348,7 +344,7 @@ fn run_fresh(
                     - writer
                         .layout
                         .deletions
-                        .total(file_index as u32, section_index as u32);
+                        .total(InputSectionId::from_usize(file_index, section_index));
                 let job = Job {
                     section: InputSectionId::from_usize(file_index, section_index),
                     out_off: output_offset,

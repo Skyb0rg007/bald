@@ -164,9 +164,7 @@ pub fn apply_section<'link>(
     // input offset maps to a shifted output offset (identity when unrelaxed).
     // Resolve this section's deletions once; each relocation then remaps its
     // offset with a binary search, avoiding a per-relocation map lookup.
-    let sec_dels = layout
-        .deletions
-        .section(job.section.file().get(), job.section.section().get());
+    let sec_dels = layout.deletions.section(job.section);
     let rmap = |o: u64| match sec_dels {
         Some(sd) => sd.remap(o),
         None => o,
@@ -353,11 +351,7 @@ pub fn apply_section<'link>(
             // original jalr, target within ±1 MB by construction.
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
                 let v = call_target(rela.sym())? + rela.r_addend - p;
-                if layout.deletions.deleted_at(
-                    job.section.file().get(),
-                    job.section.section().get(),
-                    rela.r_offset + 4,
-                ) {
+                if layout.deletions.deleted_at(job.section, rela.r_offset + 4) {
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
                 } else {
@@ -461,11 +455,7 @@ pub fn apply_section<'link>(
                 // and `off` now names whatever moved up into its place —
                 // writing a high part there would corrupt a live
                 // instruction.
-                if !layout.deletions.deleted_at(
-                    job.section.file().get(),
-                    job.section.section().get(),
-                    rela.r_offset,
-                ) {
+                if !layout.deletions.deleted_at(job.section, rela.r_offset) {
                     let insn =
                         set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - tp);
                     write32(dst, off, insn);

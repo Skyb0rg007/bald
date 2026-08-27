@@ -65,7 +65,7 @@ pub fn place_first(
             let file = section.file();
             let input = section.section();
             let (sec_size, a) = files[file.index()].section_geometry(input.index());
-            let sec_size = sec_size - deletions.total(file.get(), input.get());
+            let sec_size = sec_size - deletions.total(InputSectionId::new(file, input));
             size = align_up(size, a);
             placements[file.index()][input.index()].offset = size;
             size += sec_size;
