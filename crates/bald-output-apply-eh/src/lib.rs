@@ -127,13 +127,13 @@ pub fn write_eh_frame<'link>(
     };
 
     for frag in &layout.eh.frags {
-        let obj = &files[frag.file as usize];
+        let obj = &files[frag.section.file().index()];
         let bytes = bald_eh_frame::frag_bytes(files, frag)?;
         let dst_off = (osec.offset + frag.out_off) as usize;
         let frag_addr = osec.addr + frag.out_off;
         out[dst_off..dst_off + bytes.len()].copy_from_slice(bytes);
 
-        let values = &layout.values[frag.file as usize];
+        let values = &layout.values[frag.section.file().index()];
         for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
             // A relocatable link neutralizes references from discarded
             // COMDAT copies with relocation type zero. NONE is zero on every
@@ -211,7 +211,8 @@ pub fn write_eh_frame<'link>(
             fde_table.push((pc as i64, frag_addr as i64));
 
             if recording {
-                fde_slots[frag.file as usize].push((frag.in_off, osec.offset + frag.out_off));
+                fde_slots[frag.section.file().index()]
+                    .push((frag.in_off, osec.offset + frag.out_off));
             }
         }
     }

@@ -156,8 +156,7 @@ impl std::ops::DerefMut for OutSecs {
 
 /// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
 pub struct Frag {
-    pub file: u32,
-    pub shndx: u32,
+    pub section: InputSectionId,
     /// Offset of this record within the input section.
     pub in_off: u32,
     /// Record length including the 4-byte length field.

@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_input_types::{FileId, FileRef, ObjectFile, SymbolId};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_script_types::{EhFrames, Frag, FragKind};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotTarget, Placement};
 use bald_resolve_types::Resolution;
@@ -162,20 +162,20 @@ pub fn collect<'link>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
 ) -> Result<EhFrames> {
-    let mut sections: Vec<(u32, u32)> = Vec::new();
+    let mut sections: Vec<InputSectionId> = Vec::new();
     for (file_idx, pl) in placements.iter().enumerate() {
         for (shndx, placement) in pl.iter().enumerate() {
             if placement.out_sec == EH_FRAME_SEC {
-                sections.push((file_idx as u32, shndx as u32));
+                sections.push(InputSectionId::from_usize(file_idx, shndx));
             }
         }
     }
 
     let parsed: Vec<Result<(Vec<Rec>, Vec<CieKey<'link>>)>> = sections
         .par_iter()
-        .map(|&(file_idx, shndx)| {
-            let obj = &files[file_idx as usize];
-            parse_section(resolution, placements, file_idx, shndx, obj)
+        .map(|&section| {
+            let obj = &files[section.file().index()];
+            parse_section(resolution, placements, section, obj)
                 .with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
@@ -184,7 +184,7 @@ pub fn collect<'link>(
     let mut cie_dedup: FxHashMap<CieKey<'link>, u32> = FxHashMap::default();
     // Input offset of each kept-or-deduped CIE to its frag index, per section.
     let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
-    for (&(file_idx, shndx), parsed) in sections.iter().zip(parsed) {
+    for (&section, parsed) in sections.iter().zip(parsed) {
         let (recs, keys) = parsed?;
         local_cies.clear();
         // CIE records and their keys are in the same order.
@@ -204,8 +204,7 @@ pub fn collect<'link>(
                     std::collections::hash_map::Entry::Vacant(e) => {
                         let idx = eh.frags.len() as u32;
                         eh.frags.push(Frag {
-                            file: file_idx,
-                            shndx,
+                            section,
                             in_off,
                             len,
                             out_off: eh.size,
@@ -222,8 +221,7 @@ pub fn collect<'link>(
                     .get(&cie_off)
                     .with_context(|| format!("FDE at {in_off}: CIE not found"))?;
                 eh.frags.push(Frag {
-                    file: file_idx,
-                    shndx,
+                    section,
                     in_off,
                     len,
                     out_off: eh.size,
@@ -245,12 +243,11 @@ pub fn collect<'link>(
 fn parse_section<'link>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
-    file_idx: u32,
-    shndx: u32,
+    section: InputSectionId,
     obj: &ObjectFile<'link>,
 ) -> Result<(Vec<Rec>, Vec<CieKey<'link>>)> {
-    let data = obj.section_bytes(shndx as usize)?;
-    let relas = obj.relas_for(shndx as usize)?;
+    let data = obj.section_bytes(section.section().index())?;
+    let relas = obj.relas_for(section.section().index())?;
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
     let mut keys: Vec<CieKey<'link>> = Vec::new();
@@ -284,7 +281,7 @@ fn parse_section<'link>(
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
             for r in relas_in(relas, pos, end) {
-                let target = resolve_target(file_idx, obj, resolution, r.sym())?;
+                let target = resolve_target(section.file(), obj, resolution, r.sym())?;
                 relocs.push(((r.r_offset - pos as u64) as u32, target, r.r_addend));
             }
             let key = CieKey {
@@ -316,7 +313,7 @@ fn parse_section<'link>(
             {
                 let pl = obj
                     .sym_real_shndx(r.sym() as usize)
-                    .and_then(|x| placements[file_idx as usize].get(x as usize));
+                    .and_then(|x| placements[section.file().index()].get(x as usize));
                 if !sym.is_undef() && pl.is_some_and(|p| p.out_sec == DROPPED) {
                     pos = end;
                     continue;
@@ -347,7 +344,7 @@ fn parse_section<'link>(
 }
 
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
-    let data = files[frag.file as usize].section_bytes(frag.shndx as usize)?;
+    let data = files[frag.section.file().index()].section_bytes(frag.section.section().index())?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
 }
 
@@ -362,7 +359,7 @@ pub fn relas_for_frag<'link>(
     obj: &ObjectFile<'link>,
     frag: &Frag,
 ) -> Result<&'link [bald_elf_abi::Rela]> {
-    let relas = obj.relas_for(frag.shndx as usize)?;
+    let relas = obj.relas_for(frag.section.section().index())?;
     let start = frag.in_off as usize;
     let end = start + frag.len as usize;
     let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
@@ -371,7 +368,7 @@ pub fn relas_for_frag<'link>(
 }
 
 fn resolve_target<'link>(
-    file_idx: u32,
+    file: FileId,
     obj: &ObjectFile<'link>,
     resolution: &Resolution<'link>,
     sym_idx: u32,
@@ -382,13 +379,10 @@ fn resolve_target<'link>(
     }
     if i >= obj.first_global {
         Ok(GotTarget::global(
-            resolution.file_globals[file_idx as usize][i - obj.first_global],
+            resolution.file_globals[file.index()][i - obj.first_global],
         ))
     } else {
-        Ok(GotTarget::local(
-            FileId::from_u32(file_idx),
-            SymbolId::from_u32(sym_idx),
-        ))
+        Ok(GotTarget::local(file, SymbolId::from_u32(sym_idx)))
     }
 }
 
