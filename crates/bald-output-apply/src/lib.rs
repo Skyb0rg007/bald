@@ -103,6 +103,11 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
+    let merge_layout = merge::MergeLayout {
+        placements: &layout.placements,
+        merge: &layout.merge,
+        outsecs: &layout.outsecs,
+    };
 
     let mut merge_state = MergeState::new();
     let mut i = 0;
@@ -216,7 +221,7 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
         // for exactly this reason.) The predicate is precomputed per symbol
         // (`merge_sym`) so this common-case test is a single indexed load.
         if is_merge {
-            let merged = merge_state.resolve::<MERGE_FIRST>(job, obj, layout, sym_idx, a)?;
+            let merged = merge_state.resolve::<MERGE_FIRST>(job, obj, &merge_layout, sym_idx, a)?;
             // Debug-heavy merge jobs are almost entirely absolute 32-bit
             // references (W10: 98.8%). Finish that dominant arm here instead
             // of re-entering the generic PC calculation and relocation match.
