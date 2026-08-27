@@ -245,7 +245,7 @@ fn mmap_opened<'link>(
     // Explicit WILLNEED/POPULATE advice was measured slower: each per-file
     // call takes mmap_lock while the other workers are mapping and faulting.
     // Demand paging plus the kernel's normal readahead wins here.
-    Ok(&*context.storage().retain(mmap))
+    Ok(context.storage().retain(mmap))
 }
 
 /// Read from the start of `file` via pread until `buf` is full or EOF,

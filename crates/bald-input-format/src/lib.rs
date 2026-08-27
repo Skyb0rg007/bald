@@ -46,8 +46,8 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
     let data = std::fs::read(path).ok()?;
     let thin = data.starts_with(archive::THIN_MAGIC);
     let storage = bald_input_storage::LinkStorage::new();
-    let archive_path = &*storage.retain(path.display().to_string());
-    let data = &*storage.retain(data);
+    let archive_path = storage.retain(path.display().to_string());
+    let data = storage.retain(data);
     let input_context = bald_input_load::InputContext::new(&storage, None, false, false, None);
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {

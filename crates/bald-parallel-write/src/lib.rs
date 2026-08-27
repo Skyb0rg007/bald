@@ -56,7 +56,7 @@ impl<'a, T> SharedMut<'a, T> {
     /// For the returned borrow's duration, no other access through this or a
     /// copied `SharedMut` may overlap it.
     #[inline(always)]
-    pub unsafe fn as_mut_slice(&self) -> &mut [T] {
+    pub unsafe fn as_mut_slice(self) -> &'a mut [T] {
         // SAFETY: construction retains the original mutable borrow; the caller
         // supplies the non-overlap guarantee required to materialize another.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
@@ -68,7 +68,7 @@ impl<'a, T> SharedMut<'a, T> {
     ///
     /// `range` must be in bounds and must not overlap any concurrent access.
     #[inline(always)]
-    pub unsafe fn range(&self, range: Range<usize>) -> &mut [T] {
+    pub unsafe fn range(self, range: Range<usize>) -> &'a mut [T] {
         debug_assert!(range.start <= range.end && range.end <= self.len);
         // SAFETY: bounds and disjointness are the caller's contract.
         unsafe {
@@ -202,6 +202,11 @@ impl<T> SharedInit<'_, T> {
         self.slots.len()
     }
 
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
     /// Initialize one slot owned by the current writer.
     ///
     /// # Safety
@@ -284,7 +289,6 @@ mod tests {
         let shared = SharedMut::new(&mut values);
         std::thread::scope(|scope| {
             for (index, value) in [3, 5, 7, 9].into_iter().enumerate() {
-                let shared = shared;
                 scope.spawn(move || {
                     // SAFETY: each scoped worker owns one distinct index.
                     unsafe { shared.write(index, value) };

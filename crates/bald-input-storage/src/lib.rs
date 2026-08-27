@@ -65,7 +65,14 @@ impl LinkStorage {
     }
 
     /// Retain one value for this link and return its stable address.
-    pub fn retain<'link, T: Send + 'link>(&'link self, value: T) -> &'link mut T {
+    pub fn retain<'link, T: Send + 'link>(&'link self, value: T) -> &'link T {
+        let node = self.retain_ptr(value);
+        // SAFETY: the node is retained until `self` is dropped, and the
+        // returned borrow prevents that drop while the reference is live.
+        unsafe { node.as_ref() }
+    }
+
+    fn retain_ptr<'link, T: Send + 'link>(&'link self, value: T) -> std::ptr::NonNull<T> {
         unsafe fn drop_owned<T>(header: *mut OwnedHeader) {
             // SAFETY: `header` is the first field of the `Owned<T>` allocated
             // by `retain`, and each list node is removed and dropped once.
@@ -96,9 +103,9 @@ impl LinkStorage {
                 Err(actual) => head = actual,
             }
         }
-        // SAFETY: the node is retained until `self` is dropped, and the
-        // returned borrow prevents that drop while the reference is live.
-        unsafe { &mut (*node).value }
+        // SAFETY: Box never yields a null pointer, and `value` remains within
+        // the retained node until this storage is dropped.
+        unsafe { std::ptr::NonNull::new_unchecked(&raw mut (*node).value) }
     }
 }
 
@@ -188,6 +195,10 @@ impl AlignArena {
     /// is exactly `len` bytes; any padding up to the 8-byte bump boundary stays
     /// within the block and zeroed.
     #[inline]
+    #[expect(
+        clippy::mut_from_ref,
+        reason = "the thread-local monotonic bump pointer returns a fresh disjoint range"
+    )]
     fn alloc<'link>(&self, storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
         self.select(storage);
         ARENA_TOTAL.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
@@ -208,6 +219,10 @@ impl AlignArena {
     /// Start a fresh block and serve `len` from it. Any tail left in the old
     /// block is abandoned (at most a probe's worth — see `mmap_input`).
     #[cold]
+    #[expect(
+        clippy::mut_from_ref,
+        reason = "a newly retained arena block provides a fresh disjoint range"
+    )]
     fn alloc_slow<'link>(&self, storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
         let need = len.div_ceil(8) * 8;
         let block = Self::map_block(storage, need.max(Self::BLOCK));
@@ -334,7 +349,9 @@ impl AlignArena {
                     };
                 }
             }
-            let block = storage.retain(HeapBlock::new(bytes));
+            let mut block = storage.retain_ptr(HeapBlock::new(bytes));
+            // SAFETY: retain_ptr returned a new node not exposed elsewhere.
+            let block = unsafe { block.as_mut() };
             return ArenaBlock {
                 bytes: &mut bytemuck::cast_slice_mut(&mut block.words)[..bytes],
                 drops: &block.drop_head,
@@ -352,7 +369,9 @@ impl AlignArena {
             );
             if raw == libc::MAP_FAILED {
                 // Fall back to the allocator; 8-byte alignment still holds.
-                let block = storage.retain(HeapBlock::new(size));
+                let mut block = storage.retain_ptr(HeapBlock::new(size));
+                // SAFETY: retain_ptr returned a new node not exposed elsewhere.
+                let block = block.as_mut();
                 return ArenaBlock {
                     bytes: bytemuck::cast_slice_mut(&mut block.words),
                     drops: &block.drop_head,
@@ -395,7 +414,9 @@ impl AlignArena {
             )
         };
         if raw.is_null() {
-            let block = storage.retain(HeapBlock::new(size));
+            let mut block = storage.retain_ptr(HeapBlock::new(size));
+            // SAFETY: retain_ptr returned a new node not exposed elsewhere.
+            let block = unsafe { block.as_mut() };
             return ArenaBlock {
                 bytes: &mut bytemuck::cast_slice_mut(&mut block.words)[..size],
                 drops: &block.drop_head,
@@ -612,7 +633,7 @@ thread_local! {
     static ALIGN_ARENA: AlignArena = const { AlignArena::new() };
 }
 
-pub fn arena_alloc<'link>(storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
+pub fn arena_alloc(storage: &LinkStorage, len: usize) -> &mut [u8] {
     ALIGN_ARENA.with(|arena| arena.alloc(storage, len))
 }
 
@@ -641,6 +662,10 @@ pub fn aligned_copy<'link>(storage: &'link LinkStorage, data: &[u8]) -> &'link [
 /// This is the malloc-free equivalent of boxing one value and retaining it,
 /// used for per-file `ObjectFile`s that travel through the input pipeline
 /// while their enums stay pointer-sized.
+#[expect(
+    clippy::mut_from_ref,
+    reason = "each call returns a fresh object from a thread-local monotonic arena"
+)]
 pub fn arena_box<'link, T: 'link>(storage: &'link LinkStorage, val: T) -> &'link mut T {
     const {
         assert!(
@@ -681,10 +706,14 @@ pub fn arena_box<'link, T: 'link>(storage: &'link LinkStorage, val: T) -> &'link
 /// every byte handed out is virgin kernel-zeroed memory. This skips the
 /// userspace fill pass only — the kernel still zeroes each page at first
 /// touch — so it saves one of two passes over the allocation, not both.
-pub fn arena_slice_zeroed<'link, T: Copy + bytemuck::Zeroable>(
-    storage: &'link LinkStorage,
+#[expect(
+    clippy::mut_from_ref,
+    reason = "each call returns a fresh slice from a thread-local monotonic arena"
+)]
+pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(
+    storage: &LinkStorage,
     len: usize,
-) -> &'link mut [T] {
+) -> &mut [T] {
     const {
         assert!(
             align_of::<T>() <= 8,
@@ -704,10 +733,11 @@ pub fn arena_slice_zeroed<'link, T: Copy + bytemuck::Zeroable>(
 /// and expose only that initialized prefix. Keeping the element type wrapped
 /// in `MaybeUninit` makes the allocation itself safe; the caller must prove
 /// initialization before casting any part to `T`.
-pub fn arena_slice_uninit<'link, T>(
-    storage: &'link LinkStorage,
-    len: usize,
-) -> &'link mut [std::mem::MaybeUninit<T>] {
+#[expect(
+    clippy::mut_from_ref,
+    reason = "each call returns fresh MaybeUninit slots from a thread-local monotonic arena"
+)]
+pub fn arena_slice_uninit<T>(storage: &LinkStorage, len: usize) -> &mut [std::mem::MaybeUninit<T>] {
     const {
         assert!(
             align_of::<T>() <= 8,
@@ -732,10 +762,14 @@ pub fn arena_slice_uninit<'link, T>(
 /// without paying either a full-value fill or random first-touch faults. At
 /// most one unaligned trailing page is left for the scatter to touch.
 #[inline]
-pub fn arena_slice_sparse_prefault<'link, T>(
-    storage: &'link LinkStorage,
+#[expect(
+    clippy::mut_from_ref,
+    reason = "each call returns fresh MaybeUninit slots from a thread-local monotonic arena"
+)]
+pub fn arena_slice_sparse_prefault<T>(
+    storage: &LinkStorage,
     len: usize,
-) -> &'link mut [std::mem::MaybeUninit<T>] {
+) -> &mut [std::mem::MaybeUninit<T>] {
     let slice = arena_slice_uninit::<T>(storage, len);
     let bytes = std::mem::size_of_val(slice);
     for off in (0..bytes).step_by(4096) {
@@ -798,11 +832,11 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
 /// live for the rest of the link anyway: a glibc malloc + eventual free pair
 /// per file was ~a third of the link's single-core instructions in aggregate.
 /// Thread-local under rayon, so parallel builders never contend.
-pub fn arena_slice<'link, T: Copy>(
-    storage: &'link LinkStorage,
-    len: usize,
-    fill: T,
-) -> &'link mut [T] {
+#[expect(
+    clippy::mut_from_ref,
+    reason = "each call returns a fresh slice from a thread-local monotonic arena"
+)]
+pub fn arena_slice<T: Copy>(storage: &LinkStorage, len: usize, fill: T) -> &mut [T] {
     const {
         assert!(
             align_of::<T>() <= 8,

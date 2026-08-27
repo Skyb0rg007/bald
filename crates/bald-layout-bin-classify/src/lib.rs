@@ -340,7 +340,7 @@ fn prepass_file<'link>(
                     .is_some_and(|m| m.contains_key(&(shndx as u32))) =>
             {
                 let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
-                &*storage.retain(renamed)
+                storage.retain(renamed)
             }
             n => n,
         };
@@ -673,7 +673,7 @@ pub fn classify_file<'link>(
                     .is_some_and(|m| m.contains_key(&(shndx as u32))) =>
             {
                 let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
-                &*storage.retain(renamed)
+                storage.retain(renamed)
             }
             n => n,
         };

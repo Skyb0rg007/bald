@@ -804,7 +804,7 @@ fn decompress_section<'link>(
             bytes.len()
         );
     }
-    Ok((&*storage.retain(bytes), align))
+    Ok((storage.retain(bytes), align))
 }
 
 fn section_data<'link>(
