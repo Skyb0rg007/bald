@@ -757,7 +757,7 @@ pub struct Layout<'link> {
     /// MERGE_SEC placement's otherwise-unused `offset` field.
     pub merge: Vec<FragMap<'link>>,
     /// Input keys parallel to `merge`, for whole-map iteration in the writer.
-    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_inputs: Vec<InputSectionId>,
     /// For large SHF_MERGE populations, unique fragments in the exact order
     /// the content shards assigned their output offsets. Each group streams
     /// one contiguous shard of one output section; small links leave this

@@ -161,7 +161,7 @@ pub(super) fn bin<'link>(
                     !obj.relas_for(shndx)?.is_empty(),
                 )
             {
-                merge_inputs.push((file_idx as u32, shndx as u32));
+                merge_inputs.push(InputSectionId::from_usize(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: MERGE_SEC,
                     offset: 0,

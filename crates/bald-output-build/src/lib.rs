@@ -143,11 +143,13 @@ pub fn compress_sections<'link>(
         // strings carry no relocations), mirroring the writer's merge loop —
         // so the assembled buffer matches what `write` would have emitted.
         if ok && is_merge {
-            for (&(fi, shndx), fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
+            for (&section, fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
                 if fm.outsec != idx as u32 || !fm.owns_fragments() {
                     continue;
                 }
-                let Ok(data) = files[fi as usize].section_bytes(shndx as usize) else {
+                let Ok(data) =
+                    files[section.file().index()].section_bytes(section.section().index())
+                else {
                     ok = false;
                     break;
                 };

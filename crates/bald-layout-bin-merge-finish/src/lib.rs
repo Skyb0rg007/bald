@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, align_up,
@@ -40,7 +40,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
-    merge_inputs: &[(u32, u32)],
+    merge_inputs: &[InputSectionId],
     script: Option<&bald_script_sections::Sections>,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
@@ -49,8 +49,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         .iter()
         .map(|obj| vec![u32::MAX; obj.sections.len()])
         .collect();
-    for (si, &(fi, shndx)) in merge_inputs.iter().enumerate() {
-        merge_index[fi as usize][shndx as usize] = si as u32;
+    for (si, &section) in merge_inputs.iter().enumerate() {
+        merge_index[section.file().index()][section.section().index()] = si as u32;
     }
     let mut live: Vec<Vec<bool>> = pd
         .scanned
@@ -70,9 +70,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // and SHF_GNU_RETAIN likewise mean the whole input section, not merely
     // the fragments for which an ordinary relocation happens to survive.
     const SHF_GNU_RETAIN: u64 = 1 << 21;
-    for (si, &(fi, shndx)) in merge_inputs.iter().enumerate() {
-        let obj = files[fi as usize];
-        let shdr = &obj.sections[shndx as usize];
+    for (si, &section) in merge_inputs.iter().enumerate() {
+        let obj = files[section.file().index()];
+        let shdr = &obj.sections[section.section().index()];
         let keep = script.is_some_and(|script| {
             matches!(
                 script.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
@@ -285,7 +285,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if wholly_live_names[ni as usize] {
             continue;
         }
-        let align = files[merge_inputs[si].0 as usize].sections[merge_inputs[si].1 as usize]
+        let section = merge_inputs[si];
+        let align = files[section.file().index()].sections[section.section().index()]
             .sh_addralign
             .max(1);
         let frags = pd.frag_tables[si]
@@ -356,7 +357,7 @@ pub struct MergeDedupContext<'a, 'opts, 'link> {
     pub resolution: &'a Resolution<'link>,
     pub gc_sections: bool,
     pub script: Option<&'opts bald_script_sections::Sections>,
-    pub merge_inputs: &'a [(u32, u32)],
+    pub merge_inputs: &'a [InputSectionId],
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
 
@@ -518,7 +519,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                     continue;
                 }
                 let mut writes: Vec<MergeWrite> = Vec::new();
-                for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
+                for (si, &section) in merge_inputs.iter().enumerate() {
                     if representatives[si] as usize != si || sec_ni[si] as usize != ni {
                         continue;
                     }
@@ -526,7 +527,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         continue;
                     };
                     let (scan, offsets) = scanned[si];
-                    let data = files[file_idx as usize].section_bytes(shndx as usize)?;
+                    let data =
+                        files[section.file().index()].section_bytes(section.section().index())?;
                     let first_write = writes.len();
                     for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                         let f = frags[e.fi as usize];
@@ -557,8 +559,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         .map(|frags| frags.map(|frags| &*frags))
         .collect();
     for (si, &rep) in representatives.iter().enumerate() {
-        let (file_idx, shndx) = merge_inputs[si];
-        placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
+        let section = merge_inputs[si];
+        placements[section.file().index()][section.section().index()].offset = merge.len() as u64;
         let frags = frag_tables[rep as usize].expect("representative fragment table");
         merge.push(if rep as usize == si {
             FragMap::new(storage, sec_out[si], frags, compact_merge_radix)

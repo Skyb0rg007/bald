@@ -986,6 +986,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf",
  "bald-elf-abi",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",

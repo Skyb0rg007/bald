@@ -8,7 +8,7 @@ use bald_input_cache_format::MergeScanSec;
 use bald_input_cache_state::CacheRef;
 use bald_input_cache_store::record_mergescan_batch;
 use bald_input_storage::{LinkStorage, arena_slice_sparse_prefault};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_core::{
     DedupEntry, DedupScans, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS,
@@ -26,7 +26,7 @@ use bald_parallel_write::{SharedInit, assume_init_mut};
 /// fragment tables are keyed to the merge-input order both sides derive
 /// identically from the classification pre-pass).
 pub struct Prescanned<'link> {
-    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_inputs: Vec<InputSectionId>,
     pub dedup: PreDedup<'link>,
 }
 
@@ -40,11 +40,11 @@ pub fn prescan_merge<'link>(
     files: &[FileRef<'link>],
     pre: &PreClass,
 ) -> Result<Prescanned<'link>> {
-    let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut merge_inputs: Vec<InputSectionId> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
             if matches!(class, PreSec::Merge) {
-                merge_inputs.push((fi as u32, shndx as u32));
+                merge_inputs.push(InputSectionId::from_usize(fi, shndx));
             }
         }
     }
@@ -66,11 +66,11 @@ pub fn prescan_merge_pipelined<'link>(
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<Prescanned<'link>> {
-    let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut merge_inputs: Vec<InputSectionId> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
             if matches!(class, PreSec::Merge) {
-                merge_inputs.push((fi as u32, shndx as u32));
+                merge_inputs.push(InputSectionId::from_usize(fi, shndx));
             }
         }
     }
@@ -96,25 +96,26 @@ pub fn prescan_merge_pipelined<'link>(
 fn record_and_strip<'link, const OFFSETS: usize>(
     cache_session: CacheRef<'link>,
     files: &[FileRef<'link>],
-    merge_inputs: &[(u32, u32)],
+    merge_inputs: &[InputSectionId],
     scanned: ScannedSections<'link, OFFSETS>,
 ) -> DedupScans<'link, OFFSETS> {
     record_mergescan_batch(
         cache_session,
-        merge_inputs.iter().zip(scanned.sections.iter()).map(
-            |(&(file_idx, shndx), &(sec, hit))| {
+        merge_inputs
+            .iter()
+            .zip(scanned.sections.iter())
+            .map(|(&section, &(sec, hit))| {
                 (
-                    files[file_idx as usize].name,
+                    files[section.file().index()].name,
                     MergeScanSec {
-                        shndx,
+                        shndx: section.section().get(),
                         nfrags: sec.0.len() as u32,
                         offsets: bytemuck::cast_slice(&sec.1[..]),
                         frags: bytemuck::cast_slice(sec.0),
                     },
                     hit,
                 )
-            },
-        ),
+            }),
     );
     DedupScans {
         sections: scanned.sections.into_iter().map(|(sec, _)| sec).collect(),
@@ -126,7 +127,7 @@ pub fn record_and_dedup<'link>(
     storage: &'link LinkStorage,
     cache_session: CacheRef<'link>,
     files: &[FileRef<'link>],
-    merge_inputs: &[(u32, u32)],
+    merge_inputs: &[InputSectionId],
     scanned: ScannedSectionsAny<'link>,
 ) -> PreDedup<'link> {
     match scanned {
@@ -207,7 +208,7 @@ pub enum PreDedup<'link> {
 fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
-    merge_inputs: &[(u32, u32)],
+    merge_inputs: &[InputSectionId],
     scans: DedupScans<'link, OFFSETS>,
 ) -> PreDedupN<'link, OFFSETS> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
@@ -221,9 +222,9 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let mut name_align: Vec<u64> = Vec::new();
     let mut sec_ni: Vec<u32> = Vec::with_capacity(nsec);
     let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
-    for &(file_idx, shndx) in merge_inputs {
-        let obj = &files[file_idx as usize];
-        let shdr = &obj.sections[shndx as usize];
+    for &section in merge_inputs {
+        let obj = &files[section.file().index()];
+        let shdr = &obj.sections[section.section().index()];
         // output_name yields canonical constants for almost every merge
         // section, so the pointer fast path resolves repeats; the content
         // compare keeps two spellings of one name in one group (the dedup
@@ -300,8 +301,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             .iter()
             .enumerate()
             .filter(|&(si, _)| representatives[si] as usize == si)
-            .map(|(_, &(file_idx, shndx))| {
-                files[file_idx as usize].sections[shndx as usize].sh_size
+            .map(|(_, &section)| {
+                files[section.file().index()].sections[section.section().index()].sh_size
             })
             .sum();
         representative_bytes >= representative_frags as u64 * 96
@@ -332,9 +333,9 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // input and the mappings live for the whole link.
     let merge_data: Vec<&'link [u8]> = merge_inputs
         .iter()
-        .map(|&(file_idx, shndx)| {
-            files[file_idx as usize]
-                .section_bytes(shndx as usize)
+        .map(|&section| {
+            files[section.file().index()]
+                .section_bytes(section.section().index())
                 .expect("validated in phase 1")
         })
         .collect();

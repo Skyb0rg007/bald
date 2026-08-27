@@ -15,7 +15,7 @@ pub struct Bin<'link> {
     /// Fragment maps for SHF_MERGE inputs, in `merge_inputs` order. Each
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
     pub merge: Vec<FragMap<'link>>,
-    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_inputs: Vec<InputSectionId>,
     pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
     /// (global idx, offset in .bss) per common symbol.
@@ -73,7 +73,7 @@ pub struct BinCore<'link> {
     /// The body of each script output section, ready to replay against the
     /// address layout gives it. Empty without a script.
     pub script_plans: Vec<ScriptSecPlan>,
-    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_inputs: Vec<InputSectionId>,
     pub property_inputs: Vec<InputSectionId>,
     pub riscv_attribute_inputs: Vec<InputSectionId>,
     pub priority_inputs: Vec<InputSectionId>,

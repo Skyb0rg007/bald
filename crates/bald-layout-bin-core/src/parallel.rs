@@ -92,7 +92,7 @@ pub(super) fn bin<'link>(
     // time on every -g link.
     for (fi, fb) in file_bins.iter().enumerate() {
         for &shndx in fb.merge_secs {
-            merge_inputs.push((fi as u32, shndx));
+            merge_inputs.push(InputSectionId::from_u32(fi as u32, shndx));
         }
         priority_inputs.extend(
             fb.priority_secs

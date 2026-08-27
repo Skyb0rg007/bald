@@ -3,6 +3,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Phdr;
+use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection};
 use bald_layout_script_types::{EhFrames, ScriptWrite};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable, Placement, Segment, TlsInfo};
@@ -25,7 +26,7 @@ pub struct PreparedSections<'link> {
     pub outsecs: Vec<OutputSection>,
     pub placements: Vec<&'link mut [Placement]>,
     pub merge: Vec<FragMap<'link>>,
-    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_inputs: Vec<InputSectionId>,
     pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
     pub link_order_targets: Vec<(u32, u32)>,

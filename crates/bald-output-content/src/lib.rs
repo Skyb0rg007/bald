@@ -40,7 +40,7 @@ pub struct CopyInputs<'a, 'link> {
 pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
-    merge_inputs: &'a [(u32, u32)],
+    merge_inputs: &'a [InputSectionId],
     merge_writes: &'a [MergeWriteGroup],
     veneers: &'a [(u64, u64)],
     got_sec: Option<u32>,
