@@ -109,15 +109,13 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             "--no-eh-frame-hdr" => state.elf_layout.eh_frame_hdr = false,
             "-nostdlib" => state.pe.no_default_libraries = true,
             "--start-group" | "--end-group" | "-(" | "-)"
-            // -X/--discard-locals and -x/--discard-all prune compiler-temporary
-            // local symbols from the output symtab; accepted, not yet acted on.
-            // -X discards the compiler's temporary locals, which bald already
-            // never emits (`L`/`l`-prefixed names are filtered at the source).
+            // -X discards compiler-temporary locals, which bald already never
+            // emits (`.L`-prefixed names are filtered at the source).
             | "-X" | "--discard-locals" | "-discard-locals" => {}
-            // -x discards ALL local symbols. That is a real change to the
-            // output and was being dropped: ld64 emitted 4 symbols where bald
-            // emitted 6 on the same link.
-            "-x" | "--discard-all" | "-discard-all" => state.macho.discard_locals = true,
+            // -x discards ALL ordinary local symbols while retaining the
+            // static symbol table and its globals. Every backend reads the
+            // shared setting after the input format is known.
+            "-x" | "--discard-all" | "-discard-all" => state.common.discard_locals = true,
             // Linker emulation. bald infers the target from the input objects,
             // so -m is only checked against the arches it supports (in either
             // the `-m <emu>` or joined `-m<emu>` spelling).

@@ -24,6 +24,63 @@ _start:
 }
 
 #[test]
+fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "locals.s",
+        ".text\n.globl _start\n_start:\n mov $60,%eax\n xor %edi,%edi\n syscall\n\
+         .type named_local,@function\nnamed_local:\n ret\n\
+         .data\n.quad named_local\n",
+        &[],
+    );
+
+    let ordinary = t.link_ok(&[]);
+    let ordinary_symbols = Command::new(readelf())
+        .args(["-Ws"])
+        .arg(&ordinary)
+        .output()
+        .unwrap();
+    let ordinary_symbols = String::from_utf8_lossy(&ordinary_symbols.stdout);
+    assert!(
+        ordinary_symbols.contains("named_local"),
+        "{ordinary_symbols}"
+    );
+
+    let discarded = t.link_ok(&["-x"]);
+    let discarded_symbols = Command::new(readelf())
+        .args(["-Ws"])
+        .arg(&discarded)
+        .output()
+        .unwrap();
+    assert!(discarded_symbols.status.success());
+    let discarded_symbols = String::from_utf8_lossy(&discarded_symbols.stdout);
+    assert!(
+        !discarded_symbols.contains("named_local"),
+        "{discarded_symbols}"
+    );
+    assert!(discarded_symbols.contains("_start"), "{discarded_symbols}");
+    assert!(discarded_symbols.contains(".symtab"), "{discarded_symbols}");
+
+    // Retained relocations still need local STT_SECTION records even though
+    // ordinary locals are gone.
+    let emitted = t.link_ok(&["-x", "--emit-relocs"]);
+    let relocations = Command::new(readelf())
+        .args(["-rW"])
+        .arg(emitted)
+        .output()
+        .unwrap();
+    assert!(
+        relocations.status.success(),
+        "{}",
+        String::from_utf8_lossy(&relocations.stderr)
+    );
+}
+
+#[test]
 fn c_code_with_data_rodata_and_bss() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

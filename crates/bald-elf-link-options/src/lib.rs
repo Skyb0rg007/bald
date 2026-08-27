@@ -197,6 +197,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .unwrap_or("a.out"),
         strip_debug: args.common.strip_debug || args.common.strip_all,
         strip_all: args.common.strip_all,
+        discard_locals: args.common.discard_locals,
         gc_sections: args.gc_sections && !args.common.relocatable,
         incremental: args.incremental && !args.common.relocatable,
         bsymbolic: args.bsymbolic,

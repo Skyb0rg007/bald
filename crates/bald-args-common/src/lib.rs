@@ -38,6 +38,8 @@ pub struct CommonArgs {
     pub entry: String,
     pub strip_all: bool,
     pub strip_debug: bool,
+    /// `-x`/`--discard-all`: keep `.symtab`, but omit ordinary local symbols.
+    pub discard_locals: bool,
     pub stats: bool,
     pub icf: IcfArg,
     pub fork: bool,

@@ -463,6 +463,7 @@ fn link(
                 entry: &args.common.entry,
                 strip_all: args.common.strip_all,
                 strip_debug: args.common.strip_debug,
+                discard_locals: args.common.discard_locals,
                 icf: args.common.icf,
                 shared: args.common.shared,
                 soname: args.common.soname.as_deref(),

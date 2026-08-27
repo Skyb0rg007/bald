@@ -152,6 +152,8 @@ pub struct Options<'a> {
     pub strip_debug: bool,
     /// Omit the static symbol and string tables entirely (-s).
     pub strip_all: bool,
+    /// Keep the static symbol table, but omit ordinary local symbols (-x).
+    pub discard_locals: bool,
     /// `--gc-sections`: allocated SHF_MERGE sections are collected at
     /// fragment granularity after ordinary input-section liveness settles.
     pub gc_sections: bool,

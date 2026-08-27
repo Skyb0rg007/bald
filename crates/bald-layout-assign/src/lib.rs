@@ -456,7 +456,7 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
             let values = arena_slice_zeroed::<u64>(object.symbols.len());
             let merge_flags = arena_slice_uninit::<bool>(object.symbols.len());
             let local_capacity = object.first_global.min(object.symbols.len());
-            let local_symbols = if context.prep.emit_symtab {
+            let local_symbols = if context.prep.emit_symtab && !context.opts.discard_locals {
                 arena_slice_uninit::<(Sym, &'static [u8])>(local_capacity)
             } else {
                 &mut []
@@ -504,7 +504,12 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
                             context.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
                     }
                 }
-                if !context.prep.emit_symtab || symbol_type == STT_SECTION || undefined || dropped {
+                if !context.prep.emit_symtab
+                    || context.opts.discard_locals
+                    || symbol_type == STT_SECTION
+                    || undefined
+                    || dropped
+                {
                     continue;
                 }
                 let name_tail = object.sym_name_tail(symbol);
