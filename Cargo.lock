@@ -2028,6 +2028,12 @@ dependencies = [
 [[package]]
 name = "bald-output-apply-types"
 version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-merge-types",
+ "bald-layout-types",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-output-apply-util"
@@ -2111,6 +2117,7 @@ dependencies = [
  "bald-resolve-types",
  "libc",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

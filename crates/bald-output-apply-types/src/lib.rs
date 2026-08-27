@@ -1,5 +1,10 @@
 //! Shared relocation-application job descriptions.
 
+use bald_elf::Arch;
+use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_types::{Deletions, GlobalSet, GotTable, Layout, PLT_ENTRY_SIZE, Placement};
+use rustc_hash::FxHashMap;
+
 #[derive(Clone, Copy)]
 pub struct Job {
     pub file: u32,
@@ -9,4 +14,85 @@ pub struct Job {
     pub size: u64,
     /// Virtual address of this input section's placement.
     pub addr: u64,
+}
+
+/// Dynamic-linking facts consulted while applying static relocations.
+///
+/// This deliberately excludes dynamic strings, symbol records, relocation
+/// output sections, and loader tags: application only needs to recognize
+/// preemptible PLT targets.
+#[derive(Clone, Copy)]
+pub struct DynamicLayout<'a> {
+    pub arch: Arch,
+    pub shared: bool,
+    pub preemptible: &'a GlobalSet,
+    pub plt_map: &'a FxHashMap<u32, u32>,
+    pub plt_sec: Option<u32>,
+}
+
+impl DynamicLayout<'_> {
+    #[inline]
+    pub fn plt_addr(&self, outsecs: &[OutputSection], global: u32) -> u64 {
+        let section = &outsecs[self.plt_sec.expect("PLT target has no PLT section") as usize];
+        section.addr + self.arch.plt0_size() + self.plt_map[&global] as u64 * PLT_ENTRY_SIZE
+    }
+}
+
+/// Final-layout facts shared by relocation application.
+///
+/// Constructed once per copy worker setup and then borrowed through the hot
+/// loops. Keeping the view here prevents architecture crates from depending
+/// on the much larger final `Layout` phase bag.
+#[derive(Clone, Copy)]
+pub struct RelocationLayout<'a, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    pub merge: &'a [FragMap<'link>],
+    pub values: &'a [&'link [u64]],
+    pub merge_sym: &'a [&'link [bool]],
+    pub many_merge_frags: bool,
+    pub got: &'a GotTable,
+    pub got_addr: u64,
+    pub got_base: u64,
+    pub got_addr_off_global: &'a [u32],
+    pub tp_addr: u64,
+    pub tls_vaddr: u64,
+    pub shared: bool,
+    pub dynamic: Option<DynamicLayout<'a>>,
+    pub deletions: &'a Deletions,
+    pub gp_addr: Option<u64>,
+    pub veneer_route: &'a FxHashMap<u64, u64>,
+}
+
+impl<'a, 'link> RelocationLayout<'a, 'link> {
+    /// Snapshot the exact immutable state relocation application consumes.
+    pub fn from_layout(layout: &'a Layout<'link>) -> Self {
+        Self {
+            arch: layout.arch,
+            outsecs: &layout.outsecs,
+            placements: &layout.placements,
+            merge: &layout.merge,
+            values: &layout.values,
+            merge_sym: &layout.merge_sym,
+            many_merge_frags: layout.many_merge_frags,
+            got: &layout.got,
+            got_addr: layout.got_addr,
+            got_base: layout.got_base,
+            got_addr_off_global: &layout.got_addr_off_global,
+            tp_addr: layout.tp_addr,
+            tls_vaddr: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
+            shared: layout.shared,
+            dynamic: layout.dynamic.as_ref().map(|dynamic| DynamicLayout {
+                arch: dynamic.arch,
+                shared: dynamic.shared,
+                preemptible: &dynamic.preemptible,
+                plt_map: &dynamic.plt_map,
+                plt_sec: dynamic.plt_sec,
+            }),
+            deletions: &layout.deletions,
+            gp_addr: layout.gp_addr,
+            veneer_route: &layout.veneer_route,
+        }
+    }
 }

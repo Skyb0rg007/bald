@@ -5,9 +5,9 @@ use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::apply_relocations;
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_io::copy_bytes;
 use bald_output_patch::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
@@ -22,7 +22,8 @@ const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
 struct JobWriter<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
-    layout: &'a Layout<'link>,
+    layout: RelocationLayout<'a, 'link>,
+    icf_folded: &'a rustc_hash::FxHashSet<(u32, u32)>,
     error: &'a Mutex<Option<anyhow::Error>>,
     output: SharedMut<'a, u8>,
 }
@@ -60,7 +61,7 @@ impl JobWriter<'_, '_> {
                 destination,
                 object,
                 self.resolution,
-                self.layout,
+                &self.layout,
                 source,
             )
         })();
@@ -224,10 +225,12 @@ pub(super) fn run(
         request.mode,
         output_len,
     );
+    let layout = request.inputs.layout;
     let writer = JobWriter {
         files: request.inputs.files,
         resolution: request.inputs.resolution,
-        layout: request.inputs.layout,
+        layout: RelocationLayout::from_layout(layout),
+        icf_folded: &layout.icf_folded,
         error: copy_error,
         output,
     };
@@ -334,9 +337,8 @@ fn run_fresh(
                     || placement.out_sec == MERGE_SEC
                     || section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
-                    || (!writer.layout.icf_folded.is_empty()
+                    || (!writer.icf_folded.is_empty()
                         && writer
-                            .layout
                             .icf_folded
                             .contains(&(file_index as u32, section_index as u32)))
                 {

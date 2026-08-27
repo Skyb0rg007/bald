@@ -59,7 +59,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 obj.first_global,
                 resolution.file_globals[job.file as usize],
                 shared_dyn,
-                &layout.outsecs,
+                layout.outsecs,
             );
             write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64);
         }
@@ -71,7 +71,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 job.file,
                 obj,
                 resolution,
-                layout.dynamic.as_ref().map(|d| &d.preemptible),
+                layout.dynamic.as_ref().map(|dynamic| dynamic.preemptible),
                 rela.sym(),
             ) {
                 classify_gotpcrel(

@@ -10,7 +10,7 @@ use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, Layout, MERGE_SEC, Placement};
 use bald_output_apply::apply_relocations;
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_io::copy_bytes;
 use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
@@ -95,6 +95,7 @@ pub fn compress_sections<'link>(
     // the merge path below to assemble their bytes.
     let merge_targets: std::collections::HashSet<u32> =
         layout.merge.iter().map(|fm| fm.outsec).collect();
+    let relocation_layout = RelocationLayout::from_layout(layout);
     let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
     // Phase 1: assemble each candidate's relocated content and deflate it.
     // Purely an immutable read of `layout`.
@@ -132,7 +133,7 @@ pub fn compress_sections<'link>(
             };
             let dst = &mut scratch[rel..rel + job.size as usize];
             copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, src));
-            if apply_relocations(job, dst, obj, resolution, layout, src).is_err() {
+            if apply_relocations(job, dst, obj, resolution, &relocation_layout, src).is_err() {
                 ok = false;
                 break;
             }

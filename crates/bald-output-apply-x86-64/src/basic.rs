@@ -66,7 +66,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 obj.first_global,
                 resolution.file_globals[job.file as usize],
                 shared_dyn,
-                &layout.outsecs,
+                layout.outsecs,
             );
             let v = sv + a - p;
             check_i32(v)

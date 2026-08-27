@@ -16,11 +16,11 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::*;
 use bald_input_types::ObjectFile;
-use bald_layout_types::{DEFERRED_VALUE, GotEntry, Layout};
+use bald_layout_types::{DEFERRED_VALUE, GotEntry};
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, RelocationLayout};
 
 fn read16(b: &[u8], o: usize) -> u32 {
     u16::from_le_bytes([b[o], b[o + 1]]) as u32
@@ -144,7 +144,7 @@ pub fn apply_section<'link>(
     dst: &mut [u8],
     obj: &ObjectFile<'link>,
     resolution: &Resolution<'link>,
-    layout: &Layout<'link>,
+    layout: &RelocationLayout<'_, 'link>,
     input: &'link [u8],
 ) -> Result<()> {
     let shndx = job.shndx as usize;
@@ -190,12 +190,12 @@ pub fn apply_section<'link>(
     // can bind (and interpose) it; everything else resolves straight to the
     // definition. Mirrors the aarch64 apply and the CALL_PLT scan decision.
     let call_target = |idx: u32| -> Result<i64> {
-        if let Some(d) = &layout.dynamic {
+        if let Some(dynamic) = layout.dynamic.as_ref() {
             let i = idx as usize;
-            if d.shared && i >= obj.first_global {
+            if dynamic.shared && i >= obj.first_global {
                 let gidx = resolution.file_globals[job.file as usize][i - obj.first_global];
-                if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
-                    return Ok(d.plt_addr(&layout.outsecs, gidx) as i64);
+                if dynamic.preemptible.contains(&gidx) && dynamic.plt_map.contains_key(&gidx) {
+                    return Ok(dynamic.plt_addr(layout.outsecs, gidx) as i64);
                 }
             }
         }

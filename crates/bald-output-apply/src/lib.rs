@@ -10,10 +10,9 @@ use anyhow::{Result, bail};
 
 use bald_elf::*;
 use bald_input_types::ObjectFile;
-use bald_layout_types::Layout;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
-use bald_output_apply_types::Job;
+use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
@@ -52,7 +51,7 @@ pub fn apply_relocations<'link>(
     dst: &mut [u8],
     obj: &ObjectFile<'link>,
     resolution: &Resolution<'link>,
-    layout: &Layout<'link>,
+    layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
     // riscv64 processes a section as a unit (its PC-relative low parts must
@@ -87,7 +86,7 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     dst: &mut [u8],
     obj: &ObjectFile<'link>,
     resolution: &Resolution<'link>,
-    layout: &Layout<'link>,
+    layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
     let shndx = job.shndx as usize;
@@ -99,14 +98,14 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     let tp = layout.tp_addr as i64;
     // PLT routing applies only when emitting a shared library; hoist the
     // Option + flag probe out of the per-relocation PC32/PLT32 arm.
-    let shared_dyn = layout.dynamic.as_ref().filter(|d| d.shared);
+    let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
-    let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
+    let dtp = layout.tls_vaddr as i64;
     let merge_layout = merge::MergeLayout {
-        placements: &layout.placements,
-        merge: &layout.merge,
-        outsecs: &layout.outsecs,
+        placements: layout.placements,
+        merge: layout.merge,
+        outsecs: layout.outsecs,
     };
 
     let mut merge_state = MergeState::new();

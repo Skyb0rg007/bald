@@ -9,8 +9,8 @@ use bald_elf::*;
 use bald_elf_abi::Rela;
 use bald_input_types::ObjectFile;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DynInfo, GotEntry, Layout};
-use bald_output_apply_types::Job;
+use bald_layout_types::GotEntry;
+use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_output_apply_util::reloc_width;
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
@@ -32,7 +32,7 @@ fn got_addr_offset(
     file: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
-    layout: &Layout,
+    layout: &RelocationLayout<'_, '_>,
     sym_idx: usize,
 ) -> Result<u64> {
     if sym_idx >= obj.first_global {
@@ -52,7 +52,7 @@ fn preemptible_plt_target(
     sym_idx: usize,
     first_global: usize,
     file_globals: &[u32],
-    dynamic: Option<&DynInfo>,
+    dynamic: Option<&DynamicLayout<'_>>,
     outsecs: &[OutputSection],
 ) -> i64 {
     let Some(dynamic) = dynamic else {
@@ -77,10 +77,10 @@ pub struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
     pub resolution: &'a Resolution<'link>,
-    pub layout: &'a Layout<'link>,
+    pub layout: &'a RelocationLayout<'a, 'link>,
     pub src: &'link [u8],
     pub rela: &'a Rela,
-    pub shared_dyn: Option<&'a DynInfo>,
+    pub shared_dyn: Option<&'a DynamicLayout<'a>>,
     pub off: usize,
     pub rtype: u32,
     pub sym_idx: usize,

@@ -5,8 +5,8 @@ use anyhow::Result;
 use bald_elf::*;
 use bald_elf_abi::Rela;
 use bald_input_types::ObjectFile;
-use bald_layout_types::{DynInfo, GlobalSet, GotEntry, Layout};
-use bald_output_apply_types::Job;
+use bald_layout_types::GotEntry;
+use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
@@ -16,9 +16,9 @@ pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
     pub resolution: &'a Resolution<'link>,
-    pub layout: &'a Layout<'link>,
+    pub layout: &'a RelocationLayout<'a, 'link>,
     pub rela: &'a Rela,
-    pub shared_dyn: Option<&'a DynInfo>,
+    pub shared_dyn: Option<&'a DynamicLayout<'a>>,
     pub off: usize,
     pub rtype: u32,
     pub sym_idx: usize,
@@ -65,23 +65,18 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
         | R_AARCH64_TLSDESC_ADD_LO12
         | R_AARCH64_TLSDESC_CALL => {
             let target = got_target(job.file, obj, resolution, rela.sym())?;
-            let empty = GlobalSet::default();
-            let preemptible = layout
-                .dynamic
-                .as_ref()
-                .map(|dynamic| &dynamic.preemptible)
-                .unwrap_or(&empty);
             if layout.shared {
                 Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(target)))
-            } else if bald_reloc::interposable_gidx(
-                job.file,
-                obj,
-                resolution,
-                preemptible,
-                rela.sym(),
-            )
-            .is_some()
-            {
+            } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
+                bald_reloc::interposable_gidx(
+                    job.file,
+                    obj,
+                    resolution,
+                    dynamic.preemptible,
+                    rela.sym(),
+                )
+                .is_some()
+            }) {
                 Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target)))
             } else {
                 None
@@ -99,7 +94,7 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
     {
         let global = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
         if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
-            branch_symbol = dynamic.plt_addr(&layout.outsecs, global) as i64;
+            branch_symbol = dynamic.plt_addr(layout.outsecs, global) as i64;
             branch_addend = 0;
         }
     }
