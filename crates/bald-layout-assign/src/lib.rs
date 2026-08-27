@@ -8,7 +8,7 @@ use bald_elf::{
 };
 use bald_elf_abi::Sym;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
-use bald_input_types::{FileId, FileRef, GlobalId, SymbolId};
+use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SymbolId};
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::prepare;
@@ -25,8 +25,6 @@ use bald_layout_types::{
     MERGE_SEC, SymChunk,
 };
 use bald_resolve_types::{Definition, Resolution};
-
-pub type SectionFold = ((u32, u32), (u32, u32));
 
 #[derive(Clone, Copy)]
 pub struct AssignInputs<'a, 'opts, 'link> {

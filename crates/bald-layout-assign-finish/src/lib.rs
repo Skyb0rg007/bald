@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::{Rela, Sym};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
     PreparedSynthetic,
@@ -13,8 +13,6 @@ use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_options::Options;
 use bald_layout_types::{Deletions, GotTarget, Layout, SymChunk, SymtabPlan};
 use bald_resolve_types::Resolution;
-
-pub type SectionFold = ((u32, u32), (u32, u32));
 
 pub struct FinishInputs<'a, 'opts, 'link> {
     pub files: &'a [FileRef<'link>],
@@ -187,7 +185,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         arch,
         e_flags: opts.e_flags,
         gnu_osabi: opts.gnu_osabi,
-        icf_folded: folds.iter().map(|&(fs, _)| fs).collect(),
+        icf_folded: folds.iter().map(|fold| fold.removed()).collect(),
         outsecs,
         order,
         placements,

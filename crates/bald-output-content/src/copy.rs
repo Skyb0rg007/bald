@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use anyhow::{Result, bail};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::apply_relocations;
@@ -23,7 +23,7 @@ struct JobWriter<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: RelocationLayout<'a, 'link>,
-    icf_folded: &'a rustc_hash::FxHashSet<(u32, u32)>,
+    icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     error: &'a Mutex<Option<anyhow::Error>>,
     output: SharedMut<'a, u8>,
 }
@@ -331,7 +331,7 @@ fn run_fresh(
                     || (!writer.icf_folded.is_empty()
                         && writer
                             .icf_folded
-                            .contains(&(file_index as u32, section_index as u32)))
+                            .contains(&InputSectionId::from_usize(file_index, section_index)))
                 {
                     continue;
                 }

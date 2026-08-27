@@ -4,7 +4,7 @@ mod got;
 mod merge;
 
 use anyhow::Result;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::MergeWriteGroup;
 use bald_layout_types::Layout;
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -39,7 +39,7 @@ pub struct CopyInputs<'a, 'link> {
 #[derive(Clone, Copy)]
 pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
-    icf_folded: &'a rustc_hash::FxHashSet<(u32, u32)>,
+    icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     merge_inputs: &'a [(u32, u32)],
     merge_writes: &'a [MergeWriteGroup],
     veneers: &'a [(u64, u64)],

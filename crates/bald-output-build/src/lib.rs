@@ -6,7 +6,7 @@ use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SH
 use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{Deletions, Layout, Placement};
 use bald_output_apply::apply_relocations;
@@ -247,7 +247,7 @@ pub fn compress_sections<'link>(
 pub struct JobLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
-    pub icf_folded: &'a rustc_hash::FxHashSet<(u32, u32)>,
+    pub icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     pub deletions: &'a Deletions,
 }
 
@@ -291,7 +291,9 @@ pub fn build_jobs<'link>(
                     // --icf: a folded placement aliases its representative's
                     // range; the representative's job writes the bytes.
                     || (!layout.icf_folded.is_empty()
-                        && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
+                        && layout
+                            .icf_folded
+                            .contains(&InputSectionId::from_usize(file_idx, shndx)))
                 {
                     continue;
                 }

@@ -24,7 +24,7 @@ use bald_elf::{
     STT_SECTION,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionFold, SectionId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -36,8 +36,7 @@ pub enum IcfMode {
     All,
 }
 
-/// (folded (file, shndx)) -> (representative (file, shndx)).
-pub type Folds = Vec<((u32, u32), (u32, u32))>;
+pub type Folds = Vec<SectionFold>;
 
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
@@ -85,19 +84,18 @@ enum Target {
     /// fragment) — mirroring the real merge-apply, so two clones
     /// referencing equal string literals in per-function str1.1 sections
     /// tokenize identically.
-    Merge(u32, u32, u64, u64),
+    Merge(InputSectionId, u64, u64),
 }
 
 struct Cand {
-    file: u32,
-    shndx: u32,
+    section: InputSectionId,
     /// The function's associated .gcc_except_table section, when one
     /// exists. Byte-identical functions catching DIFFERENT types differ
     /// only here (the typeinfo lives in the LSDA, not the code) — folding
     /// across that difference silently rewrites catch behavior, so the
     /// LSDA is part of the identity: its bytes and relocation targets
     /// join the digest, the refinement, and the exact verify.
-    lsda: Option<u32>,
+    lsda: Option<SectionId>,
     /// FDEs attributed to this section (usually one). Their CFI opcodes
     /// and CIE join the digest and the exact verify.
     fdes: Vec<FdeRef>,
@@ -152,7 +150,7 @@ fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
 /// unwind — so the CFI opcodes join the fold identity.
 #[derive(Clone, Copy)]
 struct FdeRef {
-    eh_shndx: u32,
+    eh_shndx: SectionId,
     off: u32,
     len: u32,
     cie_off: u32,
@@ -164,8 +162,8 @@ struct FdeRef {
 /// Files whose .eh_frame does not parse cleanly return None — their
 /// sections are then ineligible (an FDE we cannot attribute could belong
 /// to any of them).
-fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
-    let mut map: FxHashMap<u32, Vec<FdeRef>> = FxHashMap::default();
+fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> {
+    let mut map: FxHashMap<SectionId, Vec<FdeRef>> = FxHashMap::default();
     for (ei, shdr) in obj.sections.iter().enumerate() {
         if shdr.sh_type != SHT_PROGBITS
             || shdr.sh_size == 0
@@ -206,13 +204,15 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
                     return None;
                 }
                 let target = obj.sym_real_shndx(si)?;
-                map.entry(target).or_default().push(FdeRef {
-                    eh_shndx: ei as u32,
-                    off: pos as u32,
-                    len: 4 + len,
-                    cie_off,
-                    cie_len,
-                });
+                map.entry(SectionId::from_u32(target))
+                    .or_default()
+                    .push(FdeRef {
+                        eh_shndx: SectionId::from_usize(ei),
+                        off: pos as u32,
+                        len: 4 + len,
+                        cie_off,
+                        cie_len,
+                    });
             }
             pos = rec_end;
         }
@@ -226,11 +226,11 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
 /// and delta both match — never by suffix (bald does not suffix-merge).
 fn merge_fragment<'link>(
     obj: &ObjectFile<'link>,
-    shndx: u32,
+    shndx: SectionId,
     off: u64,
 ) -> Option<(&'link [u8], u64)> {
-    let shdr = obj.sections.get(shndx as usize)?;
-    let bytes = obj.section_bytes(shndx as usize).ok()?;
+    let shdr = obj.sections.get(shndx.index())?;
+    let bytes = obj.section_bytes(shndx.index()).ok()?;
     let off = off as usize;
     if off >= bytes.len() {
         return None;
@@ -251,17 +251,17 @@ fn merge_fragment<'link>(
 }
 
 struct CandidateLocations {
-    ids: FxHashMap<(u32, u32), u32>,
-    order: Vec<(u32, u32)>,
+    ids: FxHashMap<InputSectionId, u32>,
+    order: Vec<InputSectionId>,
 }
 
 fn collect_candidates(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     mode: IcfMode,
-    keep_unique: &rustc_hash::FxHashSet<(u32, u32)>,
+    keep_unique: &rustc_hash::FxHashSet<InputSectionId>,
 ) -> CandidateLocations {
-    let per_file: Vec<Vec<u32>> = files
+    let per_file: Vec<Vec<SectionId>> = files
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
@@ -302,19 +302,20 @@ fn collect_candidates(
                         && !dead.is_some_and(|d| d[*si])
                         // --keep-unique: named as something that must not
                         // share an address with an identical twin.
-                        && !keep_unique.contains(&(fi as u32, *si as u32))
+                        && !keep_unique.contains(&InputSectionId::from_usize(fi, *si))
                         && !sig.as_ref().is_some_and(|g| g[*si])
                 })
-                .map(|(si, _)| si as u32)
+                .map(|(si, _)| SectionId::from_usize(si))
                 .collect()
         })
         .collect();
-    let mut cand_id: FxHashMap<(u32, u32), u32> = FxHashMap::default();
-    let mut order: Vec<(u32, u32)> = Vec::new();
+    let mut cand_id: FxHashMap<InputSectionId, u32> = FxHashMap::default();
+    let mut order: Vec<InputSectionId> = Vec::new();
     for (fi, secs) in per_file.iter().enumerate() {
         for &si in secs {
-            cand_id.insert((fi as u32, si), order.len() as u32);
-            order.push((fi as u32, si));
+            let section = InputSectionId::new(FileId::from_usize(fi), si);
+            cand_id.insert(section, order.len() as u32);
+            order.push(section);
         }
     }
     CandidateLocations {
@@ -326,16 +327,16 @@ fn collect_candidates(
 /// Map `.gcc_except_table.<suffix>` sections back to their matching
 /// `.text.<suffix>` candidate. A bare exception table makes a bare `.text`
 /// unattributable and therefore ineligible for folding.
-fn lsda_indexes<'link>(files: &[FileRef<'link>]) -> Vec<(FxHashMap<&'link [u8], u32>, bool)> {
+fn lsda_indexes<'link>(files: &[FileRef<'link>]) -> Vec<(FxHashMap<&'link [u8], SectionId>, bool)> {
     files
         .par_iter()
         .map(|obj| {
-            let mut map: FxHashMap<&'link [u8], u32> = FxHashMap::default();
+            let mut map: FxHashMap<&'link [u8], SectionId> = FxHashMap::default();
             let mut bare = false;
             for (si, section) in obj.sections.iter().enumerate() {
                 let name = obj.section_name(section);
                 if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
-                    map.insert(suffix, si as u32);
+                    map.insert(suffix, SectionId::from_usize(si));
                 } else if name == b".gcc_except_table" {
                     bare = true;
                 }
@@ -348,15 +349,15 @@ fn lsda_indexes<'link>(files: &[FileRef<'link>]) -> Vec<(FxHashMap<&'link [u8], 
 struct CandidateContext<'a> {
     files: &'a [FileRef<'a>],
     resolution: &'a Resolution<'a>,
-    candidate_ids: &'a FxHashMap<(u32, u32), u32>,
-    fde_indexes: &'a [Option<FxHashMap<u32, Vec<FdeRef>>>],
-    lsda_indexes: &'a [(FxHashMap<&'a [u8], u32>, bool)],
+    candidate_ids: &'a FxHashMap<InputSectionId, u32>,
+    fde_indexes: &'a [Option<FxHashMap<SectionId, Vec<FdeRef>>>],
+    lsda_indexes: &'a [(FxHashMap<&'a [u8], SectionId>, bool)],
     arch: Arch,
 }
 
 fn relocation_target(
     context: &CandidateContext<'_>,
-    file: u32,
+    file: FileId,
     obj: &ObjectFile,
     rela: &Rela,
 ) -> Option<Target> {
@@ -370,24 +371,21 @@ fn relocation_target(
     let section_target = if symbol_index < obj.first_global {
         match obj.sym_real_shndx(symbol_index) {
             Some(section) => Ok((
-                file,
-                section,
+                InputSectionId::new(file, SectionId::from_u32(section)),
                 symbol.st_value,
                 symbol.sym_type() == STT_SECTION,
             )),
             None => Err(h(h(2, symbol.st_value), addend)),
         }
     } else {
-        let global =
-            context.resolution.file_globals[file as usize][symbol_index - obj.first_global];
+        let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
         match context.resolution.globals[global as usize].def {
             Definition::Section(reference) => {
                 let defining_object = &context.files[reference.file.index()];
                 let defining_symbol = &defining_object.symbols[reference.sym.index()];
                 match defining_object.sym_real_shndx(reference.sym.index()) {
                     Some(section) => Ok((
-                        reference.file.get(),
-                        section,
+                        InputSectionId::new(reference.file, SectionId::from_u32(section)),
                         defining_symbol.st_value,
                         defining_symbol.sym_type() == STT_SECTION,
                     )),
@@ -399,13 +397,13 @@ fn relocation_target(
     };
 
     Some(match section_target {
-        Ok((target_file, target_section, value, is_section)) => {
+        Ok((target, value, is_section)) => {
             let anchor = value.wrapping_add(addend);
-            match context.candidate_ids.get(&(target_file, target_section)) {
+            match context.candidate_ids.get(&target) {
                 Some(&candidate) => Target::Cand(candidate, anchor),
                 None => {
                     let section =
-                        &context.files[target_file as usize].sections[target_section as usize];
+                        &context.files[target.file().index()].sections[target.section().index()];
                     if section.sh_flags & SHF_MERGE != 0 {
                         // Named symbol: fragment at st_value, addend is the
                         // addressing correction. Section symbol: addend
@@ -415,10 +413,13 @@ fn relocation_target(
                         } else {
                             (value, addend)
                         };
-                        Target::Merge(target_file, target_section, fragment_offset, extra)
+                        Target::Merge(target, fragment_offset, extra)
                     } else {
                         Target::Stable(h(
-                            h(h(1, target_file as u64), target_section as u64),
+                            h(
+                                h(1, target.file().get() as u64),
+                                target.section().get() as u64,
+                            ),
                             anchor,
                         ))
                     }
@@ -431,14 +432,14 @@ fn relocation_target(
 
 fn hash_relocation_stream(
     context: &CandidateContext<'_>,
-    file: u32,
+    file: FileId,
     obj: &ObjectFile,
-    section: u32,
+    section: SectionId,
     seed: &mut u64,
     targets: &mut Vec<Target>,
 ) -> Option<()> {
-    let bytes = obj.section_bytes(section as usize).ok()?;
-    let relas = obj.relas_for(section as usize).ok()?;
+    let bytes = obj.section_bytes(section.index()).ok()?;
+    let relas = obj.relas_for(section.index()).ok()?;
     *seed = h(*seed, bytes.len() as u64);
     let mut position = 0usize;
     targets.reserve(relas.len());
@@ -495,19 +496,21 @@ fn hash_cfi_record(
 
 fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Option<()> {
     for fde in fdes {
-        let bytes = obj.section_bytes(fde.eh_shndx as usize).ok()?;
-        let relas = obj.relas_for(fde.eh_shndx as usize).ok()?;
+        let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
+        let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
         hash_cfi_record(seed, bytes, relas, arch, fde.off, fde.len, true);
         hash_cfi_record(seed, bytes, relas, arch, fde.cie_off, fde.cie_len, false);
     }
     Some(())
 }
 
-fn build_candidate(context: &CandidateContext<'_>, file: u32, section: u32) -> Option<Cand> {
-    let obj = &context.files[file as usize];
-    let section_header = &obj.sections[section as usize];
+fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> Option<Cand> {
+    let file = section.file();
+    let input = section.section();
+    let obj = &context.files[file.index()];
+    let section_header = &obj.sections[input.index()];
     let name = obj.section_name(section_header);
-    let (lsdas, has_bare_lsda) = &context.lsda_indexes[file as usize];
+    let (lsdas, has_bare_lsda) = &context.lsda_indexes[file.index()];
     let lsda = match name.strip_prefix(b".text.") {
         Some(suffix) => lsdas.get(suffix).copied(),
         None if name == b".text" && *has_bare_lsda => return None,
@@ -518,18 +521,17 @@ fn build_candidate(context: &CandidateContext<'_>, file: u32, section: u32) -> O
     // must never share a class.
     seed = h(seed, section_header.sh_flags & SHF_EXECINSTR);
     let mut targets = Vec::new();
-    for stream in [Some(section), lsda].into_iter().flatten() {
+    for stream in [Some(input), lsda].into_iter().flatten() {
         hash_relocation_stream(context, file, obj, stream, &mut seed, &mut targets)?;
     }
-    let fdes = context.fde_indexes[file as usize]
+    let fdes = context.fde_indexes[file.index()]
         .as_ref()?
-        .get(&section)
+        .get(&input)
         .cloned()
         .unwrap_or_default();
     hash_cfi(obj, &fdes, context.arch, &mut seed)?;
     Some(Cand {
-        file,
-        shndx: section,
+        section,
         lsda,
         fdes,
         seed,
@@ -561,8 +563,12 @@ fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>]) -> Vec<u64> {
                             h(h(class, classes[target as usize]), offset)
                         }
                         Target::Stable(stable) => h(class, stable),
-                        Target::Merge(file, section, offset, extra) => {
-                            match merge_fragment(files[file as usize], section, offset) {
+                        Target::Merge(section, offset, extra) => {
+                            match merge_fragment(
+                                files[section.file().index()],
+                                section.section(),
+                                offset,
+                            ) {
                                 Some((fragment, delta)) => {
                                     let fragment_hash = fragment
                                         .iter()
@@ -591,21 +597,21 @@ fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>]) -> Vec<u64> {
 
 fn streams_equal(
     left: &ObjectFile,
-    left_section: u32,
+    left_section: SectionId,
     right: &ObjectFile,
-    right_section: u32,
+    right_section: SectionId,
     arch: Arch,
 ) -> bool {
     let (left_bytes, right_bytes) = match (
-        left.section_bytes(left_section as usize),
-        right.section_bytes(right_section as usize),
+        left.section_bytes(left_section.index()),
+        right.section_bytes(right_section.index()),
     ) {
         (Ok(left), Ok(right)) => (left, right),
         _ => return false,
     };
     let (left_relas, right_relas) = match (
-        left.relas_for(left_section as usize),
-        right.relas_for(right_section as usize),
+        left.relas_for(left_section.index()),
+        right.relas_for(right_section.index()),
     ) {
         (Ok(left), Ok(right)) => (left, right),
         _ => return false,
@@ -638,8 +644,8 @@ fn masked_cfi_record(
     is_fde: bool,
     arch: Arch,
 ) -> Option<Vec<u8>> {
-    let bytes = obj.section_bytes(fde.eh_shndx as usize).ok()?;
-    let relas = obj.relas_for(fde.eh_shndx as usize).ok()?;
+    let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
+    let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
     let start = offset as usize;
     let end = (start + len as usize).min(bytes.len());
     let mut masked = Vec::new();
@@ -672,13 +678,21 @@ fn targets_equal(files: &[FileRef], classes: &[u64], left: &Target, right: &Targ
             classes[*left as usize] == classes[*right as usize] && left_offset == right_offset
         }
         (
-            Target::Merge(left_file, left_section, left_offset, left_extra),
-            Target::Merge(right_file, right_section, right_offset, right_extra),
+            Target::Merge(left_section, left_offset, left_extra),
+            Target::Merge(right_section, right_offset, right_extra),
         ) => {
             left_extra == right_extra
                 && match (
-                    merge_fragment(files[*left_file as usize], *left_section, *left_offset),
-                    merge_fragment(files[*right_file as usize], *right_section, *right_offset),
+                    merge_fragment(
+                        files[left_section.file().index()],
+                        left_section.section(),
+                        *left_offset,
+                    ),
+                    merge_fragment(
+                        files[right_section.file().index()],
+                        right_section.section(),
+                        *right_offset,
+                    ),
                 ) {
                     (Some((left, left_delta)), Some((right, right_delta))) => {
                         left == right && left_delta == right_delta
@@ -701,10 +715,10 @@ fn candidates_equal(
 ) -> bool {
     let left = candidates[left_index as usize].as_ref().unwrap();
     let right = candidates[right_index as usize].as_ref().unwrap();
-    let left_object = &files[left.file as usize];
-    let right_object = &files[right.file as usize];
-    let left_section = &left_object.sections[left.shndx as usize];
-    let right_section = &right_object.sections[right.shndx as usize];
+    let left_object = &files[left.section.file().index()];
+    let right_object = &files[right.section.file().index()];
+    let left_section = &left_object.sections[left.section.section().index()];
+    let right_section = &right_object.sections[right.section.section().index()];
     if left_section.sh_size != right_section.sh_size
         || left_section.sh_addralign != right_section.sh_addralign
         || (left_section.sh_flags ^ right_section.sh_flags) & SHF_EXECINSTR != 0
@@ -713,7 +727,13 @@ fn candidates_equal(
     {
         return false;
     }
-    if !streams_equal(left_object, left.shndx, right_object, right.shndx, arch) {
+    if !streams_equal(
+        left_object,
+        left.section.section(),
+        right_object,
+        right.section.section(),
+        arch,
+    ) {
         return false;
     }
     if let (Some(left_lsda), Some(right_lsda)) = (left.lsda, right.lsda)
@@ -773,7 +793,7 @@ fn candidates_equal(
 
 fn collect_folds(
     files: &[FileRef],
-    order: &[(u32, u32)],
+    order: &[InputSectionId],
     candidates: &[Option<Cand>],
     classes: &[u64],
     arch: Arch,
@@ -796,7 +816,10 @@ fn collect_folds(
         let representative = members[0];
         for &index in &members[1..] {
             if candidates_equal(files, candidates, classes, arch, representative, index) {
-                folds.push((order[index as usize], order[representative as usize]));
+                folds.push(SectionFold::new(
+                    order[index as usize],
+                    order[representative as usize],
+                ));
             }
         }
     }
@@ -811,7 +834,7 @@ pub fn compute(
     arch: Arch,
     // --keep-unique: sections that must keep their own address, whatever
     // they are identical to.
-    keep_unique: &rustc_hash::FxHashSet<(u32, u32)>,
+    keep_unique: &rustc_hash::FxHashSet<InputSectionId>,
 ) -> Folds {
     if mode == IcfMode::None {
         return Vec::new();
@@ -823,7 +846,7 @@ pub fn compute(
     // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
     // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
     // its presence makes the file's monolithic ".text" ineligible.
-    let fde_indexes: Vec<Option<FxHashMap<u32, Vec<FdeRef>>>> =
+    let fde_indexes: Vec<Option<FxHashMap<SectionId, Vec<FdeRef>>>> =
         files.par_iter().map(|obj| fde_index(obj)).collect();
     let lsda_indexes = lsda_indexes(files);
     let context = CandidateContext {
@@ -837,7 +860,7 @@ pub fn compute(
     let candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
-        .map(|&(file, section)| build_candidate(&context, file, section))
+        .map(|&section| build_candidate(&context, section))
         .collect();
     let classes = refine_classes(files, &candidates);
     collect_folds(files, &locations.order, &candidates, &classes, arch)

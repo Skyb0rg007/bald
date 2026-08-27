@@ -6,7 +6,7 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
 use bald_layout_types::{Deletions, Placement};
 
@@ -15,20 +15,20 @@ use bald_layout_types::{Deletions, Placement};
 /// `--symbol-ordering-file` and the call-graph sort end here: they differ
 /// only in how the list is arrived at.
 pub fn place_first(
-    wanted: &[(u32, u32)],
+    wanted: &[InputSectionId],
     files: &[FileRef],
     deletions: &Deletions,
     placements: &mut [&mut [Placement]],
     outsecs: &mut [OutputSection],
 ) {
-    let mut rank: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+    let mut rank: FxHashMap<InputSectionId, usize> = FxHashMap::default();
     let mut touched: Vec<OutputSectionId> = Vec::new();
-    for (i, &(fi, shndx)) in wanted.iter().enumerate() {
-        let p = &placements[fi as usize][shndx as usize];
+    for (i, &section) in wanted.iter().enumerate() {
+        let p = &placements[section.file().index()][section.section().index()];
         let Some(output_section) = p.out_sec.output_section() else {
             continue;
         };
-        rank.insert((fi, shndx), i);
+        rank.insert(section, i);
         if !touched.contains(&output_section) {
             touched.push(output_section);
         }
@@ -38,14 +38,14 @@ pub fn place_first(
     }
     // Every contribution to those sections, in the order they have now: one
     // pass over the placements, taken only for a link that asked for this.
-    let mut members: FxHashMap<OutputSectionId, Vec<(u64, u32, u32)>> =
+    let mut members: FxHashMap<OutputSectionId, Vec<(u64, InputSectionId)>> =
         touched.iter().map(|&s| (s, Vec::new())).collect();
     for (fi, file) in placements.iter().enumerate() {
         for (shndx, p) in file.iter().enumerate() {
             if let Some(output_section) = p.out_sec.output_section()
                 && let Some(list) = members.get_mut(&output_section)
             {
-                list.push((p.offset, fi as u32, shndx as u32));
+                list.push((p.offset, InputSectionId::from_usize(fi, shndx)));
             }
         }
     }
@@ -53,27 +53,27 @@ pub fn place_first(
         let mut list = members.remove(&out_idx).unwrap();
         // Named sections first in the requested order, then everything else
         // exactly as it was.
-        list.sort_by_key(|&(off, fi, shndx)| {
+        list.sort_by_key(|&(off, section)| {
             (
-                rank.get(&(fi, shndx)).copied().unwrap_or(usize::MAX),
+                rank.get(&section).copied().unwrap_or(usize::MAX),
                 off,
-                fi,
-                shndx,
+                section,
             )
         });
         let mut size = 0u64;
-        for &(_, fi, shndx) in &list {
-            let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
-            let sec_size = sec_size - deletions.total(fi, shndx);
+        for &(_, section) in &list {
+            let file = section.file();
+            let input = section.section();
+            let (sec_size, a) = files[file.index()].section_geometry(input.index());
+            let sec_size = sec_size - deletions.total(file.get(), input.get());
             size = align_up(size, a);
-            placements[fi as usize][shndx as usize].offset = size;
+            placements[file.index()][input.index()].offset = size;
             size += sec_size;
         }
         outsecs[out_idx.index()].size = size;
     }
 }
 
-pub type InputSectionId = (u32, u32);
 pub type CallGraphEdge = (InputSectionId, InputSectionId, u64);
 
 /// The call graph over input SECTIONS, aggregated from every source the link
@@ -99,19 +99,25 @@ pub fn collect_call_graph(
             let slot = sym - obj.first_global;
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
             match resolution.globals.get(gidx as usize)?.def {
-                bald_resolve_types::Definition::Section(r) => (r.file.index(), r.sym.index()),
+                bald_resolve_types::Definition::Section(r) => r,
                 _ => return None,
             }
         } else {
-            (file, sym)
+            bald_resolve_types::SymRef {
+                file: FileId::from_usize(file),
+                sym: SymbolId::from_usize(sym),
+            }
         };
-        let shndx = files[sym_ref.0].sym_real_shndx(sym_ref.1)?;
-        Some((sym_ref.0 as u32, shndx))
+        let shndx = files[sym_ref.file.index()].sym_real_shndx(sym_ref.sym.index())?;
+        Some(InputSectionId::new(
+            sym_ref.file,
+            SectionId::from_u32(shndx),
+        ))
     };
     let live = |sec: InputSectionId| -> bool {
         placements
-            .get(sec.0 as usize)
-            .and_then(|f| f.get(sec.1 as usize))
+            .get(sec.file().index())
+            .and_then(|f| f.get(sec.section().index()))
             .is_some_and(|p| p.out_sec.output_section().is_some())
     };
     let mut edges: FxHashMap<(InputSectionId, InputSectionId), u64> = FxHashMap::default();
@@ -186,7 +192,7 @@ pub fn collect_call_graph(
             match resolution.lookup(name.as_bytes())?.def {
                 bald_resolve_types::Definition::Section(r) => {
                     let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
-                    Some((r.file.get(), shndx))
+                    Some(InputSectionId::new(r.file, SectionId::from_u32(shndx)))
                 }
                 _ => None,
             }
@@ -219,7 +225,7 @@ pub fn write_symbol_order(
             && let Some(shndx) = files[r.file.index()].sym_real_shndx(r.sym.index())
         {
             by_section
-                .entry((r.file.get(), shndx))
+                .entry(InputSectionId::new(r.file, SectionId::from_u32(shndx)))
                 .or_default()
                 .push(global.name);
         }

@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 
 use bald_elf::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_storage::LinkStorage;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign::assign_addresses;
 #[cfg(test)]
 use bald_layout_assign_sections::validate_elf_program_header_count;
@@ -28,9 +28,6 @@ fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, '
         tp_addr: layout.tp_addr,
     }
 }
-
-pub type InputSectionId = (u32, u32);
-pub type SectionFold = (InputSectionId, InputSectionId);
 
 /// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
@@ -461,9 +458,11 @@ fn build<'link>(
     // folded placement with its representative's, so address assignment,
     // symbol values, and the symtab writers need no fold awareness at all.
     // Representatives are never themselves folded, so order is free.
-    for &((f, s), (rf, rs)) in folds {
-        let rep = bin.placements[rf as usize][rs as usize];
-        bin.placements[f as usize][s as usize] = rep;
+    for fold in folds {
+        let removed = fold.removed();
+        let representative = fold.representative();
+        let rep = bin.placements[representative.file().index()][representative.section().index()];
+        bin.placements[removed.file().index()][removed.section().index()] = rep;
     }
     assign_addresses(
         bald_layout_assign::AssignInputs {

@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
-use bald_input_types::{DynamicSymbolId, FileId, GlobalId, SymbolId};
+use bald_input_types::{DynamicSymbolId, FileId, GlobalId, InputSectionId, SymbolId};
 
 pub const BASE_ADDR: u64 = 0x40_0000;
 pub const PAGE: u64 = 0x1000;
@@ -728,7 +728,7 @@ pub struct Layout<'link> {
     /// ALIAS the representative's (symbol values resolve there), so the
     /// copy-job builder must skip them — the representative writes the
     /// bytes once.
-    pub icf_folded: rustc_hash::FxHashSet<(u32, u32)>,
+    pub icf_folded: rustc_hash::FxHashSet<InputSectionId>,
     pub segments: Vec<Segment>,
     pub got: GotTable,
     pub got_sec: Option<u32>,

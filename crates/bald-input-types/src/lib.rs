@@ -96,6 +96,41 @@ impl InputSectionId {
 
 const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSectionId>()];
 
+/// One identical-code-fold decision: `removed` is discarded and all of its
+/// references are redirected to `representative`.
+///
+/// A named record makes the direction impossible to reverse accidentally at
+/// the layout boundary while retaining the old four-word representation.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionFold {
+    removed: InputSectionId,
+    representative: InputSectionId,
+}
+
+impl SectionFold {
+    #[inline]
+    pub const fn new(removed: InputSectionId, representative: InputSectionId) -> Self {
+        Self {
+            removed,
+            representative,
+        }
+    }
+
+    #[inline]
+    pub const fn removed(self) -> InputSectionId {
+        self.removed
+    }
+
+    #[inline]
+    pub const fn representative(self) -> InputSectionId {
+        self.representative
+    }
+}
+
+const _: [(); std::mem::size_of::<((u32, u32), (u32, u32))>()] =
+    [(); std::mem::size_of::<SectionFold>()];
+
 /// Merge RISC-V processor flags according to the ELF psABI. Capability bits
 /// accumulate, while fields that select an incompatible calling convention
 /// must match. Unknown bits are deliberately treated as ABI selectors: until
