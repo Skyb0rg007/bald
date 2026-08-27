@@ -38,7 +38,7 @@ pub(super) fn classify(
         let global = &resolution.globals[global_index.index()];
         if matches!(global.def, Definition::WeakUndef) {
             if flags.got {
-                info.glob_dat.push(global_index.get());
+                info.glob_dat.push(global_index);
             }
             continue;
         }
@@ -58,7 +58,7 @@ pub(super) fn classify(
             continue;
         }
         if flags.got {
-            info.glob_dat.push(global_index.get());
+            info.glob_dat.push(global_index);
         }
         if policy.shared {
             classify_shared(
@@ -106,10 +106,10 @@ fn classify_shared(
             );
         }
         let index = info.plt_syms.len() as u32;
-        info.plt_map.insert(global_index.get(), index);
-        info.plt_syms.push(global_index.get());
+        info.plt_map.insert(global_index, index);
+        info.plt_syms.push(global_index);
     } else if flags.abs_ref && is_import {
-        info.abs_imports.push(global_index.get());
+        info.abs_imports.push(global_index);
     }
     Ok(())
 }
@@ -127,11 +127,11 @@ fn classify_executable(
                 String::from_utf8_lossy(candidate.name)
             );
         }
-        info.copies.push((candidate.global_index.get(), 0));
+        info.copies.push((candidate.global_index, 0));
     } else {
         let index = info.plt_syms.len() as u32;
-        info.plt_map.insert(candidate.global_index.get(), index);
-        info.plt_syms.push(candidate.global_index.get());
+        info.plt_map.insert(candidate.global_index, index);
+        info.plt_syms.push(candidate.global_index);
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         if candidate.flags.abs_ref || arch == Arch::Riscv64 {

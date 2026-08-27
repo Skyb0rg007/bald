@@ -19,8 +19,8 @@ use bald_resolve_types::{Definition, Resolution};
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
     pub shared: bool,
-    pub plt_map: &'a rustc_hash::FxHashMap<u32, u32>,
-    pub copies: &'a [(u32, u64)],
+    pub plt_map: &'a rustc_hash::FxHashMap<GlobalId, u32>,
+    pub copies: &'a [(GlobalId, u64)],
 }
 /// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
@@ -110,9 +110,7 @@ pub fn base_relative_global(
         // never baked in as a canonical address — a 64-bit reference becomes a
         // symbolic dynamic relocation so pointer equality holds process-wide.
         Definition::Dynamic { .. } => dynamic.is_some_and(|d| {
-            !d.shared
-                && (d.plt_map.contains_key(&gidx.get())
-                    || d.copies.iter().any(|(g, _)| *g == gidx.get()))
+            !d.shared && (d.plt_map.contains_key(&gidx) || d.copies.iter().any(|(g, _)| *g == gidx))
         }),
     }
 }
@@ -388,7 +386,7 @@ pub struct RelrLayout<'view, 'link> {
     pub got_addr: u64,
     pub abs64_sites: &'view [Vec<(u32, u32)>],
     pub global_flags: &'view [u8],
-    pub glob_dat: &'view [u32],
+    pub glob_dat: &'view [GlobalId],
     pub pie: bool,
 }
 
@@ -434,7 +432,7 @@ pub fn relr_addresses(
         let slot_at = layout.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
-                if !layout.glob_dat.contains(&gidx.get())
+                if !layout.glob_dat.contains(&gidx)
                     && layout.global_flags[gidx.index()] & GF_BASE_REL != 0
                 {
                     addrs.push(slot_at);

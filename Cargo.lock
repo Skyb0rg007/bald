@@ -2033,6 +2033,7 @@ name = "bald-output-apply-types"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
  "rustc-hash",

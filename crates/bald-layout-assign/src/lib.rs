@@ -282,12 +282,11 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 // direct references, 0 (GLOB_DAT slot) otherwise.
                 global.value = 0;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
-                    if dynamic.plt_map.contains_key(&(global_index as u32)) {
-                        global.value = dynamic.plt_addr(outsecs, global_index as u32);
-                    } else if let Some(&(_, addr)) = dynamic
-                        .copies
-                        .iter()
-                        .find(|(index, _)| *index == global_index as u32)
+                    let global_id = GlobalId::from_usize(global_index);
+                    if dynamic.plt_map.contains_key(&global_id) {
+                        global.value = dynamic.plt_addr(outsecs, global_id);
+                    } else if let Some(&(_, addr)) =
+                        dynamic.copies.iter().find(|(index, _)| *index == global_id)
                     {
                         global.value = addr;
                     }

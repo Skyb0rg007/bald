@@ -24,12 +24,12 @@ pub(super) fn allocate(
     let mut by_source = FxHashMap::default();
     for index in 0..info.copies.len() {
         let global_index = info.copies[index].0;
-        let metadata = dynamic_metadata(global_index, resolution, effective)
+        let metadata = dynamic_metadata(global_index.get(), resolution, effective)
             .expect("COPY relocation without a dynamic provider");
         debug_assert_ne!(metadata.dso, bald_resolve_types::NO_DSO);
         let source_value = dsos[metadata.dso as usize]
             .defs
-            .get(resolution.globals[global_index as usize].name)
+            .get(resolution.globals[global_index.index()].name)
             .map(|symbol| symbol.value)
             .unwrap_or(0);
         if let Some(&shared_offset) = by_source.get(&(metadata.dso, source_value)) {

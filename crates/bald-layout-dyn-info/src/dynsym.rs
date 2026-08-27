@@ -27,20 +27,18 @@ pub(super) fn build(
     participating_naked: &[GlobalId],
     explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) -> Summary {
-    let copy_set: FxHashSet<u32> = info.copies.iter().map(|(global, _)| *global).collect();
+    let copy_set: FxHashSet<GlobalId> = info.copies.iter().map(|(global, _)| *global).collect();
     let export_set = GlobalSet::from_slice(&info.exports, resolution.globals.len());
     let tail_import = |global: &GlobalId| {
         info.canonical_plts.contains(global)
-            && !copy_set.contains(&global.get())
+            && !copy_set.contains(global)
             && !export_set.contains(global)
     };
     let undefined_imports: Vec<GlobalId> = import_order
         .iter()
         .copied()
         .filter(|global| {
-            !copy_set.contains(&global.get())
-                && !export_set.contains(global)
-                && !tail_import(global)
+            !copy_set.contains(global) && !export_set.contains(global) && !tail_import(global)
         })
         .collect();
     let canonical_imports: Vec<GlobalId> =
@@ -50,11 +48,7 @@ pub(super) fn build(
         .iter()
         .copied()
         .chain(canonical_imports)
-        .chain(
-            info.copies
-                .iter()
-                .map(|(global, _)| GlobalId::from_u32(*global)),
-        )
+        .chain(info.copies.iter().map(|(global, _)| *global))
         .chain(info.exports.iter().copied())
         .collect();
     // Large export tables cache hashes and build their multi-MiB dynstr in

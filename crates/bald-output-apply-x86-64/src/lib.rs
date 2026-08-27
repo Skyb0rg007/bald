@@ -72,8 +72,8 @@ fn preemptible_plt_target(
     else {
         return symbol;
     };
-    if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global.get()) {
-        dynamic.plt_addr(outsecs, global.get()) as i64
+    if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
+        dynamic.plt_addr(outsecs, global) as i64
     } else {
         symbol
     }

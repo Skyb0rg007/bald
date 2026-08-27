@@ -448,8 +448,8 @@ pub struct DynInfo {
     /// be exact.
     pub relacount: u64,
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
-    pub plt_syms: Vec<u32>,
-    pub plt_map: FxHashMap<u32, u32>,
+    pub plt_syms: Vec<GlobalId>,
+    pub plt_map: FxHashMap<GlobalId, u32>,
     /// gidx whose PLT entry an executable publishes as the symbol's dynamic
     /// value (the canonical-PLT protocol). Only imports whose *address* is
     /// taken qualify: to the loader an undefined symbol carrying a non-zero
@@ -457,15 +457,15 @@ pub struct DynInfo {
     /// every other object in the process this executable's stub.
     pub canonical_plts: GlobalSet,
     /// gidx whose GOT slot holds 0 and gets an R_X86_64_GLOB_DAT.
-    pub glob_dat: Vec<u32>,
+    pub glob_dat: Vec<GlobalId>,
     /// (gidx, assigned .bss address) per R_X86_64_COPY.
-    pub copies: Vec<(u32, u64)>,
+    pub copies: Vec<(GlobalId, u64)>,
     /// gidx per exported defined global (shared libraries): DEFINED dynsym
     /// entries at the tail. Empty for executables.
     pub exports: Vec<GlobalId>,
     /// gidx per import needing only a bare UNDEF dynsym entry (target of a
     /// symbolic R_X86_64_64 in a shared library).
-    pub abs_imports: Vec<u32>,
+    pub abs_imports: Vec<GlobalId>,
     /// gidx per dynsym entry (dynsym index = position + 1).
     pub dynsyms: Vec<GlobalId>,
     /// Sparse (type, size) corrections for undefined dynsyms whose actual
@@ -663,7 +663,7 @@ pub struct VerNeed {
 
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
-    pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: u32) -> u64 {
+    pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> u64 {
         let sec = &outsecs[self.plt_sec.unwrap() as usize];
         sec.addr + self.arch.plt0_size() + self.plt_map[&gidx] as u64 * PLT_ENTRY_SIZE
     }

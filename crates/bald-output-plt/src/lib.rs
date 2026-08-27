@@ -9,7 +9,7 @@ use bald_output_apply_util::{write32, write64};
 
 #[derive(Clone, Copy)]
 pub struct PltSymbols<'a> {
-    pub symbols: &'a [u32],
+    pub symbols: &'a [GlobalId],
     pub dynsym_map: &'a DynsymMap,
 }
 
@@ -86,7 +86,7 @@ pub fn write_plt_i386(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(GlobalId::from_u32(gidx)).get() as u64) << 32)
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
                 | Arch::X86.r_jump_slot() as u64,
             r_addend: 0,
         };
@@ -147,7 +147,7 @@ pub fn write_plt_aarch64(
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(GlobalId::from_u32(gidx)).get() as u64) << 32)
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
                 | Arch::Aarch64.r_jump_slot() as u64,
             r_addend: 0,
         };
@@ -203,7 +203,7 @@ pub fn write_plt_riscv64(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(GlobalId::from_u32(gidx)).get() as u64) << 32)
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
                 | Arch::Riscv64.r_jump_slot() as u64,
             r_addend: 0,
         };

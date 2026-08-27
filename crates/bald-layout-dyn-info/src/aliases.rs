@@ -21,8 +21,8 @@ pub(super) fn build_copy_aliases<'link>(
     let mut versions = Vec::new();
     for copy_index in 0..info.copies.len() {
         let global_index = info.copies[copy_index].0;
-        let global = &resolution.globals[global_index as usize];
-        let Some(metadata) = dynamic_metadata(global_index, resolution, effective) else {
+        let global = &resolution.globals[global_index.index()];
+        let Some(metadata) = dynamic_metadata(global_index.get(), resolution, effective) else {
             continue;
         };
         if metadata.dso == bald_resolve_types::NO_DSO {

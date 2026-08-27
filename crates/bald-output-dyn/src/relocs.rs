@@ -35,8 +35,8 @@ pub(super) struct RelocationInfo<'a> {
     pub rela_plt_sec: Option<u32>,
     pub relacount: u64,
     pub plt_symbol_count: usize,
-    pub glob_dat: &'a [u32],
-    pub copies: &'a [(u32, u64)],
+    pub glob_dat: &'a [GlobalId],
+    pub copies: &'a [(GlobalId, u64)],
     pub preemptible: &'a GlobalSet,
     pub dynsym_map: &'a DynsymMap,
 }
@@ -132,11 +132,11 @@ fn write_imports_and_ifuncs(
     offset: &mut usize,
 ) -> Result<()> {
     for &global_index in dynamic.glob_dat {
-        let entry = GotEntry::Addr(GotTarget::global(GlobalId::from_u32(global_index)));
+        let entry = GotEntry::Addr(GotTarget::global(global_index));
         let slot = *layout.got.offsets.get(&entry).with_context(|| {
             format!(
                 "internal error: no GOT slot for import {}",
-                String::from_utf8_lossy(resolution.globals[global_index as usize].name)
+                String::from_utf8_lossy(resolution.globals[global_index.index()].name)
             )
         })?;
         put_reloc(
@@ -146,11 +146,7 @@ fn write_imports_and_ifuncs(
             offset,
             Rela {
                 r_offset: layout.got_addr + slot,
-                r_info: ((dynamic
-                    .dynsym_map
-                    .index(GlobalId::from_u32(global_index))
-                    .get() as u64)
-                    << 32)
+                r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32)
                     | layout.arch.r_glob_dat() as u64,
                 r_addend: 0,
             },
@@ -164,11 +160,7 @@ fn write_imports_and_ifuncs(
             offset,
             Rela {
                 r_offset: address,
-                r_info: ((dynamic
-                    .dynsym_map
-                    .index(GlobalId::from_u32(global_index))
-                    .get() as u64)
-                    << 32)
+                r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32)
                     | layout.arch.r_copy() as u64,
                 r_addend: 0,
             },
@@ -424,7 +416,7 @@ fn write_pie_relative(
         let address = layout.got_addr + got_offset;
         let value = match target {
             GotTarget::Global(global_index) => {
-                if dynamic.glob_dat.contains(&global_index.get())
+                if dynamic.glob_dat.contains(&global_index)
                     || layout.global_flags[global_index.index()] & bald_reloc_scan::GF_BASE_REL == 0
                 {
                     continue;

@@ -203,9 +203,8 @@ pub fn apply_section<'link>(
             let i = idx as usize;
             if dynamic.shared && i >= obj.first_global {
                 let gidx = resolution.file_globals[job.file as usize][i - obj.first_global];
-                if dynamic.preemptible.contains(&gidx) && dynamic.plt_map.contains_key(&gidx.get())
-                {
-                    return Ok(dynamic.plt_addr(layout.outsecs, gidx.get()) as i64);
+                if dynamic.preemptible.contains(&gidx) && dynamic.plt_map.contains_key(&gidx) {
+                    return Ok(dynamic.plt_addr(layout.outsecs, gidx) as i64);
                 }
             }
         }

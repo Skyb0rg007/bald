@@ -31,8 +31,8 @@ pub struct DynamicSymbols<'a> {
     pub dynsyms: &'a [GlobalId],
     pub dynsym_name_offs: &'a [u32],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
-    pub copies: &'a [(u32, u64)],
-    pub plt_map: &'a FxHashMap<u32, u32>,
+    pub copies: &'a [(GlobalId, u64)],
+    pub plt_map: &'a FxHashMap<GlobalId, u32>,
     pub canonical_plts: &'a GlobalSet,
     pub copy_aliases: &'a [(u32, u32, u8, u64)],
     pub dynsym_sec: u32,
@@ -96,8 +96,8 @@ pub fn write_symbols<'link>(
                     .get(&gidx)
                     .copied()
                     .unwrap_or((resolved_type, size));
-                let copy = dynamic.copies.iter().find(|(gi, _)| *gi == gidx.get());
-                let plt = dynamic.plt_map.contains_key(&gidx.get());
+                let copy = dynamic.copies.iter().find(|(gi, _)| *gi == gidx);
+                let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
                     Some(&(_, addr)) => (bss_shndx, addr, size),
                     // A canonical PLT address is published only for imports
