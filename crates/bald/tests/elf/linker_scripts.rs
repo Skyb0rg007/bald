@@ -1,4 +1,13 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: linker scripts.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_metadata::*;
+use bald_test_support::elf_script::*;
+use bald_test_support::elf_tools::readelf;
+use std::{path::Path, process::Command};
 
 #[test]
 fn linker_script_sections_place_order_and_define_the_image() {

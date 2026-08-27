@@ -1,4 +1,11 @@
-use super::*;
+//! AArch64 ELF TLS and indirect-function tests.
+
+use bald_test_support::aarch64::*;
+use bald_test_support::elf_tools::{read_at_va, readelf, sym_addr};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Compile with an explicit TLS model (initial-exec forces the GOT sequence
 /// even for module-local thread-locals).

@@ -1,4 +1,12 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: fast relink.
+
+use bald_test_support::elf_cache::*;
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_dynamic::*;
+use bald_test_support::elf_libc::*;
+use std::process::Command;
 
 #[test]
 fn fast_relink_null_and_touch() {

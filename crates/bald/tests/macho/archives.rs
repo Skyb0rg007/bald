@@ -1,4 +1,7 @@
-use super::*;
+//! Mach-O backend tests: archives.
+
+use bald_test_support::macho::*;
+use std::{path::PathBuf, process::Command};
 
 /// Static archives link, and only the members a link needs are pulled.
 ///

@@ -1,4 +1,10 @@
-use super::*;
+//! Mach-O backend tests: relocatable.
+
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// A partial link must produce an object a FINAL link can consume, and the
 /// program it yields must behave exactly as if the objects had been linked

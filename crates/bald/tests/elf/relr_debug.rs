@@ -1,4 +1,12 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: relr debug.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_debug::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::{path::Path, process::Command};
 
 #[test]
 fn relr_static_pie_relocates_under_aslr() {

@@ -1,4 +1,10 @@
-use super::*;
+//! Windows PE/COFF archive and COMDAT tests.
+
+use bald_test_support::pe::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// The exception directory (`.pdata`) must be registered in the PE header and
 /// sorted by function start address, or SEH / C++ unwinding can't find a

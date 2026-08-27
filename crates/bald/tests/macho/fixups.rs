@@ -1,4 +1,10 @@
-use super::*;
+//! Mach-O backend tests: fixups.
+
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// A 128-bit SIMD load's PAGEOFF12 immediate must be scaled by 16.
 ///

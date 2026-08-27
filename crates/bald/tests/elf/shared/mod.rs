@@ -1,14 +1,15 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: shared.
+
 use bald_test_support::elf_core::*;
 use bald_test_support::elf_dynamic::*;
 use bald_test_support::elf_fixtures::*;
 use bald_test_support::elf_libc::*;
-#[allow(unused_imports)]
 use bald_test_support::elf_tools::readelf;
-#[allow(unused_imports)]
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    time::{Duration, Instant},
+    process::{Command, Output},
 };
 
 mod clang_lto;

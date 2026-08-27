@@ -1,4 +1,11 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: static runtime.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_fixtures::*;
+use bald_test_support::elf_libc::*;
+use std::{path::Path, process::Command};
 
 #[test]
 fn musl_libc_hello_world() {

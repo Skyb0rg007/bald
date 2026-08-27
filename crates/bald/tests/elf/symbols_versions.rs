@@ -1,4 +1,16 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: symbols versions.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_debug::*;
+use bald_test_support::elf_fixtures::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[test]
 fn defsym_injects_absolute_symbol() {

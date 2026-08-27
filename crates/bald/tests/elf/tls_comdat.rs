@@ -1,4 +1,9 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: tls comdat.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_fixtures::*;
 
 #[test]
 fn tls_local_exec() {

@@ -1,4 +1,7 @@
-use super::*;
+//! Windows PE/COFF import and extended-relocation tests.
+
+use bald_test_support::pe::*;
+use std::process::Command;
 
 /// GNU dlltool import libraries contain ordinary grouped COFF sections rather
 /// than Microsoft's short-import records. Their descriptors, per-DLL ILT/IAT

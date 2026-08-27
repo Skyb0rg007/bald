@@ -1,4 +1,11 @@
-use super::*;
+//! Mach-O backend tests: debug symbols.
+
+use bald_test_support::fs::make_file_link;
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// A `-g` link produces a debug map, not a copy of the DWARF.
 ///

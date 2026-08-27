@@ -1,4 +1,10 @@
-use super::*;
+//! AArch64 ELF feature tests.
+
+use bald_test_support::aarch64::*;
+use bald_test_support::elf_cross_dynamic::cross_link_command;
+use bald_test_support::elf_tools::{readelf, sym_addr};
+use bald_test_support::fs::make_file_link;
+use std::process::Command;
 
 #[test]
 fn icf_folds_identical_aarch64_functions() {

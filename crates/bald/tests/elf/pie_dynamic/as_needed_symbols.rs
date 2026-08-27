@@ -1,4 +1,9 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF `--as-needed` dynamic-symbol metadata tests.
+
+use bald_test_support::pie_as_needed::*;
+use std::process::Command;
 
 #[test]
 fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {

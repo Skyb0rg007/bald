@@ -1,4 +1,10 @@
-use super::*;
+//! Windows PE/COFF core and end-to-end runtime tests.
+
+use bald_test_support::pe::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[test]
 fn freestanding_object_links_to_valid_pe32plus() {

@@ -1,4 +1,11 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF basic `--as-needed` tests.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::process::Command;
 
 #[test]
 fn stack_non_executable_by_default() {

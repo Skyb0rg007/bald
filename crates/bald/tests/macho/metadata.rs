@@ -1,4 +1,10 @@
-use super::*;
+//! Mach-O backend tests: metadata.
+
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// `-fixup_chains` produces a runnable executable whose fixups Apple's own
 /// tooling can read.

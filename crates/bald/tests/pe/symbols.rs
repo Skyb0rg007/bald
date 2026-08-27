@@ -1,4 +1,11 @@
-use super::*;
+//! Windows PE/COFF symbol-resolution tests.
+
+use bald_test_support::pe::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 /// COFF encodes a tentative definition as an EXTERNAL symbol in section 0
 /// whose VALUE is the block size — section 0 means "undefined" only when the

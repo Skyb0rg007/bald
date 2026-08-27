@@ -1,4 +1,17 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: metadata diagnostics.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_fixtures::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_metadata::*;
+use bald_test_support::elf_script::*;
+use bald_test_support::elf_tools::readelf;
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
 
 /// `--package-metadata` writes the note a distribution's crash handler reads,
 /// byte for byte as ld writes it, and refuses a payload that is not JSON.

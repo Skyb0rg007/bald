@@ -39,3 +39,199 @@ rayon.workspace = true
 [dev-dependencies]
 bald-test-support = { path = "../bald-test-support" }
 tempfile.workspace = true
+
+[[test]]
+name = "aarch64"
+path = "tests/aarch64/core.rs"
+
+[[test]]
+name = "aarch64_features"
+path = "tests/aarch64/features.rs"
+
+[[test]]
+name = "aarch64_runtime"
+path = "tests/aarch64/runtime.rs"
+
+[[test]]
+name = "aarch64_tls_ifunc"
+path = "tests/aarch64/tls_ifunc.rs"
+
+[[test]]
+name = "aarch64_veneers"
+path = "tests/aarch64/veneers.rs"
+
+[[test]]
+name = "elf_as_needed"
+path = "tests/elf/pie_dynamic/as_needed_basic.rs"
+
+[[test]]
+name = "elf_as_needed_graph"
+path = "tests/elf/pie_dynamic/as_needed_graph.rs"
+
+[[test]]
+name = "elf_as_needed_observers"
+path = "tests/elf/pie_dynamic/as_needed_observers.rs"
+
+[[test]]
+name = "elf_as_needed_positions"
+path = "tests/elf/pie_dynamic/as_needed_positions.rs"
+
+[[test]]
+name = "elf_as_needed_symbols"
+path = "tests/elf/pie_dynamic/as_needed_symbols.rs"
+
+[[test]]
+name = "elf_core"
+path = "tests/elf/core.rs"
+
+[[test]]
+name = "elf_cross_arch"
+path = "tests/elf/cross_arch.rs"
+
+[[test]]
+name = "elf_fast_relink"
+path = "tests/elf/fast_relink.rs"
+
+[[test]]
+name = "elf_gc_icf"
+path = "tests/elf/gc_icf.rs"
+
+[[test]]
+name = "elf_gc_inputs"
+path = "tests/elf/gc_inputs.rs"
+
+[[test]]
+name = "elf_hash_lto_debug"
+path = "tests/elf/hash_lto_debug.rs"
+
+[[test]]
+name = "elf_linker_scripts"
+path = "tests/elf/linker_scripts.rs"
+
+[[test]]
+name = "elf_metadata_diagnostics"
+path = "tests/elf/metadata_diagnostics.rs"
+
+[[test]]
+name = "elf_options"
+path = "tests/elf/options.rs"
+
+[[test]]
+name = "elf_ordering_debug"
+path = "tests/elf/ordering_debug.rs"
+
+[[test]]
+name = "elf_pie_dynamic"
+path = "tests/elf/pie_dynamic/core.rs"
+
+[[test]]
+name = "elf_pie_tls_init"
+path = "tests/elf/pie_dynamic/tls_init.rs"
+
+[[test]]
+name = "elf_pie_visibility"
+path = "tests/elf/pie_dynamic/visibility.rs"
+
+[[test]]
+name = "elf_relocatable"
+path = "tests/elf/relocatable.rs"
+
+[[test]]
+name = "elf_relr_debug"
+path = "tests/elf/relr_debug.rs"
+
+[[test]]
+name = "elf_route"
+path = "tests/elf/route.rs"
+
+[[test]]
+name = "elf_shared"
+path = "tests/elf/shared/mod.rs"
+
+[[test]]
+name = "elf_static_runtime"
+path = "tests/elf/static_runtime.rs"
+
+[[test]]
+name = "elf_symbols_versions"
+path = "tests/elf/symbols_versions.rs"
+
+[[test]]
+name = "elf_tls_comdat"
+path = "tests/elf/tls_comdat.rs"
+
+[[test]]
+name = "macho_archives"
+path = "tests/macho/archives.rs"
+
+[[test]]
+name = "macho_core"
+path = "tests/macho/core.rs"
+
+[[test]]
+name = "macho_debug_symbols"
+path = "tests/macho/debug_symbols.rs"
+
+[[test]]
+name = "macho_diagnostics"
+path = "tests/macho/diagnostics.rs"
+
+[[test]]
+name = "macho_fixups"
+path = "tests/macho/fixups.rs"
+
+[[test]]
+name = "macho_icf_dynamic"
+path = "tests/macho/icf_dynamic.rs"
+
+[[test]]
+name = "macho_layout_options"
+path = "tests/macho/layout_options.rs"
+
+[[test]]
+name = "macho_lto_features"
+path = "tests/macho/lto_features.rs"
+
+[[test]]
+name = "macho_metadata"
+path = "tests/macho/metadata.rs"
+
+[[test]]
+name = "macho_relocatable"
+path = "tests/macho/relocatable.rs"
+
+[[test]]
+name = "macho_runtime"
+path = "tests/macho/runtime.rs"
+
+[[test]]
+name = "pe"
+path = "tests/pe/symbols.rs"
+
+[[test]]
+name = "pe_archives_comdat"
+path = "tests/pe/archives_comdat.rs"
+
+[[test]]
+name = "pe_arm64"
+path = "tests/pe/arm64.rs"
+
+[[test]]
+name = "pe_core_runtime"
+path = "tests/pe/core_runtime.rs"
+
+[[test]]
+name = "pe_exports"
+path = "tests/pe/exports.rs"
+
+[[test]]
+name = "pe_imports"
+path = "tests/pe/imports.rs"
+
+[[test]]
+name = "pe_options_debug"
+path = "tests/pe/options_debug.rs"
+
+[[test]]
+name = "pe_runtime"
+path = "tests/pe/runtime.rs"

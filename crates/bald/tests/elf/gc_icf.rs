@@ -1,4 +1,13 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: gc icf.
+
+use bald_test_support::elf_cache::*;
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_fixtures::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::process::Command;
 
 #[test]
 fn gc_sections_with_absolute_defsym_uses_final_resolution() {

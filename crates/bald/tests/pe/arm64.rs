@@ -1,4 +1,7 @@
-use super::*;
+//! Windows ARM64 PE/COFF tests.
+
+use bald_test_support::pe::*;
+use std::process::Command;
 
 /// ARM64 (aarch64) PE: the same pipeline with the ARM64 relocations —
 /// PAGEBASE_REL21 (adrp), PAGEOFFSET_12 (ldr/add), ADDR64 (+DIR64 base reloc),

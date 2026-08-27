@@ -1,4 +1,11 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF PIE visibility, relocation, and profiling tests.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::{path::PathBuf, process::Command};
 
 #[test]
 fn symbol_versioning_binds_correct_versions() {

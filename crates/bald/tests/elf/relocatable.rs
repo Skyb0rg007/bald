@@ -1,4 +1,14 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: relocatable.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[test]
 fn gnu_extensions_claim_the_gnu_osabi() {

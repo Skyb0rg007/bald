@@ -1,4 +1,9 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF `--as-needed` DSO-observer and COMMON-symbol tests.
+
+use bald_test_support::pie_as_needed::*;
+use std::{path::PathBuf, process::Command};
 
 fn build_assembly_dso(fixture: &AsNeeded, name: &str, source: &str) -> PathBuf {
     let assembly = fixture.t.path(&format!("{name}.s"));

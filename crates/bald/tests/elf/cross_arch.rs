@@ -1,4 +1,12 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: cross arch.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_cross_dynamic::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use std::process::Command;
 
 #[test]
 fn cxx_exceptions_unwind_and_catch_native() {

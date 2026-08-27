@@ -1,4 +1,7 @@
-use super::*;
+//! Windows PE/COFF option and debug-information tests.
+
+use bald_test_support::pe::*;
+use std::{path::Path, process::Command};
 
 /// `--subsystem windows` selects the GUI subsystem; the default is console.
 #[test]

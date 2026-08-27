@@ -1,4 +1,7 @@
-use super::*;
+//! Mach-O backend tests: runtime.
+
+use bald_test_support::macho::*;
+use std::{path::Path, process::Command};
 
 #[test]
 fn executable_links_against_tbd_text_stub() {

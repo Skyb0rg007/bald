@@ -1,4 +1,10 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF PIE and dynamic-runtime tests.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use std::process::Command;
 
 #[test]
 fn dynamic_cxx_exceptions_shared_libstdcxx() {

@@ -1,4 +1,10 @@
-use super::*;
+//! Mach-O backend tests: icf dynamic.
+
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// --icf=all folds two identical functions onto one address, and the program
 /// that calls both still works.

@@ -1,4 +1,7 @@
-use super::*;
+//! Windows PE/COFF export tests.
+
+use bald_test_support::pe::*;
+use std::{path::Path, process::Command};
 
 /// `-shared` builds a DLL: bald reads the `/EXPORT:` directives that
 /// `__declspec(dllexport)` puts in `.drectve` and synthesizes the export table

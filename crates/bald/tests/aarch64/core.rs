@@ -1,4 +1,8 @@
-use super::*;
+//! AArch64 ELF core linking tests.
+
+use bald_test_support::aarch64::*;
+use bald_test_support::elf_tools::{read_at_va, readelf, sym_addr};
+use std::{path::PathBuf, process::Command};
 
 #[test]
 fn static_executable_is_valid_aarch64_elf() {

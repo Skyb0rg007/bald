@@ -1,4 +1,13 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: options.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_metadata::*;
+use bald_test_support::elf_script::*;
+use bald_test_support::elf_tools::readelf;
+use std::{path::Path, process::Command};
 
 /// `--audit`, `--depaudit`, `--filter` and `--auxiliary` are requests to the
 /// loader, and the linker's job is to carry them into .dynamic.

@@ -1,4 +1,9 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF positional `--as-needed` tests.
+
+use bald_test_support::pie_as_needed::*;
+use std::process::Command;
 
 #[test]
 fn regular_references_and_archive_members_affect_as_needed_at_their_position() {

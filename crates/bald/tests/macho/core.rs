@@ -1,4 +1,7 @@
-use super::*;
+//! Mach-O backend tests: core.
+
+use bald_test_support::macho::*;
+use std::{path::Path, process::Command};
 
 #[test]
 fn arm64_static_headers_and_symbols() {

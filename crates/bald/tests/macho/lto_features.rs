@@ -1,4 +1,11 @@
-use super::*;
+//! Mach-O backend tests: lto features.
+
+use bald_test_support::fs::make_file_link;
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// `-flto` links, and only the symbols the rest of the link needs survive.
 ///

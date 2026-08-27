@@ -1,4 +1,10 @@
-use super::*;
+//! Mach-O backend tests: layout options.
+
+use bald_test_support::macho::*;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// -dead_strip removes unreachable code without breaking what remains.
 ///

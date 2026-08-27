@@ -1,4 +1,12 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF PIE initializer, TLS, and symbol-versioning tests.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_tools::readelf;
+use bald_test_support::fs::make_file_link;
+use std::{path::PathBuf, process::Command};
 
 #[test]
 fn init_array_ordered_by_priority_across_objects() {

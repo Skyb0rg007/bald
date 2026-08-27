@@ -1,4 +1,7 @@
-use super::*;
+//! Mach-O backend tests: diagnostics.
+
+use bald_test_support::macho::*;
+use std::{path::Path, process::Command};
 
 /// A debug map is read by whoever consumes it, not by the linker, so both the
 /// source it names and the object it points at have to make sense from

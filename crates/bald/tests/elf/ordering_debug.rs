@@ -1,4 +1,14 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: ordering debug.
+
+use bald_test_support::elf_core::*;
+use bald_test_support::elf_fixtures::*;
+use bald_test_support::elf_libc::*;
+use bald_test_support::elf_metadata::*;
+use bald_test_support::elf_script::*;
+use bald_test_support::elf_tools::readelf;
+use std::{path::Path, process::Command};
 
 /// Call-graph ordering: the objects of a profiled build carry measured call
 /// counts, and the linker's job is to put the two ends of a hot call on the

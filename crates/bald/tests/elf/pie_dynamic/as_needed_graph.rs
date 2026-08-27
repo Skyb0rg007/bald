@@ -1,4 +1,8 @@
-use super::*;
+#![cfg(not(windows))]
+
+//! ELF `--as-needed` transitive dependency tests.
+
+use bald_test_support::pie_as_needed::*;
 
 #[test]
 fn as_needed_distinguishes_immediate_and_deep_dependencies() {
