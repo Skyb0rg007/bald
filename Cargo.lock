@@ -1288,11 +1288,11 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-common",
- "bald-layout-options",
  "bald-layout-types",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]

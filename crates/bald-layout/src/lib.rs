@@ -271,6 +271,22 @@ fn build<'link>(
         deletions,
         merge_roots,
     };
+    let scan_options = bald_layout_dyn_scan::ScanOptions {
+        arch: opts.arch,
+        pie: opts.pie,
+        prepare: bald_layout_dyn_scan::ScanPrepareOptions {
+            shared: opts.shared,
+            export_dynamic: opts.export_dynamic,
+            version_script: opts.version_script,
+            dynamic_list: opts.dynamic_list,
+            dynamic_list_symbolic: opts.dynamic_list_symbolic,
+            dynamic_data: opts.dynamic_data,
+            no_undefined_version: opts.no_undefined_version,
+            bsymbolic: opts.bsymbolic,
+            exclude_libs: opts.exclude_libs,
+            excluded_lto_symbols: opts.excluded_lto_symbols,
+        },
+    };
     // The relocation scan reads only each placement's `out_sec` and the
     // output sections' flags — binning's serial tail (ctor re-sort, merge
     // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
@@ -303,7 +319,7 @@ fn build<'link>(
                     storage, cache, files, discarded, opts, deletions, None, None,
                 ),
             },
-            || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, opts),
+            || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),
         );
         let core = core?;
         let scan_prepare = scan_prepare?;
@@ -322,7 +338,7 @@ fn build<'link>(
                     resolution,
                     &views,
                     &flags,
-                    opts,
+                    scan_options,
                     Some(scan_prepare),
                 )
             },

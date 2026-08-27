@@ -7,7 +7,6 @@ use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::{quick_tag, split_symver};
-use bald_layout_options::Options;
 use bald_layout_types::{GlobalSet, Placement};
 use bald_reloc::scan_file;
 use bald_reloc_scan::{ScanContext, ScanResult};
@@ -20,6 +19,27 @@ pub struct ScanPre {
     pub preemptible: GlobalSet,
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ScanPrepareOptions<'a> {
+    pub shared: bool,
+    pub export_dynamic: bool,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
+    pub dynamic_list_symbolic: bool,
+    pub dynamic_data: bool,
+    pub no_undefined_version: bool,
+    pub bsymbolic: bald_args_elf::Bsymbolic,
+    pub exclude_libs: &'a [String],
+    pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ScanOptions<'a> {
+    pub arch: Arch,
+    pub pie: bool,
+    pub prepare: ScanPrepareOptions<'a>,
 }
 
 /// The resolution-dependent, section-independent half of the dynamic scan.
@@ -41,9 +61,9 @@ pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    opts: &Options,
+    opts: ScanPrepareOptions<'_>,
 ) -> Result<ScanPrepare> {
-    let Options {
+    let ScanPrepareOptions {
         shared,
         export_dynamic,
         version_script,
@@ -54,8 +74,7 @@ pub fn scan_prepare(
         bsymbolic,
         exclude_libs,
         excluded_lto_symbols,
-        ..
-    } = *opts;
+    } = opts;
     // An executable given only a dynamic list exports exactly the symbols the
     // list names: a selective --export-dynamic.
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
@@ -447,10 +466,10 @@ pub fn scan_pre(
     resolution: &Resolution,
     placements: &[(usize, usize)],
     sec_flags: &[u64],
-    opts: &Options,
+    opts: ScanOptions<'_>,
     prepared: Option<ScanPrepare>,
 ) -> Result<ScanPre> {
-    let pic = opts.pie || opts.shared;
+    let pic = opts.pie || opts.prepare.shared;
     let ScanPrepare {
         exports,
         export_node,
@@ -461,7 +480,7 @@ pub fn scan_pre(
         has_ifuncs,
     } = match prepared {
         Some(p) => p,
-        None => scan_prepare(files, dsos, resolution, opts)?,
+        None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
     // --- Scan relocations: decide which symbols need GOT slots, and reject
     // unsupported relocation types before spending time on layout.
@@ -490,7 +509,7 @@ pub fn scan_pre(
         global_flags: &gflags,
         has_interposable,
         pie: pic,
-        shared: opts.shared,
+        shared: opts.prepare.shared,
         has_ifuncs,
     };
     let per_file_got: Vec<ScanResult> =

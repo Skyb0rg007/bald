@@ -81,6 +81,22 @@ pub fn build_dynamic_shape(
 ) -> Result<DynShape> {
     let pic = opts.pie || opts.shared;
     let relr = RelrPolicy::determine(dsos, opts, pic, relr_size_hint);
+    let scan_options = bald_layout_dyn_scan::ScanOptions {
+        arch: opts.arch,
+        pie: opts.pie,
+        prepare: bald_layout_dyn_scan::ScanPrepareOptions {
+            shared: opts.shared,
+            export_dynamic: opts.export_dynamic,
+            version_script: opts.version_script,
+            dynamic_list: opts.dynamic_list,
+            dynamic_list_symbolic: opts.dynamic_list_symbolic,
+            dynamic_data: opts.dynamic_data,
+            no_undefined_version: opts.no_undefined_version,
+            bsymbolic: opts.bsymbolic,
+            exclude_libs: opts.exclude_libs,
+            excluded_lto_symbols: opts.excluded_lto_symbols,
+        },
+    };
     let DynamicInputs {
         exports,
         export_node,
@@ -93,7 +109,15 @@ pub fn build_dynamic_shape(
         import_order,
         naked_dynamic_imports,
         abs64_sites,
-    } = inputs::collect(files, dsos, resolution, outsecs, placements, opts, pre)?;
+    } = inputs::collect(
+        files,
+        dsos,
+        resolution,
+        outsecs,
+        placements,
+        scan_options,
+        pre,
+    )?;
 
     let mut dyn_info = if dynamic_sections_disabled(dsos, opts) {
         None
