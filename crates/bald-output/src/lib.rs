@@ -20,8 +20,8 @@ use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
 #[cfg(all(test, target_arch = "x86_64"))]
 use bald_output_patch::digest_chunk_aes;
 use bald_output_patch::{
-    DIGEST_CHUNK, DigestPartial, build_id_digest, digest_chunk_partial, digest_finish,
-    digest_partials, write_elf_headers,
+    DIGEST_CHUNK, DigestPartial, DynamicHeaderSections, ElfHeaderLayout, RelroSegment,
+    build_id_digest, digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
 };
 #[cfg(test)]
 use bald_output_patch::{digest_chunk_scalar, digest_partials_from};
@@ -36,6 +36,40 @@ const STREAM_WRITE_MIN_BYTES: u64 = 256 << 20;
 const MID_STREAM_WRITE_MIN_BYTES: u64 = 128 << 20;
 const MID_STREAM_MERGE_MIN_BYTES: u64 = 60 << 20;
 pub const GIANT_WRITE_MIN_BYTES: u64 = 1 << 30;
+
+fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
+    ElfHeaderLayout {
+        arch: layout.arch,
+        gnu_osabi: layout.gnu_osabi,
+        pie: layout.pie,
+        entry_addr: layout.entry_addr,
+        e_flags: layout.e_flags,
+        phnum: layout.phnum,
+        script_phdrs: layout.script_phdrs.as_deref(),
+        dynamic: layout
+            .dynamic
+            .as_ref()
+            .map(|dynamic| DynamicHeaderSections {
+                interp: dynamic.interp_sec,
+                dynamic: dynamic.dynamic_sec,
+            }),
+        base: layout.base,
+        outsecs: &layout.outsecs,
+        segments: &layout.segments,
+        load_align: layout.load_align,
+        relro: (layout.relro_size > 0).then_some(RelroSegment {
+            offset: layout.relro_offset,
+            addr: layout.relro_addr,
+            size: layout.relro_size,
+        }),
+        gnu_property_sec: layout.gnu_property_sec,
+        note_segments: &layout.note_segs,
+        eh_hdr_sec: layout.eh_hdr_sec,
+        tls: layout.tls,
+        stack_exec: layout.stack_exec,
+        stack_size: layout.stack_size,
+    }
+}
 
 #[inline]
 fn retained_merge_output_bytes(layout: &Layout<'_>) -> u64 {
@@ -429,7 +463,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
             if hash_id {
-                write_elf_headers(content, layout, shoff, shnum);
+                write_elf_headers(content, elf_header_layout(layout), shoff, shnum);
             }
             let partials = (hash_id && content_res.is_ok() && dyn_eh_res.is_ok()).then(|| {
                 if early_digest_discard {
@@ -804,7 +838,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     write_auxiliary_content(out, layout);
 
     if !hash_id {
-        write_elf_headers(out, layout, shoff, shnum);
+        write_elf_headers(out, elf_header_layout(layout), shoff, shnum);
     }
 
     // The descriptor is the final write because hash IDs cover everything

@@ -5,9 +5,46 @@ use rayon::prelude::*;
 
 use bald_elf::*;
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32, Shdr};
-use bald_layout_types::{EHDR_SIZE, Layout, ehdr_size, phdr_size, shdr_size};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::{EHDR_SIZE, Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
 
-pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
+#[derive(Clone, Copy)]
+pub struct DynamicHeaderSections {
+    pub interp: Option<u32>,
+    pub dynamic: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct RelroSegment {
+    pub offset: u64,
+    pub addr: u64,
+    pub size: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct ElfHeaderLayout<'a> {
+    pub arch: Arch,
+    pub gnu_osabi: bool,
+    pub pie: bool,
+    pub entry_addr: u64,
+    pub e_flags: u32,
+    pub phnum: u64,
+    pub script_phdrs: Option<&'a [Phdr]>,
+    pub dynamic: Option<DynamicHeaderSections>,
+    pub base: u64,
+    pub outsecs: &'a [OutputSection],
+    pub segments: &'a [Segment],
+    pub load_align: u64,
+    pub relro: Option<RelroSegment>,
+    pub gnu_property_sec: Option<u32>,
+    pub note_segments: &'a [(u64, u64, u64, u64)],
+    pub eh_hdr_sec: Option<u32>,
+    pub tls: Option<TlsInfo>,
+    pub stack_exec: bool,
+    pub stack_size: u64,
+}
+
+pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64, shnum: u64) {
     // Everything below is built as 64-bit ELF and narrowed on the way out,
     // so there is one description of the image and one place where its class
     // is decided.
@@ -55,13 +92,13 @@ pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64
 
     // A script's PHDRS command replaces the whole table: it named the
     // segments, their types, their order and what goes in them.
-    if let Some(script) = &layout.script_phdrs {
+    if let Some(script) = layout.script_phdrs {
         write_phdrs(out, arch, script);
         return;
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(layout.phnum as usize);
-    if let Some(d) = &layout.dynamic {
+    if let Some(dynamic) = layout.dynamic {
         phdrs.push(Phdr {
             p_type: PT_PHDR,
             p_flags: PF_R,
@@ -72,7 +109,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64
             p_memsz: layout.phnum * phdr_len,
             p_align: arch.word_size(),
         });
-        if let Some(is) = d.interp_sec {
+        if let Some(is) = dynamic.interp {
             let interp = &layout.outsecs[is as usize];
             phdrs.push(Phdr {
                 p_type: PT_INTERP,
@@ -100,20 +137,20 @@ pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64
         // otherwise would claim an alignment the file does not have.
         p_align: layout.load_align,
     }));
-    if layout.relro_size > 0 {
+    if let Some(relro) = layout.relro {
         phdrs.push(Phdr {
             p_type: PT_GNU_RELRO,
             p_flags: PF_R,
-            p_offset: layout.relro_offset,
-            p_vaddr: layout.relro_addr,
-            p_paddr: layout.relro_addr,
-            p_filesz: layout.relro_size,
-            p_memsz: layout.relro_size,
+            p_offset: relro.offset,
+            p_vaddr: relro.addr,
+            p_paddr: relro.addr,
+            p_filesz: relro.size,
+            p_memsz: relro.size,
             p_align: 1,
         });
     }
-    if let Some(d) = &layout.dynamic {
-        let dynsec = &layout.outsecs[d.dynamic_sec as usize];
+    if let Some(dynamic) = layout.dynamic {
+        let dynsec = &layout.outsecs[dynamic.dynamic as usize];
         phdrs.push(Phdr {
             p_type: PT_DYNAMIC,
             p_flags: PF_R | PF_W,
@@ -138,7 +175,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64
             p_align: 8,
         });
     }
-    for &(offset, addr, size, align) in &layout.note_segs {
+    for &(offset, addr, size, align) in layout.note_segments {
         phdrs.push(Phdr {
             p_type: PT_NOTE,
             p_flags: PF_R,
@@ -163,7 +200,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64
             p_align: 4,
         });
     }
-    if let Some(tls) = &layout.tls {
+    if let Some(tls) = layout.tls {
         phdrs.push(Phdr {
             p_type: PT_TLS,
             p_flags: PF_R,

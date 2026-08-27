@@ -2192,6 +2192,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-input-cache-patch",
+ "bald-layout-merge-types",
  "bald-layout-types",
  "bytemuck",
  "memmap2",
