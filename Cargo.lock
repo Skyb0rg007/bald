@@ -2268,6 +2268,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf",
  "bald-elf-abi",
+ "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-util",
  "bald-output-build",

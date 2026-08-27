@@ -2,124 +2,170 @@
 
 use bald_elf::*;
 use bald_elf_abi::{REL32_SIZE, Rel32, Rela};
-use bald_layout_types::Layout;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::IfuncSections;
 use bald_output_apply_util::write32;
 use bald_output_build::align_up;
 use bald_output_io::copy_bytes;
 
-pub fn write(out: &mut [u8], layout: &Layout, debug_blobs: &[(u32, Vec<u8>)]) {
+#[derive(Clone, Copy)]
+pub struct IpltLayout<'a> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub sections: IfuncSections,
+    pub resolvers: &'a [u64],
+    pub pic: bool,
+    pub got_base: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct VeneerLayout<'a> {
+    pub outsecs: &'a [OutputSection],
+    pub veneers: &'a [(u64, u64)],
+}
+
+#[derive(Clone, Copy)]
+pub struct NoteLayout<'a> {
+    pub outsecs: &'a [OutputSection],
+    pub gnu_property: Option<(u32, &'a [(u32, u32)])>,
+    pub riscv_attributes: Option<(u32, &'a [u8])>,
+    pub package: Option<(u32, &'a str)>,
+    pub memtag: Option<(u32, u32)>,
+    pub build_id: Option<(u32, usize)>,
+}
+
+pub fn write(
+    out: &mut [u8],
+    debug_blobs: &[(u32, Vec<u8>)],
+    outsecs: &[OutputSection],
+    iplt: Option<IpltLayout<'_>>,
+    veneers: VeneerLayout<'_>,
+    notes: NoteLayout<'_>,
+) {
+    write_debug_blobs(out, outsecs, debug_blobs);
+    if let Some(iplt) = iplt {
+        write_iplt(out, iplt);
+    }
+    write_veneers(out, veneers);
+    write_notes(out, notes);
+}
+
+fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[(u32, Vec<u8>)]) {
     // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
     for (idx, blob) in debug_blobs {
-        let off = layout.outsecs[*idx as usize].offset as usize;
+        let off = outsecs[*idx as usize].offset as usize;
         copy_bytes(&mut out[off..off + blob.len()], blob);
     }
+}
 
+fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) {
     // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
     // contents. The IRELATIVE records go in .rela.iplt for a static link
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
     // the latter is emitted in write_dynamic.
-    if let Some(sections) = layout.ifunc_sections {
-        let iplt = &layout.outsecs[sections.iplt as usize];
-        let igot = &layout.outsecs[sections.igot as usize];
-        for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
-            let stub_addr = iplt.addr + i as u64 * 16;
-            // One slot per resolver, at the target's word size.
-            let word = layout.arch.word_size();
-            let slot_addr = igot.addr + i as u64 * word;
-            let stub = (iplt.offset + i as u64 * 16) as usize;
-            if layout.arch == Arch::Riscv64 {
-                // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
-                // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
-                // loading the resolver-filled .igot slot.
-                let v = slot_addr as i64 - stub_addr as i64;
-                write32(
-                    out,
-                    stub,
-                    0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
-                );
-                write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
-                write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
-                write32(out, stub + 12, 0x0000_0013); // nop
-            } else if layout.arch == Arch::Aarch64 {
-                // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
-                // add x16, x16, #:lo12:slot; br x17.
-                let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
-                let immlo = (page as u32) & 0x3;
-                let immhi = ((page as u32) >> 2) & 0x7_ffff;
-                write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
-                write32(
-                    out,
-                    stub + 4,
-                    0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10),
-                ); // ldr x17,[x16,#lo12]
-                write32(
-                    out,
-                    stub + 8,
-                    0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
-                ); // add x16,x16,#lo12
-                write32(out, stub + 12, 0xd61f_0220); // br x17
-            } else if layout.arch == Arch::X86 {
-                // i386 has no PC-relative addressing: the stub names
-                // its slot outright in an absolute image, and reaches
-                // it through the GOT base in %ebx in a PIC one — the
-                // same two forms the PLT has.
-                out[stub] = 0xff;
-                if layout.pie || layout.shared {
-                    out[stub + 1] = 0xa3; // jmp *disp(%ebx)
-                    write32(out, stub + 2, (slot_addr - layout.got_base) as u32);
-                } else {
-                    out[stub + 1] = 0x25; // jmp *slot
-                    write32(out, stub + 2, slot_addr as u32);
-                }
-                out[stub + 6..stub + 16].fill(0x90);
+    let sections = layout.sections;
+    let iplt = &layout.outsecs[sections.iplt as usize];
+    let igot = &layout.outsecs[sections.igot as usize];
+    for (i, &resolver) in layout.resolvers.iter().enumerate() {
+        let stub_addr = iplt.addr + i as u64 * 16;
+        // One slot per resolver, at the target's word size.
+        let word = layout.arch.word_size();
+        let slot_addr = igot.addr + i as u64 * word;
+        let stub = (iplt.offset + i as u64 * 16) as usize;
+        if layout.arch == Arch::Riscv64 {
+            // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
+            // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
+            // loading the resolver-filled .igot slot.
+            let v = slot_addr as i64 - stub_addr as i64;
+            write32(
+                out,
+                stub,
+                0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
+            );
+            write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
+            write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
+            write32(out, stub + 12, 0x0000_0013); // nop
+        } else if layout.arch == Arch::Aarch64 {
+            // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
+            // add x16, x16, #:lo12:slot; br x17.
+            let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
+            let immlo = (page as u32) & 0x3;
+            let immhi = ((page as u32) >> 2) & 0x7_ffff;
+            write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+            write32(
+                out,
+                stub + 4,
+                0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10),
+            ); // ldr x17,[x16,#lo12]
+            write32(
+                out,
+                stub + 8,
+                0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
+            ); // add x16,x16,#lo12
+            write32(out, stub + 12, 0xd61f_0220); // br x17
+        } else if layout.arch == Arch::X86 {
+            // i386 has no PC-relative addressing: the stub names
+            // its slot outright in an absolute image, and reaches
+            // it through the GOT base in %ebx in a PIC one — the
+            // same two forms the PLT has.
+            out[stub] = 0xff;
+            if layout.pic {
+                out[stub + 1] = 0xa3; // jmp *disp(%ebx)
+                write32(out, stub + 2, (slot_addr - layout.got_base) as u32);
             } else {
-                // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
-                out[stub] = 0xff;
-                out[stub + 1] = 0x25;
-                write32(
-                    out,
-                    stub + 2,
-                    (slot_addr as i64 - (stub_addr as i64 + 6)) as u32,
-                );
-                out[stub + 6..stub + 16].fill(0x90);
+                out[stub + 1] = 0x25; // jmp *slot
+                write32(out, stub + 2, slot_addr as u32);
             }
-            // Slot starts as the resolver address — harmless before
-            // startup processing, and on i386 it is also where the
-            // REL record's addend has to live, since REL has no
-            // addend field of its own.
-            let slot_off = (igot.offset + i as u64 * word) as usize;
-            out[slot_off..slot_off + word as usize]
-                .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
-            if let Some(rela_sec) = sections.rela_iplt {
-                let rela = &layout.outsecs[rela_sec as usize];
-                let r = Rela {
-                    r_offset: slot_addr,
-                    r_info: layout.arch.r_irelative() as u64,
-                    r_addend: resolver as i64,
-                };
-                if layout.arch.is_32bit() {
-                    // REL: the resolver address is already in the
-                    // slot above, which is where the startup code
-                    // reads it from.
-                    let rel = Rel32::from(&r);
-                    let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
-                    out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
-                } else {
-                    let off = (rela.offset + i as u64 * 24) as usize;
-                    out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                }
+            out[stub + 6..stub + 16].fill(0x90);
+        } else {
+            // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
+            out[stub] = 0xff;
+            out[stub + 1] = 0x25;
+            write32(
+                out,
+                stub + 2,
+                (slot_addr as i64 - (stub_addr as i64 + 6)) as u32,
+            );
+            out[stub + 6..stub + 16].fill(0x90);
+        }
+        // Slot starts as the resolver address — harmless before
+        // startup processing, and on i386 it is also where the
+        // REL record's addend has to live, since REL has no
+        // addend field of its own.
+        let slot_off = (igot.offset + i as u64 * word) as usize;
+        out[slot_off..slot_off + word as usize]
+            .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
+        if let Some(rela_sec) = sections.rela_iplt {
+            let rela = &layout.outsecs[rela_sec as usize];
+            let r = Rela {
+                r_offset: slot_addr,
+                r_info: layout.arch.r_irelative() as u64,
+                r_addend: resolver as i64,
+            };
+            if layout.arch.is_32bit() {
+                // REL: the resolver address is already in the
+                // slot above, which is where the startup code
+                // reads it from.
+                let rel = Rel32::from(&r);
+                let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
+                out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+            } else {
+                let off = (rela.offset + i as u64 * 24) as usize;
+                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
             }
         }
     }
+}
 
+fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
     // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
-    for &(addr, target) in &layout.veneers {
+    for &(addr, target) in layout.veneers {
         let Some(sec) = layout
             .outsecs
             .iter()
@@ -136,31 +182,31 @@ pub fn write(out: &mut [u8], layout: &Layout, debug_blobs: &[(u32, Vec<u8>)]) {
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
     }
+}
 
+fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     // --- Merged .note.gnu.property contents.
-    if let Some(gp) = layout.gnu_property_sec {
+    if let Some((gp, properties)) = layout.gnu_property {
         let o = layout.outsecs[gp as usize].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, layout.gnu_properties.len() as u32 * 16); // descsz
+        write32(out, o + 4, properties.len() as u32 * 16); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (i, &(pr_type, value)) in layout.gnu_properties.iter().enumerate() {
+        for (i, &(pr_type, value)) in properties.iter().enumerate() {
             let p = o + 16 + i * 16;
             write32(out, p, pr_type);
             write32(out, p + 4, 4); // pr_datasz
             write32(out, p + 8, value); // + 4 bytes of pad to 8
         }
     }
-    if let (Some(sec), Some(attributes)) = (layout.riscv_attributes_sec, &layout.riscv_attributes) {
+    if let Some((sec, attributes)) = layout.riscv_attributes {
         let offset = layout.outsecs[sec as usize].offset as usize;
         out[offset..offset + attributes.len()].copy_from_slice(attributes);
     }
 
     // --- Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
-    if let Some(pn) = layout.package_note_sec
-        && let Some(json) = &layout.package_metadata
-    {
+    if let Some((pn, json)) = layout.package {
         let o = layout.outsecs[pn as usize].offset as usize;
         write32(out, o, 4); // namesz "FDO\0"
         // ld rounds the descriptor size up to the note's 4-byte padding
@@ -174,19 +220,18 @@ pub fn write(out: &mut [u8], layout: &Layout, debug_blobs: &[(u32, Vec<u8>)]) {
 
     // --- Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
-    if let Some(mt) = layout.memtag_note_sec {
+    if let Some((mt, memtag_bits)) = layout.memtag {
         let o = layout.outsecs[mt as usize].offset as usize;
         write32(out, o, 8); // namesz "Android\0"
         write32(out, o + 4, 4); // descsz
         write32(out, o + 8, NT_ANDROID_TYPE_MEMTAG);
         out[o + 12..o + 20].copy_from_slice(b"Android\0");
-        write32(out, o + 20, layout.memtag_bits);
+        write32(out, o + 20, memtag_bits);
     }
 
     // --- Build-ID note header (descriptor filled after the file is complete).
-    if let Some(bi) = layout.build_id_sec {
+    if let Some((bi, len)) = layout.build_id {
         let o = layout.outsecs[bi as usize].offset as usize;
-        let len = layout.build_id.as_ref().map_or(0, |b| b.len());
         write32(out, o, 4); // namesz "GNU\0"
         write32(out, o + 4, len as u32); // descsz
         write32(out, o + 8, NT_GNU_BUILD_ID); // type

@@ -115,7 +115,47 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                     false,
                 );
             }
-            write_synthetic(output, copy.inputs.layout, debug_blobs);
+            let layout = copy.inputs.layout;
+            write_synthetic(
+                output,
+                debug_blobs,
+                &layout.outsecs,
+                layout
+                    .ifunc_sections
+                    .map(|sections| bald_output_synthetic::IpltLayout {
+                        arch: layout.arch,
+                        outsecs: &layout.outsecs,
+                        sections,
+                        resolvers: &layout.iplt_resolvers,
+                        pic: layout.pie || layout.shared,
+                        got_base: layout.got_base,
+                    }),
+                bald_output_synthetic::VeneerLayout {
+                    outsecs: &layout.outsecs,
+                    veneers: &layout.veneers,
+                },
+                bald_output_synthetic::NoteLayout {
+                    outsecs: &layout.outsecs,
+                    gnu_property: layout
+                        .gnu_property_sec
+                        .map(|section| (section, layout.gnu_properties.as_slice())),
+                    riscv_attributes: layout.riscv_attributes_sec.zip(
+                        layout
+                            .riscv_attributes
+                            .as_ref()
+                            .map(|attributes| attributes.as_slice()),
+                    ),
+                    package: layout
+                        .package_note_sec
+                        .zip(layout.package_metadata.as_deref()),
+                    memtag: layout
+                        .memtag_note_sec
+                        .map(|section| (section, layout.memtag_bits)),
+                    build_id: layout.build_id_sec.map(|section| {
+                        (section, layout.build_id.as_ref().map_or(0, |id| id.len()))
+                    }),
+                },
+            );
             Ok(())
         },
     );
