@@ -172,7 +172,7 @@ pub(super) fn bin<'link>(
             // merge (AND for feature bits, OR for ISA sets) into one
             // synthetic note built below.
             if in_name == b".note.gnu.property" {
-                property_inputs.push((file_idx as u32, shndx as u32));
+                property_inputs.push(InputSectionId::from_usize(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,
@@ -180,7 +180,7 @@ pub(super) fn bin<'link>(
                 continue;
             }
             if in_name == b".riscv.attributes" {
-                riscv_attribute_inputs.push((file_idx as u32, shndx as u32));
+                riscv_attribute_inputs.push(InputSectionId::from_usize(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,
@@ -233,7 +233,7 @@ pub(super) fn bin<'link>(
                 // each priority section distinct in `-r` output for exactly
                 // this reason. Only the final link may collapse them.
                 if !relocatable && script.is_none() {
-                    priority_inputs.push((file_idx as u32, shndx as u32));
+                    priority_inputs.push(InputSectionId::from_usize(file_idx, shndx));
                 }
             }
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {

@@ -74,9 +74,9 @@ pub struct BinCore<'link> {
     /// address layout gives it. Empty without a script.
     pub script_plans: Vec<ScriptSecPlan>,
     pub merge_inputs: Vec<(u32, u32)>,
-    pub property_inputs: Vec<(u32, u32)>,
-    pub riscv_attribute_inputs: Vec<(u32, u32)>,
-    pub priority_inputs: Vec<(u32, u32)>,
+    pub property_inputs: Vec<InputSectionId>,
+    pub riscv_attribute_inputs: Vec<InputSectionId>,
+    pub priority_inputs: Vec<InputSectionId>,
     /// SHF_LINK_ORDER inputs. Empty for almost every link; when it is not,
     /// layout has ordering to honor.
     pub link_order_inputs: Vec<InputSectionId>,

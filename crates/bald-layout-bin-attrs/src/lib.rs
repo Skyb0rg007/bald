@@ -9,7 +9,7 @@ use bald_elf::{
     GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
     GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO, NT_GNU_PROPERTY_TYPE_0,
 };
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RiscvAttributeValue {
@@ -406,12 +406,12 @@ fn encode_riscv_attributes(
     Ok(out)
 }
 
-pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[(u32, u32)]) -> Result<Vec<u8>> {
+pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
     let mut attributes = BTreeMap::new();
     let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
-    for &(fi, shndx) in inputs {
-        let obj = files[fi as usize];
-        let parsed = parse_riscv_attributes(obj.section_bytes(shndx as usize)?)
+    for &section in inputs {
+        let obj = files[section.file().index()];
+        let parsed = parse_riscv_attributes(obj.section_bytes(section.section().index())?)
             .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {
             merge_riscv_attribute(&mut attributes, tag, value)

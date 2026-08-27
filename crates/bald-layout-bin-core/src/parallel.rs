@@ -94,7 +94,11 @@ pub(super) fn bin<'link>(
         for &shndx in fb.merge_secs {
             merge_inputs.push((fi as u32, shndx));
         }
-        priority_inputs.extend(fb.priority_secs.iter().map(|&shndx| (fi as u32, shndx)));
+        priority_inputs.extend(
+            fb.priority_secs
+                .iter()
+                .map(|&shndx| InputSectionId::from_u32(fi as u32, shndx)),
+        );
         link_order_inputs.extend(
             fb.link_order_secs
                 .iter()
@@ -117,8 +121,8 @@ pub(super) fn bin<'link>(
     let mut chunk_places: Vec<&'link [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
     let fold = |outsecs: &mut OutSecs,
                 chunk_places: &mut Vec<&'link [(OutputSectionId, u64)]>,
-                property_inputs: &mut Vec<(u32, u32)>,
-                riscv_attribute_inputs: &mut Vec<(u32, u32)>,
+                property_inputs: &mut Vec<InputSectionId>,
+                riscv_attribute_inputs: &mut Vec<InputSectionId>,
                 has_eh_frame: &mut bool,
                 sec_cache: &mut [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS]| {
         for (fi, fb) in file_bins.iter().enumerate() {
@@ -153,9 +157,11 @@ pub(super) fn bin<'link>(
             for &shndx in fb.special_secs {
                 let shndx = shndx as usize;
                 match fb.classes[shndx] {
-                    SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
+                    SecClass::Property => {
+                        property_inputs.push(InputSectionId::from_usize(fi, shndx));
+                    }
                     SecClass::RiscvAttrs => {
-                        riscv_attribute_inputs.push((fi as u32, shndx as u32));
+                        riscv_attribute_inputs.push(InputSectionId::from_usize(fi, shndx));
                     }
                     _ => {}
                 }

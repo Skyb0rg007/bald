@@ -280,8 +280,9 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         // (value, distinct-file count, last file counted) per AND property.
         let mut and_props: FxHashMap<u32, (u32, usize, u32)> = FxHashMap::default();
         let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
-        for &(fi, shndx) in &property_inputs {
-            let data = files[fi as usize].section_bytes(shndx as usize)?;
+        for &section in &property_inputs {
+            let fi = section.file().get();
+            let data = files[section.file().index()].section_bytes(section.section().index())?;
             for (pr_type, value) in parse_gnu_properties(data) {
                 if is_and_property(pr_type) {
                     let e = and_props.entry(pr_type).or_insert((u32::MAX, 0, u32::MAX));
