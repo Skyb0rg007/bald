@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use bald_elf::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, arena_slice, arena_slice_zeroed, par_collect_ok};
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
@@ -61,7 +61,7 @@ pub(super) fn bin<'link>(
             let pf = p.per_file[fi];
             pack_file(
                 storage,
-                fi,
+                FileId::from_usize(fi),
                 obj,
                 script,
                 pf,
@@ -73,7 +73,7 @@ pub(super) fn bin<'link>(
         None => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             classify_file(
                 storage,
-                fi,
+                FileId::from_usize(fi),
                 obj,
                 discarded[fi].as_deref(),
                 strip_debug,
@@ -91,18 +91,19 @@ pub(super) fn bin<'link>(
     // draining the workers through a serial stretch was measured idle
     // time on every -g link.
     for (fi, fb) in file_bins.iter().enumerate() {
+        let file = FileId::from_usize(fi);
         for &shndx in fb.merge_secs {
-            merge_inputs.push(InputSectionId::from_u32(fi as u32, shndx));
+            merge_inputs.push(InputSectionId::new(file, shndx));
         }
         priority_inputs.extend(
             fb.priority_secs
                 .iter()
-                .map(|&shndx| InputSectionId::from_u32(fi as u32, shndx)),
+                .map(|&shndx| InputSectionId::new(file, shndx)),
         );
         link_order_inputs.extend(
             fb.link_order_secs
                 .iter()
-                .map(|&shndx| InputSectionId::from_u32(fi as u32, shndx)),
+                .map(|&shndx| InputSectionId::new(file, shndx)),
         );
     }
 
@@ -155,7 +156,7 @@ pub(super) fn bin<'link>(
             // Side-band inputs, still gathered in deterministic file
             // order (merge inputs were collected before the fold).
             for &shndx in fb.special_secs {
-                let shndx = shndx as usize;
+                let shndx = shndx.index();
                 match fb.classes[shndx] {
                     SecClass::Property => {
                         property_inputs.push(InputSectionId::from_usize(fi, shndx));

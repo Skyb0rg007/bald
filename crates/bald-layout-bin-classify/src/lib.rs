@@ -8,7 +8,7 @@ use bald_input_storage::{
     LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_uninit, arena_slice_zeroed,
     par_collect_ok,
 };
-use bald_input_types::{FileRef, InputSectionId, ObjectFile};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
@@ -146,9 +146,9 @@ pub struct PreFile<'link> {
     pub names: &'link [(&'link [u8], u32)],
     /// Init/fini-array contributors. GC pins these sections by name, so a
     /// list built before the mark remains valid afterwards.
-    pub priority_secs: &'link [u32],
+    pub priority_secs: &'link [SectionId],
     /// SHF_LINK_ORDER sections (see `FileBin::link_order_secs`).
-    pub link_order_secs: &'link [u32],
+    pub link_order_secs: &'link [SectionId],
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -310,8 +310,8 @@ fn prepass_file<'link>(
     };
     let mut active_n = 0usize;
     let mut stack_exec = false;
-    let mut priority_secs: Vec<u32> = Vec::new();
-    let mut link_order_secs: Vec<u32> = Vec::new();
+    let mut priority_secs: Vec<SectionId> = Vec::new();
+    let mut link_order_secs: Vec<SectionId> = Vec::new();
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<(&'link [u8], u32)> = Vec::new();
@@ -388,10 +388,10 @@ fn prepass_file<'link>(
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
             if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
-                priority_secs.push(shndx as u32);
+                priority_secs.push(SectionId::from_usize(shndx));
             }
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                link_order_secs.push(shndx as u32);
+                link_order_secs.push(SectionId::from_usize(shndx));
             }
             let ni = match onames
                 .iter()
@@ -425,12 +425,12 @@ fn prepass_file<'link>(
         m.copy_from_slice(&onames);
         &*m
     };
-    let link_order_secs: &'link [u32] = {
+    let link_order_secs: &'link [SectionId] = {
         let m = arena_slice_zeroed(storage, link_order_secs.len());
         m.copy_from_slice(&link_order_secs);
         m
     };
-    let priority_secs: &'link [u32] = {
+    let priority_secs: &'link [SectionId] = {
         let m = arena_slice_zeroed(storage, priority_secs.len());
         m.copy_from_slice(&priority_secs);
         &*m
@@ -463,7 +463,7 @@ fn prepass_file<'link>(
 )]
 pub fn pack_file<'link>(
     storage: &'link LinkStorage,
-    file_idx: usize,
+    file: FileId,
     obj: &ObjectFile<'link>,
     script: Option<&bald_script_sections::Sections>,
     pre: PreFile<'link>,
@@ -493,9 +493,9 @@ pub fn pack_file<'link>(
             has_eh_frame: false,
         },
     );
-    let merge_buf = arena_slice_zeroed::<u32>(storage, obj.sections.len());
+    let merge_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = arena_slice_zeroed::<u32>(storage, obj.sections.len());
+    let special_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut special_n = 0usize;
     for (shndx, p) in active.iter() {
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -504,17 +504,17 @@ pub fn pack_file<'link>(
         match p {
             PreSec::Merge => {
                 classes[shndx] = SecClass::Merge;
-                merge_buf[merge_n] = shndx as u32;
+                merge_buf[merge_n] = SectionId::from_usize(shndx);
                 merge_n += 1;
             }
             PreSec::Property => {
                 classes[shndx] = SecClass::Property;
-                special_buf[special_n] = shndx as u32;
+                special_buf[special_n] = SectionId::from_usize(shndx);
                 special_n += 1;
             }
             PreSec::RiscvAttrs => {
                 classes[shndx] = SecClass::RiscvAttrs;
-                special_buf[special_n] = shndx as u32;
+                special_buf[special_n] = SectionId::from_usize(shndx);
                 special_n += 1;
             }
             PreSec::EhFrame => {
@@ -539,8 +539,8 @@ pub fn pack_file<'link>(
                 };
                 let shdr = &obj.sections[shndx];
                 let (sec_size, align) = obj.section_geometry(shndx);
-                let sec_size =
-                    sec_size - deletions.total(InputSectionId::from_usize(file_idx, shndx));
+                let sec_size = sec_size
+                    - deletions.total(InputSectionId::new(file, SectionId::from_usize(shndx)));
                 if !align.is_power_of_two() {
                     bail!(
                         "{}: section alignment {} is not a power of two",
@@ -606,14 +606,14 @@ pub struct FileBin<'link> {
     /// Section indices classified Merge / Property / RiscvAttrs, so the
     /// serial fold visits them directly instead of re-scanning every class
     /// of every file (a full pass over all sections in the link).
-    pub merge_secs: &'link [u32],
-    pub special_secs: &'link [u32],
+    pub merge_secs: &'link [SectionId],
+    pub special_secs: &'link [SectionId],
     /// Init/fini-array contributors compacted during classification.
-    pub priority_secs: &'link [u32],
+    pub priority_secs: &'link [SectionId],
     /// Sections with SHF_LINK_ORDER: their output order has to follow the
     /// order of the sections they point at, so layout needs to know which
     /// they are.
-    pub link_order_secs: &'link [u32],
+    pub link_order_secs: &'link [SectionId],
     pub has_eh_frame: bool,
 }
 
@@ -625,7 +625,7 @@ pub struct FileBin<'link> {
 )]
 pub fn classify_file<'link>(
     storage: &'link LinkStorage,
-    file_idx: usize,
+    file: FileId,
     obj: &ObjectFile<'link>,
     comdat_mask: Option<&[bool]>,
     strip_debug: bool,
@@ -659,12 +659,12 @@ pub fn classify_file<'link>(
     // file, and the empty-Vec first-push malloc plus the eventual free was a
     // measurable per-file cost. The slices live as long as the link, like
     // every other arena table.
-    let merge_buf = arena_slice_zeroed::<u32>(storage, obj.sections.len());
+    let merge_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = arena_slice_zeroed::<u32>(storage, obj.sections.len());
+    let special_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut special_n = 0usize;
-    let mut priority_secs: Vec<u32> = Vec::new();
-    let mut link_order_secs: Vec<u32> = Vec::new();
+    let mut priority_secs: Vec<SectionId> = Vec::new();
+    let mut link_order_secs: Vec<SectionId> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if name_irrelevant_type(shdr.sh_type) {
             continue;
@@ -712,19 +712,19 @@ pub fn classify_file<'link>(
             )
         {
             classes[shndx] = SecClass::Merge;
-            merge_buf[merge_n] = shndx as u32;
+            merge_buf[merge_n] = SectionId::from_usize(shndx);
             merge_n += 1;
             continue;
         }
         if in_name == b".note.gnu.property" {
             classes[shndx] = SecClass::Property;
-            special_buf[special_n] = shndx as u32;
+            special_buf[special_n] = SectionId::from_usize(shndx);
             special_n += 1;
             continue;
         }
         if in_name == b".riscv.attributes" {
             classes[shndx] = SecClass::RiscvAttrs;
-            special_buf[special_n] = shndx as u32;
+            special_buf[special_n] = SectionId::from_usize(shndx);
             special_n += 1;
             continue;
         }
@@ -742,13 +742,14 @@ pub fn classify_file<'link>(
             _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
         };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
-            priority_secs.push(shndx as u32);
+            priority_secs.push(SectionId::from_usize(shndx));
         }
         if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-            link_order_secs.push(shndx as u32);
+            link_order_secs.push(SectionId::from_usize(shndx));
         }
         let (sec_size, align) = obj.section_geometry(shndx);
-        let sec_size = sec_size - deletions.total(InputSectionId::from_usize(file_idx, shndx));
+        let sec_size =
+            sec_size - deletions.total(InputSectionId::new(file, SectionId::from_usize(shndx)));
         if !align.is_power_of_two() {
             bail!(
                 "{}: section alignment {} is not a power of two",
