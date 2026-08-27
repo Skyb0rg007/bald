@@ -9,13 +9,13 @@ use bald_elf::{
     PT_INTERP, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, SHF_EXECINSTR, SHT_NOBITS,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32, Shdr};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{EHDR_SIZE, Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
 
 #[derive(Clone, Copy)]
 pub struct DynamicHeaderSections {
-    pub interp: Option<u32>,
-    pub dynamic: u32,
+    pub interp: Option<OutputSectionId>,
+    pub dynamic: OutputSectionId,
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +114,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
             p_align: arch.word_size(),
         });
         if let Some(is) = dynamic.interp {
-            let interp = &layout.outsecs[is as usize];
+            let interp = &layout.outsecs[is.index()];
             phdrs.push(Phdr {
                 p_type: PT_INTERP,
                 p_flags: PF_R,
@@ -154,7 +154,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
         });
     }
     if let Some(dynamic) = layout.dynamic {
-        let dynsec = &layout.outsecs[dynamic.dynamic as usize];
+        let dynsec = &layout.outsecs[dynamic.dynamic.index()];
         phdrs.push(Phdr {
             p_type: PT_DYNAMIC,
             p_flags: PF_R | PF_W,

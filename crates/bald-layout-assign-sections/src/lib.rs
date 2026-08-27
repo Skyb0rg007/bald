@@ -852,7 +852,7 @@ pub fn prepare<'link>(
         dyn_info
             .as_ref()
             .and_then(|d| d.got_plt_sec)
-            .map(|i| outsecs[i as usize].addr)
+            .map(|section| outsecs[section.index()].addr)
             .unwrap_or(got_addr)
     } else {
         got_addr

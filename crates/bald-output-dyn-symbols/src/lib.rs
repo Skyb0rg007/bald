@@ -6,7 +6,7 @@ use bald_elf::{
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::{FileRef, GlobalId};
-use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement};
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
@@ -25,8 +25,8 @@ pub struct SymbolLayout<'a, 'link> {
 
 /// Dynamic-table facts needed specifically for `.dynsym` and `.dynstr`.
 pub struct DynamicSymbols<'a> {
-    pub interp_sec: Option<u32>,
-    pub dynstr_sec: u32,
+    pub interp_sec: Option<OutputSectionId>,
+    pub dynstr_sec: OutputSectionId,
     pub dynstr: &'a [u8],
     pub dynsyms: &'a [GlobalId],
     pub dynsym_name_offs: &'a [u32],
@@ -35,7 +35,7 @@ pub struct DynamicSymbols<'a> {
     pub plt_map: &'a FxHashMap<GlobalId, u32>,
     pub canonical_plts: &'a GlobalSet,
     pub copy_aliases: &'a [(u32, u32, u8, u64)],
-    pub dynsym_sec: u32,
+    pub dynsym_sec: OutputSectionId,
 }
 
 pub fn write_symbols<'link>(
@@ -47,7 +47,7 @@ pub fn write_symbols<'link>(
     dynamic: DynamicSymbols<'_>,
     interp_path: &str,
 ) -> Vec<Sym> {
-    let sec = |i: u32| &layout.outsecs[i as usize];
+    let sec = |section: OutputSectionId| &layout.outsecs[section.index()];
 
     if let Some(is) = dynamic.interp_sec {
         let interp = sec(is);

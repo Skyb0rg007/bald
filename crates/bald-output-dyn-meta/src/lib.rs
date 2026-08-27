@@ -3,7 +3,7 @@
 use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
 use bald_elf_abi::Sym;
 use bald_input_types::DynamicSymbolId;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{VerDef, VerNeed};
 use bald_output_apply_util::write32;
 
@@ -13,14 +13,14 @@ pub struct HashLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub dynstr: &'a [u8],
     pub dynsym_hashes: &'a [(u32, u32)],
-    pub hash_sec: Option<u32>,
-    pub gnu_hash_sec: Option<u32>,
+    pub hash_sec: Option<OutputSectionId>,
+    pub gnu_hash_sec: Option<OutputSectionId>,
     pub gnu_hash_symoffset: DynamicSymbolId,
     pub gnu_hash_nexports: u32,
 }
 
 pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]) {
-    let sec = |i: u32| &layout.outsecs[i as usize];
+    let sec = |section: OutputSectionId| &layout.outsecs[section.index()];
     let class32 = layout.arch.is_32bit();
     let word = layout.arch.word_size();
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
@@ -101,16 +101,16 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
 #[derive(Clone, Copy)]
 pub struct VersionLayout<'a> {
     pub outsecs: &'a [OutputSection],
-    pub gnu_version_sec: Option<u32>,
-    pub gnu_version_r_sec: Option<u32>,
-    pub gnu_version_d_sec: Option<u32>,
+    pub gnu_version_sec: Option<OutputSectionId>,
+    pub gnu_version_r_sec: Option<OutputSectionId>,
+    pub gnu_version_d_sec: Option<OutputSectionId>,
     pub versym: &'a [u16],
     pub verneeds: &'a [VerNeed],
     pub verdefs: &'a [VerDef],
 }
 
 pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) {
-    let sec = |i: u32| &layout.outsecs[i as usize];
+    let sec = |section: OutputSectionId| &layout.outsecs[section.index()];
     // .gnu.version: one u16 per .dynsym entry (parallel to `dynsyms`).
     if let Some(vs) = layout.gnu_version_sec {
         let off = sec(vs).offset as usize;

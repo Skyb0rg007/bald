@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SectionRelocationId};
-use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
     DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
 };
@@ -30,9 +30,9 @@ pub(super) struct RelocationLayout<'view, 'link> {
 
 #[derive(Clone, Copy)]
 pub(super) struct RelocationInfo<'a> {
-    pub rela_dyn_sec: Option<u32>,
-    pub relr_dyn_sec: Option<u32>,
-    pub rela_plt_sec: Option<u32>,
+    pub rela_dyn_sec: Option<OutputSectionId>,
+    pub relr_dyn_sec: Option<OutputSectionId>,
+    pub rela_plt_sec: Option<OutputSectionId>,
     pub relacount: u64,
     pub plt_symbol_count: usize,
     pub glob_dat: &'a [GlobalId],
@@ -57,7 +57,7 @@ pub(super) fn write_iplt(
     let Some(ifunc_sections) = layout.ifunc_sections else {
         return;
     };
-    let rela_plt = &layout.outsecs[rela_plt_sec as usize];
+    let rela_plt = &layout.outsecs[rela_plt_sec.index()];
     let word_size = layout.arch.word_size();
     let stride = if layout.arch.is_32bit() { 8 } else { 24 };
     let igot = &layout.outsecs[ifunc_sections.igot as usize];
@@ -82,7 +82,7 @@ pub(super) fn write_dynamic(
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
         return Ok(());
     };
-    let rela_dyn = &layout.outsecs[rela_dyn_sec as usize];
+    let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
     // DT_RELACOUNT promises the first N entries are relative. Everything
     // else begins after that prefix even though discovery is interleaved.
     let stride = if layout.arch.is_32bit() { 8 } else { 24 };
@@ -514,7 +514,7 @@ pub(super) fn write_relr(
         },
     )?;
     let words = bald_elf_relr::encode_relr(&mut addresses);
-    let section = &layout.outsecs[relr_sec as usize];
+    let section = &layout.outsecs[relr_sec.index()];
     debug_assert_eq!(words.len() as u64 * 8, section.size, "relr size mismatch");
     let mut offset = section.offset as usize;
     for word in words {

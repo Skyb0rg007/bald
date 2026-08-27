@@ -498,7 +498,7 @@ pub struct DynInfo {
     /// (same address in the DSO ⇒ same copy in .bss): (dynstr name offset,
     /// copy index into `copies`, sym_type, size).
     pub copy_aliases: Vec<(u32, u32, u8, u64)>,
-    pub interp_sec: Option<u32>,
+    pub interp_sec: Option<OutputSectionId>,
     /// dynstr offset of DT_SONAME (shared libraries with -soname).
     pub soname_off: Option<u32>,
     /// dynstr offset of DT_RUNPATH (-rpath), if any.
@@ -509,29 +509,29 @@ pub struct DynInfo {
     pub depaudit_off: Option<u32>,
     pub filter_offs: Vec<u32>,
     pub auxiliary_offs: Vec<u32>,
-    pub dynsym_sec: u32,
-    pub dynstr_sec: u32,
-    pub hash_sec: Option<u32>,
-    pub gnu_hash_sec: Option<u32>,
+    pub dynsym_sec: OutputSectionId,
+    pub dynstr_sec: OutputSectionId,
+    pub hash_sec: Option<OutputSectionId>,
+    pub gnu_hash_sec: Option<OutputSectionId>,
     /// .dynsym index of the first exported (hashed) symbol; imports precede it.
     pub gnu_hash_symoffset: DynamicSymbolId,
     /// Number of exported symbols in .gnu.hash (copies + aliases).
     pub gnu_hash_nexports: u32,
-    pub rela_dyn_sec: Option<u32>,
-    pub relr_dyn_sec: Option<u32>,
-    pub rela_plt_sec: Option<u32>,
-    pub plt_sec: Option<u32>,
-    pub got_plt_sec: Option<u32>,
-    pub dynamic_sec: u32,
+    pub rela_dyn_sec: Option<OutputSectionId>,
+    pub relr_dyn_sec: Option<OutputSectionId>,
+    pub rela_plt_sec: Option<OutputSectionId>,
+    pub plt_sec: Option<OutputSectionId>,
+    pub got_plt_sec: Option<OutputSectionId>,
+    pub dynamic_sec: OutputSectionId,
     /// Init/fini sections for DT_INIT/DT_FINI/DT_INIT_ARRAY/DT_FINI_ARRAY.
-    pub init_sec: Option<u32>,
-    pub fini_sec: Option<u32>,
+    pub init_sec: Option<OutputSectionId>,
+    pub fini_sec: Option<OutputSectionId>,
     /// -init/-fini symbol overriding the section address (defined symbols
     /// only; the writer resolves the value from the resolution).
     pub init_name: Option<Vec<u8>>,
     pub fini_name: Option<Vec<u8>>,
-    pub init_array_sec: Option<u32>,
-    pub fini_array_sec: Option<u32>,
+    pub init_array_sec: Option<OutputSectionId>,
+    pub fini_array_sec: Option<OutputSectionId>,
     /// Symbol versioning. versym has one u16 per .dynsym entry (incl. null);
     /// verneeds groups needed versions by DSO. Empty when no import carries a
     /// version.
@@ -540,9 +540,9 @@ pub struct DynInfo {
     /// Version definitions from --version-script (export side). Includes the
     /// base (filename) version at index 1 when any named version exists.
     pub verdefs: Vec<VerDef>,
-    pub gnu_version_sec: Option<u32>,
-    pub gnu_version_r_sec: Option<u32>,
-    pub gnu_version_d_sec: Option<u32>,
+    pub gnu_version_sec: Option<OutputSectionId>,
+    pub gnu_version_r_sec: Option<OutputSectionId>,
+    pub gnu_version_d_sec: Option<OutputSectionId>,
     /// Number of Dyn entries in .dynamic (including DT_NULL).
     pub dyn_count: u64,
 }
@@ -673,12 +673,12 @@ pub struct VerNeed {
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> u64 {
-        let sec = &outsecs[self.plt_sec.unwrap() as usize];
+        let sec = &outsecs[self.plt_sec.unwrap().index()];
         sec.addr + self.arch.plt0_size() + self.plt_map[&gidx] as u64 * PLT_ENTRY_SIZE
     }
     /// .got.plt slot address for PLT entry i (3 reserved slots first).
     pub fn got_plt_slot(&self, outsecs: &[OutputSection], i: u64) -> u64 {
-        outsecs[self.got_plt_sec.unwrap() as usize].addr + (3 + i) * 8
+        outsecs[self.got_plt_sec.unwrap().index()].addr + (3 + i) * 8
     }
 }
 

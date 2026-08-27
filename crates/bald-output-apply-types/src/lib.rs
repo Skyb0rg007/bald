@@ -2,7 +2,7 @@
 
 use bald_elf::Arch;
 use bald_input_types::{GlobalId, InputSectionId};
-use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, GlobalSet, GotTable, Layout, PLT_ENTRY_SIZE, Placement};
 use rustc_hash::FxHashMap;
 
@@ -29,13 +29,13 @@ pub struct DynamicLayout<'a> {
     pub shared: bool,
     pub preemptible: &'a GlobalSet,
     pub plt_map: &'a FxHashMap<GlobalId, u32>,
-    pub plt_sec: Option<u32>,
+    pub plt_sec: Option<OutputSectionId>,
 }
 
 impl DynamicLayout<'_> {
     #[inline]
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> u64 {
-        let section = &outsecs[self.plt_sec.expect("PLT target has no PLT section") as usize];
+        let section = &outsecs[self.plt_sec.expect("PLT target has no PLT section").index()];
         section.addr + self.arch.plt0_size() + self.plt_map[&global] as u64 * PLT_ENTRY_SIZE
     }
 }
