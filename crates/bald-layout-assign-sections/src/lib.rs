@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOTE};
 use bald_elf_abi::Phdr;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
     PreparedSymbols, PreparedSynthetic,
@@ -175,8 +175,10 @@ fn script_object_symbols(
                         ObjSym::Sec {
                             sec,
                             off: placement.offset + symbol.st_value,
-                            file: reference.file.get(),
-                            shndx: symbol.st_shndx as u32,
+                            input: InputSectionId::from_u32(
+                                reference.file.get(),
+                                symbol.st_shndx as u32,
+                            ),
                             val: symbol.st_value,
                         }
                     }

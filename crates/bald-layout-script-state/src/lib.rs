@@ -3,6 +3,7 @@
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
+use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{ScriptSecPlan, ScriptWrite};
 use bald_layout_types::{Placement, Segment};
@@ -63,8 +64,7 @@ pub enum ObjSym {
     Sec {
         sec: OutputSectionId,
         off: u64,
-        file: u32,
-        shndx: u32,
+        input: InputSectionId,
         val: u64,
     },
 }
@@ -86,13 +86,12 @@ pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&
         if let ObjSym::Sec {
             sec,
             off,
-            file,
-            shndx,
+            input,
             val,
         } = sym
             && let Some(p) = placements
-                .get(*file as usize)
-                .and_then(|f| f.get(*shndx as usize))
+                .get(input.file().index())
+                .and_then(|file| file.get(input.section().index()))
             && p.out_sec.output_section() == Some(*sec)
         {
             *off = p.offset + *val;
