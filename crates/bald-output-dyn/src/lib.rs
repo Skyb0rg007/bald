@@ -10,7 +10,7 @@ use anyhow::Result;
 
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
-use bald_output_dyn_meta::{write_hash_tables, write_version_tables};
+use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::{SymbolLayout, write_symbols};
 use bald_resolve_types::Resolution;
 
@@ -45,7 +45,20 @@ pub fn write_dynamic<'link>(
         dynamic,
         interp_path,
     );
-    write_hash_tables(out, dynamic, layout.arch, &layout.outsecs, &dynamic_symbols);
+    write_hash_tables(
+        out,
+        HashLayout {
+            arch: layout.arch,
+            outsecs: &layout.outsecs,
+            dynstr: &dynamic.dynstr,
+            dynsym_hashes: &dynamic.dynsym_hashes,
+            hash_sec: dynamic.hash_sec,
+            gnu_hash_sec: dynamic.gnu_hash_sec,
+            gnu_hash_symoffset: dynamic.gnu_hash_symoffset,
+            gnu_hash_nexports: dynamic.gnu_hash_nexports,
+        },
+        &dynamic_symbols,
+    );
     plt::write(
         out,
         layout.arch,
@@ -83,7 +96,18 @@ pub fn write_dynamic<'link>(
     relocs::write_iplt(out, relocation_layout, relocation_info);
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
     relocs::write_relr(out, files, resolution, relocation_layout, relocation_info)?;
-    write_version_tables(out, dynamic, &layout.outsecs);
+    write_version_tables(
+        out,
+        VersionLayout {
+            outsecs: &layout.outsecs,
+            gnu_version_sec: dynamic.gnu_version_sec,
+            gnu_version_r_sec: dynamic.gnu_version_r_sec,
+            gnu_version_d_sec: dynamic.gnu_version_d_sec,
+            versym: &dynamic.versym,
+            verneeds: &dynamic.verneeds,
+            verdefs: &dynamic.verdefs,
+        },
+    );
     table::write(
         out,
         resolution,

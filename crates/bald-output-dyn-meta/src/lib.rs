@@ -3,30 +3,38 @@
 use bald_elf::*;
 use bald_elf_abi::Sym;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::DynInfo;
+use bald_layout_types::{VerDef, VerNeed};
 use bald_output_apply_util::write32;
 
-pub fn write_hash_tables(
-    out: &mut [u8],
-    d: &DynInfo,
-    arch: Arch,
-    outsecs: &[OutputSection],
-    dynsyms: &[Sym],
-) {
-    let sec = |i: u32| &outsecs[i as usize];
-    let class32 = arch.is_32bit();
-    let word = arch.word_size();
+#[derive(Clone, Copy)]
+pub struct HashLayout<'a> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub dynstr: &'a [u8],
+    pub dynsym_hashes: &'a [(u32, u32)],
+    pub hash_sec: Option<u32>,
+    pub gnu_hash_sec: Option<u32>,
+    pub gnu_hash_symoffset: u32,
+    pub gnu_hash_nexports: u32,
+}
+
+pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]) {
+    let sec = |i: u32| &layout.outsecs[i as usize];
+    let class32 = layout.arch.is_32bit();
+    let word = layout.arch.word_size();
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
     // loader must find them to bind DSO-internal writes to the copies).
     let nsym = dynsyms.len() as u32;
     let nbucket = nsym.max(1);
     let dynstr_name = |off: u32| -> &[u8] {
-        let rest = &d.dynstr[off as usize..];
+        let rest = &layout.dynstr[off as usize..];
         let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
         &rest[..end]
     };
-    debug_assert!(d.dynsym_hashes.is_empty() || d.dynsym_hashes.len() + 1 == dynsyms.len());
-    if let Some(hash_sec) = d.hash_sec {
+    debug_assert!(
+        layout.dynsym_hashes.is_empty() || layout.dynsym_hashes.len() + 1 == dynsyms.len()
+    );
+    if let Some(hash_sec) = layout.hash_sec {
         let hash = sec(hash_sec);
         let h0 = hash.offset as usize;
         write32(out, h0, nbucket);
@@ -34,10 +42,10 @@ pub fn write_hash_tables(
         let buckets = h0 + 8;
         let chains = buckets + nbucket as usize * 4;
         for (i, sym) in dynsyms.iter().enumerate().skip(1) {
-            let elf_h = if d.dynsym_hashes.is_empty() {
+            let elf_h = if layout.dynsym_hashes.is_empty() {
                 elf_hash(dynstr_name(sym.st_name))
             } else {
-                d.dynsym_hashes[i - 1].0
+                layout.dynsym_hashes[i - 1].0
             };
             let b = buckets + (elf_h % nbucket) as usize * 4;
             let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
@@ -50,10 +58,10 @@ pub fn write_hash_tables(
     // tail from gnu_hash_symoffset onward). One bucket keeps them consecutive
     // so no dynsym sort is needed; the bloom filter still lets the loader
     // reject absent names in O(1).
-    if let Some(gh_sec) = d.gnu_hash_sec {
+    if let Some(gh_sec) = layout.gnu_hash_sec {
         let g0 = sec(gh_sec).offset as usize;
-        let symoffset = d.gnu_hash_symoffset;
-        let nexp = d.gnu_hash_nexports;
+        let symoffset = layout.gnu_hash_symoffset;
+        let nexp = layout.gnu_hash_nexports;
         const BLOOM_SHIFT: u32 = 6;
         write32(out, g0, 1); // nbuckets
         write32(out, g0 + 4, symoffset); // symbol offset
@@ -68,11 +76,11 @@ pub fn write_hash_tables(
         let chain_off = bucket_off + 4;
         let mut bloom: u64 = 0;
         for k in 0..nexp {
-            let h = if d.dynsym_hashes.is_empty() {
+            let h = if layout.dynsym_hashes.is_empty() {
                 let sym = &dynsyms[(symoffset + k) as usize];
                 gnu_hash(dynstr_name(sym.st_name))
             } else {
-                d.dynsym_hashes[(symoffset + k - 1) as usize].1
+                layout.dynsym_hashes[(symoffset + k - 1) as usize].1
             };
             let bits = word * 8;
             let shift = if class32 { 5 } else { BLOOM_SHIFT };
@@ -89,21 +97,32 @@ pub fn write_hash_tables(
     }
 }
 
-pub fn write_version_tables(out: &mut [u8], d: &DynInfo, outsecs: &[OutputSection]) {
-    let sec = |i: u32| &outsecs[i as usize];
+#[derive(Clone, Copy)]
+pub struct VersionLayout<'a> {
+    pub outsecs: &'a [OutputSection],
+    pub gnu_version_sec: Option<u32>,
+    pub gnu_version_r_sec: Option<u32>,
+    pub gnu_version_d_sec: Option<u32>,
+    pub versym: &'a [u16],
+    pub verneeds: &'a [VerNeed],
+    pub verdefs: &'a [VerDef],
+}
+
+pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) {
+    let sec = |i: u32| &layout.outsecs[i as usize];
     // .gnu.version: one u16 per .dynsym entry (parallel to `dynsyms`).
-    if let Some(vs) = d.gnu_version_sec {
+    if let Some(vs) = layout.gnu_version_sec {
         let off = sec(vs).offset as usize;
-        for (i, &v) in d.versym.iter().enumerate() {
+        for (i, &v) in layout.versym.iter().enumerate() {
             out[off + i * 2..off + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
         }
     }
     // .gnu.version_r: Verneed + Vernaux chains, one Verneed per DSO.
-    if let Some(vr) = d.gnu_version_r_sec {
+    if let Some(vr) = layout.gnu_version_r_sec {
         let base = sec(vr).offset as usize;
         let mut off = base;
-        for (vi, vn) in d.verneeds.iter().enumerate() {
-            let last = vi + 1 == d.verneeds.len();
+        for (vi, vn) in layout.verneeds.iter().enumerate() {
+            let last = vi + 1 == layout.verneeds.len();
             let vn_rec = Verneed {
                 vn_version: 1,
                 vn_cnt: vn.auxes.len() as u16,
@@ -134,11 +153,11 @@ pub fn write_version_tables(out: &mut [u8], d: &DynInfo, outsecs: &[OutputSectio
     }
 
     // .gnu.version_d: Verdef + Verdaux chains, one Verdef per defined version.
-    if let Some(vd) = d.gnu_version_d_sec {
+    if let Some(vd) = layout.gnu_version_d_sec {
         let base = sec(vd).offset as usize;
         let mut off = base;
-        for (vi, ver) in d.verdefs.iter().enumerate() {
-            let last = vi + 1 == d.verdefs.len();
+        for (vi, ver) in layout.verdefs.iter().enumerate() {
+            let last = vi + 1 == layout.verdefs.len();
             let n_aux = 1 + ver.parent_name_off.is_some() as u16;
             let rec_len = 20 + n_aux as usize * 8;
             let vd_rec = Verdef {
@@ -152,18 +171,17 @@ pub fn write_version_tables(out: &mut [u8], d: &DynInfo, outsecs: &[OutputSectio
             };
             out[off..off + 20].copy_from_slice(bytemuck::bytes_of(&vd_rec));
             // Aux 0: this version's own name. Aux 1: the parent version, if any.
-            let mut ao = off + 20;
-            let names: Vec<u32> = std::iter::once(ver.name_off)
-                .chain(ver.parent_name_off)
-                .collect();
-            for (ai, &name_off) in names.iter().enumerate() {
-                let alast = ai + 1 == names.len();
-                let aux = Verdaux {
-                    vda_name: name_off,
-                    vda_next: if alast { 0 } else { 8 },
+            let own_name = Verdaux {
+                vda_name: ver.name_off,
+                vda_next: if ver.parent_name_off.is_some() { 8 } else { 0 },
+            };
+            out[off + 20..off + 28].copy_from_slice(bytemuck::bytes_of(&own_name));
+            if let Some(parent_name) = ver.parent_name_off {
+                let parent = Verdaux {
+                    vda_name: parent_name,
+                    vda_next: 0,
                 };
-                out[ao..ao + 8].copy_from_slice(bytemuck::bytes_of(&aux));
-                ao += 8;
+                out[off + 28..off + 36].copy_from_slice(bytemuck::bytes_of(&parent));
             }
             off += rec_len;
         }
