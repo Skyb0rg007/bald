@@ -3,7 +3,6 @@
 use bald_elf::*;
 use bald_elf_abi::{Rel32, Rela};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::Layout;
 use bald_output_apply_util::{write32, write64};
 
 /// Write the i386 PLT.
@@ -24,9 +23,9 @@ pub fn write_plt_i386(
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-    layout: &Layout,
+    outsecs: &[OutputSection],
+    pic: bool,
 ) {
-    let pic = layout.shared || layout.pie;
     let p0 = plt.offset as usize;
     if pic {
         // ff b3 04 00 00 00   push 4(%ebx)
@@ -71,14 +70,19 @@ pub fn write_plt_i386(
             (plt.addr as i64 - (entry_addr as i64 + 16)) as u32,
         );
         // The lazy slot points at the push, so the first call resolves.
-        write_word(out, layout, (gp.offset + slot_off) as usize, entry_addr + 6);
+        write_word(
+            out,
+            Arch::X86,
+            (gp.offset + slot_off) as usize,
+            entry_addr + 6,
+        );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | Arch::X86.r_jump_slot() as u64,
             r_addend: 0,
         };
         let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, layout, &mut at, r);
+        put_reloc(out, Arch::X86, outsecs, &mut at, r);
     }
 }
 
@@ -92,7 +96,6 @@ pub fn write_plt_aarch64(
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-    layout: &Layout,
 ) {
     // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
     let adrp = |rd: u32, from: u64, to: u64| -> u32 {
@@ -135,7 +138,7 @@ pub fn write_plt_aarch64(
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | Arch::Aarch64.r_jump_slot() as u64,
             r_addend: 0,
         };
         let off = (rp.offset + i as u64 * 24) as usize;
@@ -154,7 +157,6 @@ pub fn write_plt_riscv64(
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-    layout: &Layout,
 ) {
     // High 20 bits of `v` (auipc), with the +0x800 low-part carry.
     let hi20 = |insn: u32, v: i64| (insn & 0xfff) | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12;
@@ -173,7 +175,7 @@ pub fn write_plt_riscv64(
     write32(out, p0 + 24, 0x0082_b283); // ld t0, 8(t0)
     write32(out, p0 + 28, 0x000e_0067); // jr t3
 
-    let reserved = layout.arch.got_plt_reserved();
+    let reserved = Arch::Riscv64.got_plt_reserved();
     for (i, &gidx) in d.plt_syms.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * 16;
         let slot_addr = gp.addr + (reserved + i as u64) * 8;
@@ -191,7 +193,7 @@ pub fn write_plt_riscv64(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | Arch::Riscv64.r_jump_slot() as u64,
             r_addend: 0,
         };
         let off = (rp.offset + i as u64 * 24) as usize;
@@ -206,9 +208,8 @@ pub fn write_plt_riscv64(
 /// have carried has to be in the bytes the loader will add to. Every such
 /// target is an allocated, file-backed slot — a GOT entry, a pointer in
 /// `.data` — so the address maps back to a place in the image.
-fn addr_to_offset(layout: &Layout, addr: u64) -> Option<usize> {
-    layout
-        .outsecs
+fn addr_to_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
+    outsecs
         .iter()
         .find(|o| {
             o.flags & SHF_ALLOC != 0 && !o.is_nobits() && addr >= o.addr && addr < o.addr + o.size
@@ -218,13 +219,13 @@ fn addr_to_offset(layout: &Layout, addr: u64) -> Option<usize> {
 
 /// Write one dynamic relocation at the target's width, and — at 32 bits —
 /// put the addend where REL keeps it: in the slot itself.
-pub fn put_reloc(out: &mut [u8], layout: &Layout, off: &mut usize, r: Rela) {
-    if layout.arch.is_32bit() {
+pub fn put_reloc(out: &mut [u8], arch: Arch, outsecs: &[OutputSection], off: &mut usize, r: Rela) {
+    if arch.is_32bit() {
         let rel = Rel32::from(&r);
         out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
         *off += 8;
         if r.r_addend != 0
-            && let Some(at) = addr_to_offset(layout, r.r_offset)
+            && let Some(at) = addr_to_offset(outsecs, r.r_offset)
             && at + 4 <= out.len()
         {
             out[at..at + 4].copy_from_slice(&(r.r_addend as u32).to_le_bytes());
@@ -237,7 +238,7 @@ pub fn put_reloc(out: &mut [u8], layout: &Layout, off: &mut usize, r: Rela) {
 
 /// A pointer-sized store: what a GOT slot or a `.got.plt` reserved entry
 /// holds.
-pub fn write_word(out: &mut [u8], layout: &Layout, off: usize, v: u64) {
-    let w = layout.arch.word_size() as usize;
+pub fn write_word(out: &mut [u8], arch: Arch, off: usize, v: u64) {
+    let w = arch.word_size() as usize;
     out[off..off + w].copy_from_slice(&v.to_le_bytes()[..w]);
 }

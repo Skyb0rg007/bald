@@ -30,7 +30,7 @@ pub(super) fn write_iplt(out: &mut [u8], layout: &Layout, dynamic: &DynInfo) {
             r_info: layout.arch.r_irelative() as u64,
             r_addend: resolver as i64,
         };
-        put_reloc(out, layout, &mut offset, relocation);
+        put_reloc(out, layout.arch, &layout.outsecs, &mut offset, relocation);
     }
 }
 
@@ -71,7 +71,13 @@ pub(super) fn write_dynamic(
                 | layout.arch.r_abs64() as u64,
             r_addend: addend,
         };
-        put_reloc(out, layout, &mut symbolic_offset, relocation);
+        put_reloc(
+            out,
+            layout.arch,
+            &layout.outsecs,
+            &mut symbolic_offset,
+            relocation,
+        );
     }
     Ok(())
 }
@@ -93,7 +99,8 @@ fn write_imports_and_ifuncs(
         })?;
         put_reloc(
             out,
-            layout,
+            layout.arch,
+            &layout.outsecs,
             offset,
             Rela {
                 r_offset: layout.got_addr + slot,
@@ -106,7 +113,8 @@ fn write_imports_and_ifuncs(
     for &(global_index, address) in &dynamic.copies {
         put_reloc(
             out,
-            layout,
+            layout.arch,
+            &layout.outsecs,
             offset,
             Rela {
                 r_offset: address,
@@ -127,7 +135,8 @@ fn write_imports_and_ifuncs(
         for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
             put_reloc(
                 out,
-                layout,
+                layout.arch,
+                &layout.outsecs,
                 offset,
                 Rela {
                     r_offset: igot.addr + index as u64 * word_size,
@@ -174,7 +183,8 @@ fn write_tls(
                 if let Some(symbol) = dynamic_symbol(target, resolution, dynamic) {
                     put_reloc(
                         out,
-                        layout,
+                        layout.arch,
+                        &layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -185,7 +195,8 @@ fn write_tls(
                 } else if layout.shared {
                     put_reloc(
                         out,
-                        layout,
+                        layout.arch,
+                        &layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -202,7 +213,8 @@ fn write_tls(
                 if let Some(symbol) = dynamic_symbol(target, resolution, dynamic) {
                     put_reloc(
                         out,
-                        layout,
+                        layout.arch,
+                        &layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -212,7 +224,8 @@ fn write_tls(
                     );
                     put_reloc(
                         out,
-                        layout,
+                        layout.arch,
+                        &layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address + 8,
@@ -225,7 +238,8 @@ fn write_tls(
                     // id needs the loader.
                     put_reloc(
                         out,
-                        layout,
+                        layout.arch,
+                        &layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -237,7 +251,8 @@ fn write_tls(
             }
             GotEntry::TlsLdIndex => put_reloc(
                 out,
-                layout,
+                layout.arch,
+                &layout.outsecs,
                 offset,
                 Rela {
                     r_offset: address,
@@ -255,7 +270,8 @@ fn write_tls(
                 };
                 put_reloc(
                     out,
-                    layout,
+                    layout.arch,
+                    &layout.outsecs,
                     offset,
                     Rela {
                         r_offset: address,
@@ -314,7 +330,8 @@ fn write_pie_relative(
                 if !relr_active {
                     put_reloc(
                         out,
-                        layout,
+                        layout.arch,
+                        &layout.outsecs,
                         relative_offset,
                         Rela {
                             r_offset: address,
@@ -361,7 +378,8 @@ fn write_pie_relative(
         if !relr_active {
             put_reloc(
                 out,
-                layout,
+                layout.arch,
+                &layout.outsecs,
                 relative_offset,
                 Rela {
                     r_offset: address,

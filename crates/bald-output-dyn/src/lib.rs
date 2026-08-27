@@ -30,7 +30,13 @@ pub fn write_dynamic(
     let dynamic_symbols =
         write_symbols(cache, out, files, resolution, layout, dynamic, interp_path);
     write_hash_tables(out, dynamic, layout, &dynamic_symbols);
-    plt::write(out, layout, dynamic);
+    plt::write(
+        out,
+        layout.arch,
+        &layout.outsecs,
+        layout.shared || layout.pie,
+        dynamic,
+    );
     relocs::write_iplt(out, layout, dynamic);
     relocs::write_dynamic(out, files, resolution, layout, dynamic)?;
     relocs::write_relr(out, files, resolution, layout, dynamic)?;
