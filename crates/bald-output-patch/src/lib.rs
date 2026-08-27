@@ -247,29 +247,57 @@ fn write_phdrs(out: &mut [u8], arch: bald_elf::Arch, phdrs: &[Phdr]) {
 
 /// The executable file ranges of an already-written output, and the machine
 /// it is for: what a patch needs to fill slack the way the writer did.
-fn patched_exec_ranges(map: &[u8]) -> (Arch, Vec<(usize, usize)>) {
-    let arch = map
-        .get(18..20)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .and_then(Arch::from_machine)
-        .unwrap_or(Arch::X86_64);
-    let ranges = (|| -> Option<Vec<(usize, usize)>> {
-        let ehdr: &Ehdr = bytemuck::from_bytes(map.get(..EHDR_SIZE as usize)?);
-        let start = ehdr.e_shoff as usize;
-        let n = ehdr.e_shnum as usize;
-        let shdrs: &[Shdr] = bytemuck::cast_slice(
-            map.get(start..start.checked_add(n * std::mem::size_of::<Shdr>())?)?,
-        );
-        Some(
-            shdrs
-                .iter()
-                .filter(|s| s.sh_flags & SHF_EXECINSTR != 0 && s.sh_type != SHT_NOBITS)
-                .map(|s| (s.sh_offset as usize, (s.sh_offset + s.sh_size) as usize))
-                .collect(),
-        )
-    })()
-    .unwrap_or_default();
-    (arch, ranges)
+fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
+    let header_bytes = map
+        .get(..EHDR_SIZE as usize)
+        .context("patched output has a truncated ELF header")?;
+    let ehdr: Ehdr = bytemuck::try_pod_read_unaligned(header_bytes)
+        .map_err(|_| anyhow::anyhow!("patched output has an invalid ELF header"))?;
+    if ehdr.e_ident[..4] != ELF_MAGIC
+        || ehdr.e_ident[4] != ELFCLASS64
+        || ehdr.e_ident[5] != ELFDATA2LSB
+        || ehdr.e_ident[6] != EV_CURRENT
+    {
+        anyhow::bail!("patched output is not a supported 64-bit ELF file");
+    }
+    let arch = Arch::from_machine(ehdr.e_machine)
+        .context("patched output has an unsupported ELF machine")?;
+    if arch.is_32bit() {
+        anyhow::bail!("32-bit incremental output patching is unsupported");
+    }
+    let entry_size = std::mem::size_of::<Shdr>();
+    if ehdr.e_shoff == 0 || ehdr.e_shnum == 0 || ehdr.e_shentsize as usize != entry_size {
+        anyhow::bail!("patched output has no valid section-header table");
+    }
+    let start = usize::try_from(ehdr.e_shoff)
+        .context("patched output section-header offset does not fit in memory")?;
+    let table_size = (ehdr.e_shnum as usize)
+        .checked_mul(entry_size)
+        .context("patched output section-header table is too large")?;
+    let end = start
+        .checked_add(table_size)
+        .context("patched output section-header table overflows")?;
+    let table = map
+        .get(start..end)
+        .context("patched output has a truncated section-header table")?;
+
+    let mut ranges = Vec::new();
+    for bytes in table.chunks_exact(entry_size) {
+        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
+        if section.sh_flags & SHF_EXECINSTR == 0 || section.sh_type == SHT_NOBITS {
+            continue;
+        }
+        let range_start = usize::try_from(section.sh_offset)
+            .context("patched output section offset does not fit in memory")?;
+        let range_end = section
+            .sh_offset
+            .checked_add(section.sh_size)
+            .and_then(|end| usize::try_from(end).ok())
+            .filter(|&end| end <= map.len())
+            .context("patched output has an invalid executable section range")?;
+        ranges.push((range_start, range_end));
+    }
+    Ok((arch, ranges))
 }
 
 /// Incremental stage 2: apply a shape-preserving patch to the existing
@@ -297,7 +325,7 @@ pub fn patch_output(
     // elsewhere — or a patched output would stop matching the link it is
     // supposed to be identical to. The output's own section headers say
     // which ranges are executable.
-    let (arch, exec_ranges) = patched_exec_ranges(&map);
+    let (arch, exec_ranges) = patched_exec_ranges(&map)?;
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;
@@ -671,4 +699,59 @@ pub fn digest_finish(
 pub fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     let partials = digest_partials(data, 0, data.len().div_ceil(DIGEST_CHUNK));
     digest_finish(&partials, data.len())
+}
+
+#[cfg(test)]
+mod patched_exec_range_tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    fn output_with_section(section: Shdr) -> Vec<u8> {
+        let mut ident = [0u8; 16];
+        ident[..4].copy_from_slice(&ELF_MAGIC);
+        ident[4] = ELFCLASS64;
+        ident[5] = ELFDATA2LSB;
+        ident[6] = EV_CURRENT;
+        let header = Ehdr {
+            e_ident: ident,
+            e_machine: Arch::X86_64.e_machine(),
+            e_shoff: EHDR_SIZE,
+            e_ehsize: EHDR_SIZE as u16,
+            e_shentsize: std::mem::size_of::<Shdr>() as u16,
+            e_shnum: 1,
+            ..Ehdr::zeroed()
+        };
+        let mut output = vec![0u8; 512];
+        output[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&header));
+        let section_start = EHDR_SIZE as usize;
+        output[section_start..section_start + std::mem::size_of::<Shdr>()]
+            .copy_from_slice(bytemuck::bytes_of(&section));
+        output
+    }
+
+    #[test]
+    fn reads_executable_ranges_from_valid_output() {
+        let section = Shdr {
+            sh_flags: SHF_EXECINSTR,
+            sh_offset: 256,
+            sh_size: 32,
+            ..Shdr::zeroed()
+        };
+        let (arch, ranges) = patched_exec_ranges(&output_with_section(section)).unwrap();
+        assert_eq!(arch, Arch::X86_64);
+        assert_eq!(ranges, [(256, 288)]);
+    }
+
+    #[test]
+    fn rejects_malformed_output_metadata() {
+        assert!(patched_exec_ranges(&[]).is_err());
+
+        let section = Shdr {
+            sh_flags: SHF_EXECINSTR,
+            sh_offset: 500,
+            sh_size: 32,
+            ..Shdr::zeroed()
+        };
+        assert!(patched_exec_ranges(&output_with_section(section)).is_err());
+    }
 }
