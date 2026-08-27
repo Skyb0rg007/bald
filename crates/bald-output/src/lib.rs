@@ -5,10 +5,12 @@ use rayon::prelude::*;
 use std::path::Path;
 
 use bald_elf::*;
-use bald_elf_abi::Rel32;
+use bald_elf_abi::{Rel32, Rela};
 use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
+use bald_layout_merge_types::{MergeWriteGroup, OutputSection};
+use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::Job;
@@ -72,8 +74,8 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
 }
 
 #[inline]
-fn retained_merge_output_bytes(layout: &Layout<'_>) -> u64 {
-    layout.merge_writes.iter().fold(0u64, |bytes, group| {
+fn retained_merge_output_bytes(groups: &[MergeWriteGroup]) -> u64 {
+    groups.iter().fold(0u64, |bytes, group| {
         let Some((first, last)) = group.writes.first().zip(group.writes.last()) else {
             return bytes;
         };
@@ -94,10 +96,14 @@ fn streaming_write_shape(file_data_bytes: u64, merge_bytes: u64) -> bool {
 
 /// Whether the finished layout has enough output-ordered copy and merge work
 /// to repay a dedicated streaming write pool.
-pub fn streaming_write_route(layout: &Layout<'_>, prepared_output: bool) -> bool {
+pub fn streaming_write_route(
+    file_data_end: u64,
+    merge_writes: &[MergeWriteGroup],
+    prepared_output: bool,
+) -> bool {
     cfg!(target_os = "linux")
         && prepared_output
-        && streaming_write_shape(layout.file_data_end, retained_merge_output_bytes(layout))
+        && streaming_write_shape(file_data_end, retained_merge_output_bytes(merge_writes))
 }
 
 /// Rewrite the finished ELF as the raw loadable image: every allocated
@@ -105,9 +111,8 @@ pub fn streaming_write_route(layout: &Layout<'_>, prepared_output: bool) -> bool
 /// highest — the bytes a flash programmer takes, and what `objcopy -O
 /// binary` extracts from the ELF. NOBITS sections leave holes of zero, as
 /// they do in memory.
-pub fn write_binary_image(path: &Path, layout: &Layout<'_>) -> Result<()> {
-    let mut parts: Vec<(u64, u64, u64)> = layout
-        .outsecs
+pub fn write_binary_image(path: &Path, outsecs: &[OutputSection]) -> Result<()> {
+    let mut parts: Vec<(u64, u64, u64)> = outsecs
         .iter()
         .filter(|o| o.flags & SHF_ALLOC != 0 && !o.is_nobits() && o.size > 0)
         .map(|o| (o.lma, o.offset, o.size))
@@ -191,11 +196,11 @@ struct SectionNames {
     shstrtab: u32,
 }
 
-fn section_names(layout: &Layout<'_>) -> SectionNames {
+fn section_names(outsecs: &[OutputSection], order: &[u32]) -> SectionNames {
     let mut bytes = vec![0];
-    let mut offsets = Vec::with_capacity(layout.outsecs.len());
-    for &i in &layout.order {
-        let section = &layout.outsecs[i as usize];
+    let mut offsets = Vec::with_capacity(outsecs.len());
+    for &i in order {
+        let section = &outsecs[i as usize];
         offsets.push(bytes.len() as u32);
         bytes.extend_from_slice(&section.name);
         bytes.push(0);
@@ -510,12 +515,18 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     })
 }
 
-fn write_auxiliary_content(out: &mut [u8], layout: &Layout<'_>) {
-    for (rela_sec, _, entries) in &layout.emit_relocs {
-        let section = &layout.outsecs[*rela_sec as usize];
+fn write_auxiliary_content(
+    out: &mut [u8],
+    arch: Arch,
+    outsecs: &[OutputSection],
+    emit_relocs: &[(u32, u32, Vec<Rela>)],
+    script_writes: &[ScriptWrite],
+) {
+    for (rela_sec, _, entries) in emit_relocs {
+        let section = &outsecs[*rela_sec as usize];
         let start = section.offset as usize;
         let narrowed: Vec<Rel32>;
-        let bytes: &[u8] = if layout.arch.is_32bit() {
+        let bytes: &[u8] = if arch.is_32bit() {
             narrowed = entries.iter().map(Rel32::from).collect();
             bytemuck::cast_slice(&narrowed)
         } else {
@@ -526,8 +537,8 @@ fn write_auxiliary_content(out: &mut [u8], layout: &Layout<'_>) {
         }
     }
 
-    for write in &layout.script_writes {
-        let section = &layout.outsecs[write.out_sec as usize];
+    for write in script_writes {
+        let section = &outsecs[write.out_sec as usize];
         if section.is_nobits() || write.plen == 0 {
             continue;
         }
@@ -644,7 +655,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         debug_blobs,
         prepared_output,
     } = request;
-    let retained_merge_bytes = retained_merge_output_bytes(layout);
+    let retained_merge_bytes = retained_merge_output_bytes(&layout.merge_writes);
     let streaming_write = cfg!(target_os = "linux")
         && prepared_output.is_some()
         && streaming_write_shape(layout.file_data_end, retained_merge_bytes);
@@ -660,7 +671,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         symtab: symtab_name,
         strtab: strtab_name,
         shstrtab: shstrtab_name,
-    } = section_names(layout);
+    } = section_names(&layout.outsecs, &layout.order);
 
     let bald_layout_types::SymtabPlan {
         local_chunks,
@@ -835,7 +846,13 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         population,
     })?;
 
-    write_auxiliary_content(out, layout);
+    write_auxiliary_content(
+        out,
+        layout.arch,
+        &layout.outsecs,
+        &layout.emit_relocs,
+        &layout.script_writes,
+    );
 
     if !hash_id {
         write_elf_headers(out, elf_header_layout(layout), shoff, shnum);

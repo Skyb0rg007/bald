@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
-use bald_layout_merge_types::MergeWrite;
+use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::Job;
@@ -74,17 +74,18 @@ impl JobWriter<'_, '_> {
 }
 
 #[derive(Clone, Copy)]
-struct MergeWriter<'a, 'link> {
-    layout: &'a Layout<'link>,
+struct MergeWriter<'a> {
+    groups: &'a [MergeWriteGroup],
+    outsecs: &'a [OutputSection],
     output: SharedMut<'a, u8>,
     early_digest: Option<EarlyDigest<'a>>,
 }
 
-impl MergeWriter<'_, '_> {
+impl MergeWriter<'_> {
     fn write(self, split: bool) {
         let split_chunk = split.then_some(4096usize);
-        self.layout.merge_writes.par_iter().for_each(|group| {
-            let output_section = &self.layout.outsecs[group.outsec as usize];
+        self.groups.par_iter().for_each(|group| {
+            let output_section = &self.outsecs[group.outsec as usize];
             if output_section.flags & SHF_COMPRESSED != 0 {
                 return;
             }
@@ -126,7 +127,7 @@ struct OrderedCopy<'a, 'writer, 'link> {
     jobs: &'a [Job],
     spans: &'a [(u32, u32, u32)],
     writer: &'writer JobWriter<'a, 'link>,
-    merge: MergeWriter<'a, 'link>,
+    merge: MergeWriter<'a>,
 }
 
 impl OrderedCopy<'_, '_, '_> {
@@ -190,13 +191,13 @@ impl OrderedCopy<'_, '_, '_> {
             end_chunk,
             digest.early_partials,
         );
-        if self.writer.layout.outsecs[self.spans[span_index].0 as usize].flags & SHF_ALLOC != 0
+        if self.merge.outsecs[self.spans[span_index].0 as usize].flags & SHF_ALLOC != 0
             || pieces_left[span_index].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) != 1
         {
             return;
         }
         let (output_section, _, _) = self.spans[span_index];
-        let output_section = &self.writer.layout.outsecs[output_section as usize];
+        let output_section = &self.merge.outsecs[output_section as usize];
         let first_chunk = (output_section.offset as usize)
             .div_ceil(DIGEST_CHUNK)
             .max(1);
@@ -218,7 +219,11 @@ pub(super) fn run(
 ) -> Result<bool> {
     let output_len = output.len();
     validate_jobs(request.plan.jobs, output_len)?;
-    let overlap_merge = should_overlap_merge(request.inputs.layout, request.mode, output_len);
+    let overlap_merge = should_overlap_merge(
+        &request.inputs.layout.merge_writes,
+        request.mode,
+        output_len,
+    );
     let writer = JobWriter {
         files: request.inputs.files,
         resolution: request.inputs.resolution,
@@ -227,7 +232,8 @@ pub(super) fn run(
         output,
     };
     let merge = MergeWriter {
-        layout: request.inputs.layout,
+        groups: &request.inputs.layout.merge_writes,
+        outsecs: &request.inputs.layout.outsecs,
         output,
         early_digest: request.early_digest,
     };
@@ -269,13 +275,15 @@ pub(super) fn run(
 }
 
 pub(super) fn write_retained_merge(
-    layout: &Layout<'_>,
+    groups: &[MergeWriteGroup],
+    outsecs: &[OutputSection],
     output: SharedMut<'_, u8>,
     early_digest: Option<EarlyDigest<'_>>,
     split: bool,
 ) {
     MergeWriter {
-        layout,
+        groups,
+        outsecs,
         output,
         early_digest,
     }
@@ -296,12 +304,12 @@ fn validate_jobs(jobs: &[Job], output_len: usize) -> Result<()> {
     Ok(())
 }
 
-fn should_overlap_merge(layout: &Layout<'_>, mode: crate::CopyMode, output_len: usize) -> bool {
-    let retained_writes = layout
-        .merge_writes
-        .iter()
-        .map(|group| group.writes.len())
-        .sum::<usize>();
+fn should_overlap_merge(
+    groups: &[MergeWriteGroup],
+    mode: crate::CopyMode,
+    output_len: usize,
+) -> bool {
+    let retained_writes = groups.iter().map(|group| group.writes.len()).sum::<usize>();
     let large = !mode.reused
         && mode.prepared_covers_output
         && mode.retained_merge_bytes >= MERGE_OVERLAP_MIN_BYTES;
@@ -312,7 +320,7 @@ fn should_overlap_merge(layout: &Layout<'_>, mode: crate::CopyMode, output_len: 
 fn run_fresh(
     cache_ref: cache::CacheRef<'_>,
     writer: &JobWriter<'_, '_>,
-    merge: MergeWriter<'_, '_>,
+    merge: MergeWriter<'_>,
     overlap_merge: bool,
 ) {
     let run = || {

@@ -1933,6 +1933,8 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-apply-eh",
  "bald-output-apply-types",

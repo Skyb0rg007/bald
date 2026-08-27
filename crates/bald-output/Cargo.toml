@@ -20,6 +20,8 @@ bald-version-script = { path = "../bald-version-script" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }

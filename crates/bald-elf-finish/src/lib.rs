@@ -273,7 +273,11 @@ pub fn finish_link_expanded<'link>(
     timer.phase("compress-debug");
 
     // Phase 4: parallel copy + relocate into the output mmap.
-    let streaming_write = output::streaming_write_route(&layout, layout_prepopulate.is_some());
+    let streaming_write = output::streaming_write_route(
+        layout.file_data_end,
+        &layout.merge_writes,
+        layout_prepopulate.is_some(),
+    );
     let write_workers =
         streaming_write.then_some(if layout.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
             32
@@ -305,7 +309,7 @@ pub fn finish_link_expanded<'link>(
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
     if args.oformat_binary {
-        output::write_binary_image(&args.common.output, &layout)?;
+        output::write_binary_image(&args.common.output, &layout.outsecs)?;
     }
     timer.phase("write");
     if args.gdb_index || args.separate_debug_file.is_some() {

@@ -109,7 +109,8 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 )?;
             } else if !overlapped_merge {
                 copy::write_retained_merge(
-                    copy.inputs.layout,
+                    &copy.inputs.layout.merge_writes,
+                    &copy.inputs.layout.outsecs,
                     output_view,
                     copy.early_digest,
                     false,
