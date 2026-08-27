@@ -109,7 +109,12 @@ impl<'link> PreParsed<'link> {
     /// Retain the extraction pass's parser-native metadata for a lazy member.
     /// Rows are exactly parallel to that member's global symbol table.
     pub fn remember_globals(&self, idx: usize, globals: &'link [GsymMeta]) {
-        let _ = self.0[idx].globals.set(globals);
+        let remembered = self.0[idx].globals.get_or_init(|| globals);
+        assert!(
+            remembered.len() == globals.len()
+                && std::ptr::eq(remembered.as_ptr(), globals.as_ptr()),
+            "file {idx} received two different prehashed global tables"
+        );
     }
     /// Parse member `idx` into its slot. Called from the drain's scope.
     pub fn fill(
@@ -119,13 +124,15 @@ impl<'link> PreParsed<'link> {
         name: &'link str,
         data: &'link [u8],
     ) -> Option<&'link ObjectFile<'link>> {
-        let parsed = match self.0[idx].globals.get().copied() {
-            Some(globals) => parse_object_prehashed(storage, name, data, globals),
-            // Defensive: extraction records metadata before it can spawn.
-            None => parse_object(storage, name, data),
-        };
-        let _ = self.0[idx].object.set(parsed.map(|o| &*o));
-        match self.0[idx].object.get()? {
+        let parsed = self.0[idx].object.get_or_init(|| {
+            match self.0[idx].globals.get().copied() {
+                Some(globals) => parse_object_prehashed(storage, name, data, globals),
+                // Defensive: extraction records metadata before it can spawn.
+                None => parse_object(storage, name, data),
+            }
+            .map(|object| &*object)
+        });
+        match parsed {
             Ok(obj) => Some(*obj),
             Err(_) => None,
         }

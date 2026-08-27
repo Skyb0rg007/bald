@@ -142,10 +142,12 @@ pub struct GcPre<'link> {
 }
 
 /// Per-loaded-file GC analyses completed while archive members are parsed.
-/// Failed speculative analyses leave their slot empty; the ordinary final
-/// pass repeats them and preserves the original error timing.
+/// Failed speculative analyses record `None`; the ordinary final pass repeats
+/// them and preserves the original error timing. `get_or_init` makes a
+/// duplicate request explicitly idempotent instead of computing twice and
+/// silently discarding one completed analysis.
 pub struct GcPipeline<'link> {
-    slots: Vec<std::sync::OnceLock<GcPre<'link>>>,
+    slots: Vec<std::sync::OnceLock<Option<GcPre<'link>>>>,
 }
 
 impl<'link> GcPipeline<'link> {
@@ -162,12 +164,9 @@ impl<'link> GcPipeline<'link> {
         idx: usize,
         obj: &'link ObjectFile<'link>,
     ) {
-        if self.slots[idx].get().is_some() {
-            return;
-        }
-        if let Ok(pre) = precompute_impl(storage, cache_session, std::slice::from_ref(&obj)) {
-            let _ = self.slots[idx].set(pre);
-        }
+        self.slots[idx].get_or_init(|| {
+            precompute_impl(storage, cache_session, std::slice::from_ref(&obj)).ok()
+        });
     }
 }
 
@@ -680,6 +679,7 @@ pub fn precompute_pipelined<'link>(
         .slots
         .into_iter()
         .map(std::sync::OnceLock::into_inner)
+        .map(Option::flatten)
         .collect();
     let mut pieces = Vec::with_capacity(files.len());
     for (&obj, &loaded_idx) in files.iter().zip(file_indices) {

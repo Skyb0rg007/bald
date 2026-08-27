@@ -50,41 +50,43 @@ impl<'link> MergePipeline<'link> {
         idx: usize,
         obj: &'link ObjectFile<'link>,
     ) {
-        let scans = (|| -> Result<Vec<(u32, LargeScan<'link>)>> {
-            let mut out = Vec::new();
-            for (shndx, shdr) in obj.sections.iter().enumerate() {
-                if shdr.sh_flags & SHF_MERGE == 0 || name_irrelevant_type(shdr.sh_type) {
-                    continue;
-                }
-                let name = obj.section_name(shdr);
-                if !is_placed(shdr, name, self.strip_debug) {
-                    continue;
-                }
-                let data = obj.section_bytes(shndx)?;
-                if !is_mergeable(shdr, data, !obj.relas_for(shndx)?.is_empty()) {
-                    continue;
-                }
-                out.push((
-                    shndx as u32,
-                    scan_merge_section_obj::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
-                        storage,
-                        cache_session,
-                        obj,
+        self.slots[idx].get_or_init(|| {
+            let scans = (|| -> Result<Vec<(u32, LargeScan<'link>)>> {
+                let mut out = Vec::new();
+                for (shndx, shdr) in obj.sections.iter().enumerate() {
+                    if shdr.sh_flags & SHF_MERGE == 0 || name_irrelevant_type(shdr.sh_type) {
+                        continue;
+                    }
+                    let name = obj.section_name(shdr);
+                    if !is_placed(shdr, name, self.strip_debug) {
+                        continue;
+                    }
+                    let data = obj.section_bytes(shndx)?;
+                    if !is_mergeable(shdr, data, !obj.relas_for(shndx)?.is_empty()) {
+                        continue;
+                    }
+                    out.push((
                         shndx as u32,
-                    )?,
-                ));
+                        scan_merge_section_obj::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
+                            storage,
+                            cache_session,
+                            obj,
+                            shndx as u32,
+                        )?,
+                    ));
+                }
+                Ok(out)
+            })();
+            // This work is speculative: a malformed section in a discarded
+            // COMDAT must not turn into an early link error. Drop this member's
+            // prepared scans on failure and let the ordinary active-section
+            // pass reproduce the original error timing and scope.
+            let scans = scans.unwrap_or_default();
+            if !scans.is_empty() {
+                self.has_scans.store(true, Ordering::Relaxed);
             }
-            Ok(out)
-        })();
-        // This work is speculative: a malformed section in a discarded
-        // COMDAT must not turn into an early link error. Drop this member's
-        // prepared scans on failure and let the ordinary active-section pass
-        // reproduce the original error timing and scope.
-        let scans = scans.unwrap_or_default();
-        let has_scans = !scans.is_empty();
-        if self.slots[idx].set(scans).is_ok() && has_scans {
-            self.has_scans.store(true, Ordering::Relaxed);
-        }
+            scans
+        });
     }
 
     pub fn has_scans(&self) -> bool {
