@@ -197,13 +197,13 @@ pub fn build_patch_file(
         // A drifted symtab is judged after the section verdicts: st_size
         // is the one field a body edit changes, and only for symbols
         // defined in resized sections.
-        if i as u32 == pb.symtab_idx && !size_drift {
+        if section == pb.symtab_idx && !size_drift {
             defer_symtab = true;
             continue;
         }
         // Likewise the .eh_frame: a body edit changes only its function's
         // FDE pc_range (the length). Judged after section verdicts.
-        if i as u32 == pb.eh_shndx && !size_drift {
+        if section == pb.eh_shndx && !size_drift {
             defer_eh = true;
             continue;
         }
@@ -380,7 +380,7 @@ pub fn build_patch_file(
         });
     }
     if defer_symtab {
-        let i = pb.symtab_idx as usize;
+        let i = pb.symtab_idx.index();
         if !pb.incremental
             || fp.masked_symtab_hash != pb.masked_symtab_hash
             || fp.sym_sizes.len() != pb.sym_sizes.len()
@@ -452,7 +452,7 @@ pub fn build_patch_file(
         symsize_commits.append(&mut size_field_writes);
     }
     if defer_eh {
-        let i = pb.eh_shndx as usize;
+        let i = pb.eh_shndx.index();
         let eh = fp.eh.as_ref()?;
         // The output's FDE bytes are the input's verbatim except the fields
         // the linker writes: the CIE-pointer at record+4 and every

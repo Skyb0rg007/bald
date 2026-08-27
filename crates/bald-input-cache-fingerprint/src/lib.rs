@@ -91,7 +91,7 @@ pub struct FdeRec {
 }
 
 pub struct EhFp {
-    pub shndx: u32,
+    pub shndx: SectionId,
     /// Hash over the record STRUCTURE — kind, offset, and length of every
     /// record — plus each CIE's full bytes. FDE bodies may drift freely
     /// (pc_range, CFI advance deltas, padding): the patch copies them
@@ -142,8 +142,8 @@ pub struct Fingerprint {
     /// one symtab field a pure body edit changes (the function's size), so
     /// it is compared per symbol instead.
     pub masked_symtab_hash: u64,
-    /// Section index of the symtab (u32::MAX if absent).
-    pub symtab_idx: u32,
+    /// Section index of the symtab (`SectionId(u32::MAX)` if absent).
+    pub symtab_idx: SectionId,
     /// Every symbol's st_size, saturated to u32.
     pub sym_sizes: Vec<u32>,
     /// The (single) .eh_frame section's patchable view, when parseable.
@@ -228,12 +228,12 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // and the per-symbol sizes for the drift check.
     let mut strtab_hash = 0u64;
     let mut masked_symtab_hash = 0u64;
-    let mut symtab_idx = u32::MAX;
+    let mut symtab_idx = SectionId::from_u32(u32::MAX);
     let mut sym_sizes: Vec<u32> = Vec::new();
     for i in 0..shnum {
         let sh = shdr(i);
         if u32::from_le_bytes(sh[4..8].try_into().unwrap()) == 2 {
-            symtab_idx = i as u32;
+            symtab_idx = SectionId::from_usize(i);
             let link = u32::from_le_bytes(sh[40..44].try_into().unwrap()) as usize;
             if link < shnum {
                 let (_, _, o, n) = sec_range(link)?;
@@ -324,7 +324,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             }
             if let Some((struct_hash, fdes)) = eh_records(&data[off..off + size]) {
                 eh = Some(EhFp {
-                    shndx: i as u32,
+                    shndx: SectionId::from_usize(i),
                     struct_hash,
                     fdes,
                 });
@@ -436,7 +436,7 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
         }
     };
     buf[25] = has_dynsym as u8 | arch_tag << 1;
-    buf[26..28].copy_from_slice(&(fp.symtab_idx.min(u16::MAX as u32) as u16).to_le_bytes());
+    buf[26..28].copy_from_slice(&(fp.symtab_idx.get().min(u16::MAX as u32) as u16).to_le_bytes());
     buf[28..32].copy_from_slice(&(nsyms as u32).to_le_bytes());
     buf[32..36].copy_from_slice(&(symtab_slots.len() as u32).to_le_bytes());
     buf[36..44].copy_from_slice(&symtab_off.to_le_bytes());
@@ -449,7 +449,7 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
     };
     if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
         buf[56..64].copy_from_slice(&eh.struct_hash.to_le_bytes());
-        buf[64..68].copy_from_slice(&eh.shndx.to_le_bytes());
+        buf[64..68].copy_from_slice(&eh.shndx.get().to_le_bytes());
         buf[68..72].copy_from_slice(&(nfdes as u32).to_le_bytes());
     } else {
         buf[64..68].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -541,7 +541,7 @@ pub struct PatchBlobView<'a> {
     pub strtab_hash: u64,
     pub incremental: bool,
     pub has_dynsym: bool,
-    pub symtab_idx: u32,
+    pub symtab_idx: SectionId,
     pub masked_symtab_hash: u64,
     pub out_symtab_off: u64,
     /// Output file offset of the dynsym (0 = none recorded).
@@ -549,7 +549,7 @@ pub struct PatchBlobView<'a> {
     /// input symbol index -> output dynsym entry index (exported syms only)
     pub dynsym_slots: rustc_hash::FxHashMap<SymbolId, DynamicSymbolId>,
     pub eh_struct_hash: u64,
-    pub eh_shndx: u32,
+    pub eh_shndx: SectionId,
     pub fdes: Vec<FdeBlobRec>,
     pub sym_sizes: Vec<u32>,
     /// Blob-relative offset of sym_sizes[0], for commit repairs.
@@ -688,13 +688,13 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         strtab_hash: rd_u64(blob, 16)?,
         incremental: blob[24] != 0,
         has_dynsym: blob[25] & 1 != 0,
-        symtab_idx: u16::from_le_bytes([blob[26], blob[27]]) as u32,
+        symtab_idx: SectionId::from_u32(u16::from_le_bytes([blob[26], blob[27]]) as u32),
         masked_symtab_hash: rd_u64(blob, 48)?,
         out_symtab_off: rd_u64(blob, 36)?,
         out_dynsym_off: rd_u64(blob, 72)?,
         dynsym_slots,
         eh_struct_hash: rd_u64(blob, 56)?,
-        eh_shndx: rd_u32(blob, 64)?,
+        eh_shndx: SectionId::from_u32(rd_u32(blob, 64)?),
         fdes,
         sym_sizes,
         sym_size_off,
