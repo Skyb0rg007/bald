@@ -5,13 +5,13 @@ use rayon::prelude::*;
 use std::path::Path;
 
 use bald_elf::{Arch, SHF_ALLOC};
-use bald_elf_abi::{Rel32, Rela};
+use bald_elf_abi::Rel32;
 use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{MergeWriteGroup, OutputSection};
 use bald_layout_script_types::ScriptWrite;
-use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};
+use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::Job;
 use bald_output_build::align_up;
@@ -533,18 +533,18 @@ fn write_auxiliary_content(
     out: &mut [u8],
     arch: Arch,
     outsecs: &[OutputSection],
-    emit_relocs: &[(u32, u32, Vec<Rela>)],
+    emit_relocs: &[OutputRelocationSection],
     script_writes: &[ScriptWrite],
 ) {
-    for (rela_sec, _, entries) in emit_relocs {
-        let section = &outsecs[*rela_sec as usize];
+    for relocations in emit_relocs {
+        let section = &outsecs[relocations.section.index()];
         let start = section.offset as usize;
         let narrowed: Vec<Rel32>;
         let bytes: &[u8] = if arch.is_32bit() {
-            narrowed = entries.iter().map(Rel32::from).collect();
+            narrowed = relocations.entries.iter().map(Rel32::from).collect();
             bytemuck::cast_slice(&narrowed)
         } else {
-            bytemuck::cast_slice(entries)
+            bytemuck::cast_slice(&relocations.entries)
         };
         if start + bytes.len() <= out.len() {
             out[start..start + bytes.len()].copy_from_slice(bytes);

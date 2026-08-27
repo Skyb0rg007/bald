@@ -7,7 +7,7 @@ use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
 use bald_elf_abi::{REL32_SIZE, Rela};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Deletions, Placement};
+use bald_layout_types::{Deletions, OutputRelocationPlan, Placement};
 
 pub fn plan_sections(
     enabled: bool,
@@ -16,7 +16,7 @@ pub fn plan_sections(
     placements: &[&mut [Placement]],
     outsecs: &mut Vec<OutputSection>,
     deletions: &Deletions,
-) -> Result<Vec<(u32, u32, usize)>> {
+) -> Result<Vec<OutputRelocationPlan>> {
     if !enabled {
         return Ok(Vec::new());
     }
@@ -58,7 +58,7 @@ pub fn plan_sections(
             let name = [prefix, outsecs[target.index()].name.as_ref()]
                 .concat()
                 .into_boxed_slice();
-            let index = outsecs.len() as u32;
+            let section = OutputSectionId::from_usize(outsecs.len());
             outsecs.push(OutputSection {
                 name,
                 // SHF_INFO_LINK: sh_info names the section these relocate.
@@ -72,7 +72,11 @@ pub fn plan_sections(
                 offset: 0,
                 rank: 0,
             });
-            (index, target.get(), count)
+            OutputRelocationPlan {
+                section,
+                target,
+                count,
+            }
         })
         .collect())
 }

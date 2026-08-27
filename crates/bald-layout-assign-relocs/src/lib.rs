@@ -11,7 +11,9 @@ use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::{LinkStorage, aligned_copy, par_collect_ok};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, OutputSection};
-use bald_layout_types::{Deletions, MERGE_SEC, Placement, SymChunk};
+use bald_layout_types::{
+    Deletions, MERGE_SEC, OutputRelocationPlan, OutputRelocationSection, Placement, SymChunk,
+};
 use bald_resolve_types::Resolution;
 
 pub struct EmitRelocInputs<'a, 'link> {
@@ -19,7 +21,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub deletions: &'a Deletions,
-    pub emit_reloc_secs: &'a [(u32, u32, usize)],
+    pub emit_reloc_secs: &'a [OutputRelocationPlan],
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [u32],
@@ -33,7 +35,7 @@ pub struct EmitRelocInputs<'a, 'link> {
 
 #[derive(Default)]
 pub struct EmitRelocOutput<'link> {
-    pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
+    pub emit_relocs: Vec<OutputRelocationSection>,
     pub section_syms: Option<Vec<(Sym, &'link [u8])>>,
 }
 
@@ -111,10 +113,10 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // per relocation section — rather than a scan of every section in the
     // link once per output section, which is quadratic in a link with a
     // hundred of them.
-    let slot_of: FxHashMap<u32, usize> = emit_reloc_secs
+    let slot_of: FxHashMap<_, usize> = emit_reloc_secs
         .iter()
         .enumerate()
-        .map(|(k, &(_, target, _))| (target, k))
+        .map(|(slot, plan)| (plan.target, slot))
         .collect();
     let per_file: Vec<Vec<Vec<Rela>>> =
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
@@ -123,7 +125,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 let Some(output_section) = p.out_sec.output_section() else {
                     continue;
                 };
-                let Some(&slot) = slot_of.get(&output_section.get()) else {
+                let Some(&slot) = slot_of.get(&output_section) else {
                     continue;
                 };
                 let sec_addr = outsecs[output_section.index()].addr;
@@ -221,12 +223,16 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // Concatenate each bucket in command-line order, which is the order ld
     // emits them in.
     let mut emit_relocs = Vec::with_capacity(emit_reloc_secs.len());
-    for (slot, &(rela_sec, target, count)) in emit_reloc_secs.iter().enumerate() {
-        let mut entries: Vec<Rela> = Vec::with_capacity(count);
+    for (slot, plan) in emit_reloc_secs.iter().enumerate() {
+        let mut entries: Vec<Rela> = Vec::with_capacity(plan.count);
         for file in &per_file {
             entries.extend_from_slice(&file[slot]);
         }
-        emit_relocs.push((rela_sec, target, entries));
+        emit_relocs.push(OutputRelocationSection {
+            section: plan.section,
+            target: plan.target,
+            entries,
+        });
     }
     Ok(EmitRelocOutput {
         emit_relocs,

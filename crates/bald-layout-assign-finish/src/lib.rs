@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_elf_abi::{Rela, Sym};
+use bald_elf_abi::Sym;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
@@ -11,7 +11,9 @@ use bald_layout_assign_state::{
 };
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_options::Options;
-use bald_layout_types::{Deletions, GotTarget, Layout, SymChunk, SymtabPlan};
+use bald_layout_types::{
+    Deletions, GotTarget, Layout, OutputRelocationSection, SymChunk, SymtabPlan,
+};
 use bald_resolve_types::Resolution;
 
 pub struct FinishInputs<'a, 'opts, 'link> {
@@ -25,7 +27,7 @@ pub struct FinishInputs<'a, 'opts, 'link> {
     pub global_syms: Vec<(Sym, &'link [u8])>,
     pub local_idxs: Vec<&'link [u32]>,
     pub global_origins: Vec<Option<(u32, u32)>>,
-    pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
+    pub emit_relocs: Vec<OutputRelocationSection>,
     pub values: Vec<&'link [u64]>,
     pub merge_sym: Vec<&'link [bool]>,
     pub gp_addr: Option<u64>,

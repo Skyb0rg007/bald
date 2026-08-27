@@ -9,7 +9,7 @@ use bald_elf::{
 };
 use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection};
-use bald_layout_types::{SymChunk, sym_size};
+use bald_layout_types::{OutputRelocationSection, SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
 #[derive(Clone, Copy)]
@@ -17,7 +17,7 @@ pub struct TailLayout<'a> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [u32],
-    pub emit_relocs: &'a [(u32, u32, Vec<Rela>)],
+    pub emit_relocs: &'a [OutputRelocationSection],
     pub link_order_targets: &'a [LinkOrderTarget],
     pub verneed_count: u32,
     pub verdef_count: u32,
@@ -213,7 +213,12 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
         let emit_target: std::collections::BTreeMap<u32, u32> = layout
             .emit_relocs
             .iter()
-            .map(|&(rela_sec, target, _)| (rela_sec, shndx_of(target)))
+            .map(|relocations| {
+                (
+                    relocations.section.get(),
+                    shndx_of(relocations.target.get()),
+                )
+            })
             .collect();
 
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];

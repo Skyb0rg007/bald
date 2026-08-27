@@ -707,6 +707,28 @@ pub struct SymtabPlan<'link> {
     pub global_origins: Vec<Option<(u32, u32)>>,
 }
 
+/// One output relocation section reserved by `--emit-relocs` before its
+/// entries are constructed. Both section identities index `Layout::outsecs`;
+/// neither is an ELF section-header index.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputRelocationPlan {
+    pub section: OutputSectionId,
+    pub target: OutputSectionId,
+    pub count: usize,
+}
+
+const _: [(); std::mem::size_of::<(u32, u32, usize)>()] =
+    [(); std::mem::size_of::<OutputRelocationPlan>()];
+
+/// A completed `--emit-relocs` output section and the output section its
+/// entries describe.
+pub struct OutputRelocationSection {
+    pub section: OutputSectionId,
+    pub target: OutputSectionId,
+    pub entries: Vec<Rela>,
+}
+
 pub struct Layout<'link> {
     /// Target architecture (drives relocation application and e_machine).
     pub arch: Arch,
@@ -716,9 +738,8 @@ pub struct Layout<'link> {
     /// Each MEMORY region a script declared and how much of it the link
     /// spent: (name, origin, length, used). For `--print-memory-usage`.
     pub script_regions: Vec<(String, u64, u64, u64)>,
-    /// `--emit-relocs`: the relocation sections to write, as (output
-    /// section index, target section index, entries).
-    pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
+    /// `--emit-relocs`: the relocation sections to write.
+    pub emit_relocs: Vec<OutputRelocationSection>,
     /// The program header table a script's PHDRS command declared. When it
     /// is present the writer emits exactly this — the script decided the
     /// segments, their types and their order.

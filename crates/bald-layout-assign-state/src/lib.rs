@@ -8,12 +8,14 @@ use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWriteGroup, OutputSection, OutputSectionId,
 };
 use bald_layout_script_types::{EhFrames, ScriptWrite};
-use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable, Placement, Segment, TlsInfo};
+use bald_layout_types::{
+    DynInfo, GotTable, IfuncSections, IpltTable, OutputRelocationPlan, Placement, Segment, TlsInfo,
+};
 
 pub struct Prepared<'link> {
     pub layout: PreparedLayout<'link>,
     pub symbols: PreparedSymbols,
-    pub emit_reloc_secs: Vec<(u32, u32, usize)>,
+    pub emit_reloc_secs: Vec<OutputRelocationPlan>,
 }
 
 pub struct PreparedLayout<'link> {
