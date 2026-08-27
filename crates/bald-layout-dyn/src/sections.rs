@@ -346,6 +346,10 @@ fn configure_init_fini(
         + u64::from(info.fini_array_sec.is_some()) * 2
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dynamic flags are independent scalar policy inputs, not one aggregate state"
+)]
 fn configure_dynamic_flags(
     info: &mut DynInfo,
     got: &GotTable,
@@ -377,6 +381,10 @@ fn configure_dynamic_flags(
     info.dt_flags |= dt_flags;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dynamic-table sizing keeps each independent count and policy explicit"
+)]
 fn configure_dynamic_table(
     info: &mut DynInfo,
     outsecs: &mut OutSecs,

@@ -229,7 +229,7 @@ impl<'link> LinkBucket<'link> {
     fn get(&self) -> Option<PreparedOffsetMap<'link>> {
         self.once.is_completed().then(|| {
             // SAFETY: a completed Once has published the prepared member.
-            unsafe { *(&*(*self.slot.get()).prepared) }
+            unsafe { *(*self.slot.get()).prepared }
         })
     }
 
@@ -249,7 +249,7 @@ impl<'link> LinkBucket<'link> {
             }
         });
         // SAFETY: returning from `call_once` observes the initialized member.
-        unsafe { *(&*(*self.slot.get()).prepared) }
+        unsafe { *(*self.slot.get()).prepared }
     }
 }
 

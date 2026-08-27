@@ -306,9 +306,9 @@ pub fn gc_early<'link>(
 
 /// Expand one section's compact precomputed edge list, marking targets.
 #[inline]
-fn expand_pre<'link>(
+fn expand_pre(
     pre: &GcPre,
-    targets: &[&'link [u64]],
+    targets: &[&[u64]],
     live: &Live,
     f: u32,
     s: u32,

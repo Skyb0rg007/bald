@@ -281,6 +281,10 @@ fn relax_layout<'link>(
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
 /// given per-boundary slot counts (present only while resolving out-of-range
 /// branches; the fast path passes None and adds nothing).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
 fn build<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'link>,

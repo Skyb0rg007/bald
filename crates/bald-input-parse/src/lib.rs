@@ -542,6 +542,10 @@ fn global_symbol_metadata<'link>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "COMDAT parsing needs eight independent table views and policies"
+)]
 fn parse_comdat_tables<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
@@ -677,6 +681,10 @@ fn section_name_lengths<'link>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "object parsing keeps independent inputs explicit instead of rebuilding a context bag"
+)]
 fn object_parse_impl<'link>(
     storage: &'link LinkStorage,
     cache_session: CacheRef<'link>,
@@ -851,7 +859,7 @@ fn section_data<'link>(
 }
 
 #[inline]
-fn c_str_link<'link>(strtab: &'link [u8], offset: u32) -> &'link [u8] {
+fn c_str_link(strtab: &[u8], offset: u32) -> &[u8] {
     c_str(strtab, offset)
 }
 

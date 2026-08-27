@@ -275,7 +275,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         .map(|table| {
             table
                 .as_mut()
-                .map_or(empty_writer, |slots| SharedInit::new(&mut **slots))
+                .map_or(empty_writer, |slots| SharedInit::new(slots))
         })
         .collect();
     let mut representative_frags_by_name = vec![0usize; nnames];

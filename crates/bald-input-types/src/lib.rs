@@ -256,7 +256,7 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
 }
 
 #[inline]
-fn c_str_link<'link>(strtab: &'link [u8], offset: u32) -> &'link [u8] {
+fn c_str_link(strtab: &[u8], offset: u32) -> &[u8] {
     c_str(strtab, offset)
 }
 

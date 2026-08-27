@@ -412,7 +412,7 @@ pub fn relr_addresses(
                     fi as u32,
                     obj,
                     resolution,
-                    &layout.global_flags,
+                    layout.global_flags,
                     rela.sym(),
                 ) {
                     addrs.push(osec.addr + pl.offset + rela.r_offset);

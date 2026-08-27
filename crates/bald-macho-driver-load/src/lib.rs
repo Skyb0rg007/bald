@@ -362,14 +362,14 @@ fn resolve_input_paths(
             InputKind::File(path) => std::path::PathBuf::from(path.as_ref()),
             InputKind::Lib(name) => find_lib(
                 input_context,
-                &name,
+                name,
                 request.lib_dirs,
                 &request.options.syslibroot,
             )
             .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
             InputKind::Framework(name) => find_framework(
                 input_context,
-                &name,
+                name,
                 &request.options.framework_dirs,
                 &request.options.syslibroot,
             )

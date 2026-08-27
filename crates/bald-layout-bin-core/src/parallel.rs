@@ -21,6 +21,10 @@ use crate::BinOptions;
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parallel phase boundary has eight independent narrow inputs"
+)]
 pub(super) fn bin<'link>(
     storage: &'link LinkStorage,
     cache: bald_input_cache_state::CacheRef<'link>,

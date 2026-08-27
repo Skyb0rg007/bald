@@ -188,6 +188,10 @@ fn script_object_symbols(
         .collect()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "segment construction keeps independent layout policies explicit"
+)]
 fn build_load_segments(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &[OutputSection],

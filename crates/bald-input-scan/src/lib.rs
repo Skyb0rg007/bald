@@ -286,10 +286,9 @@ fn scan_member_impl<'link>(
     if lto
         && prefer_lto_symbols
         && let Some(lto_data) = lto_symtab
+        && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, lto_data)
     {
-        if let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, lto_data) {
-            return Ok((summary.0, summary.1, true, true));
-        }
+        return Ok((summary.0, summary.1, true, true));
     }
 
     let mut syms: &'link [LazySym<'link>] = &[];

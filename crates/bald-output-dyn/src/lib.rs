@@ -58,10 +58,10 @@ pub fn write_dynamic<'link>(
         resolution,
         SymbolLayout {
             arch: layout.arch,
-            outsecs: &layout.outsecs,
-            order: &layout.order,
-            placements: &layout.placements,
-            merge: &layout.merge,
+            outsecs: layout.outsecs,
+            order: layout.order,
+            placements: layout.placements,
+            merge: layout.merge,
             tls_vaddr: layout.tls_vaddr,
             shared: layout.shared,
             gnu_unique: layout.gnu_unique,
@@ -85,7 +85,7 @@ pub fn write_dynamic<'link>(
         out,
         HashLayout {
             arch: layout.arch,
-            outsecs: &layout.outsecs,
+            outsecs: layout.outsecs,
             dynstr: &dynamic.dynstr,
             dynsym_hashes: &dynamic.dynsym_hashes,
             hash_sec: dynamic.hash_sec,
@@ -98,7 +98,7 @@ pub fn write_dynamic<'link>(
     plt::write(
         out,
         layout.arch,
-        &layout.outsecs,
+        layout.outsecs,
         layout.shared || layout.pie,
         plt::PltLayout {
             plt_sec: dynamic.plt_sec,
@@ -111,16 +111,16 @@ pub fn write_dynamic<'link>(
     );
     let relocation_layout = relocs::RelocationLayout {
         arch: layout.arch,
-        outsecs: &layout.outsecs,
-        placements: &layout.placements,
-        got: &layout.got,
+        outsecs: layout.outsecs,
+        placements: layout.placements,
+        got: layout.got,
         got_addr: layout.got_addr,
-        iplt_resolvers: &layout.iplt_resolvers,
+        iplt_resolvers: layout.iplt_resolvers,
         ifunc_sections: layout.ifunc_sections,
-        abs64_sites: &layout.abs64_sites,
-        global_flags: &layout.global_flags,
-        merge: &layout.merge,
-        values: &layout.values,
+        abs64_sites: layout.abs64_sites,
+        global_flags: layout.global_flags,
+        merge: layout.merge,
+        values: layout.values,
         tls_base: layout.tls_vaddr,
         pie: layout.pie,
         shared: layout.shared,
@@ -142,7 +142,7 @@ pub fn write_dynamic<'link>(
     write_version_tables(
         out,
         VersionLayout {
-            outsecs: &layout.outsecs,
+            outsecs: layout.outsecs,
             gnu_version_sec: dynamic.gnu_version_sec,
             gnu_version_r_sec: dynamic.gnu_version_r_sec,
             gnu_version_d_sec: dynamic.gnu_version_d_sec,
@@ -155,7 +155,7 @@ pub fn write_dynamic<'link>(
         out,
         resolution,
         layout.arch,
-        &layout.outsecs,
+        layout.outsecs,
         layout.shared,
         layout.android_relr_tags,
         table::TableLayout {

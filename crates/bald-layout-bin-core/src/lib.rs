@@ -46,6 +46,10 @@ pub fn options<'a, 'opts>(opts: &'a Options<'opts>) -> BinOptions<'a, 'opts> {
 /// Classify input sections, fold them into output sections, and scatter their
 /// final placements. Large ordinary links use the parallel implementation;
 /// small, relocatable, scripted, and `--unique` links use the serial one.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the binning phase boundary has eight independent narrow inputs"
+)]
 pub fn bin_core<'link>(
     storage: &'link LinkStorage,
     cache: bald_input_cache_state::CacheRef<'link>,

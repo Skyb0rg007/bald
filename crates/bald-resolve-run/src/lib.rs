@@ -245,7 +245,7 @@ pub fn resolve_mid<'link>(
     let fg_out: Vec<(SharedMut<'_, u32>, usize)> = file_globals
         .iter_mut()
         .zip(files)
-        .map(|(slots, object)| (SharedMut::new(&mut **slots), object.first_global))
+        .map(|(slots, object)| (SharedMut::new(slots), object.first_global))
         .collect();
     let fg_out = &fg_out;
     let shard_out: Vec<ShardOut<'link>> = (0..NSHARDS)

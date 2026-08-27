@@ -607,6 +607,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     result
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "large-archive preparation keeps independent phase inputs explicit"
+)]
 fn prepare_large_raw_archive<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     cache: input_cache::CacheRef<'link>,

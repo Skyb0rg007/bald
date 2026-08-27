@@ -72,6 +72,10 @@ impl RelrPolicy {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dynamic layout consumes eight independent narrow phase inputs"
+)]
 pub fn build_dynamic_shape(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],

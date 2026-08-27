@@ -68,7 +68,7 @@ pub(super) fn write_iplt(
             r_info: layout.arch.r_irelative() as u64,
             r_addend: resolver as i64,
         };
-        put_reloc(out, layout.arch, &layout.outsecs, &mut offset, relocation);
+        put_reloc(out, layout.arch, layout.outsecs, &mut offset, relocation);
     }
 }
 
@@ -116,7 +116,7 @@ pub(super) fn write_dynamic(
         put_reloc(
             out,
             layout.arch,
-            &layout.outsecs,
+            layout.outsecs,
             &mut symbolic_offset,
             relocation,
         );
@@ -142,7 +142,7 @@ fn write_imports_and_ifuncs(
         put_reloc(
             out,
             layout.arch,
-            &layout.outsecs,
+            layout.outsecs,
             offset,
             Rela {
                 r_offset: layout.got_addr + slot,
@@ -160,7 +160,7 @@ fn write_imports_and_ifuncs(
         put_reloc(
             out,
             layout.arch,
-            &layout.outsecs,
+            layout.outsecs,
             offset,
             Rela {
                 r_offset: address,
@@ -186,7 +186,7 @@ fn write_imports_and_ifuncs(
             put_reloc(
                 out,
                 layout.arch,
-                &layout.outsecs,
+                layout.outsecs,
                 offset,
                 Rela {
                     r_offset: igot.addr + index as u64 * word_size,
@@ -241,7 +241,7 @@ fn write_tls(
                     put_reloc(
                         out,
                         layout.arch,
-                        &layout.outsecs,
+                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -253,7 +253,7 @@ fn write_tls(
                     put_reloc(
                         out,
                         layout.arch,
-                        &layout.outsecs,
+                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -273,7 +273,7 @@ fn write_tls(
                     put_reloc(
                         out,
                         layout.arch,
-                        &layout.outsecs,
+                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -284,7 +284,7 @@ fn write_tls(
                     put_reloc(
                         out,
                         layout.arch,
-                        &layout.outsecs,
+                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address + 8,
@@ -298,7 +298,7 @@ fn write_tls(
                     put_reloc(
                         out,
                         layout.arch,
-                        &layout.outsecs,
+                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -311,7 +311,7 @@ fn write_tls(
             GotEntry::TlsLdIndex => put_reloc(
                 out,
                 layout.arch,
-                &layout.outsecs,
+                layout.outsecs,
                 offset,
                 Rela {
                     r_offset: address,
@@ -336,7 +336,7 @@ fn write_tls(
                 put_reloc(
                     out,
                     layout.arch,
-                    &layout.outsecs,
+                    layout.outsecs,
                     offset,
                     Rela {
                         r_offset: address,
@@ -371,7 +371,7 @@ fn write_pie_relative(
                 file_index as u32,
                 object,
                 resolution,
-                &layout.global_flags,
+                layout.global_flags,
                 relocation.sym(),
             ) {
                 let symbol = &object.symbols[relocation.sym() as usize];
@@ -384,7 +384,7 @@ fn write_pie_relative(
                         &layout.placements[file_index][effective_section.unwrap() as usize];
                     layout.merge[placement.offset as usize]
                         .map_addr(
-                            &layout.outsecs,
+                            layout.outsecs,
                             symbol.st_value.wrapping_add(relocation.r_addend as u64),
                         )
                         .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
@@ -396,7 +396,7 @@ fn write_pie_relative(
                     put_reloc(
                         out,
                         layout.arch,
-                        &layout.outsecs,
+                        layout.outsecs,
                         relative_offset,
                         Rela {
                             r_offset: address,
@@ -443,7 +443,7 @@ fn write_pie_relative(
             put_reloc(
                 out,
                 layout.arch,
-                &layout.outsecs,
+                layout.outsecs,
                 relative_offset,
                 Rela {
                     r_offset: address,
@@ -482,7 +482,7 @@ fn collect_non_pie_symbolic(
                 file_index as u32,
                 object,
                 resolution,
-                &layout.global_flags,
+                layout.global_flags,
                 relocation.sym(),
             ) {
                 continue;

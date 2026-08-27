@@ -456,6 +456,10 @@ fn record_object_hit<'link>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "summary scanning keeps independent hash, rename, and reporting inputs explicit"
+)]
 fn collect_summary_seed<'link, R>(
     name_hash_keys: &NameHashKeys,
     symbols: &[LazySym<'link>],
@@ -628,6 +632,10 @@ fn scan_member<'link, R>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the extraction worklist keeps independent pipeline capabilities explicit"
+)]
 fn drain_with_pipeline<'link, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
     name_hash_keys: &NameHashKeys,
@@ -687,6 +695,10 @@ fn drain_with_pipeline<'link, T, R>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the extraction worklist keeps independent callbacks and state explicit"
+)]
 fn drain<'link, T, R, S>(
     name_hash_keys: &NameHashKeys,
     files: &[T],

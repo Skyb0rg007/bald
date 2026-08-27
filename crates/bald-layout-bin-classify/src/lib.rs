@@ -457,6 +457,10 @@ fn prepass_file<'link>(
 /// may include gc-sections' additions — a superset of what the pre-pass
 /// saw, so re-dropping here is exactly classify-after-gc). No name is
 /// decoded: chunk keys compare by output_name's interned pointers.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the per-file worker intentionally receives eight independent narrow inputs"
+)]
 pub fn pack_file<'link>(
     storage: &'link LinkStorage,
     file_idx: usize,
@@ -614,6 +618,10 @@ pub struct FileBin<'link> {
 
 /// Classify one file's sections and pack its placed sections into per-output-
 /// name chunks. Pure per-file work — runs in parallel across files.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the per-file worker intentionally receives eight independent narrow inputs"
+)]
 pub fn classify_file<'link>(
     storage: &'link LinkStorage,
     file_idx: usize,

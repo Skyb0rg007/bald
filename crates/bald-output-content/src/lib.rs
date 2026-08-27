@@ -71,12 +71,9 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 gnu_property: layout
                     .gnu_property_sec
                     .map(|section| (section, layout.gnu_properties.as_slice())),
-                riscv_attributes: layout.riscv_attributes_sec.zip(
-                    layout
-                        .riscv_attributes
-                        .as_ref()
-                        .map(|attributes| attributes.as_slice()),
-                ),
+                riscv_attributes: layout
+                    .riscv_attributes_sec
+                    .zip(layout.riscv_attributes.as_deref()),
                 package: layout
                     .package_note_sec
                     .zip(layout.package_metadata.as_deref()),
