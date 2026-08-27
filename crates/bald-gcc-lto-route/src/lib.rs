@@ -133,7 +133,7 @@ pub struct GccLtransRoute {
 pub fn install_gcc_ltrans_route(
     is_gcc_plugin: bool,
     options_routed: bool,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     claimed_units: usize,
     claimed_bytes: usize,
 ) -> Option<GccLtransRoute> {

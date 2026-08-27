@@ -259,16 +259,16 @@ fn extract_archive_members<'link>(
     Ok(())
 }
 
-pub struct LoadRequest<'a> {
-    pub inputs: &'a [Input],
-    pub lib_dirs: &'a [std::path::PathBuf],
-    pub entry: &'a str,
+pub struct LoadRequest<'view, 'arg> {
+    pub inputs: &'view [Input<'arg>],
+    pub lib_dirs: &'view [std::path::PathBuf],
+    pub entry: &'view str,
     pub shared: bool,
     pub relocatable: bool,
-    pub init: Option<&'a str>,
+    pub init: Option<&'view str>,
     pub trace: bool,
     pub why_load: bool,
-    pub options: &'a MachoArgs,
+    pub options: &'view MachoArgs,
 }
 
 #[derive(Clone, Copy)]
@@ -312,7 +312,7 @@ struct LoadedState<'link> {
 
 pub fn load<'link>(
     input_context: &InputContext<'link>,
-    request: LoadRequest<'_>,
+    request: LoadRequest<'_, '_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<LoadedInputs<'link>> {
     let paths = resolve_input_paths(input_context, &request)?;
@@ -354,7 +354,7 @@ pub fn load<'link>(
 
 fn resolve_input_paths(
     input_context: &InputContext<'_>,
-    request: &LoadRequest<'_>,
+    request: &LoadRequest<'_, '_>,
 ) -> Result<Vec<(std::path::PathBuf, bool, bool)>> {
     let mut paths = Vec::with_capacity(request.inputs.len());
     for input in request.inputs {
@@ -362,14 +362,14 @@ fn resolve_input_paths(
             InputKind::File(path) => std::path::PathBuf::from(path.as_ref()),
             InputKind::Lib(name) => find_lib(
                 input_context,
-                name,
+                &name,
                 request.lib_dirs,
                 &request.options.syslibroot,
             )
             .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
             InputKind::Framework(name) => find_framework(
                 input_context,
-                name,
+                &name,
                 &request.options.framework_dirs,
                 &request.options.syslibroot,
             )
@@ -523,7 +523,7 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
 fn add_autolinked_dylibs<'link>(
     input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
-    request: &LoadRequest<'_>,
+    request: &LoadRequest<'_, '_>,
 ) -> Result<()> {
     let mut seen: rustc_hash::FxHashSet<String> = state
         .dylibs
@@ -575,7 +575,7 @@ fn add_autolinked_dylibs<'link>(
 fn run_lto<'link>(
     storage: &'link LinkStorage,
     state: &mut LoadedState<'link>,
-    request: &LoadRequest<'_>,
+    request: &LoadRequest<'_, '_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
@@ -609,7 +609,7 @@ fn run_lto<'link>(
 
 fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
-    request: &LoadRequest<'_>,
+    request: &LoadRequest<'_, '_>,
     library: &std::path::Path,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
@@ -672,7 +672,7 @@ fn select_bitcode_archive_members(
 
 fn lto_preserve_set(
     state: &LoadedState<'_>,
-    request: &LoadRequest<'_>,
+    request: &LoadRequest<'_, '_>,
     library: &std::path::Path,
 ) -> Result<Vec<Vec<u8>>> {
     let mut preserve: Vec<Vec<u8>> = state
@@ -708,7 +708,7 @@ fn lto_preserve_set(
     Ok(preserve)
 }
 
-fn archive_link_roots(request: &LoadRequest<'_>) -> Vec<String> {
+fn archive_link_roots(request: &LoadRequest<'_, '_>) -> Vec<String> {
     let mut roots = if request.shared || request.options.bundle || request.relocatable {
         Vec::new()
     } else {

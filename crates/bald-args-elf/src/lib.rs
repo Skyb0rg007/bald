@@ -443,12 +443,12 @@ pub struct ElfArgs {
 }
 
 /// Borrowed argument view passed through the ELF linker pipeline.
-pub struct LinkArgs<'a> {
-    pub common: &'a CommonArgs,
-    pub elf: &'a ElfArgs,
+pub struct LinkArgs<'view, 'arg> {
+    pub common: &'view CommonArgs<'arg>,
+    pub elf: &'view ElfArgs,
 }
 
-impl std::ops::Deref for LinkArgs<'_> {
+impl std::ops::Deref for LinkArgs<'_, '_> {
     type Target = ElfArgs;
 
     fn deref(&self) -> &Self::Target {

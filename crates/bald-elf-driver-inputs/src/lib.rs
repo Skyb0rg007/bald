@@ -110,7 +110,7 @@ pub fn write_dependency_file(
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
@@ -283,7 +283,7 @@ pub fn check_shlib_undefined<'link>(
 /// works in hashes: it has no names to match against, and giving it some
 /// would cost every link that never asked.
 pub fn expand_undefined_globs<'link>(
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
 ) -> Vec<String> {
     let mut out = args.undefined.clone();
@@ -325,9 +325,9 @@ pub fn expand_undefined_globs<'link>(
 /// fixpoint's own answer — a loop lld guards with a work list and bald does
 /// not have; it says so rather than half-obeying.
 pub fn dependent_library_inputs<'link>(
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     raw: &[RawInput<'link>],
-) -> Result<Vec<Input>> {
+) -> Result<Vec<Input<'static>>> {
     if !args.dependent_libraries
         || !raw
             .iter()
@@ -412,7 +412,7 @@ pub fn dependent_library_inputs<'link>(
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
 pub fn append_dependent_libraries<'link>(
     input_context: &InputContext<'link>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
     let extra = dependent_library_inputs(args, raw)?;

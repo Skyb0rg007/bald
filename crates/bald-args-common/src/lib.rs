@@ -1,17 +1,17 @@
 /// A positional input: an object/archive path, or a library reference.
 /// Order is preserved because it determines symbol-resolution precedence.
-pub enum InputKind {
-    /// Command-line paths borrow process-lifetime argv; generated paths own
-    /// their text without pretending it is static.
-    File(std::borrow::Cow<'static, str>),
+pub enum InputKind<'arg> {
+    /// Command-line paths borrow the owned argument buffer; generated paths
+    /// own their text.
+    File(std::borrow::Cow<'arg, str>),
     Lib(String),
     /// `-framework Foo`, resolved under the framework search paths.
     Framework(String),
 }
 
 /// Per-input switches captured at the position where an input appeared.
-pub struct Input {
-    pub kind: InputKind,
+pub struct Input<'arg> {
+    pub kind: InputKind<'arg>,
     /// True only for a plain positional file token from the command line.
     pub direct: bool,
     pub as_needed: bool,
@@ -32,8 +32,8 @@ pub enum IcfArg {
 
 /// Arguments shared by multiple output formats or consumed by the top-level
 /// link coordinator.
-pub struct CommonArgs {
-    pub inputs: Vec<Input>,
+pub struct CommonArgs<'arg> {
+    pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
     pub output: PathBuf,
     pub entry: String,

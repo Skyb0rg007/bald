@@ -37,7 +37,7 @@ fn build_gdb_index(
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
 ) -> Result<()> {
     let output = &args.common.output;
     let mut image = std::fs::read(output)

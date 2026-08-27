@@ -41,9 +41,9 @@ use bald_elf_abi::{Ehdr, Shdr, Sym};
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
-pub fn expand_inputs<'link>(
+pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    inputs: &[Input],
+    inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput<'link>>> {
@@ -52,9 +52,9 @@ pub fn expand_inputs<'link>(
 }
 
 /// Expand inputs and retain their object-like byte volume for routing.
-pub fn expand_inputs_with_stats<'link>(
+pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    inputs: &[Input],
+    inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<ExpandedInputs<'link>> {
@@ -65,9 +65,9 @@ pub fn expand_inputs_with_stats<'link>(
 /// larger than the arena-read cutoff. It trades the optimistic probe for one
 /// size lookup and supplies that size to mmap, avoiding both the probe read
 /// and memmap2's otherwise-internal fstat.
-pub fn expand_inputs_known_lengths<'link>(
+pub fn expand_inputs_known_lengths<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    inputs: &[Input],
+    inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput<'link>>> {
@@ -76,9 +76,9 @@ pub fn expand_inputs_known_lengths<'link>(
 }
 
 /// Known-length expansion variant that also retains routing statistics.
-pub fn expand_inputs_known_lengths_with_stats<'link>(
+pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    inputs: &[Input],
+    inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<ExpandedInputs<'link>> {
@@ -102,9 +102,9 @@ struct ExpansionContext<'work, 'link> {
     prefer_known_len: bool,
 }
 
-fn expand_inputs_mode<'link>(
+fn expand_inputs_mode<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    inputs: &[Input],
+    inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
     prefer_known_len: bool,
@@ -244,9 +244,9 @@ impl<'link> RawGroup<'link> {
 
 /// Resolve -l names against the search path, mmap every input, expand
 /// archives into their members, and parse everything in parallel.
-pub fn load_all<'link>(
+pub fn load_all<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
-    inputs: &[Input],
+    inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<LoadedFile<'link>>> {

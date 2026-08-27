@@ -36,7 +36,7 @@ use bald_timing::Timer;
 use rayon::prelude::*;
 
 fn two_stage_plan(
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     runtime: LinkRuntime<'_>,
     forced_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
@@ -79,11 +79,11 @@ pub struct LinkExecution<'a> {
     pub automatic_route: Option<pool::AutomaticRoute>,
 }
 
-pub fn link(
-    input_context: &InputContext<'_>,
+pub fn link<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     execution: LinkExecution<'_>,
 ) -> Result<()> {
@@ -260,11 +260,11 @@ struct FullLinkExecution<'a> {
     compact_wide_arena: bool,
 }
 
-fn link_full_scoped(
-    input_context: &InputContext<'_>,
+fn link_full_scoped<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, 'arg>,
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
@@ -285,11 +285,11 @@ fn link_full_scoped(
     })
 }
 
-fn link_full(
-    input_context: &InputContext<'_>,
+fn link_full<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, 'arg>,
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
@@ -420,11 +420,11 @@ struct TwoStageExecution<'a> {
     fast_relink_check: FastRelinkCheck,
 }
 
-fn link_full_two_stage(
-    input_context: &InputContext<'_>,
+fn link_full_two_stage<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     execution: TwoStageExecution<'_>,
 ) -> Result<()> {
@@ -610,7 +610,7 @@ fn link_full_two_stage(
 fn prepare_large_raw_archive<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     cache: input_cache::CacheRef<'link>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput<'link>>,
     lto: Option<bald_lto::LtoPlugin<'link>>,
@@ -729,7 +729,7 @@ struct PrepareLinkPlan<'a> {
 
 fn prepare_link_expanded<'link>(
     input_context: &InputContext<'link>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput<'link>>,
     plan: PrepareLinkPlan<'_>,

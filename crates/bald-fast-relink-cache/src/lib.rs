@@ -17,9 +17,9 @@ use bald_input_cache_state::{CacheRef, args_identity};
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
 /// returns `Full` without mutating the cache or output.
-pub fn fast_relink(
+pub fn fast_relink<'arg>(
     cache: CacheRef<'_>,
-    current_direct_inputs: &dyn Fn() -> Vec<&'static str>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> FastVerdict {
     use FastVerdict::Full;
 

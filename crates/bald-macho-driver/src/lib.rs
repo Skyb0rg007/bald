@@ -13,24 +13,24 @@ use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
 use bald_macho_link as macho_layout;
 use bald_timing::Timer;
 
-pub struct LinkRequest<'a> {
-    pub inputs: &'a [Input],
-    pub lib_dirs: &'a [std::path::PathBuf],
-    pub output: &'a std::path::Path,
-    pub entry: &'a str,
+pub struct LinkRequest<'view, 'arg> {
+    pub inputs: &'view [Input<'arg>],
+    pub lib_dirs: &'view [std::path::PathBuf],
+    pub output: &'view std::path::Path,
+    pub entry: &'view str,
     pub strip_all: bool,
     pub strip_debug: bool,
     pub discard_locals: bool,
     pub icf: IcfArg,
     pub shared: bool,
-    pub soname: Option<&'a str>,
+    pub soname: Option<&'view str>,
     pub relocatable: bool,
-    pub rpaths: &'a [String],
-    pub init: Option<&'a str>,
-    pub map_file: Option<&'a std::path::Path>,
+    pub rpaths: &'view [String],
+    pub init: Option<&'view str>,
+    pub map_file: Option<&'view std::path::Path>,
     pub trace: bool,
     pub why_load: bool,
-    pub options: &'a MachoArgs,
+    pub options: &'view MachoArgs,
 }
 
 #[cfg(unix)]
@@ -52,7 +52,7 @@ fn ensure_executable(path: &std::path::Path) -> Result<()> {
 pub fn link(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    request: LinkRequest<'_>,
+    request: LinkRequest<'_, '_>,
     timer: &mut Timer,
 ) -> Result<()> {
     let LinkRequest {

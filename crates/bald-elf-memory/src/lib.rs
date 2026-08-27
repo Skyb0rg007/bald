@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 #[inline]
 pub fn compact_wide_arena(
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     estimate: InputEstimate,
     expansion_workers: usize,
 ) -> bool {
@@ -21,7 +21,7 @@ pub fn compact_wide_arena(
 }
 
 pub fn start_layout_prepopulate(
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     link_workers: usize,
 ) -> Result<(Option<LayoutPrepopulate>, bool)> {
     if !cfg!(target_os = "linux") || args.common.relocatable {
@@ -91,7 +91,7 @@ pub fn start_layout_prepopulate(
 const COMPACT_GC_MAX_INPUTS: usize = 176;
 const COMPACT_ARCHIVE_MAX_INPUTS: usize = 100;
 
-pub fn compact_layout_prepopulate_mib(args: &LinkArgs<'_>) -> Option<usize> {
+pub fn compact_layout_prepopulate_mib(args: &LinkArgs<'_, '_>) -> Option<usize> {
     const GENERAL_MIN_INPUTS: usize = 200;
     if args.common.inputs.len() >= GENERAL_MIN_INPUTS {
         return None;
@@ -157,7 +157,7 @@ pub fn compact_gc_prepopulate_mib(inputs: usize, total_input_bytes: u64) -> Opti
 /// tightly, and their extraction/layout work is long enough to hide a bounded
 /// reservation. Keep this as a fallback after both established routes decline
 /// so it cannot resize an already-covered population.
-pub fn moderate_gc_prepopulate_mib(args: &LinkArgs<'_>) -> Option<usize> {
+pub fn moderate_gc_prepopulate_mib(args: &LinkArgs<'_, '_>) -> Option<usize> {
     if !args.gc_sections {
         return None;
     }

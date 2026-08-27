@@ -81,7 +81,7 @@ pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> &'a str {
 /// `--start-lib` object, lazy in exactly the same way, has no parentheses and
 /// belongs to no archive, so it is correctly left out.
 pub fn write_extraction_reports<'a>(
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     live: &[bool],
     why: &[WhyExtract],
     units: usize,

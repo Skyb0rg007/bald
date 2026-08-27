@@ -25,7 +25,7 @@ pub fn finish_link_expanded<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     layout_tuning: bald_layout_options::Tuning,
     prepared: PreparedLink<'link>,

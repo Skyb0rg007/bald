@@ -51,7 +51,7 @@ pub fn read_remap_file(
     Ok(())
 }
 
-pub struct LinkerScriptState<'a> {
+pub struct LinkerScriptState<'a, 'arg> {
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
@@ -65,7 +65,7 @@ pub struct LinkerScriptState<'a> {
     pub inhibit_common: &'a mut bool,
     pub version_text: &'a mut Vec<String>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
-    pub inputs: &'a mut Vec<Input>,
+    pub inputs: &'a mut Vec<Input<'arg>>,
 }
 
 /// Positional input flags in effect where the script appeared.
@@ -81,7 +81,7 @@ pub struct ScriptInputMode {
 /// position the option appeared.
 pub fn apply_linker_script(
     path: &str,
-    mut state: LinkerScriptState<'_>,
+    mut state: LinkerScriptState<'_, '_>,
     mode: ScriptInputMode,
 ) -> Result<()> {
     match load_linker_script(path, &mut state)? {
@@ -124,7 +124,10 @@ pub enum ScriptInputs {
 
 /// Read and parse a `-T` linker script, applying everything in it that is
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
-pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Result<ScriptInputs> {
+pub fn load_linker_script(
+    path: &str,
+    state: &mut LinkerScriptState<'_, '_>,
+) -> Result<ScriptInputs> {
     note_aux_file(state.aux_files, path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
@@ -210,10 +213,10 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
 /// Turn a script's INPUT/GROUP entries into inputs. A `-lfoo` entry searches
 /// like any other -l; a relative name resolves against the script's own
 /// directory first, as GNU ld resolves it.
-pub fn push_script_inputs(
+pub fn push_script_inputs<'arg>(
     entries: Vec<bald_script_types::ScriptInput>,
     script_path: &str,
-    inputs: &mut Vec<Input>,
+    inputs: &mut Vec<Input<'arg>>,
     whole_archive: bool,
     link_static: bool,
 ) {

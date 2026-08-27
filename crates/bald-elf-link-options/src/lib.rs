@@ -10,7 +10,7 @@ use bald_layout_options::{Options, Tuning};
 
 pub struct LinkOptionsInputs<'a> {
     pub tuning: Tuning,
-    pub args: &'a LinkArgs<'a>,
+    pub args: &'a LinkArgs<'a, 'a>,
     pub files: &'a [FileRef<'a>],
     pub dsos: &'a [SharedObject<'a>],
     pub file_indices: &'a [usize],

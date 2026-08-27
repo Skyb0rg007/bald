@@ -23,12 +23,12 @@ pub(crate) struct FileCheck<'link> {
     pub path_field_off: usize,
 }
 
-pub(crate) fn decode<'link>(
+pub(crate) fn decode<'arg: 'link, 'link>(
     loaded: &Loaded<'link>,
     args_hash: u64,
     rename_args_hash: u64,
     prove_rename: bool,
-    current_direct_inputs: &dyn Fn() -> Vec<&'static str>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> Option<InputManifest<'link>> {
     let notes = loaded.notes;
     if notes.len() < 16 {
@@ -112,14 +112,14 @@ pub(crate) fn decode<'link>(
     })
 }
 
-fn decode_rename<'link>(
+fn decode_rename<'arg: 'link, 'link>(
     loaded: &Loaded<'link>,
     files: &mut [FileCheck<'link>],
     mut position: usize,
     direct_count: usize,
     args_hash: u64,
     rename_args_hash: u64,
-    current_direct_inputs: &dyn Fn() -> Vec<&'static str>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> Option<CacheRenamePlan> {
     // A relaxed command match is only an invitation to prove a positional
     // rename. Same-length paths let the validated cache be retargeted in

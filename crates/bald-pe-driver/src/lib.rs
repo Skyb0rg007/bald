@@ -376,21 +376,21 @@ fn next_pe_default_library(
 }
 
 /// Format-neutral inputs the PE backend shares with the other drivers.
-pub struct LinkRequest<'a> {
-    pub inputs: &'a [Input],
-    pub lib_dirs: &'a [std::path::PathBuf],
-    pub output: &'a std::path::Path,
-    pub entry: &'a str,
+pub struct LinkRequest<'view, 'arg> {
+    pub inputs: &'view [Input<'arg>],
+    pub lib_dirs: &'view [std::path::PathBuf],
+    pub output: &'view std::path::Path,
+    pub entry: &'view str,
     pub shared: bool,
     pub image_base: Option<u64>,
     pub allow_multiple_definition: bool,
-    pub options: &'a PeArgs,
+    pub options: &'view PeArgs,
 }
 
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
-pub fn link(request: LinkRequest<'_>) -> Result<()> {
+pub fn link(request: LinkRequest<'_, '_>) -> Result<()> {
     let LinkRequest {
         inputs,
         lib_dirs,

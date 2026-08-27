@@ -5,7 +5,7 @@ use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
 use bald_output_io::DeferredUnlinks;
 use bald_pool as pool;
-use bald_response::cmdline_args;
+use bald_response::Arguments;
 use bald_route as route;
 use bald_subprocess as subprocess;
 use bald_timing::Timer;
@@ -33,8 +33,15 @@ fn main() {
     // Collect the expanded command line once: args::parse consumes it, and
     // its hash (with aux-input content folded in after parse) keys the
     // null-link fast path.
-    let argv: Vec<&'static str> = cmdline_args().collect();
     let diagnostics = Diagnostics::default();
+    let arguments = match Arguments::load() {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            eprintln!("bald: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    let argv: Vec<&str> = arguments.iter().collect();
     let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(a) => a,
         Err(e) => {
@@ -440,11 +447,11 @@ fn main() {
     std::mem::forget(link_storage);
 }
 
-fn link(
-    input_context: &bald_input_load::InputContext<'_>,
+fn link<'arg: 'link, 'link>(
+    input_context: &bald_input_load::InputContext<'link>,
     diagnostics: &Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
-    args: &Args,
+    args: &Args<'arg>,
     timer: &mut Timer,
     input_format: InputFormat,
     execution: bald_elf_driver::LinkExecution<'_>,
@@ -541,8 +548,8 @@ fn link(
 /// ended.
 fn write_side_reports(
     diagnostics: &Diagnostics,
-    args: &Args,
-    argv: &[&'static str],
+    args: &Args<'_>,
+    argv: &[&str],
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
 ) -> Result<()> {

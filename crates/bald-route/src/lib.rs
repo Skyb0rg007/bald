@@ -149,7 +149,7 @@ impl WorkloadRecord {
     pub fn new(
         config: &Config,
         worker_environment: bald_env::WorkerConfig,
-        args: &LinkArgs<'_>,
+        args: &LinkArgs<'_, '_>,
         estimated_input_bytes: Option<u64>,
         pool_lifecycle: PoolLifecycle,
         bootstrap_workers: usize,

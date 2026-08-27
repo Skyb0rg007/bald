@@ -1,12 +1,12 @@
 use super::*;
 
-pub(super) fn handle<I: Iterator<Item = &'static str>>(
+pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState,
+    state: &mut ParseState<'arg>,
 ) -> Result<bool> {
-    let mut next = |flag: &str| -> Result<&'static str> {
+    let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()
             .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
     };

@@ -9,7 +9,7 @@ pub struct PostLayoutChecks<'a, 'args, 'link> {
     pub storage: &'link bald_input_storage::LinkStorage,
     pub input_context: &'a bald_input_load::InputContext<'link>,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
-    pub args: &'a LinkArgs<'args>,
+    pub args: &'a LinkArgs<'args, 'args>,
     pub files: &'a [bald_input_types::FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],

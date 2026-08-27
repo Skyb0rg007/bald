@@ -9,8 +9,8 @@ use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 
 #[derive(Default)]
-pub struct ParseState {
-    pub input: InputState,
+pub struct ParseState<'arg> {
+    pub input: InputState<'arg>,
     pub common: CommonState,
     pub elf_layout: ElfLayoutState,
     pub elf_link: ElfLinkState,
@@ -32,7 +32,7 @@ pub struct SavedInputState {
     lazy_objects: bool,
 }
 
-impl ParseState {
+impl ParseState<'_> {
     pub fn push_input_state(&mut self) {
         self.input_stack.push(SavedInputState {
             as_needed: self.input.as_needed,
@@ -57,8 +57,8 @@ impl ParseState {
 }
 
 #[derive(Default)]
-pub struct InputState {
-    pub inputs: Vec<Input>,
+pub struct InputState<'arg> {
+    pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
     pub as_needed: bool,
     pub whole_archive: bool,

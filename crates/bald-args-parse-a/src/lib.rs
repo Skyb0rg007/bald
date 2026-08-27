@@ -12,11 +12,11 @@ use bald_args_script::*;
 use bald_args_state::ParseState;
 use bald_args_values::*;
 
-pub fn handle<I: Iterator<Item = &'static str>>(
+pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState,
+    state: &mut ParseState<'arg>,
 ) -> Result<bool> {
     if driver::handle(arg, argv, state)? {
         return Ok(true);

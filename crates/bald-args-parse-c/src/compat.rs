@@ -1,9 +1,9 @@
 use super::*;
 
-pub(super) fn handle<I: Iterator<Item = &'static str>>(
+pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     _argv: &mut I,
-    _state: &mut ParseState,
+    _state: &mut ParseState<'arg>,
 ) -> Result<bool> {
     match arg {
         "--vs-diagnostics" => {

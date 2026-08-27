@@ -5,7 +5,9 @@ use bald_fast_relink_cache::fast_relink;
 use bald_fast_relink_plan::FastVerdict;
 use bald_input_cache_state::CacheRef;
 
-pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str> + '_ {
+pub fn direct_input_paths<'view, 'arg: 'view>(
+    inputs: &'view [Input<'arg>],
+) -> impl Iterator<Item = &'arg str> + 'view {
     inputs
         .iter()
         .filter_map(|input| match (&input.kind, input.direct) {
@@ -15,6 +17,6 @@ pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str
         })
 }
 
-pub fn cached_fast_relink(cache: CacheRef<'_>, inputs: &[Input]) -> FastVerdict {
+pub fn cached_fast_relink(cache: CacheRef<'_>, inputs: &[Input<'_>]) -> FastVerdict {
     fast_relink(cache, &|| direct_input_paths(inputs).collect())
 }

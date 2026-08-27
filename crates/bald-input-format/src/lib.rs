@@ -198,8 +198,8 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let definition = dir.path().join("exports.DEF");
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
-        let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
-        let args = bald_args::parse([def_arg].into_iter()).unwrap();
+        let def_arg = definition.display().to_string();
+        let args = bald_args::parse([def_arg.as_str()].into_iter()).unwrap();
         assert_eq!(
             detect(&args.common.inputs, &args.pe.definitions,),
             InputFormat::Coff
@@ -209,8 +209,8 @@ mod input_format_tests {
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         std::fs::write(&object, coff_header).unwrap();
-        let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
-        let args = bald_args::parse([def_arg, object_arg].into_iter()).unwrap();
+        let object_arg = object.display().to_string();
+        let args = bald_args::parse([def_arg.as_str(), object_arg.as_str()].into_iter()).unwrap();
         assert_eq!(
             detect(&args.common.inputs, &args.pe.definitions,),
             InputFormat::Coff

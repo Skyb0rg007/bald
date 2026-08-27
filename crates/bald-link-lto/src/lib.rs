@@ -103,7 +103,7 @@ pub type ExcludedLtoSymbols = rustc_hash::FxHashSet<Vec<u8>>;
 fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
 ) -> (Vec<RawInput<'link>>, Option<Vec<bool>>) {
     if !raw
         .iter()
@@ -136,7 +136,10 @@ struct PluginSetup<'link> {
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf.
-fn load_plugin<'link>(raw: &[RawInput<'link>], args: &LinkArgs<'_>) -> Result<PluginSetup<'link>> {
+fn load_plugin<'link>(
+    raw: &[RawInput<'link>],
+    args: &LinkArgs<'_, '_>,
+) -> Result<PluginSetup<'link>> {
     let Some(plugin_path) = args.plugin.clone().or_else(default_plugin) else {
         bail!(
             "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
@@ -248,7 +251,7 @@ fn integrate_generated<'link>(
     objects: Vec<std::path::PathBuf>,
     libraries: Vec<String>,
     extra_paths: Vec<std::path::PathBuf>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
 ) -> Result<Vec<RawInput<'link>>> {
     let storage = input_context.storage();
     let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput<'link>> {
@@ -320,7 +323,7 @@ fn build_resolutions(
     regular_definitions: &FxHashSet<&[u8]>,
     dynamic_definitions: &FxHashSet<&[u8]>,
     regular_references: &FxHashSet<&[u8]>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
 ) -> Vec<(usize, Vec<c_int>)> {
     // First strong IR definition in command-line order, otherwise first weak.
     let mut prevailing: FxHashMap<&[u8], (usize, usize)> = Default::default();
@@ -374,7 +377,7 @@ struct BackendShape {
 fn finish_plugin(
     plugin: &mut LtoPlugin<'_>,
     resolutions: Vec<(usize, Vec<c_int>)>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
     shape: BackendShape,
 ) -> Result<PluginOutput> {
     let BackendShape {
@@ -419,7 +422,7 @@ fn claim_inputs<'link: 'names, 'names>(
     archive_live: Option<&[bool]>,
     plugin: &mut LtoPlugin<'link>,
     gcc: bool,
-    args: &'names LinkArgs<'_>,
+    args: &'names LinkArgs<'_, '_>,
     lto_count: usize,
 ) -> Result<ClaimedInputs<'link, 'names>> {
     let temporary_directory_path =
@@ -539,7 +542,7 @@ fn claim_inputs<'link: 'names, 'names>(
 pub fn run<'link>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
-    args: &LinkArgs<'_>,
+    args: &LinkArgs<'_, '_>,
 ) -> Result<(
     Vec<RawInput<'link>>,
     Option<LtoPlugin<'link>>,

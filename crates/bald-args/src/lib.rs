@@ -23,21 +23,21 @@ use bald_args_values::{canonical_option, expand_sysroot_path};
 #[cfg(test)]
 use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
 
-pub fn parse<I: Iterator<Item = &'static str>>(argv: I) -> Result<Args> {
+pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> Result<Args<'arg>> {
     parse_with_diagnostics(&Diagnostics::default(), argv)
 }
 
-pub fn parse_with_diagnostics<I: Iterator<Item = &'static str>>(
+pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     mut argv: I,
-) -> Result<Args> {
+) -> Result<Args<'arg>> {
     finish_parse(diagnostics, parse_options(diagnostics, &mut argv)?)
 }
 
-fn parse_options<I: Iterator<Item = &'static str>>(
+fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: &mut I,
-) -> Result<ParseState> {
+) -> Result<ParseState<'arg>> {
     let mut state = ParseState::default();
 
     while let Some(arg) = argv.next() {
@@ -112,7 +112,7 @@ struct FinalizedPaths {
 
 /// Apply cross-option and linker-script semantics after positional parsing,
 /// while the related state is still grouped by concern.
-fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState) -> Result<FinalizedPaths> {
+fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
     if let Some(file) = state.script.startup_file.take() {
         state.input.inputs.insert(
             0,
@@ -202,15 +202,15 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState) -> Result<F
     })
 }
 
-fn build_common_args(
-    inputs: Vec<Input>,
+fn build_common_args<'arg>(
+    inputs: Vec<Input<'arg>>,
     library_dirs: Vec<PathBuf>,
     state: CommonState,
     auxiliary_files: Vec<PathBuf>,
     time_trace: Option<PathBuf>,
     no_section_headers: bool,
     allow_multiple_def: bool,
-) -> CommonArgs {
+) -> CommonArgs<'arg> {
     let CommonState {
         output,
         entry,
@@ -512,7 +512,10 @@ fn build_elf_args(
     }
 }
 
-fn finish_parse(diagnostics: &Diagnostics, mut state: ParseState) -> Result<Args> {
+fn finish_parse<'arg>(
+    diagnostics: &Diagnostics,
+    mut state: ParseState<'arg>,
+) -> Result<Args<'arg>> {
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
     }
