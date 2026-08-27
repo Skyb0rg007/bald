@@ -344,7 +344,11 @@ impl<'link> SharedObject<'link> {
                                         "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
                                     )
                                 })?;
-                                soname = Some(String::from_utf8_lossy(value).into_owned());
+                                soname = Some(
+                                    std::str::from_utf8(value)
+                                        .with_context(|| format!("{name}: DT_SONAME is not UTF-8"))?
+                                        .to_owned(),
+                                );
                             }
                             DT_NEEDED => {
                                 let string_offset = d.d_val;

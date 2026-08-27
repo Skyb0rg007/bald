@@ -270,12 +270,19 @@ pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<Macho
                 let dc: DylibCommand = read_at(data, off, "LC_ID_DYLIB")?;
                 compatibility_version = dc.compatibility_version;
                 current_version = dc.current_version;
-                let nstart = off + dc.name_off as usize;
-                if nstart >= off && nstart < off + cmdsize {
-                    let rest = &data[nstart..off + cmdsize];
-                    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-                    install_name = String::from_utf8_lossy(&rest[..end]).into_owned();
-                }
+                let command_end = off + cmdsize;
+                let nstart = off
+                    .checked_add(dc.name_off as usize)
+                    .filter(|&start| start >= off && start < command_end)
+                    .with_context(|| format!("{name}: bad LC_ID_DYLIB name offset"))?;
+                let rest = &data[nstart..command_end];
+                let end = rest
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .with_context(|| format!("{name}: unterminated LC_ID_DYLIB name"))?;
+                install_name = std::str::from_utf8(&rest[..end])
+                    .with_context(|| format!("{name}: LC_ID_DYLIB name is not UTF-8"))?
+                    .to_owned();
             }
             LC_DYLD_INFO_ONLY | LC_DYLD_INFO => {
                 let di: DyldInfoCommand = read_at(data, off, "LC_DYLD_INFO")?;
@@ -483,18 +490,27 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 // count, then that many NUL-terminated strings, padded to
                 // cmdsize. Bounds come from cmdsize, which was checked above.
                 let n = read_at::<u32>(data, off + 8, "LC_LINKER_OPTION count")? as usize;
+                if n > 64 {
+                    bail!("{name}: LC_LINKER_OPTION contains too many arguments ({n})");
+                }
                 let mut p = off + 12;
                 let end = off + cmdsize;
                 let mut args = Vec::with_capacity(n.min(16));
-                for _ in 0..n.min(64) {
+                for _ in 0..n {
                     if p >= end {
-                        break;
+                        bail!("{name}: truncated LC_LINKER_OPTION arguments");
                     }
                     let rest = &data[p..end];
-                    let len = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-                    if len > 0 {
-                        args.push(String::from_utf8_lossy(&rest[..len]).into_owned());
-                    }
+                    let len = rest.iter().position(|&byte| byte == 0).with_context(|| {
+                        format!("{name}: unterminated LC_LINKER_OPTION argument")
+                    })?;
+                    args.push(
+                        std::str::from_utf8(&rest[..len])
+                            .with_context(|| {
+                                format!("{name}: LC_LINKER_OPTION argument is not UTF-8")
+                            })?
+                            .to_owned(),
+                    );
                     p += len + 1;
                 }
                 if !args.is_empty() {
