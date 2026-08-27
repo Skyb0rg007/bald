@@ -8,7 +8,6 @@ use rustc_hash::FxHashMap;
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{OutputSection, align_up};
-use bald_layout_options::Options;
 use bald_layout_types::{Deletions, MERGE_SEC, Placement};
 
 /// Move the sections in `wanted` to the front of their output sections, in
@@ -85,7 +84,8 @@ pub type CallGraphEdge = (InputSectionId, InputSectionId, u64);
 pub fn collect_call_graph(
     files: &[FileRef],
     resolution: &bald_resolve_types::Resolution,
-    opts: &Options,
+    profile_sort: bool,
+    text_edges: &[(String, String, u64)],
     placements: &[&mut [Placement]],
 ) -> Vec<CallGraphEdge> {
     // A symbol's defining section, following the resolution for globals: a
@@ -120,7 +120,7 @@ pub fn collect_call_graph(
         *edges.entry((from, to)).or_insert(0) += weight;
     };
 
-    if opts.call_graph_profile_sort {
+    if profile_sort {
         for (fi, obj) in files.iter().enumerate() {
             if !obj.has_cg_profile {
                 continue;
@@ -179,7 +179,7 @@ pub fn collect_call_graph(
     }
     // The text form, which a build without instrumented objects can write by
     // hand or generate from a profile.
-    for (from, to, weight) in &opts.call_graph_order {
+    for (from, to, weight) in text_edges {
         let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
                 bald_resolve_types::Definition::Section(r) => {

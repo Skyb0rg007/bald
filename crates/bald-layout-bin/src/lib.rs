@@ -101,10 +101,12 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         prescanned,
     } = core;
     let relocatable = opts.relocatable;
+    let scripted = opts.script.is_some();
     let build_id = opts.build_id.clone();
     ordering::sort_init_priority(
         files,
-        opts,
+        relocatable,
+        scripted,
         deletions,
         &priority_inputs,
         &mut outsecs,
@@ -114,7 +116,10 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         files,
         resolution,
-        opts,
+        relocatable,
+        scripted,
+        &opts.symbol_order,
+        opts.warn_symbol_ordering,
         deletions,
         &mut outsecs,
         &mut placements,
@@ -122,7 +127,11 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     ordering::apply_call_graph_order(
         files,
         resolution,
-        opts,
+        relocatable,
+        scripted,
+        opts.call_graph_profile_sort,
+        &opts.call_graph_order,
+        opts.print_symbol_order.as_deref(),
         deletions,
         &mut outsecs,
         &mut placements,
@@ -130,7 +139,9 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     ordering::apply_section_order(
         diagnostics,
         files,
-        opts,
+        relocatable,
+        scripted,
+        opts.section_order,
         deletions,
         &mut outsecs,
         &mut placements,
@@ -138,7 +149,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     let link_order_targets = ordering::apply_link_order(
         diagnostics,
         files,
-        opts,
+        relocatable,
         deletions,
         &link_order_inputs,
         &mut outsecs,
