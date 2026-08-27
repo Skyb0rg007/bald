@@ -5,7 +5,7 @@ use bald_input_cache_format::{HDR_ARGS, HDR_OUT_MTIME, HDR_OUT_SIZE, HDR_RENAME_
 use bald_input_cache_io::{StatIdentity, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
 use bald_input_cache_state::{
-    CacheRef, CacheSession, mark_fast_relink_committed, set_recent_fast_relink, sync_output,
+    CacheRef, CacheSession, mark_fast_relink_committed, sync_output_best_effort,
 };
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
@@ -30,7 +30,7 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) -> std::io::Resu
             // The output mtime is the null-link commit marker. Leave its old
             // value intact when an earlier field failed so the next run
             // rejects this cache instead of accepting a partial update.
-            let _ = write_exact_at(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME);
+            write_commit_marker_best_effort(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME);
         }
     }
     mark_fast_relink_committed(cache);
@@ -67,17 +67,12 @@ pub fn commit_patch(cache: CacheRef<'_>, plan: &FastPatchPlan) {
     if !fields_valid {
         return;
     }
-    sync_output(cache);
+    sync_output_best_effort(cache);
     if let Some((_, identity)) = stat_path(out) {
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
-        let _ = write_exact_at(&file, &encode_identity(identity), HDR_OUT_SIZE);
+        write_commit_marker_best_effort(&file, &encode_identity(identity), HDR_OUT_SIZE);
     }
-}
-
-/// Arm the repeated-warm routing hint after a successful fast relink.
-pub fn mark_recent_fast_relink(cache: CacheRef<'_>) {
-    set_recent_fast_relink(cache, true);
 }
 
 fn write_cache_repairs(file: &std::fs::File, plan: &CacheUpdatePlan) -> bool {
@@ -278,12 +273,12 @@ fn commit_patch_mapped(
         fields_valid &= write_field(HDR_ARGS, &rename.args_hash.to_le_bytes());
         fields_valid &= write_field(HDR_RENAME_ARGS, &rename.rename_args_hash.to_le_bytes());
     }
-    sync_output(cache_session);
+    sync_output_best_effort(cache_session);
     if fields_valid && let Some((_, identity)) = stat_path(out) {
         // The output identity is the commit marker. Write it after every
         // per-input field so a rejected/truncated cache mapping leaves the
         // old identity behind and forces a safe full link next time.
-        let _ = write_field(HDR_OUT_SIZE, &encode_identity(identity));
+        let _marker_written = write_field(HDR_OUT_SIZE, &encode_identity(identity));
     }
     // No flush: readers observe coherent page-cache contents, and stale state
     // after a crash only disables the fast path.
@@ -297,4 +292,10 @@ fn encode_identity((size, mtime_ns, inode, device): StatIdentity) -> [u8; 32] {
     bytes[16..24].copy_from_slice(&inode.to_le_bytes());
     bytes[24..32].copy_from_slice(&device.to_le_bytes());
     bytes
+}
+
+fn write_commit_marker_best_effort(file: &std::fs::File, bytes: &[u8], offset: usize) {
+    // A failure leaves the old identity in place, which safely rejects the
+    // cache on the next invocation.
+    let _marker_written = write_exact_at(file, bytes, offset);
 }

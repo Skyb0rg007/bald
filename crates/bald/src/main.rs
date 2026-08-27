@@ -408,10 +408,11 @@ fn main() {
             }
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
-            // persist() rewrites when inputs or args changed; otherwise it
-            // just re-stamps the output's identity for the null-link path.
-            bald_input_cache_store::persist(cache_session.as_ref());
-            bald_input_cache_store::finalize_output(cache_session.as_ref());
+            // Cache persistence is explicitly best-effort: rewrite when
+            // inputs or arguments changed, otherwise just re-stamp the
+            // output identity used by the null-link path.
+            bald_input_cache_store::persist_best_effort(cache_session.as_ref());
+            bald_input_cache_store::finalize_output_best_effort(cache_session.as_ref());
         }
         Err(e) => {
             eprintln!("bald: {e:#}");

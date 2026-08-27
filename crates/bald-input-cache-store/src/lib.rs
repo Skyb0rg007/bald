@@ -15,16 +15,19 @@ use bald_input_cache_state::{
     CacheRef, Note, PendingCacheData, Record, append_record_merge_scans, args_identity,
     build_id_record, cache_stale, direct_inputs, fast_relink_committed, incremental_enabled,
     loaded_cache, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
-    record_lookup_hit, set_recent_fast_relink, set_record_gcpre, sync_output,
-    take_pending_cache_data,
+    record_lookup_hit, set_recent_fast_relink_best_effort, set_record_gcpre,
+    sync_output_best_effort, take_pending_cache_data,
 };
 use bald_input_name::current_nh_keys;
 use bald_input_types::GsymMeta;
 
+#[inline]
+fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
+
 /// Record the freshly written output's identity in the cache header. Runs
-/// in the teardown child after every successful full link; when `persist`
+/// in the teardown child after every successful full link; when persistence
 /// is about to rewrite the whole cache this is redundant but harmless.
-pub fn finalize_output(cache: CacheRef<'_>) {
+pub fn finalize_output_best_effort(cache: CacheRef<'_>) {
     if fast_relink_committed(cache) {
         return;
     }
@@ -32,7 +35,7 @@ pub fn finalize_output(cache: CacheRef<'_>) {
         return;
     };
     let (cache_path, out) = (session.cache_path(), session.output_path());
-    sync_output(cache);
+    sync_output_best_effort(cache);
     let Some((md, identity)) = stat_path(out) else {
         return;
     };
@@ -46,7 +49,7 @@ pub fn finalize_output(cache: CacheRef<'_>) {
         bytes[8..16].copy_from_slice(&mtime_ns.to_le_bytes());
         bytes[16..24].copy_from_slice(&ino.to_le_bytes());
         bytes[24..32].copy_from_slice(&dev.to_le_bytes());
-        let _ = write_at(&file, &bytes, HDR_OUT_SIZE as u64);
+        ignore_best_effort_io(write_at(&file, &bytes, HDR_OUT_SIZE as u64));
     }
 }
 
@@ -191,21 +194,28 @@ pub fn record(cache: CacheRef<'_>, input: &ParsedFileRecord) {
 }
 
 /// Write the cache if anything changed. Runs in the teardown child, after
-/// the parent has been released — never on a link's critical path. All
-/// I/O errors are swallowed: the cache is an accelerator, not state.
-pub fn persist(cache: CacheRef<'_>) {
-    let Some(session) = cache else { return };
+/// the parent has been released — never on a link's critical path. The cache
+/// is an accelerator rather than linker state, so persistence failure is
+/// deliberately non-fatal and a stale commit marker forces a future miss.
+pub fn persist_best_effort(cache: CacheRef<'_>) {
+    ignore_best_effort_io(try_persist(cache));
+}
+
+fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
+    let Some(session) = cache else {
+        return Ok(());
+    };
     let path = session.cache_path();
     if fast_relink_committed(cache) {
         // A null link changed nothing; try_null_link already refreshed the
         // output mtime field in place.
-        return;
+        return Ok(());
     }
     // Any full link disarms the repeated-warm route, including a full link
     // whose cache remains structurally reusable and therefore is not
     // rewritten below.
-    set_recent_fast_relink(cache, false);
-    sync_output(cache);
+    set_recent_fast_relink_best_effort(cache, false);
+    sync_output_best_effort(cache);
     let out_stat = stat_path(session.output_path())
         .filter(|(metadata, _)| metadata.is_file())
         .map(|(_, identity)| identity);
@@ -223,9 +233,9 @@ pub fn persist(cache: CacheRef<'_>) {
     let needs_rewrite = cache_stale(cache)
         || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0));
     if !needs_rewrite {
-        // Nothing structural changed; finalize_output (called by teardown
+        // Nothing structural changed; output finalization (called by teardown
         // right after) re-stamps the output identity in place.
-        return;
+        return Ok(());
     }
     let PendingCacheData {
         records,
@@ -237,7 +247,7 @@ pub fn persist(cache: CacheRef<'_>) {
     misses.sort_unstable();
     misses.dedup();
     if records.is_empty() && eff_args == 0 {
-        return;
+        return Ok(());
     }
     let count = records.len();
     let incremental = incremental_enabled(cache);
@@ -365,9 +375,30 @@ pub fn persist(cache: CacheRef<'_>) {
             );
         }
     }
-    let tmp = path.with_extension(format!("bald-cache.tmp.{}", std::process::id()));
-    if std::fs::write(&tmp, &buf).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    replace_cache_atomically(path, &buf)
+}
+
+fn cache_temporary_path(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_extension(format!("bald-cache.tmp.{}", std::process::id()))
+}
+
+fn replace_cache_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = cache_temporary_path(path);
+    let result = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
+    let Err(error) = result else {
+        return Ok(());
+    };
+
+    match std::fs::remove_file(&temporary) {
+        Ok(()) => Err(error),
+        Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => Err(error),
+        Err(cleanup) => Err(std::io::Error::new(
+            error.kind(),
+            format!(
+                "{error}; also failed to remove cache temporary {}: {cleanup}",
+                temporary.display()
+            ),
+        )),
     }
 }
 
@@ -490,6 +521,26 @@ pub fn fuzz_decoders(data: &'static [u8]) {
 #[cfg(test)]
 mod mergescan_tests {
     use super::*;
+
+    #[test]
+    fn failed_cache_replacement_removes_its_temporary() {
+        let directory = std::env::temp_dir().join(format!(
+            "bald-cache-replace-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let path = directory.join("cache");
+        std::fs::create_dir(&directory).unwrap();
+        // Renaming a file over a directory fails on every supported platform.
+        std::fs::create_dir(&path).unwrap();
+        let temporary = cache_temporary_path(&path);
+
+        assert!(replace_cache_atomically(&path, b"cache").is_err());
+        assert!(!temporary.exists(), "failed rewrite leaked {temporary:?}");
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
 
     #[test]
     fn encoded_blob_records_the_offset_table_width() {

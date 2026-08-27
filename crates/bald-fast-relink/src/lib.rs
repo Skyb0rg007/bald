@@ -20,7 +20,7 @@ pub fn complete_fast_relink(
         FastVerdict::Null(plan) => {
             let result = commit::commit_null(cache, &plan).map_err(Into::into);
             if result.is_ok() {
-                commit::mark_recent_fast_relink(cache);
+                bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
                 timer.phase("null-link");
             }
             Some(result)
@@ -28,7 +28,7 @@ pub fn complete_fast_relink(
         FastVerdict::Patch(plan) => match patch_output(output_path, &plan.output) {
             Ok(()) => {
                 commit::commit_patch(cache, &plan);
-                commit::mark_recent_fast_relink(cache);
+                bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
                 timer.phase("patch-link");
                 Some(Ok(()))
             }

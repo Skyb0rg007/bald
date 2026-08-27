@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 pub type CacheRef<'a> = Option<&'a CacheSession>;
 
+#[inline]
+fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
+
 pub struct Record {
     pub path: &'static str,
     pub size: u64,
@@ -125,6 +128,27 @@ impl CacheSession {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         records.get_mut(index).map(update)
     }
+
+    fn update_record(&self, path: &str, update: impl FnOnce(&mut Record)) {
+        let Some(index) = self
+            .record_idx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(path)
+            .copied()
+        else {
+            return;
+        };
+        let mut records = self
+            .records
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        update(
+            records
+                .get_mut(index)
+                .expect("cache record index must name a pending record"),
+        );
+    }
 }
 
 #[repr(u8)]
@@ -135,10 +159,10 @@ enum CacheLifecycle {
 }
 
 /// Every file this link opened as input: path, size, mtime_ns, and the
-/// mapped bytes (so persist — in the teardown child, off every critical
+/// mapped bytes (so best-effort persistence — in the teardown child, off every critical
 /// path — can record a content hash; see the null link's mtime-tolerant
 /// re-verification). Order is nondeterministic (parallel expansion) and
-/// deduplicated at persist.
+/// deduplicated during persistence.
 pub struct Note {
     pub path: String,
     pub size: u64,
@@ -282,7 +306,7 @@ pub fn build_id_record(cache: CacheRef<'_>) -> (u64, u32, u8) {
 /// members, DSOs).
 pub fn record_jobs(cache: CacheRef<'_>, path: &str, jobs: Vec<(u32, u64, u64)>) {
     if let Some(session) = cache {
-        let _ = session.with_record_mut(path, |record| record.jobs = jobs);
+        session.update_record(path, |record| record.jobs = jobs);
     }
 }
 
@@ -317,7 +341,7 @@ pub fn output_symbol_tables(cache: CacheRef<'_>) -> (u64, bool, u64) {
 /// drifted global ABSENT from this map is proven un-exported.
 pub fn record_dynsym_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u32)>) {
     if let Some(session) = cache {
-        let _ = session.with_record_mut(path, |record| record.dynsym_slots = slots);
+        session.update_record(path, |record| record.dynsym_slots = slots);
     }
 }
 
@@ -325,14 +349,14 @@ pub fn record_dynsym_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u32
 /// file's .eh_frame contributions.
 pub fn record_fde_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u64)>) {
     if let Some(session) = cache {
-        let _ = session.with_record_mut(path, |record| record.fde_slots = slots);
+        session.update_record(path, |record| record.fde_slots = slots);
     }
 }
 
 /// (input symbol index -> output symtab entry index) for one file.
 pub fn record_symtab_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u32)>) {
     if let Some(session) = cache {
-        let _ = session.with_record_mut(path, |record| record.sym_slots = slots);
+        session.update_record(path, |record| record.sym_slots = slots);
     }
 }
 
@@ -411,7 +435,7 @@ pub fn direct_inputs(cache: CacheRef<'_>) -> Vec<&'static str> {
 }
 
 /// Owned teardown payload. Taking it also clears the path index so no stale
-/// record address survives a persist transition.
+/// record address survives a persistence transition.
 pub struct PendingCacheData {
     pub records: Vec<Record>,
     pub notes: Vec<Note>,
@@ -514,13 +538,17 @@ pub fn lookup_counts(cache: CacheRef<'_>) -> (u64, u64) {
     })
 }
 
-pub fn set_recent_fast_relink(cache: CacheRef<'_>, value: bool) {
+/// Update a routing hint that never affects link correctness. Failure merely
+/// leaves the previous hint in place, so this operation is deliberately
+/// best-effort.
+pub fn set_recent_fast_relink_best_effort(cache: CacheRef<'_>, value: bool) {
     let Some(path) = cache.map(CacheSession::cache_path) else {
         return;
     };
-    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
-        let _ = write_at(&f, &[value as u8], HDR_RECENT_RELINK as u64);
-    }
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
+        return;
+    };
+    ignore_best_effort_io(write_at(&file, &[value as u8], HDR_RECENT_RELINK as u64));
 }
 
 /// Force the output's dirty pages to disk BEFORE recording its stat.
@@ -531,10 +559,10 @@ pub fn set_recent_fast_relink(cache: CacheRef<'_>, value: bool) {
 /// full links, on the short patch path for patches) makes the recorded
 /// mtime final. Errors are ignored: a failed sync just means the fast
 /// path re-arms on the next link.
-pub fn sync_output(cache: CacheRef<'_>) {
+pub fn sync_output_best_effort(cache: CacheRef<'_>) {
     if let Some(out) = cache.map(CacheSession::output_path)
-        && let Ok(f) = std::fs::File::open(out)
+        && let Ok(file) = std::fs::File::open(out)
     {
-        let _ = f.sync_data();
+        ignore_best_effort_io(file.sync_data());
     }
 }
