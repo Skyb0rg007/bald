@@ -277,7 +277,12 @@ fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> ! {
         // This scheduling route is optional. A read-only temporary directory
         // or an unfamiliar makefile must fall back to GCC's normal schedule,
         // never make an otherwise valid link fail.
-        replace_makefile_atomically(&makefile, routed.as_bytes()).ok();
+        if let Err(error) = replace_makefile_atomically(&makefile, routed.as_bytes()) {
+            eprintln!(
+                "bald: cannot route GCC LTO makefile {}: {error}; using GCC's default schedule",
+                makefile.display()
+            );
+        }
     }
     let Some(real) = config.real() else {
         eprintln!("bald: missing internal make path");
@@ -401,19 +406,27 @@ fn replace_makefile_atomically(path: &std::path::Path, contents: &[u8]) -> std::
     use std::io::Write;
 
     let temporary = path.with_extension(format!("bald-route-{}", std::process::id()));
-    let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(contents)?;
-        drop(file);
-        std::fs::rename(&temporary, path)
-    })();
-    if result.is_err() {
-        std::fs::remove_file(temporary).ok();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    let result = file.write_all(contents);
+    drop(file);
+    let result = result.and_then(|()| std::fs::rename(&temporary, path));
+    if let Err(error) = result {
+        return match std::fs::remove_file(&temporary) {
+            Ok(()) => Err(error),
+            Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => Err(error),
+            Err(cleanup) => Err(std::io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}; additionally failed to remove {}: {cleanup}",
+                    temporary.display()
+                ),
+            )),
+        };
     }
-    result
+    Ok(())
 }
 
 #[doc(hidden)]
