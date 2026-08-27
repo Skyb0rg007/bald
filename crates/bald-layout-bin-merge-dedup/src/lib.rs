@@ -128,7 +128,7 @@ fn record_and_strip<'link, const OFFSETS: usize>(
                 (
                     files[section.file().index()].name,
                     MergeScanSec {
-                        shndx: section.section().get(),
+                        shndx: section.section(),
                         nfrags: sec.0.len() as u32,
                         offsets: bytemuck::cast_slice(&sec.1[..]),
                         frags: bytemuck::cast_slice(sec.0),

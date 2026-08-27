@@ -448,7 +448,7 @@ fn mergescan_encode_into(secs: &[MergeScanSec], buf: &mut [u8]) {
     buf[4..8].copy_from_slice(&(offsets_bytes as u32).to_le_bytes());
     let mut off = 8usize;
     for s in secs {
-        buf[off..off + 4].copy_from_slice(&s.shndx.to_le_bytes());
+        buf[off..off + 4].copy_from_slice(&s.shndx.get().to_le_bytes());
         buf[off + 4..off + 8].copy_from_slice(&s.nfrags.to_le_bytes());
         off += 8;
         buf[off..off + s.offsets.len()].copy_from_slice(s.offsets);
@@ -499,7 +499,7 @@ mod mergescan_tests {
         static OFFSETS: [u8; 36] = [0; 36];
         static FRAGS: [u8; 20] = [0; 20];
         let secs = [MergeScanSec {
-            shndx: 7,
+            shndx: bald_input_types::SectionId::from_u32(7),
             nfrags: 1,
             offsets: &OFFSETS,
             frags: &FRAGS,

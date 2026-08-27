@@ -2,7 +2,7 @@ use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 use bald_input_name::{NH_KEY_WORDS, NameHashKeys, metadata_identity};
-use bald_input_types::GsymMeta;
+use bald_input_types::{GsymMeta, SectionId};
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
@@ -724,7 +724,7 @@ pub struct Loaded<'link> {
 /// byte slices are Pod casts of the arena (or cache-mmap) tables.
 #[derive(Clone, Copy)]
 pub struct MergeScanSec<'link> {
-    pub shndx: u32,
+    pub shndx: SectionId,
     pub nfrags: u32,
     pub offsets: &'link [u8],
     pub frags: &'link [u8],
