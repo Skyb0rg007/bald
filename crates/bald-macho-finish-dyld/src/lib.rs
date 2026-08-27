@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
-use bald_macho_core::{Def, Imports, OutSec, Placement, SegOut};
+use bald_macho_core::{Def, Imports, OutSec, Placement, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{RebaseInputs, collect_direct_binds, collect_rebases};
@@ -368,21 +368,11 @@ fn filter_exports(
     unexported: Option<&[String]>,
 ) {
     if let Some(patterns) = exported {
-        exports.retain(|export| matches_export_pattern(&export.name, patterns));
+        exports.retain(|export| matches_symbol_pattern(&export.name, patterns));
     }
     if let Some(patterns) = unexported {
-        exports.retain(|export| !matches_export_pattern(&export.name, patterns));
+        exports.retain(|export| !matches_symbol_pattern(&export.name, patterns));
     }
-}
-
-fn matches_export_pattern(name: &[u8], patterns: &[String]) -> bool {
-    let name = std::str::from_utf8(name).unwrap_or_default();
-    patterns
-        .iter()
-        .any(|pattern| match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => name == pattern,
-        })
 }
 
 fn push_import(name: &[u8], imports: &mut Vec<Vec<u8>>, seen: &mut FxHashSet<Vec<u8>>) {

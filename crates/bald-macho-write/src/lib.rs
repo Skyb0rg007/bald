@@ -9,7 +9,7 @@ use bald_macho::{
     S_ATTR_PURE_INSTRUCTIONS,
 };
 use bald_macho_commands::out_sec_number;
-use bald_macho_core::{Def, OutSec, Placement};
+use bald_macho_core::{Def, OutSec, Placement, matches_symbol_pattern};
 use bald_macho_input::MachoObject;
 
 /// One offset per distinct name in the string table.
@@ -445,25 +445,15 @@ fn is_temporary_name(name: &[u8]) -> bool {
 }
 
 fn is_exported(input: &SymtabInputs<'_, '_>, name: &[u8]) -> bool {
-    let name = std::str::from_utf8(name).unwrap_or_default();
     if input
         .unexported
-        .is_some_and(|patterns| matches_symbol_pattern(patterns, name))
+        .is_some_and(|patterns| matches_symbol_pattern(name, patterns))
     {
         return false;
     }
     input
         .exported
-        .is_none_or(|patterns| matches_symbol_pattern(patterns, name))
-}
-
-fn matches_symbol_pattern(patterns: &[String], name: &str) -> bool {
-    patterns
-        .iter()
-        .any(|pattern| match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => name == pattern,
-        })
+        .is_none_or(|patterns| matches_symbol_pattern(name, patterns))
 }
 
 fn translate_input_address(

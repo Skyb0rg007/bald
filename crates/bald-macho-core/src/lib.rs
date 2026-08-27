@@ -440,6 +440,17 @@ pub fn rpaths_size(paths: &[String]) -> u32 {
         .sum()
 }
 
+/// Match the exact and trailing-`*` patterns accepted by Mach-O symbol-list
+/// options. Object-file symbol names are byte strings, not necessarily UTF-8.
+pub fn matches_symbol_pattern(name: &[u8], patterns: &[String]) -> bool {
+    patterns
+        .iter()
+        .any(|pattern| match pattern.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix.as_bytes()),
+            None => name == pattern.as_bytes(),
+        })
+}
+
 /// Append `bytes` at `*off` in the output buffer, advancing the cursor.
 pub fn put(out: &mut [u8], off: &mut usize, bytes: &[u8]) {
     out[*off..*off + bytes.len()].copy_from_slice(bytes);
@@ -464,5 +475,19 @@ pub fn write_field(out: &mut [u8], off: usize, width: usize, v: u64) {
         8 => out[off..off + 8].copy_from_slice(&v.to_le_bytes()),
         4 => write32(out, off, v as u32),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_symbol_pattern;
+
+    #[test]
+    fn symbol_patterns_match_raw_names() {
+        let patterns = vec!["_exact".to_string(), "_prefix*".to_string()];
+        assert!(matches_symbol_pattern(b"_exact", &patterns));
+        assert!(matches_symbol_pattern(b"_prefix\xff", &patterns));
+        assert!(!matches_symbol_pattern(b"_exact_suffix", &patterns));
+        assert!(!matches_symbol_pattern(b"\xff", &[String::new()]));
     }
 }
