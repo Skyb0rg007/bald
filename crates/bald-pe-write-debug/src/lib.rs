@@ -1,9 +1,14 @@
 //! PE CodeView and PDB data collection.
 
 use anyhow::{Context, Result};
-use bald_coff::*;
+use bald_coff::{
+    CoffObject, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
+    IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32NB,
+    IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL,
+    SectionHeader,
+};
 use bald_pe_pdb as pdb;
-use bald_pe_write_plan::*;
+use bald_pe_write_plan::{Def, OutSec, Placement};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn collect_pdb_modules(

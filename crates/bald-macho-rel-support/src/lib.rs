@@ -4,7 +4,15 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
-use bald_macho::*;
+use bald_macho::{
+    ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, BuildVersionCommand, LC_BUILD_VERSION,
+    LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MH_SUBSECTIONS_VIA_SYMBOLS,
+    MachHeader64, N_BNSYM, N_ENSYM, N_FUN, N_GSYM, N_OSO, N_SO, Nlist64, RelocationInfo,
+    S_ATTR_PURE_INSTRUCTIONS, Section64, SegmentCommand64, SymtabCommand, VM_PROT_EXECUTE,
+    VM_PROT_READ, VM_PROT_WRITE, X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
+    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
+    to_name16,
+};
 use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, align_up};
 use bald_macho_input::MachoObject;
 

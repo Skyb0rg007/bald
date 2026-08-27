@@ -1,6 +1,9 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
 
-use bald_elf::*;
+use bald_elf::{
+    SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
+    SHT_PREINIT_ARRAY,
+};
 use bald_layout_merge_types::OutputSection;
 use rustc_hash::FxHashMap;
 

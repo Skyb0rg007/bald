@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use bald_input_parse::{parse_object, parse_object_prehashed};
 use bald_input_scan::{is_bitcode, scan_elf_member};
 use bald_input_storage::{LinkStorage, par_collect_ok};
-use bald_input_types::*;
+use bald_input_types::{FileRef, GsymMeta, LoadedFile, ObjectFile, RawInput};
 
 /// Convert expanded units into loaded files. Expansion already did the heavy
 /// per-unit work (parse / summarize / DSO parse), so the common case is a

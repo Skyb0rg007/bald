@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Arch, Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Placement, Result, align_up,
+    final_addr, write_objc_stub, write_stub, write32,
+};
 use anyhow::bail;
 
 use crate::addresses::ResolvedAddresses;

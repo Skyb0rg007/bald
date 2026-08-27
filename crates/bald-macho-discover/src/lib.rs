@@ -2,8 +2,8 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
+use bald_macho_core::{Arch, Def, ImportRef, import_ref_kind, is_tlvp_reloc};
 use bald_macho_input::MachoObject;
 
 pub struct DiscoveryInputs<'a, 'names> {

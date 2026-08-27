@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::{Arch, STT_OBJECT};
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{DynInfo, GlobalSet};

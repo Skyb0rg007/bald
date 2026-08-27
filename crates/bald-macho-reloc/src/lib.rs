@@ -4,10 +4,23 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{
+    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
+    ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
+    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
+    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
+    LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
+    LOH_ARM64_ADRP_LDR_GOT_STR, RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
+    X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
+    X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
+};
+use bald_macho_core::{
+    Arch, Def, Imports, OutSec, Placement, check_i32, is_tlvp_reloc, read_field, read32,
+    write_field, write32,
+};
 use bald_macho_input::MachoObject;
-use bald_macho_reloc_target::*;
+use bald_macho_reloc_target::{addr_in_object, reloc_target, section_in_addr};
 
 /// Link-wide tables shared by every per-section relocation job.
 #[derive(Clone, Copy)]

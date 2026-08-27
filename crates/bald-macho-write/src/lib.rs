@@ -4,9 +4,12 @@
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 
-use bald_macho::*;
+use bald_macho::{
+    N_EXT, N_FUN, N_GSYM, N_OSO, N_SECT, N_SO, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY,
+    S_ATTR_PURE_INSTRUCTIONS,
+};
 use bald_macho_commands::out_sec_number;
-use bald_macho_core::*;
+use bald_macho_core::{Def, OutSec, Placement};
 use bald_macho_input::MachoObject;
 
 /// One offset per distinct name in the string table.

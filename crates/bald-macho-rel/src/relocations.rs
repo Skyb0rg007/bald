@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 
-use bald_macho::*;
+use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
 use bald_macho_core::Arch;
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};

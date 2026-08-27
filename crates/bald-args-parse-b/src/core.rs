@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    DefsymRhs, ParseState, Path, PathBuf, Result, bail, check_emulation, check_package_metadata,
+    handle_z, parse_defsym, read_symbol_list,
+};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,

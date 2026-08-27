@@ -1,7 +1,21 @@
 //! Mach-O header, load-command, and segment emission.
 
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{
+    BuildVersionCommand, DyldInfoCommand, DylibCommand, DylinkerCommand, DysymtabCommand,
+    EntryPointCommand, LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DYLD_CHAINED_FIXUPS,
+    LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB, LC_FUNCTION_STARTS, LC_ID_DYLIB,
+    LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID,
+    LinkeditDataCommand, MH_BUNDLE, MH_DYLDLINK, MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS,
+    MH_MAGIC_64, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MachHeader64, S_THREAD_LOCAL_VARIABLES,
+    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
+    VM_PROT_READ, to_name16,
+};
+use bald_macho_core::{
+    ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
+    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, PAGEZERO_SIZE,
+    SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, align_u32, put,
+    put_load_dylib_kind, put_rpath,
+};
 
 /// 1-based output section number, given the section indices in the order the
 /// segments emit them (`text_out` then `data_out`).

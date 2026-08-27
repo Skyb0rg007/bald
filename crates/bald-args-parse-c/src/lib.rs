@@ -8,9 +8,15 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::DebugCompress;
-use bald_args_script::*;
+use bald_args_script::{
+    LinkerScriptState, ScriptInputMode, apply_linker_script, load_dynamic_list,
+    load_version_script, note_aux_file, read_remap_file,
+};
 use bald_args_state::ParseState;
-use bald_args_values::*;
+use bald_args_values::{
+    DefsymRhs, check_oformat, fnv1a, parse_build_id, parse_defsym, parse_hash_style,
+    parse_pe_subsystem, parse_remap_rule, parse_u64,
+};
 
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,

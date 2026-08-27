@@ -5,7 +5,10 @@
 //! No CMS / identity is involved (`CS_ADHOC`): the CodeDirectory's own hash is
 //! the code's identity. All fields in this format are big-endian.
 
-use bald_macho::*;
+use bald_macho::{
+    CODEDIRECTORY_VERSION, CS_ADHOC, CS_EXECSEG_MAIN_BINARY, CS_HASHTYPE_SHA256, CS_LINKER_SIGNED,
+    CS_PAGE_SIZE_LOG2, CSMAGIC_CODEDIRECTORY, CSMAGIC_EMBEDDED_SIGNATURE, CSSLOT_CODEDIRECTORY,
+};
 use bald_sha256::sha256;
 use rayon::prelude::*;
 

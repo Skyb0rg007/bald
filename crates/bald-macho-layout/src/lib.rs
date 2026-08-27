@@ -1,5 +1,12 @@
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{
+    CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL,
+    SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VM_PROT_READ, VM_PROT_WRITE,
+};
+use bald_macho_core::{
+    ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
+    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, MachoOpts, OutSec, SYMTAB_CMD_SIZE, SegOut,
+    X86_THREAD_STATE64_COUNT, align_u32, align_up, rpaths_size, seg_rank,
+};
 use bald_macho_input::{MachoDylib, MachoObject};
 use std::path::Path;
 

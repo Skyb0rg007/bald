@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{DynamicSelection, RefFlags};
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::*;
+use bald_layout_types::{DynInfo, GlobalSet};
 use bald_resolve_types::Resolution;
 
 /// The dynamic-symbol builder's complete option surface.

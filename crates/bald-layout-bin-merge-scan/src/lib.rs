@@ -8,7 +8,7 @@ use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::FxHasher;
 
-use bald_elf::*;
+use bald_elf::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Shdr;
 use bald_input_cache_state::CacheRef;
 use bald_input_cache_store::mergescan;
@@ -16,7 +16,11 @@ use bald_input_storage::{
     LinkStorage, arena_box, arena_slice_sparse_prefault, arena_slice_zeroed, par_collect_ok,
 };
 use bald_input_types::{FileRef, ObjectFile};
-use bald_layout_bin_merge_core::*;
+use bald_layout_bin_merge_core::{
+    FragScan, FragStage, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LARGE_MERGE_SHARDS_MIN_BYTES,
+    LargeScan, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
+    ScannedSectionsAny, shard_of,
+};
 use bald_layout_bin_names::{is_placed, name_irrelevant_type, output_name};
 use bald_parallel_write::assume_init_prefix;
 

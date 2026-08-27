@@ -1,7 +1,7 @@
 //! Output-section and merge-fragment data structures.
 
 use anyhow::Result;
-use bald_elf::*;
+use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::LinkStorage;
 
 /// A relocation root for one input fragment of an SHF_MERGE section.

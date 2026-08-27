@@ -3,7 +3,7 @@
 use anyhow::Result;
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, arena_slice, arena_slice_zeroed, par_collect_ok};
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
@@ -14,7 +14,7 @@ use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::*;
+use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 
 use crate::BinOptions;
 

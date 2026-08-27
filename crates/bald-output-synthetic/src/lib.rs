@@ -1,6 +1,9 @@
 //! Synthetic ELF section contents: debug blobs, IPLT, veneers, and notes.
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
+    NT_GNU_PROPERTY_TYPE_0,
+};
 use bald_elf_abi::{REL32_SIZE, Rel32, Rela};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::IfuncSections;

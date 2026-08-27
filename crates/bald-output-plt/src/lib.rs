@@ -1,6 +1,6 @@
 //! Architecture-specific PLT and dynamic relocation emission.
 
-use bald_elf::*;
+use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::{Rel32, Rela};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;

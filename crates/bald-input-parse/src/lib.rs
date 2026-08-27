@@ -2,7 +2,13 @@ use std::mem::size_of;
 
 use anyhow::{Context, Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, ELFDATA2LSB,
+    ELFOSABI_GNU, ET_REL, GRP_COMDAT, SHF_ALLOC, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF,
+    SHN_XINDEX, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
+    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX,
+};
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_input_cache_fingerprint::probe_hash;
 use bald_input_cache_format::Key;
@@ -12,7 +18,9 @@ use bald_input_elf32 as elf32;
 use bald_input_name::{c_str, c_str_hash2};
 use bald_input_scan::{is_bitcode, validate_elf64_section_table};
 use bald_input_storage::{LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_zeroed};
-use bald_input_types::*;
+use bald_input_types::{
+    COMDAT_OFFSETS_ZERO, ComdatGroup, GsymMeta, NAME_SHARDS, ObjectFile, SEC_NAME_LAZY,
+};
 
 fn aligned_slice<'link, T: bytemuck::Pod>(
     storage: &'link LinkStorage,

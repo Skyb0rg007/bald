@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use bald_elf::*;
+use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;

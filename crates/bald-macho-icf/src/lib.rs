@@ -31,8 +31,11 @@
 //! contribute no folds. `all` may legally change the result of comparing two
 //! function pointers, which is the documented contract of the flag everywhere.
 
-use bald_macho::*;
-use bald_macho_atoms::*;
+use bald_macho::{
+    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo,
+    X86_64_RELOC_SUBTRACTOR,
+};
+use bald_macho_atoms::{Folds, IcfMode, splittable};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 

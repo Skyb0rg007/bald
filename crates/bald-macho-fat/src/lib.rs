@@ -1,7 +1,9 @@
 //! Mach-O universal-file slice selection.
 
 use anyhow::{Context, Result, bail};
-use bald_macho::*;
+use bald_macho::{CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64};
+#[cfg(test)]
+use bald_macho::{MH_MAGIC_64, MH_OBJECT};
 
 fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
     let end = off

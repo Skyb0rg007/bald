@@ -3,7 +3,11 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_EXEC, EV_CURRENT, PF_R,
+    PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_STACK,
+    PT_INTERP, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, SHF_EXECINSTR, SHT_NOBITS,
+};
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32, Shdr};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{EHDR_SIZE, Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};

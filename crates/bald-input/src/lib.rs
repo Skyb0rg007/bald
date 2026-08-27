@@ -8,15 +8,15 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
-use bald_input_load::*;
-use bald_input_materialize::*;
+use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
+use bald_input_materialize::materialize_raw;
 #[cfg(test)]
 use bald_input_name::{c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::is_bitcode;
 use bald_input_scan::scan_member_retained;
-use bald_input_storage::*;
-use bald_input_types::*;
+use bald_input_storage::{LinkStorage, arena_box};
+use bald_input_types::{ExpandedInputs, LoadedFile, LtoUnit, MemberUnit, RawInput};
 
 use bald_input_archive as archive;
 use bald_input_cache_format::Key;
@@ -26,7 +26,10 @@ use bald_input_elf32 as elf32;
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 use bald_args_common::{Input, InputKind};
-use bald_elf::*;
+use bald_elf::{
+    ELF_MAGIC, ET_DYN, ET_REL, EV_CURRENT, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_PROGBITS, SHT_STRTAB,
+    SHT_SYMTAB, STB_GLOBAL, STT_NOTYPE,
+};
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 
 /// Cast a byte range of `data` to a slice of `T`, validating bounds. Never

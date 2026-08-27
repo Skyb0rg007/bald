@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    ParseState, PathBuf, Result, bail, parse_pe_alignment, parse_pe_size_pair, parse_pe_u16,
+};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,

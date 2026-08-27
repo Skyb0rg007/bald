@@ -7,14 +7,16 @@ mod sections;
 
 use anyhow::Result;
 
-use bald_elf::*;
+use bald_elf::{SHF_ALLOC, SHF_WRITE};
+#[cfg(test)]
+use bald_elf::{elf_hash, gnu_hash};
 use bald_input_types::FileRef;
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_scan::ScanPre;
 use bald_layout_options::Options;
 use bald_layout_script_types::{EhFrames, OutSecs};
-use bald_layout_types::*;
+use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable, Placement};
 use bald_resolve_types::Resolution;
 
 use inputs::DynamicInputs;

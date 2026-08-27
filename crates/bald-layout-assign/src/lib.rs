@@ -2,7 +2,10 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use bald_elf::*;
+use bald_elf::{
+    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_GNU_IFUNC,
+    STT_NOTYPE, STT_OBJECT, STT_SECTION, STT_TLS, plain_binding,
+};
 use bald_elf_abi::Sym;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
@@ -17,7 +20,10 @@ use bald_layout_assign_symbols::{
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_options::Options;
-use bald_layout_types::*;
+use bald_layout_types::{
+    DEFERRED_VALUE, DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, Layout,
+    MERGE_SEC, SymChunk,
+};
 use bald_resolve_types::{Definition, Resolution};
 
 pub type SectionFold = ((u32, u32), (u32, u32));

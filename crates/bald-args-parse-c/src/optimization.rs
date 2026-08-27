@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    IcfArg, ParseState, PathBuf, Result, bail, check_oformat, fnv1a, note_aux_file,
+    parse_remap_rule, read_remap_file,
+};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,

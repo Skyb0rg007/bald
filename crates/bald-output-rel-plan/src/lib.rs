@@ -1,7 +1,10 @@
 //! Symbol, COMDAT-group, and relocation planning for ELF -r output.
 
 use anyhow::{Result, bail};
-use bald_elf::*;
+use bald_elf::{
+    GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
+    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_SECTION,
+};
 use bald_elf_abi::{Rela, Sym};
 use rustc_hash::FxHashMap;
 

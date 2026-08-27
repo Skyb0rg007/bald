@@ -4,7 +4,11 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
+    GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
+    GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO, NT_GNU_PROPERTY_TYPE_0,
+};
 use bald_input_types::FileRef;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

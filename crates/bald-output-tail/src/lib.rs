@@ -2,7 +2,11 @@ use std::mem::size_of;
 
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, SHF_LINK_ORDER, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_FINI_ARRAY, SHT_GNU_HASH,
+    SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY,
+    SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
+};
 use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{SymChunk, sym_size};

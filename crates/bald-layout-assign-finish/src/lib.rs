@@ -11,7 +11,7 @@ use bald_layout_assign_state::{
 };
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_options::Options;
-use bald_layout_types::*;
+use bald_layout_types::{Deletions, GotTarget, Layout, SymChunk, SymtabPlan};
 use bald_resolve_types::Resolution;
 
 pub type SectionFold = ((u32, u32), (u32, u32));

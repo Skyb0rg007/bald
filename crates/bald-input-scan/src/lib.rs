@@ -1,6 +1,10 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_COMMON, SHN_UNDEF, SHN_XINDEX, SHT_SYMTAB, STB_WEAK,
+};
+#[cfg(test)]
+use bald_elf::{SHT_PROGBITS, SHT_STRTAB};
 use bald_elf_abi::{Ehdr, Shdr, Sym, valid_section_header_entsize};
 use bald_input_elf32 as elf32;
 use bald_input_name::{c_str_hash2, name_bytes_hash, name_confirm};

@@ -9,7 +9,7 @@ use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection};
-use bald_layout_types::*;
+use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::UninitVec;
 
 pub type InputSymbolId = (u32, u32);

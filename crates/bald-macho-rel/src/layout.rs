@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_macho::*;
+use bald_macho::SECTION_TYPE;
 use bald_macho_core::align_up;
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::OutSect;

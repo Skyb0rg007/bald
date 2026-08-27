@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::{
     LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_uninit, arena_slice_zeroed,
     par_collect_ok,
@@ -16,7 +16,7 @@ use bald_layout_bin_names::{
 };
 use bald_layout_bin_script::ORPHAN_RANK;
 use bald_layout_merge_types::align_up;
-use bald_layout_types::*;
+use bald_layout_types::Deletions;
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 
 /// Per-section binning verdict from the parallel classification pass.

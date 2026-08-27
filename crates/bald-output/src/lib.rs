@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::path::Path;
 
-use bald_elf::*;
+use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::{Rel32, Rela};
 use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;

@@ -17,7 +17,10 @@ use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_layout::{ImageLayout, LayoutRequest, layout as layout_image};
 use bald_macho_prepare::{Prepared, prepare};
 
-use bald_macho_core::*;
+use bald_macho_core::{
+    Arch, Def, Imports, MachoOpts, OutSec, Placement, align_up, write_objc_stub, write_stub,
+    write32,
+};
 use bald_macho_reloc_target::final_addr;
 
 use addresses::AddressRequest;

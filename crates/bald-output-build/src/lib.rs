@@ -2,7 +2,7 @@
 
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};

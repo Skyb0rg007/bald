@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Bsymbolic, BuildId, ParseState, Path, PathBuf, Result, UndefAction, bail, load_dynamic_list,
+    load_version_script, parse_address, parse_orphan_handling, parse_section_start, parse_u64,
+    parse_unresolved,
+};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,

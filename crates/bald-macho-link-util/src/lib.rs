@@ -1,9 +1,11 @@
 use anyhow::{Context, Result};
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
+};
+use bald_macho_core::{OutSec, Placement, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_input::MachoObject;
-use bald_macho_reloc::*;
+use bald_macho_reloc::{import_ord, reloc_is_import};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 

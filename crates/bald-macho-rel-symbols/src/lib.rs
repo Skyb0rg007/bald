@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_macho::*;
+use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
 

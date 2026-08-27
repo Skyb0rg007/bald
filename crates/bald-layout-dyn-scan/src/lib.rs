@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::*;
+use bald_elf::{Arch, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::FileRef;

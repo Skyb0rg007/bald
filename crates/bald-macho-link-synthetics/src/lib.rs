@@ -1,7 +1,11 @@
 use rustc_hash::FxHashMap;
 
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{
+    S_ATTR_NO_DEAD_STRIP, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, S_CSTRING_LITERALS,
+    S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
+    S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
+};
+use bald_macho_core::{MachoOpts, OutSec, align_up};
 
 pub const OBJC_STUB_SIZE: usize = 32;
 

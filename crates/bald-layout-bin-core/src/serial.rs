@@ -2,7 +2,10 @@
 
 use anyhow::{Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
+    SHT_NOBITS, SHT_PROGBITS,
+};
 use bald_input_storage::{LinkStorage, arena_slice};
 use bald_input_types::FileRef;
 use bald_layout_bin_merge_scan::is_mergeable;
@@ -14,7 +17,7 @@ use bald_layout_bin_script::{Contrib, ORPHAN_RANK, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::*;
+use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 
 use crate::BinOptions;
 

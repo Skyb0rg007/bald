@@ -1,9 +1,9 @@
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_options::Options;
-use bald_layout_types::*;
+use bald_layout_types::{DynInfo, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct GlobalPrep {

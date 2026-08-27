@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    DebugCompress, DefsymRhs, Input, InputKind, LinkerScriptState, ParseState, PathBuf, Result,
+    ScriptInputMode, apply_linker_script, bail, load_dynamic_list, load_version_script,
+    parse_build_id, parse_defsym, parse_hash_style, parse_pe_subsystem, parse_u64,
+};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,

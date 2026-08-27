@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection};
 use bald_layout_script_types::{EhFrames, ScriptWrite};
-use bald_layout_types::*;
+use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable, Placement, Segment, TlsInfo};
 
 pub struct Prepared<'link> {
     pub layout: PreparedLayout<'link>,

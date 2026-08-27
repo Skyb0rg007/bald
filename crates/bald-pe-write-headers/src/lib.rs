@@ -1,7 +1,10 @@
 //! PE image and section header emission.
 
-use bald_coff::*;
-use bald_pe_write_plan::*;
+use bald_coff::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+};
+use bald_pe_write_plan::{OutSec, PeOptions, align_up};
 
 // A tiny DOS stub: "MZ" header handled separately; this is the code + message.
 pub const DOS_STUB: &[u8] = &[

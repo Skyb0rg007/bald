@@ -15,7 +15,7 @@
 //! its partner and carrying its CRC.
 
 use anyhow::{Result, bail};
-use bald_elf::*;
+use bald_elf::{SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_RELA, SHT_STRTAB};
 use bald_layout_types::{
     EHDR_SIZE as EHDR_SIZE_U64, PHDR_SIZE as PHDR_SIZE_U64, SHDR_SIZE as SHDR_SIZE_U64,
 };

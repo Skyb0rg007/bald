@@ -10,7 +10,11 @@ use bald_input_cache_store::record_mergescan_batch;
 use bald_input_storage::{LinkStorage, arena_slice_sparse_prefault};
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::{PreClass, PreSec};
-use bald_layout_bin_merge_core::*;
+use bald_layout_bin_merge_core::{
+    DedupEntry, DedupScans, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS,
+    SMALL_MERGE_SHARDS, ScanSec, ScannedSections, ScannedSectionsAny, dedup_fragment_slice,
+    dedup_fragment_slice_long,
+};
 use bald_layout_bin_merge_scan::{
     MergePipeline, scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
 };

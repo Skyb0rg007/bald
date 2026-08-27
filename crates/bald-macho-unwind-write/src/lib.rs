@@ -3,8 +3,11 @@
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_macho::*;
-use bald_macho_core::*;
+use bald_macho::{
+    RelocationInfo, UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START,
+    UNWIND_MODE_DWARF, UNWIND_MODE_MASK, UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT,
+};
+use bald_macho_core::{Def, Imports, OutSec, Placement};
 use bald_macho_input::MachoObject;
 use bald_macho_reloc_target::{final_addr, section_out_addr};
 

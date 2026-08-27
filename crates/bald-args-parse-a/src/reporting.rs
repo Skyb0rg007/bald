@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Magic, ParseState, PathBuf, Result, SectionOrder, bail, parse_compress_rule, parse_u64,
+    read_symbol_list,
+};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,

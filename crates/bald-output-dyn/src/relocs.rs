@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 
-use bald_elf::*;
+use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{FragMap, OutputSection};

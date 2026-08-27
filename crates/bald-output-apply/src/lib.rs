@@ -8,7 +8,9 @@ mod merge;
 
 use anyhow::{Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, rtype_name, rtype_name_i386,
+};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;

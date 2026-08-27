@@ -6,7 +6,7 @@
 //! pairs) — simpler than the compressed form and equally valid. Personalities
 //! and LSDAs are carried through so exception frames resolve their handlers.
 
-use bald_macho::*;
+use bald_macho::UNWIND_SECOND_LEVEL_REGULAR;
 
 /// One resolved compact-unwind record, addresses image-relative.
 pub struct UnwindEntry {

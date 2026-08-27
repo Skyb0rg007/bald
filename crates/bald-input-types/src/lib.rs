@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    EF_RISCV_FLOAT_ABI, EF_RISCV_RV64ILP32, EF_RISCV_RVC, EF_RISCV_RVE, EF_RISCV_TSO, SHN_COMMON,
+    SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
+};
 use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{c_str, c_str_hash, c_str_hash2};
 

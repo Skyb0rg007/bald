@@ -4,14 +4,20 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use bald_elf::*;
+use bald_elf::{SHF_ALLOC, STB_WEAK, STT_NOTYPE};
 use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
 };
 use bald_input_types::FileRef;
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
-use bald_resolve_types::*;
+use bald_resolve_types::{
+    Definition, FORCED_REF, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ,
+    PositionalHistory, RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, SymRef,
+    WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined, lookup_gidx,
+    merge_visibility, name_confirm, name_hash, same_name, shard_of_hash, start_stop_target,
+    visibility_name,
+};
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
 /// with COMDAT dedup: phase 1 reads only the symbol tables (never the

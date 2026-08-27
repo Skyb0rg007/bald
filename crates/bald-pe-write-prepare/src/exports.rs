@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_coff::*;
+use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, PeOptions, Placement, collect_exports};
 

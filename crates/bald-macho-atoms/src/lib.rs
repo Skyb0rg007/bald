@@ -1,6 +1,6 @@
 //! Mach-O atom splitting and ICF mode types.
 
-use bald_macho::*;
+use bald_macho::{ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 

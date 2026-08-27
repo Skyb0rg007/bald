@@ -2,11 +2,11 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-use bald_layout_merge_types::*;
-use bald_layout_script_types::*;
+use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection};
+use bald_layout_script_types::{EhFrames, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::*;
+use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
 
 pub const BASE_ADDR: u64 = 0x40_0000;

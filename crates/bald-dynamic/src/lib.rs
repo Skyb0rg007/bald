@@ -7,7 +7,11 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ET_DYN,
+    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM, SHT_STRTAB, STB_LOCAL, STB_WEAK,
+    STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL, VERSYM_HIDDEN, Verdaux, Verdef,
+};
 use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, valid_section_header_entsize};
 use bald_input_storage::LinkStorage;
 

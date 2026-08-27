@@ -15,11 +15,11 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_script_order::*;
-use bald_layout_script_output::*;
-use bald_layout_script_state::*;
+use bald_layout_script_order::Plan;
+use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
+use bald_layout_script_state::{LayoutPassState, PassInputs, ScriptLayoutInputs, refresh_objsyms};
 use bald_layout_script_types::ScriptSecPlan;
 use bald_layout_types::{Placement, ehdr_size, phdr_size};
 

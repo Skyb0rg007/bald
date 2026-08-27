@@ -9,7 +9,13 @@ use bald_pe_import as import;
 use bald_pe_write_types::ExportSymbol;
 
 use anyhow::{Context, Result, bail};
-use bald_coff::*;
+use bald_coff::{
+    CoffObject, IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_ASSOCIATIVE,
+    IMAGE_COMDAT_SELECT_EXACT_MATCH, IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_NODUPLICATES,
+    IMAGE_COMDAT_SELECT_SAME_SIZE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
+    IMAGE_SCN_LNK_COMDAT, IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
+    IMAGE_SYM_CLASS_STATIC, SectionHeader,
+};
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use rustc_hash::{FxHashMap, FxHashSet};
 

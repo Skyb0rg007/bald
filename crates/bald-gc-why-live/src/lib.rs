@@ -3,7 +3,7 @@
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::*;
+use bald_elf::SHF_ALLOC;
 use bald_gc_pre::{SHF_GNU_RETAIN, is_pinned};
 use bald_input_types::{FileId, FileRef, SymbolId};
 use bald_resolve_types::{Definition, Resolution};

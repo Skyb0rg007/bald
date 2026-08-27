@@ -10,7 +10,7 @@ pub fn load_just_symbols(
     input_context: &InputContext<'_>,
     paths: &[String],
 ) -> Result<Vec<(String, u64)>> {
-    use bald_elf::*;
+    use bald_elf::{SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL};
     use bald_elf_abi::{Ehdr, Shdr, Sym};
     use std::path::Path;
     let mut out = Vec::new();

@@ -4,11 +4,14 @@
 //! and output crates so the counting and apply passes agree exactly.
 
 use anyhow::{Result, bail};
-use bald_elf::*;
+use bald_elf::{Arch, STT_GNU_IFUNC};
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::*;
-use bald_reloc_scan::*;
+use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, MERGE_SEC, Placement};
+use bald_reloc_scan::{
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
+    scan_file_aarch64, scan_file_i386, scan_file_riscv64, target_of,
+};
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 use bald_resolve_types::{Definition, Resolution};
 

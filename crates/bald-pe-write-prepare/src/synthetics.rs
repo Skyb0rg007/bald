@@ -1,9 +1,12 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_coff::*;
+use bald_coff::{
+    CoffObject, IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+};
 use bald_coff_archive::ShortImport;
-use bald_pe_write_plan::*;
+use bald_pe_write_plan::{DebugPlan, OutSec, PeOptions, align_up, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;
 

@@ -4,12 +4,14 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::{
+    R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, SHF_ALLOC, SHT_RELA, STB_LOCAL, STT_SECTION,
+};
 use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::{LinkStorage, aligned_copy, par_collect_ok};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{FragMap, OutputSection};
-use bald_layout_types::*;
+use bald_layout_types::{Deletions, MERGE_SEC, Placement, SymChunk};
 use bald_resolve_types::Resolution;
 
 pub struct EmitRelocInputs<'a, 'link> {

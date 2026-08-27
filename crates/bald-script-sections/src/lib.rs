@@ -1,4 +1,4 @@
-use bald_script_expr::*;
+use bald_script_expr::{Assign, Expr};
 use bald_version_script::Pattern;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

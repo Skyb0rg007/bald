@@ -1,4 +1,4 @@
-use super::*;
+use super::{Input, InputKind, ParseState, PathBuf, Result, bail, check_input_format, print_help};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,

@@ -15,7 +15,7 @@
 
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::STT_NOTYPE;
 use bald_input_types::{FileId, SymbolId};
 
 /// Number of interning shards. Global symbol resolution partitions names into

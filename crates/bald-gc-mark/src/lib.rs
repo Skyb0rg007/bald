@@ -3,7 +3,7 @@
 use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 
-use bald_elf::*;
+use bald_elf::SHF_ALLOC;
 use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep_roots};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed};
 use bald_input_types::FileRef;

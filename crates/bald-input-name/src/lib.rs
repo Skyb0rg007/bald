@@ -54,7 +54,10 @@ unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
-    use core::arch::x86_64::*;
+    use core::arch::x86_64::{
+        _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128, _mm256_cmpeq_epi8,
+        _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_setzero_si256,
+    };
     // SAFETY: every load is bounded by its loop condition.
     unsafe {
         let p = rest.as_ptr();
@@ -88,7 +91,9 @@ unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
 
 #[cfg(target_arch = "x86_64")]
 unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
-    use core::arch::x86_64::*;
+    use core::arch::x86_64::{
+        _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128,
+    };
     // SAFETY: every load is bounded by its loop condition.
     unsafe {
         let p = rest.as_ptr();

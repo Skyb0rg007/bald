@@ -1,6 +1,9 @@
 //! Low-level stores, range checks, and relocation widths.
 
-use bald_elf::*;
+use bald_elf::{
+    R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_PC8, R_X86_64_PC16,
+    R_X86_64_PC64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
+};
 
 /// Write width per relocation type, as a 256-entry table: the per-reloc
 /// bounds check in the apply loop was paying a second `match` dispatch per

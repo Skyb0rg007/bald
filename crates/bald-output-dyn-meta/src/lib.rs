@@ -1,6 +1,6 @@
 //! ELF dynamic hash and symbol-version table emission.
 
-use bald_elf::*;
+use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
 use bald_elf_abi::Sym;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{VerDef, VerNeed};

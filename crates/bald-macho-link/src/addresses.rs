@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Placement, Result, final_addr,
+    out_sec_number,
+};
 
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 

@@ -4,7 +4,7 @@
 
 use anyhow::{Result, bail};
 
-use bald_elf::*;
+use bald_elf::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_assign::assign_addresses;
@@ -14,7 +14,7 @@ use bald_resolve_types::Resolution;
 
 use bald_layout_merge_types::MergeRoot;
 use bald_layout_options::Options;
-use bald_layout_types::*;
+use bald_layout_types::{Deletions, Layout};
 
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;

@@ -6,13 +6,16 @@ mod symbols;
 mod synthetics;
 
 use anyhow::Result;
-use bald_coff::*;
+use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_export as export;
 use bald_pe_import as import;
-use bald_pe_write_plan::*;
+use bald_pe_write_plan::{
+    AssignedExport, DebugPlan, OutSec, PeOptions, Placement, TraditionalImportPlan,
+    validate_options,
+};
 use bald_pe_write_sections::{SectionPlan, plan as plan_sections};
 
 pub struct Prepared<'a> {

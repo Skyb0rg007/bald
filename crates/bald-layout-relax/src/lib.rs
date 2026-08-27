@@ -31,11 +31,16 @@
 //! relocations in offset order, tracking the bytes deleted so far so an ALIGN
 //! sees its true post-deletion position.
 
-use bald_elf::*;
+use bald_elf::{
+    R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_HI20, R_RISCV_LO12_I,
+    R_RISCV_LO12_S, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
+    R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20,
+    R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR,
+};
 use bald_elf_abi::Rela;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::*;
+use bald_layout_types::{DEFERRED_VALUE, DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use rustc_hash::FxHashMap;
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same

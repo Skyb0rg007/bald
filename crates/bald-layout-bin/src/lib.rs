@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 #[cfg(test)]
 use rustc_hash::FxHasher;
 
-use bald_elf::*;
+use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_attrs::{
@@ -21,7 +21,11 @@ use bald_layout_bin_attrs::{
 };
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_core::bin_core;
-use bald_layout_bin_merge_core::*;
+#[cfg(test)]
+use bald_layout_bin_merge_core::long_merge_fragment_equal;
+use bald_layout_bin_merge_core::{
+    LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
+};
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
@@ -34,7 +38,7 @@ use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
 use bald_layout_options::Options;
 use bald_layout_script_types::ScriptItem;
-use bald_layout_types::*;
+use bald_layout_types::Deletions;
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]

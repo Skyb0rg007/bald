@@ -3,10 +3,13 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::*;
+use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOTE};
 use bald_elf_abi::Phdr;
 use bald_input_types::FileRef;
-use bald_layout_assign_state::*;
+use bald_layout_assign_state::{
+    Prepared, PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
+    PreparedSymbols, PreparedSynthetic,
+};
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, align_up};
@@ -17,7 +20,10 @@ use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{OutSecs, ScriptWrite};
-use bald_layout_types::*;
+use bald_layout_types::{
+    BASE_ADDR, Deletions, MERGE_SEC, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo,
+    ehdr_size, phdr_size,
+};
 use bald_resolve_types::{Definition, Resolution};
 
 fn is_relro(name: &[u8], now: bool) -> bool {

@@ -1,6 +1,6 @@
 //! Script output-section ordering and orphan placement.
 
-use bald_elf::*;
+use bald_elf::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::Replayed;

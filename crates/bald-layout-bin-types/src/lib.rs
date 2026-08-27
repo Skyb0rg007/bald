@@ -4,7 +4,7 @@ use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, MergeWriteGroup};
 use bald_layout_script_types::{OutSecs, ScriptSecPlan, ScriptWrite};
-use bald_layout_types::*;
+use bald_layout_types::Placement;
 
 /// Everything phase 1 decides.
 pub struct Bin<'link> {

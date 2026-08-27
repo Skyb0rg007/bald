@@ -1,6 +1,6 @@
-use bald_script_expr::*;
-use bald_script_parse_state::*;
-use bald_script_sections::*;
+use bald_script_expr::{Assign, BinOp, ConstEnv, ConstantKind, Expr, eval};
+use bald_script_parse_state::{Parser, section_flag};
+use bald_script_sections::{DataCommand, Fill, InputSpec, SecCommand, SortKind};
 use bald_version_script::Pattern;
 
 pub trait ExprParser {

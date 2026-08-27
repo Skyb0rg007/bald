@@ -18,7 +18,11 @@
 //! observable result of function-pointer equality comparisons; that is
 //! the documented contract of the flag everywhere it exists.
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, R_AARCH64_ABS16, R_AARCH64_ABS64, R_AARCH64_PREL16, R_X86_64_64, R_X86_64_PC64,
+    SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
+    STT_SECTION,
+};
 use bald_elf_abi::Rela;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_resolve_types::{Definition, Resolution};

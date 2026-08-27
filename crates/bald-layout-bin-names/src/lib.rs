@@ -1,6 +1,9 @@
 //! Input-section naming, filtering, and warning policy.
 
-use bald_elf::*;
+use bald_elf::{
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL, SHT_PROGBITS,
+    SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+};
 use bald_elf_abi::Shdr;
 use bald_input_types::{FileRef, incremental_slot_of};
 

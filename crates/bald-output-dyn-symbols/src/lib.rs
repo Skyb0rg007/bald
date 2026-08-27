@@ -1,6 +1,8 @@
 //! Dynamic string and symbol table emission.
 
-use bald_elf::*;
+use bald_elf::{
+    Arch, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+};
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;

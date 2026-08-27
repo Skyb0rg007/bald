@@ -1,10 +1,16 @@
 //! Input-section placement and traditional import contribution planning.
 
 use anyhow::{Context, Result, bail};
-use bald_coff::*;
+use bald_coff::{
+    CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL, align_of_characteristics,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_pe_write_plan::*;
+use bald_pe_write_plan::{
+    OutSec, Placement, TraditionalImportPlan, align_up, canonical, comdat_info, is_droppable,
+    select_comdats,
+};
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,

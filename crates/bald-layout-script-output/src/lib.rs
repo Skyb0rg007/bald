@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_elf::*;
+use bald_elf::{PT_LOAD, SHF_ALLOC};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};

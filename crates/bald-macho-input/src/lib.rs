@@ -8,7 +8,15 @@
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
-use bald_macho::*;
+use bald_macho::{
+    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, DyldInfoCommand, DylibCommand, LC_DYLD_INFO,
+    LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64,
+    LC_SYMTAB, LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR,
+    LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
+    LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_MAGIC_64, MH_OBJECT,
+    MachHeader64, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL,
+    S_ZEROFILL, SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, name16,
+};
 use bald_macho_fat::{fat_slice, is_fat};
 
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object

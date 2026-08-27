@@ -8,7 +8,7 @@
 use anyhow::Result;
 use rayon::prelude::*;
 
-use bald_elf::*;
+use bald_elf::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
 use bald_elf_abi::Shdr;
 use bald_input_cache_format::GcPreParts;
 use bald_input_cache_state::CacheRef;

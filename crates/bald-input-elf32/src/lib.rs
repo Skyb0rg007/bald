@@ -20,7 +20,12 @@
 
 use anyhow::{Result, bail};
 
-use bald_elf::*;
+use bald_elf::{
+    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB,
+    EM_386, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHN_LORESERVE, SHN_XINDEX, SHT_DYNAMIC,
+    SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    i386_rel_addend_width,
+};
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_input_storage::{LinkStorage, aligned_copy};
 

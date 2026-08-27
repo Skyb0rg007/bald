@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::*;
+use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
@@ -12,7 +12,7 @@ use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, align_up,
 };
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::*;
+use bald_layout_types::{DROPPED, Placement};
 use bald_resolve_types::{Definition, Resolution};
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,

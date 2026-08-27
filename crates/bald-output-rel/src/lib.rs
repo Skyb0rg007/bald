@@ -9,7 +9,12 @@
 //! the surviving copy is emitted without its SHT_GROUP wrapper.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::*;
+use bald_elf::{
+    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL, EV_CURRENT,
+    GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK, SHN_LORESERVE,
+    SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX, code_fill, i386_rel_addend_width,
+};
 use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
