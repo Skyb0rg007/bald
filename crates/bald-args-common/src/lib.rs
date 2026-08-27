@@ -1,8 +1,9 @@
 /// A positional input: an object/archive path, or a library reference.
 /// Order is preserved because it determines symbol-resolution precedence.
 pub enum InputKind {
-    /// A directly named input file, borrowed from the leaked command line.
-    File(&'static str),
+    /// Command-line paths borrow process-lifetime argv; generated paths own
+    /// their text without pretending it is static.
+    File(std::borrow::Cow<'static, str>),
     Lib(String),
     /// `-framework Foo`, resolved under the framework search paths.
     Framework(String),

@@ -304,7 +304,7 @@ fn link_full(
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
     let _compact_arena = compact_wide_arena
-        .then(bald_input_storage::CompactArena::install_current_pool)
+        .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
     let workers = rayon::current_num_threads();
     let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(args, workers)?;
@@ -501,7 +501,9 @@ fn link_full_two_stage(
     input_context.set_random_mmap_input(random_mmap_input);
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {
         let compact_arena = compact_wide_arena
-            .then(bald_input_storage::CompactArena::install_current_pool)
+            .then(|| {
+                bald_input_storage::CompactArena::install_current_pool(input_context.storage())
+            })
             .flatten();
         let expanded = if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths_with_stats(
@@ -602,15 +604,16 @@ fn link_full_two_stage(
     result
 }
 
-fn prepare_large_raw_archive(
-    cache: input_cache::CacheRef<'_>,
+fn prepare_large_raw_archive<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    cache: input_cache::CacheRef<'link>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    raw: Vec<input_types::RawInput>,
-    lto: Option<bald_lto::LtoPlugin>,
+    raw: Vec<input_types::RawInput<'link>>,
+    lto: Option<bald_lto::LtoPlugin<'link>>,
     mut route_record: Option<route::WorkloadRecord>,
     layout_prepopulate: Option<LayoutPrepopulate>,
-) -> Result<PreparedLink> {
+) -> Result<PreparedLink<'link>> {
     let lazy_bytes: usize = raw
         .iter()
         .filter_map(|unit| match unit {
@@ -630,12 +633,12 @@ fn prepare_large_raw_archive(
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8)
         .then(|| bald_gc_pre::GcPipeline::new(raw.len()));
-    let analyze = |idx: usize, obj: &'static input_types::ObjectFile| {
+    let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
         if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(cache, idx, obj);
+            mp.fill(storage, cache, idx, obj);
         }
         if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(cache, idx, obj);
+            gp.fill(storage, cache, idx, obj);
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
@@ -656,12 +659,14 @@ fn prepare_large_raw_archive(
     );
     let mut select = || {
         resolve::select_live_raw_pipelined(
+            storage,
             &raw,
             &undefined,
             &args.wrap,
             pre.as_ref(),
-            (merge_pipeline.is_some() || gc_pipeline.is_some())
-                .then_some(&analyze as &(dyn Fn(usize, &'static input_types::ObjectFile) + Sync)),
+            (merge_pipeline.is_some() || gc_pipeline.is_some()).then_some(
+                &analyze as &(dyn Fn(usize, &'link input_types::ObjectFile<'link>) + Sync),
+            ),
             why.take(),
         )
     };
@@ -669,7 +674,7 @@ fn prepare_large_raw_archive(
         rayon::join(select, || {
             raw.par_iter().enumerate().for_each(|(idx, unit)| {
                 if let input_types::RawInput::Object(obj) = unit {
-                    gp.fill(cache, idx, obj);
+                    gp.fill(storage, cache, idx, obj);
                 }
             })
         })
@@ -690,7 +695,7 @@ fn prepare_large_raw_archive(
         dsos,
         file_indices,
         dso_indices,
-    } = input_materialize::materialize_selected_raw(raw, &live, pre.as_ref())?;
+    } = input_materialize::materialize_selected_raw(storage, raw, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -719,13 +724,13 @@ struct PrepareLinkPlan<'a> {
     layout_prepopulate: Option<LayoutPrepopulate>,
 }
 
-fn prepare_link_expanded(
-    input_context: &InputContext<'_>,
+fn prepare_link_expanded<'link>(
+    input_context: &InputContext<'link>,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    raw: Vec<input_types::RawInput>,
+    raw: Vec<input_types::RawInput<'link>>,
     plan: PrepareLinkPlan<'_>,
-) -> Result<PreparedLink> {
+) -> Result<PreparedLink<'link>> {
     let PrepareLinkPlan {
         runtime,
         input_estimate,
@@ -780,6 +785,7 @@ fn prepare_link_expanded(
     {
         timer.phase("parse");
         return prepare_large_raw_archive(
+            input_context.storage(),
             input_context.cache(),
             args,
             timer,
@@ -789,7 +795,7 @@ fn prepare_link_expanded(
             layout_prepopulate,
         );
     }
-    let loaded = input_materialize::materialize_raw(raw)?;
+    let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
 
     // Phase 2: archive member extraction (reachability fixpoint over cheap
@@ -821,12 +827,12 @@ fn prepare_link_expanded(
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8)
         .then(|| bald_gc_pre::GcPipeline::new(loaded.len()));
-    let analyze = |idx: usize, obj: &'static input_types::ObjectFile| {
+    let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
         if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(input_context.cache(), idx, obj);
+            mp.fill(input_context.storage(), input_context.cache(), idx, obj);
         }
         if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(input_context.cache(), idx, obj);
+            gp.fill(input_context.storage(), input_context.cache(), idx, obj);
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
@@ -846,12 +852,14 @@ fn prepare_link_expanded(
     );
     let mut select = || {
         resolve::select_live_pipelined(
+            input_context.storage(),
             &loaded,
             &undefined,
             &args.wrap,
             pre.as_ref(),
-            (merge_pipeline.is_some() || gc_pipeline.is_some())
-                .then_some(&analyze as &(dyn Fn(usize, &'static input_types::ObjectFile) + Sync)),
+            (merge_pipeline.is_some() || gc_pipeline.is_some()).then_some(
+                &analyze as &(dyn Fn(usize, &'link input_types::ObjectFile<'link>) + Sync),
+            ),
             why.take(),
         )
     };
@@ -862,7 +870,7 @@ fn prepare_link_expanded(
         rayon::join(select, || {
             loaded.par_iter().enumerate().for_each(|(idx, f)| {
                 if let input_types::LoadedFile::Eager(obj) = f {
-                    gp.fill(input_context.cache(), idx, obj);
+                    gp.fill(input_context.storage(), input_context.cache(), idx, obj);
                 }
             })
         })
@@ -883,7 +891,12 @@ fn prepare_link_expanded(
         dsos,
         file_indices,
         dso_indices,
-    } = input_materialize::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
+    } = input_materialize::materialize_pre_indexed(
+        input_context.storage(),
+        loaded,
+        &live,
+        pre.as_ref(),
+    )?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }

@@ -22,7 +22,7 @@ pub struct ImageLayout {
 pub struct LayoutRequest<'a, 'opts> {
     pub output: &'a Path,
     pub opts: &'a MachoOpts<'opts>,
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub out_secs: &'a mut [OutSec],
     pub arch: Arch,

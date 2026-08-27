@@ -11,20 +11,20 @@ pub struct TwoStagePlan {
     pub late_post: Option<bald_pool::LatePostRoute>,
 }
 
-pub struct PreparedLink {
+pub struct PreparedLink<'link> {
     /// `-u` names, with `--undefined-glob` patterns already expanded against
     /// the archive summaries.
     pub undefined: Vec<String>,
     /// `(archive, members, extracted)` — kept only for
     /// `--print-symbol-counts`, which needs it after resolution.
     pub archive_counts: Vec<(String, usize, usize)>,
-    pub files: Vec<input::FileRef>,
+    pub files: Vec<input::FileRef<'link>>,
     pub file_indices: Vec<usize>,
-    pub dsos: Vec<bald_dynamic::SharedObject>,
+    pub dsos: Vec<bald_dynamic::SharedObject<'link>>,
     pub dso_indices: Vec<usize>,
-    pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline>,
-    pub gc_pipeline: Option<bald_gc_pre::GcPipeline>,
-    pub lto: Option<bald_lto::LtoPlugin>,
+    pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
+    pub gc_pipeline: Option<bald_gc_pre::GcPipeline<'link>>,
+    pub lto: Option<bald_lto::LtoPlugin<'link>>,
     /// Symbols an --exclude-libs archive contributed as IR; the plugin's
     /// objects no longer carry the archive name the ordinary check needs.
     pub excluded_lto_symbols: lto::ExcludedLtoSymbols,

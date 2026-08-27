@@ -7,13 +7,13 @@ use bald_layout_script_types::{OutSecs, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::*;
 
 /// Everything phase 1 decides.
-pub struct Bin {
+pub struct Bin<'link> {
     pub outsecs: OutSecs,
     /// placements[file][shndx]
-    pub placements: Vec<&'static mut [Placement]>,
+    pub placements: Vec<&'link mut [Placement]>,
     /// Fragment maps for SHF_MERGE inputs, in `merge_inputs` order. Each
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
-    pub merge: Vec<FragMap>,
+    pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<(u32, u32)>,
     pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
@@ -56,9 +56,9 @@ pub struct Bin {
 /// the gc mark itself — the content-only merge-fragment prescan. The sweep
 /// retains SHF_MERGE containers; the serial tail later filters their
 /// fragments using the completed ordinary-section liveness graph.
-pub enum PreLayout {
-    Core(BinCore),
-    Pre(PreClass, Option<Prescanned>),
+pub enum PreLayout<'link> {
+    Core(BinCore<'link>),
+    Pre(PreClass<'link>, Option<Prescanned<'link>>),
 }
 
 /// Binning paused before its serial tail: everything `bin_finish` needs.
@@ -66,9 +66,9 @@ pub enum PreLayout {
 /// tail — the scan reads only placement `out_sec` values and a snapshot of
 /// these output sections' flags, while the tail mutates offsets/sizes and
 /// appends sections (see bald-layout's build).
-pub struct BinCore {
+pub struct BinCore<'link> {
     pub outsecs: OutSecs,
-    pub placements: Vec<&'static mut [Placement]>,
+    pub placements: Vec<&'link mut [Placement]>,
     /// The body of each script output section, ready to replay against the
     /// address layout gives it. Empty without a script.
     pub script_plans: Vec<ScriptSecPlan>,
@@ -81,5 +81,5 @@ pub struct BinCore {
     pub link_order_inputs: Vec<(u32, u32)>,
     pub stack_exec: bool,
     pub has_eh_frame: bool,
-    pub prescanned: Option<PreDedup>,
+    pub prescanned: Option<PreDedup<'link>>,
 }

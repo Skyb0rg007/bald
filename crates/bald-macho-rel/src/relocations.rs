@@ -114,7 +114,7 @@ fn rewrite_external(
 }
 
 struct SectionRelocation<'a> {
-    object: &'a MachoObject,
+    object: &'a MachoObject<'a>,
     object_index: usize,
     section: &'a MachoSection,
     relocation: &'a RelocationInfo,

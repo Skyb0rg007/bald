@@ -9,9 +9,10 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::*;
 use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, valid_section_header_entsize};
+use bald_input_storage::LinkStorage;
 
 #[derive(Clone, Copy)]
-pub struct DsoSym {
+pub struct DsoSym<'link> {
     pub weak: bool,
     pub sym_type: u8,
     pub size: u64,
@@ -20,10 +21,10 @@ pub struct DsoSym {
     /// Version name (e.g. b"GLIBC_2.14") this default definition carries, or
     /// None if the symbol is unversioned. References must bind to this exact
     /// version at runtime.
-    pub version: Option<&'static [u8]>,
+    pub version: Option<&'link [u8]>,
 }
 
-impl DsoSym {
+impl DsoSym<'_> {
     /// An IFUNC is a resolver-bearing definition in its defining DSO, but a
     /// consumer describes the undefined callable symbol as an ordinary FUNC.
     /// The runtime linker discovers IFUNC semantics from the provider.
@@ -45,34 +46,34 @@ pub enum DsoRefKind {
 }
 
 #[derive(Clone, Copy)]
-pub struct DsoRef {
-    pub name: &'static [u8],
+pub struct DsoRef<'link> {
+    pub name: &'link [u8],
     pub kind: DsoRefKind,
     /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
     /// compact representation and use STT_NOTYPE.
     pub sym_type: u8,
 }
 
-pub struct SharedObject {
+pub struct SharedObject<'link> {
     pub name: String,
     pub soname: String,
-    pub defs: FxHashMap<&'static [u8], DsoSym>,
+    pub defs: FxHashMap<&'link [u8], DsoSym<'link>>,
     /// Names this library REFERENCES (undefined dynsym entries). An
     /// executable linking against it must export its own regular
     /// definitions of these names, or the runtime linker can't bind the
     /// library's references to the executable's copy.
-    pub undefs: Vec<&'static [u8]>,
+    pub undefs: Vec<&'link [u8]>,
     /// The subset of `undefs` this library needs someone to define: a weak
     /// reference is allowed to stay unbound, a strong one is what
     /// `--no-allow-shlib-undefined` reports.
-    pub strong_undefs: Vec<&'static [u8]>,
+    pub strong_undefs: Vec<&'link [u8]>,
     /// This library's own DT_NEEDED entries and DT_RUNPATH/DT_RPATH, used to
     /// follow the dependency chain when checking it for undefined symbols.
-    pub needed: Vec<&'static [u8]>,
-    pub runpath: Vec<&'static [u8]>,
+    pub needed: Vec<&'link [u8]>,
+    pub runpath: Vec<&'link [u8]>,
     /// Dynamic references: strong/weak undefined symbols and DT_NEEDED
     /// library names, including symbol types for positional DSO resolution.
-    pub refs: Vec<DsoRef>,
+    pub refs: Vec<DsoRef<'link>>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
     /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
@@ -90,12 +91,12 @@ pub struct SharedObject {
     pub e_flags: u32,
 }
 
-fn cast_slice<T: bytemuck::Pod>(
-    data: &'static [u8],
+fn cast_slice<'link, T: bytemuck::Pod>(
+    data: &'link [u8],
     off: u64,
     count: usize,
     what: &str,
-) -> Result<&'static [T]> {
+) -> Result<&'link [T]> {
     let start = off as usize;
     let len = count
         .checked_mul(std::mem::size_of::<T>())
@@ -108,11 +109,12 @@ fn cast_slice<T: bytemuck::Pod>(
         .map_err(|e| anyhow::anyhow!("{what}: bad cast: {e}"))
 }
 
-impl SharedObject {
+impl<'link> SharedObject<'link> {
     pub fn parse(
+        storage: &'link LinkStorage,
         name: String,
         fallback_soname: &str,
-        data: &'static [u8],
+        data: &'link [u8],
         as_needed: bool,
     ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
@@ -151,15 +153,15 @@ impl SharedObject {
         } else {
             ehdr.e_shnum as usize
         };
-        let sections: &'static [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
+        let sections: &'link [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section headers"))?;
 
-        let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
-        let mut undefs: Vec<&'static [u8]> = Vec::new();
-        let mut strong_undefs: Vec<&'static [u8]> = Vec::new();
-        let mut needed: Vec<&'static [u8]> = Vec::new();
-        let mut runpath: Vec<&'static [u8]> = Vec::new();
-        let mut refs: Vec<DsoRef> = Vec::new();
+        let mut defs: FxHashMap<&'link [u8], DsoSym<'link>> = FxHashMap::default();
+        let mut undefs: Vec<&'link [u8]> = Vec::new();
+        let mut strong_undefs: Vec<&'link [u8]> = Vec::new();
+        let mut needed: Vec<&'link [u8]> = Vec::new();
+        let mut runpath: Vec<&'link [u8]> = Vec::new();
+        let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
@@ -211,7 +213,7 @@ impl SharedObject {
                     // key. Rather than leak each key separately (thousands of
                     // tiny allocations for glibc), collect them and pack every
                     // key into one buffer below.
-                    let mut versioned: Vec<(&'static [u8], &'static [u8], DsoSym)> = Vec::new();
+                    let mut versioned: Vec<(&'link [u8], &'link [u8], DsoSym<'link>)> = Vec::new();
                     for (i, sym) in syms.iter().enumerate().skip(1) {
                         if sym.binding() == STB_LOCAL {
                             continue;
@@ -296,7 +298,7 @@ impl SharedObject {
                             versioned.push((nm, v, entry));
                         }
                     }
-                    // Pack every `base@version` key into one leaked buffer and
+                    // Pack every `base@version` key into one storage-owned buffer and
                     // index the deferred entries, first-of-a-key winning (matching
                     // the previous entry().or_insert order).
                     let total: usize = versioned
@@ -309,7 +311,7 @@ impl SharedObject {
                         buf.push(b'@');
                         buf.extend_from_slice(v);
                     }
-                    let buf: &'static [u8] = Vec::leak(buf);
+                    let buf: &'link [u8] = storage.retain(buf);
                     let mut off = 0;
                     for (nm, v, entry) in &versioned {
                         let end = off + nm.len() + 1 + v.len();
@@ -398,11 +400,11 @@ impl SharedObject {
     }
 }
 
-fn parse_versym(
+fn parse_versym<'link>(
     name: &str,
-    data: &'static [u8],
-    sections: &'static [Shdr],
-) -> Result<Option<&'static [u16]>> {
+    data: &'link [u8],
+    sections: &'link [Shdr],
+) -> Result<Option<&'link [u16]>> {
     let Some(hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERSYM) else {
         return Ok(None);
     };
@@ -423,11 +425,11 @@ fn parse_versym(
 /// Parse a DSO's .gnu.version_d into a map from version index to version
 /// name. The first Verdaux of each Verdef holds the name; index 1 is the
 /// library's own base version (treated as unversioned).
-fn parse_verdef(
+fn parse_verdef<'link>(
     name: &str,
-    data: &'static [u8],
-    sections: &'static [Shdr],
-) -> Result<FxHashMap<u16, &'static [u8]>> {
+    data: &'link [u8],
+    sections: &'link [Shdr],
+) -> Result<FxHashMap<u16, &'link [u8]>> {
     let mut names = FxHashMap::default();
     let Some(vd_hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERDEF) else {
         return Ok(names);

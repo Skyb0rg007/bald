@@ -12,9 +12,9 @@ use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::*;
 
 pub type InputSymbolId = (u32, u32);
-pub type NamedSymbol = (Sym, &'static [u8]);
+pub type NamedSymbol<'link> = (Sym, &'link [u8]);
 pub type CachedSymbolOrigin = Option<InputSymbolId>;
-pub type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
+pub type CompactedGlobalRecords<'link> = (Vec<NamedSymbol<'link>>, Vec<CachedSymbolOrigin>);
 
 /// Which globals a relocation names, by resolution index.
 ///
@@ -22,7 +22,7 @@ pub type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
 /// symbol table still has to be able to describe every record it keeps.
 pub fn relocation_globals(
     files: &[FileRef],
-    placements: &[&'static mut [Placement]],
+    placements: &[&mut [Placement]],
     resolution: &bald_resolve_types::Resolution,
 ) -> Result<Vec<bool>> {
     let per_file: Vec<Vec<u32>> =
@@ -53,13 +53,13 @@ pub fn relocation_globals(
 /// Resolve globals in parallel while keeping the rare malformed-input error
 /// off Rayon's per-item result plumbing.
 #[inline]
-pub fn collect_global_records<T, F>(
-    globals: &mut [bald_resolve_types::Global],
+pub fn collect_global_records<'link, T, F>(
+    globals: &mut [bald_resolve_types::Global<'link>],
     resolve: F,
 ) -> Result<Vec<Option<T>>>
 where
     T: Send,
-    F: Fn(usize, &mut bald_resolve_types::Global) -> Result<Option<T>> + Sync,
+    F: Fn(usize, &mut bald_resolve_types::Global<'link>) -> Result<Option<T>> + Sync,
 {
     let err = std::sync::Mutex::new(None);
     let records = globals
@@ -83,14 +83,14 @@ where
 /// the narrower giant-table record. `split` projects either representation to
 /// the final symbol plus its optional incremental-cache origin.
 #[inline]
-pub fn compact_global_records<T, F>(
+pub fn compact_global_records<'link, T, F>(
     records: &[Option<T>],
     record_origins: bool,
     split: F,
-) -> CompactedGlobalRecords
+) -> CompactedGlobalRecords<'link>
 where
     T: Copy + Sync,
-    F: Fn(T) -> (NamedSymbol, CachedSymbolOrigin) + Sync,
+    F: Fn(T) -> (NamedSymbol<'link>, CachedSymbolOrigin) + Sync,
 {
     const CCHUNK: usize = 4096;
     let counts: Vec<usize> = records
@@ -104,15 +104,15 @@ where
         acc += count;
     }
     let n_globals = acc;
-    let mut syms: Vec<NamedSymbol> = Vec::with_capacity(n_globals);
+    let mut syms: Vec<NamedSymbol<'link>> = Vec::with_capacity(n_globals);
     let mut origins: Vec<CachedSymbolOrigin> =
         Vec::with_capacity(if record_origins { n_globals } else { 0 });
-    struct GlobView(*mut NamedSymbol, *mut CachedSymbolOrigin);
+    struct GlobView<'link>(*mut NamedSymbol<'link>, *mut CachedSymbolOrigin);
     // SAFETY: each parallel chunk owns a distinct run determined by the
     // prefix sums; no workers overlap.
-    unsafe impl Sync for GlobView {}
-    impl GlobView {
-        fn ptrs(&self) -> (*mut NamedSymbol, *mut CachedSymbolOrigin) {
+    unsafe impl Sync for GlobView<'_> {}
+    impl<'link> GlobView<'link> {
+        fn ptrs(&self) -> (*mut NamedSymbol<'link>, *mut CachedSymbolOrigin) {
             (self.0, self.1)
         }
     }

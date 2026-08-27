@@ -16,24 +16,24 @@ use bald_resolve_types::Resolution;
 
 pub type SectionFold = ((u32, u32), (u32, u32));
 
-pub struct FinishInputs<'a, 'opts> {
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
+pub struct FinishInputs<'a, 'opts, 'link> {
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
     pub opts: &'a Options<'opts>,
     pub deletions: &'a Deletions,
     pub folds: &'a [SectionFold],
-    pub prepared: PreparedLayout,
-    pub local_chunks: Vec<SymChunk>,
-    pub global_syms: Vec<(Sym, &'static [u8])>,
-    pub local_idxs: Vec<&'static [u32]>,
+    pub prepared: PreparedLayout<'link>,
+    pub local_chunks: Vec<SymChunk<'link>>,
+    pub global_syms: Vec<(Sym, &'link [u8])>,
+    pub local_idxs: Vec<&'link [u32]>,
     pub global_origins: Vec<Option<(u32, u32)>>,
     pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
-    pub values: Vec<&'static [u64]>,
-    pub merge_sym: Vec<&'static [bool]>,
+    pub values: Vec<&'link [u64]>,
+    pub merge_sym: Vec<&'link [bool]>,
     pub gp_addr: Option<u64>,
 }
 
-pub fn finish(inputs: FinishInputs<'_, '_>) -> Result<Layout> {
+pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link>> {
     let FinishInputs {
         files,
         resolution,

@@ -19,7 +19,7 @@ pub fn place_first(
     wanted: &[(u32, u32)],
     files: &[FileRef],
     deletions: &Deletions,
-    placements: &mut [&'static mut [Placement]],
+    placements: &mut [&mut [Placement]],
     outsecs: &mut [OutputSection],
 ) {
     let mut rank: FxHashMap<(u32, u32), usize> = FxHashMap::default();
@@ -86,7 +86,7 @@ pub fn collect_call_graph(
     files: &[FileRef],
     resolution: &bald_resolve_types::Resolution,
     opts: &Options,
-    placements: &[&'static mut [Placement]],
+    placements: &[&mut [Placement]],
 ) -> Vec<CallGraphEdge> {
     // A symbol's defining section, following the resolution for globals: a
     // profile records the call as the compiler saw it, and the definition

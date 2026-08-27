@@ -10,7 +10,7 @@ use bald_macho_core::{
 use bald_macho_input::{MachoDylib, MachoObject};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub struct Prepared {
+pub struct Prepared<'link> {
     pub arch: Arch,
     pub page: u64,
     pub stub_size: usize,
@@ -22,7 +22,7 @@ pub struct Prepared {
     pub weak_dylib: Vec<bool>,
     pub import_ordinal: FxHashMap<Vec<u8>, i64>,
     pub flat_ok: bool,
-    pub objects: Vec<MachoObject>,
+    pub objects: Vec<MachoObject<'link>>,
     pub dylibs: Vec<MachoDylib>,
     pub folds: bald_macho_atoms::Folds,
     pub live: Option<Vec<Vec<bool>>>,
@@ -34,13 +34,13 @@ pub struct Prepared {
     pub weak_imports: FxHashSet<Vec<u8>>,
 }
 
-pub fn prepare(
+pub fn prepare<'link>(
     opts: &MachoOpts<'_>,
-    mut objects: Vec<MachoObject>,
+    mut objects: Vec<MachoObject<'link>>,
     dylibs: Vec<MachoDylib>,
     weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
-) -> Result<Prepared> {
+) -> Result<Prepared<'link>> {
     let arch = validate_architecture(
         objects
             .iter()

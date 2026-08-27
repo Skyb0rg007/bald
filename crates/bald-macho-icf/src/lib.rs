@@ -518,11 +518,11 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
 ///
 /// Worth 7.8 KB on a dead-stripped Rust link, where the same messages arrive
 /// from many objects.
-pub fn fold_literals(objects: &[MachoObject]) -> Folds {
-    let mut seen: FxHashMap<&'static [u8], (usize, usize)> = FxHashMap::default();
+pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
+    let mut seen: FxHashMap<&[u8], (usize, usize)> = FxHashMap::default();
     let mut folds = Folds::default();
     for (oi, obj) in objects.iter().enumerate() {
-        let data: &'static [u8] = obj.data;
+        let data = obj.data;
         for (si, sec) in obj.sections.iter().enumerate() {
             if sec.sect_type() != 0x2 || sec.size == 0 || sec.is_zerofill() {
                 continue;

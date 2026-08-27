@@ -55,11 +55,9 @@ pub fn plan_sections(
             } else {
                 (b".rela".as_slice(), size_of::<Rela>() as u64, SHT_RELA)
             };
-            let name: &'static [u8] = Box::leak(
-                [prefix, outsecs[target as usize].name]
-                    .concat()
-                    .into_boxed_slice(),
-            );
+            let name = [prefix, outsecs[target as usize].name.as_ref()]
+                .concat()
+                .into_boxed_slice();
             let index = outsecs.len() as u32;
             outsecs.push(OutputSection {
                 name,

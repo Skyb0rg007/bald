@@ -42,7 +42,7 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
         || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
 
-pub fn output_name_from(obj_name: &str, name: &'static [u8]) -> &'static [u8] {
+pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
     // Almost every section starts with '.', so route the two legacy names on
     // their distinguishing second byte instead of comparing both prefixes on
     // every ordinary input section.
@@ -146,11 +146,11 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.lto_")
 }
 
-pub fn output_name(name: &'static [u8]) -> &'static [u8] {
+pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     // Dispatch on the first byte after '.', then preserve the old order
     // within each bucket. In particular `.data.rel.ro` must precede `.data`
     // because both prefixes match `.data.rel.ro.*`.
-    let canonical: Option<&'static [u8]> = match name.get(1) {
+    let canonical: Option<&'link [u8]> = match name.get(1) {
         Some(b't') => {
             if section_prefix(name, b".text") {
                 Some(b".text")
@@ -255,10 +255,10 @@ pub fn is_linker_ir_section(name: &[u8]) -> bool {
 /// instead of making the parallel section-classification hot path append to
 /// process-global state. Warning sections are rare, and the name lookup is
 /// deferred until a section has the flags that can make it one.
-pub fn link_warnings(
-    files: &[FileRef],
+pub fn link_warnings<'link>(
+    files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-) -> Vec<(&'static [u8], String)> {
+) -> Vec<(&'link [u8], String)> {
     files
         .iter()
         .enumerate()

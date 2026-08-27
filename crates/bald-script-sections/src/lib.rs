@@ -280,8 +280,6 @@ pub struct Fill {
 #[derive(Debug)]
 pub struct OutputSection {
     pub name: String,
-    /// Leaked copy of `name`: binning stores output names for the whole link.
-    pub name_bytes: &'static [u8],
     /// Explicit start address (`.text 0x1000 : { ... }`).
     pub addr: Option<Expr>,
     /// `: ALIGN(n)` — the section's alignment, overriding the inputs' max.
@@ -436,12 +434,12 @@ pub struct Sections {
 
 /// Where the script says an input section goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
+pub enum Place<'a> {
     /// `/DISCARD/`: drop the section entirely.
     Discard,
     /// Into this output section, as the `rank`th input spec of the script.
     Into {
-        name: &'static [u8],
+        name: &'a [u8],
         rank: u32,
         sort: SortKind,
         keep: bool,
@@ -476,7 +474,7 @@ impl Sections {
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
-    pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place> {
+    pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
         if self.bloom & name_bit(section) == 0 {
             return self.unclaimed();
@@ -496,7 +494,7 @@ impl Sections {
                     (
                         spec,
                         Place::Into {
-                            name: os.name_bytes,
+                            name: os.name.as_bytes(),
                             rank: spec.rank,
                             sort: spec.sort,
                             keep: spec.keep,
@@ -518,7 +516,7 @@ impl Sections {
     /// What happens to a section no description named: nothing, or — under
     /// `--orphan-handling=discard` — the same as `/DISCARD/`.
     #[inline]
-    fn unclaimed(&self) -> Option<Place> {
+    fn unclaimed(&self) -> Option<Place<'_>> {
         self.discard_orphans.then_some(Place::Discard)
     }
 
@@ -528,7 +526,7 @@ impl Sections {
     }
 
     /// Where `*(COMMON)` puts allocated common symbols, if the script says.
-    pub fn common_place(&self) -> Option<Place> {
+    pub fn common_place(&self) -> Option<Place<'_>> {
         for cmd in &self.commands {
             if let Command::Output(os) = cmd {
                 for c in &os.body {
@@ -536,7 +534,7 @@ impl Sections {
                         && spec.common
                     {
                         return Some(Place::Into {
-                            name: os.name_bytes,
+                            name: os.name.as_bytes(),
                             rank: spec.rank,
                             sort: SortKind::None,
                             keep: true,
@@ -549,9 +547,9 @@ impl Sections {
     }
 
     /// Does the script describe an output section of this name?
-    pub fn names(&self) -> impl Iterator<Item = &'static [u8]> {
+    pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         self.commands.iter().filter_map(|c| match c {
-            Command::Output(os) => Some(os.name_bytes),
+            Command::Output(os) => Some(os.name.as_bytes()),
             _ => None,
         })
     }
@@ -715,7 +713,7 @@ impl Sections {
     /// The output section description of this name, if the script has one.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
         self.commands.iter().find_map(|c| match c {
-            Command::Output(os) if os.name_bytes == name => Some(os.as_ref()),
+            Command::Output(os) if os.name.as_bytes() == name => Some(os.as_ref()),
             _ => None,
         })
     }

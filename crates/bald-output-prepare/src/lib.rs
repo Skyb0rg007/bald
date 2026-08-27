@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
 
+use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_apply_types::Job;
@@ -23,12 +24,13 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
     }
 }
 
-pub struct OpenPlanRequest<'a> {
+pub struct OpenPlanRequest<'a, 'link> {
+    pub storage: &'link LinkStorage,
     pub deferred_unlinks: &'a DeferredUnlinks,
-    pub cache: bald_input_cache_state::CacheRef<'a>,
+    pub cache: bald_input_cache_state::CacheRef<'link>,
     pub path: &'a Path,
-    pub files: &'a [FileRef],
-    pub layout: &'a Layout,
+    pub files: &'a [FileRef<'link>],
+    pub layout: &'a Layout<'link>,
     pub prepared_output: Option<LayoutPrepopulate>,
     pub ordered_chunk_bytes: Option<u64>,
     pub streaming_write: bool,
@@ -44,9 +46,10 @@ pub struct OpenPlan {
     pub upfront: Vec<(u64, u64)>,
 }
 
-pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
+pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
     let OpenPlanRequest {
         deferred_unlinks,
+        storage,
         cache,
         path,
         files,
@@ -65,7 +68,14 @@ pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
     };
     let reused = matches!(&file, Ok((_, true)));
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {
-        build_jobs(cache, files, layout, true, streaming_write && !giant_write)
+        build_jobs(
+            storage,
+            cache,
+            files,
+            layout,
+            true,
+            streaming_write && !giant_write,
+        )
     } else {
         (Vec::new(), Vec::new())
     };

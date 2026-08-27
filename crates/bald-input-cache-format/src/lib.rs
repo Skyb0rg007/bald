@@ -11,21 +11,21 @@ use std::sync::atomic::AtomicBool;
 /// file (edges are fi-free, FDEs a flat u32 stream). Cached as one blob
 /// per entry; served back as slices into the cache mmap.
 #[derive(Clone, Copy)]
-pub struct GcPreParts {
-    pub edges: &'static [u64],
-    pub offsets: &'static [u32],
-    pub referenced: &'static [u64],
-    pub rank: &'static [u32],
-    pub pinned: &'static [u32],
-    pub fdes: &'static [u32],
+pub struct GcPreParts<'link> {
+    pub edges: &'link [u64],
+    pub offsets: &'link [u32],
+    pub referenced: &'link [u64],
+    pub rank: &'link [u32],
+    pub pinned: &'link [u32],
+    pub fdes: &'link [u32],
 }
 
-impl GcPreParts {
+impl<'link> GcPreParts<'link> {
     /// Blob layout: 24B header (nsec, nedges, nrefw, npinned, nfdew, pad —
     /// all u32) then edges u64*, referenced u64*, offsets u32[nsec+1],
     /// rank u32[nrefw+1], pinned u32*, fdes u32*. The u64 arrays come
     /// first so an 8-aligned blob keeps them aligned.
-    pub fn decode(blob: &'static [u8], want_nsec: usize, want_nrefw: usize) -> Option<Self> {
+    pub fn decode(blob: &'link [u8], want_nsec: usize, want_nrefw: usize) -> Option<Self> {
         if blob.len() < 24 || !(blob.as_ptr() as usize).is_multiple_of(8) {
             return None;
         }
@@ -142,25 +142,25 @@ pub const ENTRY_LEN: usize = 152;
 
 /// Identity of a whole regular input file, as the load path saw it.
 #[derive(Clone, Copy)]
-pub struct Key {
-    pub path: &'static str,
+pub struct Key<'link> {
+    pub path: &'link str,
     pub mtime_ns: u64,
 }
 
-pub struct EntryView {
+pub struct EntryView<'link> {
     pub size: u64,
     pub mtime_ns: u64,
     pub nsyms: u32,
     pub first_global: u32,
     pub strtab_len: u64,
     pub symtab_hash: u64,
-    pub meta: &'static [GsymMeta],
-    pub sig: &'static [GsymMeta],
-    pub seclens: &'static [u32],
-    pub gcpre: &'static [u8],
-    pub mergescan: &'static [u8],
+    pub meta: &'link [GsymMeta],
+    pub sig: &'link [GsymMeta],
+    pub seclens: &'link [u32],
+    pub gcpre: &'link [u8],
+    pub mergescan: &'link [u8],
     /// Patch-support blob (see `encode_patch_blob`); empty when absent.
-    pub patch: &'static [u8],
+    pub patch: &'link [u8],
     /// Absolute file offset of this entry's fixed record, for in-place
     /// mtime repair after a successful patch.
     pub entry_off: usize,
@@ -173,8 +173,8 @@ pub struct EntryView {
     pub validated: AtomicBool,
 }
 
-pub struct Loaded {
-    pub index: rustc_hash::FxHashMap<&'static [u8], EntryView>,
+pub struct Loaded<'link> {
+    pub index: rustc_hash::FxHashMap<&'link [u8], EntryView<'link>>,
     /// Null-link header state from the previous link (see module docs).
     pub args_hash: u64,
     pub rename_args_hash: u64,
@@ -182,7 +182,7 @@ pub struct Loaded {
     pub out_mtime_ns: u64,
     pub out_ino: u64,
     pub out_dev: u64,
-    pub notes: &'static [u8],
+    pub notes: &'link [u8],
     /// Absolute file offset of `notes`, for in-place field repairs.
     pub notes_off: usize,
     /// Base address of the cache mapping, for slice -> file-offset math.
@@ -196,11 +196,11 @@ pub struct Loaded {
 /// One merge section's scan result, recorded for the cache rewrite. The
 /// byte slices are Pod casts of the arena (or cache-mmap) tables.
 #[derive(Clone, Copy)]
-pub struct MergeScanSec {
+pub struct MergeScanSec<'link> {
     pub shndx: u32,
     pub nfrags: u32,
-    pub offsets: &'static [u8],
-    pub frags: &'static [u8],
+    pub offsets: &'link [u8],
+    pub frags: &'link [u8],
 }
 
 /// Identity of the running bald binary: size and mtime of /proc/self/exe,
@@ -239,12 +239,15 @@ pub fn exe_identity() -> u64 {
     })
 }
 
-pub fn load(path: &std::path::Path) -> Option<Loaded> {
+pub fn load<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    path: &std::path::Path,
+) -> Option<Loaded<'link>> {
     let file = std::fs::File::open(path).ok()?;
     // SAFETY: standard mmap caveat; a concurrently rewritten cache is
     // replaced by rename, so an open mapping stays consistent.
     let mmap = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    let data: &'static [u8] = Box::leak(Box::new(mmap));
+    let data: &[u8] = &mmap;
     if data.len() < HDR_LEN || &data[..8] != MAGIC {
         return None;
     }
@@ -276,9 +279,10 @@ pub fn load(path: &std::path::Path) -> Option<Loaded> {
     if entries_end > data.len() {
         return None;
     }
+    let data: &'link [u8] = storage.retain(mmap);
     let notes_off = rd_u64(data, HDR_NOTES_OFF) as usize;
     let notes_len = rd_u64(data, HDR_NOTES_LEN) as usize;
-    let notes: &'static [u8] = if notes_len > 0
+    let notes: &'link [u8] = if notes_len > 0
         && notes_off
             .checked_add(notes_len)
             .is_some_and(|end| end <= data.len())
@@ -324,12 +328,12 @@ pub fn load(path: &std::path::Path) -> Option<Loaded> {
         {
             return None;
         }
-        let meta: &'static [GsymMeta] = bytemuck::cast_slice(&data[meta_off..meta_off + meta_len]);
-        let sig: &'static [GsymMeta] = bytemuck::cast_slice(&data[sig_off..sig_off + sig_len]);
-        let seclens: &'static [u32] = bytemuck::cast_slice(&data[sl_off..sl_off + sl_len]);
-        let gcpre: &'static [u8] = &data[gp_off..gp_off + gp_len];
-        let mergescan: &'static [u8] = &data[ms_off..ms_off + ms_len];
-        let patch: &'static [u8] = &data[pb_off..pb_off + pb_len];
+        let meta: &'link [GsymMeta] = bytemuck::cast_slice(&data[meta_off..meta_off + meta_len]);
+        let sig: &'link [GsymMeta] = bytemuck::cast_slice(&data[sig_off..sig_off + sig_len]);
+        let seclens: &'link [u32] = bytemuck::cast_slice(&data[sl_off..sl_off + sl_len]);
+        let gcpre: &'link [u8] = &data[gp_off..gp_off + gp_len];
+        let mergescan: &'link [u8] = &data[ms_off..ms_off + ms_len];
+        let patch: &'link [u8] = &data[pb_off..pb_off + pb_len];
         index.insert(
             &data[path_off..path_off + path_len],
             EntryView {

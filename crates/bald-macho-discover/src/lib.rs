@@ -9,7 +9,7 @@ use bald_macho_input::MachoObject;
 pub struct DiscoveryInputs<'a, 'names> {
     pub arch: Arch,
     pub has_dyld: bool,
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub live: Option<&'a [Vec<bool>]>,
     pub globals: &'a FxHashMap<&'names [u8], Def>,
     pub commons: &'a FxHashMap<&'names [u8], (u64, u32)>,

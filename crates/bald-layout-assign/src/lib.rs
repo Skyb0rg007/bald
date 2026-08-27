@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 
 use bald_elf::*;
 use bald_elf_abi::Sym;
-use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
+use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
@@ -23,32 +23,33 @@ use bald_resolve_types::{Definition, Resolution};
 pub type SectionFold = ((u32, u32), (u32, u32));
 
 #[derive(Clone, Copy)]
-pub struct AssignInputs<'a, 'opts> {
+pub struct AssignInputs<'a, 'opts, 'link> {
+    pub storage: &'link LinkStorage,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
-    pub files: &'a [FileRef],
+    pub files: &'a [FileRef<'link>],
     pub options: &'a Options<'opts>,
     pub deletions: &'a Deletions,
     pub folds: &'a [SectionFold],
     pub incremental_recording: bool,
 }
 
-type GlobalOut = (Sym, &'static [u8], Option<(u32, u32)>);
-type FastGlobalOut = (Sym, &'static [u8]);
-type FileSymbols = (
-    &'static [u64],
-    &'static [bool],
-    &'static [(Sym, &'static [u8])],
-    &'static [u32],
+type GlobalOut<'link> = (Sym, &'link [u8], Option<(u32, u32)>);
+type FastGlobalOut<'link> = (Sym, &'link [u8]);
+type FileSymbols<'link> = (
+    &'link [u64],
+    &'link [bool],
+    &'link [(Sym, &'link [u8])],
+    &'link [u32],
 );
 
-enum GlobalRecords {
-    General(Vec<Option<GlobalOut>>),
-    Fast(Vec<Option<FastGlobalOut>>),
+enum GlobalRecords<'link> {
+    General(Vec<Option<GlobalOut<'link>>>),
+    Fast(Vec<Option<FastGlobalOut<'link>>>),
 }
 
-struct GlobalResolveContext<'a, 'opts> {
-    files: &'a [FileRef],
-    layout: &'a PreparedLayout,
+struct GlobalResolveContext<'a, 'opts, 'link> {
+    files: &'a [FileRef<'link>],
+    layout: &'a PreparedLayout<'link>,
     symbols: &'a PreparedSymbols,
     prep: &'a GlobalPrep,
     opts: &'a Options<'opts>,
@@ -57,10 +58,10 @@ struct GlobalResolveContext<'a, 'opts> {
     absolute_syms: FxHashSet<Vec<u8>>,
 }
 
-impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
+impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
     fn new(
-        files: &'a [FileRef],
-        layout: &'a PreparedLayout,
+        files: &'a [FileRef<'link>],
+        layout: &'a PreparedLayout<'link>,
         symbols: &'a PreparedSymbols,
         prep: &'a GlobalPrep,
         opts: &'a Options<'opts>,
@@ -141,8 +142,8 @@ impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
     fn resolve_general(
         &self,
         global_index: usize,
-        global: &mut bald_resolve_types::Global,
-    ) -> Result<Option<GlobalOut>> {
+        global: &mut bald_resolve_types::Global<'link>,
+    ) -> Result<Option<GlobalOut<'link>>> {
         let outsecs = &self.layout.sections.outsecs;
         let placements = &self.layout.sections.placements;
         let merge = &self.layout.sections.merge;
@@ -365,8 +366,8 @@ impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
     fn resolve_fast(
         &self,
         global_index: usize,
-        global: &mut bald_resolve_types::Global,
-    ) -> Result<Option<FastGlobalOut>> {
+        global: &mut bald_resolve_types::Global<'link>,
+    ) -> Result<Option<FastGlobalOut<'link>>> {
         if let Definition::Section(reference) = global.def {
             let object = &self.files[reference.file as usize];
             let symbol = &object.symbols[reference.sym as usize];
@@ -403,7 +404,11 @@ impl<'a, 'opts> GlobalResolveContext<'a, 'opts> {
     }
 }
 
-fn filter_global_records(records: &mut GlobalRecords, retain: &FxHashSet<&[u8]>, needed: &[bool]) {
+fn filter_global_records(
+    records: &mut GlobalRecords<'_>,
+    retain: &FxHashSet<&[u8]>,
+    needed: &[bool],
+) {
     let keep = |index: usize, symbol: &Sym, name: &[u8]| {
         symbol.is_undef() || retain.contains(name) || needed.get(index).copied().unwrap_or(false)
     };
@@ -431,17 +436,20 @@ fn filter_global_records(records: &mut GlobalRecords, retain: &FxHashSet<&[u8]>,
     }
 }
 
-struct FileSymbolContext<'a, 'opts> {
-    files: &'a [FileRef],
-    resolution: &'a Resolution,
-    layout: &'a PreparedLayout,
+struct FileSymbolContext<'a, 'opts, 'link, 'retain> {
+    storage: &'link LinkStorage,
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    layout: &'a PreparedLayout<'link>,
     prep: &'a GlobalPrep,
     opts: &'a Options<'opts>,
     deletions: &'a Deletions,
-    retain: Option<&'a FxHashSet<&'a [u8]>>,
+    retain: Option<&'a FxHashSet<&'retain [u8]>>,
 }
 
-fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
+fn build_file_symbols<'link>(
+    context: &FileSymbolContext<'_, '_, 'link, '_>,
+) -> Vec<FileSymbols<'link>> {
     let placements = &context.layout.sections.placements;
     let outsecs = &context.layout.sections.outsecs;
     let merge = &context.layout.sections.merge;
@@ -453,16 +461,16 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
         .map(|(file_index, object)| {
             // Arena-backed: these tables live for the rest of the link, so a
             // malloc/free pair per file is pure overhead.
-            let values = arena_slice_zeroed::<u64>(object.symbols.len());
-            let merge_flags = arena_slice_uninit::<bool>(object.symbols.len());
+            let values = arena_slice_zeroed::<u64>(context.storage, object.symbols.len());
+            let merge_flags = arena_slice_uninit::<bool>(context.storage, object.symbols.len());
             let local_capacity = object.first_global.min(object.symbols.len());
             let local_symbols = if context.prep.emit_symtab && !context.opts.discard_locals {
-                arena_slice_uninit::<(Sym, &'static [u8])>(local_capacity)
+                arena_slice_uninit::<(Sym, &'link [u8])>(context.storage, local_capacity)
             } else {
                 &mut []
             };
             let local_indices = if context.prep.record_origins {
-                arena_slice_zeroed::<u32>(local_capacity)
+                arena_slice_zeroed::<u32>(context.storage, local_capacity)
             } else {
                 &mut []
             };
@@ -578,7 +586,7 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
             // once; the MaybeUninit suffix is never exposed.
             let local_symbols = unsafe {
                 std::slice::from_raw_parts(
-                    local_symbols.as_ptr().cast::<(Sym, &'static [u8])>(),
+                    local_symbols.as_ptr().cast::<(Sym, &'link [u8])>(),
                     local_count,
                 )
             };
@@ -601,13 +609,14 @@ fn build_file_symbols(context: &FileSymbolContext<'_, '_>) -> Vec<FileSymbols> {
         .collect()
 }
 
-pub fn assign_addresses(
-    inputs: AssignInputs<'_, '_>,
-    resolution: &mut Resolution,
-    bin: Bin,
+pub fn assign_addresses<'link>(
+    inputs: AssignInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    bin: Bin<'link>,
     shape: DynShape,
-) -> Result<Layout> {
+) -> Result<Layout<'link>> {
     let AssignInputs {
+        storage,
         diagnostics,
         files,
         options: opts,
@@ -701,6 +710,7 @@ pub fn assign_addresses(
         filter_global_records(&mut global_records, retain, &needed);
     }
     let file_symbol_context = FileSymbolContext {
+        storage,
         files,
         resolution,
         layout: &layout,
@@ -733,7 +743,7 @@ pub fn assign_addresses(
     );
     let mut values = Vec::with_capacity(per_file.len());
     let mut merge_sym = Vec::with_capacity(per_file.len());
-    let mut local_chunks: Vec<&'static [(Sym, &'static [u8])]> =
+    let mut local_chunks: Vec<SymChunk<'link>> =
         Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     let mut local_idxs = Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     for (vals, mflags, locals, idxs) in per_file {
@@ -752,6 +762,7 @@ pub fn assign_addresses(
         emit_relocs,
         section_syms,
     } = build_emit_relocs(EmitRelocInputs {
+        storage,
         files,
         resolution,
         deletions,
@@ -767,7 +778,7 @@ pub fn assign_addresses(
         merge: &layout.sections.merge,
     })?;
     if let Some(section_syms) = section_syms {
-        local_chunks.push(Box::leak(section_syms.into_boxed_slice()));
+        local_chunks.push(storage.retain(section_syms).as_slice());
         local_idxs.push(&[]);
     }
     finish(FinishInputs {

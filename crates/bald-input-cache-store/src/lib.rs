@@ -53,15 +53,15 @@ pub fn finalize_output_best_effort(cache: CacheRef<'_>) {
     }
 }
 
-pub fn lookup(
-    cache: CacheRef<'_>,
-    key: Key,
+pub fn lookup<'link>(
+    cache: CacheRef<'link>,
+    key: Key<'link>,
     size: u64,
     nsyms: u32,
     first_global: u32,
     strtab_len: u64,
     symtab_hash: u64,
-) -> Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> {
+) -> Option<(&'link [GsymMeta], &'link [GsymMeta], &'link [u32])> {
     let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
@@ -81,7 +81,7 @@ pub fn lookup(
 /// The gc-precompute blob for a file that passed every validator during
 /// THIS run's parse. The Acquire pairing with lookup's Release makes the
 /// blob visible only after the validation that justifies it.
-pub fn gcpre(cache: CacheRef<'_>, path: &str) -> Option<&'static [u8]> {
+pub fn gcpre<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8]> {
     let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.gcpre.is_empty()).then_some(e.gcpre)
@@ -90,7 +90,12 @@ pub fn gcpre(cache: CacheRef<'_>, path: &str) -> Option<&'static [u8]> {
 /// Attach a file's gc-precompute tables to its pending cache record. A
 /// miss (freshly computed tables the cache didn't hold) marks the cache
 /// stale so the teardown child rewrites it.
-pub fn record_gcpre(cache: CacheRef<'_>, path: &str, parts: GcPreParts, hit: bool) {
+pub fn record_gcpre<'link>(
+    cache: CacheRef<'link>,
+    path: &str,
+    parts: GcPreParts<'link>,
+    hit: bool,
+) {
     if cache.is_none() {
         return;
     }
@@ -106,7 +111,7 @@ pub fn record_gcpre(cache: CacheRef<'_>, path: &str, parts: GcPreParts, hit: boo
 
 /// The merge-fragment scan blob for a file that passed every validator
 /// during THIS run's parse (same gate as the gc tables).
-pub fn mergescan(cache: CacheRef<'_>, path: &str) -> Option<&'static [u8]> {
+pub fn mergescan<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8]> {
     let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.mergescan.is_empty()).then_some(e.mergescan)
@@ -123,9 +128,9 @@ pub fn mergescan(cache: CacheRef<'_>, path: &str) -> Option<&'static [u8]> {
 /// default). Recording after the parallel pass also makes each file's
 /// section order deterministic — it was whatever order the workers
 /// happened to finish in.
-pub fn record_mergescan_batch<'a>(
-    cache: CacheRef<'_>,
-    entries: impl Iterator<Item = (&'a str, MergeScanSec, bool)>,
+pub fn record_mergescan_batch<'link, 'a>(
+    cache: CacheRef<'link>,
+    entries: impl Iterator<Item = (&'a str, MergeScanSec<'link>, bool)>,
 ) {
     if cache.is_none() {
         return;
@@ -136,21 +141,21 @@ pub fn record_mergescan_batch<'a>(
 }
 
 /// One parsed file's validated cache tables and identity.
-pub struct ParsedFileRecord {
-    pub key: Key,
-    pub data: &'static [u8],
+pub struct ParsedFileRecord<'link> {
+    pub key: Key<'link>,
+    pub data: &'link [u8],
     pub nsyms: u32,
     pub first_global: u32,
     pub strtab_len: u64,
     pub symtab_hash: u64,
-    pub meta: &'static [GsymMeta],
-    pub sig: &'static [GsymMeta],
-    pub seclens: &'static [u32],
+    pub meta: &'link [GsymMeta],
+    pub sig: &'link [GsymMeta],
+    pub seclens: &'link [u32],
     pub hit: bool,
 }
 
 /// Note a file's table (hit or miss) for the teardown write.
-pub fn record(cache: CacheRef<'_>, input: &ParsedFileRecord) {
+pub fn record<'link>(cache: CacheRef<'link>, input: &ParsedFileRecord<'link>) {
     let &ParsedFileRecord {
         key,
         data,

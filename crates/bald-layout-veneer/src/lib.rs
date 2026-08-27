@@ -34,7 +34,7 @@ pub fn text_sec(layout: &Layout) -> Option<u32> {
     layout
         .outsecs
         .iter()
-        .position(|s| s.name == b".text" && s.flags & SHF_EXECINSTR != 0)
+        .position(|s| s.name.as_ref() == b".text" && s.flags & SHF_EXECINSTR != 0)
         .map(|i| i as u32)
 }
 

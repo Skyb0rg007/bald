@@ -311,23 +311,23 @@ pub fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
 
 /// One merge section's scan result: fragments counting-sorted by shard
 /// (stable), plus the shard boundary offsets.
-pub type ScanSec<const OFFSETS: usize> = (&'static [FragScan], &'static [u32; OFFSETS]);
+pub type ScanSec<'link, const OFFSETS: usize> = (&'link [FragScan], &'link [u32; OFFSETS]);
 
-pub struct ScannedSections<const OFFSETS: usize> {
-    pub sections: Vec<(ScanSec<OFFSETS>, bool)>,
+pub struct ScannedSections<'link, const OFFSETS: usize> {
+    pub sections: Vec<(ScanSec<'link, OFFSETS>, bool)>,
     /// First byte-identical section with the same output name and fragment
     /// grammar. A representative points to itself.
     pub representatives: Vec<u32>,
 }
 
-pub struct DedupScans<const OFFSETS: usize> {
-    pub sections: Vec<ScanSec<OFFSETS>>,
+pub struct DedupScans<'link, const OFFSETS: usize> {
+    pub sections: Vec<ScanSec<'link, OFFSETS>>,
     pub representatives: Vec<u32>,
 }
 
-pub enum ScannedSectionsAny {
-    Small(ScannedSections<SMALL_MERGE_OFFSETS>),
-    Large(ScannedSections<LARGE_MERGE_OFFSETS>),
+pub enum ScannedSectionsAny<'link> {
+    Small(ScannedSections<'link, SMALL_MERGE_OFFSETS>),
+    Large(ScannedSections<'link, LARGE_MERGE_OFFSETS>),
 }
 
-pub type LargeScan = (ScanSec<LARGE_MERGE_OFFSETS>, bool);
+pub type LargeScan<'link> = (ScanSec<'link, LARGE_MERGE_OFFSETS>, bool);

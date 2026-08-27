@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use bald_elf::*;
 use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
-use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
+use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_output_apply::apply_relocations;
@@ -45,10 +45,11 @@ const DEBUG_COMPRESS_LEVEL: u8 = 6;
 /// Returns the blobs keyed by output-section index for the writer to emit. On
 /// ANY assembly error a section is left raw: compression is an opt-in size
 /// optimization, never a correctness dependency.
-pub fn compress_sections(
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: &mut Layout,
+pub fn compress_sections<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: &mut Layout<'link>,
     debug: bald_args_elf::DebugCompress,
     rules: &[(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
 ) -> Vec<(u32, Vec<u8>)> {
@@ -69,7 +70,7 @@ pub fn compress_sections(
         }
         scheme
     };
-    let (all_jobs, spans) = build_jobs(None, files, layout, false, false);
+    let (all_jobs, spans) = build_jobs(storage, None, files, layout, false, false);
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
     for &(sec, start, len) in &spans {
@@ -89,7 +90,7 @@ pub fn compress_sections(
         if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() {
             continue;
         }
-        let scheme = scheme_of(osec.name);
+        let scheme = scheme_of(&osec.name);
         if scheme == bald_args_elf::DebugCompress::None {
             continue;
         }
@@ -227,10 +228,11 @@ pub fn compress_sections(
 /// idle workers yield-spin around it: 2.07 ms at 1 thread, 3.26 ms at 32).
 /// The 4-core-era note that this loop was not worth parallelizing was true
 /// there and is not true on a many-core host.
-pub fn build_jobs(
+pub fn build_jobs<'link>(
+    storage: &'link LinkStorage,
     cache_session: cache::CacheRef<'_>,
-    files: &[FileRef],
-    layout: &Layout,
+    files: &[FileRef<'link>],
+    layout: &Layout<'link>,
     record: bool,
     in_place_cursors: bool,
 ) -> (Vec<Job>, Vec<(u32, u32, u32)>) {
@@ -245,15 +247,15 @@ pub fn build_jobs(
     }
 
     // Stage 1: per-file job lists (section order) + per-output-section counts.
-    let per_file: Vec<(&'static [StagedJob], &'static [u32])> = files
+    let per_file: Vec<(&[StagedJob], &[u32])> = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
             // Most input sections do not become copy jobs. Leave the backing
             // table uninitialized and write the compact prefix once instead
             // of filling a slot per section before overwriting it.
-            let out = arena_slice_uninit::<StagedJob>(obj.sections.len());
-            let counts = arena_slice_zeroed::<u32>(nsec);
+            let out = arena_slice_uninit::<StagedJob>(storage, obj.sections.len());
+            let counts = arena_slice_zeroed::<u32>(storage, nsec);
             let mut n = 0usize;
             let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
@@ -308,7 +310,7 @@ pub fn build_jobs(
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
             let out = unsafe { std::slice::from_raw_parts(out.as_ptr().cast::<StagedJob>(), n) };
-            (out, &counts[..] as &'static [u32])
+            (out, &counts[..])
         })
         .collect();
     // Stage 2: totals per output section, group order, and each file's start

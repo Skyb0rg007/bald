@@ -37,7 +37,7 @@ pub fn is_small_dynamic_link(
 pub fn input_size_estimate(input: &Input) -> u64 {
     const LIB_NOMINAL: u64 = 2 << 20;
     match &input.kind {
-        InputKind::File(path) => std::fs::metadata(path)
+        InputKind::File(path) => std::fs::metadata(path.as_ref())
             .map(|metadata| metadata.len())
             .unwrap_or(LIB_NOMINAL),
         InputKind::Lib(_) | InputKind::Framework(_) => LIB_NOMINAL,

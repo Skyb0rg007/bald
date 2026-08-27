@@ -102,8 +102,8 @@ pub enum Definition {
 /// Sentinel `dso` for an undefined import in a shared library (no source DSO).
 pub const NO_DSO: u32 = u32::MAX;
 
-pub struct Global {
-    pub name: &'static [u8],
+pub struct Global<'link> {
+    pub name: &'link [u8],
     pub def: Definition,
     /// Absolute address, filled in after layout.
     pub value: u64,
@@ -140,7 +140,7 @@ pub enum PositionalHistory {
     CommonDefinition { global: u32 },
 }
 
-impl Global {
+impl Global<'_> {
     /// Earliest strong regular-object reference, or a command-line `-u`
     /// reference. Dynamic dependency selection uses the file ordinal to keep
     /// `--as-needed` decisions positional after global resolution completes.
@@ -196,10 +196,10 @@ pub fn visibility_name(visibility: u8) -> &'static str {
     }
 }
 
-pub struct Resolution {
-    pub globals: Vec<Global>,
+pub struct Resolution<'link> {
+    pub globals: Vec<Global<'link>>,
     /// For each file, maps (symbol index - first_global) to a global index.
-    pub file_globals: Vec<&'static mut [u32]>,
+    pub file_globals: Vec<&'link mut [u32]>,
     /// Interning table, sharded by deterministic name route: each shard maps
     /// a name to its index in `globals`. Sharding is what lets resolution run
     /// in parallel; `lookup` recomputes the shard from the name.
@@ -221,8 +221,8 @@ pub struct Resolution {
     pub strong_dynamic_references: Vec<u32>,
 }
 
-impl Resolution {
-    pub fn lookup(&self, name: &[u8]) -> Option<&Global> {
+impl<'link> Resolution<'link> {
+    pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {
         lookup_gidx(&self.shards, name).map(|i| &self.globals[i as usize])
     }
 
@@ -245,7 +245,11 @@ pub fn lookup_gidx(shards: &[Shard], name: &[u8]) -> Option<u32> {
 /// Intern a linker-injected name (--defsym, -u, alias) into the sharded table,
 /// appending a placeholder undefined global if it is new. Used only for the
 /// handful of command-line-driven names, after the parallel phase.
-pub fn intern_extra(shards: &mut [Shard], globals: &mut Vec<Global>, name: &'static [u8]) -> u32 {
+pub fn intern_extra<'link>(
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    name: &'link [u8],
+) -> u32 {
     let h = name_hash(name);
     let c = name_confirm(name);
     let shard = &mut shards[shard_of_hash(h)];
@@ -322,13 +326,15 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
 
 /// Build the undefined-reference renames implied by --wrap. Both archive
 /// extraction and final resolution must use this exact mapping.
-pub fn build_wrap_rename(wrap: &[String]) -> FxHashMap<&'static [u8], &'static [u8]> {
+pub fn build_wrap_rename<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    wrap: &[String],
+) -> FxHashMap<&'link [u8], &'link [u8]> {
     let mut rename = FxHashMap::default();
     for w in wrap {
-        let orig: &'static [u8] = Box::leak(w.clone().into_bytes().into_boxed_slice());
-        let wrapped: &'static [u8] =
-            Box::leak(format!("__wrap_{w}").into_bytes().into_boxed_slice());
-        let real: &'static [u8] = Box::leak(format!("__real_{w}").into_bytes().into_boxed_slice());
+        let orig: &'link [u8] = storage.retain(w.clone().into_bytes());
+        let wrapped: &'link [u8] = storage.retain(format!("__wrap_{w}").into_bytes());
+        let real: &'link [u8] = storage.retain(format!("__real_{w}").into_bytes());
         rename.insert(orig, wrapped);
         rename.insert(real, orig);
     }
@@ -354,5 +360,5 @@ pub struct Occ {
 
 pub const OCC_WRAPPED: u32 = u32::MAX;
 
-pub type FileOccurrences = (&'static [Occ], &'static [u32; NSHARDS + 1]);
-pub type WrappedOccurrence = (u32, &'static [u8], u64, u64);
+pub type FileOccurrences<'link> = (&'link [Occ], &'link [u32; NSHARDS + 1]);
+pub type WrappedOccurrence<'link> = (u32, &'link [u8], u64, u64);

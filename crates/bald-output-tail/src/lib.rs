@@ -7,10 +7,10 @@ use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_types::{Layout, SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
-pub struct TailRequest<'a> {
-    pub layout: &'a Layout,
-    pub local_chunks: &'a [SymChunk],
-    pub global_syms: &'a [(Sym, &'static [u8])],
+pub struct TailRequest<'a, 'link> {
+    pub layout: &'a Layout<'link>,
+    pub local_chunks: &'a [SymChunk<'link>],
+    pub global_syms: &'a [(Sym, &'link [u8])],
     pub local_meta: &'a [usize],
     pub global_meta: &'a [usize],
     pub gchunk: usize,
@@ -34,7 +34,7 @@ pub struct TailRequest<'a> {
     pub giant_write: bool,
 }
 
-pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<DigestPartial>> {
+pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<DigestPartial>> {
     let TailRequest {
         layout,
         local_chunks,
@@ -84,8 +84,8 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
         // explicitly (free on a fresh mapping, required on reuse).
         sym_region[..stride].fill(0);
         str_region[0] = 0;
-        struct SymtabUnit<'a> {
-            entries: &'a [(Sym, &'static [u8])],
+        struct SymtabUnit<'a, 'link> {
+            entries: &'a [(Sym, &'link [u8])],
             symbol_index: usize,
             string_offset: usize,
         }
@@ -176,7 +176,7 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
             layout
                 .order
                 .iter()
-                .position(|&i| layout.outsecs[i as usize].name == name)
+                .position(|&i| layout.outsecs[i as usize].name.as_ref() == name)
                 .map(|p| (p + 1) as u32)
                 .unwrap_or(0)
         };

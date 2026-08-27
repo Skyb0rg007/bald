@@ -16,34 +16,34 @@ pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
 pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
 pub const TINY_MEMBER_BYTES: usize = 2 * 1024;
 
-/// A member's display name and raw contents. The name is leaked at
-/// construction (a linker leaks by design) so every downstream structure
+/// A member's display name and raw contents. LinkStorage retains the name so
+/// every downstream structure
 /// carries a two-word borrow instead of an owned String.
-pub struct Member {
-    pub name: &'static str,
-    pub data: &'static [u8],
+pub struct Member<'link> {
+    pub name: &'link str,
+    pub data: &'link [u8],
 }
 
-pub struct ExpandedArchive {
-    pub members: Vec<Member>,
+pub struct ExpandedArchive<'link> {
+    pub members: Vec<Member<'link>>,
     pub member_bytes: u64,
 }
 
-pub fn parse_archive(
-    context: &bald_input_load::InputContext<'_>,
-    archive_path: &'static str,
-    data: &'static [u8],
+pub fn parse_archive<'link>(
+    context: &bald_input_load::InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
     thin: bool,
-) -> Result<Vec<Member>> {
+) -> Result<Vec<Member<'link>>> {
     parse_archive_with_stats(context, archive_path, data, thin).map(|archive| archive.members)
 }
 
-pub fn parse_archive_with_stats(
-    context: &bald_input_load::InputContext<'_>,
-    archive_path: &'static str,
-    data: &'static [u8],
+pub fn parse_archive_with_stats<'link>(
+    context: &bald_input_load::InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
     thin: bool,
-) -> Result<ExpandedArchive> {
+) -> Result<ExpandedArchive<'link>> {
     // Member headers form a chain — each member's size gives the next
     // member's offset — so finding the members cannot be parallelised. But
     // that is all the chain is needed for. Pass one walks it reading only
@@ -55,7 +55,7 @@ pub fn parse_archive_with_stats(
     // On a link whose inputs are one 1342-member archive this walk is the
     // critical path of the whole expand phase.
     let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut long_names: &'static [u8] = &[];
+    let mut long_names: &'link [u8] = &[];
     let mut inline_member_bytes = 0u64;
     let mut pos = ARCHIVE_MAGIC.len();
     let archive_name = archive_path;
@@ -118,7 +118,7 @@ pub fn parse_archive_with_stats(
         };
     }
 
-    let one = |&(pos, size): &(usize, usize)| -> Result<Member> {
+    let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
         let body_start = pos
             .checked_add(60)
@@ -162,7 +162,7 @@ pub fn parse_archive_with_stats(
             member_body(data, body_start, size, &archive_name)?
         };
         Ok(Member {
-            name: join_member_name(archive_name, &name),
+            name: join_member_name(context.storage(), archive_name, &name),
             data,
         })
     };
@@ -170,7 +170,7 @@ pub fn parse_archive_with_stats(
     // Small archives are not worth a fan-out; a thin one is worth it sooner
     // because every member costs an open and an mmap.
     let cutoff = if thin { 8 } else { 64 };
-    let members: Vec<Member> = if spans.len() >= cutoff {
+    let members: Vec<Member<'link>> = if spans.len() >= cutoff {
         use rayon::prelude::*;
         if !thin
             && rayon::current_num_threads() > 32
@@ -196,12 +196,12 @@ pub fn parse_archive_with_stats(
     })
 }
 
-fn member_body(
-    data: &'static [u8],
+fn member_body<'link>(
+    data: &'link [u8],
     start: usize,
     size: usize,
     archive_name: &dyn std::fmt::Display,
-) -> Result<&'static [u8]> {
+) -> Result<&'link [u8]> {
     let Some(end) = start.checked_add(size).filter(|&e| e <= data.len()) else {
         bail!("{archive_name}: member data out of bounds");
     };
@@ -225,16 +225,20 @@ fn next_inline_member(
 /// arena allocation. A linker keeps these names until exit, so a general-heap
 /// allocation per member only adds allocator bookkeeping for a lifetime that
 /// never ends before process exit.
-fn join_member_name(archive: &str, member: &str) -> &'static str {
+fn join_member_name<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    archive: &str,
+    member: &str,
+) -> &'link str {
     let a = archive.len();
     let m = member.len();
-    let out = bald_input_storage::arena_slice_zeroed::<u8>(a + m + 2);
+    let out = bald_input_storage::arena_slice_zeroed::<u8>(storage, a + m + 2);
     out[..a].copy_from_slice(archive.as_bytes());
     out[a] = b'(';
     out[a + 1..a + 1 + m].copy_from_slice(member.as_bytes());
     out[a + 1 + m] = b')';
     // SAFETY: both inputs are valid UTF-8 and the only inserted bytes are
-    // ASCII punctuation. Arena storage is leaked for the life of the link.
+    // ASCII punctuation. Arena storage is retained for the life of the link.
     unsafe { std::str::from_utf8_unchecked(out) }
 }
 

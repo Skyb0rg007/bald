@@ -62,15 +62,15 @@ pub fn anchors(keys: &[OrderKey]) -> Vec<i64> {
 /// has to hear about a section it did not account for: a kernel build
 /// watches for exactly this, and the alternative is a section placed
 /// somewhere plausible that nobody asked for.
-pub fn orphans(
+pub fn orphans<'a>(
     sc: &Sections,
-    outsecs: &[OutputSection],
+    outsecs: &'a [OutputSection],
     // Which output sections an input section landed in. A section the
     // linker builds for itself — the `--emit-relocs` tables, `.got`,
     // `.plt` — is not an orphan: nothing in the script could have named it,
     // and ld does not report those either.
     fed: &[bool],
-) -> Vec<&'static [u8]> {
+) -> Vec<&'a [u8]> {
     outsecs
         .iter()
         .enumerate()
@@ -78,10 +78,10 @@ pub fn orphans(
         .map(|(_, o)| o)
         .filter(|o| {
             !sc.commands.iter().any(
-                |cmd| matches!(cmd, bald_script_sections::Command::Output(os) if os.name_bytes == o.name),
+                |cmd| matches!(cmd, bald_script_sections::Command::Output(os) if os.name.as_bytes() == o.name.as_ref()),
             )
         })
-        .map(|o| o.name)
+        .map(|o| o.name.as_ref())
         .collect()
 }
 
@@ -93,27 +93,29 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
     // nothing are included: GNU ld places an orphan relative to the script's
     // text, not only to the sections that survived it, so an empty
     // `.rodata :` still says where read-only orphans belong.
-    let script_secs: Vec<(i64, u32, u32, &'static [u8], bool)> = sc
+    let script_secs: Vec<(i64, u32, u32, &[u8], bool)> = sc
         .commands
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
-            bald_script_sections::Command::Output(os) => Some((ci as i64, os.name_bytes)),
+            bald_script_sections::Command::Output(os) => Some((ci as i64, os.name.as_bytes())),
             _ => None,
         })
-        .map(|(ci, name)| match outsecs.iter().find(|o| o.name == name) {
-            Some(o) => (ci, o.rank, o.perm(), name, o.is_nobits()),
-            None => {
-                let flags = flags_from_name(name);
-                (
-                    ci,
-                    section_rank(name, flags, SHT_PROGBITS),
-                    perm_of(flags),
-                    name,
-                    false,
-                )
-            }
-        })
+        .map(
+            |(ci, name)| match outsecs.iter().find(|o| o.name.as_ref() == name) {
+                Some(o) => (ci, o.rank, o.perm(), name, o.is_nobits()),
+                None => {
+                    let flags = flags_from_name(name);
+                    (
+                        ci,
+                        section_rank(name, flags, SHT_PROGBITS),
+                        perm_of(flags),
+                        name,
+                        false,
+                    )
+                }
+            },
+        )
         .collect();
     outsecs
         .iter()
@@ -121,7 +123,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
         .map(|(oi, o)| {
             let oi = oi as u32;
             let nonalloc = (o.flags & SHF_ALLOC == 0) as u8;
-            match script_secs.iter().find(|s| s.3 == o.name) {
+            match script_secs.iter().find(|s| s.3 == o.name.as_ref()) {
                 Some(s) => (nonalloc, s.0, 0, 0, oi),
                 // An orphan follows the last section of its own class — same
                 // permissions, no later rank — which is how GNU ld places
@@ -208,11 +210,11 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<u3
     let Some(ins) = sc.insert() else {
         return;
     };
-    let names: Vec<&'static [u8]> = sc.names().collect();
+    let names: Vec<&[u8]> = sc.names().collect();
     let anchor = ins.section.as_bytes();
     let Some(at) = order
         .iter()
-        .position(|&i| outsecs[i as usize].name == anchor)
+        .position(|&i| outsecs[i as usize].name.as_ref() == anchor)
     else {
         // Nothing to insert next to: leave the sections where their own rank
         // put them rather than moving them somewhere arbitrary.
@@ -220,14 +222,17 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<u3
     };
     let mut moved: Vec<u32> = Vec::new();
     for n in &names {
-        if let Some(p) = order.iter().position(|&i| outsecs[i as usize].name == *n) {
+        if let Some(p) = order
+            .iter()
+            .position(|&i| outsecs[i as usize].name.as_ref() == *n)
+        {
             moved.push(order.remove(p));
         }
     }
     // The anchor may have shifted while the script's own sections came out.
     let at = order
         .iter()
-        .position(|&i| outsecs[i as usize].name == anchor)
+        .position(|&i| outsecs[i as usize].name.as_ref() == anchor)
         .map(|p| if ins.after { p + 1 } else { p })
         .unwrap_or(at);
     order.splice(at..at, moved);

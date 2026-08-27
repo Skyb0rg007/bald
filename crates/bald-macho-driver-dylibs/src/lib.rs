@@ -7,8 +7,8 @@ use bald_macho_driver_load::DylibKind;
 use bald_macho_input::{self as macho_input, MachoDylib, MachoObject};
 
 pub struct DylibRequest<'a> {
-    pub inputs: &'a [(std::path::PathBuf, DylibKind, bool, &'static [u8])],
-    pub objects: &'a [MachoObject],
+    pub inputs: &'a [(std::path::PathBuf, DylibKind, bool, &'a [u8])],
+    pub objects: &'a [MachoObject<'a>],
     pub target_cputype: i32,
     pub syslibroot: &'a Option<std::path::PathBuf>,
 }

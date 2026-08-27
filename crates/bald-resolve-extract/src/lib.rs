@@ -12,29 +12,34 @@ use bald_input_types::{GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 /// when it upgrades a live tentative COMMON definition to a real definition.
 /// Weak undefined references never extract members, but bind to a member that
 /// was extracted for another reason.
-pub fn select_live(files: &[LoadedFile], undefined: &[String], wrap: &[String]) -> Vec<bool> {
-    select_live_pipelined(files, undefined, wrap, None, None, None)
+pub fn select_live<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[LoadedFile<'link>],
+    undefined: &[String],
+    wrap: &[String],
+) -> Vec<bool> {
+    select_live_pipelined(storage, files, undefined, wrap, None, None, None)
 }
 
 /// A symbol-level view shared by materialized inputs and pre-plugin raw input.
-pub(crate) enum ExtractionView<'a> {
-    Object(&'a ObjectFile),
+pub(crate) enum ExtractionView<'a, 'link> {
+    Object(&'a ObjectFile<'link>),
     Summary {
-        name: &'static str,
-        data: &'static [u8],
-        syms: &'a [LazySym],
-        meta: &'static [GsymMeta],
+        name: &'link str,
+        data: &'link [u8],
+        syms: &'link [LazySym<'link>],
+        meta: &'link [GsymMeta],
         lazy: bool,
     },
-    Dso(&'a bald_dynamic::SharedObject),
+    Dso(&'a bald_dynamic::SharedObject<'link>),
 }
 
-pub(crate) trait ExtractionInput: Sync {
-    fn extraction_view(&self) -> ExtractionView<'_>;
+pub(crate) trait ExtractionInput<'link>: Sync {
+    fn extraction_view(&self) -> ExtractionView<'_, 'link>;
 }
 
-impl ExtractionInput for LoadedFile {
-    fn extraction_view(&self) -> ExtractionView<'_> {
+impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
+    fn extraction_view(&self) -> ExtractionView<'_, 'link> {
         match self {
             LoadedFile::Eager(object) => ExtractionView::Object(object),
             LoadedFile::Lazy {
@@ -54,8 +59,8 @@ impl ExtractionInput for LoadedFile {
     }
 }
 
-impl ExtractionInput for RawInput {
-    fn extraction_view(&self) -> ExtractionView<'_> {
+impl<'link> ExtractionInput<'link> for RawInput<'link> {
+    fn extraction_view(&self) -> ExtractionView<'_, 'link> {
         match self {
             RawInput::Object(object) => ExtractionView::Object(object),
             RawInput::Lto(unit) => ExtractionView::Summary {
@@ -79,11 +84,11 @@ impl ExtractionInput for RawInput {
 
 /// Why one archive member joined the link: the symbol that pulled it in and
 /// the input whose reference did it.
-pub struct WhyExtract {
+pub struct WhyExtract<'link> {
     pub member: u32,
     /// Index into the same file list, or `WHY_COMMAND_LINE`.
     pub referrer: u32,
-    pub symbol: &'static [u8],
+    pub symbol: &'link [u8],
 }
 
 /// A `-u NAME` on the command line references a symbol no input does.
@@ -91,8 +96,9 @@ pub const WHY_COMMAND_LINE: u32 = u32::MAX;
 
 /// Select archive members before the linker plugin is loaded. Raw LLVM
 /// bitcode without a symbol summary retains the conservative fallback.
-pub fn select_live_raw(
-    files: &[RawInput],
+pub fn select_live_raw<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[RawInput<'link>],
     undefined: &[String],
     wrap: &[String],
 ) -> Option<Vec<bool>> {
@@ -103,33 +109,35 @@ pub fn select_live_raw(
         return None;
     }
     Some(engine::select_live_inputs(
-        files, undefined, wrap, None, None, None,
+        storage, files, undefined, wrap, None, None, None,
     ))
 }
 
 /// Select ordinary archive members directly from the expansion table while
 /// pipelining parses into the materializer's indexed slots.
-pub fn select_live_raw_pipelined(
-    files: &[RawInput],
+pub fn select_live_raw_pipelined<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[RawInput<'link>],
     undefined: &[String],
     wrap: &[String],
-    pre: Option<&PreParsed>,
-    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
-    why: Option<&mut Vec<WhyExtract>>,
+    pre: Option<&PreParsed<'link>>,
+    on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+    why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Vec<bool> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
-    engine::select_live_inputs(files, undefined, wrap, pre, on_parsed, why)
+    engine::select_live_inputs(storage, files, undefined, wrap, pre, on_parsed, why)
 }
 
 /// Select materialized archive members and optionally overlap full parsing of
 /// extracted members with the serial reachability drain.
-pub fn select_live_pipelined(
-    files: &[LoadedFile],
+pub fn select_live_pipelined<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[LoadedFile<'link>],
     undefined: &[String],
     wrap: &[String],
-    pre: Option<&PreParsed>,
-    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
-    why: Option<&mut Vec<WhyExtract>>,
+    pre: Option<&PreParsed<'link>>,
+    on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+    why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Vec<bool> {
-    engine::select_live_inputs(files, undefined, wrap, pre, on_parsed, why)
+    engine::select_live_inputs(storage, files, undefined, wrap, pre, on_parsed, why)
 }

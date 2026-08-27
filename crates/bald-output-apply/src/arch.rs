@@ -12,11 +12,11 @@ use bald_resolve_types::Resolution;
 
 use crate::{aarch64, i386, reloc_err};
 
-pub(super) struct ApplyInput<'a> {
+pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
-    pub obj: &'a ObjectFile,
-    pub resolution: &'a Resolution,
-    pub layout: &'a Layout,
+    pub obj: &'a ObjectFile<'link>,
+    pub resolution: &'a Resolution<'link>,
+    pub layout: &'a Layout<'link>,
     pub rela: &'a Rela,
     pub shared_dyn: Option<&'a DynInfo>,
     pub off: usize,
@@ -31,7 +31,7 @@ pub(super) struct ApplyInput<'a> {
 /// Apply one AArch64 relocation. Inlining retains the compile-time removal of
 /// this entire path from both x86 instantiations of the outer loop.
 #[inline(always)]
-pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
+pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
         job,
         obj,
@@ -129,7 +129,7 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()>
 /// Apply one i386 relocation. Inlining retains the compile-time removal of
 /// this path from AArch64 and x86-64 instantiations of the outer loop.
 #[inline(always)]
-pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
+pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let err_ctx = |what: &str| reloc_err(input.obj, input.rtype, input.sym_idx, what);
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match input.rtype {

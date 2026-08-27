@@ -38,7 +38,7 @@ pub fn write_symbols(
     let bss_shndx = layout
         .outsecs
         .iter()
-        .position(|s| s.name == b".bss")
+        .position(|s| s.name.as_ref() == b".bss")
         .map(|i| sec_shndx[i])
         .unwrap_or(0);
     let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);

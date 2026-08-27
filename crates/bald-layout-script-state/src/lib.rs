@@ -81,10 +81,7 @@ impl ObjSym {
 /// Re-read every section-relative symbol's offset from the current
 /// placements. Cheap: the map holds only the names a script's expressions
 /// mention.
-pub fn refresh_objsyms(
-    objsyms: &mut FxHashMap<Vec<u8>, ObjSym>,
-    placements: &[&'static mut [Placement]],
-) {
+pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&mut [Placement]]) {
     for sym in objsyms.values_mut() {
         if let ObjSym::Sec {
             sec,
@@ -178,7 +175,7 @@ impl Env for LayoutEnv<'_> {
         self.outsecs
             .iter()
             .zip(self.placed)
-            .find(|(o, p)| **p && o.name == name.as_bytes())
+            .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
             .map(|(o, _)| (o.addr, o.size))
             .or_else(|| self.prev.get(name.as_bytes()).map(|&(a, _, sz)| (a, sz)))
             // A forward reference on the first pass: zero now, the real
@@ -189,7 +186,7 @@ impl Env for LayoutEnv<'_> {
         self.outsecs
             .iter()
             .zip(self.placed)
-            .find(|(o, p)| **p && o.name == name.as_bytes())
+            .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
             .map(|(o, _)| o.lma)
             .or_else(|| self.prev.get(name.as_bytes()).map(|&(_, lma, _)| lma))
             .or(Some(0))
@@ -213,7 +210,7 @@ impl Env for LayoutEnv<'_> {
     fn section_align(&self, name: &str) -> Option<u64> {
         self.outsecs
             .iter()
-            .find(|o| o.name == name.as_bytes())
+            .find(|o| o.name.as_ref() == name.as_bytes())
             .map(|o| o.align)
     }
     fn headers_size(&self) -> u64 {

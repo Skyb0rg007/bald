@@ -84,15 +84,15 @@ pub struct ReplayOut {
 #[derive(Default)]
 pub struct OutSecs {
     pub secs: Vec<OutputSection>,
-    pub by_name: FxHashMap<&'static [u8], u32>,
+    pub by_name: FxHashMap<Vec<u8>, u32>,
 }
 
 impl OutSecs {
     /// A section that must stay its own output section (COMDAT group members
     /// under -r): never merged by name, SHF_GROUP retained.
-    pub fn add_unique(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+    pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> u32 {
         self.secs.push(OutputSection {
-            name,
+            name: name.into(),
             flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
             sh_type,
             align: 1,
@@ -106,7 +106,7 @@ impl OutSecs {
         (self.secs.len() - 1) as u32
     }
 
-    pub fn get_sec(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+    pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> u32 {
         // The three arrays are typed by their name, not by what fell into
         // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
         // leaving the output section that way would misdescribe a table the
@@ -117,21 +117,24 @@ impl OutSecs {
             b".preinit_array" => SHT_PREINIT_ARRAY,
             _ => sh_type,
         };
-        *self.by_name.entry(name).or_insert_with(|| {
-            self.secs.push(OutputSection {
-                name,
-                flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
-                sh_type,
-                align: 1,
-                size: 0,
-                entsize: 0,
-                addr: 0,
-                lma: 0,
-                offset: 0,
-                rank: 0,
-            });
-            (self.secs.len() - 1) as u32
-        })
+        if let Some(&index) = self.by_name.get(name) {
+            return index;
+        }
+        let index = self.secs.len() as u32;
+        self.secs.push(OutputSection {
+            name: name.into(),
+            flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+            sh_type,
+            align: 1,
+            size: 0,
+            entsize: 0,
+            addr: 0,
+            lma: 0,
+            offset: 0,
+            rank: 0,
+        });
+        self.by_name.insert(name.to_vec(), index);
+        index
     }
 }
 

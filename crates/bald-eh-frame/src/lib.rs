@@ -36,8 +36,8 @@ const DW_EH_PE_OMIT: u8 = 0xff;
 /// Key identifying a CIE up to relocation: raw bytes plus resolved
 /// relocation targets (e.g. the personality routine reference).
 #[derive(PartialEq, Eq, Hash)]
-struct CieKey {
-    bytes: &'static [u8],
+struct CieKey<'link> {
+    bytes: &'link [u8],
     relocs: Vec<(u32, GotTarget, i64)>,
 }
 
@@ -157,10 +157,10 @@ struct Rec {
 /// Record parsing is per-section and runs in parallel; CIE dedup, fragment
 /// order and output offsets are then folded in serially over the sections in
 /// input order, so the result is identical to a sequential walk.
-pub fn collect(
-    files: &[FileRef],
-    resolution: &Resolution,
-    placements: &[&'static mut [Placement]],
+pub fn collect<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
 ) -> Result<EhFrames> {
     let mut sections: Vec<(u32, u32)> = Vec::new();
     for (file_idx, pl) in placements.iter().enumerate() {
@@ -171,7 +171,7 @@ pub fn collect(
         }
     }
 
-    let parsed: Vec<Result<(Vec<Rec>, Vec<CieKey>)>> = sections
+    let parsed: Vec<Result<(Vec<Rec>, Vec<CieKey<'link>>)>> = sections
         .par_iter()
         .map(|&(file_idx, shndx)| {
             let obj = &files[file_idx as usize];
@@ -181,7 +181,7 @@ pub fn collect(
         .collect();
 
     let mut eh = EhFrames::default();
-    let mut cie_dedup: FxHashMap<CieKey, u32> = FxHashMap::default();
+    let mut cie_dedup: FxHashMap<CieKey<'link>, u32> = FxHashMap::default();
     // Input offset of each kept-or-deduped CIE to its frag index, per section.
     let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
     for (&(file_idx, shndx), parsed) in sections.iter().zip(parsed) {
@@ -242,21 +242,21 @@ pub fn collect(
 
 /// Parse one .eh_frame section into records, in input order. Pure: touches
 /// only this section, so sections can be parsed in parallel.
-fn parse_section(
-    resolution: &Resolution,
-    placements: &[&'static mut [Placement]],
+fn parse_section<'link>(
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
     file_idx: u32,
     shndx: u32,
-    obj: &ObjectFile,
-) -> Result<(Vec<Rec>, Vec<CieKey>)> {
+    obj: &ObjectFile<'link>,
+) -> Result<(Vec<Rec>, Vec<CieKey<'link>>)> {
     let data = obj.section_bytes(shndx as usize)?;
     let relas = obj.relas_for(shndx as usize)?;
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
-    let mut keys: Vec<CieKey> = Vec::new();
+    let mut keys: Vec<CieKey<'link>> = Vec::new();
     // Input offset of each CIE in this section to its bytes and (once some
     // FDE has needed it) its parsed FDE pointer encoding.
-    let mut local_cies: FxHashMap<u32, (&'static [u8], Option<u8>)> = FxHashMap::default();
+    let mut local_cies: FxHashMap<u32, (&'link [u8], Option<u8>)> = FxHashMap::default();
     let mut pos: usize = 0;
 
     while pos + 4 <= data.len() {
@@ -346,7 +346,7 @@ fn parse_section(
     Ok((out, keys))
 }
 
-pub fn frag_bytes(files: &[FileRef], frag: &Frag) -> Result<&'static [u8]> {
+pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
     let data = files[frag.file as usize].section_bytes(frag.shndx as usize)?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
 }
@@ -358,7 +358,10 @@ fn relas_in(relas: &[bald_elf_abi::Rela], start: usize, end: usize) -> &[bald_el
     &relas[lo..hi]
 }
 
-pub fn relas_for_frag(obj: &ObjectFile, frag: &Frag) -> Result<&'static [bald_elf_abi::Rela]> {
+pub fn relas_for_frag<'link>(
+    obj: &ObjectFile<'link>,
+    frag: &Frag,
+) -> Result<&'link [bald_elf_abi::Rela]> {
     let relas = obj.relas_for(frag.shndx as usize)?;
     let start = frag.in_off as usize;
     let end = start + frag.len as usize;
@@ -367,10 +370,10 @@ pub fn relas_for_frag(obj: &ObjectFile, frag: &Frag) -> Result<&'static [bald_el
     Ok(&relas[lo..hi])
 }
 
-fn resolve_target(
+fn resolve_target<'link>(
     file_idx: u32,
-    obj: &ObjectFile,
-    resolution: &Resolution,
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
     sym_idx: u32,
 ) -> Result<GotTarget> {
     let i = sym_idx as usize;

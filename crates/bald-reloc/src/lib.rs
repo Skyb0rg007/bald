@@ -256,11 +256,11 @@ fn mapped_global(file_globals: &[u32], first_global: usize, sym_idx: usize) -> O
 /// member is resident, so a call into another lands on whatever is loaded
 /// there instead. The check is a walk over the relocations of the sections
 /// named, and runs only for a link whose script asked for it.
-pub fn check_no_cross_refs(
-    files: &[FileRef],
-    resolution: &Resolution,
-    placements: &[&'static mut [Placement]],
-    outsec_name: &dyn Fn(u32) -> &'static [u8],
+pub fn check_no_cross_refs<'link, 'names>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
+    outsec_name: &dyn Fn(u32) -> &'names [u8],
     groups: &[(bool, Vec<Vec<u8>>)],
 ) -> Result<()> {
     for (to_only, sections) in groups {

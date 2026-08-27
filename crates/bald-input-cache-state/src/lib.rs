@@ -5,26 +5,26 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-pub type CacheRef<'a> = Option<&'a CacheSession>;
+pub type CacheRef<'link> = Option<&'link CacheSession<'link>>;
 
 #[inline]
 fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
 
-pub struct Record {
-    pub path: &'static str,
+pub struct Record<'link> {
+    pub path: &'link str,
     pub size: u64,
     pub mtime_ns: u64,
     pub nsyms: u32,
     pub first_global: u32,
     pub strtab_len: u64,
     pub symtab_hash: u64,
-    pub meta: &'static [GsymMeta],
-    pub sig: &'static [GsymMeta],
-    pub seclens: &'static [u32],
-    pub gcpre: Option<GcPreParts>,
-    pub mergescan: Vec<MergeScanSec>,
+    pub meta: &'link [GsymMeta],
+    pub sig: &'link [GsymMeta],
+    pub seclens: &'link [u32],
+    pub gcpre: Option<GcPreParts<'link>>,
+    pub mergescan: Vec<MergeScanSec<'link>>,
     /// The file's mapped bytes, for the teardown child's fingerprinting.
-    pub data: &'static [u8],
+    pub data: &'link [u8],
     /// Output placements of this file's copied sections, recorded by the
     /// write phase: (shndx, out_off, size).
     pub jobs: Vec<(u32, u64, u64)>,
@@ -42,19 +42,19 @@ pub struct Record {
 /// Immutable cache context installed atomically at the beginning of a link.
 /// Keeping paths and the loaded mapping in one value makes a partially
 /// initialized cache state unrepresentable.
-pub struct CacheSession {
+pub struct CacheSession<'link> {
     cache_path: PathBuf,
     output_path: PathBuf,
-    loaded: Option<Loaded>,
-    records: Mutex<Vec<Record>>,
-    record_idx: Mutex<rustc_hash::FxHashMap<&'static str, usize>>,
-    notes: Mutex<Vec<Note>>,
+    loaded: Option<Loaded<'link>>,
+    records: Mutex<Vec<Record<'link>>>,
+    record_idx: Mutex<rustc_hash::FxHashMap<&'link str, usize>>,
+    notes: Mutex<Vec<Note<'link>>>,
     /// Library-search probes that found nothing. A file appearing at one of
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
     misses: Mutex<Vec<String>>,
     args_hash: AtomicU64,
     rename_args_hash: AtomicU64,
-    direct_inputs: Mutex<Vec<&'static str>>,
+    direct_inputs: Mutex<Vec<&'link str>>,
     null_allowed: AtomicBool,
     lifecycle: AtomicU8,
     cache_stale: AtomicBool,
@@ -69,11 +69,11 @@ pub struct CacheSession {
     lookup_misses: AtomicU64,
 }
 
-impl CacheSession {
+impl<'link> CacheSession<'link> {
     fn new(
         cache_path: PathBuf,
         output_path: PathBuf,
-        loaded: Option<Loaded>,
+        loaded: Option<Loaded<'link>>,
         args_hash: u64,
         rename_args_hash: u64,
     ) -> Self {
@@ -111,11 +111,15 @@ impl CacheSession {
         &self.output_path
     }
 
-    pub fn loaded(&self) -> Option<&Loaded> {
+    pub fn loaded(&self) -> Option<&Loaded<'link>> {
         self.loaded.as_ref()
     }
 
-    fn with_record_mut<T>(&self, path: &str, update: impl FnOnce(&mut Record) -> T) -> Option<T> {
+    fn with_record_mut<T>(
+        &self,
+        path: &str,
+        update: impl FnOnce(&mut Record<'link>) -> T,
+    ) -> Option<T> {
         let index = self
             .record_idx
             .lock()
@@ -129,7 +133,7 @@ impl CacheSession {
         records.get_mut(index).map(update)
     }
 
-    fn update_record(&self, path: &str, update: impl FnOnce(&mut Record)) {
+    fn update_record(&self, path: &str, update: impl FnOnce(&mut Record<'link>)) {
         let Some(index) = self
             .record_idx
             .lock()
@@ -163,13 +167,13 @@ enum CacheLifecycle {
 /// path — can record a content hash; see the null link's mtime-tolerant
 /// re-verification). Order is nondeterministic (parallel expansion) and
 /// deduplicated during persistence.
-pub struct Note {
+pub struct Note<'link> {
     pub path: String,
     pub size: u64,
     pub mtime_ns: u64,
-    pub data: &'static [u8],
+    pub data: &'link [u8],
 }
-pub fn note_input(cache: CacheRef<'_>, path: &str, data: &'static [u8], mtime_ns: u64) {
+pub fn note_input<'link>(cache: CacheRef<'link>, path: &str, data: &'link [u8], mtime_ns: u64) {
     if let Some(session) = cache {
         // Poison is not propagated here or anywhere else in this file: a poisoned
         // lock means another thread ALREADY panicked, and unwrapping would bury
@@ -198,7 +202,7 @@ pub fn note_miss(cache: CacheRef<'_>, path: &std::path::Path) {
     }
 }
 
-pub fn set_direct_inputs(cache: CacheRef<'_>, inputs: Vec<&'static str>) {
+pub fn set_direct_inputs<'link>(cache: CacheRef<'link>, inputs: Vec<&'link str>) {
     if let Some(session) = cache {
         *session
             .direct_inputs
@@ -366,13 +370,17 @@ pub fn incremental_enabled(cache: CacheRef<'_>) -> bool {
     cache.is_some_and(|session| session.incremental.load(Ordering::Relaxed))
 }
 
-pub fn loaded_cache(cache: CacheRef<'_>) -> Option<&Loaded> {
+pub fn loaded_cache<'link>(cache: CacheRef<'link>) -> Option<&'link Loaded<'link>> {
     cache.and_then(CacheSession::loaded)
 }
 
 /// Attach cached gc-precompute data to a pending input record.
 /// Returns false for inputs that are intentionally not cacheable.
-pub fn set_record_gcpre(cache: CacheRef<'_>, path: &str, parts: GcPreParts) -> bool {
+pub fn set_record_gcpre<'link>(
+    cache: CacheRef<'link>,
+    path: &str,
+    parts: GcPreParts<'link>,
+) -> bool {
     cache
         .and_then(|session| session.with_record_mut(path, |record| record.gcpre = Some(parts)))
         .is_some()
@@ -380,9 +388,9 @@ pub fn set_record_gcpre(cache: CacheRef<'_>, path: &str, parts: GcPreParts) -> b
 
 /// Attach one pass's merge scans while taking each pending-record lock once.
 /// Returns whether at least one cacheable record missed.
-pub fn append_record_merge_scans<'a>(
-    cache: CacheRef<'_>,
-    entries: impl Iterator<Item = (&'a str, MergeScanSec, bool)>,
+pub fn append_record_merge_scans<'link, 'a>(
+    cache: CacheRef<'link>,
+    entries: impl Iterator<Item = (&'a str, MergeScanSec<'link>, bool)>,
 ) -> bool {
     let Some(session) = cache else {
         return false;
@@ -407,7 +415,7 @@ pub fn append_record_merge_scans<'a>(
 }
 
 /// Add a parsed input to the set written by the teardown child.
-pub fn push_record(cache: CacheRef<'_>, record: Record) {
+pub fn push_record<'link>(cache: CacheRef<'link>, record: Record<'link>) {
     let Some(session) = cache else { return };
     let path = record.path;
     let mut records = session
@@ -424,7 +432,7 @@ pub fn push_record(cache: CacheRef<'_>, record: Record) {
         .insert(path, index);
 }
 
-pub fn direct_inputs(cache: CacheRef<'_>) -> Vec<&'static str> {
+pub fn direct_inputs<'link>(cache: CacheRef<'link>) -> Vec<&'link str> {
     cache.map_or_else(Vec::new, |session| {
         session
             .direct_inputs
@@ -436,13 +444,13 @@ pub fn direct_inputs(cache: CacheRef<'_>) -> Vec<&'static str> {
 
 /// Owned teardown payload. Taking it also clears the path index so no stale
 /// record address survives a persistence transition.
-pub struct PendingCacheData {
-    pub records: Vec<Record>,
-    pub notes: Vec<Note>,
+pub struct PendingCacheData<'link> {
+    pub records: Vec<Record<'link>>,
+    pub notes: Vec<Note<'link>>,
     pub misses: Vec<String>,
 }
 
-pub fn take_pending_cache_data(cache: CacheRef<'_>) -> PendingCacheData {
+pub fn take_pending_cache_data<'link>(cache: CacheRef<'link>) -> PendingCacheData<'link> {
     let Some(session) = cache else {
         return PendingCacheData {
             records: Vec::new(),
@@ -483,12 +491,13 @@ pub fn take_pending_cache_data(cache: CacheRef<'_>) -> PendingCacheData {
 /// Resolve the cache location for this link and load any existing cache.
 /// Call before input expansion. Never fails: a missing, torn, or
 /// mismatched cache file reads as absent.
-pub fn open_for_output(
+pub fn open_for_output<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
     mode: &bald_env::CacheMode,
     output: &std::path::Path,
     args_hash: u64,
     rename_args_hash: u64,
-) -> Option<CacheSession> {
+) -> Option<CacheSession<'link>> {
     let path = match mode {
         bald_env::CacheMode::Disabled => return None,
         bald_env::CacheMode::Path(path) => path.clone(),
@@ -498,7 +507,7 @@ pub fn open_for_output(
             PathBuf::from(s)
         }
     };
-    let loaded = load(&path);
+    let loaded = load(storage, &path);
     // Zero is the disabled sentinel in the on-disk format. Preserve real
     // hashes that happen to land there by nudging them during the one setup
     // transition rather than relying on later setter ordering.

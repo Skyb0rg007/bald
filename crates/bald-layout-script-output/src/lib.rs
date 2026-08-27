@@ -47,7 +47,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         if outsecs[si].flags & SHF_ALLOC == 0 {
             continue;
         }
-        if let Some(os) = sc.output(outsecs[si].name)
+        if let Some(os) = sc.output(&outsecs[si].name)
             && !os.phdrs.is_empty()
         {
             current = os
@@ -261,7 +261,7 @@ pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
 /// usize::MAX when the script does not name it.
 pub fn match_cmd(cmds: &[Command], name: &[u8]) -> usize {
     cmds.iter()
-        .position(|c| matches!(c, Command::Output(os) if os.name_bytes == name))
+        .position(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
         .unwrap_or(usize::MAX)
 }
 

@@ -4,7 +4,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input_storage::{arena_slice, arena_slice_zeroed, par_collect_ok};
+use bald_input_storage::{LinkStorage, arena_slice, arena_slice_zeroed, par_collect_ok};
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
@@ -20,15 +20,16 @@ use bald_layout_types::*;
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
 
-pub(super) fn bin(
-    cache: bald_input_cache_state::CacheRef<'_>,
-    files: &[FileRef],
+pub(super) fn bin<'link>(
+    storage: &'link LinkStorage,
+    cache: bald_input_cache_state::CacheRef<'link>,
+    files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     deletions: &Deletions,
-    pre: Option<PreClass>,
-    prescanned_in: Option<Prescanned>,
-) -> Result<BinCore> {
+    pre: Option<PreClass<'link>>,
+    prescanned_in: Option<Prescanned<'link>>,
+) -> Result<BinCore<'link>> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
     let script = opts.script;
@@ -47,13 +48,14 @@ pub(super) fn bin(
     // A pre-computed classification (overlapped with resolve in main)
     // is only valid for the un-relaxed, un-gc'd first layout pass —
     // callers pass None otherwise.
-    let file_bins: Vec<&'static mut FileBin> = match pre {
+    let file_bins: Vec<&'link mut FileBin<'link>> = match pre {
         // Pre-pass computed earlier (overlapped with resolve); only the
         // cheap chunk packing runs here, against the CURRENT discard
         // masks — which may now include gc-sections' additions.
         Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             let pf = p.per_file[fi];
             pack_file(
+                storage,
                 fi,
                 obj,
                 script,
@@ -65,6 +67,7 @@ pub(super) fn bin(
         }))?,
         None => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             classify_file(
+                storage,
                 fi,
                 obj,
                 discarded[fi].as_deref(),
@@ -101,16 +104,16 @@ pub(super) fn bin(
     // linear scan quadratic — 15% of a 300-file C++ -g link.
     let mut sec_cache: [(usize, usize, u32); SEC_CACHE_SLOTS] = [(0, 0, 0); SEC_CACHE_SLOTS];
     let mut has_eh_frame = false;
-    let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
+    let mut chunk_places: Vec<&'link [(u32, u64)]> = Vec::with_capacity(files.len());
     let fold = |outsecs: &mut OutSecs,
-                chunk_places: &mut Vec<&'static [(u32, u64)]>,
+                chunk_places: &mut Vec<&'link [(u32, u64)]>,
                 property_inputs: &mut Vec<(u32, u32)>,
                 riscv_attribute_inputs: &mut Vec<(u32, u32)>,
                 has_eh_frame: &mut bool,
                 sec_cache: &mut [(usize, usize, u32); SEC_CACHE_SLOTS]| {
         for (fi, fb) in file_bins.iter().enumerate() {
             let chunks = fb.chunks.as_slice();
-            let places = arena_slice_zeroed::<(u32, u64)>(chunks.len());
+            let places = arena_slice_zeroed::<(u32, u64)>(storage, chunks.len());
             for (ci, c) in chunks.iter().enumerate() {
                 let key = (c.name.as_ptr() as usize, c.name.len());
                 let slot =
@@ -155,7 +158,7 @@ pub(super) fn bin(
         // Fragment filtering happens only after this identity check.
         debug_assert_eq!(ps.merge_inputs, merge_inputs);
     }
-    let prescanned: Option<PreDedup>;
+    let prescanned: Option<PreDedup<'link>>;
     if let Some(ps) = prescanned_in {
         fold(
             &mut outsecs,
@@ -178,12 +181,12 @@ pub(super) fn bin(
                     &mut sec_cache,
                 )
             },
-            || scan_merge_sections_dispatch(cache, files, &merge_inputs),
+            || scan_merge_sections_dispatch(storage, cache, files, &merge_inputs),
         );
         // Dedup here too: bin_core runs inside resolve's window on
         // non-gc links, so the whole content half of the merge phase
         // stays off layout's critical path.
-        prescanned = Some(record_and_dedup(cache, files, &merge_inputs, r?));
+        prescanned = Some(record_and_dedup(storage, cache, files, &merge_inputs, r?));
     }
 
     // Pass C: final placements per file (parallel scatter).
@@ -194,6 +197,7 @@ pub(super) fn bin(
             let fb = &file_bins[fi];
             let places = &chunk_places[fi];
             let out = arena_slice(
+                storage,
                 fb.classes.len(),
                 Placement {
                     out_sec: DROPPED,
@@ -248,10 +252,10 @@ pub(super) fn bin(
                 .secs
                 .iter()
                 .enumerate()
-                .filter(|(_, o)| sc.output(o.name).is_some())
+                .filter(|(_, o)| sc.output(&o.name).is_some())
                 .map(|(i, _)| i as u32)
                 .collect();
-            let per_file: Vec<Vec<Contrib>> = files
+            let per_file: Vec<Vec<Contrib<'link>>> = files
                 .par_iter()
                 .enumerate()
                 .map(|(fi, obj)| {
@@ -306,7 +310,7 @@ pub(super) fn bin(
             // cannot know the total and regrows a megabyte-scale buffer
             // several times on a link this size.
             let total: usize = per_file.iter().map(|v| v.len()).sum();
-            let mut contribs: Vec<Contrib> = Vec::with_capacity(total);
+            let mut contribs: Vec<Contrib<'link>> = Vec::with_capacity(total);
             for v in &per_file {
                 contribs.extend_from_slice(v);
             }

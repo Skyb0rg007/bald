@@ -14,7 +14,7 @@ use bald_macho_reloc_target::*;
 pub struct RelocContext<'a> {
     pub out_secs: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub globals: &'a FxHashMap<&'a [u8], Def>,
     pub imports: &'a Imports,
 }

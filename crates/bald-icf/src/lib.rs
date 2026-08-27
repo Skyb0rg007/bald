@@ -220,7 +220,11 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
 /// fragment's bytes and the intra-fragment delta. Merge dedup keys whole
 /// fragments, so two references are output-equivalent iff fragment CONTENT
 /// and delta both match — never by suffix (bald does not suffix-merge).
-fn merge_fragment(obj: &ObjectFile, shndx: u32, off: u64) -> Option<(&'static [u8], u64)> {
+fn merge_fragment<'link>(
+    obj: &ObjectFile<'link>,
+    shndx: u32,
+    off: u64,
+) -> Option<(&'link [u8], u64)> {
     let shdr = obj.sections.get(shndx as usize)?;
     let bytes = obj.section_bytes(shndx as usize).ok()?;
     let off = off as usize;
@@ -318,11 +322,11 @@ fn collect_candidates(
 /// Map `.gcc_except_table.<suffix>` sections back to their matching
 /// `.text.<suffix>` candidate. A bare exception table makes a bare `.text`
 /// unattributable and therefore ineligible for folding.
-fn lsda_indexes(files: &[FileRef]) -> Vec<(FxHashMap<&'static [u8], u32>, bool)> {
+fn lsda_indexes<'link>(files: &[FileRef<'link>]) -> Vec<(FxHashMap<&'link [u8], u32>, bool)> {
     files
         .par_iter()
         .map(|obj| {
-            let mut map: FxHashMap<&'static [u8], u32> = FxHashMap::default();
+            let mut map: FxHashMap<&'link [u8], u32> = FxHashMap::default();
             let mut bare = false;
             for (si, section) in obj.sections.iter().enumerate() {
                 let name = obj.section_name(section);
@@ -338,11 +342,11 @@ fn lsda_indexes(files: &[FileRef]) -> Vec<(FxHashMap<&'static [u8], u32>, bool)>
 }
 
 struct CandidateContext<'a> {
-    files: &'a [FileRef],
-    resolution: &'a Resolution,
+    files: &'a [FileRef<'a>],
+    resolution: &'a Resolution<'a>,
     candidate_ids: &'a FxHashMap<(u32, u32), u32>,
     fde_indexes: &'a [Option<FxHashMap<u32, Vec<FdeRef>>>],
-    lsda_indexes: &'a [(FxHashMap<&'static [u8], u32>, bool)],
+    lsda_indexes: &'a [(FxHashMap<&'a [u8], u32>, bool)],
     arch: Arch,
 }
 

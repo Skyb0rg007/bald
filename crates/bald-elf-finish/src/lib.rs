@@ -21,14 +21,14 @@ use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_run::resolve_phase1;
 use bald_timing::Timer;
 
-pub fn finish_link_expanded(
-    input_context: &InputContext<'_>,
+pub fn finish_link_expanded<'link>(
+    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     layout_tuning: bald_layout_options::Tuning,
-    prepared: PreparedLink,
+    prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
         undefined,
@@ -68,28 +68,31 @@ pub fn finish_link_expanded(
     let ((discarded, phase1), gc_pre) = rayon::join(
         || {
             rayon::join(
-                || dedup_comdats(&files),
-                || resolve_phase1(&files, &args.wrap),
+                || dedup_comdats(input_context.storage(), &files),
+                || resolve_phase1(input_context.storage(), &files, &args.wrap),
             )
         },
-        || -> Option<anyhow::Result<bald_gc_pre::GcPre>> {
+        || -> Option<anyhow::Result<_>> {
             if !args.gc_sections || args.common.relocatable {
                 return None;
             }
             let r = match gc_pipeline {
                 Some(pipeline) => bald_gc_pre::precompute_pipelined(
+                    input_context.storage(),
                     input_context.cache(),
                     &files,
                     &file_indices,
                     pipeline,
                 ),
-                None => bald_gc_pre::precompute(input_context.cache(), &files),
+                None => {
+                    bald_gc_pre::precompute(input_context.storage(), input_context.cache(), &files)
+                }
             };
             Some(r)
         },
     );
     let discarded = discarded?;
-    let gc_pre: Option<bald_gc_pre::GcPre> = match gc_pre {
+    let gc_pre = match gc_pre {
         Some(r) => Some(r?),
         None => None,
     };
@@ -176,6 +179,7 @@ pub fn finish_link_expanded(
         let deletions = Default::default();
         let bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
+                storage: input_context.storage(),
                 diagnostics,
                 cache: input_context.cache(),
                 files: &files,
@@ -189,6 +193,7 @@ pub fn finish_link_expanded(
         )?;
         timer.phase("layout");
         bald_output_rel::write(
+            input_context.storage(),
             &args.common.output,
             &files,
             &resolution,
@@ -241,6 +246,7 @@ pub fn finish_link_expanded(
         diagnostics,
         input_context.cache(),
         layout::LayoutInputs {
+            storage: input_context.storage(),
             files: &files,
             dsos: &dsos,
             discarded: &discarded,
@@ -256,6 +262,7 @@ pub fn finish_link_expanded(
     let debug_blobs = bald_elf_diagnostics::check_and_compress(
         bald_elf_diagnostics::PostLayoutChecks {
             input_context,
+            storage: input_context.storage(),
             diagnostics,
             args,
             files: &files,
@@ -279,6 +286,7 @@ pub fn finish_link_expanded(
     let write = || {
         output::write(output::WriteRequest {
             deferred_unlinks,
+            storage: input_context.storage(),
             cache: input_context.cache(),
             path: &args.common.output,
             files: &files,
@@ -317,12 +325,13 @@ pub fn finish_link_expanded(
         record.write(&args.common.output, timer.samples());
     }
 
-    // The link is done: everything below only needs to reach the caller (or
-    // the fork parent's notify). Dropping the per-link structures walks
-    // thousands of per-file heap objects — measurably on the critical path,
-    // since it happens before the parent is signalled. Leak them instead;
-    // process exit reclaims faster than any destructor.
-    std::mem::forget((files, dsos, resolution, discarded, layout));
+    // The executable's one-link process uses exit as its bulk reclamation
+    // boundary: walking thousands of per-file heap objects before notifying
+    // the fork parent is measurable. Embedded/reusable callers select normal
+    // scoped storage instead and therefore destroy these structures here.
+    if input_context.storage().is_one_shot() {
+        std::mem::forget((files, dsos, resolution, discarded, layout));
+    }
 
     Ok(())
 }

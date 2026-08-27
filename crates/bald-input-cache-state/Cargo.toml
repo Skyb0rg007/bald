@@ -9,3 +9,4 @@ bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 rustc-hash.workspace = true
 bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }

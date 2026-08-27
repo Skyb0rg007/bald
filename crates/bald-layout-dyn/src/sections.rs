@@ -290,7 +290,7 @@ fn configure_init_fini(
     let find = |name: &[u8]| {
         outsecs
             .iter()
-            .position(|section| section.name == name)
+            .position(|section| section.name.as_ref() == name)
             .map(|index| index as u32)
     };
     info.init_sec = find(b".init");

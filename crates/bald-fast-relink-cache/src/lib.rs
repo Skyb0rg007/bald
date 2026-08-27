@@ -80,7 +80,7 @@ pub fn fast_relink(
     }
 }
 
-fn output_is_current(loaded: &Loaded, output: &std::path::Path) -> bool {
+fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
     // Inode and device are part of the identity, so a recreated output with a
     // copied timestamp cannot pass this check.
     let Some((metadata, identity)) = stat_path(output) else {

@@ -15,7 +15,7 @@ pub fn render_map(
     let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
     for &i in &layout.order {
         let osec = &layout.outsecs[i as usize];
-        let name = String::from_utf8_lossy(osec.name);
+        let name = String::from_utf8_lossy(&osec.name);
         let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
         for (fi, obj) in files.iter().enumerate() {
             for (shndx, p) in layout.placements[fi].iter().enumerate() {
@@ -55,7 +55,7 @@ pub fn render_map(
 /// The point of the flag is to refer to another program's memory by name:
 /// the kernel's decompressor and its vDSO builds read `vmlinux` this way.
 /// Nothing of the file is linked — not a section, not a relocation — so the
-pub fn raw_unit_name(unit: &input::RawInput) -> &str {
+pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> &'a str {
     match unit {
         input::RawInput::Object(obj) => obj.name,
         input::RawInput::Lto(u) => u.name,
@@ -64,7 +64,7 @@ pub fn raw_unit_name(unit: &input::RawInput) -> &str {
     }
 }
 
-pub fn loaded_unit_name(file: &input::LoadedFile) -> &str {
+pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> &'a str {
     match file {
         input::LoadedFile::Eager(obj) => obj.name,
         input::LoadedFile::Lazy { name, .. } => name,

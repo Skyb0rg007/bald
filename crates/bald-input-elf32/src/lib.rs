@@ -22,7 +22,7 @@ use anyhow::{Result, bail};
 
 use bald_elf::*;
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
-use bald_input_storage::aligned_static_copy;
+use bald_input_storage::{LinkStorage, aligned_copy};
 
 /// Whether these bytes are a 32-bit ELF file.
 #[inline]
@@ -41,7 +41,11 @@ fn u32_at(d: &[u8], o: usize) -> u32 {
 ///
 /// Only ET_REL is handled: a 32-bit shared library or executable on the link
 /// line would be an input bald cannot use anyway.
-pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
+pub fn widen<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+) -> Result<&'link [u8]> {
     const EHDR32: usize = 52;
     const SHDR32: usize = 40;
     const SYM32: usize = 16;
@@ -110,7 +114,7 @@ pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
         .filter(|&end| end <= data.len())
         .ok_or_else(|| anyhow::anyhow!("{name}: section header table is outside the file"))?;
     let headers: Vec<[u32; 10]> = (0..shnum).map(shdr).collect::<Result<_>>()?;
-    let content = |h: &[u32; 10]| -> Result<&'static [u8]> {
+    let content = |h: &[u32; 10]| -> Result<&'link [u8]> {
         if h[1] == SHT_NOBITS || h[5] == 0 {
             return Ok(&[]);
         }
@@ -306,7 +310,7 @@ pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
     }
 
     // Into the arena, where it lives as long as the mapped inputs do.
-    Ok(aligned_static_copy(&out))
+    Ok(aligned_copy(storage, &out))
 }
 
 #[cfg(test)]
@@ -323,8 +327,8 @@ mod tests {
         data[46..48].copy_from_slice(&(40u16).to_le_bytes());
         // e_shnum == 0 selects section zero's sh_size as the real count.
         data[52 + 20..52 + 24].copy_from_slice(&u32::MAX.to_le_bytes());
-        let data = Vec::leak(data);
-        let error = widen("huge.o", data).unwrap_err().to_string();
+        let storage = LinkStorage::new();
+        let error = widen(&storage, "huge.o", &data).unwrap_err().to_string();
         assert!(error.contains("section header table"), "{error}");
     }
 }

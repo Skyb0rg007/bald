@@ -83,45 +83,45 @@ pub static COMDAT_OFFSETS_ZERO: [u32; NAME_SHARDS + 1] = [0; NAME_SHARDS + 1];
 /// route hash plus a fat signature slice made every record 48 bytes for data
 /// that was never read again.
 #[derive(Clone, Copy)]
-pub struct ComdatGroup {
+pub struct ComdatGroup<'link> {
     pub confirm: u64,
-    pub content: &'static [u32],
+    pub content: &'link [u32],
     pub sig_len: u32,
     pub shard: u8,
 }
 
-const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup>()];
+const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup<'static>>()];
 
 pub const SEC_NAME_LAZY: u32 = u32::MAX;
 
 /// Global-symbol facts needed by the extraction fixpoint, produced by a
 /// cheap unaligned scan without fully parsing (or realigning) the member.
 #[derive(Clone, Copy)]
-pub enum LazySym {
-    StrongUndef(&'static [u8]),
+pub enum LazySym<'link> {
+    StrongUndef(&'link [u8]),
     /// Weak undefineds do not drive extraction, but retaining their row keeps
     /// the summary exactly parallel to the full global-symbol table. The
     /// extraction prehash can then be reused verbatim by full parsing.
-    WeakUndef(&'static [u8]),
+    WeakUndef(&'link [u8]),
     /// Non-common definition (weak or strong).
-    Def(&'static [u8]),
+    Def(&'link [u8]),
     /// Real (non-weak, non-common) definition — upgrades commons.
-    StrongDef(&'static [u8]),
-    Common(&'static [u8]),
+    StrongDef(&'link [u8]),
+    Common(&'link [u8]),
 }
 
 /// A parsed object, shared by reference for the rest of the link. Objects
 /// live in the arena where they were parsed; the dense per-file tables all
 /// hold these two-word borrows, so nothing ever moves a parsed object again.
-pub type FileRef = &'static ObjectFile;
+pub type FileRef<'link> = &'link ObjectFile<'link>;
 
-/// A parsed relocatable object file. All slices point into the leaked mmap.
-pub struct ObjectFile {
+/// A parsed relocatable object file. All slices point into link-owned storage.
+pub struct ObjectFile<'link> {
     /// Display name (path, or "archive(member)"). Borrowed for the process
-    /// lifetime — command-line paths borrow the leaked argv, member names
-    /// are leaked once at construction — so no per-file String.
-    pub name: &'static str,
-    pub data: &'static [u8],
+    /// lifetime — command-line paths borrow process-lifetime argv and archive
+    /// member names use link-owned storage — so no per-file String.
+    pub name: &'link str,
+    pub data: &'link [u8],
     /// Target machine of this object (EM_X86_64 / EM_AARCH64 / EM_RISCV).
     pub e_machine: u16,
     /// Processor-specific ELF header flags (riscv64: float-ABI + RVC bits).
@@ -147,21 +147,21 @@ pub struct ObjectFile {
     /// of libraries it asks the link to add. bald does not add them, and
     /// says so; finding out costs one more section type in the header walk.
     pub has_deplibs: bool,
-    pub sections: &'static [Shdr],
-    pub shstrtab: &'static [u8],
-    pub symbols: &'static [Sym],
-    pub strtab: &'static [u8],
+    pub sections: &'link [Shdr],
+    pub shstrtab: &'link [u8],
+    pub symbols: &'link [Sym],
+    pub strtab: &'link [u8],
     /// SHT_SYMTAB_SHNDX extended section indices, parallel to `symbols`
     /// (empty in the overwhelmingly common sub-64k-section case). Consult
     /// through `sym_shndx`, never directly.
-    pub shndx_ext: &'static [u32],
+    pub shndx_ext: &'link [u32],
     /// Index of the first global symbol in `symbols` (sh_info of .symtab).
     pub first_global: usize,
     /// For each section index, the relocations targeting it (empty if none).
     /// Precomputed at parse so the hot relocation path is a plain index, and
     /// so a 2-aligned member's rela tables are aligned once rather than
     /// re-cast on every access. Arena-backed: one table per file, never freed.
-    pub relas: &'static [&'static [Rela]],
+    pub relas: &'link [&'link [Rela]],
     /// Number of relocations whose target has SHF_ALLOC. Accumulated while
     /// the parser installs the per-section relocation slices, so GC can size
     /// its edge builder without walking every section a second time.
@@ -170,12 +170,12 @@ pub struct ObjectFile {
     /// re-reading scattered group sections and re-hashing long mangled
     /// signatures on resolve's critical path; validation (signature index
     /// bounds, group alignment) happens here, identically.
-    pub comdat_groups: &'static [ComdatGroup],
+    pub comdat_groups: &'link [ComdatGroup<'link>],
     /// Stable group indices partitioned by `ComdatGroup::shard`, plus shard
     /// boundaries. Built while the decoded descriptors are cache-hot so
     /// resolution does not need a separate two-pass permutation phase.
-    pub comdat_order: &'static [u32],
-    pub comdat_offsets: &'static [u32; NAME_SHARDS + 1],
+    pub comdat_order: &'link [u32],
+    pub comdat_offsets: &'link [u32; NAME_SHARDS + 1],
     /// (name length, deterministic route, keyed hash) per GLOBAL symbol
     /// (`symbols[first_global..]`),
     /// computed once at parse: extraction seeding, resolution phase 1, and
@@ -183,7 +183,7 @@ pub struct ObjectFile {
     /// the strtab in each phase measured as several percent of the link per
     /// pass. Hashing here also touches the strtab while its pages are first
     /// faulted for parsing. See `sym_name_hashed_at`.
-    pub gsym_meta: &'static [GsymMeta],
+    pub gsym_meta: &'link [GsymMeta],
     /// Section name LENGTH per section index, scanned ONCE at parse.
     /// Function-sections links carry hundreds of thousands of long
     /// `.text._Z...` names, and classification, gc precompute, and binning
@@ -192,14 +192,14 @@ pub struct ObjectFile {
     /// pointers: a mold-scale link has ~300k sections, and 4 bytes per
     /// entry instead of 16 is ~3.6MB fewer fresh arena pages (each 4KB of
     /// which is a page fault on THP-less machines).
-    pub sec_name_lens: &'static [u32],
+    pub sec_name_lens: &'link [u32],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
     /// Arena-boxed and optional: almost no object has compressed sections,
     /// and an inline FxHashMap made every ObjectFile move 48 bytes fatter
     /// while the hot `section_bytes` path tested `is_empty` on it.
-    pub decompressed: Option<&'static rustc_hash::FxHashMap<u32, (&'static [u8], u64)>>,
+    pub decompressed: Option<&'link rustc_hash::FxHashMap<u32, (&'link [u8], u64)>>,
 }
 
 #[inline]
@@ -208,16 +208,17 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
 }
 
 #[inline]
-fn c_str_static(strtab: &'static [u8], offset: u32) -> &'static [u8] {
+fn c_str_link<'link>(strtab: &'link [u8], offset: u32) -> &'link [u8] {
     c_str(strtab, offset)
 }
 
-fn aligned_slice<T: bytemuck::Pod>(
-    data: &'static [u8],
+fn aligned_slice<'link, T: bytemuck::Pod>(
+    storage: &'link bald_input_storage::LinkStorage,
+    data: &'link [u8],
     offset: u64,
     count: usize,
     what: &str,
-) -> Result<&'static [T]> {
+) -> Result<&'link [T]> {
     let offset = offset as usize;
     let len = count
         .checked_mul(std::mem::size_of::<T>())
@@ -232,13 +233,13 @@ fn aligned_slice<T: bytemuck::Pod>(
     let bytes = &data[offset..end];
     match bytemuck::try_cast_slice(bytes) {
         Ok(slice) => Ok(slice),
-        Err(_) => Ok(bytemuck::cast_slice(
-            bald_input_storage::aligned_static_copy(bytes),
-        )),
+        Err(_) => Ok(bytemuck::cast_slice(bald_input_storage::aligned_copy(
+            storage, bytes,
+        ))),
     }
 }
 
-impl ObjectFile {
+impl<'link> ObjectFile<'link> {
     /// Section name, served from the parse-time per-section cache when
     /// `shdr` is one of this file's headers (recovered by pointer offset —
     /// every hot caller passes `&self.sections[i]`). A synthetic Shdr from
@@ -277,7 +278,7 @@ impl ObjectFile {
 
     /// unchanged.
     #[inline]
-    pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {
+    pub fn section_name(&self, shdr: &Shdr) -> &'link [u8] {
         let off = (shdr as *const Shdr as usize).wrapping_sub(self.sections.as_ptr() as usize);
         let idx = off / std::mem::size_of::<Shdr>();
         if off.is_multiple_of(std::mem::size_of::<Shdr>()) && idx < self.sec_name_lens.len() {
@@ -293,19 +294,19 @@ impl ObjectFile {
                 return &self.shstrtab[start..start + len as usize];
             }
         }
-        c_str_static(self.shstrtab, shdr.sh_name)
+        c_str_link(self.shstrtab, shdr.sh_name)
     }
 
     #[inline]
-    pub fn sym_name(&self, sym: &Sym) -> &'static [u8] {
-        c_str_static(self.strtab, sym.st_name)
+    pub fn sym_name(&self, sym: &Sym) -> &'link [u8] {
+        c_str_link(self.strtab, sym.st_name)
     }
 
     /// Visit the extraction-resolution summary already present in this parsed
     /// object. LTO needs the same definition/reference facts when resolving IR
     /// against regular objects; re-scanning the ELF section table and symbol
     /// bytes there would discard the parse-time symbol index and name cache.
-    pub fn for_each_lazy_symbol(&self, mut visit: impl FnMut(LazySym)) {
+    pub fn for_each_lazy_symbol(&self, mut visit: impl FnMut(LazySym<'link>)) {
         for (i, sym) in self.symbols.iter().enumerate().skip(self.first_global) {
             let name = self.sym_name(sym);
             let binding = sym.st_info >> 4;
@@ -327,13 +328,13 @@ impl ObjectFile {
     /// Unbounded string-table tail for cheap empty/prefix rejection. Callers
     /// must use `sym_name` before retaining the complete symbol name.
     #[inline]
-    pub fn sym_name_tail(&self, sym: &Sym) -> &'static [u8] {
+    pub fn sym_name_tail(&self, sym: &Sym) -> &'link [u8] {
         name_at(self.strtab, sym.st_name)
     }
 
     /// Symbol name and its deterministic routing sample (see `c_str_hash`).
     #[inline]
-    pub fn sym_name_hashed(&self, sym: &Sym) -> (&'static [u8], u64) {
+    pub fn sym_name_hashed(&self, sym: &Sym) -> (&'link [u8], u64) {
         c_str_hash(self.strtab, sym.st_name)
     }
 
@@ -341,7 +342,7 @@ impl ObjectFile {
     /// per-global cache (`gsym_meta`) — no strtab scan. Falls back to the
     /// direct producer for locals (rare callers) or a missing cache.
     #[inline]
-    pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'static [u8], u64) {
+    pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'link [u8], u64) {
         let (name, h, _) = self.sym_name_hashed2_at(sym_idx);
         (name, h)
     }
@@ -355,13 +356,13 @@ impl ObjectFile {
     /// Shorter than the global count (or empty) when the parse could not
     /// build it — callers must handle a short slice.
     #[inline]
-    pub fn gsym_meta_all(&self) -> &'static [GsymMeta] {
+    pub fn gsym_meta_all(&self) -> &'link [GsymMeta] {
         self.gsym_meta
     }
 
     /// Name + routing sample + keyed identity hash (see `name_confirm`).
     #[inline]
-    pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'static [u8], u64, u64) {
+    pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'link [u8], u64, u64) {
         if sym_idx >= self.first_global
             && let Some(&GsymMeta { len, h, c, .. }) =
                 self.gsym_meta.get(sym_idx - self.first_global)
@@ -378,7 +379,7 @@ impl ObjectFile {
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
     /// sections yield their decompressed content).
     #[inline]
-    pub fn section_bytes(&self, idx: usize) -> Result<&'static [u8]> {
+    pub fn section_bytes(&self, idx: usize) -> Result<&'link [u8]> {
         // Most objects have no SHF_COMPRESSED sections; skip the map lookup.
         if let Some(m) = self.decompressed
             && let Some(&(bytes, _)) = m.get(&(idx as u32))
@@ -415,16 +416,20 @@ impl ObjectFile {
     }
 
     /// Contents of a SHT_GROUP section: [flags, member section indices...].
-    pub fn group_content(&self, idx: usize) -> Result<&'static [u32]> {
+    pub fn group_content(
+        &self,
+        storage: &'link bald_input_storage::LinkStorage,
+        idx: usize,
+    ) -> Result<&'link [u32]> {
         let shdr = &self.sections[idx];
         let count = (shdr.sh_size / 4) as usize;
-        aligned_slice::<u32>(self.data, shdr.sh_offset, count, "section group")
+        aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
             .with_context(|| format!("{}: bad section group", self.name))
     }
 
     /// Relocations targeting section `idx`, if any. Precomputed at parse, so
     /// this is a plain slice index (and already aligned for 2-aligned members).
-    pub fn relas_for(&self, idx: usize) -> Result<&'static [Rela]> {
+    pub fn relas_for(&self, idx: usize) -> Result<&'link [Rela]> {
         Ok(self.relas.get(idx).copied().unwrap_or(&[]))
     }
 }
@@ -432,15 +437,15 @@ impl ObjectFile {
 /// An input file: eagerly parsed object, an archive member that stays a
 /// cheap symbol summary until the reachability fixpoint extracts it, or a
 /// shared object contributing runtime-bound definitions.
-pub enum LoadedFile {
-    Eager(&'static ObjectFile),
+pub enum LoadedFile<'link> {
+    Eager(FileRef<'link>),
     Lazy {
-        name: &'static str,
-        data: &'static [u8],
-        syms: &'static [LazySym],
-        meta: &'static [GsymMeta],
+        name: &'link str,
+        data: &'link [u8],
+        syms: &'link [LazySym<'link>],
+        meta: &'link [GsymMeta],
     },
-    Dso(bald_dynamic::SharedObject),
+    Dso(bald_dynamic::SharedObject<'link>),
 }
 
 /// An input unit produced by path expansion. Expansion is the pass that has
@@ -449,57 +454,57 @@ pub enum LoadedFile {
 /// are summarized for the extraction fixpoint, shared objects are parsed —
 /// all inside the same parallel loop. Only LTO candidates stay raw, because
 /// a linker plugin (not us) must consume their bits.
-pub enum RawInput {
+pub enum RawInput<'link> {
     /// A regular relocatable object (or --whole-archive member), fully
     /// parsed. Arena-boxed so the enum stays pointer-sized through the
     /// expansion collects — moving a ~200-byte ObjectFile by value through
     /// every collect/flatten showed up as a few percent of the link's
     /// instructions, and a heap Box would pay a malloc/free pair per file.
-    Object(&'static ObjectFile),
+    Object(FileRef<'link>),
     /// Possible LTO input: raw bitcode, or an ELF object carrying
     /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
-    Lto(&'static LtoUnit),
+    Lto(&'link LtoUnit<'link>),
     /// An archive member with its extraction-fixpoint symbol summary.
-    Member(&'static MemberUnit),
-    Dso(bald_dynamic::SharedObject),
+    Member(&'link MemberUnit<'link>),
+    Dso(bald_dynamic::SharedObject<'link>),
 }
 
 /// Expanded inputs plus the object-like byte volume observed while flattening
 /// archive groups. Routing can consume this without walking the flat vector a
 /// second time.
-pub struct ExpandedInputs {
-    pub units: Vec<RawInput>,
+pub struct ExpandedInputs<'link> {
+    pub units: Vec<RawInput<'link>>,
     pub object_bytes: u64,
 }
 
 /// Payload of `RawInput::Lto`, arena-boxed so the enum stays two words —
 /// these units travel through per-path collects and a flatten, and a fat
 /// variant makes every move copy the largest variant's size.
-pub struct LtoUnit {
-    pub name: &'static str,
-    pub data: &'static [u8],
+pub struct LtoUnit<'link> {
+    pub name: &'link str,
+    pub data: &'link [u8],
     /// Linker-visible IR symbol summary for archive reachability. GCC embeds
     /// one in ELF LTO objects; raw LLVM bitcode has none, so `None` makes the
     /// optional early selection route fail closed and preserves the plugin's
     /// previous all-input behavior.
-    pub syms: Option<&'static [LazySym]>,
-    pub meta: &'static [GsymMeta],
+    pub syms: Option<&'link [LazySym<'link>]>,
+    pub meta: &'link [GsymMeta],
     /// An archive member outside --whole-archive, which — if no plugin
     /// claims it — joins the extraction fixpoint like any member.
     pub lazy: bool,
 }
 
 /// Payload of `RawInput::Member`, arena-boxed for the same reason.
-pub struct MemberUnit {
-    pub name: &'static str,
-    pub data: &'static [u8],
-    pub syms: &'static [LazySym],
-    pub meta: &'static [GsymMeta],
+pub struct MemberUnit<'link> {
+    pub name: &'link str,
+    pub data: &'link [u8],
+    pub syms: &'link [LazySym<'link>],
+    pub meta: &'link [GsymMeta],
 }
 
-impl RawInput {
+impl<'link> RawInput<'link> {
     /// Object-like units (candidates for LTO claiming) expose their bytes.
-    pub fn object_bytes(&self) -> Option<(&str, &'static [u8])> {
+    pub fn object_bytes(&self) -> Option<(&str, &'link [u8])> {
         match self {
             RawInput::Object(obj) => Some((obj.name, obj.data)),
             RawInput::Lto(u) => Some((u.name, u.data)),

@@ -15,6 +15,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-scan = { path = "../bald-input-scan" }
+bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-version-script = { path = "../bald-version-script" }

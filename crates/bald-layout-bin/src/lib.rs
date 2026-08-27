@@ -14,6 +14,7 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHasher;
 
 use bald_elf::*;
+use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_attrs::{
     is_and_property, is_or_property, merge_riscv_attributes, parse_gnu_properties,
@@ -37,22 +38,24 @@ use bald_layout_types::*;
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
-pub struct BinInputs<'a, 'opts> {
+pub struct BinInputs<'a, 'opts, 'link> {
+    pub storage: &'link LinkStorage,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
-    pub cache: bald_input_cache_state::CacheRef<'a>,
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
+    pub cache: bald_input_cache_state::CacheRef<'link>,
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
     pub options: &'a Options<'opts>,
     pub deletions: &'a Deletions,
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
 
-pub fn bin_sections(
-    inputs: BinInputs<'_, '_>,
+pub fn bin_sections<'link>(
+    inputs: BinInputs<'_, '_, 'link>,
     discarded: &[Option<Vec<bool>>],
-    pre: Option<PreClass>,
-) -> Result<Bin> {
+    pre: Option<PreClass<'link>>,
+) -> Result<Bin<'link>> {
     let core = bin_core(
+        inputs.storage,
         inputs.cache,
         inputs.files,
         discarded,
@@ -66,12 +69,16 @@ pub fn bin_sections(
 
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
-pub fn bin_finish(inputs: BinInputs<'_, '_>, core: BinCore) -> Result<Bin> {
+pub fn bin_finish<'link>(
+    inputs: BinInputs<'_, '_, 'link>,
+    core: BinCore<'link>,
+) -> Result<Bin<'link>> {
     finish_bin(inputs, core)
 }
 
-fn finish_bin(inputs: BinInputs<'_, '_>, core: BinCore) -> Result<Bin> {
+fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     let BinInputs {
+        storage,
         diagnostics,
         cache,
         files,
@@ -143,21 +150,22 @@ fn finish_bin(inputs: BinInputs<'_, '_>, core: BinCore) -> Result<Bin> {
     // distinct fragment, and record per-input-section offset maps for symbol
     // and relocation remapping. Sequential and in command-line order, so
     // output offsets are deterministic.
-    let mut merge: Vec<FragMap> = Vec::with_capacity(merge_inputs.len());
+    let mut merge: Vec<FragMap<'link>> = Vec::with_capacity(merge_inputs.len());
     let many_merge_frags;
     let merge_writes;
     {
         // Phase 1+2b: the scan and the content-keyed dedup, normally already
         // done off the critical path (during resolve on non-gc links, during
         // the gc mark on gc links); the serial classify path runs them here.
-        let pd: PreDedup = match prescanned {
+        let pd: PreDedup<'link> = match prescanned {
             Some(pd) => pd,
             None => {
-                let scanned = scan_merge_sections_dispatch(cache, files, &merge_inputs)?;
-                record_and_dedup(cache, files, &merge_inputs, scanned)
+                let scanned = scan_merge_sections_dispatch(storage, cache, files, &merge_inputs)?;
+                record_and_dedup(storage, cache, files, &merge_inputs, scanned)
             }
         };
         let context = MergeDedupContext {
+            storage,
             files,
             resolution,
             options: opts,

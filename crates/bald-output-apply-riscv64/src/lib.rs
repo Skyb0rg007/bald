@@ -139,13 +139,13 @@ fn set_rvc_jump(insn: u32, v: i64) -> u32 {
 }
 
 /// Apply every relocation of one input section.
-pub fn apply_section(
+pub fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    layout: &Layout,
-    input: &'static [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &Layout<'link>,
+    input: &'link [u8],
 ) -> Result<()> {
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;

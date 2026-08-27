@@ -25,8 +25,8 @@ enum Inspected {
 }
 
 pub(crate) fn inspect(
-    loaded: &Loaded,
-    candidates: &[Candidate<'_>],
+    loaded: &Loaded<'_>,
+    candidates: &[Candidate<'_, '_>],
     file_count: usize,
     positional_rename: bool,
 ) -> Option<Inspection> {
@@ -53,8 +53,8 @@ pub(crate) fn inspect(
 }
 
 fn inspect_candidate(
-    loaded: &Loaded,
-    candidate: &Candidate<'_>,
+    loaded: &Loaded<'_>,
+    candidate: &Candidate<'_, '_>,
     can_patch: bool,
     observed: Option<StatIdentity>,
 ) -> Option<Inspected> {
@@ -89,7 +89,7 @@ fn inspect_candidate(
     Some(Inspected::Patch(patch_file))
 }
 
-fn inspect_serial(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Inspection> {
+fn inspect_serial(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Option<Inspection> {
     let mut result = Inspection::default();
     for candidate in candidates {
         // If the sweep found more candidates than the measured patch ceiling,
@@ -106,7 +106,7 @@ fn inspect_serial(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Inspe
     Some(result)
 }
 
-fn inspect_parallel(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Inspection> {
+fn inspect_parallel(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Option<Inspection> {
     // Indexed collection preserves command-line order in the combined patch
     // plan. Option's parallel collector rejects the whole proof on one failure.
     use rayon::prelude::*;
@@ -126,7 +126,10 @@ fn inspect_parallel(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Ins
     Some(collect(inspected))
 }
 
-fn inspect_bulk_rename(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Inspection> {
+fn inspect_bulk_rename(
+    loaded: &Loaded<'_>,
+    candidates: &[Candidate<'_, '_>],
+) -> Option<Inspection> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
     // identities move, but nearly every byte stream is unchanged. Classify
     // content first without building fingerprints; only changed files enter
@@ -205,8 +208,8 @@ fn collect(inspected: Vec<Inspected>) -> Inspection {
 }
 
 fn cache_repair(
-    loaded: &Loaded,
-    candidate: &FileCheck,
+    loaded: &Loaded<'_>,
+    candidate: &FileCheck<'_>,
     verified_mtime_ns: Option<u64>,
 ) -> CacheMtimeRepair {
     CacheMtimeRepair {
@@ -222,8 +225,8 @@ fn cache_repair(
 }
 
 fn build_patch_file(
-    loaded: &Loaded,
-    candidate: &FileCheck,
+    loaded: &Loaded<'_>,
+    candidate: &FileCheck<'_>,
     data: Vec<u8>,
     new_content_hash: u64,
     verified_mtime_ns: Option<u64>,

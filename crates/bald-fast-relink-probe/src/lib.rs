@@ -9,7 +9,8 @@ pub fn direct_input_paths(inputs: &[Input]) -> impl Iterator<Item = &'static str
     inputs
         .iter()
         .filter_map(|input| match (&input.kind, input.direct) {
-            (InputKind::File(path), true) => Some(*path),
+            (InputKind::File(std::borrow::Cow::Borrowed(path)), true) => Some(*path),
+            (InputKind::File(std::borrow::Cow::Owned(_)), true) => None,
             _ => None,
         })
 }

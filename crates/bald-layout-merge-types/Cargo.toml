@@ -7,3 +7,4 @@ edition.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-input-storage = { path = "../bald-input-storage" }

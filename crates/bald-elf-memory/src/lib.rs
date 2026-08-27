@@ -119,14 +119,14 @@ pub fn compact_layout_prepopulate_mib(args: &LinkArgs<'_>) -> Option<usize> {
         let InputKind::File(path) = &input.kind else {
             return bytes;
         };
-        if !std::path::Path::new(path)
+        if !std::path::Path::new(path.as_ref())
             .extension()
             .is_some_and(|extension| extension == "a")
         {
             return bytes;
         }
         bytes.saturating_add(
-            std::fs::metadata(path)
+            std::fs::metadata(path.as_ref())
                 .map(|metadata| metadata.len())
                 .unwrap_or(0),
         )

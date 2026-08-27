@@ -17,9 +17,9 @@ use bald_layout_types::*;
 use bald_resolve_types::Resolution;
 
 pub struct DynInfoRequest<'a, 'opts> {
-    pub files: &'a [FileRef],
-    pub dsos: &'a [bald_dynamic::SharedObject],
-    pub resolution: &'a Resolution,
+    pub files: &'a [FileRef<'a>],
+    pub dsos: &'a [bald_dynamic::SharedObject<'a>],
+    pub resolution: &'a Resolution<'a>,
     pub outsecs: &'a mut OutSecs,
     pub opts: &'a Options<'opts>,
     pub import_flags: &'a FxHashMap<u32, RefFlags>,

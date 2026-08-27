@@ -20,13 +20,13 @@ pub struct GlobalPrep {
     pub tls_vaddr: u64,
 }
 
-pub struct GlobalPrepRequest<'a, 'opts> {
+pub struct GlobalPrepRequest<'a, 'opts, 'link> {
     pub vaddr: u64,
     pub base: u64,
     pub outsecs: &'a [OutputSection],
-    pub by_name: &'a FxHashMap<&'static [u8], u32>,
+    pub by_name: &'a FxHashMap<Vec<u8>, u32>,
     pub opts: &'a Options<'opts>,
-    pub resolution: &'a mut Resolution,
+    pub resolution: &'a mut Resolution<'link>,
     pub dyn_info: &'a mut Option<DynInfo>,
     pub common_sec: Option<u32>,
     pub common_sec_base: Option<(u32, u64)>,
@@ -36,7 +36,7 @@ pub struct GlobalPrepRequest<'a, 'opts> {
     pub incremental_recording: bool,
 }
 
-pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
+pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     let GlobalPrepRequest {
         vaddr,
         base,
@@ -141,7 +141,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let bss_shndx = if emit_symtab {
         outsecs
             .iter()
-            .position(|s| s.name == b".bss")
+            .position(|s| s.name.as_ref() == b".bss")
             .map(|i| sec_shndx[i])
             .unwrap_or(SHN_ABS)
     } else {

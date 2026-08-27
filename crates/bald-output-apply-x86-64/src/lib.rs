@@ -73,12 +73,12 @@ fn preemptible_plt_target(
 }
 
 #[derive(Clone, Copy)]
-pub struct ApplyInput<'a> {
+pub struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
-    pub obj: &'a ObjectFile,
-    pub resolution: &'a Resolution,
-    pub layout: &'a Layout,
-    pub src: &'static [u8],
+    pub obj: &'a ObjectFile<'link>,
+    pub resolution: &'a Resolution<'link>,
+    pub layout: &'a Layout<'link>,
+    pub src: &'link [u8],
     pub rela: &'a Rela,
     pub shared_dyn: Option<&'a DynInfo>,
     pub off: usize,
@@ -96,7 +96,7 @@ pub struct ApplyInput<'a> {
 /// Family helpers are forced inline so this remains one relocation dispatch
 /// inside the const-generic section loop.
 #[inline(always)]
-pub fn apply(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> {
+pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     // Every x86-64 arm writes at most 8 bytes. Only tail relocations need the
     // precise width lookup, keeping that table load off the hot path.
     if input.off + 8 > dst.len() && input.off + reloc_width(input.rtype) > dst.len() {
@@ -149,13 +149,13 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> {
 }
 
 #[inline(always)]
-fn apply_basic(dst: &mut [u8], input: ApplyInput<'_>, kind: basic::Kind) -> Result<bool> {
+fn apply_basic(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: basic::Kind) -> Result<bool> {
     basic::apply(dst, input, kind)?;
     Ok(false)
 }
 
 #[inline(always)]
-fn apply_got(dst: &mut [u8], input: ApplyInput<'_>, kind: got::Kind) -> Result<bool> {
+fn apply_got(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: got::Kind) -> Result<bool> {
     got::apply(dst, input, kind)?;
     Ok(false)
 }

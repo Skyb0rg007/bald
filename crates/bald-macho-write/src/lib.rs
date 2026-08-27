@@ -59,7 +59,7 @@ pub struct SymtabInputs<'a, 'names> {
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [usize],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub common_syms: &'a [(Vec<u8>, u64, u8)],
     pub import_syms: &'a [Vec<u8>],
     pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,

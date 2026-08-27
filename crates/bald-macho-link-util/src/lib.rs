@@ -94,7 +94,7 @@ pub fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
 pub struct RebaseInputs<'a> {
     pub out_sections: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub imports: &'a FxHashMap<Vec<u8>, i64>,
     pub text_segment_index: u8,
     pub data_segments: &'a [SegOut],

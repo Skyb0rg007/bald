@@ -45,9 +45,10 @@ fn recognized_input_format(data: &[u8]) -> Option<InputFormat> {
 fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
     let data = std::fs::read(path).ok()?;
     let thin = data.starts_with(archive::THIN_MAGIC);
-    let archive_path = String::leak(path.display().to_string());
-    let data = Box::leak(data.into_boxed_slice());
-    let input_context = bald_input_load::InputContext::new(None, false, false, None);
+    let storage = bald_input_storage::LinkStorage::new();
+    let archive_path = &*storage.retain(path.display().to_string());
+    let data = &*storage.retain(data);
+    let input_context = bald_input_load::InputContext::new(&storage, None, false, false, None);
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
             if let Some(format) = recognized_input_format(member.data) {
@@ -93,7 +94,7 @@ pub fn detect(inputs: &[Input], pe_definitions: &[std::path::PathBuf]) -> InputF
         let path = match &input.kind {
             InputKind::Framework(_) => return InputFormat::Macho,
             InputKind::Lib(_) => continue,
-            InputKind::File(path) => std::path::Path::new(path),
+            InputKind::File(path) => std::path::Path::new(path.as_ref()),
         };
         if is_module_definition_input(pe_definitions, path) {
             saw_module_definition = true;

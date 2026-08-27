@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use bald_elf::*;
 use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep_roots};
-use bald_input_storage::arena_slice_zeroed;
+use bald_input_storage::{LinkStorage, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::MergeRoot;
 use bald_resolve_types::{Definition, Resolution};
@@ -146,7 +146,7 @@ fn arm_fdes<F>(pre: &GcPre, target_of: &F) -> ArmedFdes
 where
     F: Fn(u32, u32) -> Option<(u32, u32)> + Sync,
 {
-    let arm_group = |fi: u32, fdes: &[(u32, &'static [u32])]| {
+    let arm_group = |fi: u32, fdes: &[(u32, &[u32])]| {
         let mut out = ArmedFdeGroup {
             fdes: Vec::with_capacity(fdes.len()),
             lsdas: Vec::new(),
@@ -205,15 +205,20 @@ fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u3
 /// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
 /// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
 /// the rare final-resolution roots and sweeps.
-pub struct GcEarly {
-    pre: GcPre,
+pub struct GcEarly<'link> {
+    pre: GcPre<'link>,
     live: Live,
     worklist: Vec<(u32, u32)>,
-    targets: Vec<&'static [u64]>,
+    targets: Vec<&'link [u64]>,
     fdes: ArmedFdes,
 }
 
-fn prepare_gc<F>(files: &[FileRef], pre: GcPre, target_of: F) -> GcEarly
+fn prepare_gc<'link, F>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    pre: GcPre<'link>,
+    target_of: F,
+) -> GcEarly<'link>
 where
     F: Fn(usize, usize) -> Option<(u32, u32)> + Sync,
 {
@@ -222,12 +227,12 @@ where
     // DENSE packed table (one slot per referenced global, in bit order —
     // matching the dense indices the edge words carry). A couple of MB total,
     // so the drain's random lookups stay cache-resident.
-    let targets: Vec<&'static [u64]> = files
+    let targets: Vec<&'link [u64]> = files
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
             let nref = *pre.rank[fi].last().unwrap_or(&0) as usize;
-            let t: &'static mut [u64] = arena_slice_zeroed(nref);
+            let t: &'link mut [u64] = arena_slice_zeroed(storage, nref);
             let mut di = 0usize;
             for (w, &bits) in pre.referenced[fi].iter().enumerate() {
                 let mut b = bits;
@@ -277,13 +282,14 @@ fn definition_section(files: &[FileRef], def: Definition) -> Option<(u32, u32)> 
 /// resolution in [`collect_after_resolve`]. `__start_/__stop_` roots and an entry re-check
 /// are applied in `gc_finish`; marking is monotone, so late roots reach the
 /// same fixpoint as early ones.
-pub fn gc_early(
-    files: &[FileRef],
-    mid: &bald_resolve_run::ResolveMid,
-    pre: GcPre,
+pub fn gc_early<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    mid: &bald_resolve_run::ResolveMid<'link>,
+    pre: GcPre<'link>,
     entry: &str,
-) -> GcEarly {
-    let mut early = prepare_gc(files, pre, |fi, sym| {
+) -> GcEarly<'link> {
+    let mut early = prepare_gc(storage, files, pre, |fi, sym| {
         let obj = &files[fi];
         (sym >= obj.first_global)
             .then(|| mid.peek_def(fi, sym - obj.first_global))
@@ -300,9 +306,9 @@ pub fn gc_early(
 
 /// Expand one section's compact precomputed edge list, marking targets.
 #[inline]
-fn expand_pre(
+fn expand_pre<'link>(
     pre: &GcPre,
-    targets: &[&'static [u64]],
+    targets: &[&'link [u64]],
     live: &Live,
     f: u32,
     s: u32,
@@ -337,7 +343,7 @@ fn expand_pre(
 
 /// Drain a worklist to its fixpoint over the compact edges — the same
 /// hybrid serial-chase / parallel-round shape as the monolith.
-fn drain_pre(pre: &GcPre, targets: &[&'static [u64]], live: &Live, worklist: &mut Vec<(u32, u32)>) {
+fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<(u32, u32)>) {
     // Work-stealing traversal, no global rounds.
     //
     // This was level-synchronous: expand the whole frontier in parallel,
@@ -360,7 +366,7 @@ fn drain_pre(pre: &GcPre, targets: &[&'static [u64]], live: &Live, worklist: &mu
     fn go<'sc>(
         sc: &rayon::Scope<'sc>,
         pre: &'sc GcPre,
-        targets: &'sc [&'static [u64]],
+        targets: &'sc [&'sc [u64]],
         live: &'sc Live,
         mut batch: Vec<(u32, u32)>,
     ) {
@@ -394,7 +400,7 @@ fn drain_pre(pre: &GcPre, targets: &[&'static [u64]], live: &Live, worklist: &mu
 /// re-drain until nothing changes.
 fn fde_fixpoint(
     pre: &GcPre,
-    targets: &[&'static [u64]],
+    targets: &[&[u64]],
     live: &Live,
     fdes: &ArmedFdes,
     worklist: &mut Vec<(u32, u32)>,
@@ -426,7 +432,7 @@ fn fde_fixpoint(
 /// fixpoint. Touches only gc-owned state (the target table was copied out
 /// in `gc_early`), so it runs CONCURRENTLY with `resolve_finish` — the
 /// drain's poorly-parallel frontier fills the merge's spare capacity.
-pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
+pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let GcEarly {
         pre,
         live,
@@ -467,9 +473,9 @@ pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
 }
 
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
-pub struct GcInputs<'a> {
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
+pub struct GcInputs<'a, 'link> {
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
     pub discarded: &'a mut [Option<Vec<bool>>],
     pub entry: &'a str,
     pub undefined: &'a [String],
@@ -481,10 +487,14 @@ pub struct GcInputs<'a> {
 /// can change definitions during `resolve_finish` (`--defsym`, aliases, and
 /// `--just-symbols`). Ordinary links use [`gc_early`] to overlap the same
 /// engine's mark with the resolution tail.
-pub fn collect_after_resolve(pre: GcPre, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>> {
+pub fn collect_after_resolve<'link>(
+    storage: &'link LinkStorage,
+    pre: GcPre<'link>,
+    inputs: GcInputs<'_, 'link>,
+) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
-    let mut early = prepare_gc(files, pre, |fi, sym| {
+    let mut early = prepare_gc(storage, files, pre, |fi, sym| {
         let obj = &files[fi];
         let global = sym.checked_sub(obj.first_global)?;
         let global_index = *resolution.file_globals.get(fi)?.get(global)?;
@@ -500,7 +510,10 @@ pub fn collect_after_resolve(pre: GcPre, inputs: GcInputs<'_>) -> Option<Vec<Mer
 /// an entry defined via alias), re-drain — monotone marking makes the late
 /// application converge to the same fixpoint — and sweep dead sections
 /// into the discard masks.
-pub fn gc_finish(early: GcEarly, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>> {
+pub fn gc_finish<'link>(
+    early: GcEarly<'link>,
+    inputs: GcInputs<'_, 'link>,
+) -> Option<Vec<MergeRoot>> {
     let GcInputs {
         files,
         resolution,

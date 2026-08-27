@@ -432,7 +432,6 @@ impl<'a> TopParser for Parser<'a> {
     /// no address and no colon, since the group decides both.
     fn output_section_body(&mut self, name: String) -> Result<OutputSection, String> {
         let mut sec = OutputSection {
-            name_bytes: Box::leak(name.clone().into_bytes().into_boxed_slice()),
             name,
             addr: None,
             align: None,
@@ -470,7 +469,6 @@ impl<'a> TopParser for Parser<'a> {
 
     fn output_section(&mut self, name: String) -> Result<OutputSection, String> {
         let mut sec = OutputSection {
-            name_bytes: Box::leak(name.clone().into_bytes().into_boxed_slice()),
             name,
             addr: None,
             align: None,

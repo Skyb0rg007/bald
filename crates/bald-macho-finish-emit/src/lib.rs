@@ -17,7 +17,7 @@ use std::path::Path;
 pub struct EmitContext<'a, 'names> {
     pub output: &'a Path,
     pub options: &'a MachoOpts<'a>,
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub placements: &'a [Vec<Option<Placement>>],
     pub globals: &'a FxHashMap<&'names [u8], Def>,

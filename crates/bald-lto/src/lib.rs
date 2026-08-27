@@ -126,7 +126,7 @@ struct Claims {
     /// Per claimed handle: the symbols the plugin reported.
     syms: Vec<Vec<PluginSym>>,
     /// Per claimed handle: file contents for get_view.
-    views: Vec<&'static [u8]>,
+    views: Vec<(*const u8, usize)>,
     /// Per claimed handle: name / backing fd / size, for get_input_file.
     /// (LLVMgold demands that callback and re-opens the IR through it.)
     input_names: Vec<CString>,
@@ -430,9 +430,9 @@ unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void)
     let idx = handle as usize;
     with_active_claims(|claims| {
         match claims.views.get(idx) {
-            Some(view) => {
+            Some(&(view, _len)) => {
                 // SAFETY: viewp is non-null and the input view outlives the plugin.
-                unsafe { *viewp = view.as_ptr() as *const c_void };
+                unsafe { *viewp = view.cast::<c_void>() };
                 LDPS_OK
             }
             None => LDPS_ERR,
@@ -541,7 +541,7 @@ pub enum InputFdPolicy {
     RetainThroughFinish,
 }
 
-pub struct LtoPlugin {
+pub struct LtoPlugin<'link> {
     dl: *mut c_void,
     claims: Claims,
     added_inputs: AddedInputs,
@@ -553,9 +553,12 @@ pub struct LtoPlugin {
     input_fd_policy: InputFdPolicy,
     onload_complete: bool,
     cleanup_on_drop: bool,
+    /// Claimed input views are stored as ABI pointers in `claims`; this ties
+    /// those pointers to their real Rust owner without changing their layout.
+    _input_lifetime: std::marker::PhantomData<&'link [u8]>,
 }
 
-impl LtoPlugin {
+impl<'link> LtoPlugin<'link> {
     fn invoke<R>(&mut self, invoke: impl FnOnce() -> R) -> R {
         with_callback_context(
             ptr::from_mut(&mut self.claims),
@@ -573,7 +576,7 @@ impl LtoPlugin {
         output_name: &str,
         output_type: c_int,
         input_fd_policy: InputFdPolicy,
-    ) -> Result<LtoPlugin> {
+    ) -> Result<LtoPlugin<'link>> {
         let cpath = CString::new(path)?;
         let dl = unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW) };
         if dl.is_null() {
@@ -590,6 +593,7 @@ impl LtoPlugin {
             input_fd_policy,
             onload_complete: false,
             cleanup_on_drop: true,
+            _input_lifetime: std::marker::PhantomData,
         };
         let onload_name = CString::new("onload")?;
         let onload = unsafe { libc::dlsym(dl, onload_name.as_ptr()) };
@@ -711,14 +715,14 @@ impl LtoPlugin {
         _output_name: &str,
         _output_type: c_int,
         input_fd_policy: InputFdPolicy,
-    ) -> Result<LtoPlugin> {
+    ) -> Result<LtoPlugin<'link>> {
         let _ = input_fd_policy;
         bail!("GNU LTO plugin {path} is unavailable on Windows")
     }
 
     /// Offer one file to the plugin. Returns the claim handle if claimed.
     #[cfg(unix)]
-    pub fn claim(&mut self, name: &str, data: &'static [u8]) -> Result<Option<usize>> {
+    pub fn claim(&mut self, name: &str, data: &'link [u8]) -> Result<Option<usize>> {
         // Normal inputs already have exact standalone backing files. Reuse
         // them instead of copying every IR object into a memfd; the fallback
         // still supports non-file callers of this crate.
@@ -726,7 +730,7 @@ impl LtoPlugin {
         let cfile_name = CString::new(name)?;
         let idx = self.claims.syms.len();
         self.claims.syms.push(Vec::new());
-        self.claims.views.push(data);
+        self.claims.views.push((data.as_ptr(), data.len()));
         self.claims.claiming = Some(idx);
         // Record the name/fd/size for get_input_file, which the plugin may
         // call from inside claim_file — so publish it before invoking the hook.
@@ -772,7 +776,7 @@ impl LtoPlugin {
     }
 
     #[cfg(windows)]
-    pub fn claim(&mut self, name: &str, _data: &'static [u8]) -> Result<Option<usize>> {
+    pub fn claim(&mut self, name: &str, _data: &'link [u8]) -> Result<Option<usize>> {
         let _ = self;
         bail!("GNU LTO input {name} is unavailable on Windows")
     }
@@ -871,7 +875,7 @@ impl LtoPlugin {
     }
 }
 
-impl Drop for LtoPlugin {
+impl Drop for LtoPlugin<'_> {
     fn drop(&mut self) {
         #[cfg(unix)]
         {

@@ -24,32 +24,32 @@ struct Demand {
 }
 
 #[derive(Clone, Copy)]
-enum RegularEvent {
-    Demand(&'static [u8], bool),
-    Definition(&'static [u8]),
-    CommonDefinition(&'static [u8]),
+enum RegularEvent<'link> {
+    Demand(&'link [u8], bool),
+    Definition(&'link [u8]),
+    CommonDefinition(&'link [u8]),
 }
 
 #[derive(Default)]
-struct DemandState {
+struct DemandState<'link> {
     used_dsos: FxHashSet<u32>,
     available_dsos: FxHashSet<u32>,
-    unresolved: FxHashMap<&'static [u8], Demand>,
-    available_regular_defs: FxHashSet<&'static [u8]>,
+    unresolved: FxHashMap<&'link [u8], Demand>,
+    available_regular_defs: FxHashSet<&'link [u8]>,
 }
 
 #[derive(Default)]
-struct RegularSchedule {
-    events: Vec<(usize, RegularEvent)>,
+struct RegularSchedule<'link> {
+    events: Vec<(usize, RegularEvent<'link>)>,
     next: usize,
     scheduled_definitions: FxHashSet<u32>,
     definitions: BinaryHeap<Reverse<(usize, u32)>>,
 }
 
-pub(super) fn select_needed(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+pub(super) fn select_needed<'link>(
+    files: &[FileRef<'link>],
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],
@@ -104,14 +104,14 @@ fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<u32> {
         .collect()
 }
 
-fn collect_initial_demands(
-    resolution: &Resolution,
+fn collect_initial_demands<'link>(
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],
     naked_dynamic_imports: &[u32],
-    state: &mut DemandState,
-    schedule: &mut RegularSchedule,
+    state: &mut DemandState<'link>,
+    schedule: &mut RegularSchedule<'link>,
 ) {
     for &global_index in import_order {
         let global = &resolution.globals[global_index as usize];
@@ -171,12 +171,12 @@ fn collect_initial_demands(
     }
 }
 
-fn collect_history_events(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+fn collect_history_events<'link>(
+    files: &[FileRef<'link>],
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
-    schedule: &mut RegularSchedule,
+    schedule: &mut RegularSchedule<'link>,
 ) {
     // Final resolution forgets definitions and references displaced by a
     // later winner. --as-needed still needs their original input positions.
@@ -309,12 +309,12 @@ fn mark_referenced_dso_definitions(
     }
 }
 
-fn collect_common_positions(
-    files: &[FileRef],
-    resolution: &Resolution,
+fn collect_common_positions<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
     common_globals: &FxHashSet<u32>,
-    events: &mut Vec<(usize, RegularEvent)>,
+    events: &mut Vec<(usize, RegularEvent<'link>)>,
 ) {
     if common_globals.is_empty() {
         return;
@@ -338,10 +338,10 @@ fn collect_common_positions(
     }
 }
 
-fn collect_nonpositional_common(
-    dsos: &[bald_dynamic::SharedObject],
+fn collect_nonpositional_common<'link>(
+    dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution,
-    state: &mut DemandState,
+    state: &mut DemandState<'link>,
 ) {
     for dso in dsos {
         for name in dso.defs.keys() {
@@ -356,13 +356,13 @@ fn collect_nonpositional_common(
     }
 }
 
-fn walk_occurrences(
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+fn walk_occurrences<'link>(
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
     identities: &[u32],
-    state: &mut DemandState,
-    schedule: &mut RegularSchedule,
+    state: &mut DemandState<'link>,
+    schedule: &mut RegularSchedule<'link>,
 ) {
     for (index, dso) in dsos.iter().enumerate() {
         let position = opts
@@ -390,11 +390,11 @@ fn walk_occurrences(
     }
 }
 
-fn apply_regular_before(
+fn apply_regular_before<'link>(
     before: usize,
     dsos: &[bald_dynamic::SharedObject],
-    state: &mut DemandState,
-    schedule: &mut RegularSchedule,
+    state: &mut DemandState<'link>,
+    schedule: &mut RegularSchedule<'link>,
 ) {
     while schedule.next < schedule.events.len() && schedule.events[schedule.next].0 < before {
         apply_regular_event(schedule.events[schedule.next].1, dsos, state);
@@ -402,10 +402,10 @@ fn apply_regular_before(
     }
 }
 
-fn apply_regular_event(
-    event: RegularEvent,
+fn apply_regular_event<'link>(
+    event: RegularEvent<'link>,
     dsos: &[bald_dynamic::SharedObject],
-    state: &mut DemandState,
+    state: &mut DemandState<'link>,
 ) {
     match event {
         RegularEvent::Demand(name, diagnostic) => {
@@ -447,11 +447,11 @@ fn apply_regular_event(
     }
 }
 
-fn apply_definitions_before(
+fn apply_definitions_before<'link>(
     before: usize,
     dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
-    state: &mut DemandState,
+    resolution: &Resolution<'link>,
+    state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule,
 ) {
     while schedule
@@ -510,14 +510,14 @@ fn retain_direct_dso(
     });
 }
 
-fn record_strong_references(
+fn record_strong_references<'link>(
     dso_index: usize,
     dso_position: usize,
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
-    state: &mut DemandState,
-    schedule: &mut RegularSchedule,
+    state: &mut DemandState<'link>,
+    schedule: &mut RegularSchedule<'link>,
 ) {
     let dso = &dsos[dso_index];
     let has_unseen_dependency = dso.refs.iter().any(|candidate| {
@@ -548,13 +548,13 @@ fn record_strong_references(
     }
 }
 
-fn regular_definition_available(
+fn regular_definition_available<'link>(
     name: &[u8],
     dso_position: usize,
-    resolution: &Resolution,
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
-    state: &mut DemandState,
-    schedule: &mut RegularSchedule,
+    state: &mut DemandState<'link>,
+    schedule: &mut RegularSchedule<'link>,
 ) -> bool {
     if !opts.positional_input_order {
         return resolution.lookup(name).is_some_and(|global| {
@@ -597,11 +597,11 @@ fn regular_definition_available(
     }
 }
 
-fn finish_regular_events(
+fn finish_regular_events<'link>(
     dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
-    state: &mut DemandState,
-    schedule: &mut RegularSchedule,
+    resolution: &Resolution<'link>,
+    state: &mut DemandState<'link>,
+    schedule: &mut RegularSchedule<'link>,
 ) {
     apply_regular_before(usize::MAX, dsos, state, schedule);
     // An event at usize::MAX is still a real event, whereas the positional

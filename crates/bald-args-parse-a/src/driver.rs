@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
-    arg: &'static str,
+    arg: &str,
     argv: &mut I,
     state: &mut ParseState,
 ) -> Result<bool> {
@@ -103,7 +103,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         "-all_load" => state.input.whole_archive = true,
         // A library whose absence at runtime is tolerated.
         "-weak_library" => state.input.inputs.push(Input {
-            kind: InputKind::File(next("-weak_library")?),
+            kind: InputKind::File(next("-weak_library")?.into()),
             direct: false,
             as_needed: state.input.as_needed,
             weak: true,
@@ -132,7 +132,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         "-force_load" => {
             let p = next("-force_load")?;
             state.input.inputs.push(Input {
-                kind: InputKind::File(p),
+                kind: InputKind::File(p.into()),
                 direct: false,
                 as_needed: state.input.as_needed,
                 weak: false,

@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use bald_input_cache_format::MergeScanSec;
 use bald_input_cache_state::CacheRef;
 use bald_input_cache_store::record_mergescan_batch;
-use bald_input_storage::arena_slice_sparse_prefault;
+use bald_input_storage::{LinkStorage, arena_slice_sparse_prefault};
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_core::*;
@@ -20,20 +20,21 @@ use bald_layout_merge_types::{MergeFrag, MergeWrite};
 /// The SHF_MERGE fragment scan, runnable ahead of binning (opaque: the
 /// fragment tables are keyed to the merge-input order both sides derive
 /// identically from the classification pre-pass).
-pub struct Prescanned {
+pub struct Prescanned<'link> {
     pub merge_inputs: Vec<(u32, u32)>,
-    pub dedup: PreDedup,
+    pub dedup: PreDedup<'link>,
 }
 
 /// Scan AND dedup merge fragments from the pre-pass alone — for gc links
 /// this runs CONCURRENTLY with the gc mark. Its scan and initial dedup depend
 /// only on input contents; the completed mark is applied to those fragment
 /// maps later.
-pub fn prescan_merge(
-    cache_session: CacheRef<'_>,
-    files: &[FileRef],
+pub fn prescan_merge<'link>(
+    storage: &'link LinkStorage,
+    cache_session: CacheRef<'link>,
+    files: &[FileRef<'link>],
     pre: &PreClass,
-) -> Result<Prescanned> {
+) -> Result<Prescanned<'link>> {
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
@@ -42,8 +43,8 @@ pub fn prescan_merge(
             }
         }
     }
-    let scanned = scan_merge_sections_dispatch(cache_session, files, &merge_inputs)?;
-    let dedup = record_and_dedup(cache_session, files, &merge_inputs, scanned);
+    let scanned = scan_merge_sections_dispatch(storage, cache_session, files, &merge_inputs)?;
+    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned);
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -52,13 +53,14 @@ pub fn prescan_merge(
 
 /// `prescan_merge` using fragment scans prepared beside archive parsing when
 /// available. The global, order-sensitive dedup remains exactly where it was.
-pub fn prescan_merge_pipelined(
-    cache_session: CacheRef<'_>,
-    files: &[FileRef],
+pub fn prescan_merge_pipelined<'link>(
+    storage: &'link LinkStorage,
+    cache_session: CacheRef<'link>,
+    files: &[FileRef<'link>],
     pre: &PreClass,
     loaded_indices: &[usize],
-    pipeline: &MergePipeline,
-) -> Result<Prescanned> {
+    pipeline: &MergePipeline<'link>,
+) -> Result<Prescanned<'link>> {
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
@@ -68,13 +70,14 @@ pub fn prescan_merge_pipelined(
         }
     }
     let scanned = scan_merge_sections_dispatch_pipelined(
+        storage,
         cache_session,
         files,
         &merge_inputs,
         loaded_indices,
         pipeline,
     )?;
-    let dedup = record_and_dedup(cache_session, files, &merge_inputs, scanned);
+    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned);
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -85,12 +88,12 @@ pub fn prescan_merge_pipelined(
 /// drop the per-section cache-hit flags. Every caller of
 /// `scan_merge_sections` funnels through here, so the recording is always
 /// the batched (single lock pair) form.
-fn record_and_strip<const OFFSETS: usize>(
-    cache_session: CacheRef<'_>,
-    files: &[FileRef],
+fn record_and_strip<'link, const OFFSETS: usize>(
+    cache_session: CacheRef<'link>,
+    files: &[FileRef<'link>],
     merge_inputs: &[(u32, u32)],
-    scanned: ScannedSections<OFFSETS>,
-) -> DedupScans<OFFSETS> {
+    scanned: ScannedSections<'link, OFFSETS>,
+) -> DedupScans<'link, OFFSETS> {
     record_mergescan_batch(
         cache_session,
         merge_inputs.iter().zip(scanned.sections.iter()).map(
@@ -114,16 +117,18 @@ fn record_and_strip<const OFFSETS: usize>(
     }
 }
 
-pub fn record_and_dedup(
-    cache_session: CacheRef<'_>,
-    files: &[FileRef],
+pub fn record_and_dedup<'link>(
+    storage: &'link LinkStorage,
+    cache_session: CacheRef<'link>,
+    files: &[FileRef<'link>],
     merge_inputs: &[(u32, u32)],
-    scanned: ScannedSectionsAny,
-) -> PreDedup {
+    scanned: ScannedSectionsAny<'link>,
+) -> PreDedup<'link> {
     match scanned {
         ScannedSectionsAny::Small(scanned) => {
             let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
             PreDedup::Small(dedup_frags::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
+                storage,
                 files,
                 merge_inputs,
                 scans,
@@ -132,6 +137,7 @@ pub fn record_and_dedup(
         ScannedSectionsAny::Large(scanned) => {
             let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
             PreDedup::Large(dedup_frags::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
+                storage,
                 files,
                 merge_inputs,
                 scans,
@@ -149,11 +155,11 @@ pub fn record_and_dedup(
 /// by canonical output NAME is exactly the old by-output-section keying:
 /// `get_sec` interns purely by name, so name and outsec partition the
 /// fragments identically — offsets come out bit-identical.
-pub struct PreDedupN<const OFFSETS: usize> {
-    pub scanned: Vec<ScanSec<OFFSETS>>,
+pub struct PreDedupN<'link, const OFFSETS: usize> {
+    pub scanned: Vec<ScanSec<'link, OFFSETS>>,
     /// Canonical output names in first-occurrence (command-line) order —
     /// the same order the tail's get_sec calls intern them.
-    pub names: Vec<&'static [u8]>,
+    pub names: Vec<&'link [u8]>,
     /// First-seen (sh_flags, sh_type) per name — what get_sec creation saw.
     pub name_meta: Vec<(u64, u32)>,
     /// Max input alignment per name.
@@ -163,7 +169,7 @@ pub struct PreDedupN<const OFFSETS: usize> {
     pub representatives: Vec<u32>,
     /// Only whole-section representatives own a fragment table. Exact
     /// duplicates share that table after it has been rebased.
-    pub frag_tables: Vec<Option<&'static mut [MergeFrag]>>,
+    pub frag_tables: Vec<Option<&'link mut [MergeFrag]>>,
     pub shards: Vec<ShardDedup>,
     pub many_merge_frags: bool,
     /// Use the two-level u16/u32 fragment radix for the giant duplicate-heavy
@@ -180,9 +186,9 @@ pub struct ShardDedup {
     pub writes: Option<Vec<Vec<MergeWrite>>>,
 }
 
-pub enum PreDedup {
-    Small(PreDedupN<SMALL_MERGE_OFFSETS>),
-    Large(PreDedupN<LARGE_MERGE_OFFSETS>),
+pub enum PreDedup<'link> {
+    Small(PreDedupN<'link, SMALL_MERGE_OFFSETS>),
+    Large(PreDedupN<'link, LARGE_MERGE_OFFSETS>),
 }
 
 /// Phase 2 of SHF_MERGE dedup, minus anything that needs the outsec table:
@@ -193,18 +199,19 @@ pub enum PreDedup {
 /// functions of the input alone, not of scheduling. (A serial dedup here
 /// measured ~8M instructions on a 300-object -g C++ link — .debug_str
 /// duplicates the same mangled names in every object.)
-fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
-    files: &[FileRef],
+fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
     merge_inputs: &[(u32, u32)],
-    scans: DedupScans<OFFSETS>,
-) -> PreDedupN<OFFSETS> {
+    scans: DedupScans<'link, OFFSETS>,
+) -> PreDedupN<'link, OFFSETS> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let DedupScans {
         sections: scanned,
         representatives,
     } = scans;
     let nsec = merge_inputs.len();
-    let mut names: Vec<&'static [u8]> = Vec::new();
+    let mut names: Vec<&'link [u8]> = Vec::new();
     let mut name_meta: Vec<(u64, u32)> = Vec::new();
     let mut name_align: Vec<u64> = Vec::new();
     let mut sec_ni: Vec<u32> = Vec::with_capacity(nsec);
@@ -237,7 +244,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
     // The fragment tables don't depend on interning order — allocate them in
     // parallel; content shards fill them below. The old zero-fill of ~1MB of
     // MergeFrag slots was most of the old serial phase's time.
-    let mut frag_tables: Vec<Option<&'static mut [std::mem::MaybeUninit<MergeFrag>]>> = (0..nsec)
+    let mut frag_tables: Vec<Option<&'link mut [std::mem::MaybeUninit<MergeFrag>]>> = (0..nsec)
         .into_par_iter()
         .map(|si| {
             if representatives[si] as usize != si {
@@ -247,6 +254,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
             // destination sequentially without filling values that every
             // fragment write will replace.
             Some(arena_slice_sparse_prefault::<MergeFrag>(
+                storage,
                 scanned[si].0.len(),
             ))
         })
@@ -328,7 +336,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
     // SHARDS calls through `section_bytes` for a section whose fragments are
     // distributed across every shard. Phase 1 already validated every merge
     // input and the mappings live for the whole link.
-    let merge_data: Vec<&'static [u8]> = merge_inputs
+    let merge_data: Vec<&'link [u8]> = merge_inputs
         .iter()
         .map(|&(file_idx, shndx)| {
             files[file_idx as usize]
@@ -391,7 +399,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
             }
         })
         .collect();
-    let frag_tables: Vec<Option<&'static mut [MergeFrag]>> = frag_tables
+    let frag_tables: Vec<Option<&'link mut [MergeFrag]>> = frag_tables
         .into_iter()
         .map(|table| {
             table.map(|table| {

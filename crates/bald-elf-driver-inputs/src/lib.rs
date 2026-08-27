@@ -107,12 +107,12 @@ pub fn write_dependency_file(
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
 /// resolvable, and it is walked only when the check runs.
-pub fn check_shlib_undefined(
-    input_context: &InputContext<'_>,
+pub fn check_shlib_undefined<'link>(
+    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_>,
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &resolve::Resolution,
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
 ) -> Result<()> {
     use std::path::{Path, PathBuf};
@@ -145,7 +145,7 @@ pub fn check_shlib_undefined(
             .then_some(global.name)
         })
         .collect();
-    let mut open: Vec<(&'static [u8], &str)> = Vec::new();
+    let mut open: Vec<(&'link [u8], &str)> = Vec::new();
     for dso in dsos {
         if !retained.contains(dso.soname.as_bytes()) {
             continue;
@@ -244,7 +244,13 @@ pub fn check_shlib_undefined(
             continue;
         };
         let name = path.display().to_string();
-        let Ok(dep) = bald_dynamic::SharedObject::parse(name.clone(), &text, data, true) else {
+        let Ok(dep) = bald_dynamic::SharedObject::parse(
+            input_context.storage(),
+            name.clone(),
+            &text,
+            data,
+            true,
+        ) else {
             continue;
         };
         open.retain(|(sym, _)| !dep.defs.contains_key(sym));
@@ -276,9 +282,9 @@ pub fn check_shlib_undefined(
 /// rather than threaded into the fixpoint, because the fixpoint deliberately
 /// works in hashes: it has no names to match against, and giving it some
 /// would cost every link that never asked.
-pub fn expand_undefined_globs(
+pub fn expand_undefined_globs<'link>(
     args: &LinkArgs<'_>,
-    lazy_symbols: impl Iterator<Item = &'static [bald_input_types::LazySym]>,
+    lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
 ) -> Vec<String> {
     let mut out = args.undefined.clone();
     if args.undefined_glob.is_empty() {
@@ -318,7 +324,10 @@ pub fn expand_undefined_globs(
 /// pulling a library in at that point could extract members that change the
 /// fixpoint's own answer — a loop lld guards with a work list and bald does
 /// not have; it says so rather than half-obeying.
-pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result<Vec<Input>> {
+pub fn dependent_library_inputs<'link>(
+    args: &LinkArgs<'_>,
+    raw: &[RawInput<'link>],
+) -> Result<Vec<Input>> {
     if !args.dependent_libraries
         || !raw
             .iter()
@@ -326,8 +335,7 @@ pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result
     {
         return Ok(Vec::new());
     }
-    let mut named: Vec<&'static str> = Vec::new();
-    let mut seen: rustc_hash::FxHashSet<&str> = Default::default();
+    let mut named: Vec<String> = Vec::new();
     let mut from_member = false;
     for unit in raw {
         let obj = match unit {
@@ -349,13 +357,13 @@ pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result
                 if name.is_empty() {
                     continue;
                 }
-                let name: &'static str = match std::str::from_utf8(name) {
-                    Ok(s) => Box::leak(s.to_owned().into_boxed_str()),
+                let name = match std::str::from_utf8(name) {
+                    Ok(s) => s.to_owned(),
                     Err(_) => {
                         anyhow::bail!("{}: .deplibs holds a non-UTF-8 name", obj.name)
                     }
                 };
-                if seen.insert(name) {
+                if !named.contains(&name) {
                     named.push(name);
                 }
             }
@@ -365,16 +373,19 @@ pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result
     // A name the command line already carries is not added twice: `-lm`
     // beside an object asking for `m` is one library, in the position the
     // command line gave it.
-    let already = |name: &str| -> bool {
-        args.common.inputs.iter().any(|input| match &input.kind {
-            InputKind::Lib(lib) => lib == name,
-            InputKind::File(path) => std::path::Path::new(path).file_name().is_some_and(|f| {
-                let f = f.to_string_lossy();
-                f == name || f.starts_with(&format!("lib{name}."))
-            }),
-            _ => false,
-        })
-    };
+    let already =
+        |name: &str| -> bool {
+            args.common.inputs.iter().any(|input| match &input.kind {
+                InputKind::Lib(lib) => lib == name,
+                InputKind::File(path) => std::path::Path::new(path.as_ref())
+                    .file_name()
+                    .is_some_and(|f| {
+                        let f = f.to_string_lossy();
+                        f == name || f.starts_with(&format!("lib{name}."))
+                    }),
+                _ => false,
+            })
+        };
     Ok(named
         .into_iter()
         .filter(|name| !already(name))
@@ -382,7 +393,7 @@ pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result
             // An absolute or relative path is used as given; anything else
             // is a `-l` name.
             kind: if name.contains('/') {
-                InputKind::File(name)
+                InputKind::File(name.into())
             } else {
                 InputKind::Lib(name.to_string())
             },
@@ -399,10 +410,10 @@ pub fn dependent_library_inputs(args: &LinkArgs<'_>, raw: &[RawInput]) -> Result
 
 /// Expand the `.deplibs` requests of the objects just read and append them,
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
-pub fn append_dependent_libraries(
-    input_context: &InputContext<'_>,
+pub fn append_dependent_libraries<'link>(
+    input_context: &InputContext<'link>,
     args: &LinkArgs<'_>,
-    raw: &mut Vec<RawInput>,
+    raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
     let extra = dependent_library_inputs(args, raw)?;
     if extra.is_empty() {
@@ -412,7 +423,7 @@ pub fn append_dependent_libraries(
         for input in &extra {
             let what = match &input.kind {
                 InputKind::Lib(name) => format!("-l{name}"),
-                InputKind::File(path) => (*path).to_string(),
+                InputKind::File(path) => path.to_string(),
                 _ => continue,
             };
             eprintln!("bald: adding {what}, asked for through .deplibs");

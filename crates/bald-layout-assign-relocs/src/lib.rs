@@ -6,36 +6,38 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::*;
 use bald_elf_abi::{Rela, Sym};
-use bald_input_storage::par_collect_ok;
+use bald_input_storage::{LinkStorage, aligned_copy, par_collect_ok};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::*;
 use bald_resolve_types::Resolution;
 
-pub struct EmitRelocInputs<'a> {
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
+pub struct EmitRelocInputs<'a, 'link> {
+    pub storage: &'link LinkStorage,
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
     pub deletions: &'a Deletions,
     pub emit_reloc_secs: &'a [(u32, u32, usize)],
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [u32],
     pub sec_shndx: &'a [u16],
-    pub local_chunks: &'a [SymChunk],
-    pub local_idxs: &'a [&'static [u32]],
+    pub local_chunks: &'a [SymChunk<'link>],
+    pub local_idxs: &'a [&'link [u32]],
     pub global_present: &'a [bool],
-    pub placements: &'a [&'static mut [Placement]],
-    pub merge: &'a [FragMap],
+    pub placements: &'a [&'link mut [Placement]],
+    pub merge: &'a [FragMap<'link>],
 }
 
 #[derive(Default)]
-pub struct EmitRelocOutput {
+pub struct EmitRelocOutput<'link> {
     pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
-    pub section_syms: Option<Vec<(Sym, &'static [u8])>>,
+    pub section_syms: Option<Vec<(Sym, &'link [u8])>>,
 }
 
-pub fn build(inputs: EmitRelocInputs<'_>) -> Result<EmitRelocOutput> {
+pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutput<'link>> {
     let EmitRelocInputs {
+        storage,
         files,
         resolution,
         deletions,
@@ -62,7 +64,7 @@ pub fn build(inputs: EmitRelocInputs<'_>) -> Result<EmitRelocOutput> {
         let osec = &outsecs[i as usize];
         osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
     };
-    let section_syms: Vec<(Sym, &'static [u8])> = order
+    let section_syms: Vec<(Sym, &'link [u8])> = order
         .iter()
         .filter(|&&i| named_sec(i))
         .map(|&i| {
@@ -77,7 +79,7 @@ pub fn build(inputs: EmitRelocInputs<'_>) -> Result<EmitRelocOutput> {
                 },
                 // Named, as ld names them: a reader showing a relocation
                 // against a section should print the section.
-                outsecs[i as usize].name,
+                aligned_copy(storage, &outsecs[i as usize].name),
             )
         })
         .collect();

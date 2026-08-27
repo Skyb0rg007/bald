@@ -16,7 +16,7 @@ pub(crate) enum Kind {
 }
 
 #[inline(always)]
-pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result<()> {
+pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput {
         job,
         obj,

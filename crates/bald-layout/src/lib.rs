@@ -5,6 +5,7 @@
 use anyhow::{Result, bail};
 
 use bald_elf::*;
+use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_assign::assign_addresses;
 #[cfg(test)]
@@ -23,11 +24,12 @@ pub type SectionFold = (InputSectionId, InputSectionId);
 
 /// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
-pub struct LayoutInputs<'a> {
-    pub files: &'a [FileRef],
-    pub dsos: &'a [bald_dynamic::SharedObject],
+pub struct LayoutInputs<'a, 'opts, 'link> {
+    pub storage: &'link LinkStorage,
+    pub files: &'a [FileRef<'link>],
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
-    pub options: &'a Options<'a>,
+    pub options: &'a Options<'opts>,
     pub merge_roots: Option<&'a [MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
@@ -42,13 +44,13 @@ pub struct LayoutInputs<'a> {
 /// single `compute_inner` call, byte-for-byte the same code as before RELR;
 /// the size hint rides out-of-band in `opts.relr_hint` so the hot
 /// `LayoutInputs` shared across those passes stays immutable.
-pub fn compute(
+pub fn compute<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    inputs: LayoutInputs<'_>,
-    resolution: &mut Resolution,
-    pre: Option<bald_layout_bin_types::PreLayout>,
-) -> Result<Layout> {
+    cache: bald_input_cache_state::CacheRef<'link>,
+    inputs: LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+) -> Result<Layout<'link>> {
     let l0 = compute_inner(diagnostics, cache, &inputs, resolution, pre)?;
     let LayoutInputs {
         files,
@@ -70,13 +72,13 @@ pub fn compute(
     l1
 }
 
-fn compute_inner(
+fn compute_inner<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    inputs: &LayoutInputs<'_>,
-    resolution: &mut Resolution,
-    pre: Option<bald_layout_bin_types::PreLayout>,
-) -> Result<Layout> {
+    cache: bald_input_cache_state::CacheRef<'link>,
+    inputs: &LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+) -> Result<Layout<'link>> {
     let LayoutInputs {
         files,
         options: opts,
@@ -151,13 +153,13 @@ fn compute_inner(
 /// only removes bytes, which can only enable more), so it converges quickly;
 /// the fast path already produced a correct unrelaxed layout, returned as-is
 /// when nothing relaxes.
-fn relax_layout(
+fn relax_layout<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    inputs: &LayoutInputs<'_>,
-    resolution: &mut Resolution,
-    unrelaxed: Layout,
-) -> Result<Layout> {
+    cache: bald_input_cache_state::CacheRef<'link>,
+    inputs: &LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    unrelaxed: Layout<'link>,
+) -> Result<Layout<'link>> {
     // ICF folding is not supported on RISC-V; keep re-layout passes explicitly
     // fold-free rather than relying on the caller's current architecture gate.
     let inputs = LayoutInputs {
@@ -192,16 +194,17 @@ fn relax_layout(
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
 /// given per-boundary slot counts (present only while resolving out-of-range
 /// branches; the fast path passes None and adds nothing).
-fn build(
+fn build<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'_>,
-    inputs: &LayoutInputs<'_>,
-    resolution: &mut Resolution,
+    cache: bald_input_cache_state::CacheRef<'link>,
+    inputs: &LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
-    pre: Option<bald_layout_bin_types::PreLayout>,
-) -> Result<Layout> {
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+) -> Result<Layout<'link>> {
     let LayoutInputs {
+        storage,
         files,
         dsos,
         discarded,
@@ -210,6 +213,7 @@ fn build(
         folds,
     } = *inputs;
     let bin_inputs = bald_layout_bin::BinInputs {
+        storage,
         diagnostics,
         cache,
         files,
@@ -236,6 +240,7 @@ fn build(
                 Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(c),
                 Some(bald_layout_bin_types::PreLayout::Pre(p, prescan)) => {
                     bald_layout_bin_core::bin_core(
+                        storage,
                         cache,
                         files,
                         discarded,
@@ -246,7 +251,7 @@ fn build(
                     )
                 }
                 None => bald_layout_bin_core::bin_core(
-                    cache, files, discarded, opts, deletions, None, None,
+                    storage, cache, files, discarded, opts, deletions, None, None,
                 ),
             },
             || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, opts),
@@ -345,6 +350,7 @@ fn build(
     }
     assign_addresses(
         bald_layout_assign::AssignInputs {
+            storage,
             diagnostics,
             files,
             options: opts,

@@ -18,15 +18,15 @@ use crate::{CopyRequest, EarlyDigest};
 
 const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
 
-struct JobWriter<'a> {
-    files: &'a [FileRef],
-    resolution: &'a Resolution,
-    layout: &'a Layout,
+struct JobWriter<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    layout: &'a Layout<'link>,
     error: &'a Mutex<Option<anyhow::Error>>,
     output_base: usize,
 }
 
-impl JobWriter<'_> {
+impl JobWriter<'_, '_> {
     fn run(&self, job: &Job, gap: Option<(u32, u32)>) {
         if let Some((lead, trail)) = gap {
             unsafe {
@@ -79,13 +79,13 @@ impl JobWriter<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct MergeWriter<'a> {
-    layout: &'a Layout,
+struct MergeWriter<'a, 'link> {
+    layout: &'a Layout<'link>,
     output_base: usize,
     early_digest: Option<EarlyDigest<'a>>,
 }
 
-impl MergeWriter<'_> {
+impl MergeWriter<'_, '_> {
     fn write(self, split: bool) {
         let split_chunk = split.then_some(4096usize);
         self.layout.merge_writes.par_iter().for_each(|group| {
@@ -129,14 +129,14 @@ impl MergeWriter<'_> {
     }
 }
 
-struct OrderedCopy<'a, 'writer> {
+struct OrderedCopy<'a, 'writer, 'link> {
     jobs: &'a [Job],
     spans: &'a [(u32, u32, u32)],
-    writer: &'writer JobWriter<'a>,
-    merge: MergeWriter<'a>,
+    writer: &'writer JobWriter<'a, 'link>,
+    merge: MergeWriter<'a, 'link>,
 }
 
-impl OrderedCopy<'_, '_> {
+impl OrderedCopy<'_, '_, '_> {
     fn run(self, chunk_bytes: u64, overlap_merge: bool) {
         let mut pieces = Vec::<(usize, usize, usize)>::new();
         let mut span_piece_counts = Vec::with_capacity(self.spans.len());
@@ -219,7 +219,7 @@ impl OrderedCopy<'_, '_> {
 }
 
 pub(super) fn run(
-    request: &CopyRequest<'_>,
+    request: &CopyRequest<'_, '_>,
     copy_error: &Mutex<Option<anyhow::Error>>,
     output_base: usize,
     output_len: usize,
@@ -264,7 +264,7 @@ pub(super) fn run(
 }
 
 pub(super) fn write_retained_merge(
-    layout: &Layout,
+    layout: &Layout<'_>,
     output_base: usize,
     early_digest: Option<EarlyDigest<'_>>,
     split: bool,
@@ -291,7 +291,7 @@ fn validate_jobs(jobs: &[Job], output_len: usize) -> Result<()> {
     Ok(())
 }
 
-fn should_overlap_merge(layout: &Layout, mode: crate::CopyMode, output_len: usize) -> bool {
+fn should_overlap_merge(layout: &Layout<'_>, mode: crate::CopyMode, output_len: usize) -> bool {
     let retained_writes = layout
         .merge_writes
         .iter()
@@ -306,13 +306,13 @@ fn should_overlap_merge(layout: &Layout, mode: crate::CopyMode, output_len: usiz
 
 fn run_fresh(
     cache_ref: cache::CacheRef<'_>,
-    writer: &JobWriter<'_>,
-    merge: MergeWriter<'_>,
+    writer: &JobWriter<'_, '_>,
+    merge: MergeWriter<'_, '_>,
     overlap_merge: bool,
 ) {
     let run = || {
         let record = cache_ref.is_some();
-        let run_file = |file_index: usize, object: FileRef| {
+        let run_file = |file_index: usize, object: FileRef<'_>| {
             let mut file_jobs = Vec::new();
             for (section_index, section) in object.sections.iter().enumerate() {
                 let placement = &writer.layout.placements[file_index][section_index];

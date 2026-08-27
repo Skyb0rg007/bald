@@ -13,6 +13,7 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-options = { path = "../bald-layout-options" }

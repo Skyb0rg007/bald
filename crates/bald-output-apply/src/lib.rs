@@ -47,13 +47,13 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
 /// for the copy, so fetching again here would double the `section_bytes`
 /// calls). Relaxation decisions must look at these, not output bytes that
 /// other relocations may have touched.
-pub fn apply_relocations(
+pub fn apply_relocations<'link>(
     job: &Job,
     dst: &mut [u8],
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    layout: &Layout,
-    src: &'static [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &Layout<'link>,
+    src: &'link [u8],
 ) -> Result<()> {
     // riscv64 processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
@@ -82,13 +82,13 @@ pub fn apply_relocations(
     }
 }
 
-fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: bool>(
+fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const X86: bool>(
     job: &Job,
     dst: &mut [u8],
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    layout: &Layout,
-    src: &'static [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &Layout<'link>,
+    src: &'link [u8],
 ) -> Result<()> {
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;

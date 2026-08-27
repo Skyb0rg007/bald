@@ -122,7 +122,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 continue;
             }
             let bytes = {
-                let d: &'static [u8] = obj.data;
+                let d = obj.data;
                 &d[sec.offset as usize..sec.offset as usize + sec.size as usize]
             };
             let mut at = 0u64;
@@ -186,8 +186,8 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             // Taken from the object's own mapping rather than through
             // `section_bytes`, whose result borrows the SECTION — which is
             // mutated below. Nothing has rewritten a section this early.
-            let data: &'static [u8] = obj.data;
-            let holder: &'static [u8] = {
+            let data = obj.data;
+            let holder = {
                 let sec = &old[si];
                 if sec.is_zerofill() || sec.size == 0 {
                     &[]

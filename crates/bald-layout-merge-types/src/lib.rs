@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use bald_elf::*;
+use bald_input_storage::LinkStorage;
 
 /// A relocation root for one input fragment of an SHF_MERGE section.
 ///
@@ -18,7 +19,7 @@ pub struct MergeRoot {
 }
 
 pub struct OutputSection {
-    pub name: &'static [u8],
+    pub name: Box<[u8]>,
     pub flags: u64,
     pub sh_type: u32,
     pub align: u64,
@@ -70,8 +71,8 @@ pub struct MergeFrag {
     pub owned: bool,
 }
 
-/// One already-deduplicated SHF_MERGE copy. The source mapping is leaked for
-/// the life of the link, and distinct records own disjoint output ranges.
+/// One already-deduplicated SHF_MERGE copy. Link storage retains the source
+/// mapping, and distinct records own disjoint output ranges.
 #[derive(Clone, Copy)]
 pub struct MergeWrite {
     src: *const u8,
@@ -79,8 +80,8 @@ pub struct MergeWrite {
     pub len: u32,
 }
 
-// Input mappings are immutable and live for the whole process. The writer
-// only reads `src`, while dedup guarantees disjoint destination ranges.
+// Input mappings are immutable and retained through output writing. The
+// writer only reads `src`, while dedup guarantees disjoint destinations.
 unsafe impl Send for MergeWrite {}
 unsafe impl Sync for MergeWrite {}
 
@@ -90,8 +91,9 @@ impl MergeWrite {
     }
 
     #[inline]
-    pub fn bytes(&self) -> &'static [u8] {
-        // SAFETY: constructed from a range inside a leaked input mapping.
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: constructed from a range inside an input mapping retained
+        // for at least as long as the layout containing this record.
         unsafe { std::slice::from_raw_parts(self.src, self.len as usize) }
     }
 
@@ -155,21 +157,82 @@ pub struct MergeWriteGroup {
 pub const FRAG_BUCKET_SHIFT: u32 = 6;
 
 #[derive(Clone, Copy)]
-pub struct PreparedOffsetMap {
+pub struct PreparedOffsetMap<'link> {
     /// Wide `u32` slots or compact `u16` fine slots, retained as bytes so
     /// both representations keep one equally-sized inline slice descriptor.
-    slots: &'static [u8],
-    /// Zero for wide slots; otherwise the address of the leaked compact u32
+    slots: &'link [u8],
+    /// Zero for wide slots; otherwise the address of the retained compact u32
     /// block-base table. Keeping this as a sentinel pointer makes the hot
     /// descriptor 24 bytes rather than adding another fat slice.
     coarse: usize,
 }
 
-pub struct FragMap {
+union BucketSlot<'link> {
+    storage: &'link LinkStorage,
+    prepared: std::mem::ManuallyDrop<PreparedOffsetMap<'link>>,
+}
+
+/// One-time radix storage without enlarging the relocation-hot `FragMap`.
+///
+/// Before initialization the slot carries the link owner needed by the cold
+/// builder. `Once` gives its initializer exclusive access, which lets the
+/// builder overwrite those same bytes with the prepared radix. Afterward hot
+/// lookups read only the radix; the owner already retains all of its arrays.
+struct LinkBucket<'link> {
+    once: std::sync::Once,
+    slot: std::cell::UnsafeCell<BucketSlot<'link>>,
+}
+
+impl<'link> LinkBucket<'link> {
+    fn new(storage: &'link LinkStorage) -> Self {
+        Self {
+            once: std::sync::Once::new(),
+            slot: std::cell::UnsafeCell::new(BucketSlot { storage }),
+        }
+    }
+
+    #[inline]
+    fn get(&self) -> Option<PreparedOffsetMap<'link>> {
+        self.once.is_completed().then(|| {
+            // SAFETY: a completed Once has published the prepared member.
+            unsafe { *(&*(*self.slot.get()).prepared) }
+        })
+    }
+
+    #[inline]
+    fn get_or_init(
+        &self,
+        build: impl FnOnce(&'link LinkStorage) -> PreparedOffsetMap<'link>,
+    ) -> PreparedOffsetMap<'link> {
+        self.once.call_once(|| {
+            // SAFETY: `Once` runs this closure at most once and publishes its
+            // writes before any caller returns. Until this closure overwrites
+            // the union, `new` initialized its `storage` member.
+            let storage = unsafe { (*self.slot.get()).storage };
+            let prepared = build(storage);
+            unsafe {
+                (*self.slot.get()).prepared = std::mem::ManuallyDrop::new(prepared);
+            }
+        });
+        // SAFETY: returning from `call_once` observes the initialized member.
+        unsafe { *(&*(*self.slot.get()).prepared) }
+    }
+}
+
+// Once serializes the only write; afterward the slot contains an immutable,
+// Copy descriptor whose referenced storage is retained for `'link`.
+unsafe impl Sync for LinkBucket<'_> {}
+
+const _: [(); std::mem::size_of::<std::sync::OnceLock<PreparedOffsetMap<'static>>>()] =
+    [(); std::mem::size_of::<LinkBucket<'static>>()];
+const _: [(); std::mem::align_of::<std::sync::OnceLock<PreparedOffsetMap<'static>>>()] =
+    [(); std::mem::align_of::<LinkBucket<'static>>()];
+
+pub struct FragMap<'link> {
     pub outsec: u32,
     /// Fragments in input order, arena-backed (one table per mergeable
     /// input section, alive for the rest of the link).
-    frags: &'static [MergeFrag],
+    frags: &'link [MergeFrag],
     /// False when this input is an exact whole-section duplicate sharing the
     /// first occurrence's fragment table. Offset mapping is identical, but
     /// only the representative may emit bytes.
@@ -191,29 +254,39 @@ pub struct FragMap {
     /// merge symbols resolve through the precomputed value table) would
     /// pay the build for nothing — measured +7M instructions on the mold
     /// link when this was built eagerly.
-    bucket: std::sync::OnceLock<PreparedOffsetMap>,
+    bucket: LinkBucket<'link>,
 }
 
-impl FragMap {
-    pub fn new(outsec: u32, frags: &'static [MergeFrag], compact_bucket: bool) -> Self {
+impl<'link> FragMap<'link> {
+    pub fn new(
+        storage: &'link LinkStorage,
+        outsec: u32,
+        frags: &'link [MergeFrag],
+        compact_bucket: bool,
+    ) -> Self {
         assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
             whole_owner: true,
             compact_bucket,
-            bucket: std::sync::OnceLock::new(),
+            bucket: LinkBucket::new(storage),
         }
     }
 
-    pub fn alias(outsec: u32, frags: &'static [MergeFrag], compact_bucket: bool) -> Self {
+    pub fn alias(
+        storage: &'link LinkStorage,
+        outsec: u32,
+        frags: &'link [MergeFrag],
+        compact_bucket: bool,
+    ) -> Self {
         assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
             whole_owner: false,
             compact_bucket,
-            bucket: std::sync::OnceLock::new(),
+            bucket: LinkBucket::new(storage),
         }
     }
 
@@ -223,7 +296,7 @@ impl FragMap {
     }
 
     #[inline]
-    pub fn fragments(&self) -> &'static [MergeFrag] {
+    pub fn fragments(&self) -> &'link [MergeFrag] {
         self.frags
     }
 
@@ -249,9 +322,9 @@ impl FragMap {
     /// that already caches this `FragMap` may retain the returned descriptor
     /// and avoid probing the `OnceLock` again for every lookup.
     #[inline]
-    pub fn prepare_offset_map(&self) -> PreparedOffsetMap {
+    pub fn prepare_offset_map(&self) -> PreparedOffsetMap<'link> {
         match self.bucket.get() {
-            Some(&b) => b,
+            Some(bucket) => bucket,
             None => self.build_bucket(),
         }
     }
@@ -265,7 +338,7 @@ impl FragMap {
     #[inline]
     pub unsafe fn map_offset_prepared(
         &self,
-        bucket: PreparedOffsetMap,
+        bucket: PreparedOffsetMap<'link>,
         in_off: u64,
     ) -> Result<u64> {
         // The index is built once per merge section and read millions of
@@ -287,7 +360,7 @@ impl FragMap {
         // bucket entry is a fragment index written by `build_bucket`.
         debug_assert!(bucket_len != 0 && !self.frags.is_empty());
         // SAFETY: `b` is clamped to the non-empty slot table. A compact map
-        // leaks both allocations when it is built, and its coarse table has
+        // retains both allocations when it is built, and its coarse table has
         // one entry for every (possibly partial) group of 256 fine slots.
         let start = unsafe {
             if compact {
@@ -329,8 +402,8 @@ impl FragMap {
 
     #[cold]
     #[inline(never)]
-    fn build_bucket(&self) -> PreparedOffsetMap {
-        *self.bucket.get_or_init(|| {
+    fn build_bucket(&self) -> PreparedOffsetMap<'link> {
+        self.bucket.get_or_init(|storage| {
             let Some(last) = self.frags.last() else {
                 return PreparedOffsetMap {
                     slots: &[],
@@ -374,8 +447,8 @@ impl FragMap {
                     fine.set_len(nb);
                     coarse.set_len(nc);
                 }
-                let fine = Vec::leak(fine);
-                let coarse = Vec::leak(coarse);
+                let fine = storage.retain(fine).as_slice();
+                let coarse = storage.retain(coarse).as_slice();
                 return PreparedOffsetMap {
                     slots: bytemuck::cast_slice(fine),
                     coarse: coarse.as_ptr() as usize,
@@ -406,7 +479,7 @@ impl FragMap {
             // SAFETY: the loop writes each of the `nb` spare slots exactly once.
             unsafe { bucket.set_len(nb) };
             PreparedOffsetMap {
-                slots: bytemuck::cast_slice(Vec::leak(bucket)),
+                slots: bytemuck::cast_slice(storage.retain(bucket).as_slice()),
                 coarse: 0,
             }
         })
@@ -427,6 +500,7 @@ pub fn align_up(v: u64, align: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{FragMap, MergeFrag};
+    use bald_input_storage::LinkStorage;
 
     #[test]
     fn compact_fragment_radix_matches_wide_across_blocks() {
@@ -441,8 +515,11 @@ mod tests {
                 owned: true,
             })
             .collect();
-        let wide = FragMap::new(0, Box::leak(frags.clone().into_boxed_slice()), false);
-        let compact = FragMap::new(0, Box::leak(frags.into_boxed_slice()), true);
+        let storage = LinkStorage::new();
+        let wide_frags = storage.retain(frags.clone()).as_slice();
+        let compact_frags = storage.retain(frags).as_slice();
+        let wide = FragMap::new(&storage, 0, wide_frags, false);
+        let compact = FragMap::new(&storage, 0, compact_frags, true);
 
         for offset in 0..70_000u64 {
             assert_eq!(

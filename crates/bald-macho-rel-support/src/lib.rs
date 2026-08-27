@@ -273,7 +273,7 @@ pub fn append_debug_map(
 
 pub struct OutputSpec<'a> {
     pub output: &'a Path,
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub arch: Arch,
     pub platform_version: (u32, u32, u32),
     pub out: &'a mut [OutSect],

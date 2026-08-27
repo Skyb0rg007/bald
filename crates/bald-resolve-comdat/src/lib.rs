@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use bald_input_storage::{ArenaAlloc, par_collect_ok};
+use bald_input_storage::{ArenaAlloc, LinkStorage, par_collect_ok};
 use bald_input_types::FileRef;
 use bald_resolve_types::{NSHARDS, same_name};
 
@@ -14,7 +14,10 @@ use bald_resolve_types::{NSHARDS, same_name};
 /// can own a group — mold's ordering lesson) and before layout.
 ///
 /// Returns, for each file, an optional per-section discard mask.
-pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
+pub fn dedup_comdats<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+) -> Result<Vec<Option<Vec<bool>>>> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
         return dedup_linkonce(files, (0..files.len()).map(|_| None).collect());
@@ -33,7 +36,7 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
     // Parse already built each file's stable shard partition while its group
     // descriptors were hot; this phase only streams the selected ranges.
     // losers keep their content slice for the mask fill.
-    let losers: Vec<Vec<(u32, &'static [u32])>> = (0..NSHARDS)
+    let losers: Vec<Vec<(u32, &'link [u32])>> = (0..NSHARDS)
         .into_par_iter()
         .map(|sh| {
             // The occurrences routed to this shard bound the distinct
@@ -47,8 +50,8 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
                 .map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize)
                 .sum();
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
-                hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc);
-            let mut lost: Vec<(u32, &'static [u32])> = Vec::new();
+                hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
+            let mut lost: Vec<(u32, &'link [u32])> = Vec::new();
             for (fi, obj) in files.iter().enumerate() {
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
@@ -74,7 +77,7 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
     // Phase B: regroup losers per file (serial, small), then fill each
     // file's discard mask in parallel. Member indices are validated here,
     // for losing groups only — exactly the serial scan's behavior.
-    let mut per_file_lost: Vec<Vec<&'static [u32]>> = vec![Vec::new(); files.len()];
+    let mut per_file_lost: Vec<Vec<&'link [u32]>> = vec![Vec::new(); files.len()];
     for l in &losers {
         for &(fi, content) in l {
             per_file_lost[fi as usize].push(content);
@@ -105,8 +108,8 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
     .and_then(|masks| dedup_linkonce(files, masks))
 }
 
-type LinkonceSection = (u32, &'static [u8]);
-type FileLinkonceSections = (usize, Vec<LinkonceSection>);
+type LinkonceSection<'link> = (u32, &'link [u8]);
+type FileLinkonceSections<'link> = (usize, Vec<LinkonceSection<'link>>);
 
 /// `.gnu.linkonce.*`: COMDAT before there were section groups.
 ///
@@ -119,8 +122,8 @@ type FileLinkonceSections = (usize, Vec<LinkonceSection>);
 /// The gate is one substring search per object over its section-name table —
 /// a few hundred bytes, and negative for everything a current compiler
 /// emits — so a link with no such section pays that and nothing else.
-fn dedup_linkonce(
-    files: &[FileRef],
+fn dedup_linkonce<'link>(
+    files: &[FileRef<'link>],
     mut masks: Vec<Option<Vec<bool>>>,
 ) -> Result<Vec<Option<Vec<bool>>>> {
     const PREFIX: &[u8] = b".gnu.linkonce.";
@@ -132,12 +135,12 @@ fn dedup_linkonce(
     if files.iter().all(|obj| !obj.has_linkonce) {
         return Ok(masks);
     }
-    let found: Vec<FileLinkonceSections> = files
+    let found: Vec<FileLinkonceSections<'link>> = files
         .par_iter()
         .enumerate()
         .filter(|(_, obj)| obj.has_linkonce)
         .map(|(fi, obj)| {
-            let hits: Vec<LinkonceSection> = obj
+            let hits: Vec<LinkonceSection<'link>> = obj
                 .sections
                 .iter()
                 .enumerate()
@@ -151,7 +154,7 @@ fn dedup_linkonce(
         .collect();
     // Few objects, few sections each: the first occurrence in command-line
     // order owns the name, exactly as with a group signature.
-    let mut seen: FxHashSet<&'static [u8]> = FxHashSet::default();
+    let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
     for (fi, hits) in found {
         for (shndx, name) in hits {
             let shndx = shndx as usize;

@@ -201,7 +201,7 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
 /// whose arm is double-dash needs the reverse. Getting a name into the wrong
 /// list turns a working option into "unknown flag", so the test that walks
 /// lld's whole `--help` guards this.
-pub fn canonical_option(arg: &'static str) -> Option<&'static str> {
+pub fn canonical_option(arg: &str) -> Option<String> {
     /// Arms spelled with ONE dash: fold `--x` down to `-x`.
     const TO_SINGLE: &[&str] = &[
         "Bstatic",
@@ -279,13 +279,11 @@ pub fn canonical_option(arg: &'static str) -> Option<&'static str> {
         } else {
             TO_SINGLE.contains(&name)
         };
-        return fold.then(|| &*String::leak(format!("-{rest}")));
+        return fold.then(|| format!("-{rest}"));
     }
     let rest = arg.strip_prefix('-')?;
     let name = rest.split('=').next().unwrap_or(rest);
-    TO_DOUBLE
-        .contains(&name)
-        .then(|| &*String::leak(format!("--{rest}")))
+    TO_DOUBLE.contains(&name).then(|| format!("--{rest}"))
 }
 
 pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {

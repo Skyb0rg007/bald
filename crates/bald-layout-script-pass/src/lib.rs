@@ -36,7 +36,7 @@ pub fn assign(
     // Per output section, the script command an orphan sits after (see
     // `order_keys`); -1 for "before the script's first section".
     anchors: &[i64],
-    placements: &mut [&'static mut [Placement]],
+    placements: &mut [&mut [Placement]],
     extras: u64,
     // The output's ELF class decides how big the headers a PHDRS command
     // reserves room for are.
@@ -55,7 +55,7 @@ pub fn assign(
     // walk itself answers a not-yet-placed section from the previous pass,
     // so a misspelling would quietly evaluate to zero forever.
     for name in sc.address_refs() {
-        let known = outsecs.iter().any(|o| o.name == name.as_bytes())
+        let known = outsecs.iter().any(|o| o.name.as_ref() == name.as_bytes())
             || sc.names().any(|n| n == name.as_bytes());
         if !known {
             bail!("linker script: ADDR({name}): no output section of that name");
@@ -177,7 +177,7 @@ pub fn assign(
 pub fn symbols(
     inputs: ScriptLayoutInputs<'_>,
     outsecs: &mut [OutputSection],
-    placements: &mut [&'static mut [Placement]],
+    placements: &mut [&mut [Placement]],
     headers_size: u64,
 ) -> Result<FxHashMap<Vec<u8>, u64>> {
     let ScriptLayoutInputs {

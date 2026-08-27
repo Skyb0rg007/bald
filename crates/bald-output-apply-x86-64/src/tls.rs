@@ -20,7 +20,7 @@ pub(crate) enum Kind {
 }
 
 #[inline(always)]
-pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result<bool> {
+pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<bool> {
     match kind {
         Kind::TpOffset32 | Kind::TpOffset64 | Kind::DtpOffset32 | Kind::DtpOffset64 => {
             apply_offset(dst, input, kind)?;
@@ -44,7 +44,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result
 }
 
 #[inline(always)]
-fn apply_offset(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result<()> {
+fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput {
         obj,
         off,
@@ -79,7 +79,7 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_>, kind: Kind) -> Result<()>
 }
 
 #[inline(always)]
-fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
+fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
         job,
         obj,
@@ -102,7 +102,7 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
 }
 
 #[inline(always)]
-fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> {
+fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     let ApplyInput {
         job,
         obj,
@@ -167,7 +167,7 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> 
 }
 
 #[inline(always)]
-fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> {
+fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     let ApplyInput {
         obj,
         layout,
@@ -216,7 +216,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_>) -> Result<bool> {
 }
 
 #[inline(always)]
-fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
+fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
         job,
         obj,
@@ -281,7 +281,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
 }
 
 #[inline(always)]
-fn apply_descriptor_call(dst: &mut [u8], input: ApplyInput<'_>) {
+fn apply_descriptor_call(dst: &mut [u8], input: ApplyInput<'_, '_>) {
     // Executables replace call *(%rax) with a two-byte nop; shared libraries
     // keep the loader's real descriptor call.
     if !input.layout.shared {

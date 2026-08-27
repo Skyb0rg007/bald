@@ -74,17 +74,16 @@ impl MachoSection {
     }
 }
 
-pub struct MachoObject {
+pub struct MachoObject<'link> {
     pub name: String,
-    /// The object's bytes, BORROWED for the life of the process.
+    /// The object's bytes, borrowed from this link's input storage.
     ///
     /// Owning a `Vec` here meant a full copy of every input — `fs::read` per
     /// object, which was most of what made parsing 79% of a Mach-O link. The
     /// bytes now come from `mmap_input` (which reads small files straight
     /// into a thread-local arena and maps larger ones) or, for an archive
-    /// member, are a subslice of the archive's own mapping. A linker leaks by
-    /// design; nothing here outlives the process.
-    pub data: &'static [u8],
+    /// member, are a subslice of the archive's own mapping.
+    pub data: &'link [u8],
     pub cputype: i32,
     /// Distinguishes arm64e from plain arm64, which changes the pointer
     /// format the image must use.
@@ -122,7 +121,7 @@ pub struct MachoObject {
     pub strtab_len: usize,
 }
 
-impl MachoObject {
+impl MachoObject<'_> {
     pub fn sym_name(&self, sym: &Nlist64) -> &[u8] {
         let base = self.strtab_off + sym.n_strx as usize;
         if sym.n_strx == 0 || base >= self.strtab_off + self.strtab_len {
@@ -390,7 +389,7 @@ fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
 // driver, which already owns it for every other input kind; this crate only
 // turns bytes into a MachoObject.
 
-pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
+pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     if !is_macho(data) || data.len() < 32 {
         bail!("{name}: not a 64-bit Mach-O object");
     }

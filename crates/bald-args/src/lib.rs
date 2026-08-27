@@ -61,7 +61,7 @@ fn parse_options<I: Iterator<Item = &'static str>>(
             }
             state.pe.definitions.push(PathBuf::from(value));
             state.input.inputs.push(Input {
-                kind: InputKind::File(value),
+                kind: InputKind::File(value.into()),
                 direct: false,
                 as_needed: state.input.as_needed,
                 weak: false,
@@ -79,7 +79,7 @@ fn parse_options<I: Iterator<Item = &'static str>>(
         // instructions.
         if !arg.starts_with('-') {
             state.input.inputs.push(Input {
-                kind: InputKind::File(arg),
+                kind: InputKind::File(arg.into()),
                 direct: true,
                 as_needed: state.input.as_needed,
                 weak: false,
@@ -91,7 +91,8 @@ fn parse_options<I: Iterator<Item = &'static str>>(
             continue;
         }
         // One dash or two: the same option either way.
-        let arg: &'static str = canonical_option(arg).unwrap_or(arg);
+        let canonical = canonical_option(arg);
+        let arg = canonical.as_deref().unwrap_or(arg);
         if bald_args_parse_a::handle(diagnostics, arg, argv, &mut state)? {
             continue;
         }
@@ -116,7 +117,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState) -> Result<F
         state.input.inputs.insert(
             0,
             Input {
-                kind: InputKind::File(String::leak(file)),
+                kind: InputKind::File(file.into()),
                 direct: false,
                 as_needed: false,
                 weak: false,

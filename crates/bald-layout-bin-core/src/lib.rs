@@ -4,6 +4,7 @@ mod parallel;
 mod serial;
 
 use anyhow::Result;
+use bald_input_storage::LinkStorage;
 
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::PreClass;
@@ -16,15 +17,16 @@ use bald_layout_types::Deletions;
 /// Classify input sections, fold them into output sections, and scatter their
 /// final placements. Large ordinary links use the parallel implementation;
 /// small, relocatable, scripted, and `--unique` links use the serial one.
-pub fn bin_core(
-    cache: bald_input_cache_state::CacheRef<'_>,
-    files: &[FileRef],
+pub fn bin_core<'link>(
+    storage: &'link LinkStorage,
+    cache: bald_input_cache_state::CacheRef<'link>,
+    files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     deletions: &Deletions,
-    pre: Option<PreClass>,
-    prescanned: Option<Prescanned>,
-) -> Result<BinCore> {
+    pre: Option<PreClass<'link>>,
+    prescanned: Option<Prescanned<'link>>,
+) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = match opts.bin_path {
         bald_layout_options::BinPath::Serial => false,
@@ -32,8 +34,10 @@ pub fn bin_core(
         bald_layout_options::BinPath::Automatic => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
     };
     if !opts.relocatable && parallel && opts.unique.is_none() {
-        parallel::bin(cache, files, discarded, opts, deletions, pre, prescanned)
+        parallel::bin(
+            storage, cache, files, discarded, opts, deletions, pre, prescanned,
+        )
     } else {
-        serial::bin(files, discarded, opts, deletions)
+        serial::bin(storage, files, discarded, opts, deletions)
     }
 }

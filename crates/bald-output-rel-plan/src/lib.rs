@@ -5,6 +5,7 @@ use bald_elf::*;
 use bald_elf_abi::{Rela, Sym};
 use rustc_hash::FxHashMap;
 
+use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_types::DROPPED;
@@ -28,7 +29,12 @@ pub struct RelPlan {
     pub sym_xindex: Option<Vec<u32>>,
 }
 
-pub fn plan(files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<RelPlan> {
+pub fn plan<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    bin: &Bin<'link>,
+) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
     // Surviving COMDAT groups are re-emitted (SHT_GROUP before their member
@@ -44,7 +50,7 @@ pub fn plan(files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<Rel
                 .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
                 .map(|(gsec, _)| gsec as u32)
                 .filter(|&gsec| {
-                    obj.group_content(gsec as usize).is_ok_and(|c| {
+                    obj.group_content(storage, gsec as usize).is_ok_and(|c| {
                         c.first().is_some_and(|&f| f & GRP_COMDAT != 0)
                             && c[1..].iter().any(|&m| {
                                 placements[fi]
@@ -272,7 +278,7 @@ pub fn plan(files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<Rel
     let mut groups: Vec<GroupPlan> = Vec::new();
     for (fi, obj) in files.iter().enumerate() {
         for &gsec in &surviving_group[fi] {
-            let content = obj.group_content(gsec as usize)?;
+            let content = obj.group_content(storage, gsec as usize)?;
             let mut members = Vec::new();
             let mut rela_members = Vec::new();
             for &m in &content[1..] {
@@ -308,12 +314,12 @@ pub fn plan(files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<Rel
     // applying it here spent the addresses — `.debug_addr` in the executable
     // came out with zero entries where an inline function's address belonged.
     // Built on the first miss only, since most links discard nothing.
-    let mut kept_by_name: Option<FxHashMap<&'static [u8], (u32, u64)>> = None;
-    let survivor = |kept: &mut Option<FxHashMap<&'static [u8], (u32, u64)>>,
-                    name: &'static [u8]|
+    let mut kept_by_name: Option<FxHashMap<&'link [u8], (u32, u64)>> = None;
+    let survivor = |kept: &mut Option<FxHashMap<&'link [u8], (u32, u64)>>,
+                    name: &'link [u8]|
      -> Option<(u32, u64)> {
         let map = kept.get_or_insert_with(|| {
-            let mut map: FxHashMap<&'static [u8], (u32, u64)> = FxHashMap::default();
+            let mut map: FxHashMap<&'link [u8], (u32, u64)> = FxHashMap::default();
             for (fi, obj) in files.iter().enumerate() {
                 for (shndx, p) in placements[fi].iter().enumerate() {
                     if p.out_sec == DROPPED {

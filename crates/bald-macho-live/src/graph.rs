@@ -9,7 +9,7 @@ use crate::{Atom, unwind};
 pub type Definitions<'a> = FxHashMap<&'a [u8], Vec<Atom>>;
 type Edges = Vec<Vec<Vec<Atom>>>;
 
-pub fn definitions(objects: &[MachoObject]) -> Definitions<'_> {
+pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
     let mut definitions = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {

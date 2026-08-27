@@ -19,6 +19,7 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_scan::scan_lazy_symbols;
+use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
 use bald_lto::{
     InputFdPolicy, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPO_DYN,
@@ -99,17 +100,19 @@ pub type ExcludedLtoSymbols = rustc_hash::FxHashSet<Vec<u8>>;
 
 /// Drop only unreachable lazy IR archive members before the plugin handshake.
 /// Regular lazy members stay available for references introduced by codegen.
-fn select_archive_ir(
-    raw: Vec<RawInput>,
+fn select_archive_ir<'link>(
+    storage: &'link LinkStorage,
+    raw: Vec<RawInput<'link>>,
     args: &LinkArgs<'_>,
-) -> (Vec<RawInput>, Option<Vec<bool>>) {
+) -> (Vec<RawInput<'link>>, Option<Vec<bool>>) {
     if !raw
         .iter()
         .any(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
     {
         return (raw, None);
     }
-    let Some(live) = bald_resolve_extract::select_live_raw(&raw, &args.undefined, &args.wrap)
+    let Some(live) =
+        bald_resolve_extract::select_live_raw(storage, &raw, &args.undefined, &args.wrap)
     else {
         return (raw, None);
     };
@@ -124,8 +127,8 @@ fn select_archive_ir(
     (kept, Some(kept_live))
 }
 
-struct PluginSetup {
-    plugin: LtoPlugin,
+struct PluginSetup<'link> {
+    plugin: LtoPlugin<'link>,
     gcc: bool,
     resolution_file: Option<TemporaryFile>,
     gcc_environment: Option<bald_env::ScopedVariables<3>>,
@@ -133,7 +136,7 @@ struct PluginSetup {
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf.
-fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
+fn load_plugin<'link>(raw: &[RawInput<'link>], args: &LinkArgs<'_>) -> Result<PluginSetup<'link>> {
     let Some(plugin_path) = args.plugin.clone().or_else(default_plugin) else {
         bail!(
             "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
@@ -239,25 +242,26 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
 
 /// Parse code-generated objects and materialize non-relocatable pass-through
 /// libraries into the final raw input stream.
-fn integrate_generated(
-    input_context: &InputContext<'_>,
-    mut kept: Vec<RawInput>,
+fn integrate_generated<'link>(
+    input_context: &InputContext<'link>,
+    mut kept: Vec<RawInput<'link>>,
     objects: Vec<std::path::PathBuf>,
     libraries: Vec<String>,
     extra_paths: Vec<std::path::PathBuf>,
     args: &LinkArgs<'_>,
-) -> Result<Vec<RawInput>> {
-    let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput> {
+) -> Result<Vec<RawInput<'link>>> {
+    let storage = input_context.storage();
+    let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput<'link>> {
         let data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
-        let name = String::leak(path.display().to_string());
+        let name = storage.retain(path.display().to_string()).as_str();
         Ok(RawInput::Object(if args.common.relocatable {
-            parse_relocatable_lto_object(name, data)?
+            parse_relocatable_lto_object(storage, name, data)?
         } else {
-            parse_object(name, data)?
+            parse_object(storage, name, data)?
         }))
     };
-    let generated: Vec<RawInput> = if objects.len() >= 4 {
+    let generated: Vec<RawInput<'link>> = if objects.len() >= 4 {
         objects
             .par_iter()
             .map(parse_generated)
@@ -294,14 +298,14 @@ fn integrate_generated(
     Ok(kept)
 }
 
-struct ClaimedInputs<'a> {
-    kept: Vec<RawInput>,
+struct ClaimedInputs<'link, 'names> {
+    kept: Vec<RawInput<'link>>,
     claimed: Vec<(usize, Vec<PluginSym>)>,
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
-    regular_definitions: FxHashSet<&'a [u8]>,
-    dynamic_definitions: FxHashSet<&'a [u8]>,
-    regular_references: FxHashSet<&'a [u8]>,
+    regular_definitions: FxHashSet<&'names [u8]>,
+    dynamic_definitions: FxHashSet<&'names [u8]>,
+    regular_references: FxHashSet<&'names [u8]>,
     temporary_directory: Option<TemporaryDirectory>,
 }
 
@@ -368,7 +372,7 @@ struct BackendShape {
 }
 
 fn finish_plugin(
-    plugin: &mut LtoPlugin,
+    plugin: &mut LtoPlugin<'_>,
     resolutions: Vec<(usize, Vec<c_int>)>,
     args: &LinkArgs<'_>,
     shape: BackendShape,
@@ -409,14 +413,15 @@ fn finish_plugin(
 
 /// Offer IR to the plugin while collecting the regular and dynamic symbol
 /// context needed for the resolution callback.
-fn claim_inputs<'a>(
-    raw: Vec<RawInput>,
+fn claim_inputs<'link: 'names, 'names>(
+    storage: &'link LinkStorage,
+    raw: Vec<RawInput<'link>>,
     archive_live: Option<&[bool]>,
-    plugin: &mut LtoPlugin,
+    plugin: &mut LtoPlugin<'link>,
     gcc: bool,
-    args: &'a LinkArgs<'_>,
+    args: &'names LinkArgs<'_>,
     lto_count: usize,
-) -> Result<ClaimedInputs<'a>> {
+) -> Result<ClaimedInputs<'link, 'names>> {
     let temporary_directory_path =
         std::env::temp_dir().join(format!("bald-lto-in-{}", std::process::id()));
     let mut temporary_directory = None;
@@ -449,9 +454,9 @@ fn claim_inputs<'a>(
     let mut excluded_symbols = ExcludedLtoSymbols::default();
     let mut claimed_bytes = 0usize;
     let mut kept = Vec::with_capacity(raw_count - lto_count);
-    let mut regular_definitions: FxHashSet<&[u8]> = Default::default();
-    let mut dynamic_definitions: FxHashSet<&[u8]> = Default::default();
-    let mut regular_references: FxHashSet<&[u8]> = Default::default();
+    let mut regular_definitions: FxHashSet<&'names [u8]> = Default::default();
+    let mut dynamic_definitions: FxHashSet<&'names [u8]> = Default::default();
+    let mut regular_references: FxHashSet<&'names [u8]> = Default::default();
     regular_references.insert(args.common.entry.as_bytes());
     for undefined in &args.undefined {
         regular_references.insert(undefined.as_bytes());
@@ -461,13 +466,13 @@ fn claim_inputs<'a>(
     for wrapped in &args.wrap {
         regular_references.insert(wrapped.as_bytes());
         for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
-            regular_references.insert(Box::leak(name.into_bytes().into_boxed_slice()));
+            regular_references.insert(storage.retain(name.into_bytes()).as_slice());
         }
     }
     for (_, target) in &args.defsym_aliases {
         regular_references.insert(target.as_bytes());
     }
-    let mut record_regular = |symbol: LazySym| match symbol {
+    let mut record_regular = |symbol: LazySym<'link>| match symbol {
         LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
             regular_definitions.insert(name);
         }
@@ -497,7 +502,7 @@ fn claim_inputs<'a>(
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
                     claimed.push((handle, symbols));
                 } else {
-                    if let Ok(symbols) = scan_lazy_symbols(unit.name, unit.data) {
+                    if let Ok(symbols) = scan_lazy_symbols(storage, unit.name, unit.data) {
                         symbols.iter().copied().for_each(&mut record_regular);
                     }
                     kept.push(RawInput::Lto(unit));
@@ -531,11 +536,15 @@ fn claim_inputs<'a>(
     })
 }
 
-pub fn run(
-    input_context: &InputContext<'_>,
-    raw: Vec<RawInput>,
+pub fn run<'link>(
+    input_context: &InputContext<'link>,
+    raw: Vec<RawInput<'link>>,
     args: &LinkArgs<'_>,
-) -> Result<(Vec<RawInput>, Option<LtoPlugin>, ExcludedLtoSymbols)> {
+) -> Result<(
+    Vec<RawInput<'link>>,
+    Option<LtoPlugin<'link>>,
+    ExcludedLtoSymbols,
+)> {
     // A linker plugin should see only archive IR members selected by ordinary
     // symbol reachability. Offering every member makes GCC deserialize and
     // optimize code that a conventional archive scan never extracts (and can
@@ -547,7 +556,8 @@ pub fn run(
     // authoritative final extraction pass over them. Raw LLVM bitcode has no
     // such summary, and the selector returns None so this optional
     // optimization fails closed.
-    let (raw, archive_live) = select_archive_ir(raw, args);
+    let storage = input_context.storage();
+    let (raw, archive_live) = select_archive_ir(storage, raw, args);
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
@@ -573,6 +583,7 @@ pub fn run(
         regular_references: regular_refs,
         temporary_directory,
     } = claim_inputs(
+        storage,
         raw,
         archive_live.as_deref(),
         &mut plugin,

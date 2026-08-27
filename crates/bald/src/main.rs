@@ -304,9 +304,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let link_storage = bald_input_storage::LinkStorage::new_one_shot();
     let cache_session = if input_format != InputFormat::Coff {
         let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(
+            &link_storage,
             &cache_mode,
             &parsed.common.output,
             args_hash,
@@ -316,6 +318,7 @@ fn main() {
         None
     };
     let input_context = bald_input_load::InputContext::new(
+        &link_storage,
         cache_session.as_ref(),
         record_dependencies,
         parsed.verbose,
@@ -431,6 +434,10 @@ fn main() {
             std::process::exit(1);
         }
     }
+    // The CLI is a one-shot process. Retain the single owner so process exit
+    // remains the bulk reclamation boundary; reusable callers can instead
+    // drop their `LinkStorage` after all borrowed link data is gone.
+    std::mem::forget(link_storage);
 }
 
 fn link(

@@ -5,7 +5,7 @@ use std::path::Path;
 pub struct MapInputs<'a> {
     pub output: &'a Path,
     pub arch: Arch,
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [usize],

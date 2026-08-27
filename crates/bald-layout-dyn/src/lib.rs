@@ -71,7 +71,7 @@ pub fn build_dynamic_shape(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &mut OutSecs,
-    placements: &[&'static mut [Placement]],
+    placements: &[&mut [Placement]],
     opts: &Options,
     pre: Option<ScanPre>,
 ) -> Result<DynShape> {

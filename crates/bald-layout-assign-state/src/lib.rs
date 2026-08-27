@@ -7,24 +7,24 @@ use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection};
 use bald_layout_script_types::{EhFrames, ScriptWrite};
 use bald_layout_types::*;
 
-pub struct Prepared {
-    pub layout: PreparedLayout,
+pub struct Prepared<'link> {
+    pub layout: PreparedLayout<'link>,
     pub symbols: PreparedSymbols,
     pub emit_reloc_secs: Vec<(u32, u32, usize)>,
 }
 
-pub struct PreparedLayout {
-    pub sections: PreparedSections,
+pub struct PreparedLayout<'link> {
+    pub sections: PreparedSections<'link>,
     pub metadata: PreparedMetadata,
     pub synthetic: PreparedSynthetic,
     pub image: PreparedImage,
     pub script: PreparedScript,
 }
 
-pub struct PreparedSections {
+pub struct PreparedSections<'link> {
     pub outsecs: Vec<OutputSection>,
-    pub placements: Vec<&'static mut [Placement]>,
-    pub merge: Vec<FragMap>,
+    pub placements: Vec<&'link mut [Placement]>,
+    pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<(u32, u32)>,
     pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
@@ -84,7 +84,7 @@ pub struct PreparedScript {
 }
 
 pub struct PreparedSymbols {
-    pub by_name: FxHashMap<&'static [u8], u32>,
+    pub by_name: FxHashMap<Vec<u8>, u32>,
     pub common_offsets: Vec<(u32, u64)>,
     pub common_sec: Option<u32>,
     pub common_sec_base: Option<(u32, u64)>,

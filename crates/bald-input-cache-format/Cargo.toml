@@ -7,6 +7,7 @@ edition.workspace = true
 bald-input-cache-bytes = { path = "../bald-input-cache-bytes" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
 bytemuck.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true

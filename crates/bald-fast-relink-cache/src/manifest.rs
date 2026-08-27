@@ -4,17 +4,17 @@ use bald_input_cache_format::Loaded;
 
 const NOTE_HEADER_LEN: usize = 32;
 
-pub(crate) struct InputManifest {
-    pub files: Vec<FileCheck>,
-    pub misses: Vec<&'static str>,
+pub(crate) struct InputManifest<'link> {
+    pub files: Vec<FileCheck<'link>>,
+    pub misses: Vec<&'link str>,
     pub rename: Option<CacheRenamePlan>,
 }
 
 /// One decoded input-note record. All strings borrow the process-lifetime
 /// cache mapping or the process-lifetime parsed argument storage.
-pub(crate) struct FileCheck {
-    pub cache_path: &'static str,
-    pub path: &'static str,
+pub(crate) struct FileCheck<'link> {
+    pub cache_path: &'link str,
+    pub path: &'link str,
     pub renamed: bool,
     pub size: u64,
     pub mtime_ns: u64,
@@ -23,13 +23,13 @@ pub(crate) struct FileCheck {
     pub path_field_off: usize,
 }
 
-pub(crate) fn decode(
-    loaded: &Loaded,
+pub(crate) fn decode<'link>(
+    loaded: &Loaded<'link>,
     args_hash: u64,
     rename_args_hash: u64,
     prove_rename: bool,
     current_direct_inputs: &dyn Fn() -> Vec<&'static str>,
-) -> Option<InputManifest> {
+) -> Option<InputManifest<'link>> {
     let notes = loaded.notes;
     if notes.len() < 16 {
         return None;
@@ -112,9 +112,9 @@ pub(crate) fn decode(
     })
 }
 
-fn decode_rename(
-    loaded: &Loaded,
-    files: &mut [FileCheck],
+fn decode_rename<'link>(
+    loaded: &Loaded<'link>,
+    files: &mut [FileCheck<'link>],
     mut position: usize,
     direct_count: usize,
     args_hash: u64,

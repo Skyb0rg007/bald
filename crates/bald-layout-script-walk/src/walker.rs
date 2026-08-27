@@ -26,9 +26,9 @@ struct Overlay {
     end: u64,
 }
 
-pub struct Walker<'pass, 'script, 'out> {
+pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
-    placements: &'out mut [&'static mut [Placement]],
+    placements: &'out mut [&'link mut [Placement]],
     inputs: &'pass PassInputs<'script>,
     body_assignments: FxHashMap<u32, BodyAssignment<'script>>,
     symbols: FxHashMap<Vec<u8>, u64>,
@@ -48,10 +48,10 @@ pub struct Walker<'pass, 'script, 'out> {
     overlay: Overlay,
 }
 
-impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
+impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     pub fn new(
         outsecs: &'out mut [OutputSection],
-        placements: &'out mut [&'static mut [Placement]],
+        placements: &'out mut [&'link mut [Placement]],
         inputs: &'pass PassInputs<'script>,
     ) -> Result<Self> {
         let sections = inputs.layout.sections;
@@ -170,7 +170,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
         let commands = &self.inputs.layout.sections.commands;
         if let Some(Command::Output(output)) =
-            commands.get(match_cmd(commands, self.outsecs[section].name))
+            commands.get(match_cmd(commands, &self.outsecs[section].name))
             && (output.has_fixed_addr()
                 || output.region.is_some()
                 || output.lma_region.is_some()
@@ -184,7 +184,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         self.dot = address;
         self.placed[section] = true;
-        self.write_body_symbols(section, match_cmd(commands, self.outsecs[section].name))?;
+        self.write_body_symbols(section, match_cmd(commands, &self.outsecs[section].name))?;
         if !(self.outsecs[section].flags & SHF_TLS != 0
             && self.outsecs[section].sh_type == SHT_NOBITS)
         {
@@ -307,7 +307,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
         if let Some((_, from, to)) = output.moved_back {
             bail!(
                 "linker script: {}: `.` moved backwards, from {from:#x} to {to:#x}",
-                String::from_utf8_lossy(self.outsecs[section].name)
+                String::from_utf8_lossy(&self.outsecs[section].name)
             );
         }
         self.outsecs[section].size = output.size;
@@ -384,7 +384,7 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
             && !nobits
         {
             self.regions[index].cursor = lma + size;
-            region_fits(&self.regions[index], self.outsecs[section].name)?;
+            region_fits(&self.regions[index], &self.outsecs[section].name)?;
         }
         self.current_region = vma_region;
         if let Some(index) = vma_region {
@@ -392,12 +392,12 @@ impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
             if address < region.origin || address > region.origin + region.length {
                 bail!(
                     "linker script: address {address:#x} of section `{}' is not within region `{}'",
-                    String::from_utf8_lossy(self.outsecs[section].name),
+                    String::from_utf8_lossy(&self.outsecs[section].name),
                     region.name
                 );
             }
             self.regions[index].cursor = self.regions[index].cursor.max(address + size);
-            region_fits(&self.regions[index], self.outsecs[section].name)?;
+            region_fits(&self.regions[index], &self.outsecs[section].name)?;
         }
         self.advance_dot(overlay_group, address, lma, size, section);
         Ok(())

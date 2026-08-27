@@ -1,26 +1,158 @@
 use anyhow::Result;
 use std::mem::{align_of, size_of};
 
-/// A thread-local bump arena handing out leaked, 8-byte-aligned byte ranges.
+#[repr(C)]
+struct OwnedHeader {
+    next: *mut OwnedHeader,
+    drop: unsafe fn(*mut OwnedHeader),
+}
+
+#[repr(C)]
+struct Owned<T> {
+    header: OwnedHeader,
+    value: T,
+}
+
+/// Storage retained for exactly one link.
+///
+/// The hot arena path remains worker-local and lock-free. Only cold block
+/// refills and explicitly retained objects join this owner's intrusive list.
+/// References returned by this storage cannot outlive it, while the CLI may
+/// still deliberately retain the whole owner at its one-shot process boundary.
+#[derive(Clone)]
+pub struct LinkStorage {
+    // Keep the hot arena discriminator beside the Arc. Reaching through the
+    // Arc for every bump allocation added an otherwise unnecessary dependent
+    // load on the parser's hottest allocation path.
+    id: usize,
+    inner: std::sync::Arc<LinkStorageInner>,
+}
+
+struct LinkStorageInner {
+    owned: std::sync::atomic::AtomicPtr<OwnedHeader>,
+    one_shot: bool,
+}
+
+impl LinkStorage {
+    pub fn new() -> Self {
+        Self::with_policy(false)
+    }
+
+    /// Storage for the executable's single-link process boundary.
+    ///
+    /// Link data still has an explicit owner, but callers may use this bit to
+    /// skip teardown that process exit will perform more cheaply. Embedders
+    /// should use `new`, which requests ordinary scoped destruction.
+    pub fn new_one_shot() -> Self {
+        Self::with_policy(true)
+    }
+
+    fn with_policy(one_shot: bool) -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_ne!(id, 0, "link-storage identifier overflow");
+        Self {
+            id,
+            inner: std::sync::Arc::new(LinkStorageInner {
+                owned: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+                one_shot,
+            }),
+        }
+    }
+
+    pub fn is_one_shot(&self) -> bool {
+        self.inner.one_shot
+    }
+
+    /// Retain one value for this link and return its stable address.
+    pub fn retain<'link, T: Send + 'link>(&'link self, value: T) -> &'link mut T {
+        unsafe fn drop_owned<T>(header: *mut OwnedHeader) {
+            // SAFETY: `header` is the first field of the `Owned<T>` allocated
+            // by `retain`, and each list node is removed and dropped once.
+            unsafe { drop(Box::from_raw(header.cast::<Owned<T>>())) };
+        }
+
+        let node = Box::into_raw(Box::new(Owned {
+            header: OwnedHeader {
+                next: std::ptr::null_mut(),
+                drop: drop_owned::<T>,
+            },
+            value,
+        }));
+        // SAFETY: `node` is exclusively owned until its header is published.
+        let header = unsafe { &raw mut (*node).header };
+        let mut head = self.inner.owned.load(std::sync::atomic::Ordering::Relaxed);
+        loop {
+            // SAFETY: no other thread can reach `header` before the successful
+            // compare-exchange publishes it.
+            unsafe { (*header).next = head };
+            match self.inner.owned.compare_exchange_weak(
+                head,
+                header,
+                std::sync::atomic::Ordering::Release,
+                std::sync::atomic::Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => head = actual,
+            }
+        }
+        // SAFETY: the node is retained until `self` is dropped, and the
+        // returned borrow prevents that drop while the reference is live.
+        unsafe { &mut (*node).value }
+    }
+}
+
+impl Default for LinkStorage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for LinkStorageInner {
+    fn drop(&mut self) {
+        let mut node = self
+            .owned
+            .swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Acquire);
+        while !node.is_null() {
+            // SAFETY: exclusive `&mut self` prevents concurrent publication;
+            // every node belongs to this list and carries its exact drop fn.
+            unsafe {
+                let next = (*node).next;
+                ((*node).drop)(node);
+                node = next;
+            }
+        }
+    }
+}
+
+/// A thread-local bump arena handing out link-owned, 8-byte-aligned ranges.
 /// Archive members are only 2-byte aligned, so each object's small structural
 /// tables (headers/symbols/relocations) must be copied to a naturally-aligned
 /// buffer before we can `Pod`-cast them. A busy link copies ~10k such tables;
-/// giving each its own `Vec::leak` meant ~10k allocator round-trips. Bumping
-/// from a few large leaked blocks instead keeps the copy volume identical while
+/// giving each its own heap allocation meant ~10k allocator round-trips. Bumping
+/// from a few large retained blocks instead keeps the copy volume identical while
 /// collapsing the allocation count to a handful per thread. Parsing runs under
-/// rayon, so the arena is thread-local; blocks are never freed (a linker leaks
-/// intentionally — see the module docs).
+/// rayon, so the arena is thread-local; `LinkStorage` retains and eventually
+/// releases its blocks.
 /// Interior mutability via two `Cell` bump pointers rather than a
 /// `RefCell<&mut [u8]>`: the arena is on the per-file hot path (~10 allocs
 /// per input file), and the borrow-flag bookkeeping plus the take/split_at
 /// slice reconstruction measured ~50 instructions per call — for a pointer
 /// bump. `Cell<*mut u8>` gets the fast path down to load/compare/store.
 struct AlignArena {
+    /// Link owner whose block `cur..end` belongs to. A new link resets these
+    /// pointers before allocating, so sequential in-process links cannot
+    /// write into a previous owner's storage.
+    owner: std::cell::Cell<usize>,
     /// Next free byte of the current block. Always 8-aligned; dangling (not
     /// null — zero-length allocs return it as a slice pointer) at startup.
     cur: std::cell::Cell<*mut u8>,
     /// One past the end of the current block.
     end: std::cell::Cell<*mut u8>,
+    /// Destructor chain for values allocated from the current block. Compact
+    /// arenas give every worker its own head, so linking a value is a plain
+    /// worker-local pointer update rather than a contended atomic operation.
+    drops: std::cell::Cell<*const DropHead>,
 }
 
 impl AlignArena {
@@ -34,8 +166,21 @@ impl AlignArena {
     const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         AlignArena {
+            owner: std::cell::Cell::new(0),
             cur: std::cell::Cell::new(dangling),
             end: std::cell::Cell::new(dangling),
+            drops: std::cell::Cell::new(std::ptr::null()),
+        }
+    }
+
+    #[inline]
+    fn select(&self, storage: &LinkStorage) {
+        if self.owner.get() != storage.id {
+            let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
+            self.owner.set(storage.id);
+            self.cur.set(dangling);
+            self.end.set(dangling);
+            self.drops.set(std::ptr::null());
         }
     }
 
@@ -43,15 +188,16 @@ impl AlignArena {
     /// is exactly `len` bytes; any padding up to the 8-byte bump boundary stays
     /// within the block and zeroed.
     #[inline]
-    fn alloc(&self, len: usize) -> &'static mut [u8] {
+    fn alloc<'link>(&self, storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
+        self.select(storage);
         ARENA_TOTAL.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
         let need = len.div_ceil(8) * 8;
         let cur = self.cur.get();
         // The free tail; zero at startup (cur == end == dangling).
         if need > self.end.get() as usize - cur as usize {
-            return self.alloc_slow(len);
+            return self.alloc_slow(storage, len);
         }
-        // SAFETY: `cur..cur+need` lies inside the current leaked, zeroed
+        // SAFETY: `cur..cur+need` lies inside the current retained, zeroed
         // block and is never handed out again (the bump below).
         unsafe {
             self.cur.set(cur.add(need));
@@ -62,13 +208,14 @@ impl AlignArena {
     /// Start a fresh block and serve `len` from it. Any tail left in the old
     /// block is abandoned (at most a probe's worth — see `mmap_input`).
     #[cold]
-    fn alloc_slow(&self, len: usize) -> &'static mut [u8] {
+    fn alloc_slow<'link>(&self, storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
         let need = len.div_ceil(8) * 8;
-        let block = Self::map_block(need.max(Self::BLOCK));
-        let start = block.as_mut_ptr();
+        let block = Self::map_block(storage, need.max(Self::BLOCK));
+        let start = block.bytes.as_mut_ptr();
+        self.drops.set(block.drops);
         // SAFETY: fresh block of at least `need` bytes.
         unsafe {
-            self.end.set(start.add(block.len()));
+            self.end.set(start.add(block.bytes.len()));
             self.cur.set(start.add(need));
             std::slice::from_raw_parts_mut(start, len)
         }
@@ -77,16 +224,30 @@ impl AlignArena {
     /// Seed a fresh worker with its compact first block. A thread that has
     /// already allocated must retain its existing bump pointers; replacing
     /// them would let later allocations overwrite live arena data.
-    fn install_compact_block(&self, block: &'static mut [u8]) {
+    fn install_compact_block(&self, storage: &LinkStorage, block: &mut [u8], drops: &DropHead) {
+        self.select(storage);
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         if !std::ptr::eq(self.cur.get(), dangling) || !std::ptr::eq(self.end.get(), dangling) {
             return;
         }
         let start = block.as_mut_ptr();
-        // SAFETY: `block` is a fresh, leaked reservation slice.
+        // SAFETY: `block` is a fresh reservation retained by LinkStorage.
         unsafe {
             self.cur.set(start);
             self.end.set(start.add(block.len()));
+            self.drops.set(drops);
+        }
+    }
+
+    #[inline]
+    unsafe fn link_drop(&self, record: *mut ArenaDrop) {
+        let head = self.drops.get();
+        debug_assert!(!head.is_null());
+        // SAFETY: each arena/head pair is mutated by one worker only. Final
+        // LinkStorage destruction cannot run until all storage borrows end.
+        unsafe {
+            (*record).next = *(*head).0.get();
+            *(*head).0.get() = record;
         }
     }
 
@@ -104,12 +265,12 @@ impl AlignArena {
     /// fit its probe (used == dirtied, the overwhelmingly common case)
     /// recycles bytes the read never touched, and re-zeroing megabytes of
     /// already-zero tail measured 12% of a 2000-object link.
-    fn shrink_last(
+    fn shrink_last<'link>(
         &self,
-        buf: &'static mut [u8],
+        buf: &'link mut [u8],
         used: usize,
         dirtied: usize,
-    ) -> &'static mut [u8] {
+    ) -> &'link mut [u8] {
         let need_old = buf.len().div_ceil(8) * 8;
         let need_new = used.div_ceil(8) * 8;
         debug_assert!(dirtied <= buf.len() && used <= dirtied);
@@ -131,8 +292,8 @@ impl AlignArena {
     /// mmap a zeroed block, 2 MiB-aligned and advised MADV_HUGEPAGE so the
     /// kernel backs it with huge pages on first touch. Alignment is earned by
     /// over-mapping one huge page and trimming both ends — THP only lands on
-    /// naturally aligned ranges. The block is deliberately never unmapped
-    /// (the arena hands out `&'static` ranges; a linker leaks by design).
+    /// naturally aligned ranges. The block remains mapped until its
+    /// LinkStorage owner is destroyed.
     /// Ask for transparent huge pages over a 2 MiB-aligned block.
     ///
     /// Linux-only: THP is what makes the alignment dance above worth two
@@ -151,7 +312,7 @@ impl AlignArena {
     }
 
     #[cfg(unix)]
-    fn map_block(bytes: usize) -> &'static mut [u8] {
+    fn map_block<'link>(storage: &'link LinkStorage, bytes: usize) -> ArenaBlock<'link> {
         const HUGE: usize = 2 * 1024 * 1024;
         // Sub-huge requests (the staging buffer) skip the alignment dance:
         // they cannot be THP-backed anyway, and the trims cost two syscalls.
@@ -166,11 +327,18 @@ impl AlignArena {
                     0,
                 );
                 if raw != libc::MAP_FAILED {
-                    return std::slice::from_raw_parts_mut(raw as *mut u8, bytes);
+                    let mapping = storage.retain(Mapping::new(raw.cast(), bytes, 1));
+                    return ArenaBlock {
+                        bytes: std::slice::from_raw_parts_mut(mapping.address, mapping.size),
+                        drops: &mapping.drop_heads[0],
+                    };
                 }
             }
-            let words: &'static mut [u64] = Vec::leak(vec![0u64; bytes.div_ceil(8)]);
-            return &mut bytemuck::cast_slice_mut(words)[..bytes];
+            let block = storage.retain(HeapBlock::new(bytes));
+            return ArenaBlock {
+                bytes: &mut bytemuck::cast_slice_mut(&mut block.words)[..bytes],
+                drops: &block.drop_head,
+            };
         }
         let size = bytes.next_multiple_of(HUGE);
         unsafe {
@@ -184,8 +352,11 @@ impl AlignArena {
             );
             if raw == libc::MAP_FAILED {
                 // Fall back to the allocator; 8-byte alignment still holds.
-                let words: &'static mut [u64] = Vec::leak(vec![0u64; size / 8]);
-                return bytemuck::cast_slice_mut(words);
+                let block = storage.retain(HeapBlock::new(size));
+                return ArenaBlock {
+                    bytes: bytemuck::cast_slice_mut(&mut block.words),
+                    drops: &block.drop_head,
+                };
             }
             let addr = (raw as usize).next_multiple_of(HUGE);
             if addr > raw as usize {
@@ -196,7 +367,11 @@ impl AlignArena {
                 libc::munmap((addr + size) as *mut libc::c_void, tail);
             }
             Self::advise_huge(addr as *mut libc::c_void, size);
-            std::slice::from_raw_parts_mut(addr as *mut u8, size)
+            let mapping = storage.retain(Mapping::new(addr as *mut u8, size, 1));
+            ArenaBlock {
+                bytes: std::slice::from_raw_parts_mut(mapping.address, mapping.size),
+                drops: &mapping.drop_heads[0],
+            }
         }
     }
 
@@ -205,7 +380,7 @@ impl AlignArena {
     /// the arena keeps the same one-pass behavior as Unix instead of paying
     /// for `vec![0; size]` before the parser writes into the block.
     #[cfg(windows)]
-    fn map_block(bytes: usize) -> &'static mut [u8] {
+    fn map_block<'link>(storage: &'link LinkStorage, bytes: usize) -> ArenaBlock<'link> {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
         };
@@ -220,13 +395,121 @@ impl AlignArena {
             )
         };
         if raw.is_null() {
-            let words: &'static mut [u64] = Vec::leak(vec![0u64; size.div_ceil(8)]);
-            return &mut bytemuck::cast_slice_mut(words)[..size];
+            let block = storage.retain(HeapBlock::new(size));
+            return ArenaBlock {
+                bytes: &mut bytemuck::cast_slice_mut(&mut block.words)[..size],
+                drops: &block.drop_head,
+            };
         }
         // SAFETY: VirtualAlloc returned a private, writable, demand-zero
-        // allocation of exactly `size` bytes. The linker intentionally leaks
-        // arena blocks on every platform.
-        unsafe { std::slice::from_raw_parts_mut(raw.cast::<u8>(), size) }
+        // allocation of exactly `size` bytes. LinkStorage retains the block.
+        let mapping = storage.retain(Mapping::new(raw.cast::<u8>(), size, 1));
+        ArenaBlock {
+            bytes: unsafe { std::slice::from_raw_parts_mut(mapping.address, mapping.size) },
+            drops: &mapping.drop_heads[0],
+        }
+    }
+}
+
+struct ArenaBlock<'link> {
+    bytes: &'link mut [u8],
+    drops: *const DropHead,
+}
+
+struct DropHead(std::cell::UnsafeCell<*mut ArenaDrop>);
+
+impl DropHead {
+    fn new() -> Self {
+        Self(std::cell::UnsafeCell::new(std::ptr::null_mut()))
+    }
+
+    unsafe fn drain(&self) {
+        // SAFETY: LinkStorage is being destroyed, so no arena can still
+        // publish records into this head.
+        let mut record = unsafe { self.0.get().replace(std::ptr::null_mut()) };
+        while !record.is_null() {
+            unsafe {
+                let next = (*record).next;
+                ((*record).drop_value)((*record).value);
+                record = next;
+            }
+        }
+    }
+}
+
+unsafe impl Send for DropHead {}
+unsafe impl Sync for DropHead {}
+
+#[repr(C)]
+struct ArenaDrop {
+    next: *mut ArenaDrop,
+    value: *mut u8,
+    drop_value: unsafe fn(*mut u8),
+}
+
+struct HeapBlock {
+    // Drop records must run while their arena addresses are still allocated.
+    drop_head: DropHead,
+    words: Vec<u64>,
+}
+
+impl HeapBlock {
+    fn new(bytes: usize) -> Self {
+        Self {
+            drop_head: DropHead::new(),
+            words: vec![0u64; bytes.div_ceil(8)],
+        }
+    }
+}
+
+impl Drop for HeapBlock {
+    fn drop(&mut self) {
+        unsafe { self.drop_head.drain() };
+    }
+}
+
+struct Mapping {
+    address: *mut u8,
+    size: usize,
+    drop_heads: Vec<DropHead>,
+}
+
+impl Mapping {
+    fn new(address: *mut u8, size: usize, heads: usize) -> Self {
+        Self {
+            address,
+            size,
+            drop_heads: (0..heads).map(|_| DropHead::new()).collect(),
+        }
+    }
+
+    unsafe fn drain_drops(&self) {
+        for head in &self.drop_heads {
+            unsafe { head.drain() };
+        }
+    }
+}
+
+unsafe impl Send for Mapping {}
+
+#[cfg(unix)]
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        unsafe {
+            self.drain_drops();
+            libc::munmap(self.address.cast(), self.size);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+        unsafe {
+            self.drain_drops();
+            VirtualFree(self.address.cast(), 0, MEM_RELEASE);
+        }
     }
 }
 
@@ -239,37 +522,41 @@ pub fn arena_total() -> usize {
     ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One explicitly owned reservation for the compact first blocks of a wide
-/// expansion pool. The mapping is intentionally never unmapped because the
-/// worker-local arenas return `&'static` slices into it. Every owner receives
-/// a distinct mapping, so repeated links in one process could not reset or
-/// reuse another link's live blocks.
-pub struct CompactArena {
+/// One reservation owned by a link for the compact first blocks of a wide
+/// expansion pool.
+pub struct CompactArena<'link> {
     base: usize,
+    drop_heads: &'link [DropHead],
+    _storage: &'link LinkStorage,
 }
 
-impl CompactArena {
+impl<'link> CompactArena<'link> {
     /// Reserve the compact region and seed every worker in the current Rayon
     /// pool with one disjoint, zero-filled first block.
-    pub fn install_current_pool() -> Option<Self> {
+    pub fn install_current_pool(storage: &'link LinkStorage) -> Option<Self> {
+        let (base, drop_heads) = map_compact_arena(storage)?;
         let arena = Self {
-            base: map_compact_arena()?,
+            base,
+            drop_heads,
+            _storage: storage,
         };
         rayon::broadcast(|context| {
             if let Some(block) = arena.block(context.index()) {
-                ALIGN_ARENA.with(|local| local.install_compact_block(block));
+                ALIGN_ARENA.with(|local| {
+                    local.install_compact_block(storage, block, &arena.drop_heads[context.index()])
+                });
             }
         });
         Some(arena)
     }
 
-    fn block(&self, worker: usize) -> Option<&'static mut [u8]> {
+    fn block(&self, worker: usize) -> Option<&'link mut [u8]> {
         let offset = worker.checked_mul(COMPACT_ARENA_BLOCK)?;
         offset
             .checked_add(COMPACT_ARENA_BLOCK)
             .filter(|&end| end <= COMPACT_ARENA_REGION)?;
         // SAFETY: Rayon gives every worker a unique stable index, so each gets
-        // one disjoint block inside the leaked anonymous mapping. Fresh pages
+        // one disjoint block inside the retained anonymous mapping. Fresh pages
         // satisfy the zero-fill invariant and the stride preserves alignment.
         unsafe {
             Some(std::slice::from_raw_parts_mut(
@@ -281,7 +568,7 @@ impl CompactArena {
 }
 
 #[cfg(unix)]
-fn map_compact_arena() -> Option<usize> {
+fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
     unsafe {
         let raw = libc::mmap(
             std::ptr::null_mut(),
@@ -294,13 +581,15 @@ fn map_compact_arena() -> Option<usize> {
         if raw == libc::MAP_FAILED {
             None
         } else {
-            Some(raw as usize)
+            let heads = COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK;
+            let mapping = storage.retain(Mapping::new(raw.cast(), COMPACT_ARENA_REGION, heads));
+            Some((mapping.address as usize, mapping.drop_heads.as_slice()))
         }
     }
 }
 
 #[cfg(windows)]
-fn map_compact_arena() -> Option<usize> {
+fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
     };
@@ -312,37 +601,47 @@ fn map_compact_arena() -> Option<usize> {
             PAGE_READWRITE,
         ) as usize
     };
-    (base != 0).then_some(base)
+    (base != 0).then(|| {
+        let heads = COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK;
+        let mapping = storage.retain(Mapping::new(base as *mut u8, COMPACT_ARENA_REGION, heads));
+        (mapping.address as usize, mapping.drop_heads.as_slice())
+    })
 }
 
 thread_local! {
     static ALIGN_ARENA: AlignArena = const { AlignArena::new() };
 }
 
-pub fn arena_alloc(len: usize) -> &'static mut [u8] {
-    ALIGN_ARENA.with(|arena| arena.alloc(len))
+pub fn arena_alloc<'link>(storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
+    ALIGN_ARENA.with(|arena| arena.alloc(storage, len))
 }
 
-pub fn arena_shrink_last(buf: &'static mut [u8], used: usize, dirtied: usize) -> &'static mut [u8] {
+pub fn arena_shrink_last<'link>(
+    storage: &'link LinkStorage,
+    buf: &'link mut [u8],
+    used: usize,
+    dirtied: usize,
+) -> &'link mut [u8] {
+    debug_assert_eq!(ALIGN_ARENA.with(|arena| arena.owner.get()), storage.id);
     ALIGN_ARENA.with(|arena| arena.shrink_last(buf, used, dirtied))
 }
 
-/// Copy bytes into a leaked 8-byte-aligned buffer. Used for archive members,
+/// Copy bytes into a link-owned 8-byte-aligned buffer. Used for archive members,
 /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
 /// need natural alignment. Members that happen to be aligned skip this.
-pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
+pub fn aligned_copy<'link>(storage: &'link LinkStorage, data: &[u8]) -> &'link [u8] {
     ALIGN_ARENA.with(|a| {
-        let buf = a.alloc(data.len());
+        let buf = a.alloc(storage, data.len());
         buf.copy_from_slice(data);
         &*buf
     })
 }
 
-/// Move a value into the arena and return a leaked reference to it. Like
-/// `Box::leak(Box::new(val))` without the allocator round-trip — used for
-/// the per-file `ObjectFile`s that travel through the input pipeline (the
-/// enums stay pointer-sized) and never need freeing.
-pub fn arena_box<T>(val: T) -> &'static mut T {
+/// Move a value into the arena and return a link-lifetime reference to it.
+/// This is the malloc-free equivalent of boxing one value and retaining it,
+/// used for per-file `ObjectFile`s that travel through the input pipeline
+/// while their enums stay pointer-sized.
+pub fn arena_box<'link, T: 'link>(storage: &'link LinkStorage, val: T) -> &'link mut T {
     const {
         assert!(
             align_of::<T>() <= 8,
@@ -350,23 +649,42 @@ pub fn arena_box<T>(val: T) -> &'static mut T {
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(size_of::<T>());
+        let record_size = if std::mem::needs_drop::<T>() {
+            size_of::<ArenaDrop>().next_multiple_of(align_of::<T>())
+        } else {
+            0
+        };
+        let bytes = a.alloc(storage, record_size + size_of::<T>());
         // SAFETY: fresh, exclusive, suitably aligned arena memory; the value
-        // is moved in before the reference is formed.
+        // is moved in before the reference is formed. Drop-bearing values
+        // carry an intrusive record in the same bump allocation, so reusable
+        // callers release nested Vec/map allocations without a malloc here.
         unsafe {
-            let ptr = bytes.as_mut_ptr().cast::<T>();
+            let ptr = bytes.as_mut_ptr().add(record_size).cast::<T>();
             ptr.write(val);
+            if std::mem::needs_drop::<T>() {
+                let record = bytes.as_mut_ptr().cast::<ArenaDrop>();
+                record.write(ArenaDrop {
+                    next: std::ptr::null_mut(),
+                    value: ptr.cast(),
+                    drop_value: |value| std::ptr::drop_in_place(value.cast::<T>()),
+                });
+                a.link_drop(record);
+            }
             &mut *ptr
         }
     })
 }
 
-/// Bump-allocate a leaked ZEROED slice without writing it: arena blocks are
+/// Bump-allocate a link-owned ZEROED slice without writing it: arena blocks are
 /// fresh anonymous mappings and the bump pointer never moves backwards, so
 /// every byte handed out is virgin kernel-zeroed memory. This skips the
 /// userspace fill pass only — the kernel still zeroes each page at first
 /// touch — so it saves one of two passes over the allocation, not both.
-pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static mut [T] {
+pub fn arena_slice_zeroed<'link, T: Copy + bytemuck::Zeroable>(
+    storage: &'link LinkStorage,
+    len: usize,
+) -> &'link mut [T] {
     const {
         assert!(
             align_of::<T>() <= 8,
@@ -374,7 +692,7 @@ pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static 
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(len * size_of::<T>());
+        let bytes = a.alloc(storage, len * size_of::<T>());
         // SAFETY: fresh, aligned, never-reused arena memory; anonymous-map
         // virgin pages are zero, and T: Zeroable makes all-zero bytes a
         // valid T.
@@ -386,7 +704,10 @@ pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static 
 /// and expose only that initialized prefix. Keeping the element type wrapped
 /// in `MaybeUninit` makes the allocation itself safe; the caller must prove
 /// initialization before casting any part to `T`.
-pub fn arena_slice_uninit<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<T>] {
+pub fn arena_slice_uninit<'link, T>(
+    storage: &'link LinkStorage,
+    len: usize,
+) -> &'link mut [std::mem::MaybeUninit<T>] {
     const {
         assert!(
             align_of::<T>() <= 8,
@@ -394,7 +715,7 @@ pub fn arena_slice_uninit<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(len * size_of::<T>());
+        let bytes = a.alloc(storage, len * size_of::<T>());
         // SAFETY: the arena returned fresh, 8-byte-aligned storage of exactly
         // the requested size. `MaybeUninit<T>` permits arbitrary contents.
         unsafe {
@@ -411,8 +732,11 @@ pub fn arena_slice_uninit<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<
 /// without paying either a full-value fill or random first-touch faults. At
 /// most one unaligned trailing page is left for the scatter to touch.
 #[inline]
-pub fn arena_slice_sparse_prefault<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<T>] {
-    let slice = arena_slice_uninit::<T>(len);
+pub fn arena_slice_sparse_prefault<'link, T>(
+    storage: &'link LinkStorage,
+    len: usize,
+) -> &'link mut [std::mem::MaybeUninit<T>] {
+    let slice = arena_slice_uninit::<T>(storage, len);
     let bytes = std::mem::size_of_val(slice);
     for off in (0..bytes).step_by(4096) {
         // SAFETY: `off` is within the allocated MaybeUninit byte range.
@@ -423,15 +747,25 @@ pub fn arena_slice_sparse_prefault<T>(len: usize) -> &'static mut [std::mem::May
     slice
 }
 
-/// allocator-api2 Allocator backed by the leaked thread-local arena, for
+/// allocator-api2 Allocator backed by the link-owned thread-local arena, for
 /// hash tables that live to the end of the link (resolve's interning
 /// shards, COMDAT dedup). The glibc heap serves such tables from plain
 /// 4K-faulting pages — tens of MB of table costs >10k page faults per
 /// link, most of resolve's kernel time — while arena blocks are
-/// MADV_HUGEPAGE and fault ~500x less often. Deallocation is a no-op
-/// (a grow leaks the old table; the arena is leaked by design).
-#[derive(Clone, Copy, Default)]
-pub struct ArenaAlloc;
+/// MADV_HUGEPAGE and fault ~500x less often. Individual deallocation is a
+/// no-op; LinkStorage reclaims the arena in bulk.
+#[derive(Clone)]
+pub struct ArenaAlloc {
+    storage: LinkStorage,
+}
+
+impl ArenaAlloc {
+    pub fn new(storage: &LinkStorage) -> Self {
+        Self {
+            storage: storage.clone(),
+        }
+    }
+}
 
 unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
     fn allocate(
@@ -440,13 +774,13 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
     ) -> Result<std::ptr::NonNull<[u8]>, allocator_api2::alloc::AllocError> {
         // The arena hands out 8-aligned memory; hashbrown's group scans
         // want 16. Over-allocate and round the pointer up — the slack is
-        // arena-leaked like everything else.
+        // retained with the rest of the arena.
         let align = layout.align();
         if align > 16 {
             return Err(allocator_api2::alloc::AllocError);
         }
         let extra = align.saturating_sub(8);
-        let raw = ALIGN_ARENA.with(|a| a.alloc(layout.size() + extra));
+        let raw = ALIGN_ARENA.with(|a| a.alloc(&self.storage, layout.size() + extra));
         let p = (raw.as_mut_ptr() as usize + align - 1) & !(align - 1);
         // SAFETY: p is non-null (arena pointers are), aligned, and
         // p + size stays within the raw allocation (see `extra`).
@@ -459,12 +793,16 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
     unsafe fn deallocate(&self, _ptr: std::ptr::NonNull<u8>, _layout: std::alloc::Layout) {}
 }
 
-/// Bump-allocate a leaked slice of `len` copies of `fill` from the arena.
+/// Bump-allocate a link-owned slice of `len` copies of `fill` from the arena.
 /// The malloc-free replacement for the per-file `vec![fill; n]` tables that
 /// live for the rest of the link anyway: a glibc malloc + eventual free pair
 /// per file was ~a third of the link's single-core instructions in aggregate.
 /// Thread-local under rayon, so parallel builders never contend.
-pub fn arena_slice<T: Copy>(len: usize, fill: T) -> &'static mut [T] {
+pub fn arena_slice<'link, T: Copy>(
+    storage: &'link LinkStorage,
+    len: usize,
+    fill: T,
+) -> &'link mut [T] {
     const {
         assert!(
             align_of::<T>() <= 8,
@@ -472,7 +810,7 @@ pub fn arena_slice<T: Copy>(len: usize, fill: T) -> &'static mut [T] {
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(len * size_of::<T>());
+        let bytes = a.alloc(storage, len * size_of::<T>());
         // SAFETY: the arena hands out fresh, 8-byte-aligned (≥ align_of::<T>,
         // checked above), never-reused memory of exactly the right size;
         // every element is initialized before the slice is formed.
@@ -511,14 +849,15 @@ mod tests {
 
     #[test]
     fn compact_arena_seeds_distinct_worker_blocks() {
+        let storage = LinkStorage::new();
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(4)
             .build()
             .unwrap();
         let arena = pool
-            .install(CompactArena::install_current_pool)
+            .install(|| CompactArena::install_current_pool(&storage))
             .expect("compact reservation");
-        let mut addresses = pool.broadcast(|_| arena_alloc(8).as_mut_ptr() as usize);
+        let mut addresses = pool.broadcast(|_| arena_alloc(&storage, 8).as_mut_ptr() as usize);
         addresses.sort_unstable();
         addresses.dedup();
         assert_eq!(addresses.len(), 4);
@@ -527,5 +866,23 @@ mod tests {
                 .iter()
                 .all(|&address| (arena.base..arena.base + COMPACT_ARENA_REGION).contains(&address))
         );
+    }
+
+    #[test]
+    fn arena_box_runs_nested_destructors_when_link_storage_drops() {
+        struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+
+        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        {
+            let storage = LinkStorage::new();
+            let _probe = arena_box(&storage, Probe(drops.clone()));
+            assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 0);
+        }
+        assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 }

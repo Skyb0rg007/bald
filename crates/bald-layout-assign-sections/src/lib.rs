@@ -48,7 +48,7 @@ fn order_sections(
     opts: &Options<'_>,
 ) -> Result<(Vec<u32>, Vec<i64>)> {
     for osec in &mut *outsecs {
-        osec.rank = section_rank(osec.name, osec.flags, osec.sh_type);
+        osec.rank = section_rank(&osec.name, osec.flags, osec.sh_type);
     }
     let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
     let mut script_anchors = Vec::new();
@@ -64,9 +64,10 @@ fn order_sections(
         // An INSERT script only adds sections: rank the image as usual, then
         // move the script's own sections to where its INSERT points.
         script => {
-            order.sort_by_key(|&i| {
-                let s = &outsecs[i as usize];
-                (s.rank, s.name)
+            order.sort_by(|&a, &b| {
+                let a = &outsecs[a as usize];
+                let b = &outsecs[b as usize];
+                (a.rank, a.name.as_ref()).cmp(&(b.rank, b.name.as_ref()))
             });
             if let Some(sc) = script {
                 insert_order(sc, outsecs, &mut order);
@@ -215,7 +216,7 @@ fn build_load_segments(
             let placed = opts
                 .section_start
                 .iter()
-                .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name);
+                .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name.as_ref());
             match segments.last_mut() {
                 Some(seg) if seg.flags == perm && !placed => seg.last = pos,
                 _ => segments.push(empty_segment(perm, pos)),
@@ -279,7 +280,7 @@ fn validate_section_addresses(
     placed.sort_by_key(|&i| outsecs[i as usize].addr);
     let overlay_of = |i: u32| -> Option<u32> {
         opts.script
-            .and_then(|sc| sc.output(outsecs[i as usize].name))
+            .and_then(|sc| sc.output(&outsecs[i as usize].name))
             .and_then(|os| os.overlay)
     };
     for pair in placed.windows(2) {
@@ -290,10 +291,10 @@ fn validate_section_addresses(
         if a.addr + a.size > b.addr {
             bail!(
                 "section {} VMA [{:016x},{:016x}] overlaps section {} VMA [{:016x},{:016x}]",
-                String::from_utf8_lossy(a.name),
+                String::from_utf8_lossy(&a.name),
                 a.addr,
                 a.addr + a.size - 1,
-                String::from_utf8_lossy(b.name),
+                String::from_utf8_lossy(&b.name),
                 b.addr,
                 b.addr + b.size - 1,
             );
@@ -336,9 +337,9 @@ fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
     (Some(tls), tp_addr)
 }
 
-struct AddressInputs<'a, 'opts> {
+struct AddressInputs<'a, 'opts, 'link> {
     opts: &'a Options<'opts>,
-    resolution: &'a Resolution,
+    resolution: &'a Resolution<'link>,
     order: &'a [u32],
     script_dots: &'a [(u32, u32, u64)],
     script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
@@ -363,9 +364,9 @@ struct AssignedAddresses {
 }
 
 fn assign_addresses(
-    inputs: AddressInputs<'_, '_>,
+    inputs: AddressInputs<'_, '_, '_>,
     outsecs: &mut [OutputSection],
-    placements: &mut [&'static mut [Placement]],
+    placements: &mut [&mut [Placement]],
     mut segments: Vec<Segment>,
     script_plan: Option<Plan>,
     mut script_data: Vec<(u32, u32, u64, u8)>,
@@ -512,14 +513,14 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             *off = align_up(*off, page);
         }
         let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
-            (name.as_bytes() == outsecs[order[seg.first] as usize].name).then_some(*addr)
+            (name.as_bytes() == outsecs[order[seg.first] as usize].name.as_ref()).then_some(*addr)
         });
         if let Some(addr) = placed_addr {
             if addr < *vaddr {
                 bail!(
                     "--section-start: {} at {addr:#x} would overlap the layout \
                      already assigned up to {vaddr:#x}",
-                    String::from_utf8_lossy(outsecs[order[seg.first] as usize].name),
+                    String::from_utf8_lossy(&outsecs[order[seg.first] as usize].name),
                 );
             }
             *off = align_up(*off, page) + (addr & (page - 1));
@@ -546,7 +547,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 *off += aligned - *vaddr;
                 *vaddr = aligned;
             }
-            let this_relro = relro_enabled && is_relro(section.name, opts.now);
+            let this_relro = relro_enabled && is_relro(&section.name, opts.now);
             if prev_relro && !this_relro {
                 let aligned = align_up(*vaddr, page);
                 *off += aligned - *vaddr;
@@ -599,15 +600,15 @@ fn layout_non_allocated_sections(outsecs: &mut [OutputSection], order: &[u32], o
     }
 }
 
-pub fn prepare(
+pub fn prepare<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    files: &[FileRef],
-    resolution: &Resolution,
-    bin: Bin,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    bin: Bin<'link>,
     shape: DynShape,
     opts: &Options,
     deletions: &Deletions,
-) -> Result<Prepared> {
+) -> Result<Prepared<'link>> {
     let Options {
         arch,
         pie,

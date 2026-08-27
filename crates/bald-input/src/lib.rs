@@ -1,10 +1,8 @@
 //! Input file loading and zero-copy object file parsing.
 //!
-//! Files are mmapped and intentionally leaked: a linker is a short-lived
-//! process and the kernel reclaims everything at exit. Leaking gives us
-//! `&'static [u8]` views, which keeps every downstream data structure free of
-//! lifetime plumbing and lets us share slices across rayon tasks with zero
-//! overhead. mold does the same thing (it never frees input buffers).
+//! Files are mmapped and retained by one link's [`LinkStorage`]. The CLI keeps
+//! that storage until process exit, preserving the one-shot linker's cheap
+//! teardown, while library callers can drop it after all derived views die.
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
@@ -34,7 +32,7 @@ use bald_elf_abi::{Ehdr, Shdr, Sym};
 /// Cast a byte range of `data` to a slice of `T`, validating bounds. Never
 /// fails on alignment: if the range is already naturally aligned (the common
 /// case, and always so for command-line objects and aligned archive members)
-/// it borrows in place; otherwise it copies just this table into a leaked
+/// it borrows in place; otherwise it copies just this table into link storage
 /// 8-byte-aligned buffer. This lets a 2-byte-aligned archive member keep its
 /// bulk section *content* borrowed from the original mmap while only its small
 /// structural tables (headers/symbols/relocations) are copied — replacing the
@@ -43,23 +41,23 @@ use bald_elf_abi::{Ehdr, Shdr, Sym};
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
-pub fn expand_inputs(
-    input_context: &InputContext<'_>,
+pub fn expand_inputs<'link>(
+    input_context: &InputContext<'link>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<Vec<RawInput>> {
+) -> Result<Vec<RawInput<'link>>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, false)
         .map(|expanded| expanded.units)
 }
 
 /// Expand inputs and retain their object-like byte volume for routing.
-pub fn expand_inputs_with_stats(
-    input_context: &InputContext<'_>,
+pub fn expand_inputs_with_stats<'link>(
+    input_context: &InputContext<'link>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<ExpandedInputs> {
+) -> Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, true)
 }
 
@@ -67,60 +65,63 @@ pub fn expand_inputs_with_stats(
 /// larger than the arena-read cutoff. It trades the optimistic probe for one
 /// size lookup and supplies that size to mmap, avoiding both the probe read
 /// and memmap2's otherwise-internal fstat.
-pub fn expand_inputs_known_lengths(
-    input_context: &InputContext<'_>,
+pub fn expand_inputs_known_lengths<'link>(
+    input_context: &InputContext<'link>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<Vec<RawInput>> {
+) -> Result<Vec<RawInput<'link>>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, false)
         .map(|expanded| expanded.units)
 }
 
 /// Known-length expansion variant that also retains routing statistics.
-pub fn expand_inputs_known_lengths_with_stats(
-    input_context: &InputContext<'_>,
+pub fn expand_inputs_known_lengths_with_stats<'link>(
+    input_context: &InputContext<'link>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<ExpandedInputs> {
+) -> Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, true)
 }
 
 #[derive(Clone, Copy)]
-struct ExpansionPath {
-    path: &'static str,
-    dso_name: Option<&'static str>,
+struct ExpansionPath<'link> {
+    path: &'link str,
+    dso_name: Option<&'link str>,
     as_needed: bool,
     whole_archive: bool,
     binary: bool,
     lazy: bool,
 }
 
-struct ExpansionContext<'a> {
-    input: &'a InputContext<'a>,
-    lib_dirs: &'a [PathBuf],
+struct ExpansionContext<'work, 'link> {
+    input: &'work InputContext<'link>,
+    lib_dirs: &'work [PathBuf],
     static_mode: bool,
     prefer_known_len: bool,
 }
 
-fn expand_inputs_mode(
-    input_context: &InputContext<'_>,
+fn expand_inputs_mode<'link>(
+    input_context: &InputContext<'link>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
     prefer_known_len: bool,
     collect_stats: bool,
-) -> Result<ExpandedInputs> {
-    let paths: Vec<ExpansionPath> = inputs
+) -> Result<ExpandedInputs<'link>> {
+    let paths: Vec<ExpansionPath<'link>> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
             // -Bstatic region; a directly-named file is taken as given
             // (borrowed — no clone, no revalidation). Resolved library paths
-            // (a handful per link) are leaked for the same 'static lifetime.
-            let (p, dso_name): (&'static str, Option<&'static str>) = match &input.kind {
-                InputKind::File(p) => (p, None),
+            // (a handful per link) are retained by this link's storage.
+            let (p, dso_name): (&'link str, Option<&'link str>) = match &input.kind {
+                InputKind::File(std::borrow::Cow::Borrowed(p)) => (*p, None),
+                InputKind::File(std::borrow::Cow::Owned(p)) => {
+                    (retain_string(input_context.storage(), p.clone()), None)
+                }
                 InputKind::Lib(name) => {
                     let resolved = find_library(
                         input_context,
@@ -142,7 +143,10 @@ fn expand_inputs_mode(
                         },
                         str::to_string,
                     );
-                    (leak_path(resolved), Some(String::leak(identity)))
+                    (
+                        retain_path(input_context.storage(), resolved),
+                        Some(retain_string(input_context.storage(), identity)),
+                    )
                 }
                 // Frameworks are a Mach-O concept; reaching here means the
                 // link was routed to the ELF backend, which cannot use one.
@@ -175,7 +179,7 @@ fn expand_inputs_mode(
     // ~4k Vec growths and ~1M instructions on a 2000-object link. The
     // indexed collect writes each slot exactly once; errors surface in the
     // serial flatten below.
-    let groups: Vec<Result<RawGroup>> = paths
+    let groups: Vec<Result<RawGroup<'link>>> = paths
         .par_iter()
         .map(|&input| {
             if input.binary {
@@ -211,12 +215,12 @@ fn expand_inputs_mode(
 /// Result of expanding one path: almost always a single unit (an object), so
 /// the common case carries it inline instead of heap-allocating a Vec per
 /// input file. Archives and linker scripts return the general form.
-enum RawGroup {
-    One(RawInput, u64),
-    Many(Vec<RawInput>, u64),
+enum RawGroup<'link> {
+    One(RawInput<'link>, u64),
+    Many(Vec<RawInput<'link>>, u64),
 }
 
-impl RawGroup {
+impl<'link> RawGroup<'link> {
     fn len(&self) -> usize {
         match self {
             RawGroup::One(_, _) => 1,
@@ -224,7 +228,7 @@ impl RawGroup {
         }
     }
 
-    fn push_into(self, out: &mut Vec<RawInput>) {
+    fn push_into(self, out: &mut Vec<RawInput<'link>>) {
         match self {
             RawGroup::One(r, _) => out.push(r),
             RawGroup::Many(v, _) => out.extend(v),
@@ -240,20 +244,28 @@ impl RawGroup {
 
 /// Resolve -l names against the search path, mmap every input, expand
 /// archives into their members, and parse everything in parallel.
-pub fn load_all(
-    input_context: &InputContext<'_>,
+pub fn load_all<'link>(
+    input_context: &InputContext<'link>,
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<Vec<LoadedFile>> {
-    materialize_raw(expand_inputs(input_context, inputs, lib_dirs, static_mode)?)
+) -> Result<Vec<LoadedFile<'link>>> {
+    materialize_raw(
+        input_context.storage(),
+        expand_inputs(input_context, inputs, lib_dirs, static_mode)?,
+    )
 }
 
-fn leak_path(p: PathBuf) -> &'static str {
-    match p.into_os_string().into_string() {
-        Ok(s) => String::leak(s),
-        Err(os) => String::leak(os.to_string_lossy().into_owned()),
-    }
+fn retain_string(storage: &LinkStorage, value: String) -> &str {
+    storage.retain(value).as_str()
+}
+
+fn retain_path(storage: &LinkStorage, path: PathBuf) -> &str {
+    let value = match path.into_os_string().into_string() {
+        Ok(value) => value,
+        Err(os) => os.to_string_lossy().into_owned(),
+    };
+    retain_string(storage, value)
 }
 
 /// One object between `--start-lib` and `--end-lib`: an archive member in
@@ -264,38 +276,49 @@ fn leak_path(p: PathBuf) -> &'static str {
 /// invocations bracket rlib objects this way instead of building archives.
 /// Nothing downstream has to know: the extraction fixpoint already speaks in
 /// members.
-fn lazy_object_input(
-    input_context: &InputContext<'_>,
-    path: &'static str,
+fn lazy_object_input<'link>(
+    input_context: &InputContext<'link>,
+    path: &'link str,
     prefer_known_len: bool,
-) -> Result<RawGroup> {
+) -> Result<RawGroup<'link>> {
     let (data, _) = mmap_input_meta_mode(input_context, Path::new(path), prefer_known_len)?;
-    let (syms, meta, lto, summary_known) = scan_member_retained(path, data)?;
+    let storage = input_context.storage();
+    let (syms, meta, lto, summary_known) = scan_member_retained(storage, path, data)?;
     let unit = if lto {
-        RawInput::Lto(arena_box(LtoUnit {
-            name: path,
-            data,
-            syms: summary_known.then_some(syms),
-            meta,
-            lazy: true,
-        }))
+        RawInput::Lto(arena_box(
+            storage,
+            LtoUnit {
+                name: path,
+                data,
+                syms: summary_known.then_some(syms),
+                meta,
+                lazy: true,
+            },
+        ))
     } else {
-        RawInput::Member(arena_box(MemberUnit {
-            name: path,
-            data,
-            syms,
-            meta,
-        }))
+        RawInput::Member(arena_box(
+            storage,
+            MemberUnit {
+                name: path,
+                data,
+                syms,
+                meta,
+            },
+        ))
     };
     Ok(RawGroup::One(unit, data.len() as u64))
 }
 
 /// One `-b binary` input: the file's bytes, wrapped in an object.
-fn binary_input(input_context: &InputContext<'_>, path: &'static str) -> Result<RawGroup> {
+fn binary_input<'link>(
+    input_context: &InputContext<'link>,
+    path: &'link str,
+) -> Result<RawGroup<'link>> {
     let data = mmap_input(input_context, Path::new(path))?;
-    let obj = binary_object(path, data);
+    let storage = input_context.storage();
+    let obj = binary_object(storage, path, data);
     Ok(RawGroup::One(
-        RawInput::Object(parse_object(path, obj)?),
+        RawInput::Object(parse_object(storage, path, obj)?),
         obj.len() as u64,
     ))
 }
@@ -311,7 +334,7 @@ fn binary_input(input_context: &InputContext<'_>, path: &'static str) -> Result<
 /// `e_machine` is left at zero: the bytes have no architecture, and saying
 /// so keeps the file usable in a cross link, where claiming the host's
 /// would be a mismatch.
-fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
+fn binary_object<'link>(storage: &'link LinkStorage, path: &str, data: &[u8]) -> &'link [u8] {
     // ld's name mangling: the path as written, with everything that is not
     // alphanumeric turned into an underscore.
     let stem: String = path
@@ -474,16 +497,18 @@ fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
     out[strtab_off as usize..][..strtab.len()].copy_from_slice(&strtab);
     out[shstrtab_off as usize..][..shstrtab.len()].copy_from_slice(&shstrtab);
     out[shoff as usize..].copy_from_slice(bytemuck::cast_slice(&shdrs));
-    Vec::leak(out)
+    storage.retain(out).as_slice()
 }
 
-fn expand_object(
-    input_context: &InputContext<'_>,
-    path: &'static str,
-    data: &'static [u8],
+fn expand_object<'link>(
+    input_context: &InputContext<'link>,
+    path: &'link str,
+    data: &'link [u8],
     mtime_ns: u64,
-) -> Result<RawGroup> {
+) -> Result<RawGroup<'link>> {
+    let storage = input_context.storage();
     match parse_object_or_lto(
+        storage,
         input_context.cache(),
         path,
         data,
@@ -494,28 +519,32 @@ fn expand_object(
     )? {
         Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
         None => {
-            let (symbols, metadata, _, summary_known) = scan_member_retained(path, data)?;
+            let (symbols, metadata, _, summary_known) = scan_member_retained(storage, path, data)?;
             Ok(RawGroup::One(
-                RawInput::Lto(arena_box(LtoUnit {
-                    name: path,
-                    data,
-                    syms: summary_known.then_some(symbols),
-                    meta: metadata,
-                    lazy: false,
-                })),
+                RawInput::Lto(arena_box(
+                    storage,
+                    LtoUnit {
+                        name: path,
+                        data,
+                        syms: summary_known.then_some(symbols),
+                        meta: metadata,
+                        lazy: false,
+                    },
+                )),
                 data.len() as u64,
             ))
         }
     }
 }
 
-fn expand_archive(
-    input_context: &InputContext<'_>,
-    path: &'static str,
-    data: &'static [u8],
+fn expand_archive<'link>(
+    input_context: &InputContext<'link>,
+    path: &'link str,
+    data: &'link [u8],
     thin: bool,
     whole_archive: bool,
-) -> Result<RawGroup> {
+) -> Result<RawGroup<'link>> {
+    let storage = input_context.storage();
     let archive::ExpandedArchive {
         members,
         member_bytes,
@@ -536,69 +565,83 @@ fn expand_archive(
         .map(|member| {
             if whole_archive {
                 return Ok(
-                    match parse_object_or_lto(None, member.name, member.data, None)? {
+                    match parse_object_or_lto(storage, None, member.name, member.data, None)? {
                         Some(object) => RawInput::Object(object),
                         None => {
                             let (symbols, metadata, _, summary_known) =
-                                scan_member_retained(member.name, member.data)?;
-                            RawInput::Lto(arena_box(LtoUnit {
-                                name: member.name,
-                                data: member.data,
-                                syms: summary_known.then_some(symbols),
-                                meta: metadata,
-                                lazy: false,
-                            }))
+                                scan_member_retained(storage, member.name, member.data)?;
+                            RawInput::Lto(arena_box(
+                                storage,
+                                LtoUnit {
+                                    name: member.name,
+                                    data: member.data,
+                                    syms: summary_known.then_some(symbols),
+                                    meta: metadata,
+                                    lazy: false,
+                                },
+                            ))
                         }
                     },
                 );
             }
             if rust_rlib && member.name.ends_with("(lib.rmeta)") {
-                return Ok(RawInput::Member(arena_box(MemberUnit {
-                    name: member.name,
-                    data: member.data,
-                    syms: &[],
-                    meta: &[],
-                })));
+                return Ok(RawInput::Member(arena_box(
+                    storage,
+                    MemberUnit {
+                        name: member.name,
+                        data: member.data,
+                        syms: &[],
+                        meta: &[],
+                    },
+                )));
             }
             let (symbols, metadata, lto, summary_known) =
-                scan_member_retained(member.name, member.data)?;
+                scan_member_retained(storage, member.name, member.data)?;
             if lto {
-                return Ok(RawInput::Lto(arena_box(LtoUnit {
+                return Ok(RawInput::Lto(arena_box(
+                    storage,
+                    LtoUnit {
+                        name: member.name,
+                        data: member.data,
+                        syms: summary_known.then_some(symbols),
+                        meta: metadata,
+                        lazy: true,
+                    },
+                )));
+            }
+            Ok(RawInput::Member(arena_box(
+                storage,
+                MemberUnit {
                     name: member.name,
                     data: member.data,
-                    syms: summary_known.then_some(symbols),
+                    syms: symbols,
                     meta: metadata,
-                    lazy: true,
-                })));
-            }
-            Ok(RawInput::Member(arena_box(MemberUnit {
-                name: member.name,
-                data: member.data,
-                syms: symbols,
-                meta: metadata,
-            })))
+                },
+            )))
         })
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))
 }
 
-fn expand_shared_object(
-    path: &'static str,
-    dso_name: Option<&'static str>,
+fn expand_shared_object<'link>(
+    storage: &'link LinkStorage,
+    path: &'link str,
+    dso_name: Option<&'link str>,
     as_needed: bool,
-    data: &'static [u8],
+    data: &'link [u8],
     static_mode: bool,
-) -> Result<RawGroup> {
+) -> Result<RawGroup<'link>> {
     if static_mode {
         bail!("{path}: cannot link a shared object with -static");
     }
     let data = if elf32::is_elf32(data) {
-        elf32::widen(path, data)?
+        elf32::widen(storage, path, data)?
     } else {
         data
     };
     Ok(RawGroup::One(
         RawInput::Dso(bald_dynamic::SharedObject::parse(
+            storage,
             path.to_string(),
             dso_name.unwrap_or(path),
             data,
@@ -608,14 +651,14 @@ fn expand_shared_object(
     ))
 }
 
-fn expand_input_script(
-    path: &'static str,
-    data: &'static [u8],
+fn expand_input_script<'link>(
+    path: &'link str,
+    data: &'link [u8],
     as_needed: bool,
     whole_archive: bool,
-    context: &ExpansionContext<'_>,
+    context: &ExpansionContext<'_, 'link>,
     depth: u32,
-) -> Result<RawGroup> {
+) -> Result<RawGroup<'link>> {
     let Some(script) = parse_input_script(data) else {
         bail!("{path}: unrecognized file type");
     };
@@ -652,7 +695,7 @@ fn expand_input_script(
         };
         let group = expand_path(
             ExpansionPath {
-                path: leak_path(resolved),
+                path: retain_path(context.input.storage(), resolved),
                 dso_name: None,
                 as_needed: as_needed || entry.as_needed,
                 whole_archive,
@@ -668,11 +711,11 @@ fn expand_input_script(
     Ok(RawGroup::Many(units, object_bytes))
 }
 
-fn expand_path(
-    input: ExpansionPath,
-    context: &ExpansionContext<'_>,
+fn expand_path<'link>(
+    input: ExpansionPath<'link>,
+    context: &ExpansionContext<'_, 'link>,
     depth: u32,
-) -> Result<RawGroup> {
+) -> Result<RawGroup<'link>> {
     let ExpansionPath {
         path,
         dso_name,
@@ -689,17 +732,25 @@ fn expand_path(
         Kind::Object => expand_object(context.input, path, data, mtime_ns),
         Kind::Archive => expand_archive(context.input, path, data, false, whole_archive),
         Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive),
-        Kind::SharedObject => {
-            expand_shared_object(path, dso_name, as_needed, data, context.static_mode)
-        }
+        Kind::SharedObject => expand_shared_object(
+            context.input.storage(),
+            path,
+            dso_name,
+            as_needed,
+            data,
+            context.static_mode,
+        ),
         Kind::Bitcode => Ok(RawGroup::One(
-            RawInput::Lto(arena_box(LtoUnit {
-                name: path,
-                data,
-                syms: None,
-                meta: &[],
-                lazy: false,
-            })),
+            RawInput::Lto(arena_box(
+                context.input.storage(),
+                LtoUnit {
+                    name: path,
+                    data,
+                    syms: None,
+                    meta: &[],
+                    lazy: false,
+                },
+            )),
             data.len() as u64,
         )),
         Kind::Unknown => expand_input_script(path, data, as_needed, whole_archive, context, depth),

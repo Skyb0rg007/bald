@@ -4,7 +4,7 @@ use bald_elf::*;
 use bald_elf_abi::{Ehdr, Shdr, Sym, valid_section_header_entsize};
 use bald_input_elf32 as elf32;
 use bald_input_name::{c_str_hash2, name_bytes_hash, name_confirm};
-use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
+use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{GsymMeta, LazySym};
 
 pub fn is_bitcode(data: &[u8]) -> bool {
@@ -17,7 +17,10 @@ pub fn is_bitcode(data: &[u8]) -> bool {
 /// visibility, size, and slot fields. Decode the subset archive extraction
 /// needs. Returning `None` is deliberate: an unfamiliar future encoding must
 /// make early LTO extraction fail closed rather than discard a live member.
-fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(&'static [LazySym], &'static [GsymMeta])> {
+fn scan_gcc_lto_symbols<'link>(
+    storage: &'link LinkStorage,
+    data: &'link [u8],
+) -> Option<(&'link [LazySym<'link>], &'link [GsymMeta])> {
     const RECORD_TAIL: usize = 1 + 1 + 8 + 4;
     const DEF: u8 = 0;
     const WEAK_DEF: u8 = 1;
@@ -25,7 +28,7 @@ fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(&'static [LazySym], &'st
     const WEAK_UNDEF: u8 = 3;
     const COMMON: u8 = 4;
 
-    let next = |pos: &mut usize| -> Option<(&'static [u8], u8)> {
+    let next = |pos: &mut usize| -> Option<(&'link [u8], u8)> {
         let rest = data.get(*pos..)?;
         let name_len = rest.iter().position(|&byte| byte == 0)?;
         let name = &rest[..name_len];
@@ -50,8 +53,8 @@ fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(&'static [LazySym], &'st
         next(&mut pos)?;
         count += 1;
     }
-    let meta = arena_slice_zeroed::<GsymMeta>(count);
-    let syms = arena_slice_uninit::<LazySym>(count);
+    let meta = arena_slice_zeroed::<GsymMeta>(storage, count);
+    let syms = arena_slice_uninit::<LazySym<'link>>(storage, count);
     pos = 0;
     for (row, slot) in meta.iter_mut().zip(syms.iter_mut()) {
         let (name, kind) = next(&mut pos)?;
@@ -74,15 +77,20 @@ fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(&'static [LazySym], &'st
     }
     // SAFETY: the validation pass counted exactly `count` records, and the
     // second pass initialized one slot for every metadata row.
-    let syms = unsafe { std::slice::from_raw_parts(syms.as_ptr().cast::<LazySym>(), syms.len()) };
+    let syms =
+        unsafe { std::slice::from_raw_parts(syms.as_ptr().cast::<LazySym<'link>>(), syms.len()) };
     Some((syms, meta))
 }
 
 /// Unaligned symbol summary scan of a relocatable object. Only reads the
 /// fields the extraction fixpoint needs; full validation happens later in
 /// ObjectFile::parse for members that actually join the link.
-pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
-    Ok(scan_member(name, data)?.0)
+pub fn scan_lazy_symbols<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+) -> Result<Vec<LazySym<'link>>> {
+    Ok(scan_member(storage, name, data)?.0)
 }
 
 /// Archive-member probe: returns the extraction-fixpoint symbol summary,
@@ -93,33 +101,36 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
 /// GCC's real IR summary so archive reachability can be decided before the
 /// plugin is asked to compile them. Raw LLVM bitcode and unknown future LTO
 /// encodings return an unknown summary so the caller can fail closed.
-pub fn scan_member(
+pub fn scan_member<'link>(
+    storage: &'link LinkStorage,
     name: &str,
-    data: &'static [u8],
-) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
-    let (syms, meta, lto, summary_known) = scan_member_retained(name, data)?;
+    data: &'link [u8],
+) -> Result<(Vec<LazySym<'link>>, &'link [GsymMeta], bool, bool)> {
+    let (syms, meta, lto, summary_known) = scan_member_retained(storage, name, data)?;
     Ok((syms.to_vec(), meta, lto, summary_known))
 }
 
 /// Internal archive-member probe whose immutable summary already has the
 /// process lifetime required by `MemberUnit` and `LtoUnit`.
-pub fn scan_member_retained(
+pub fn scan_member_retained<'link>(
+    storage: &'link LinkStorage,
     name: &str,
-    data: &'static [u8],
-) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
+    data: &'link [u8],
+) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
     validate_elf64_section_table(name, data)?;
-    scan_member_impl(name, data, true)
+    scan_member_impl(storage, name, data, true)
 }
 
 /// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,
 /// rather than its IR symbols. These rows must remain parallel to the ELF
 /// symbol table because full parsing can reuse them.
-pub fn scan_elf_member(
+pub fn scan_elf_member<'link>(
+    storage: &'link LinkStorage,
     name: &str,
-    data: &'static [u8],
-) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
+    data: &'link [u8],
+) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
     validate_elf64_section_table(name, data)?;
-    scan_member_impl(name, data, false)
+    scan_member_impl(storage, name, data, false)
 }
 
 /// Validate the fixed-width ELF64 section-table contract outside the parser's
@@ -145,16 +156,17 @@ pub fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn scan_member_impl(
+fn scan_member_impl<'link>(
+    storage: &'link LinkStorage,
     name: &str,
-    data: &'static [u8],
+    data: &'link [u8],
     prefer_lto_symbols: bool,
-) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
+) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
     // The summary reads the same tables the parser does, so a 32-bit member
     // is widened here too — and the widened bytes are what a later full
     // parse of the same member sees, since it goes through the same door.
     let data = if elf32::is_elf32(data) {
-        elf32::widen(name, data)?
+        elf32::widen(storage, name, data)?
     } else {
         data
     };
@@ -267,13 +279,15 @@ fn scan_member_impl(
 
     if lto
         && prefer_lto_symbols
-        && let Some(summary) = lto_symtab.and_then(scan_gcc_lto_symbols)
+        && let Some(lto_data) = lto_symtab
     {
-        return Ok((summary.0, summary.1, true, true));
+        if let Some(summary) = scan_gcc_lto_symbols(storage, lto_data) {
+            return Ok((summary.0, summary.1, true, true));
+        }
     }
 
-    let mut syms: &'static [LazySym] = &[];
-    let mut meta: &'static [GsymMeta] = &[];
+    let mut syms: &'link [LazySym<'link>] = &[];
+    let mut meta: &'link [GsymMeta] = &[];
     if let Some(i) = symtab_shndx {
         let sh = shdr(i);
         let sym_off = usize::try_from(u64::from_le_bytes(sh[24..32].try_into().unwrap()))
@@ -325,8 +339,8 @@ fn scan_member_impl(
         // over the globals of every archive member, so the saving compounds.
         let symtab = &data[sym_off..sym_off + sym_count * 24];
         let nglobals = sym_count - first_global;
-        let sym_slots = arena_slice_uninit::<LazySym>(nglobals);
-        let globals = arena_slice_zeroed::<GsymMeta>(nglobals);
+        let sym_slots = arena_slice_uninit::<LazySym<'link>>(storage, nglobals);
+        let globals = arena_slice_zeroed::<GsymMeta>(storage, nglobals);
         for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
             let e: &[u8; 24] = e.try_into().unwrap();
             let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
@@ -361,7 +375,7 @@ fn scan_member_impl(
         // validated `first_global` leaves exactly `nglobals`, and the loop
         // initialized the correspondingly indexed slot on every iteration.
         syms = unsafe {
-            std::slice::from_raw_parts(sym_slots.as_ptr().cast::<LazySym>(), sym_slots.len())
+            std::slice::from_raw_parts(sym_slots.as_ptr().cast::<LazySym<'link>>(), sym_slots.len())
         };
         meta = globals;
     }
@@ -373,7 +387,8 @@ mod tests {
     use super::*;
 
     fn error_message(data: &'static [u8]) -> String {
-        match scan_member_retained("bad.o", data) {
+        let storage = LinkStorage::new();
+        match scan_member_retained(&storage, "bad.o", data) {
             Ok(_) => panic!("malformed object was accepted"),
             Err(error) => error.to_string(),
         }
@@ -432,8 +447,9 @@ mod tests {
 
     #[test]
     fn accepts_well_formed_empty_global_symbol_table() {
+        let storage = LinkStorage::new();
         let data = elf_with_symtab(1, 24, 24);
-        let (symbols, _, _, _) = scan_member_retained("valid.o", data).unwrap();
+        let (symbols, _, _, _) = scan_member_retained(&storage, "valid.o", data).unwrap();
         assert!(symbols.is_empty());
     }
 
@@ -457,8 +473,9 @@ mod tests {
 
     #[test]
     fn follows_extended_section_name_index_for_lto_detection() {
+        let storage = LinkStorage::new();
         let data = elf_with_extended_shstrndx();
-        let (_, _, lto, _) = scan_member_retained("extended.o", data).unwrap();
+        let (_, _, lto, _) = scan_member_retained(&storage, "extended.o", data).unwrap();
         assert!(lto);
     }
 }

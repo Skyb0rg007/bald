@@ -112,7 +112,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
 }
 
 pub struct SymbolInputs<'a, 'names> {
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub merged: &'a mut MergedGlobals<'names>,
     pub place: &'a [Vec<Option<(usize, u64)>>],
     pub out: &'a [OutSect],

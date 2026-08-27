@@ -80,7 +80,7 @@ pub struct ScriptInputMode {
 /// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
 /// position the option appeared.
 pub fn apply_linker_script(
-    path: &'static str,
+    path: &str,
     mut state: LinkerScriptState<'_>,
     mode: ScriptInputMode,
 ) -> Result<()> {
@@ -90,7 +90,7 @@ pub fn apply_linker_script(
         // expansion, which resolves the entries the way GNU ld does (script
         // directory, then the search path) and keeps AS_NEEDED scoped.
         ScriptInputs::WholeScript => state.inputs.push(Input {
-            kind: InputKind::File(path),
+            kind: InputKind::File(path.to_owned().into()),
             direct: false,
             as_needed: mode.as_needed,
             weak: false,
@@ -228,7 +228,7 @@ pub fn push_script_inputs(
                 } else {
                     e.path
                 };
-                InputKind::File(String::leak(path))
+                InputKind::File(path.into())
             }
         };
         inputs.push(Input {

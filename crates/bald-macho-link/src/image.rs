@@ -9,7 +9,7 @@ pub(super) struct ImageRequest<'a, 'names> {
     pub page: u64,
     pub base: u64,
     pub opts: &'a MachoOpts<'a>,
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub placements: &'a [Vec<Option<Placement>>],
     pub globals: &'a FxHashMap<&'names [u8], Def>,
     pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
@@ -43,7 +43,7 @@ pub(super) struct BuiltImage {
 struct LinkView<'a, 'names> {
     globals: &'a FxHashMap<&'names [u8], Def>,
     placements: &'a [Vec<Option<Placement>>],
-    objects: &'a [MachoObject],
+    objects: &'a [MachoObject<'a>],
     out_secs: &'a [OutSec],
 }
 

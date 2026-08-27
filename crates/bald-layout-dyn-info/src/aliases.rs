@@ -9,14 +9,14 @@ use bald_resolve_types::Resolution;
 
 use crate::base::dynamic_metadata;
 
-pub(super) fn build_copy_aliases(
+pub(super) fn build_copy_aliases<'link>(
     info: &mut DynInfo,
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
     effective: &FxHashMap<u32, EffectiveDynamic>,
     cache_hashes: bool,
-) -> Vec<Option<(u32, &'static [u8])>> {
+) -> Vec<Option<(u32, &'link [u8])>> {
     let mut versions = Vec::new();
     for copy_index in 0..info.copies.len() {
         let global_index = info.copies[copy_index].0;

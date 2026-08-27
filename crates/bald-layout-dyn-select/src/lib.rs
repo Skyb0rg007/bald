@@ -32,10 +32,10 @@ pub struct DynamicSelection {
     pub effective_dynamic: FxHashMap<u32, EffectiveDynamic>,
 }
 
-pub fn select_dynamic_inputs(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+pub fn select_dynamic_inputs<'link>(
+    files: &[FileRef<'link>],
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     opts: &Options<'_>,
     import_flags: &FxHashMap<u32, RefFlags>,
     import_order: &[u32],

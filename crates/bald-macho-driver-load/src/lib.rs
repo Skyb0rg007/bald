@@ -7,7 +7,7 @@ use bald_args_macho::MachoArgs;
 use bald_input_archive as archive;
 use bald_input_cache_state as cache;
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta};
-use bald_input_storage::par_collect_ok;
+use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_macho as macho;
 use bald_macho_core::Arch;
 use bald_macho_fat::{fat_slice, is_fat};
@@ -198,9 +198,9 @@ fn macho_archive_symbols(o: &macho_input::MachoObject) -> archive_extract::Symbo
     symbols
 }
 
-fn extract_archive_members(
-    objects: &mut Vec<macho_input::MachoObject>,
-    members: Vec<macho_input::MachoObject>,
+fn extract_archive_members<'link>(
+    objects: &mut Vec<macho_input::MachoObject<'link>>,
+    members: Vec<macho_input::MachoObject<'link>>,
     // -why_load: name the symbol that pulled each member in. The reason is
     // only knowable HERE — by the time the member is an ordinary object,
     // nothing records why it joined.
@@ -277,41 +277,44 @@ pub enum DylibKind {
     Tbd,
 }
 
-pub struct LoadedInputs {
+pub struct LoadedInputs<'link> {
     pub paths: Vec<std::path::PathBuf>,
-    pub objects: Vec<macho_input::MachoObject>,
-    pub dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'static [u8])>,
+    pub objects: Vec<macho_input::MachoObject<'link>>,
+    pub dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     pub target_cputype: i32,
     pub explicit_dylibs: usize,
 }
-enum LoadedInput {
-    Object(macho_input::MachoObject),
-    Dylib(std::path::PathBuf, DylibKind, bool, &'static [u8]),
-    Archive(Vec<macho_input::MachoObject>),
-    WholeArchive(Vec<macho_input::MachoObject>),
-    ObjcArchive(Vec<macho_input::MachoObject>, Vec<macho_input::MachoObject>),
-    Bitcode(&'static [u8]),
+enum LoadedInput<'link> {
+    Object(macho_input::MachoObject<'link>),
+    Dylib(std::path::PathBuf, DylibKind, bool, &'link [u8]),
+    Archive(Vec<macho_input::MachoObject<'link>>),
+    WholeArchive(Vec<macho_input::MachoObject<'link>>),
+    ObjcArchive(
+        Vec<macho_input::MachoObject<'link>>,
+        Vec<macho_input::MachoObject<'link>>,
+    ),
+    Bitcode(&'link [u8]),
     ArchiveBitcode(
-        Vec<macho_input::MachoObject>,
-        Vec<(String, &'static [u8])>,
+        Vec<macho_input::MachoObject<'link>>,
+        Vec<(String, &'link [u8])>,
         bool,
     ),
 }
 
 #[derive(Default)]
-struct LoadedState {
-    objects: Vec<macho_input::MachoObject>,
-    dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'static [u8])>,
-    archive_members: Vec<macho_input::MachoObject>,
-    bitcode: Vec<&'static [u8]>,
-    bitcode_members: Vec<(String, &'static [u8])>,
+struct LoadedState<'link> {
+    objects: Vec<macho_input::MachoObject<'link>>,
+    dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
+    archive_members: Vec<macho_input::MachoObject<'link>>,
+    bitcode: Vec<&'link [u8]>,
+    bitcode_members: Vec<(String, &'link [u8])>,
 }
 
-pub fn load(
-    input_context: &InputContext<'_>,
+pub fn load<'link>(
+    input_context: &InputContext<'link>,
     request: LoadRequest<'_>,
     phase: &mut dyn FnMut(&str),
-) -> Result<LoadedInputs> {
+) -> Result<LoadedInputs<'link>> {
     let paths = resolve_input_paths(input_context, &request)?;
     let target_cputype = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let loaded = load_resolved_inputs(
@@ -325,7 +328,7 @@ pub fn load(
 
     add_autolinked_dylibs(input_context, &mut state, &request)?;
     phase("parse");
-    run_lto(&mut state, &request, phase)?;
+    run_lto(input_context.storage(), &mut state, &request, phase)?;
 
     let roots = archive_link_roots(&request);
     extract_archive_members(
@@ -356,7 +359,7 @@ fn resolve_input_paths(
     let mut paths = Vec::with_capacity(request.inputs.len());
     for input in request.inputs {
         let path = match &input.kind {
-            InputKind::File(path) => std::path::PathBuf::from(path),
+            InputKind::File(path) => std::path::PathBuf::from(path.as_ref()),
             InputKind::Lib(name) => find_lib(
                 input_context,
                 name,
@@ -377,12 +380,12 @@ fn resolve_input_paths(
     Ok(paths)
 }
 
-fn load_resolved_inputs(
-    input_context: &InputContext<'_>,
+fn load_resolved_inputs<'link>(
+    input_context: &InputContext<'link>,
     paths: &[(std::path::PathBuf, bool, bool)],
     target_cputype: i32,
     objc_load: bool,
-) -> Result<Vec<LoadedInput>> {
+) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
     par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
@@ -397,14 +400,14 @@ fn load_resolved_inputs(
     }))
 }
 
-fn load_resolved_input(
-    input_context: &InputContext<'_>,
+fn load_resolved_input<'link>(
+    input_context: &InputContext<'link>,
     path: &std::path::Path,
     whole_archive: bool,
     weak: bool,
     target_cputype: i32,
     objc_load: bool,
-) -> Result<LoadedInput> {
+) -> Result<LoadedInput<'link>> {
     let data = mmap_input_meta(input_context, path)?.0;
     let data = if is_fat(data) {
         fat_slice(&path.display().to_string(), data, target_cputype)?
@@ -441,20 +444,23 @@ fn load_resolved_input(
     )?))
 }
 
-fn load_archive(
-    input_context: &InputContext<'_>,
+fn load_archive<'link>(
+    input_context: &InputContext<'link>,
     path: &std::path::Path,
-    data: &'static [u8],
+    data: &'link [u8],
     whole_archive: bool,
     objc_load: bool,
-) -> Result<LoadedInput> {
+) -> Result<LoadedInput<'link>> {
     let thin = data.starts_with(archive::THIN_MAGIC);
-    let name: &'static str = String::leak(path.display().to_string());
+    let name = input_context
+        .storage()
+        .retain(path.display().to_string())
+        .as_str();
     let members = archive::parse_archive(input_context, name, data, thin)?;
     let (bitcode, macho): (Vec<_>, Vec<_>) = members
         .into_iter()
         .partition(|member| bald_macho_lto::is_bitcode(member.data));
-    let bitcode: Vec<(String, &'static [u8])> = bitcode
+    let bitcode: Vec<(String, &'link [u8])> = bitcode
         .into_iter()
         .map(|member| (member.name.to_string(), member.data))
         .collect();
@@ -481,7 +487,7 @@ fn load_archive(
     Ok(LoadedInput::Archive(parsed))
 }
 
-fn partition_loaded_inputs(loaded: Vec<LoadedInput>) -> LoadedState {
+fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedState<'link> {
     let mut state = LoadedState {
         objects: Vec::with_capacity(loaded.len()),
         ..LoadedState::default()
@@ -514,9 +520,9 @@ fn partition_loaded_inputs(loaded: Vec<LoadedInput>) -> LoadedState {
     state
 }
 
-fn add_autolinked_dylibs(
-    input_context: &InputContext<'_>,
-    state: &mut LoadedState,
+fn add_autolinked_dylibs<'link>(
+    input_context: &InputContext<'link>,
+    state: &mut LoadedState<'link>,
     request: &LoadRequest<'_>,
 ) -> Result<()> {
     let mut seen: rustc_hash::FxHashSet<String> = state
@@ -566,8 +572,9 @@ fn add_autolinked_dylibs(
     Ok(())
 }
 
-fn run_lto(
-    state: &mut LoadedState,
+fn run_lto<'link>(
+    storage: &'link LinkStorage,
+    state: &mut LoadedState<'link>,
     request: &LoadRequest<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
@@ -592,16 +599,16 @@ fn run_lto(
 
     let preserve = lto_preserve_set(state, request, &library)?;
     let object = bald_macho_lto::compile(&library, &state.bitcode, &preserve)?;
-    let leaked = Box::leak(object.into_boxed_slice());
+    let generated = storage.retain(object).as_slice();
     state
         .objects
-        .push(macho_input::parse_bytes("<lto>".to_string(), leaked)?);
+        .push(macho_input::parse_bytes("<lto>".to_string(), generated)?);
     phase("lto");
     Ok(())
 }
 
 fn select_bitcode_archive_members(
-    state: &mut LoadedState,
+    state: &mut LoadedState<'_>,
     request: &LoadRequest<'_>,
     library: &std::path::Path,
 ) -> Result<()> {
@@ -664,7 +671,7 @@ fn select_bitcode_archive_members(
 }
 
 fn lto_preserve_set(
-    state: &LoadedState,
+    state: &LoadedState<'_>,
     request: &LoadRequest<'_>,
     library: &std::path::Path,
 ) -> Result<Vec<Vec<u8>>> {
@@ -720,8 +727,8 @@ fn archive_link_roots(request: &LoadRequest<'_>) -> Vec<String> {
 }
 
 fn trace_loaded_inputs(
-    objects: &[macho_input::MachoObject],
-    dylibs: &[(std::path::PathBuf, DylibKind, bool, &'static [u8])],
+    objects: &[macho_input::MachoObject<'_>],
+    dylibs: &[(std::path::PathBuf, DylibKind, bool, &[u8])],
 ) {
     for object in objects {
         println!("{}", object.name);

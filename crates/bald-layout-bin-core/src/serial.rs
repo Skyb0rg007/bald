@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 
 use bald_elf::*;
-use bald_input_storage::arena_slice;
+use bald_input_storage::{LinkStorage, arena_slice};
 use bald_input_types::FileRef;
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
@@ -17,12 +17,13 @@ use bald_layout_options::Options;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::*;
 
-pub(super) fn bin(
-    files: &[FileRef],
+pub(super) fn bin<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     deletions: &Deletions,
-) -> Result<BinCore> {
+) -> Result<BinCore<'link>> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
     let relocatable = opts.relocatable;
@@ -34,7 +35,7 @@ pub(super) fn bin(
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
     // --- The original serial walk: -r links, script links, and small links.
-    let mut contribs: Vec<Contrib> = Vec::new();
+    let mut contribs: Vec<Contrib<'link>> = Vec::new();
     let stack_exec = execstack.unwrap_or_else(|| {
         files.iter().any(|obj| {
             obj.sections.iter().any(|s| {
@@ -48,6 +49,7 @@ pub(super) fn bin(
     let mut has_eh_frame = false;
     for (file_idx, obj) in files.iter().enumerate() {
         let file_placements = arena_slice(
+            storage,
             obj.sections.len(),
             Placement {
                 out_sec: DROPPED,
@@ -66,7 +68,7 @@ pub(super) fn bin(
                 .enumerate()
                 .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
             {
-                let content = obj.group_content(gsec)?;
+                let content = obj.group_content(storage, gsec)?;
                 if content.first().is_none_or(|&f| f & GRP_COMDAT == 0) {
                     continue;
                 }
@@ -101,7 +103,7 @@ pub(super) fn bin(
                         .is_some_and(|m| m.contains_key(&(shndx as u32))) =>
                 {
                     let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
-                    Box::leak(renamed.into_boxed_slice()) as &'static [u8]
+                    storage.retain(renamed).as_slice()
                 }
                 n => n,
             };

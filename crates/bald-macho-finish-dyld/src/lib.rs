@@ -10,7 +10,7 @@ use bald_macho_reloc_target::final_addr;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct DyldContext<'a, 'names> {
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub placements: &'a [Vec<Option<Placement>>],
     pub globals: &'a FxHashMap<&'names [u8], Def>,
     pub import_ordinals: &'a FxHashMap<Vec<u8>, i64>,

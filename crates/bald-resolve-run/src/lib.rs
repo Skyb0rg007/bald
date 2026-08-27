@@ -5,20 +5,23 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_elf::*;
-use bald_input_storage::{ArenaAlloc, arena_box, arena_slice_sparse_prefault, arena_slice_zeroed};
+use bald_input_storage::{
+    ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
+    arena_slice_zeroed,
+};
 use bald_input_types::FileRef;
 use bald_resolve_types::*;
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
 /// with COMDAT dedup: phase 1 reads only the symbol tables (never the
 /// discard masks, which only phase 2 consults).
-pub struct Phase1 {
-    per_file: Vec<FileOccurrences>,
+pub struct Phase1<'link> {
+    per_file: Vec<FileOccurrences<'link>>,
     /// Per file: (symbol index, renamed name, route, identity) for
     /// --wrap-redirected occurrences, in symbol order. The hashes let the
     /// counting and scatter passes share the one rename lookup. Empty on
     /// links without --wrap.
-    wrapped: Vec<Vec<WrappedOccurrence>>,
+    wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
 }
 
 /// Phase 1 (parallel per file): resolve each global symbol's final name
@@ -29,13 +32,17 @@ pub struct Phase1 {
 /// Occurrences stay in symbol order within a bucket and shards visit files
 /// in command-line order, so the resolution outcome is bit-for-bit
 /// identical to a single-list scan.
-pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
+pub fn resolve_phase1<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    wrap: &[String],
+) -> Phase1<'link> {
     // --wrap: redirect *undefined references* only. `sym` -> `__wrap_sym`,
     // `__real_sym` -> `sym`. Definitions keep their own names, so the
     // wrapper (`__wrap_sym`) and the real target (`sym`) still resolve
-    // normally. The derived names are leaked for the 'static lifetime
-    // symbol names use.
-    let wrap_rename = build_wrap_rename(wrap);
+    // normally. LinkStorage retains the derived names for the symbol-name
+    // lifetime.
+    let wrap_rename = build_wrap_rename(storage, wrap);
 
     let per_file = files
         .par_iter()
@@ -54,7 +61,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
                     offsets[s + 1] = offsets[s] + counts[s];
                 }
                 let mut cursor = offsets;
-                let sorted = arena_slice_sparse_prefault::<Occ>(n);
+                let sorted = arena_slice_sparse_prefault::<Occ>(storage, n);
                 for (i, m) in metas.iter().enumerate() {
                     let p = cursor[shard_of_hash(m.h)] as usize;
                     cursor[shard_of_hash(m.h)] += 1;
@@ -69,7 +76,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
                 let sorted = unsafe {
                     std::slice::from_raw_parts(sorted.as_ptr().cast::<Occ>(), sorted.len())
                 };
-                return ((sorted, &*arena_box(offsets)), Vec::new());
+                return ((sorted, &*arena_box(storage, offsets)), Vec::new());
             }
             // --wrap is the only case whose final route differs from the
             // parse-time metadata. Record just those exceptional rows while
@@ -110,7 +117,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
                 offsets[s + 1] = offsets[s] + counts[s];
             }
             let mut cursor = offsets;
-            let sorted = arena_slice_sparse_prefault::<Occ>(n);
+            let sorted = arena_slice_sparse_prefault::<Occ>(storage, n);
             let mut next_wrapped = wrapped.iter().peekable();
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
@@ -129,7 +136,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
             // metadata row advances exactly one matching cursor.
             let sorted =
                 unsafe { std::slice::from_raw_parts(sorted.as_ptr().cast::<Occ>(), sorted.len()) };
-            ((sorted, &*arena_box(offsets)), wrapped)
+            ((sorted, &*arena_box(storage, offsets)), wrapped)
         })
         .collect::<Vec<_>>();
     let (per_file, wrapped) = per_file.into_iter().unzip();
@@ -138,9 +145,9 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
 
 /// Per-shard phase-2 output, held between `resolve_mid` and
 /// `resolve_finish` so gc can peek at section definitions mid-resolution.
-struct ShardOut {
+struct ShardOut<'link> {
     map: Shard,
-    globals: Vec<Global>,
+    globals: Vec<Global<'link>>,
     errors: Vec<String>,
     saw_common: bool,
     positional_history: Vec<PositionalHistory>,
@@ -163,13 +170,13 @@ const _: () = assert!(
 /// names into DSO imports, linker-defined values, or --defsym absolutes,
 /// none of which is a section definition — so a gc mark can resolve its
 /// section targets from this view while `resolve_finish` runs.
-pub struct ResolveMid {
-    shard_out: Vec<ShardOut>,
-    file_globals: Vec<&'static mut [u32]>,
+pub struct ResolveMid<'link> {
+    shard_out: Vec<ShardOut<'link>>,
+    file_globals: Vec<&'link mut [u32]>,
     errors: Vec<String>,
 }
 
-impl ResolveMid {
+impl ResolveMid<'_> {
     /// The phase-2 definition of `symbols[first_global + local_idx]` of
     /// `file`, decoded through the shard-encoded per-file table.
     #[inline]
@@ -196,12 +203,13 @@ impl ResolveMid {
 /// per-file tables written shard-encoded. The merge and the classify tail
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
 /// with) them.
-pub fn resolve_mid(
-    files: &[FileRef],
+pub fn resolve_mid<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    phase1: Phase1,
+    phase1: Phase1<'link>,
     allow_multiple_def: bool,
-) -> ResolveMid {
+) -> ResolveMid<'link> {
     let errors: Vec<String> = Vec::new();
 
     let per_file = phase1.per_file;
@@ -220,9 +228,9 @@ pub fn resolve_mid(
     // prefix sum, replacing what was a 500k-entry scatter list per link:
     // building it, then replaying it as random writes, cost more than the
     // sequential in-place rebase pass.
-    let mut file_globals: Vec<&'static mut [u32]> = files
+    let mut file_globals: Vec<&'link mut [u32]> = files
         .par_iter()
-        .map(|o| arena_slice_zeroed::<u32>(o.symbols.len().saturating_sub(o.first_global)))
+        .map(|o| arena_slice_zeroed::<u32>(storage, o.symbols.len().saturating_sub(o.first_global)))
         .collect();
     struct FileGlobalsOut(Vec<(*mut u32, usize, usize)>); // (ptr, len, first_global)
     unsafe impl Sync for FileGlobalsOut {}
@@ -239,7 +247,7 @@ pub fn resolve_mid(
             .collect(),
     );
     let fg_out = &fg_out;
-    let shard_out: Vec<ShardOut> = (0..NSHARDS)
+    let shard_out: Vec<ShardOut<'link>> = (0..NSHARDS)
         .into_par_iter()
         .map(|s| {
             // Exact occurrence count for THIS shard (hash imbalance made the
@@ -255,8 +263,8 @@ pub fn resolve_mid(
             // tables ~2x larger than needed — real pages, real faults. Size
             // for 9/16 of the occurrences: still generous for typical
             // links, and the rare denser shard just grows once.
-            let mut map: Shard = Shard::with_capacity_in(cap * 9 / 16, ArenaAlloc);
-            let mut globals: Vec<Global> = Vec::with_capacity(cap);
+            let mut map: Shard = Shard::with_capacity_in(cap * 9 / 16, ArenaAlloc::new(storage));
+            let mut globals: Vec<Global<'link>> = Vec::with_capacity(cap);
             let mut errors: Vec<String> = Vec::new();
             let mut saw_common = false;
             let mut positional_history = Vec::new();
@@ -270,7 +278,7 @@ pub fn resolve_mid(
                     let sym = &obj.symbols[sym_idx];
                     // Rebuild the name slice from the strtab (phase 1 stored
                     // only its length); --wrap renames live in the side list.
-                    let name: &'static [u8] = if occ.len == OCC_WRAPPED {
+                    let name: &'link [u8] = if occ.len == OCC_WRAPPED {
                         let w = &wrapped[file_idx];
                         w[w.binary_search_by_key(&occ.sym, |e| e.0)
                             .expect("wrapped occ")]
@@ -474,9 +482,10 @@ pub fn resolve_mid(
 
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
-pub struct ResolveInputs<'a> {
-    pub files: &'a [FileRef],
-    pub dsos: &'a [bald_dynamic::SharedObject],
+pub struct ResolveInputs<'a, 'link> {
+    pub storage: &'link LinkStorage,
+    pub files: &'a [FileRef<'link>],
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub relocatable: bool,
     pub defsyms: &'a [(String, u64)],
@@ -493,9 +502,9 @@ pub struct ResolveInputs<'a> {
     pub script_symbols: &'a [(&'a str, bool, bool)],
 }
 
-struct MergedResolution {
-    globals: Vec<Global>,
-    file_globals: Vec<&'static mut [u32]>,
+struct MergedResolution<'link> {
+    globals: Vec<Global<'link>>,
+    file_globals: Vec<&'link mut [u32]>,
     shards: Vec<Shard>,
     errors: Vec<String>,
     positional_history: Vec<PositionalHistory>,
@@ -505,7 +514,7 @@ struct MergedResolution {
 /// Concatenate the shard-local tables and rebase every encoded global index.
 /// Keeping this mechanical merge separate leaves `resolve_finish` responsible
 /// only for the semantic classification stages that follow it.
-fn merge_mid(mid: ResolveMid) -> MergedResolution {
+fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
     let ResolveMid {
         shard_out,
         mut file_globals,
@@ -520,13 +529,13 @@ fn merge_mid(mid: ResolveMid) -> MergedResolution {
         shard_base[shard] = acc;
         acc += out.globals.len() as u32;
     }
-    let mut globals: Vec<Global> = Vec::with_capacity(acc as usize);
+    let mut globals: Vec<Global<'link>> = Vec::with_capacity(acc as usize);
 
     // Each shard writes a disjoint range of the reserved dense table.
-    struct GlobalsOut(*mut Global);
-    unsafe impl Sync for GlobalsOut {}
-    impl GlobalsOut {
-        fn ptr(&self) -> *mut Global {
+    struct GlobalsOut<'link>(*mut Global<'link>);
+    unsafe impl Sync for GlobalsOut<'_> {}
+    impl<'link> GlobalsOut<'link> {
+        fn ptr(&self) -> *mut Global<'link> {
             self.0
         }
     }
@@ -592,13 +601,13 @@ fn merge_mid(mid: ResolveMid) -> MergedResolution {
 
 /// Install definitions supplied outside object symbol tables before ordinary
 /// undefined-name classification.
-fn inject_explicit_definitions(
+fn inject_explicit_definitions<'link>(
     shards: &mut [Shard],
-    globals: &mut Vec<Global>,
-    inputs: ResolveInputs<'_>,
+    globals: &mut Vec<Global<'link>>,
+    inputs: ResolveInputs<'_, 'link>,
 ) {
     for (name, value) in inputs.defsyms {
-        let name: &'static [u8] = Box::leak(name.clone().into_bytes().into_boxed_slice());
+        let name = aligned_copy(inputs.storage, name.as_bytes());
         let index = intern_extra(shards, globals, name);
         let global = &mut globals[index as usize];
         global.def = Definition::Absolute(*value);
@@ -608,7 +617,7 @@ fn inject_explicit_definitions(
     // --just-symbols is a reference rather than an override: keep definitions
     // supplied by this link and fill only names that remain undefined.
     for (name, value) in inputs.just_symbols {
-        let name: &'static [u8] = Box::leak(name.clone().into_bytes().into_boxed_slice());
+        let name = aligned_copy(inputs.storage, name.as_bytes());
         let index = intern_extra(shards, globals, name);
         let global = &mut globals[index as usize];
         if global.rank == RANK_UNDEF {
@@ -628,7 +637,7 @@ fn inject_explicit_definitions(
                 global.rank = RANK_STRONG;
             }
         } else {
-            let name: &'static [u8] = Box::leak(name.to_string().into_bytes().into_boxed_slice());
+            let name = aligned_copy(inputs.storage, name.as_bytes());
             let index = intern_extra(shards, globals, name);
             let global = &mut globals[index as usize];
             global.def = Definition::LinkerDefined;
@@ -637,7 +646,7 @@ fn inject_explicit_definitions(
     }
     // -u/--require-defined is a strong reference in its own right.
     for name in inputs.undefined {
-        let name: &'static [u8] = Box::leak(name.clone().into_bytes().into_boxed_slice());
+        let name = aligned_copy(inputs.storage, name.as_bytes());
         let index = intern_extra(shards, globals, name);
         let global = &mut globals[index as usize];
         if global.strong_ref.is_none() {
@@ -657,9 +666,9 @@ struct UndefinedClassification {
 
 /// Bind names left undefined after object resolution to DSOs, synthetic
 /// linker definitions, deferred TLS, or the diagnostics pass.
-fn classify_undefined(
-    globals: &mut [Global],
-    inputs: ResolveInputs<'_>,
+fn classify_undefined<'link>(
+    globals: &mut [Global<'link>],
+    inputs: ResolveInputs<'_, 'link>,
 ) -> UndefinedClassification {
     let dso_lookup = |name: &[u8], weak: bool| -> Option<Definition> {
         for (index, dso) in inputs.dsos.iter().enumerate() {
@@ -675,7 +684,7 @@ fn classify_undefined(
         None
     };
     // Built lazily because most links reference no __start_/__stop_ names.
-    let mut alloc_section_names: Option<FxHashSet<&'static [u8]>> = None;
+    let mut alloc_section_names: Option<FxHashSet<&'link [u8]>> = None;
     let mut have_section = |name: &[u8]| -> bool {
         alloc_section_names
             .get_or_insert_with(|| {
@@ -747,10 +756,11 @@ fn classify_undefined(
 
 /// Resolve --defsym alias chains to a fixed point after all direct values are
 /// installed. Unresolved and cyclic chains become stable diagnostics.
-fn resolve_defsym_aliases(
+fn resolve_defsym_aliases<'link>(
+    storage: &'link LinkStorage,
     aliases: &[(String, String)],
     shards: &mut [Shard],
-    globals: &mut Vec<Global>,
+    globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<u32>,
     errors: &mut Vec<String>,
 ) {
@@ -772,7 +782,7 @@ fn resolve_defsym_aliases(
                 unresolved.push(index);
                 continue;
             }
-            let name: &'static [u8] = Box::leak(alias.clone().into_bytes().into_boxed_slice());
+            let name = aligned_copy(storage, alias.as_bytes());
             let index = intern_extra(shards, globals, name);
             let global = &mut globals[index as usize];
             global.def = definition;
@@ -798,12 +808,12 @@ fn resolve_defsym_aliases(
 
 /// Confirm unresolved candidates are actually relocation-referenced, then
 /// apply the requested ignore/warn/report/fail policy.
-fn diagnose_undefined(
+fn diagnose_undefined<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     candidates: Vec<(u32, u32, u8)>,
-    globals: &[Global],
-    file_globals: &[&'static mut [u32]],
-    inputs: ResolveInputs<'_>,
+    globals: &[Global<'link>],
+    file_globals: &[&'link mut [u32]],
+    inputs: ResolveInputs<'_, 'link>,
     strong_dynamic_references: &mut Vec<u32>,
     errors: &mut Vec<String>,
 ) {
@@ -887,11 +897,11 @@ fn diagnose_undefined(
 /// The merge and classify tail of resolution: concatenate the shard tables,
 /// rebase the per-file indices, then bind DSO imports, linker-defined names,
 /// --defsym injections, and undefined-symbol diagnostics.
-pub fn resolve_finish(
+pub fn resolve_finish<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    mid: ResolveMid,
-    inputs: ResolveInputs<'_>,
-) -> Result<Resolution> {
+    mid: ResolveMid<'link>,
+    inputs: ResolveInputs<'_, 'link>,
+) -> Result<Resolution<'link>> {
     let MergedResolution {
         mut globals,
         file_globals,
@@ -908,6 +918,7 @@ pub fn resolve_finish(
         mut strong_dynamic_references,
     } = classify_undefined(&mut globals, inputs);
     resolve_defsym_aliases(
+        inputs.storage,
         inputs.defsym_aliases,
         &mut shards,
         &mut globals,

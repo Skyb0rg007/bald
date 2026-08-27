@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
-    arg: &'static str,
+    arg: &str,
     argv: &mut I,
     state: &mut ParseState,
 ) -> Result<bool> {
@@ -238,7 +238,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         "--" => {
             for rest in argv.by_ref() {
                 state.input.inputs.push(Input {
-                    kind: InputKind::File(rest),
+                    kind: InputKind::File(rest.into()),
                     direct: true,
                     as_needed: state.input.as_needed,
                     weak: false,
@@ -251,7 +251,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         }
         s if s.starts_with('-') => bail!("unknown flag: {s}"),
         _ => state.input.inputs.push(Input {
-            kind: InputKind::File(arg),
+            kind: InputKind::File(arg.to_owned().into()),
             direct: true,
             as_needed: state.input.as_needed,
             weak: false,

@@ -5,23 +5,25 @@ use bald_elf_reports::{render_map, report_symbol_uses};
 use bald_output_build::compress_sections;
 use rayon::prelude::*;
 
-pub struct PostLayoutChecks<'a, 'args> {
-    pub input_context: &'a bald_input_load::InputContext<'a>,
+pub struct PostLayoutChecks<'a, 'args, 'link> {
+    pub storage: &'link bald_input_storage::LinkStorage,
+    pub input_context: &'a bald_input_load::InputContext<'link>,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub args: &'a LinkArgs<'args>,
-    pub files: &'a [bald_input_types::FileRef],
+    pub files: &'a [bald_input_types::FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
-    pub dsos: &'a [bald_dynamic::SharedObject],
-    pub resolution: &'a bald_resolve_types::Resolution,
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
+    pub resolution: &'a bald_resolve_types::Resolution<'link>,
     pub options: &'a bald_layout_options::Options<'args>,
 }
 
-pub fn check_and_compress(
-    checks: PostLayoutChecks<'_, '_>,
-    layout: &mut bald_layout_types::Layout,
+pub fn check_and_compress<'link>(
+    checks: PostLayoutChecks<'_, '_, 'link>,
+    layout: &mut bald_layout_types::Layout<'link>,
 ) -> Result<Vec<(u32, Vec<u8>)>> {
     let PostLayoutChecks {
         input_context,
+        storage,
         diagnostics,
         args,
         files,
@@ -178,7 +180,7 @@ pub fn check_and_compress(
             files,
             resolution,
             &layout.placements,
-            &|osec: u32| outsecs[osec as usize].name,
+            &|osec: u32| &outsecs[osec as usize].name,
             &args.no_cross_refs,
         )?;
     }
@@ -191,6 +193,7 @@ pub fn check_and_compress(
             Vec::new()
         } else {
             compress_sections(
+                storage,
                 files,
                 resolution,
                 layout,

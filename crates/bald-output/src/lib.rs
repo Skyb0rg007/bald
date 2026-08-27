@@ -7,6 +7,7 @@ use std::path::Path;
 use bald_elf::*;
 use bald_elf_abi::Rel32;
 use bald_input_cache_state as cache;
+use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::write_eh_frame;
@@ -37,7 +38,7 @@ const MID_STREAM_MERGE_MIN_BYTES: u64 = 60 << 20;
 pub const GIANT_WRITE_MIN_BYTES: u64 = 1 << 30;
 
 #[inline]
-fn retained_merge_output_bytes(layout: &Layout) -> u64 {
+fn retained_merge_output_bytes(layout: &Layout<'_>) -> u64 {
     layout.merge_writes.iter().fold(0u64, |bytes, group| {
         let Some((first, last)) = group.writes.first().zip(group.writes.last()) else {
             return bytes;
@@ -59,7 +60,7 @@ fn streaming_write_shape(file_data_bytes: u64, merge_bytes: u64) -> bool {
 
 /// Whether the finished layout has enough output-ordered copy and merge work
 /// to repay a dedicated streaming write pool.
-pub fn streaming_write_route(layout: &Layout, prepared_output: bool) -> bool {
+pub fn streaming_write_route(layout: &Layout<'_>, prepared_output: bool) -> bool {
     cfg!(target_os = "linux")
         && prepared_output
         && streaming_write_shape(layout.file_data_end, retained_merge_output_bytes(layout))
@@ -70,7 +71,7 @@ pub fn streaming_write_route(layout: &Layout, prepared_output: bool) -> bool {
 /// highest — the bytes a flash programmer takes, and what `objcopy -O
 /// binary` extracts from the ELF. NOBITS sections leave holes of zero, as
 /// they do in memory.
-pub fn write_binary_image(path: &Path, layout: &Layout) -> Result<()> {
+pub fn write_binary_image(path: &Path, layout: &Layout<'_>) -> Result<()> {
     let mut parts: Vec<(u64, u64, u64)> = layout
         .outsecs
         .iter()
@@ -130,13 +131,14 @@ fn binary_image_span(parts: &[(u64, u64, u64)]) -> Result<(u64, usize)> {
 }
 
 /// Inputs for materializing a completed ELF layout.
-pub struct WriteRequest<'a> {
+pub struct WriteRequest<'a, 'link> {
+    pub storage: &'link LinkStorage,
     pub deferred_unlinks: &'a DeferredUnlinks,
-    pub cache: cache::CacheRef<'a>,
+    pub cache: cache::CacheRef<'link>,
     pub path: &'a Path,
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
-    pub layout: &'a Layout,
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
+    pub layout: &'a Layout<'link>,
     pub strip_all: bool,
     pub dynamic_linker: &'a str,
     /// Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
@@ -155,13 +157,13 @@ struct SectionNames {
     shstrtab: u32,
 }
 
-fn section_names(layout: &Layout) -> SectionNames {
+fn section_names(layout: &Layout<'_>) -> SectionNames {
     let mut bytes = vec![0];
     let mut offsets = Vec::with_capacity(layout.outsecs.len());
     for &i in &layout.order {
         let section = &layout.outsecs[i as usize];
         offsets.push(bytes.len() as u32);
-        bytes.extend_from_slice(section.name);
+        bytes.extend_from_slice(&section.name);
         bytes.push(0);
     }
     let symtab = bytes.len() as u32;
@@ -186,7 +188,7 @@ struct SymbolMetadata {
     global_bytes: Vec<usize>,
 }
 
-fn symbol_metadata(symtab: &SymtabPlan) -> SymbolMetadata {
+fn symbol_metadata(symtab: &SymtabPlan<'_>) -> SymbolMetadata {
     let n_locals = symtab.local_chunks.iter().map(|chunk| chunk.len()).sum();
     let local_bytes = symtab
         .local_chunks
@@ -210,12 +212,12 @@ fn symbol_metadata(symtab: &SymtabPlan) -> SymbolMetadata {
     }
 }
 
-struct ParallelWriteRequest<'a> {
-    cache: cache::CacheRef<'a>,
+struct ParallelWriteRequest<'a, 'link> {
+    cache: cache::CacheRef<'link>,
     out: &'a mut [u8],
-    files: &'a [FileRef],
-    resolution: &'a Resolution,
-    layout: &'a Layout,
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    layout: &'a Layout<'link>,
     interp_path: &'a str,
     jobs: &'a [Job],
     spans: &'a [(u32, u32, u32)],
@@ -256,7 +258,7 @@ struct ParallelWriteResult {
     hash_id: bool,
 }
 
-fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResult> {
+fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWriteResult> {
     let ParallelWriteRequest {
         cache,
         out,
@@ -439,7 +441,7 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
     })
 }
 
-fn write_auxiliary_content(out: &mut [u8], layout: &Layout) {
+fn write_auxiliary_content(out: &mut [u8], layout: &Layout<'_>) {
     for (rela_sec, _, entries) in &layout.emit_relocs {
         let section = &layout.outsecs[*rela_sec as usize];
         let start = section.offset as usize;
@@ -472,17 +474,17 @@ fn write_auxiliary_content(out: &mut [u8], layout: &Layout) {
     }
 }
 
-struct BuildIdRequest<'a> {
-    cache: cache::CacheRef<'a>,
+struct BuildIdRequest<'a, 'link> {
+    cache: cache::CacheRef<'link>,
     out: &'a mut [u8],
-    layout: &'a Layout,
+    layout: &'a Layout<'link>,
     content_partials: &'a Option<Vec<DigestPartial>>,
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
     tail_chunk: usize,
 }
 
-fn write_build_id(request: BuildIdRequest<'_>) {
+fn write_build_id(request: BuildIdRequest<'_, '_>) {
     let BuildIdRequest {
         cache,
         out,
@@ -559,9 +561,10 @@ fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
     false
 }
 
-pub fn write(request: WriteRequest<'_>) -> Result<()> {
+pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     let WriteRequest {
         deferred_unlinks,
+        storage,
         cache,
         path,
         files,
@@ -608,6 +611,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         move || {
             open_and_plan(OpenPlanRequest {
                 deferred_unlinks,
+                storage,
                 cache,
                 path,
                 files,

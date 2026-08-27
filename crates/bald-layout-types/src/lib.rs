@@ -620,19 +620,19 @@ pub struct TlsInfo {
 /// Final static-symbol records gathered while layout already has each input
 /// symbol and placement hot. The writer assigns string offsets and scatters
 /// these records directly into the output mapping.
-pub type SymChunk = &'static [(Sym, &'static [u8])];
+pub type SymChunk<'link> = &'link [(Sym, &'link [u8])];
 
 #[derive(Default)]
-pub struct SymtabPlan {
-    pub local_chunks: Vec<SymChunk>,
-    pub global_syms: Vec<(Sym, &'static [u8])>,
+pub struct SymtabPlan<'link> {
+    pub local_chunks: Vec<SymChunk<'link>>,
+    pub global_syms: Vec<(Sym, &'link [u8])>,
     /// Patch-support origins, populated only while incremental recording is
     /// active: input indices parallel to local chunks and global records.
-    pub local_idxs: Vec<&'static [u32]>,
+    pub local_idxs: Vec<&'link [u32]>,
     pub global_origins: Vec<Option<(u32, u32)>>,
 }
 
-pub struct Layout {
+pub struct Layout<'link> {
     /// Target architecture (drives relocation application and e_machine).
     pub arch: Arch,
     /// Bytes a linker script contributes directly: its data commands and the
@@ -656,7 +656,7 @@ pub struct Layout {
     /// Output sections in address order (indices into `outsecs`).
     pub order: Vec<u32>,
     /// placements[file][shndx]
-    pub placements: Vec<&'static mut [Placement]>,
+    pub placements: Vec<&'link mut [Placement]>,
     /// --icf: sections folded into a representative. Their placements
     /// ALIAS the representative's (symbol values resolve there), so the
     /// copy-job builder must skip them — the representative writes the
@@ -684,7 +684,7 @@ pub struct Layout {
     pub eh_hdr_sec: Option<u32>,
     /// Fragment maps for SHF_MERGE inputs, indexed by the corresponding
     /// MERGE_SEC placement's otherwise-unused `offset` field.
-    pub merge: Vec<FragMap>,
+    pub merge: Vec<FragMap<'link>>,
     /// Input keys parallel to `merge`, for whole-map iteration in the writer.
     pub merge_inputs: Vec<(u32, u32)>,
     /// For large SHF_MERGE populations, unique fragments in the exact order
@@ -727,13 +727,13 @@ pub struct Layout {
     pub file_data_end: u64,
     pub phnum: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
-    pub values: Vec<&'static [u64]>,
+    pub values: Vec<&'link [u64]>,
     /// Static output symbols fused into the final value-assignment scans.
-    pub symtab: SymtabPlan,
+    pub symtab: SymtabPlan<'link>,
     /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
     /// SHF_MERGE output section, so the apply pass must remap S+A through the
     /// fragment table. Precomputed to keep that per-relocation test to one load.
-    pub merge_sym: Vec<&'static [bool]>,
+    pub merge_sym: Vec<&'link [bool]>,
     /// Large fragment populations are dominated by merge-section-symbol
     /// relocations, so their apply loop can test the marker before loading a
     /// symbol value that would immediately be overwritten.

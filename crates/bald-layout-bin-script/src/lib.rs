@@ -14,13 +14,13 @@ use bald_layout_types::*;
 /// walk records these in input order; `apply_script_order` groups them by
 /// the spec that claimed them.
 #[derive(Clone, Copy)]
-pub struct Contrib {
+pub struct Contrib<'link> {
     pub out_sec: u32,
     /// Which input spec of the script claimed it; ORPHAN_RANK for a section
     /// the script never named that landed here by its ordinary output name.
     pub rank: u32,
     /// Input section name — the sort key under SORT_BY_NAME.
-    pub name: &'static [u8],
+    pub name: &'link [u8],
     pub file: u32,
     pub shndx: u32,
     pub align: u64,
@@ -52,7 +52,7 @@ fn init_priority_of(name: &[u8]) -> u32 {
 pub fn replay_script_section(
     plan: &ScriptSecPlan,
     sec_addr: u64,
-    placements: &mut [&'static mut [Placement]],
+    placements: &mut [&mut [Placement]],
     // `. = <expr>` needs the expression's value, and only layout knows what
     // the symbols in it are worth. Binning's provisional replay passes
     // nothing and leaves the counter where it was; the pass that has real
@@ -162,7 +162,7 @@ pub fn splitmix64(x: u64) -> u64 {
 pub fn apply_script_order(
     sc: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
-    contribs: &[Contrib],
+    contribs: &[Contrib<'_>],
     opts: &Options,
     files: &[FileRef],
     link_order_inputs: &[(u32, u32)],
@@ -187,7 +187,7 @@ pub fn apply_script_order(
             nslots += 1;
         }
     }
-    let bucket = |c: &Contrib| -> usize {
+    let bucket = |c: &Contrib<'_>| -> usize {
         if c.rank == ORPHAN_RANK {
             nspecs + orphan_slot[c.out_sec as usize]
         } else {
@@ -262,12 +262,14 @@ pub fn apply_script_order(
             .body
             .iter()
             .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
-        let idx = match outsecs.by_name.get(os.name_bytes).copied() {
+        let idx = match outsecs.by_name.get(os.name.as_bytes()).copied() {
             Some(i) => i,
             // A section whose body is nothing but data commands has no input
             // section to have created it, and still exists.
-            None if writes_bytes => outsecs.get_sec(os.name_bytes, SHF_ALLOC, SHT_PROGBITS),
-            None if reserves => outsecs.get_sec(os.name_bytes, SHF_ALLOC | SHF_WRITE, SHT_NOBITS),
+            None if writes_bytes => outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC, SHT_PROGBITS),
+            None if reserves => {
+                outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
+            }
             None => continue,
         };
         // `(NOLOAD)`: the section takes address space and no file space,

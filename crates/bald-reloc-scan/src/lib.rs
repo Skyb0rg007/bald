@@ -34,8 +34,8 @@ pub type ScanResult = (
 #[derive(Clone, Copy)]
 pub struct ScanContext<'a> {
     pub arch: Arch,
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
+    pub files: &'a [FileRef<'a>],
+    pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],
     pub has_interposable: bool,

@@ -7,7 +7,7 @@ pub(super) struct AddressRequest<'a, 'names> {
     pub dylib: bool,
     pub out_secs: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub text_out: &'a [usize],
     pub data_out: &'a [usize],
     pub synthetic: &'a SyntheticSections<'names>,

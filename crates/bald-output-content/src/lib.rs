@@ -12,23 +12,23 @@ use bald_output_synthetic::write as write_synthetic;
 use bald_output_view::SharedOutput;
 use bald_resolve_types::Resolution;
 
-pub struct ContentRequest<'a> {
-    pub copy: CopyRequest<'a>,
+pub struct ContentRequest<'a, 'link> {
+    pub copy: CopyRequest<'a, 'link>,
     pub debug_blobs: &'a [(u32, Vec<u8>)],
 }
 
-pub struct CopyRequest<'a> {
-    pub inputs: CopyInputs<'a>,
+pub struct CopyRequest<'a, 'link> {
+    pub inputs: CopyInputs<'a, 'link>,
     pub plan: CopyPlan<'a>,
     pub mode: CopyMode,
     pub early_digest: Option<EarlyDigest<'a>>,
 }
 
-pub struct CopyInputs<'a> {
-    pub cache: bald_input_cache_state::CacheRef<'a>,
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
-    pub layout: &'a Layout,
+pub struct CopyInputs<'a, 'link> {
+    pub cache: bald_input_cache_state::CacheRef<'link>,
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
+    pub layout: &'a Layout<'link>,
 }
 
 pub struct CopyPlan<'a> {
@@ -51,7 +51,7 @@ pub struct EarlyDigest<'a> {
     pub early_partials: &'a [std::sync::Mutex<Option<DigestPartial>>],
 }
 
-pub fn write_content(request: ContentRequest<'_>, output: &mut [u8]) -> Result<()> {
+pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Result<()> {
     let ContentRequest { copy, debug_blobs } = request;
     let copy_error = std::sync::Mutex::new(None);
     let output_view = SharedOutput::new(output);

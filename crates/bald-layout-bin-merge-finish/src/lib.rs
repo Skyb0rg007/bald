@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
+use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
 use bald_layout_merge_types::{
@@ -35,11 +36,11 @@ fn mark_merge_fragment(frags: &[MergeFrag], live: &mut [bool], in_off: u64) -> b
 /// (the classifier deliberately sends those through the ordinary copy path),
 /// so their liveness graph has no outgoing edges: surviving relocation sites
 /// and symbols are the complete root set.
-fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
-    pd: &mut PreDedupN<OFFSETS>,
-    files: &[FileRef],
-    resolution: &Resolution,
-    placements: &[&'static mut [Placement]],
+fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
+    pd: &mut PreDedupN<'link, OFFSETS>,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
     merge_inputs: &[(u32, u32)],
     opts: &Options,
     merge_roots: Option<&[MergeRoot]>,
@@ -350,22 +351,24 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
 }
 
 #[derive(Clone, Copy)]
-pub struct MergeDedupContext<'a, 'opts> {
-    pub files: &'a [FileRef],
-    pub resolution: &'a Resolution,
+pub struct MergeDedupContext<'a, 'opts, 'link> {
+    pub storage: &'link LinkStorage,
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
     pub options: &'a Options<'opts>,
     pub merge_inputs: &'a [(u32, u32)],
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
 
-pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
-    mut pd: PreDedupN<OFFSETS>,
-    context: MergeDedupContext<'_, '_>,
+pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
+    mut pd: PreDedupN<'link, OFFSETS>,
+    context: MergeDedupContext<'_, '_, 'link>,
     outsecs: &mut OutSecs,
-    placements: &mut Vec<&'static mut [Placement]>,
-    merge: &mut Vec<FragMap>,
+    placements: &mut Vec<&'link mut [Placement]>,
+    merge: &mut Vec<FragMap<'link>>,
 ) -> Result<(bool, Vec<MergeWriteGroup>)> {
     let MergeDedupContext {
+        storage,
         files,
         resolution,
         options: opts,
@@ -451,7 +454,7 @@ pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         if outsecs[osec_i].size > u32::MAX as u64 {
             bail!(
                 "merged output section {} is larger than 4 GiB",
-                String::from_utf8_lossy(outsecs[osec_i].name)
+                String::from_utf8_lossy(&outsecs[osec_i].name)
             );
         }
     }
@@ -548,7 +551,7 @@ pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
-    let frag_tables: Vec<Option<&'static [MergeFrag]>> = frag_tables
+    let frag_tables: Vec<Option<&'link [MergeFrag]>> = frag_tables
         .into_iter()
         .map(|frags| frags.map(|frags| &*frags))
         .collect();
@@ -557,10 +560,10 @@ pub fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
         let frags = frag_tables[rep as usize].expect("representative fragment table");
         merge.push(if rep as usize == si {
-            FragMap::new(sec_out[si], frags, compact_merge_radix)
+            FragMap::new(storage, sec_out[si], frags, compact_merge_radix)
         } else {
             debug_assert_eq!(sec_out[si], sec_out[rep as usize]);
-            FragMap::alias(sec_out[si], frags, compact_merge_radix)
+            FragMap::alias(storage, sec_out[si], frags, compact_merge_radix)
         });
     }
     Ok((many_merge_frags, merge_writes))

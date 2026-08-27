@@ -14,7 +14,7 @@ use bald_args_values::*;
 
 pub fn handle<I: Iterator<Item = &'static str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    arg: &'static str,
+    arg: &str,
     argv: &mut I,
     state: &mut ParseState,
 ) -> Result<bool> {

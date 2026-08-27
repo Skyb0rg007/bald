@@ -7,8 +7,8 @@ pub(crate) enum CandidateKind {
     SizeChanged,
 }
 
-pub(crate) struct Candidate<'a> {
-    pub check: &'a FileCheck,
+pub(crate) struct Candidate<'a, 'link> {
+    pub check: &'a FileCheck<'link>,
     pub kind: CandidateKind,
     /// Populated by the parallel sweep so candidate inspection can prove a
     /// stable file-handle read without serially re-statting the batch.
@@ -22,7 +22,9 @@ enum FileVerdict {
     Error,
 }
 
-pub(crate) fn sweep(manifest: &InputManifest) -> Option<Vec<Candidate<'_>>> {
+pub(crate) fn sweep<'a, 'link>(
+    manifest: &'a InputManifest<'link>,
+) -> Option<Vec<Candidate<'a, 'link>>> {
     // One statx per input dominates large null links, so large manifests use
     // the existing Rayon pool. Small lists stay serial to avoid wakeup cost.
     let parallel = manifest.files.len() >= 64;
@@ -74,7 +76,7 @@ pub(crate) fn sweep(manifest: &InputManifest) -> Option<Vec<Candidate<'_>>> {
     )
 }
 
-fn file_verdict(check: &FileCheck) -> (FileVerdict, Option<StatIdentity>) {
+fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<StatIdentity>) {
     let Ok(metadata) = std::fs::metadata(check.path) else {
         return (FileVerdict::Error, None);
     };

@@ -176,13 +176,17 @@ enum TlsScan {
 struct FileScan<'scan, 'context> {
     context: &'scan ScanContext<'context>,
     file: u32,
-    object: &'scan ObjectFile,
+    object: &'scan ObjectFile<'context>,
     globals: &'context [u32],
     classes: &'static [u8; 256],
 }
 
 impl<'scan, 'context> FileScan<'scan, 'context> {
-    fn new(context: &'scan ScanContext<'context>, file: u32, object: &'scan ObjectFile) -> Self {
+    fn new(
+        context: &'scan ScanContext<'context>,
+        file: u32,
+        object: &'scan ObjectFile<'context>,
+    ) -> Self {
         Self {
             context,
             file,

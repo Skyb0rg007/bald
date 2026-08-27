@@ -11,7 +11,7 @@ use bald_macho_reloc_target::{final_addr, section_out_addr};
 struct CuResolver<'a> {
     out_secs: &'a [OutSec],
     placements: &'a [Vec<Option<Placement>>],
-    objects: &'a [MachoObject],
+    objects: &'a [MachoObject<'a>],
     object_index: usize,
     bytes: &'a [u8],
     relocations: &'a FxHashMap<i64, RelocationInfo>,
@@ -55,7 +55,7 @@ pub struct UnwindInfoInputs<'a> {
     pub unwind_sec: usize,
     pub out_secs: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub objects: &'a [MachoObject],
+    pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
     pub personality_indices: &'a FxHashMap<Vec<u8>, usize>,
     pub fde_offsets: &'a FxHashMap<u64, u32>,

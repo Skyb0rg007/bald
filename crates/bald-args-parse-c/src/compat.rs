@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn handle<I: Iterator<Item = &'static str>>(
-    arg: &'static str,
+    arg: &str,
     _argv: &mut I,
     _state: &mut ParseState,
 ) -> Result<bool> {

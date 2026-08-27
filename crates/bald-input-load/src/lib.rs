@@ -6,12 +6,13 @@ use memmap2::Mmap;
 
 use bald_input_cache_state as cache;
 use bald_input_name::metadata_identity;
-use bald_input_storage::{arena_alloc, arena_shrink_last};
+use bald_input_storage::{LinkStorage, arena_alloc, arena_shrink_last};
 
 pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
+    storage: &'a LinkStorage,
     cache: cache::CacheRef<'a>,
     dependencies: std::sync::Mutex<Vec<PathBuf>>,
     record_dependencies: bool,
@@ -22,12 +23,14 @@ pub struct InputContext<'a> {
 
 impl<'a> InputContext<'a> {
     pub fn new(
+        storage: &'a LinkStorage,
         cache: cache::CacheRef<'a>,
         record_dependencies: bool,
         verbose: bool,
         remap: Option<Remap>,
     ) -> Self {
         Self {
+            storage,
             cache,
             dependencies: std::sync::Mutex::new(Vec::new()),
             record_dependencies,
@@ -39,6 +42,10 @@ impl<'a> InputContext<'a> {
 
     pub fn cache(&self) -> cache::CacheRef<'a> {
         self.cache
+    }
+
+    pub fn storage(&self) -> &'a LinkStorage {
+        self.storage
     }
 
     /// Every path opened by this invocation, first occurrence only.
@@ -90,15 +97,18 @@ const KNOWN_READ_LIMIT: usize = 16 * 1024;
 /// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
 /// links deliberately use it as their one size lookup; that size is passed
 /// to mmap so it never becomes a second statx.
-pub fn mmap_input_meta(context: &InputContext<'_>, path: &Path) -> Result<(&'static [u8], u64)> {
+pub fn mmap_input_meta<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+) -> Result<(&'link [u8], u64)> {
     mmap_input_meta_mode(context, path, false)
 }
 
-pub fn mmap_input_meta_mode(
-    context: &InputContext<'_>,
+pub fn mmap_input_meta_mode<'link>(
+    context: &InputContext<'link>,
     path: &Path,
     prefer_known_len: bool,
-) -> Result<(&'static [u8], u64)> {
+) -> Result<(&'link [u8], u64)> {
     let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     // Cache-enabled links already need metadata for the identity ledger. A
@@ -135,18 +145,18 @@ fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> std::borrow::Cow<
     }
 }
 
-pub fn mmap_input(context: &InputContext<'_>, path: &Path) -> Result<&'static [u8]> {
+pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
     let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(context, path, &file, None)
 }
 
-fn mmap_opened(
-    context: &InputContext<'_>,
+fn mmap_opened<'link>(
+    context: &InputContext<'link>,
     path: &Path,
     file: &File,
     known_len: Option<usize>,
-) -> Result<&'static [u8]> {
+) -> Result<&'link [u8]> {
     if context.record_dependencies {
         context
             .dependencies
@@ -161,8 +171,8 @@ fn mmap_opened(
         // Passing a known length to MmapOptions below suppresses its fstat;
         // below the cutoff it also turns the old probe+EOF read into one
         // exact read.
-        Some(len) if len <= KNOWN_READ_LIMIT => (|| -> std::io::Result<Option<&'static [u8]>> {
-            let buf = arena_alloc(len);
+        Some(len) if len <= KNOWN_READ_LIMIT => (|| -> std::io::Result<Option<&'link [u8]>> {
+            let buf = arena_alloc(context.storage(), len);
             let n = read_full(file, buf)?;
             if n != len {
                 return Err(std::io::Error::new(
@@ -170,17 +180,17 @@ fn mmap_opened(
                     "input changed size while being read",
                 ));
             }
-            Ok(Some(arena_shrink_last(buf, n, n)))
+            Ok(Some(arena_shrink_last(context.storage(), buf, n, n)))
         })(),
         Some(_) => Ok(None),
         // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
         // read is abandoned: rewinding it would have to zero the bytes pread
         // just dirtied before the arena can safely reuse them.
-        None => (|| -> std::io::Result<Option<&'static [u8]>> {
-            let buf = arena_alloc(PROBE + 1);
+        None => (|| -> std::io::Result<Option<&'link [u8]>> {
+            let buf = arena_alloc(context.storage(), PROBE + 1);
             let n = read_full(file, buf)?;
             if n <= PROBE {
-                return Ok(Some(arena_shrink_last(buf, n, n)));
+                return Ok(Some(arena_shrink_last(context.storage(), buf, n, n)));
             }
             Ok(None)
         })(),
@@ -235,7 +245,7 @@ fn mmap_opened(
     // Explicit WILLNEED/POPULATE advice was measured slower: each per-file
     // call takes mmap_lock while the other workers are mapping and faulting.
     // Demand paging plus the kernel's normal readahead wins here.
-    Ok(Box::leak(Box::new(mmap)))
+    Ok(&*context.storage().retain(mmap))
 }
 
 /// Read from the start of `file` via pread until `buf` is full or EOF,

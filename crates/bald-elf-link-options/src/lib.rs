@@ -11,8 +11,8 @@ use bald_layout_options::{Options, Tuning};
 pub struct LinkOptionsInputs<'a> {
     pub tuning: Tuning,
     pub args: &'a LinkArgs<'a>,
-    pub files: &'a [FileRef],
-    pub dsos: &'a [SharedObject],
+    pub files: &'a [FileRef<'a>],
+    pub dsos: &'a [SharedObject<'a>],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,

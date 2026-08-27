@@ -16,7 +16,7 @@ const NO_MEMBER: u32 = u32::MAX;
 const BLOOM_WORDS: usize = 1 << 13;
 
 type QueueEntry = (u64, u64, u32, bool);
-type Cause = (&'static [u8], u32);
+type Cause<'link> = (&'link [u8], u32);
 
 struct LazyEntry {
     confirm: u64,
@@ -83,14 +83,14 @@ impl LazyTable {
     }
 }
 
-struct FileSeed {
+struct FileSeed<'link> {
     definitions: Vec<(u64, u64, u32, u8)>,
     queue: Vec<QueueEntry>,
     /// Lockstep with `queue`, and populated only under --why-extract.
-    names: Vec<&'static [u8]>,
+    names: Vec<&'link [u8]>,
 }
 
-impl FileSeed {
+impl FileSeed<'_> {
     fn new() -> Self {
         Self {
             definitions: Vec::new(),
@@ -100,26 +100,27 @@ impl FileSeed {
     }
 }
 
-struct Worklist {
+struct Worklist<'link> {
     lazy: LazyTable,
     queue: Vec<QueueEntry>,
-    causes: Vec<Cause>,
+    causes: Vec<Cause<'link>>,
     live: Vec<bool>,
 }
 
-struct Pipeline<'a> {
-    pre: Option<&'a PreParsed>,
-    on_parsed: Option<&'a (dyn Fn(usize, &'static ObjectFile) + Sync)>,
-    why: Option<&'a mut Vec<WhyExtract>>,
+struct Pipeline<'a, 'link> {
+    pre: Option<&'a PreParsed<'link>>,
+    on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+    why: Option<&'a mut Vec<WhyExtract<'link>>>,
 }
 
-pub(super) fn select_live_inputs<T: ExtractionInput>(
+pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
+    storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
     undefined: &[String],
     wrap: &[String],
-    pre: Option<&PreParsed>,
-    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
-    why: Option<&mut Vec<WhyExtract>>,
+    pre: Option<&PreParsed<'link>>,
+    on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+    why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Vec<bool> {
     let want_why = why.is_some();
     let live: Vec<bool> = files
@@ -134,7 +135,7 @@ pub(super) fn select_live_inputs<T: ExtractionInput>(
     if live.iter().all(|is_live| *is_live) {
         return live;
     }
-    let wrap_rename = bald_resolve_types::build_wrap_rename(wrap);
+    let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let lazy = build_lazy_table(files, &lazy_metadata);
@@ -144,7 +145,7 @@ pub(super) fn select_live_inputs<T: ExtractionInput>(
         causes: Vec::new(),
         live,
     };
-    seed_command_line(undefined, want_why, &mut worklist);
+    seed_command_line(storage, undefined, want_why, &mut worklist);
     let file_seeds = collect_eager_seeds(
         files,
         &worklist.lazy,
@@ -154,6 +155,7 @@ pub(super) fn select_live_inputs<T: ExtractionInput>(
     );
     merge_file_seeds(file_seeds, want_why, &mut worklist);
     drain_with_pipeline(
+        storage,
         files,
         &lazy_metadata,
         &rename,
@@ -168,10 +170,10 @@ pub(super) fn select_live_inputs<T: ExtractionInput>(
     worklist.live
 }
 
-fn collect_lazy_metadata<T: ExtractionInput>(
+fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
     files: &[T],
-    pre: Option<&PreParsed>,
-) -> Vec<(&'static [GsymMeta], usize)> {
+    pre: Option<&PreParsed<'link>>,
+) -> Vec<(&'link [GsymMeta], usize)> {
     files
         .iter()
         .enumerate()
@@ -203,9 +205,9 @@ fn collect_lazy_metadata<T: ExtractionInput>(
         .collect()
 }
 
-fn build_lazy_table<T: ExtractionInput>(
+fn build_lazy_table<'link, T: ExtractionInput<'link>>(
     files: &[T],
-    lazy_metadata: &[(&'static [GsymMeta], usize)],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
 ) -> LazyTable {
     let definition_count: usize = lazy_metadata.iter().map(|(_, count)| *count).sum();
     // Eight shards win once the lazy namespace is large enough to amortize
@@ -282,10 +284,15 @@ fn build_lazy_table<T: ExtractionInput>(
     }
 }
 
-fn seed_command_line(undefined: &[String], want_why: bool, worklist: &mut Worklist) {
+fn seed_command_line<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    undefined: &[String],
+    want_why: bool,
+    worklist: &mut Worklist<'link>,
+) {
     // GNU does not apply --wrap to option-level -u names.
     for name in undefined {
-        let name: &'static [u8] = Box::leak(name.clone().into_bytes().into_boxed_slice());
+        let name: &'link [u8] = storage.retain(name.clone().into_bytes());
         worklist.queue.push((
             name_hash(name),
             name_confirm(name),
@@ -298,16 +305,16 @@ fn seed_command_line(undefined: &[String], want_why: bool, worklist: &mut Workli
     }
 }
 
-fn collect_eager_seeds<T, R>(
+fn collect_eager_seeds<'link, T, R>(
     files: &[T],
     lazy: &LazyTable,
     rename: &R,
     has_wrap: bool,
     want_why: bool,
-) -> Vec<FileSeed>
+) -> Vec<FileSeed<'link>>
 where
-    T: ExtractionInput,
-    R: Fn(&[u8]) -> Option<&'static [u8]> + Sync,
+    T: ExtractionInput<'link>,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     files
         .par_iter()
@@ -334,15 +341,15 @@ where
         .collect()
 }
 
-fn collect_object_seed<R>(
-    object: &ObjectFile,
+fn collect_object_seed<'link, R>(
+    object: &ObjectFile<'link>,
     lazy: &LazyTable,
     rename: &R,
     has_wrap: bool,
     want_why: bool,
-    seed: &mut FileSeed,
+    seed: &mut FileSeed<'link>,
 ) where
-    R: Fn(&[u8]) -> Option<&'static [u8]> + Sync,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let first_global = object.first_global.min(object.symbols.len());
     let metadata = object.gsym_meta_all();
@@ -384,13 +391,13 @@ fn collect_object_seed<R>(
 }
 
 #[inline(always)]
-fn record_object_hit(
+fn record_object_hit<'link>(
     symbol: &Sym,
-    name: &'static [u8],
+    name: &'link [u8],
     hash: u64,
     confirm: u64,
     want_why: bool,
-    seed: &mut FileSeed,
+    seed: &mut FileSeed<'link>,
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
@@ -417,16 +424,16 @@ fn record_object_hit(
     }
 }
 
-fn collect_summary_seed<R>(
-    symbols: &[LazySym],
+fn collect_summary_seed<'link, R>(
+    symbols: &[LazySym<'link>],
     metadata: &[GsymMeta],
     lazy: &LazyTable,
     rename: &R,
     has_wrap: bool,
     want_why: bool,
-    seed: &mut FileSeed,
+    seed: &mut FileSeed<'link>,
 ) where
-    R: Fn(&[u8]) -> Option<&'static [u8]>,
+    R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     debug_assert_eq!(symbols.len(), metadata.len());
     for (symbol, meta) in symbols.iter().zip(metadata) {
@@ -479,10 +486,10 @@ fn collect_summary_seed<R>(
     }
 }
 
-fn collect_dso_definitions(
-    dso: &bald_dynamic::SharedObject,
+fn collect_dso_definitions<'link>(
+    dso: &bald_dynamic::SharedObject<'link>,
     lazy: &LazyTable,
-    seed: &mut FileSeed,
+    seed: &mut FileSeed<'link>,
 ) {
     for name in dso.defs.keys() {
         let hash = name_hash(name);
@@ -494,7 +501,11 @@ fn collect_dso_definitions(
     }
 }
 
-fn merge_file_seeds(file_seeds: Vec<FileSeed>, want_why: bool, worklist: &mut Worklist) {
+fn merge_file_seeds<'link>(
+    file_seeds: Vec<FileSeed<'link>>,
+    want_why: bool,
+    worklist: &mut Worklist<'link>,
+) {
     // Definition states form a monotone max lattice, so this fold is order
     // independent. Queue seeds remain in file/symbol order.
     for file in &file_seeds {
@@ -527,15 +538,15 @@ fn merge_file_seeds(file_seeds: Vec<FileSeed>, want_why: bool, worklist: &mut Wo
     }
 }
 
-fn scan_member<R>(
-    symbols: &[LazySym],
+fn scan_member<'link, R>(
+    symbols: &[LazySym<'link>],
     metadata: &[GsymMeta],
     rename: &R,
     want_why: bool,
     referrer: u32,
-    worklist: &mut Worklist,
+    worklist: &mut Worklist<'link>,
 ) where
-    R: Fn(&[u8]) -> Option<&'static [u8]>,
+    R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     debug_assert_eq!(symbols.len(), metadata.len());
     for (symbol, meta) in symbols.iter().zip(metadata) {
@@ -578,16 +589,17 @@ fn scan_member<R>(
     }
 }
 
-fn drain_with_pipeline<T, R>(
+fn drain_with_pipeline<'link, T, R>(
+    storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
-    lazy_metadata: &[(&'static [GsymMeta], usize)],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
     rename: &R,
     want_why: bool,
-    pipeline: Pipeline<'_>,
-    worklist: &mut Worklist,
+    pipeline: Pipeline<'_, 'link>,
+    worklist: &mut Worklist<'link>,
 ) where
-    T: ExtractionInput,
-    R: Fn(&[u8]) -> Option<&'static [u8]> + Sync,
+    T: ExtractionInput<'link>,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let Pipeline {
         pre,
@@ -611,7 +623,7 @@ fn drain_with_pipeline<T, R>(
                     if extracted_bytes >= SPAWN_AFTER_BYTES && data.len() >= MIN_SPAWN_MEMBER_BYTES
                     {
                         scope.spawn(move |_| {
-                            if let Some(object) = parsed.fill(member, name, data)
+                            if let Some(object) = parsed.fill(storage, member, name, data)
                                 && let Some(analyze) = on_parsed
                             {
                                 analyze(member, object);
@@ -633,18 +645,18 @@ fn drain_with_pipeline<T, R>(
     }
 }
 
-fn drain<T, R, S>(
+fn drain<'link, T, R, S>(
     files: &[T],
-    lazy_metadata: &[(&'static [GsymMeta], usize)],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
     rename: &R,
     want_why: bool,
-    mut why: Option<&mut Vec<WhyExtract>>,
-    worklist: &mut Worklist,
+    mut why: Option<&mut Vec<WhyExtract<'link>>>,
+    worklist: &mut Worklist<'link>,
     mut spawn: S,
 ) where
-    T: ExtractionInput,
-    R: Fn(&[u8]) -> Option<&'static [u8]>,
-    S: FnMut(usize, &'static str, &'static [u8]),
+    T: ExtractionInput<'link>,
+    R: Fn(&[u8]) -> Option<&'link [u8]>,
+    S: FnMut(usize, &'link str, &'link [u8]),
 {
     let mut queue_head = 0usize;
     while queue_head < worklist.queue.len() {

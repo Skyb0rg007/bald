@@ -443,7 +443,7 @@ pub fn link(request: LinkRequest<'_>) -> Result<()> {
     for input in inputs {
         match &input.kind {
             InputKind::File(p) => {
-                let path = std::path::PathBuf::from(p);
+                let path = std::path::PathBuf::from(p.as_ref());
                 if is_module_definition_input(&pe_args.definitions, &path) {
                     if module_definition.is_some() {
                         anyhow::bail!("a PE link accepts only one module-definition (.def) file");

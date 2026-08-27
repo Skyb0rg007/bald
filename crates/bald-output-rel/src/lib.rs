@@ -11,6 +11,7 @@
 use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
+use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
@@ -77,7 +78,7 @@ fn build_section_names(
     let mut contents = Vec::with_capacity(outsecs.len());
     for section in outsecs {
         contents.push(table.len() as u32);
-        table.extend_from_slice(section.name);
+        table.extend_from_slice(&section.name);
         table.push(0);
     }
     let stack_note = table.len() as u32;
@@ -98,7 +99,7 @@ fn build_section_names(
         } else {
             b".rela"
         });
-        table.extend_from_slice(section.name);
+        table.extend_from_slice(&section.name);
         table.push(0);
     }
     let symbols = table.len() as u32;
@@ -254,9 +255,9 @@ fn layout_output(outsecs: &[OutputSection], plan: &mut RelPlan, arch: Arch) -> O
         needs_extended_indices,
     }
 }
-struct EmitContext<'a> {
-    files: &'a [FileRef],
-    bin: &'a Bin,
+struct EmitContext<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    bin: &'a Bin<'link>,
     plan: &'a RelPlan,
     layout: &'a OutputLayout,
     arch: Arch,
@@ -276,7 +277,7 @@ fn create_output(path: &Path, size: u64) -> Result<memmap2::MmapMut> {
         .with_context(|| format!("cannot mmap output file {}", path.display()))
 }
 
-fn copy_section_contents(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
+fn copy_section_contents(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Result<()> {
     let outsecs = &context.bin.outsecs.secs;
     // Fill alignment gaps in executable sections with instructions rather
     // than zero bytes, which can desynchronise objtool's decoder.
@@ -308,7 +309,7 @@ fn copy_section_contents(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()
     Ok(())
 }
 
-fn write_i386_addends(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
+fn write_i386_addends(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Result<()> {
     if !context.layout.class32 {
         return Ok(());
     }
@@ -323,7 +324,7 @@ fn write_i386_addends(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
             }) {
                 bail!(
                     "cannot encode a nonzero i386 REL addend in NOBITS section {}",
-                    String::from_utf8_lossy(outsecs[section_index].name)
+                    String::from_utf8_lossy(&outsecs[section_index].name)
                 );
             }
             continue;
@@ -338,7 +339,7 @@ fn write_i386_addends(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
                 anyhow::anyhow!(
                     "i386 relocation at {:#x} is outside section {}",
                     relocation_offset,
-                    String::from_utf8_lossy(outsecs[section_index].name)
+                    String::from_utf8_lossy(&outsecs[section_index].name)
                 )
             })?;
             match width {
@@ -352,7 +353,7 @@ fn write_i386_addends(context: &EmitContext<'_>, out: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
-fn write_synthetic_sections(context: &EmitContext<'_>, out: &mut [u8]) {
+fn write_synthetic_sections(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     if let Some(section) = context.bin.gnu_property_sec {
         let offset = context.layout.sections[section as usize] as usize;
         out[offset..offset + 4].copy_from_slice(&4u32.to_le_bytes());
@@ -376,7 +377,7 @@ fn write_synthetic_sections(context: &EmitContext<'_>, out: &mut [u8]) {
     }
 }
 
-fn write_payload_tables(context: &EmitContext<'_>, out: &mut [u8]) {
+fn write_payload_tables(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     for (section_index, relocations) in context.plan.out_relas.iter().enumerate() {
         let offset = context.layout.relocations[section_index] as usize;
         if context.layout.class32 {
@@ -432,7 +433,7 @@ fn write_payload_tables(context: &EmitContext<'_>, out: &mut [u8]) {
     }
 }
 
-fn write_elf_header(context: &EmitContext<'_>, out: &mut [u8]) {
+fn write_elf_header(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
     ident[4] = ELFCLASS64;
@@ -474,7 +475,7 @@ fn write_elf_header(context: &EmitContext<'_>, out: &mut [u8]) {
     }
 }
 
-fn primary_section_headers(context: &EmitContext<'_>) -> Vec<Shdr> {
+fn primary_section_headers(context: &EmitContext<'_, '_>) -> Vec<Shdr> {
     let outsecs = &context.bin.outsecs.secs;
     let symbol_table_index = context.layout.symbol_table_index();
     let mut headers = vec![bytemuck::Zeroable::zeroed()];
@@ -530,7 +531,7 @@ fn primary_section_headers(context: &EmitContext<'_>) -> Vec<Shdr> {
     headers
 }
 
-fn append_relocation_headers(context: &EmitContext<'_>, headers: &mut Vec<Shdr>) {
+fn append_relocation_headers(context: &EmitContext<'_, '_>, headers: &mut Vec<Shdr>) {
     let outsecs = &context.bin.outsecs.secs;
     let symbol_table_index = context.layout.symbol_table_index();
     for (index, relocations) in context.plan.out_relas.iter().enumerate() {
@@ -558,7 +559,7 @@ fn append_relocation_headers(context: &EmitContext<'_>, headers: &mut Vec<Shdr>)
     }
 }
 
-fn append_table_headers(context: &EmitContext<'_>, headers: &mut Vec<Shdr>) {
+fn append_table_headers(context: &EmitContext<'_, '_>, headers: &mut Vec<Shdr>) {
     let symbol_table_index = context.layout.symbol_table_index();
     headers.push(Shdr {
         sh_name: context.layout.names.symbols,
@@ -612,7 +613,7 @@ fn append_table_headers(context: &EmitContext<'_>, headers: &mut Vec<Shdr>) {
     }
 }
 
-fn write_section_headers(context: &EmitContext<'_>, out: &mut [u8]) {
+fn write_section_headers(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     let mut headers = primary_section_headers(context);
     append_relocation_headers(context, &mut headers);
     append_table_headers(context, &mut headers);
@@ -640,15 +641,16 @@ fn write_section_headers(context: &EmitContext<'_>, out: &mut [u8]) {
     }
 }
 
-pub fn write(
+pub fn write<'link>(
+    storage: &'link LinkStorage,
     path: &Path,
-    files: &[FileRef],
-    resolution: &Resolution,
-    bin: &Bin,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    bin: &Bin<'link>,
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
-    let mut plan = plan_relocatable(files, resolution, bin)?;
+    let mut plan = plan_relocatable(storage, files, resolution, bin)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch);
     let mut output = create_output(path, layout.tables.total)?;
     let context = EmitContext {
