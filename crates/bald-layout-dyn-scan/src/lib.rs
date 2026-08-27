@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::{Arch, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{quick_tag, split_symver};
 use bald_layout_types::{GlobalSet, Placement};
 use bald_reloc::scan_file;
@@ -514,7 +514,7 @@ pub fn scan_pre(
     };
     let per_file_got: Vec<ScanResult> =
         par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
-            scan_file(&scan_context, file_idx as u32, obj, {
+            scan_file(&scan_context, FileId::from_usize(file_idx), obj, {
                 let (addr, len) = placements[file_idx];
                 // SAFETY: the caller guarantees the slices stay alive for
                 // the call and that any concurrent mutation touches only

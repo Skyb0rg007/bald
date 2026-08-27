@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SectionRelocationId};
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, InputSymbolId, SectionRelocationId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
     DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
@@ -359,12 +359,12 @@ fn write_pie_relative(
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[site.relocation().index()];
             let address = output_section.addr + placement.offset + relocation.r_offset;
+            let target = InputSymbolId::from_usize(file_index, relocation.sym() as usize);
             if bald_reloc::base_relative_target_cached(
-                file_index as u32,
                 object,
                 resolution,
                 layout.global_flags,
-                relocation.sym(),
+                target,
             ) {
                 let symbol = &object.symbols[relocation.sym() as usize];
                 let effective_section = object.sym_real_shndx(relocation.sym() as usize);
@@ -397,13 +397,9 @@ fn write_pie_relative(
                         },
                     );
                 }
-            } else if let Some(global_index) = bald_reloc::interposable_gidx(
-                file_index as u32,
-                object,
-                resolution,
-                dynamic.preemptible,
-                relocation.sym(),
-            ) {
+            } else if let Some(global_index) =
+                bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
+            {
                 symbolic.push((address, global_index.get(), relocation.r_addend));
             }
         }
@@ -461,21 +457,17 @@ fn collect_non_pie_symbolic(
             let placement = &layout.placements[file_index][section_index];
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[site.relocation().index()];
-            let Some(global_index) = bald_reloc::interposable_gidx(
-                file_index as u32,
-                object,
-                resolution,
-                dynamic.preemptible,
-                relocation.sym(),
-            ) else {
+            let target = InputSymbolId::from_usize(file_index, relocation.sym() as usize);
+            let Some(global_index) =
+                bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
+            else {
                 continue;
             };
             if bald_reloc::base_relative_target_cached(
-                file_index as u32,
                 object,
                 resolution,
                 layout.global_flags,
-                relocation.sym(),
+                target,
             ) {
                 continue;
             }

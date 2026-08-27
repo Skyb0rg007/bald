@@ -11,7 +11,7 @@ use bald_elf::{
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::ObjectFile;
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
@@ -55,34 +55,29 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
         thread_pointer,
     } = input;
     let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     // GOT-relative forms reference a GOT slot's address, not the symbol's.
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
     // kept TLSDESC descriptor a 16-byte TlsDesc slot.
     let got_slot = match rtype {
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
-            let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+            let target = got_target(obj, resolution, target_id)?;
             Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(target)))
         }
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+            let target = got_target(obj, resolution, target_id)?;
             Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target)))
         }
         R_AARCH64_TLSDESC_ADR_PAGE21
         | R_AARCH64_TLSDESC_LD64_LO12
         | R_AARCH64_TLSDESC_ADD_LO12
         | R_AARCH64_TLSDESC_CALL => {
-            let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+            let target = got_target(obj, resolution, target_id)?;
             if layout.shared {
                 Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(target)))
             } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
-                bald_reloc::interposable_gidx(
-                    job.section.file().get(),
-                    obj,
-                    resolution,
-                    dynamic.preemptible,
-                    rela.sym(),
-                )
-                .is_some()
+                bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id)
+                    .is_some()
             }) {
                 Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target)))
             } else {
@@ -134,33 +129,22 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
 #[inline(always)]
 pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let err_ctx = |what: &str| reloc_err(input.obj, input.rtype, input.sym_idx, what);
+    let target_id = InputSymbolId::new(
+        input.job.section.file(),
+        SymbolId::from_u32(input.rela.sym()),
+    );
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match input.rtype {
         R_386_GOT32 | R_386_GOT32X => {
-            let target = got_target(
-                input.job.section.file().get(),
-                input.obj,
-                input.resolution,
-                input.rela.sym(),
-            )?;
+            let target = got_target(input.obj, input.resolution, target_id)?;
             Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::Addr(target)))
         }
         R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
-            let target = got_target(
-                input.job.section.file().get(),
-                input.obj,
-                input.resolution,
-                input.rela.sym(),
-            )?;
+            let target = got_target(input.obj, input.resolution, target_id)?;
             Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TpOff(target)))
         }
         R_386_TLS_GD | R_386_TLS_GD_32 => {
-            let target = got_target(
-                input.job.section.file().get(),
-                input.obj,
-                input.resolution,
-                input.rela.sym(),
-            )?;
+            let target = got_target(input.obj, input.resolution, target_id)?;
             Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsIndex(target)))
         }
         R_386_TLS_LDM | R_386_TLS_LDM_32 => {

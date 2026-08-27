@@ -5,7 +5,7 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
-use bald_input_types::{FileRef, GlobalId, ObjectFile, SectionRelocationId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement};
 use bald_reloc_scan::{
@@ -115,44 +115,22 @@ pub fn base_relative_global(
     }
 }
 
-/// Same question for an arbitrary relocation target symbol.
-pub fn base_relative_target(
-    files: &[FileRef],
-    file_idx: u32,
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    dynamic: Option<BaseRelativeDynamic<'_>>,
-    sym_idx: u32,
-) -> bool {
-    let i = sym_idx as usize;
-    if i >= obj.symbols.len() {
-        return false;
-    }
-    if i >= obj.first_global {
-        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-        base_relative_global(files, resolution, dynamic, gidx)
-    } else {
-        let sym = &obj.symbols[i];
-        !sym.is_undef() && !sym.is_abs()
-    }
-}
-
-/// `base_relative_target` using the final dense global flags produced after
-/// dynamic layout settled canonical PLT/COPY and preemption decisions.
+/// Does a relocation target slide with the image base, using the final dense
+/// global flags produced after dynamic layout settled canonical PLT/COPY and
+/// preemption decisions?
 #[inline]
 pub fn base_relative_target_cached(
-    file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
     global_flags: &[u8],
-    sym_idx: u32,
+    target: InputSymbolId,
 ) -> bool {
-    let i = sym_idx as usize;
+    let i = target.sym.index();
     if i >= obj.symbols.len() {
         return false;
     }
     if i >= obj.first_global {
-        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         global_flags[gidx.index()] & GF_BASE_REL != 0
     } else {
         let sym = &obj.symbols[i];
@@ -195,58 +173,37 @@ pub fn gotpcrel_relaxable_global(
 }
 
 pub fn gotpcrel_relaxable(
-    file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
     preemptible: Option<&GlobalSet>,
-    sym_idx: u32,
+    target: InputSymbolId,
 ) -> bool {
-    let i = sym_idx as usize;
+    let i = target.sym.index();
     if i >= obj.symbols.len() {
         return false;
     }
     if i >= obj.first_global {
-        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         gotpcrel_relaxable_global(resolution, preemptible, gidx)
     } else {
         !obj.symbols[i].is_undef()
     }
 }
 
-/// If the relocation target resolves to a DSO definition, its global index.
-pub fn dynamic_gidx(
-    file_idx: u32,
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    sym_idx: u32,
-) -> Option<GlobalId> {
-    let i = sym_idx as usize;
-    if i < obj.first_global || i >= obj.symbols.len() {
-        return None;
-    }
-    let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-    matches!(
-        resolution.globals[gidx.index()].def,
-        bald_resolve_types::Definition::Dynamic { .. }
-    )
-    .then_some(gidx)
-}
-
-/// Like `dynamic_gidx`, but also matches preemptible exports: symbols whose
+/// Find loader-mediated relocation targets: symbols whose
 /// references must stay loader-mediated (PLT / GLOB_DAT / symbolic reloc)
 /// whether the definition lives in a DSO or in this shared library itself.
 pub fn interposable_gidx(
-    file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
     preemptible: &GlobalSet,
-    sym_idx: u32,
+    target: InputSymbolId,
 ) -> Option<GlobalId> {
-    let i = sym_idx as usize;
+    let i = target.sym.index();
     if i < obj.first_global || i >= obj.symbols.len() {
         return None;
     }
-    let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+    let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
     is_interposable(resolution, preemptible, gidx).then_some(gidx)
 }
 
@@ -349,7 +306,7 @@ pub fn check_no_cross_refs<'link, 'names>(
 
 pub fn scan_file(
     context: &ScanContext<'_>,
-    file_idx: u32,
+    file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
@@ -361,20 +318,18 @@ pub fn scan_file(
     }
 }
 pub fn got_target(
-    file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
-    sym_idx: u32,
+    target: InputSymbolId,
 ) -> Result<GotTarget> {
-    let i = sym_idx as usize;
+    let i = target.sym.index();
     if i >= obj.symbols.len() {
         bail!("{}: relocation references bad symbol index {i}", obj.name);
     }
     Ok(target_of(
         (i >= obj.first_global)
-            .then(|| resolution.file_globals[file_idx as usize][i - obj.first_global]),
-        file_idx,
-        sym_idx,
+            .then(|| resolution.file_globals[target.file.index()][i - obj.first_global]),
+        target,
     ))
 }
 
@@ -413,11 +368,10 @@ pub fn relr_addresses(
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
                 let rela = &obj.relas_for(shndx)?[site.relocation().index()];
                 if base_relative_target_cached(
-                    fi as u32,
                     obj,
                     resolution,
                     layout.global_flags,
-                    rela.sym(),
+                    InputSymbolId::from_usize(fi, rela.sym() as usize),
                 ) {
                     addrs.push(osec.addr + pl.offset + rela.r_offset);
                 }

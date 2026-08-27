@@ -14,7 +14,7 @@ use bald_elf::{
     R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, rtype_name,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{GlobalId, ObjectFile};
+use bald_input_types::{GlobalId, InputSymbolId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
@@ -36,21 +36,21 @@ fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow
 
 #[inline]
 fn got_addr_offset(
-    file: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
     layout: &RelocationLayout<'_, '_>,
-    sym_idx: usize,
+    target: InputSymbolId,
 ) -> Result<u64> {
+    let sym_idx = target.sym.index();
     if sym_idx >= obj.first_global {
-        let global = resolution.file_globals[file as usize][sym_idx - obj.first_global];
+        let global = resolution.file_globals[target.file.index()][sym_idx - obj.first_global];
         let offset = layout.got_addr_off_global[global.index()];
         if offset != u32::MAX {
             return Ok(offset as u64);
         }
     }
-    let target = got_target(file, obj, resolution, sym_idx as u32)?;
-    Ok(layout.got.offset_of(GotEntry::Addr(target)))
+    let got_target = got_target(obj, resolution, target)?;
+    Ok(layout.got.offset_of(GotEntry::Addr(got_target)))
 }
 
 #[inline]

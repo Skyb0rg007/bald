@@ -24,7 +24,7 @@ use bald_elf::{
     R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD,
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
-use bald_input_types::ObjectFile;
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{DEFERRED_VALUE, GotEntry};
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
@@ -214,7 +214,11 @@ pub fn apply_section<'link>(
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let slot_of = |sym: u32, kind: fn(bald_layout_types::GotTarget) -> GotEntry| -> Result<i64> {
-        let t = got_target(job.section.file().get(), obj, resolution, sym)?;
+        let t = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym)),
+        )?;
         Ok((layout.got_addr + layout.got.offset_of(kind(t))) as i64)
     };
     let got_slot = |sym: u32| slot_of(sym, GotEntry::Addr);

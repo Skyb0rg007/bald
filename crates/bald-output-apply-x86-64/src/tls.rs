@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_util::{check_i32, write32, write32_at_off, write64_at_off};
 use bald_reloc::got_target;
@@ -93,7 +94,11 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         place,
         ..
     } = input;
-    let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+    let target = got_target(
+        obj,
+        resolution,
+        InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+    )?;
     let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
     let value = got_entry as i64 + addend - place;
     check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
@@ -122,7 +127,11 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
 
     // A shared library keeps the general-dynamic sequence and its tls_index.
     if layout.shared {
-        let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+        let target = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+        )?;
         let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsIndex(target));
         let value = entry as i64 + addend - place;
         check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
@@ -150,7 +159,11 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         // GD → IE: mov %fs:0,%rax; add x@gottpoff(%rip),%rax.
         const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
         dst[off - 4..off + 8].copy_from_slice(&IE);
-        let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+        let target = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+        )?;
         let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
         let value = got_entry as i64 - (place + 12);
         check_i32(value)
@@ -236,7 +249,11 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     } = input;
 
     if layout.shared {
-        let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+        let target = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+        )?;
         let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(target));
         let value = entry as i64 + addend - place;
         check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
@@ -263,7 +280,11 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     if imported {
         // DESC → IE: preserve the destination register and load its GOT slot.
         dst[off - 2] = 0x8b;
-        let target = got_target(job.section.file().get(), obj, resolution, rela.sym())?;
+        let target = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+        )?;
         let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
         let value = got_entry as i64 + addend - place;
         check_i32(value)

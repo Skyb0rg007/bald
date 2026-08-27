@@ -29,7 +29,9 @@ use bald_elf::{
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
 };
-use bald_input_types::{FileId, FileRef, GlobalId, ObjectFile, SectionRelocationId, SymbolId};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
+};
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
@@ -37,10 +39,10 @@ use bald_resolve_types::Resolution;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.
 #[inline]
-pub fn target_of(gidx: Option<GlobalId>, file_idx: u32, sym_idx: u32) -> GotTarget {
+pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
     match gidx {
         Some(g) => GotTarget::global(g),
-        None => GotTarget::local(FileId::from_u32(file_idx), SymbolId::from_u32(sym_idx)),
+        None => GotTarget::local(target.file, target.sym),
     }
 }
 
@@ -227,16 +229,15 @@ pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
 /// Resolve a relocation's target to an ifunc canonical-address demand, if
 /// its ultimate definition is STT_GNU_IFUNC.
 fn ifunc_target(
-    file_idx: u32,
     obj: &ObjectFile,
     files: &[FileRef],
     resolution: &Resolution,
-    sym_idx: u32,
+    target: InputSymbolId,
 ) -> Option<GotTarget> {
-    let i = sym_idx as usize;
+    let i = target.sym.index();
     let sym = obj.symbols.get(i)?;
     if i >= obj.first_global {
-        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx.index()].def {
             let def = &files[r.file.index()].symbols[r.sym.index()];
             if def.sym_type() == STT_GNU_IFUNC {
@@ -245,10 +246,7 @@ fn ifunc_target(
         }
         None
     } else if sym.sym_type() == STT_GNU_IFUNC {
-        Some(GotTarget::local(
-            FileId::from_u32(file_idx),
-            SymbolId::from_u32(sym_idx),
-        ))
+        Some(GotTarget::local(target.file, target.sym))
     } else {
         None
     }
@@ -260,7 +258,7 @@ fn ifunc_target(
 #[doc(hidden)]
 pub fn scan_file_aarch64(
     context: &ScanContext<'_>,
-    file_idx: u32,
+    file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
@@ -301,13 +299,12 @@ pub fn scan_file_aarch64(
             // classifications below, instead of each wrapper recomputing it.
             // Mirrors the fused x86 scan.
             let si = rela.sym() as usize;
+            let target = InputSymbolId::new(file_idx, SymbolId::from_usize(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
+                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills (IRELATIVE).
-            if has_ifuncs
-                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
-            {
+            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {
                 itargets.push(t);
             }
             // A reference to a symbol defined in a shared object becomes an
@@ -371,7 +368,7 @@ pub fn scan_file_aarch64(
                 // an imported one needs a TLS_TPREL64 dynamic relocation.
                 R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
                 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::Tls));
                     }
@@ -386,9 +383,9 @@ pub fn scan_file_aarch64(
                 R_AARCH64_TLSDESC_ADR_PAGE21 => {
                     let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
                     if shared {
-                        keys.push(GotEntry::TlsDesc(target_of(gidx, file_idx, rela.sym())));
+                        keys.push(GotEntry::TlsDesc(target_of(gidx, target)));
                     } else if interposable.is_some() {
-                        keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                        keys.push(GotEntry::TpOff(target_of(gidx, target)));
                     }
                     // An imported or preemptible thread-local needs a dynsym
                     // entry in either mode: symbolic R_AARCH64_TLSDESC in a
@@ -422,7 +419,7 @@ pub fn scan_file_aarch64(
                 R_AARCH64_ADR_GOT_PAGE
                 | R_AARCH64_LD64_GOT_LO12_NC
                 | R_AARCH64_LD64_GOTPAGE_LO15 => {
-                    keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::Addr(target_of(gidx, target)));
                     if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
                     }
@@ -474,7 +471,7 @@ pub fn scan_file_aarch64(
 #[doc(hidden)]
 pub fn scan_file_i386(
     context: &ScanContext<'_>,
-    file_idx: u32,
+    file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
@@ -507,15 +504,16 @@ pub fn scan_file_i386(
                 abs64.push(SectionRelocationId::from_usize(shndx, ri));
             }
             let si = rela.sym() as usize;
+            let target = InputSymbolId::new(file_idx, SymbolId::from_usize(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
+                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills.
             if has_ifuncs
                 && alloc
-                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
+                && let Some(t) = ifunc_target(obj, files, resolution, target)
             {
                 itargets.push(t);
             }
@@ -547,7 +545,7 @@ pub fn scan_file_i386(
                     }
                 }
                 R_386_GOT32 | R_386_GOT32X => {
-                    keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::Addr(target_of(gidx, target)));
                     if let Some(g) = interposable {
                         imports.push((g, ImportKind::Got));
                     }
@@ -555,7 +553,7 @@ pub fn scan_file_i386(
                 // Initial-exec: a GOT slot holding the TP-relative offset,
                 // filled by the loader for an imported thread-local.
                 R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
                     if let Some(g) = interposable {
                         imports.push((g, ImportKind::Tls));
                     }
@@ -563,7 +561,7 @@ pub fn scan_file_i386(
                 // General dynamic: a two-word tls_index the loader fills,
                 // read by __tls_get_addr.
                 R_386_TLS_GD | R_386_TLS_GD_32 => {
-                    keys.push(GotEntry::TlsIndex(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
                     if let Some(g) = interposable {
                         imports.push((g, ImportKind::Tls));
                     }
@@ -600,7 +598,7 @@ pub fn scan_file_i386(
 #[doc(hidden)]
 pub fn scan_file_riscv64(
     context: &ScanContext<'_>,
-    file_idx: u32,
+    file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
@@ -635,11 +633,10 @@ pub fn scan_file_riscv64(
             // interposable / GOT-target classifications, as scan_file_aarch64
             // does (parse validated rela.sym() < symbols.len()).
             let si = rela.sym() as usize;
+            let target = InputSymbolId::new(file_idx, SymbolId::from_usize(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
-            if has_ifuncs
-                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
-            {
+                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {
                 itargets.push(t);
             }
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
@@ -658,7 +655,7 @@ pub fn scan_file_riscv64(
                 // interposition works and the address stays process-wide
                 // consistent. Keyed on interposable_gidx, not just DSO imports.
                 R_RISCV_GOT_HI20 if alloc => {
-                    keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::Addr(target_of(gidx, target)));
                     if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
                     }
@@ -678,7 +675,7 @@ pub fn scan_file_riscv64(
                 // offset — a link-time constant for a module-local
                 // thread-local, or a loader-filled TLS_TPREL64 for an import.
                 R_RISCV_TLS_GOT_HI20 if alloc => {
-                    keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::TpOff(target_of(gidx, target)));
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::Tls));
                     }
@@ -687,7 +684,7 @@ pub fn scan_file_riscv64(
                 // (DTPMOD64/DTPREL64) plus a __tls_get_addr call. bald does not
                 // relax riscv TLS, so the sequence is kept as emitted.
                 R_RISCV_TLS_GD_HI20 if alloc => {
-                    keys.push(GotEntry::TlsIndex(target_of(gidx, file_idx, rela.sym())));
+                    keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::Tls));
                     }

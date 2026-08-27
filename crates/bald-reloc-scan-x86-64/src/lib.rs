@@ -11,7 +11,9 @@ use bald_elf::{
     STT_GNU_IFUNC, rtype_name,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{FileId, GlobalId, ObjectFile, SectionRelocationId, SymbolId};
+use bald_input_types::{
+    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
+};
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
@@ -185,7 +187,7 @@ enum TlsScan {
 
 struct FileScan<'scan, 'context> {
     context: &'scan ScanContext<'context>,
-    file: u32,
+    file: FileId,
     object: &'scan ObjectFile<'context>,
     globals: &'context [GlobalId],
     classes: &'static [u8; 256],
@@ -194,14 +196,14 @@ struct FileScan<'scan, 'context> {
 impl<'scan, 'context> FileScan<'scan, 'context> {
     fn new(
         context: &'scan ScanContext<'context>,
-        file: u32,
+        file: FileId,
         object: &'scan ObjectFile<'context>,
     ) -> Self {
         Self {
             context,
             file,
             object,
-            globals: context.resolution.file_globals[file as usize],
+            globals: context.resolution.file_globals[file.index()],
             classes: &RCLASS[context.pie as usize][context.shared as usize],
         }
     }
@@ -228,10 +230,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 && index < self.object.symbols.len()
                 && self.object.symbols[index].sym_type() == STT_GNU_IFUNC =>
             {
-                demands.ifuncs.push(GotTarget::local(
-                    FileId::from_u32(self.file),
-                    SymbolId::from_u32(symbol),
-                ));
+                demands
+                    .ifuncs
+                    .push(GotTarget::local(self.file, SymbolId::from_u32(symbol)));
             }
             _ => {}
         }
@@ -373,7 +374,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         demands: &mut Demands,
     ) -> Result<TlsScan> {
         let relocation = cursor.relocation();
-        let target = || target_of(global, self.file, relocation.sym());
+        let target = || {
+            target_of(
+                global,
+                InputSymbolId::new(self.file, SymbolId::from_u32(relocation.sym())),
+            )
+        };
         match relocation.rtype() {
             R_X86_64_GOTTPOFF => demands.got.push(GotEntry::TpOff(target())),
             R_X86_64_TLSGD if self.context.shared => {
@@ -471,9 +477,10 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             | R_X86_64_PLTOFF64 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
             | R_X86_64_DTPOFF64 => Ok(0),
             R_X86_64_GOT64 => {
-                demands
-                    .got
-                    .push(GotEntry::Addr(target_of(global, self.file, symbol)));
+                demands.got.push(GotEntry::Addr(target_of(
+                    global,
+                    InputSymbolId::new(self.file, SymbolId::from_u32(symbol)),
+                )));
                 Ok(0)
             }
             relocation_type @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
@@ -494,9 +501,10 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                         self.object.sections[cursor.section_index].sh_flags & SHF_EXECINSTR != 0,
                     ) == GotUse::Slot
                 {
-                    demands
-                        .got
-                        .push(GotEntry::Addr(target_of(global, self.file, symbol)));
+                    demands.got.push(GotEntry::Addr(target_of(
+                        global,
+                        InputSymbolId::new(self.file, SymbolId::from_u32(symbol)),
+                    )));
                 }
                 Ok(0)
             }
@@ -594,7 +602,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
 
 pub fn scan_file_x86_64(
     context: &ScanContext<'_>,
-    file: u32,
+    file: FileId,
     object: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {

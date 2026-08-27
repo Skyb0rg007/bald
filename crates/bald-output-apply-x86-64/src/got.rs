@@ -1,5 +1,6 @@
 use anyhow::Result;
 use bald_elf::SHF_EXECINSTR;
+use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{GotUse, classify_gotpcrel};
 
@@ -33,6 +34,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         place: p,
         ..
     } = input;
+    let target = InputSymbolId::new(job.section.file(), SymbolId::from_usize(sym_idx));
 
     match kind {
         Kind::GotPc32 => {
@@ -46,7 +48,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         Kind::GotPc64 => write64_at_off(dst, off, (layout.got_addr as i64 + a - p) as u64),
         Kind::GotOffset64 => write64_at_off(dst, off, (s + a - layout.got_addr as i64) as u64),
         Kind::Got64 => {
-            let slot = got_addr_offset(job.section.file().get(), obj, resolution, layout, sym_idx)?;
+            let slot = got_addr_offset(obj, resolution, layout, target)?;
             write64_at_off(dst, off, (slot as i64 + a) as u64);
         }
         Kind::PltOffset64 => {
@@ -68,11 +70,10 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             // link-time address) may become lea/direct; imports and
             // undefined-weak symbols keep the GOT slot.
             let use_kind = if bald_reloc::gotpcrel_relaxable(
-                job.section.file().get(),
                 obj,
                 resolution,
                 layout.dynamic.as_ref().map(|dynamic| dynamic.preemptible),
-                rela.sym(),
+                target,
             ) {
                 classify_gotpcrel(
                     rtype,
@@ -103,14 +104,8 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     write32_at_off(dst, off, v as u32);
                 }
                 GotUse::Slot => {
-                    let got_entry = layout.got_addr
-                        + got_addr_offset(
-                            job.section.file().get(),
-                            obj,
-                            resolution,
-                            layout,
-                            sym_idx,
-                        )?;
+                    let got_entry =
+                        layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
                     let v = got_entry as i64 + a - p;
                     check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
                     write32_at_off(dst, off, v as u32);
