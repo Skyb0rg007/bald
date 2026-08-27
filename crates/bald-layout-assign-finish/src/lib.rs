@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Sym;
-use bald_input_types::{FileRef, SectionFold};
+use bald_input_types::{FileRef, InputSymbolId, SectionFold};
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
     PreparedSynthetic,
@@ -26,7 +26,7 @@ pub struct FinishInputs<'a, 'opts, 'link> {
     pub local_chunks: Vec<SymChunk<'link>>,
     pub global_syms: Vec<(Sym, &'link [u8])>,
     pub local_idxs: Vec<&'link [u32]>,
-    pub global_origins: Vec<Option<(u32, u32)>>,
+    pub global_origins: Vec<Option<InputSymbolId>>,
     pub emit_relocs: Vec<OutputRelocationSection>,
     pub values: Vec<&'link [u64]>,
     pub merge_sym: Vec<&'link [bool]>,
@@ -133,21 +133,23 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         .keys
         .iter()
         .map(|key| -> Result<u64> {
-            let (file, sym_idx) = match *key {
+            let origin = match *key {
                 GotTarget::Global(gidx) => match resolution.globals[gidx.index()].def {
-                    bald_resolve_types::Definition::Section(r) => (r.file.get(), r.sym.get()),
+                    bald_resolve_types::Definition::Section(origin) => origin,
                     _ => bail!("ifunc symbol without a definition"),
                 },
-                GotTarget::Local(f, s) => (f.get(), s.get()),
+                GotTarget::Local(file, sym) => InputSymbolId::new(file, sym),
             };
-            let obj = &files[file as usize];
-            let placed = obj
-                .sym_real_shndx(sym_idx as usize)
-                .and_then(|x| placements[file as usize].get(x as usize).map(|p| (x, p)));
+            let obj = &files[origin.file.index()];
+            let placed = obj.sym_real_shndx(origin.sym.index()).and_then(|x| {
+                placements[origin.file.index()]
+                    .get(x as usize)
+                    .map(|p| (x, p))
+            });
             section_sym_value(
                 obj,
-                file,
-                sym_idx as usize,
+                origin.file.get(),
+                origin.sym.index(),
                 placed,
                 &outsecs,
                 &merge,

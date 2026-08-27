@@ -7,12 +7,11 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, GlobalId, InputSectionId, ObjectFile};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::UninitVec;
 
-pub type InputSymbolId = (u32, u32);
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
 pub type CachedSymbolOrigin = Option<InputSymbolId>;
 pub type CompactedGlobalRecords<'link> = (Vec<NamedSymbol<'link>>, Vec<CachedSymbolOrigin>);

@@ -8,7 +8,7 @@ use bald_elf::{
 };
 use bald_elf_abi::Sym;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
-use bald_input_types::{FileId, FileRef, GlobalId, SectionFold, SymbolId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionFold, SymbolId};
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::prepare;
@@ -37,7 +37,7 @@ pub struct AssignInputs<'a, 'opts, 'link> {
     pub incremental_recording: bool,
 }
 
-type GlobalOut<'link> = (Sym, &'link [u8], Option<(u32, u32)>);
+type GlobalOut<'link> = (Sym, &'link [u8], Option<InputSymbolId>);
 type FastGlobalOut<'link> = (Sym, &'link [u8]);
 type FileSymbols<'link> = (
     &'link [u64],
@@ -226,7 +226,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                             st_size: symbol.st_size,
                         },
                         global.name,
-                        Some((reference.file.get(), reference.sym.get())),
+                        Some(reference),
                     ))
                 }
             }

@@ -772,8 +772,8 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
             entry += local_chunks[fi].len() as u32;
         }
         for (k, origin) in global_origins.iter().enumerate() {
-            if let Some((f, sym)) = origin {
-                per_file[*f as usize].push((*sym, entry + k as u32));
+            if let Some(origin) = origin {
+                per_file[origin.file.index()].push((origin.sym.get(), entry + k as u32));
             }
         }
         for (fi, slots) in per_file.into_iter().enumerate() {

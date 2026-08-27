@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
 use bald_input_name::NameHashKeys;
-use bald_input_types::{FileId, GlobalId, SymbolId};
+use bald_input_types::{FileId, GlobalId, InputSymbolId};
 
 /// Number of interning shards. Global symbol resolution partitions names into
 /// this many independent shards by deterministic name route, so shards
@@ -63,15 +63,9 @@ pub fn shard_of_hash(h: u64) -> usize {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct SymRef {
-    pub file: FileId,
-    pub sym: SymbolId,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub enum Definition {
     /// Defined relative to a section (or SHN_ABS) in an input file.
-    Section(SymRef),
+    Section(InputSymbolId),
     /// Tentative definition; allocated in .bss during layout.
     Common { size: u64, align: u64 },
     /// Provided by the linker itself (e.g. __bss_start); value set after layout.
@@ -143,7 +137,7 @@ pub enum PositionalHistory {
     /// A winning weak definition was later displaced by a stronger one.
     WeakDefinition { global: GlobalId, file: FileId },
     /// A winning COMMON definition was later displaced by a strong one.
-    /// COMMON does not retain a source SymRef; its file is recovered lazily.
+    /// COMMON does not retain a source symbol; its file is recovered lazily.
     CommonDefinition { global: GlobalId },
 }
 

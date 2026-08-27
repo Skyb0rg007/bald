@@ -10,11 +10,11 @@ use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
 };
-use bald_input_types::{FileId, FileRef, GlobalId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ, PositionalHistory,
-    RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, StrongReference, SymRef,
+    RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, StrongReference,
     WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined, lookup_gidx,
     merge_visibility, name_confirm, name_hash, same_name, shard_of_hash, start_stop_target,
     visibility_name,
@@ -474,10 +474,7 @@ pub fn resolve_mid<'link>(
                             ),
                             _ => {}
                         }
-                        g.def = Definition::Section(SymRef {
-                            file: bald_input_types::FileId::from_usize(file_idx),
-                            sym: bald_input_types::SymbolId::from_usize(sym_idx),
-                        });
+                        g.def = Definition::Section(InputSymbolId::from_usize(file_idx, sym_idx));
                         g.rank = rank;
                     }
                 }

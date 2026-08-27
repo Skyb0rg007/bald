@@ -6,7 +6,7 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
-use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
 use bald_layout_types::{Deletions, Placement};
 
@@ -103,10 +103,7 @@ pub fn collect_call_graph(
                 _ => return None,
             }
         } else {
-            bald_resolve_types::SymRef {
-                file: FileId::from_usize(file),
-                sym: SymbolId::from_usize(sym),
-            }
+            InputSymbolId::from_usize(file, sym)
         };
         let shndx = files[sym_ref.file.index()].sym_real_shndx(sym_ref.sym.index())?;
         Some(InputSectionId::new(

@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, InputSectionId, ObjectFile};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, OutputSectionId, align_up,
@@ -170,28 +170,28 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         for rela in obj.relas_for(source)? {
             let input_sym = rela.sym() as usize;
             let target = if input_sym < obj.first_global {
-                Some((fi as u32, input_sym as u32))
+                Some(InputSymbolId::from_usize(fi, input_sym))
             } else {
                 let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
                 else {
                     continue;
                 };
                 match resolution.globals[gidx.index()].def {
-                    Definition::Section(r) => Some((r.file.get(), r.sym.get())),
+                    Definition::Section(origin) => Some(origin),
                     _ => None,
                 }
             };
-            let Some((target_file, target_sym)) = target else {
+            let Some(target) = target else {
                 continue;
             };
-            let target_obj = files[target_file as usize];
-            let Some(sym) = target_obj.symbols.get(target_sym as usize) else {
+            let target_obj = files[target.file.index()];
+            let Some(sym) = target_obj.symbols.get(target.sym.index()) else {
                 continue;
             };
-            let Some(target_sec) = target_obj.sym_real_shndx(target_sym as usize) else {
+            let Some(target_sec) = target_obj.sym_real_shndx(target.sym.index()) else {
                 continue;
             };
-            if merge_index[target_file as usize][target_sec as usize] == u32::MAX {
+            if merge_index[target.file.index()][target_sec as usize] == u32::MAX {
                 continue;
             }
             // Only a section-symbol relocation uses its addend to select the
@@ -203,7 +203,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             } else {
                 sym.st_value as i128
             };
-            mark_root(obj, target_file, target_sec, in_off)?;
+            mark_root(obj, target.file.get(), target_sec, in_off)?;
         }
         Ok(())
     };

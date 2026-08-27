@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_input_types::{
-    DynamicSymbolId, FileId, GlobalId, InputSectionId, SectionRelocationId, SymbolId,
+    DynamicSymbolId, FileId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
 };
 
 pub const BASE_ADDR: u64 = 0x40_0000;
@@ -704,7 +704,7 @@ pub struct SymtabPlan<'link> {
     /// Patch-support origins, populated only while incremental recording is
     /// active: input indices parallel to local chunks and global records.
     pub local_idxs: Vec<&'link [u32]>,
-    pub global_origins: Vec<Option<(u32, u32)>>,
+    pub global_origins: Vec<Option<InputSymbolId>>,
 }
 
 /// One output relocation section reserved by `--emit-relocs` before its

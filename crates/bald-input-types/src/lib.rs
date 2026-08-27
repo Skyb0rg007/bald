@@ -70,6 +70,36 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<RelocationI
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
 
+/// A symbol in one regular input file.
+///
+/// The two typed words cannot be accidentally exchanged or confused with a
+/// section coordinate, while retaining the representation of `(u32, u32)`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InputSymbolId {
+    pub file: FileId,
+    pub sym: SymbolId,
+}
+
+impl InputSymbolId {
+    #[inline]
+    pub const fn new(file: FileId, sym: SymbolId) -> Self {
+        Self { file, sym }
+    }
+
+    #[inline]
+    pub const fn from_u32(file: u32, sym: u32) -> Self {
+        Self::new(FileId::from_u32(file), SymbolId::from_u32(sym))
+    }
+
+    #[inline]
+    pub fn from_usize(file: usize, sym: usize) -> Self {
+        Self::new(FileId::from_usize(file), SymbolId::from_usize(sym))
+    }
+}
+
+const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSymbolId>()];
+
 /// A section in one regular input file.
 ///
 /// Keeping the file and section indices in one type prevents the ubiquitous
