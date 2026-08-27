@@ -29,7 +29,7 @@ use bald_elf::{
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
 };
-use bald_input_types::{FileId, FileRef, GlobalId, ObjectFile, SymbolId};
+use bald_input_types::{FileId, FileRef, GlobalId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
@@ -56,7 +56,7 @@ pub type ScanResult = (
     Vec<GotEntry>,
     Vec<GotTarget>,
     Vec<(GlobalId, ImportKind)>,
-    Vec<(u32, u32)>,
+    Vec<SectionRelocationId>,
 );
 
 /// Link-wide state shared by every per-file relocation scan.
@@ -293,7 +293,7 @@ pub fn scan_file_aarch64(
         }
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             if rela.rtype() == R_AARCH64_ABS64 {
-                abs64.push((shndx as u32, ri as u32));
+                abs64.push(SectionRelocationId::from_usize(shndx, ri));
             }
             // Resolve this relocation's global index once — parse validated
             // rela.sym() < symbols.len() for alloc-target relocations — then
@@ -504,7 +504,7 @@ pub fn scan_file_i386(
             // An absolute address baked into allocated data: base-relative in
             // a PIC image (R_386_RELATIVE), symbolic when it names an import.
             if alloc && rtype == R_386_32 {
-                abs64.push((shndx as u32, ri as u32));
+                abs64.push(SectionRelocationId::from_usize(shndx, ri));
             }
             let si = rela.sym() as usize;
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
@@ -629,7 +629,7 @@ pub fn scan_file_riscv64(
         let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             if alloc && rela.rtype() == R_RISCV_64 {
-                abs64.push((shndx as u32, ri as u32));
+                abs64.push(SectionRelocationId::from_usize(shndx, ri));
             }
             // Resolve the global index once and reuse it across the dynamic /
             // interposable / GOT-target classifications, as scan_file_aarch64

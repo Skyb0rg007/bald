@@ -10,7 +10,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
-use bald_input_types::{DynamicSymbolId, FileId, GlobalId, InputSectionId, SymbolId};
+use bald_input_types::{
+    DynamicSymbolId, FileId, GlobalId, InputSectionId, SectionRelocationId, SymbolId,
+};
 
 pub const BASE_ADDR: u64 = 0x40_0000;
 pub const PAGE: u64 = 0x1000;
@@ -773,7 +775,7 @@ pub struct Layout<'link> {
     /// Per file: (section, relocation index) of every abs64 relocation in
     /// scanned (placed, allocated) sections; the dynamic-relocation
     /// emitters walk this instead of every relocation in the link.
-    pub abs64_sites: Vec<Vec<(u32, u32)>>,
+    pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     /// Final per-global relocation classification flags. In particular,
     /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
     /// so dynamic counting and emission need one dense load per target.

@@ -11,7 +11,7 @@ use bald_elf::{
     STT_GNU_IFUNC, rtype_name,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{FileId, GlobalId, ObjectFile, SymbolId};
+use bald_input_types::{FileId, GlobalId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
@@ -119,7 +119,7 @@ struct Demands {
     got: Vec<GotEntry>,
     ifuncs: Vec<GotTarget>,
     imports: Vec<(GlobalId, ImportKind)>,
-    absolute: Vec<(u32, u32)>,
+    absolute: Vec<SectionRelocationId>,
     import_filter: [u64; 128],
 }
 
@@ -539,9 +539,10 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             );
         }
         if class & RC_ABS64 != 0 {
-            demands
-                .absolute
-                .push((cursor.section_index as u32, cursor.index as u32));
+            demands.absolute.push(SectionRelocationId::from_usize(
+                cursor.section_index,
+                cursor.index,
+            ));
         }
         if class & (RC_FULL | RC_PIE_ABS) == 0 {
             self.scan_fast(relocation, class, demands)?;

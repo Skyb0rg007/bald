@@ -5,7 +5,7 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
-use bald_input_types::{FileRef, GlobalId, ObjectFile};
+use bald_input_types::{FileRef, GlobalId, ObjectFile, SectionRelocationId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement};
 use bald_reloc_scan::{
@@ -384,7 +384,7 @@ pub struct RelrLayout<'view, 'link> {
     pub placements: &'view [&'link mut [Placement]],
     pub got: &'view GotTable,
     pub got_addr: u64,
-    pub abs64_sites: &'view [Vec<(u32, u32)>],
+    pub abs64_sites: &'view [Vec<SectionRelocationId>],
     pub global_flags: &'view [u8],
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
@@ -407,11 +407,11 @@ pub fn relr_addresses(
     // Absolute 64-bit data sites that resolve base-relative (PIE only).
     if layout.pie {
         for (fi, obj) in files.iter().enumerate() {
-            for &(shndx, ri) in &layout.abs64_sites[fi] {
-                let shndx = shndx as usize;
+            for &site in &layout.abs64_sites[fi] {
+                let shndx = site.section().index();
                 let pl = &layout.placements[fi][shndx];
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
-                let rela = &obj.relas_for(shndx)?[ri as usize];
+                let rela = &obj.relas_for(shndx)?[site.relocation().index()];
                 if base_relative_target_cached(
                     fi as u32,
                     obj,

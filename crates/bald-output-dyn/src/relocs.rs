@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SectionRelocationId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{
     DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
@@ -19,7 +19,7 @@ pub(super) struct RelocationLayout<'view, 'link> {
     pub got_addr: u64,
     pub iplt_resolvers: &'view [u64],
     pub ifunc_sections: Option<IfuncSections>,
-    pub abs64_sites: &'view [Vec<(u32, u32)>],
+    pub abs64_sites: &'view [Vec<SectionRelocationId>],
     pub global_flags: &'view [u8],
     pub merge: &'view [FragMap<'link>],
     pub values: &'view [&'link [u64]],
@@ -353,11 +353,11 @@ fn write_pie_relative(
     let relr_active = dynamic.relr_dyn_sec.is_some();
     let mut symbolic = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
-        for &(section_index, relocation_index) in &layout.abs64_sites[file_index] {
-            let section_index = section_index as usize;
+        for &site in &layout.abs64_sites[file_index] {
+            let section_index = site.section().index();
             let placement = &layout.placements[file_index][section_index];
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
-            let relocation = &object.relas_for(section_index)?[relocation_index as usize];
+            let relocation = &object.relas_for(section_index)?[site.relocation().index()];
             let address = output_section.addr + placement.offset + relocation.r_offset;
             if bald_reloc::base_relative_target_cached(
                 file_index as u32,
@@ -456,11 +456,11 @@ fn collect_non_pie_symbolic(
 ) -> Result<Vec<(u64, u32, i64)>> {
     let mut symbolic = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
-        for &(section_index, relocation_index) in &layout.abs64_sites[file_index] {
-            let section_index = section_index as usize;
+        for &site in &layout.abs64_sites[file_index] {
+            let section_index = site.section().index();
             let placement = &layout.placements[file_index][section_index];
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
-            let relocation = &object.relas_for(section_index)?[relocation_index as usize];
+            let relocation = &object.relas_for(section_index)?[site.relocation().index()];
             let Some(global_index) = bald_reloc::interposable_gidx(
                 file_index as u32,
                 object,

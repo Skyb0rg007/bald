@@ -10,7 +10,7 @@ use anyhow::Result;
 use bald_elf::{SHF_ALLOC, SHF_WRITE};
 #[cfg(test)]
 use bald_elf::{elf_hash, gnu_hash};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_scan::ScanPre;
@@ -35,7 +35,7 @@ pub struct DynShape {
     /// Per file: (section, relocation index) of every abs64 site in the
     /// scanned sections — the write-phase dynamic-relocation emitters walk
     /// this instead of re-streaming every relocation.
-    pub abs64_sites: Vec<Vec<(u32, u32)>>,
+    pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
     pub ifunc_sections: Option<IfuncSections>,

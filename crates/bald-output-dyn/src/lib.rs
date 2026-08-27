@@ -9,7 +9,7 @@ mod table;
 use anyhow::Result;
 
 use bald_elf::Arch;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SectionRelocationId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, Placement};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
@@ -27,7 +27,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub got_addr: u64,
     pub iplt_resolvers: &'a [u64],
     pub ifunc_sections: Option<IfuncSections>,
-    pub abs64_sites: &'a [Vec<(u32, u32)>],
+    pub abs64_sites: &'a [Vec<SectionRelocationId>],
     pub global_flags: &'a [u8],
     pub values: &'a [&'link [u64]],
     pub tls_vaddr: u64,

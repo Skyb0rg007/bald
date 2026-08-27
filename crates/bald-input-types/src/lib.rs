@@ -53,6 +53,10 @@ macro_rules! index_type {
 index_type!(FileId, "Index of a regular input file within one link.");
 index_type!(SectionId, "Index of a section within one input file.");
 index_type!(SymbolId, "Index of a symbol within one input file.");
+index_type!(
+    RelocationId,
+    "Index of a relocation within one input section."
+);
 index_type!(GlobalId, "Index of a symbol in the resolved global table.");
 index_type!(
     DynamicSymbolId,
@@ -62,6 +66,7 @@ index_type!(
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SectionId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<RelocationId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
 
@@ -106,6 +111,54 @@ impl InputSectionId {
 }
 
 const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSectionId>()];
+
+/// A relocation within one input file. The outer per-file table carries the
+/// file identity, keeping this hot scan result at the same two-word size as
+/// the old `(section, relocation)` tuple.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SectionRelocationId {
+    section: SectionId,
+    relocation: RelocationId,
+}
+
+impl SectionRelocationId {
+    #[inline]
+    pub const fn new(section: SectionId, relocation: RelocationId) -> Self {
+        Self {
+            section,
+            relocation,
+        }
+    }
+
+    #[inline]
+    pub const fn from_u32(section: u32, relocation: u32) -> Self {
+        Self::new(
+            SectionId::from_u32(section),
+            RelocationId::from_u32(relocation),
+        )
+    }
+
+    #[inline]
+    pub fn from_usize(section: usize, relocation: usize) -> Self {
+        Self::new(
+            SectionId::from_usize(section),
+            RelocationId::from_usize(relocation),
+        )
+    }
+
+    #[inline]
+    pub const fn section(self) -> SectionId {
+        self.section
+    }
+
+    #[inline]
+    pub const fn relocation(self) -> RelocationId {
+        self.relocation
+    }
+}
+
+const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<SectionRelocationId>()];
 
 /// One identical-code-fold decision: `removed` is discarded and all of its
 /// references are redirected to `representative`.
