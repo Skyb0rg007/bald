@@ -4,15 +4,28 @@ use bald_elf::*;
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
-use bald_layout_types::{DROPPED, DynInfo, EH_FRAME_SEC, Layout, MERGE_SEC};
+use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_types::{DROPPED, DynInfo, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_resolve_types::Resolution;
 
-pub fn write_symbols(
+/// The finalized layout facts used while emitting dynamic symbols.
+pub struct SymbolLayout<'a, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub order: &'a [u32],
+    pub placements: &'a [&'link mut [Placement]],
+    pub merge: &'a [FragMap<'link>],
+    pub tls_vaddr: u64,
+    pub shared: bool,
+    pub gnu_unique: bool,
+}
+
+pub fn write_symbols<'link>(
     cache_session: cache::CacheRef<'_>,
     out: &mut [u8],
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: &Layout,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: SymbolLayout<'_, 'link>,
     dynamic: &DynInfo,
     interp_path: &str,
 ) -> Vec<Sym> {
@@ -39,7 +52,6 @@ pub fn write_symbols(
         .position(|s| s.name.as_ref() == b".bss")
         .map(|i| sec_shndx[i])
         .unwrap_or(0);
-    let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);
     // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
     // with st_value = their PLT entry; COPY symbols are defined at the copy.
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
@@ -98,7 +110,7 @@ pub fn write_symbols(
                     }
                 };
                 let value = if sym.sym_type() == STT_TLS {
-                    g.value - tls_vaddr
+                    g.value - layout.tls_vaddr
                 } else {
                     g.value
                 };

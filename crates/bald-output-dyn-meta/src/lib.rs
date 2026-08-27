@@ -2,13 +2,20 @@
 
 use bald_elf::*;
 use bald_elf_abi::Sym;
-use bald_layout_types::{DynInfo, Layout};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::DynInfo;
 use bald_output_apply_util::write32;
 
-pub fn write_hash_tables(out: &mut [u8], d: &DynInfo, layout: &Layout, dynsyms: &[Sym]) {
-    let sec = |i: u32| &layout.outsecs[i as usize];
-    let class32 = layout.arch.is_32bit();
-    let word = layout.arch.word_size();
+pub fn write_hash_tables(
+    out: &mut [u8],
+    d: &DynInfo,
+    arch: Arch,
+    outsecs: &[OutputSection],
+    dynsyms: &[Sym],
+) {
+    let sec = |i: u32| &outsecs[i as usize];
+    let class32 = arch.is_32bit();
+    let word = arch.word_size();
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
     // loader must find them to bind DSO-internal writes to the copies).
     let nsym = dynsyms.len() as u32;
@@ -82,8 +89,8 @@ pub fn write_hash_tables(out: &mut [u8], d: &DynInfo, layout: &Layout, dynsyms: 
     }
 }
 
-pub fn write_version_tables(out: &mut [u8], d: &DynInfo, layout: &Layout) {
-    let sec = |i: u32| &layout.outsecs[i as usize];
+pub fn write_version_tables(out: &mut [u8], d: &DynInfo, outsecs: &[OutputSection]) {
+    let sec = |i: u32| &outsecs[i as usize];
     // .gnu.version: one u16 per .dynsym entry (parallel to `dynsyms`).
     if let Some(vs) = d.gnu_version_sec {
         let off = sec(vs).offset as usize;
