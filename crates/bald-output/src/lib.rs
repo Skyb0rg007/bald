@@ -13,7 +13,7 @@ use bald_layout_types::{Layout, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::Job;
 use bald_output_build::align_up;
-use bald_output_dyn::write_dynamic;
+use bald_output_dyn::{DynamicLayout, write_dynamic};
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;
 use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
@@ -316,7 +316,33 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let dyn_eh_side = || -> Result<()> {
         // SAFETY: this arm writes only synthetic dynamic and EH sections.
         let out = unsafe { content_view.as_mut_slice() };
-        write_dynamic(cache, out, files, resolution, layout, interp_path)?;
+        write_dynamic(
+            cache,
+            out,
+            files,
+            resolution,
+            DynamicLayout {
+                arch: layout.arch,
+                outsecs: &layout.outsecs,
+                order: &layout.order,
+                placements: &layout.placements,
+                merge: &layout.merge,
+                got: &layout.got,
+                got_addr: layout.got_addr,
+                iplt_resolvers: &layout.iplt_resolvers,
+                ifunc_sections: layout.ifunc_sections,
+                abs64_sites: &layout.abs64_sites,
+                global_flags: &layout.global_flags,
+                values: &layout.values,
+                tls_vaddr: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
+                pie: layout.pie,
+                shared: layout.shared,
+                gnu_unique: layout.gnu_unique,
+                android_relr_tags: layout.android_relr_tags,
+                dynamic: layout.dynamic.as_ref(),
+            },
+            interp_path,
+        )?;
         write_eh_frame(
             cache,
             out,

@@ -8,11 +8,35 @@ mod table;
 
 use anyhow::Result;
 
+use bald_elf::Arch;
 use bald_input_types::FileRef;
-use bald_layout_types::Layout;
+use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_types::{DynInfo, GotTable, IfuncSections, Placement};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::{SymbolLayout, write_symbols};
 use bald_resolve_types::Resolution;
+
+#[derive(Clone, Copy)]
+pub struct DynamicLayout<'a, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub order: &'a [u32],
+    pub placements: &'a [&'link mut [Placement]],
+    pub merge: &'a [FragMap<'link>],
+    pub got: &'a GotTable,
+    pub got_addr: u64,
+    pub iplt_resolvers: &'a [u64],
+    pub ifunc_sections: Option<IfuncSections>,
+    pub abs64_sites: &'a [Vec<(u32, u32)>],
+    pub global_flags: &'a [u8],
+    pub values: &'a [&'link [u64]],
+    pub tls_vaddr: u64,
+    pub pie: bool,
+    pub shared: bool,
+    pub gnu_unique: bool,
+    pub android_relr_tags: bool,
+    pub dynamic: Option<&'a DynInfo>,
+}
 
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
 /// the dynamic relocation tables, and .dynamic.
@@ -21,10 +45,10 @@ pub fn write_dynamic<'link>(
     out: &mut [u8],
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
-    layout: &Layout<'link>,
+    layout: DynamicLayout<'_, 'link>,
     interp_path: &str,
 ) -> Result<()> {
-    let Some(dynamic) = &layout.dynamic else {
+    let Some(dynamic) = layout.dynamic else {
         return Ok(());
     };
     let dynamic_symbols = write_symbols(
@@ -38,7 +62,7 @@ pub fn write_dynamic<'link>(
             order: &layout.order,
             placements: &layout.placements,
             merge: &layout.merge,
-            tls_vaddr: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
+            tls_vaddr: layout.tls_vaddr,
             shared: layout.shared,
             gnu_unique: layout.gnu_unique,
         },
@@ -78,7 +102,7 @@ pub fn write_dynamic<'link>(
         global_flags: &layout.global_flags,
         merge: &layout.merge,
         values: &layout.values,
-        tls_base: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
+        tls_base: layout.tls_vaddr,
         pie: layout.pie,
         shared: layout.shared,
     };
