@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
-use bald_input_types::FileRef;
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{
     DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
@@ -105,7 +105,11 @@ pub(super) fn write_dynamic(
     for (address, global_index, addend) in symbolic {
         let relocation = Rela {
             r_offset: address,
-            r_info: ((dynamic.dynsym_map.index(global_index) as u64) << 32)
+            r_info: ((dynamic
+                .dynsym_map
+                .index(GlobalId::from_u32(global_index))
+                .get() as u64)
+                << 32)
                 | layout.arch.r_abs64() as u64,
             r_addend: addend,
         };
@@ -128,7 +132,7 @@ fn write_imports_and_ifuncs(
     offset: &mut usize,
 ) -> Result<()> {
     for &global_index in dynamic.glob_dat {
-        let entry = GotEntry::Addr(GotTarget::Global(global_index));
+        let entry = GotEntry::Addr(GotTarget::global(GlobalId::from_u32(global_index)));
         let slot = *layout.got.offsets.get(&entry).with_context(|| {
             format!(
                 "internal error: no GOT slot for import {}",
@@ -142,7 +146,11 @@ fn write_imports_and_ifuncs(
             offset,
             Rela {
                 r_offset: layout.got_addr + slot,
-                r_info: ((dynamic.dynsym_map.index(global_index) as u64) << 32)
+                r_info: ((dynamic
+                    .dynsym_map
+                    .index(GlobalId::from_u32(global_index))
+                    .get() as u64)
+                    << 32)
                     | layout.arch.r_glob_dat() as u64,
                 r_addend: 0,
             },
@@ -156,7 +164,11 @@ fn write_imports_and_ifuncs(
             offset,
             Rela {
                 r_offset: address,
-                r_info: ((dynamic.dynsym_map.index(global_index) as u64) << 32)
+                r_info: ((dynamic
+                    .dynsym_map
+                    .index(GlobalId::from_u32(global_index))
+                    .get() as u64)
+                    << 32)
                     | layout.arch.r_copy() as u64,
                 r_addend: 0,
             },
@@ -192,21 +204,21 @@ fn dynamic_symbol(
     resolution: &Resolution,
     preemptible: &GlobalSet,
     dynsym_map: &DynsymMap,
-) -> Option<u32> {
+) -> Option<DynamicSymbolId> {
     let GotTarget::Global(global_index) = target else {
         return None;
     };
     let loader_bound = matches!(
-        resolution.globals[global_index as usize].def,
+        resolution.globals[global_index.index()].def,
         Definition::Dynamic { .. }
-    ) || preemptible.contains(&global_index);
+    ) || preemptible.contains(&global_index.get());
     loader_bound.then(|| dynsym_map.index(global_index))
 }
 
 fn target_value(target: GotTarget, resolution: &Resolution, values: &[&[u64]]) -> u64 {
     match target {
-        GotTarget::Global(global_index) => resolution.globals[global_index as usize].value,
-        GotTarget::Local(file, symbol) => values[file as usize][symbol as usize],
+        GotTarget::Global(global_index) => resolution.globals[global_index.index()].value,
+        GotTarget::Local(file, symbol) => values[file.index()][symbol.index()],
     }
 }
 
@@ -233,7 +245,7 @@ fn write_tls(
                         offset,
                         Rela {
                             r_offset: address,
-                            r_info: ((symbol as u64) << 32) | relocation_type,
+                            r_info: ((symbol.get() as u64) << 32) | relocation_type,
                             r_addend: 0,
                         },
                     );
@@ -265,7 +277,7 @@ fn write_tls(
                         offset,
                         Rela {
                             r_offset: address,
-                            r_info: ((symbol as u64) << 32) | dtpmod,
+                            r_info: ((symbol.get() as u64) << 32) | dtpmod,
                             r_addend: 0,
                         },
                     );
@@ -276,7 +288,7 @@ fn write_tls(
                         offset,
                         Rela {
                             r_offset: address + 8,
-                            r_info: ((symbol as u64) << 32) | layout.arch.r_dtpoff() as u64,
+                            r_info: ((symbol.get() as u64) << 32) | layout.arch.r_dtpoff() as u64,
                             r_addend: 0,
                         },
                     );
@@ -314,7 +326,7 @@ fn write_tls(
                     dynamic.preemptible,
                     dynamic.dynsym_map,
                 ) {
-                    Some(symbol) => ((symbol as u64) << 32, 0),
+                    Some(symbol) => ((symbol.get() as u64) << 32, 0),
                     None => (
                         0,
                         target_value(target, resolution, layout.values).wrapping_sub(tls_base)
@@ -412,20 +424,19 @@ fn write_pie_relative(
         let address = layout.got_addr + got_offset;
         let value = match target {
             GotTarget::Global(global_index) => {
-                if dynamic.glob_dat.contains(&global_index)
-                    || layout.global_flags[global_index as usize] & bald_reloc_scan::GF_BASE_REL
-                        == 0
+                if dynamic.glob_dat.contains(&global_index.get())
+                    || layout.global_flags[global_index.index()] & bald_reloc_scan::GF_BASE_REL == 0
                 {
                     continue;
                 }
-                resolution.globals[global_index as usize].value
+                resolution.globals[global_index.index()].value
             }
             GotTarget::Local(file, symbol) => {
-                let input_symbol = &files[file as usize].symbols[symbol as usize];
+                let input_symbol = &files[file.index()].symbols[symbol.index()];
                 if input_symbol.is_abs() || input_symbol.is_undef() {
                     continue;
                 }
-                layout.values[file as usize][symbol as usize]
+                layout.values[file.index()][symbol.index()]
             }
         };
         if !relr_active {

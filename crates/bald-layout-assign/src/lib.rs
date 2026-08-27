@@ -8,7 +8,7 @@ use bald_elf::{
 };
 use bald_elf_abi::Sym;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, GlobalId, SymbolId};
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::prepare;
@@ -190,7 +190,9 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
-                    && let Some(&slot) = iplt.slots.get(&GotTarget::Global(global_index as u32))
+                    && let Some(&slot) = iplt
+                        .slots
+                        .get(&GotTarget::global(GlobalId::from_usize(global_index)))
                 {
                     global.value = self.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
                 }
@@ -510,9 +512,10 @@ fn build_file_symbols<'link>(
                     )
                     .unwrap_or(0);
                     if symbol_type == STT_GNU_IFUNC
-                        && let Some(&slot) = iplt
-                            .slots
-                            .get(&GotTarget::Local(file_index as u32, index as u32))
+                        && let Some(&slot) = iplt.slots.get(&GotTarget::local(
+                            FileId::from_usize(file_index),
+                            SymbolId::from_usize(index),
+                        ))
                     {
                         values[index] =
                             context.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;

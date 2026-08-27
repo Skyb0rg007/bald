@@ -216,9 +216,9 @@ fn count_tls_relocations(
 ) -> u64 {
     let uses_dynsym = |target: GotTarget| {
         matches!(target, GotTarget::Global(gidx) if matches!(
-            resolution.globals[gidx as usize].def,
+            resolution.globals[gidx.index()].def,
             Definition::Dynamic { .. }
-        ) || preemptible.contains(&gidx))
+        ) || preemptible.contains(&gidx.get()))
     };
     got.entries
         .iter()

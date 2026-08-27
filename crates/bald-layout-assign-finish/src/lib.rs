@@ -134,11 +134,11 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         .iter()
         .map(|key| -> Result<u64> {
             let (file, sym_idx) = match *key {
-                GotTarget::Global(gidx) => match resolution.globals[gidx as usize].def {
+                GotTarget::Global(gidx) => match resolution.globals[gidx.index()].def {
                     bald_resolve_types::Definition::Section(r) => (r.file.get(), r.sym.get()),
                     _ => bail!("ifunc symbol without a definition"),
                 },
-                GotTarget::Local(f, s) => (f, s),
+                GotTarget::Local(f, s) => (f.get(), s.get()),
             };
             let obj = &files[file as usize];
             let placed = obj

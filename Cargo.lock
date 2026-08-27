@@ -1449,6 +1449,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "rustc-hash",
@@ -2218,6 +2219,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf",
  "bald-elf-abi",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-util",

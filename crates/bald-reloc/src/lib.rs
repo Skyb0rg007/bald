@@ -423,14 +423,14 @@ pub fn relr_addresses(
         let slot_at = layout.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
-                if !layout.glob_dat.contains(&gidx)
-                    && layout.global_flags[gidx as usize] & GF_BASE_REL != 0
+                if !layout.glob_dat.contains(&gidx.get())
+                    && layout.global_flags[gidx.index()] & GF_BASE_REL != 0
                 {
                     addrs.push(slot_at);
                 }
             }
             GotTarget::Local(f, sidx) => {
-                let sym = &files[f as usize].symbols[sidx as usize];
+                let sym = &files[f.index()].symbols[sidx.index()];
                 if !sym.is_abs() && !sym.is_undef() {
                     addrs.push(slot_at);
                 }

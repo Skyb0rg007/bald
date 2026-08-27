@@ -11,7 +11,7 @@ use bald_elf::{
     STT_GNU_IFUNC, rtype_name,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::ObjectFile;
+use bald_input_types::{FileId, GlobalId, ObjectFile, SymbolId};
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
@@ -222,13 +222,18 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         let index = symbol as usize;
         match global {
             Some(global) if self.context.global_flags[global as usize] & GF_IFUNC != 0 => {
-                demands.ifuncs.push(GotTarget::Global(global));
+                demands
+                    .ifuncs
+                    .push(GotTarget::global(GlobalId::from_u32(global)));
             }
             None if index < self.object.first_global
                 && index < self.object.symbols.len()
                 && self.object.symbols[index].sym_type() == STT_GNU_IFUNC =>
             {
-                demands.ifuncs.push(GotTarget::Local(self.file, symbol));
+                demands.ifuncs.push(GotTarget::local(
+                    FileId::from_u32(self.file),
+                    SymbolId::from_u32(symbol),
+                ));
             }
             _ => {}
         }

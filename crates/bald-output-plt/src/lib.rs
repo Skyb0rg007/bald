@@ -2,6 +2,7 @@
 
 use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::{Rel32, Rela};
+use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
 use bald_output_apply_util::{write32, write64};
@@ -85,7 +86,7 @@ pub fn write_plt_i386(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx) as u64) << 32)
+            r_info: ((symbols.dynsym_map.index(GlobalId::from_u32(gidx)).get() as u64) << 32)
                 | Arch::X86.r_jump_slot() as u64,
             r_addend: 0,
         };
@@ -146,7 +147,7 @@ pub fn write_plt_aarch64(
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx) as u64) << 32)
+            r_info: ((symbols.dynsym_map.index(GlobalId::from_u32(gidx)).get() as u64) << 32)
                 | Arch::Aarch64.r_jump_slot() as u64,
             r_addend: 0,
         };
@@ -202,7 +203,7 @@ pub fn write_plt_riscv64(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx) as u64) << 32)
+            r_info: ((symbols.dynsym_map.index(GlobalId::from_u32(gidx)).get() as u64) << 32)
                 | Arch::Riscv64.r_jump_slot() as u64,
             r_addend: 0,
         };

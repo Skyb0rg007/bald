@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
+use bald_input_types::{DynamicSymbolId, FileId, GlobalId, SymbolId};
 
 pub const BASE_ADDR: u64 = 0x40_0000;
 pub const PAGE: u64 = 0x1000;
@@ -236,8 +237,20 @@ pub struct Segment {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GotTarget {
-    Global(u32),     // index into resolution.globals
-    Local(u32, u32), // (file, symbol index)
+    Global(GlobalId),
+    Local(FileId, SymbolId),
+}
+
+impl GotTarget {
+    #[inline]
+    pub const fn global(index: GlobalId) -> Self {
+        Self::Global(index)
+    }
+
+    #[inline]
+    pub const fn local(file: FileId, symbol: SymbolId) -> Self {
+        Self::Local(file, symbol)
+    }
 }
 
 /// One GOT entry. Address and TP-offset entries occupy one 8-byte slot; the
@@ -309,7 +322,7 @@ impl GotTable {
         let mut v = vec![u32::MAX; num_globals];
         for (entry, off) in &self.entries {
             if let GotEntry::Addr(GotTarget::Global(g)) = entry {
-                v[*g as usize] = *off as u32;
+                v[g.index()] = *off as u32;
             }
         }
         v
@@ -544,8 +557,8 @@ impl GlobalSet {
 }
 
 pub enum DynsymMap {
-    Sparse(FxHashMap<u32, u32>),
-    Dense(Vec<u32>),
+    Sparse(FxHashMap<GlobalId, DynamicSymbolId>),
+    Dense(Vec<DynamicSymbolId>),
 }
 
 impl Default for DynsymMap {
@@ -562,25 +575,25 @@ impl DynsymMap {
     }
 
     pub fn make_dense(&mut self, globals: usize) {
-        *self = Self::Dense(vec![0; globals]);
+        *self = Self::Dense(vec![DynamicSymbolId::from_u32(0); globals]);
     }
 
-    pub fn insert(&mut self, gidx: u32, dynidx: u32) {
+    pub fn insert(&mut self, global: GlobalId, dynamic: DynamicSymbolId) {
         match self {
             Self::Sparse(map) => {
-                map.insert(gidx, dynidx);
+                map.insert(global, dynamic);
             }
-            Self::Dense(map) => map[gidx as usize] = dynidx,
+            Self::Dense(map) => map[global.index()] = dynamic,
         }
     }
 
     #[inline]
-    pub fn index(&self, gidx: u32) -> u32 {
+    pub fn index(&self, global: GlobalId) -> DynamicSymbolId {
         let value = match self {
-            Self::Sparse(map) => map[&gidx],
-            Self::Dense(map) => map[gidx as usize],
+            Self::Sparse(map) => map[&global],
+            Self::Dense(map) => map[global.index()],
         };
-        debug_assert_ne!(value, 0, "global is missing from dynsym");
+        debug_assert_ne!(value.get(), 0, "global is missing from dynsym");
         value
     }
 }

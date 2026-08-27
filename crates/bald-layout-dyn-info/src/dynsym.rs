@@ -2,6 +2,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::HashStyle;
+use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
 use bald_layout_types::{DynInfo, DynsymMap, GlobalSet};
 use bald_resolve_types::Resolution;
@@ -125,7 +126,10 @@ fn build_large(
         .collect();
     let first_index = info.dynsyms.len() as u32 + 1;
     for (index, &global) in order.iter().enumerate() {
-        info.dynsym_map.insert(global, first_index + index as u32);
+        info.dynsym_map.insert(
+            GlobalId::from_u32(global),
+            DynamicSymbolId::from_u32(first_index + index as u32),
+        );
     }
     info.dynsyms = order;
     info.dynsym_name_offs = offsets;
@@ -137,7 +141,8 @@ fn build_small(info: &mut DynInfo, resolution: &Resolution, order: Vec<u32>) {
     info.dynsym_map.reserve(order.len());
     for global in order {
         let index = info.dynsyms.len() as u32 + 1;
-        info.dynsym_map.insert(global, index);
+        info.dynsym_map
+            .insert(GlobalId::from_u32(global), DynamicSymbolId::from_u32(index));
         info.dynsyms.push(global);
         info.dynsym_name_offs.push(info.dynstr.len() as u32);
         let base = split_symver(resolution.globals[global as usize].name).0;
@@ -182,6 +187,9 @@ fn insert_participating(
         info.dynsym_map.reserve(info.dynsyms.len());
     }
     for (index, &global) in info.dynsyms.iter().enumerate() {
-        info.dynsym_map.insert(global, index as u32 + 1);
+        info.dynsym_map.insert(
+            GlobalId::from_u32(global),
+            DynamicSymbolId::from_u32(index as u32 + 1),
+        );
     }
 }

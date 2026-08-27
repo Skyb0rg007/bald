@@ -41,9 +41,16 @@ macro_rules! index_type {
 
 index_type!(FileId, "Index of a regular input file within one link.");
 index_type!(SymbolId, "Index of a symbol within one input file.");
+index_type!(GlobalId, "Index of a symbol in the resolved global table.");
+index_type!(
+    DynamicSymbolId,
+    "Index of a symbol in the output dynamic-symbol table."
+);
 
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
 
 /// Merge RISC-V processor flags according to the ELF psABI. Capability bits
 /// accumulate, while fields that select an incompatible calling convention

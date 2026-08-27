@@ -29,7 +29,7 @@ use bald_elf::{
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
 };
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileId, FileRef, GlobalId, ObjectFile, SymbolId};
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
@@ -39,8 +39,8 @@ use bald_resolve_types::Resolution;
 #[inline]
 pub fn target_of(gidx: Option<u32>, file_idx: u32, sym_idx: u32) -> GotTarget {
     match gidx {
-        Some(g) => GotTarget::Global(g),
-        None => GotTarget::Local(file_idx, sym_idx),
+        Some(g) => GotTarget::global(GlobalId::from_u32(g)),
+        None => GotTarget::local(FileId::from_u32(file_idx), SymbolId::from_u32(sym_idx)),
     }
 }
 
@@ -240,12 +240,15 @@ fn ifunc_target(
         if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx as usize].def {
             let def = &files[r.file.index()].symbols[r.sym.index()];
             if def.sym_type() == STT_GNU_IFUNC {
-                return Some(GotTarget::Global(gidx));
+                return Some(GotTarget::global(GlobalId::from_u32(gidx)));
             }
         }
         None
     } else if sym.sym_type() == STT_GNU_IFUNC {
-        Some(GotTarget::Local(file_idx, sym_idx))
+        Some(GotTarget::local(
+            FileId::from_u32(file_idx),
+            SymbolId::from_u32(sym_idx),
+        ))
     } else {
         None
     }
