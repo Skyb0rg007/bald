@@ -60,6 +60,10 @@ index_type!(
 );
 index_type!(GlobalId, "Index of a symbol in the resolved global table.");
 index_type!(
+    SymbolTableId,
+    "Index of an entry in the output ELF .symtab."
+);
+index_type!(
     DynamicSymbolId,
     "Index of a symbol in the output dynamic-symbol table."
 );
@@ -70,7 +74,29 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SectionId>(
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<RelocationId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolTableId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
+
+/// Per-file mapping from an input symbol to an output symbol-table entry.
+///
+/// The output ID is generic because `.symtab` and `.dynsym` have distinct
+/// index spaces. Both instantiations retain the old two-word representation.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SymbolSlot<OutputId> {
+    pub input: SymbolId,
+    pub output: OutputId,
+}
+
+impl<OutputId> SymbolSlot<OutputId> {
+    #[inline]
+    pub const fn new(input: SymbolId, output: OutputId) -> Self {
+        Self { input, output }
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<SymbolSlot<SymbolTableId>>()];
+const _: [(); 8] = [(); std::mem::size_of::<SymbolSlot<DynamicSymbolId>>()];
 
 /// A symbol in one regular input file.
 ///

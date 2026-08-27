@@ -1,6 +1,7 @@
 use bald_elf::Arch;
 
 use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
+use bald_input_types::{DynamicSymbolId, SymbolId, SymbolSlot, SymbolTableId};
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
@@ -395,8 +396,8 @@ pub fn patch_blob_len(
 pub struct PatchBlobInputs<'a> {
     pub fingerprint: &'a Fingerprint,
     pub jobs: &'a [(u32, u64, u64)],
-    pub symtab_slots: &'a [(u32, u32)],
-    pub dynsym_slots: &'a [(u32, u32)],
+    pub symtab_slots: &'a [SymbolSlot<SymbolTableId>],
+    pub dynsym_slots: &'a [SymbolSlot<DynamicSymbolId>],
     pub fde_slots: &'a [(u32, u64)],
     pub incremental: bool,
     pub data: &'a [u8],
@@ -480,14 +481,14 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
         buf[off + i * 4..off + i * 4 + 4].copy_from_slice(&sz.to_le_bytes());
     }
     off = (off + nsyms * 4).next_multiple_of(8);
-    for &(in_idx, out_entry) in symtab_slots {
-        buf[off..off + 4].copy_from_slice(&in_idx.to_le_bytes());
-        buf[off + 4..off + 8].copy_from_slice(&out_entry.to_le_bytes());
+    for &slot in symtab_slots {
+        buf[off..off + 4].copy_from_slice(&slot.input.get().to_le_bytes());
+        buf[off + 4..off + 8].copy_from_slice(&slot.output.get().to_le_bytes());
         off += 8;
     }
-    for &(in_idx, out_entry) in dynsym_slots {
-        buf[off..off + 4].copy_from_slice(&in_idx.to_le_bytes());
-        buf[off + 4..off + 8].copy_from_slice(&out_entry.to_le_bytes());
+    for &slot in dynsym_slots {
+        buf[off..off + 4].copy_from_slice(&slot.input.get().to_le_bytes());
+        buf[off + 4..off + 8].copy_from_slice(&slot.output.get().to_le_bytes());
         off += 8;
     }
     if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
@@ -546,7 +547,7 @@ pub struct PatchBlobView<'a> {
     /// Output file offset of the dynsym (0 = none recorded).
     pub out_dynsym_off: u64,
     /// input symbol index -> output dynsym entry index (exported syms only)
-    pub dynsym_slots: rustc_hash::FxHashMap<u32, u32>,
+    pub dynsym_slots: rustc_hash::FxHashMap<SymbolId, DynamicSymbolId>,
     pub eh_struct_hash: u64,
     pub eh_shndx: u32,
     pub fdes: Vec<FdeBlobRec>,
@@ -554,7 +555,7 @@ pub struct PatchBlobView<'a> {
     /// Blob-relative offset of sym_sizes[0], for commit repairs.
     pub sym_size_off: usize,
     /// input symbol index -> output symtab entry index
-    pub sym_slots: rustc_hash::FxHashMap<u32, u32>,
+    pub sym_slots: rustc_hash::FxHashMap<SymbolId, SymbolTableId>,
     pub flags: &'a [u8],
     pub sizes: Vec<u32>,
     pub sechash_off: usize, // blob-relative offset of sechash[0]
@@ -623,14 +624,20 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     fits(off, nslots.checked_mul(8)?)?;
     let mut sym_slots = rustc_hash::FxHashMap::default();
     for _ in 0..nslots {
-        sym_slots.insert(rd_u32(blob, off)?, rd_u32(blob, off + 4)?);
+        sym_slots.insert(
+            SymbolId::from_u32(rd_u32(blob, off)?),
+            SymbolTableId::from_u32(rd_u32(blob, off + 4)?),
+        );
         off += 8;
     }
     let ndynslots = rd_u32(blob, 44)? as usize;
     fits(off, ndynslots.checked_mul(8)?)?;
     let mut dynsym_slots = rustc_hash::FxHashMap::default();
     for _ in 0..ndynslots {
-        dynsym_slots.insert(rd_u32(blob, off)?, rd_u32(blob, off + 4)?);
+        dynsym_slots.insert(
+            SymbolId::from_u32(rd_u32(blob, off)?),
+            DynamicSymbolId::from_u32(rd_u32(blob, off + 4)?),
+        );
         off += 8;
     }
     let nfdes = rd_u32(blob, 68)? as usize;

@@ -7,6 +7,7 @@ use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 use bald_input_cache_fingerprint::{
     Fingerprint, PatchBlobView, decode_patch_blob, fingerprint, sorted_rela_offsets, win_range,
 };
+use bald_input_types::SymbolId;
 
 /// How one drifted section is patched.
 pub enum PatchMode {
@@ -389,6 +390,7 @@ pub fn build_patch_file(
         let (so, sn) = (sec.off, sec.size);
         let mut writes: Vec<(u64, u64, u8)> = Vec::new();
         for k in 0..fp.sym_sizes.len() {
+            let input_symbol = SymbolId::from_usize(k);
             if fp.sym_sizes[k] == pb.sym_sizes[k] {
                 continue;
             }
@@ -402,11 +404,15 @@ pub fn build_patch_file(
                 return None;
             }
             let new_size = rd_u64(e, 16)?;
-            if let Some(&slot) = pb.sym_slots.get(&(k as u32)) {
+            if let Some(&slot) = pb.sym_slots.get(&input_symbol) {
                 if pb.out_symtab_off == 0 {
                     return None;
                 }
-                writes.push((pb.out_symtab_off + slot as u64 * 24 + 16, new_size, 8));
+                writes.push((
+                    pb.out_symtab_off + slot.index() as u64 * 24 + 16,
+                    new_size,
+                    8,
+                ));
             }
             // If the symbol was not emitted into the output symtab (stripped
             // or unnamed), there is nothing to repair.
@@ -416,12 +422,16 @@ pub fn build_patch_file(
             // proves the symbol isn't exported — symtab-only is complete.
             if st_info >> 4 != 0
                 && pb.has_dynsym
-                && let Some(&slot) = pb.dynsym_slots.get(&(k as u32))
+                && let Some(&slot) = pb.dynsym_slots.get(&input_symbol)
             {
                 if pb.out_dynsym_off == 0 {
                     return None;
                 }
-                writes.push((pb.out_dynsym_off + slot as u64 * 24 + 16, new_size, 8));
+                writes.push((
+                    pb.out_dynsym_off + slot.index() as u64 * 24 + 16,
+                    new_size,
+                    8,
+                ));
             }
         }
         // Commit the whole new sym-size array (cheap, and keeps every

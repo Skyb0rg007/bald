@@ -5,7 +5,7 @@ use bald_elf::{
 };
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SymbolSlot};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement};
 use bald_resolve_types::Resolution;
@@ -76,7 +76,7 @@ pub fn write_symbols<'link>(
     // Incremental recording: every dynsym entry defined by a regular object
     // symbol gets an (input sym -> dynsym entry) slot.
     let recording = cache::incremental_enabled(cache_session);
-    let mut dynsym_slots: Vec<Vec<(u32, u32)>> = if recording {
+    let mut dynsym_slots: Vec<Vec<SymbolSlot<DynamicSymbolId>>> = if recording {
         vec![Vec::new(); files.len()]
     } else {
         Vec::new()
@@ -168,7 +168,10 @@ pub fn write_symbols<'link>(
         // Resolution already merged declaration visibility at the winner.
         let st_other = g.visibility();
         if recording && let bald_resolve_types::Definition::Section(r) = g.def {
-            dynsym_slots[r.file.index()].push((r.sym.get(), dynsyms.len() as u32));
+            dynsym_slots[r.file.index()].push(SymbolSlot::new(
+                r.sym,
+                DynamicSymbolId::from_usize(dynsyms.len()),
+            ));
         }
         dynsyms.push(Sym {
             st_name: name_off,

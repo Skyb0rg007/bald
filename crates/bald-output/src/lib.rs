@@ -8,7 +8,7 @@ use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::Rel32;
 use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SymbolId, SymbolSlot, SymbolTableId};
 use bald_layout_merge_types::{MergeWriteGroup, OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
@@ -763,17 +763,23 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     // in place. Only standalone objects with cache records keep theirs.
     if cache::incremental_enabled(cache) && !strip {
         cache::record_symtab_base(cache, symtab_off, layout.dynamic.is_some());
-        let mut per_file: Vec<Vec<(u32, u32)>> = vec![Vec::new(); files.len()];
+        let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
             for (k, &in_idx) in idxs.iter().enumerate() {
-                per_file[fi].push((in_idx, entry + k as u32));
+                per_file[fi].push(SymbolSlot::new(
+                    SymbolId::from_u32(in_idx),
+                    SymbolTableId::from_u32(entry + k as u32),
+                ));
             }
             entry += local_chunks[fi].len() as u32;
         }
         for (k, origin) in global_origins.iter().enumerate() {
             if let Some(origin) = origin {
-                per_file[origin.file.index()].push((origin.sym.get(), entry + k as u32));
+                per_file[origin.file.index()].push(SymbolSlot::new(
+                    origin.sym,
+                    SymbolTableId::from_u32(entry + k as u32),
+                ));
             }
         }
         for (fi, slots) in per_file.into_iter().enumerate() {

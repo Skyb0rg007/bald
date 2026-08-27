@@ -1,6 +1,6 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
-use bald_input_types::GsymMeta;
+use bald_input_types::{DynamicSymbolId, GsymMeta, SymbolSlot, SymbolTableId};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -30,13 +30,13 @@ pub struct Record<'link> {
     pub jobs: Vec<(u32, u64, u64)>,
     /// (input symbol index, output symtab entry index), recorded by the
     /// write phase for the st_size drift repair.
-    pub sym_slots: Vec<(u32, u32)>,
+    pub sym_slots: Vec<SymbolSlot<SymbolTableId>>,
     /// (FDE's section-relative input offset, absolute output offset of its
     /// pc_range field), recorded by the eh_frame writer.
     pub fde_slots: Vec<(u32, u64)>,
     /// (input symbol index, output dynsym entry index), recorded by the
     /// dynamic writer for exported-symbol st_size repair.
-    pub dynsym_slots: Vec<(u32, u32)>,
+    pub dynsym_slots: Vec<SymbolSlot<DynamicSymbolId>>,
 }
 
 /// Immutable cache context installed atomically at the beginning of a link.
@@ -346,7 +346,11 @@ pub fn output_symbol_tables(cache: CacheRef<'_>) -> (u64, bool, u64) {
 /// exported symbols. Completeness matters for soundness: the writer records
 /// every dynsym entry whose definition is a regular object symbol, so a
 /// drifted global ABSENT from this map is proven un-exported.
-pub fn record_dynsym_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u32)>) {
+pub fn record_dynsym_slots(
+    cache: CacheRef<'_>,
+    path: &str,
+    slots: Vec<SymbolSlot<DynamicSymbolId>>,
+) {
     if let Some(session) = cache {
         session.update_record(path, |record| record.dynsym_slots = slots);
     }
@@ -361,7 +365,7 @@ pub fn record_fde_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u64)>)
 }
 
 /// (input symbol index -> output symtab entry index) for one file.
-pub fn record_symtab_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u32)>) {
+pub fn record_symtab_slots(cache: CacheRef<'_>, path: &str, slots: Vec<SymbolSlot<SymbolTableId>>) {
     if let Some(session) = cache {
         session.update_record(path, |record| record.sym_slots = slots);
     }
