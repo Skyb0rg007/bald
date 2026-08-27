@@ -458,9 +458,13 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                             "section data",
                         )?;
                     }
+                    let segname = name16(&sc.segname)
+                        .with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
+                    let sectname = name16(&sc.sectname)
+                        .with_context(|| format!("{name}: section has a non-UTF-8 section name"))?;
                     sections.push(MachoSection {
-                        segname: name16(&sc.segname).to_string(),
-                        sectname: name16(&sc.sectname).to_string(),
+                        segname: segname.to_string(),
+                        sectname: sectname.to_string(),
                         addr: sc.addr,
                         size: sc.size,
                         offset: sc.offset,

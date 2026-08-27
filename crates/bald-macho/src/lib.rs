@@ -510,19 +510,37 @@ impl RelocationInfo {
     }
 }
 
-/// Read a fixed-size 16-byte segment/section name into a &str (trimmed at NUL).
-pub fn name16(bytes: &[u8; 16]) -> &str {
+/// Read a fixed-size 16-byte segment/section name, trimmed at NUL.
+pub fn name16(bytes: &[u8; 16]) -> Option<&str> {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(16);
-    std::str::from_utf8(&bytes[..end]).unwrap_or("")
+    std::str::from_utf8(&bytes[..end]).ok()
 }
 
-/// Pack a name into a fixed 16-byte field (truncating if necessary).
+/// Pack a name into a fixed 16-byte field, truncating at a character boundary.
 pub fn to_name16(s: &str) -> [u8; 16] {
     let mut out = [0u8; 16];
     let b = s.as_bytes();
-    let n = b.len().min(16);
+    let mut n = b.len().min(16);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
     out[..n].copy_from_slice(&b[..n]);
     out
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::{name16, to_name16};
+
+    #[test]
+    fn fixed_names_do_not_hide_or_create_invalid_utf8() {
+        let mut invalid = [0u8; 16];
+        invalid[0] = 0xff;
+        assert_eq!(name16(&invalid), None);
+
+        let packed = to_name16("123456789012345é");
+        assert_eq!(name16(&packed), Some("123456789012345"));
+    }
 }
 
 #[cfg(test)]
