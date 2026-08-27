@@ -102,10 +102,7 @@ pub fn write_symbols<'link>(
                     Some(&(_, addr)) => (bss_shndx, addr, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
-                    None if plt
-                        && !layout.shared
-                        && dynamic.canonical_plts.contains(&gidx.get()) =>
-                    {
+                    None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
                         (SHN_UNDEF, g.value, 0)
                     }
                     None => (SHN_UNDEF, 0, 0),

@@ -218,7 +218,7 @@ fn count_tls_relocations(
         matches!(target, GotTarget::Global(gidx) if matches!(
             resolution.globals[gidx.index()].def,
             Definition::Dynamic { .. }
-        ) || preemptible.contains(&gidx.get()))
+        ) || preemptible.contains(&gidx))
     };
     got.entries
         .iter()

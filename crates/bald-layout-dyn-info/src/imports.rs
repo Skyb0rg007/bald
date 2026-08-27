@@ -116,7 +116,7 @@ fn classify_shared(
 
 fn classify_executable(
     info: &mut DynInfo,
-    canonical: &mut Vec<u32>,
+    canonical: &mut Vec<GlobalId>,
     candidate: ImportCandidate<'_>,
     arch: Arch,
 ) -> Result<()> {
@@ -135,7 +135,7 @@ fn classify_executable(
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         if candidate.flags.abs_ref || arch == Arch::Riscv64 {
-            canonical.push(candidate.global_index.get());
+            canonical.push(candidate.global_index);
         }
     }
     Ok(())

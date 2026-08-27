@@ -39,7 +39,7 @@ pub fn build_global_flags(
         .par_iter()
         .enumerate()
         .map(|(g, glob)| {
-            let preempt = preemptible.contains(&(g as u32));
+            let preempt = preemptible.contains(&GlobalId::from_usize(g));
             let mut f = 0u8;
             match glob.def {
                 Definition::Dynamic { .. } => f |= GF_DYNAMIC,
@@ -96,7 +96,7 @@ pub fn base_relative_global(
 ) -> bool {
     // A preemptible export's address is chosen by the loader (it may be
     // interposed): a symbolic dynamic relocation binds it, never RELATIVE.
-    if dynamic.is_some_and(|d| d.preemptible.contains(&gidx.get())) {
+    if dynamic.is_some_and(|d| d.preemptible.contains(&gidx)) {
         return false;
     }
     match resolution.globals[gidx.index()].def {
@@ -177,7 +177,7 @@ pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: G
     matches!(
         resolution.globals[gidx.index()].def,
         bald_resolve_types::Definition::Dynamic { .. }
-    ) || preemptible.contains(&gidx.get())
+    ) || preemptible.contains(&gidx)
 }
 
 /// Core of `gotpcrel_relaxable` for a global whose index is already known.
@@ -187,7 +187,7 @@ pub fn gotpcrel_relaxable_global(
     preemptible: Option<&GlobalSet>,
     gidx: GlobalId,
 ) -> bool {
-    if preemptible.is_some_and(|p| p.contains(&gidx.get())) {
+    if preemptible.is_some_and(|p| p.contains(&gidx)) {
         return false;
     }
     matches!(

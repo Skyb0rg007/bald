@@ -25,21 +25,21 @@ pub(super) fn build(
     policy: DynsymPolicy,
     import_order: &[GlobalId],
     participating_naked: &[GlobalId],
-    explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
+    explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) -> Summary {
     let copy_set: FxHashSet<u32> = info.copies.iter().map(|(global, _)| *global).collect();
     let export_set = GlobalSet::from_slice(&info.exports, resolution.globals.len());
     let tail_import = |global: &GlobalId| {
-        info.canonical_plts.contains(&global.get())
+        info.canonical_plts.contains(global)
             && !copy_set.contains(&global.get())
-            && !export_set.contains(&global.get())
+            && !export_set.contains(global)
     };
     let undefined_imports: Vec<GlobalId> = import_order
         .iter()
         .copied()
         .filter(|global| {
             !copy_set.contains(&global.get())
-                && !export_set.contains(&global.get())
+                && !export_set.contains(global)
                 && !tail_import(global)
         })
         .collect();
@@ -55,7 +55,7 @@ pub(super) fn build(
                 .iter()
                 .map(|(global, _)| GlobalId::from_u32(*global)),
         )
-        .chain(info.exports.iter().copied().map(GlobalId::from_u32))
+        .chain(info.exports.iter().copied())
         .collect();
     // Large export tables cache hashes and build their multi-MiB dynstr in
     // parallel. Ordinary tables retain the simpler serial path.
@@ -83,7 +83,7 @@ fn build_large(
     info: &mut DynInfo,
     resolution: &Resolution,
     policy: DynsymPolicy,
-    explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
+    explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
     order: Vec<GlobalId>,
 ) {
     info.dynsym_map.make_dense(resolution.globals.len());

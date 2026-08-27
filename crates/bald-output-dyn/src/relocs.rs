@@ -211,7 +211,7 @@ fn dynamic_symbol(
     let loader_bound = matches!(
         resolution.globals[global_index.index()].def,
         Definition::Dynamic { .. }
-    ) || preemptible.contains(&global_index.get());
+    ) || preemptible.contains(&global_index);
     loader_bound.then(|| dynsym_map.index(global_index))
 }
 

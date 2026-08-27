@@ -462,7 +462,7 @@ pub struct DynInfo {
     pub copies: Vec<(u32, u64)>,
     /// gidx per exported defined global (shared libraries): DEFINED dynsym
     /// entries at the tail. Empty for executables.
-    pub exports: Vec<u32>,
+    pub exports: Vec<GlobalId>,
     /// gidx per import needing only a bare UNDEF dynsym entry (target of a
     /// symbolic R_X86_64_64 in a shared library).
     pub abs_imports: Vec<u32>,
@@ -546,7 +546,7 @@ pub struct DynInfo {
 /// membership byte. Dense clones share that immutable bitmap.
 #[derive(Clone)]
 pub enum GlobalSet {
-    Sparse(FxHashSet<u32>),
+    Sparse(FxHashSet<GlobalId>),
     Dense(std::sync::Arc<[u8]>),
 }
 
@@ -557,45 +557,44 @@ impl Default for GlobalSet {
 }
 
 impl GlobalSet {
-    pub fn from_indices(indices: Vec<u32>, globals: usize) -> Self {
+    pub fn from_indices(indices: Vec<GlobalId>, globals: usize) -> Self {
         if indices.len() < 4_096 {
             return Self::Sparse(indices.into_iter().collect());
         }
         let mut flags = vec![0; globals];
         for &index in &indices {
-            flags[index as usize] = 1;
+            flags[index.index()] = 1;
         }
         Self::Dense(flags.into())
     }
 
-    pub fn from_slice(indices: &[u32], globals: usize) -> Self {
+    pub fn from_slice(indices: &[GlobalId], globals: usize) -> Self {
         if indices.len() < 4_096 {
             return Self::Sparse(indices.iter().copied().collect());
         }
         let mut flags = vec![0; globals];
         for &index in indices {
-            flags[index as usize] = 1;
+            flags[index.index()] = 1;
         }
         Self::Dense(flags.into())
     }
 
     #[inline]
-    pub fn contains(&self, index: &u32) -> bool {
+    pub fn contains(&self, index: &GlobalId) -> bool {
         match self {
             Self::Sparse(set) => set.contains(index),
-            Self::Dense(flags) => flags[*index as usize] != 0,
+            Self::Dense(flags) => flags[index.index()] != 0,
         }
     }
 
-    pub fn iter(&self) -> Box<dyn Iterator<Item = u32> + '_> {
+    pub fn iter(&self) -> Box<dyn Iterator<Item = GlobalId> + '_> {
         match self {
             Self::Sparse(set) => Box::new(set.iter().copied()),
-            Self::Dense(flags) => Box::new(
-                flags
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, &member)| member.ne(&0).then_some(index as u32)),
-            ),
+            Self::Dense(flags) => {
+                Box::new(flags.iter().enumerate().filter_map(|(index, &member)| {
+                    member.ne(&0).then_some(GlobalId::from_usize(index))
+                }))
+            }
         }
     }
 }

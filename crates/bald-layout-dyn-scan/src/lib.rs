@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::{Arch, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_common::{quick_tag, split_symver};
 use bald_layout_types::{GlobalSet, Placement};
 use bald_reloc::scan_file;
@@ -13,9 +13,9 @@ use bald_reloc_scan::{ScanContext, ScanResult};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct ScanPre {
-    pub exports: Vec<u32>,
-    pub export_node: FxHashMap<u32, usize>,
-    pub explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
+    pub exports: Vec<GlobalId>,
+    pub export_node: FxHashMap<GlobalId, usize>,
+    pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
@@ -48,9 +48,9 @@ pub struct ScanOptions<'a> {
 /// can run it alongside `bin_core`, then hand the resulting dense symbol
 /// flags to the live-section relocation walk once placements exist.
 pub struct ScanPrepare {
-    pub exports: Vec<u32>,
-    pub export_node: FxHashMap<u32, usize>,
-    pub explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
+    pub exports: Vec<GlobalId>,
+    pub export_node: FxHashMap<GlobalId, usize>,
+    pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
     gflags: Vec<u8>,
     has_interposable: bool,
@@ -81,11 +81,11 @@ pub fn scan_prepare(
     // Settled once: this classification runs per global, and an
     // export-dynamic Rust executable has hundreds of thousands of them.
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
-    let mut exports: Vec<u32> = Vec::new();
-    let mut export_node: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut exports: Vec<GlobalId> = Vec::new();
+    let mut export_node: FxHashMap<GlobalId, usize> = FxHashMap::default();
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
     // Their versym comes from this version, not the version-script node.
-    let mut explicit_ver: FxHashMap<u32, (Vec<u8>, bool)> = FxHashMap::default();
+    let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic || list_only_exports {
         // Export-dynamic Rust executables can have hundreds of thousands of
         // resolved globals. Classification is independent per global and the
@@ -157,7 +157,7 @@ pub fn scan_prepare(
                 if g.name.contains(&b'@') {
                     has_symver.store(true, Ordering::Relaxed);
                 }
-                Some(gidx as u32)
+                Some(GlobalId::from_usize(gidx))
             };
             exports = if resolution.globals.len() >= 4_096 {
                 resolution
@@ -178,7 +178,7 @@ pub fn scan_prepare(
                 let versions: Vec<_> = exports
                     .par_iter()
                     .filter_map(|&gidx| {
-                        split_symver(resolution.globals[gidx as usize].name)
+                        split_symver(resolution.globals[gidx.index()].name)
                             .1
                             .map(|(version, default)| (gidx, version.to_vec(), default))
                     })
@@ -197,7 +197,7 @@ pub fn scan_prepare(
                 // base name; version scripts match that base too.
                 let (base, symver) = split_symver(g.name);
                 Some((
-                    gidx as u32,
+                    GlobalId::from_usize(gidx),
                     vs.classify(base)?,
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
@@ -262,12 +262,12 @@ pub fn scan_prepare(
     // side). GNU ld and mold both export exactly this set. Internal
     // binding is unaffected — these names never enter `preemptible`.
     if !shared && !export_dynamic && !dsos.is_empty() {
-        let mut seen: FxHashSet<u32> = exports.iter().copied().collect();
+        let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
         let mut consider = |name: &[u8]| {
             let Some(gidx) = resolution.lookup_idx(name) else {
                 return;
             };
-            if !seen.insert(gidx.get()) {
+            if !seen.insert(gidx) {
                 return;
             }
             let g = &resolution.globals[gidx.index()];
@@ -281,7 +281,7 @@ pub fn scan_prepare(
                 _ => false,
             };
             if exported_vis {
-                exports.push(gidx.get());
+                exports.push(gidx);
             }
         };
         // Virtually every DSO name misses the regular-definition table
@@ -384,19 +384,19 @@ pub fn scan_prepare(
     // a --dynamic-list* names its own, and the explicit list replaces the
     // implicit data one rather than adding to it (settled in `dynamic_data`).
     let symbolic_all = bsymbolic != bald_args_elf::Bsymbolic::Off || dynamic_list_symbolic;
-    let listed = |gidx: u32, is_data: bool| {
+    let listed = |gidx: GlobalId, is_data: bool| {
         (dynamic_data && is_data)
             || dynamic_list
-                .is_some_and(|list| list.matches(resolution.globals[gidx as usize].name, is_data))
+                .is_some_and(|list| list.matches(resolution.globals[gidx.index()].name, is_data))
     };
     let preemptible = if shared && (!symbolic_all || dynamic_list.is_some() || dynamic_data) {
-        let classify = |&gidx: &u32| {
-            let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
+        let classify = |&gidx: &GlobalId| {
+            let (is_ifunc, is_protected) = match resolution.globals[gidx.index()].def {
                 Definition::Section(r) => {
                     let s = &files[r.file.index()].symbols[r.sym.index()];
                     (
                         s.sym_type() == STT_GNU_IFUNC,
-                        resolution.globals[gidx as usize].visibility() == 3,
+                        resolution.globals[gidx.index()].visibility() == 3,
                     )
                 }
                 _ => (false, false),
@@ -411,7 +411,7 @@ pub fn scan_prepare(
             }
             // --dynamic-list-data names data symbols, which is STT_OBJECT and
             // COMMON — not merely "everything that is not a function".
-            let is_data = match resolution.globals[gidx as usize].def {
+            let is_data = match resolution.globals[gidx.index()].def {
                 Definition::Section(r) => {
                     files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT
                 }
@@ -423,7 +423,7 @@ pub fn scan_prepare(
             }
             !symbolic_all
         };
-        let indices = if exports.len() >= 4_096 {
+        let indices: Vec<GlobalId> = if exports.len() >= 4_096 {
             exports.par_iter().copied().filter(classify).collect()
         } else {
             exports.iter().copied().filter(classify).collect()
