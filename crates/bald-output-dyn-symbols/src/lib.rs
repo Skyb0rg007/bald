@@ -122,7 +122,7 @@ pub fn write_symbols<'link>(
                         SHN_ABS
                     } else if p.out_sec == MERGE_SEC {
                         let fm = &layout.merge[p.offset as usize];
-                        sec_shndx[fm.outsec as usize]
+                        sec_shndx[fm.outsec.index()]
                     } else {
                         sec_shndx[p.out_sec.output_index()]
                     }

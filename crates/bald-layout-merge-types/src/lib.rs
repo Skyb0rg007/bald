@@ -174,7 +174,7 @@ impl MergeWrite {
 }
 
 pub struct MergeWriteGroup {
-    pub outsec: u32,
+    pub outsec: OutputSectionId,
     pub writes: Vec<MergeWrite>,
 }
 
@@ -278,7 +278,7 @@ const _: [(); std::mem::align_of::<std::sync::OnceLock<PreparedOffsetMap<'static
     [(); std::mem::align_of::<LinkBucket<'static>>()];
 
 pub struct FragMap<'link> {
-    pub outsec: u32,
+    pub outsec: OutputSectionId,
     /// Fragments in input order, arena-backed (one table per mergeable
     /// input section, alive for the rest of the link).
     frags: &'link [MergeFrag],
@@ -309,7 +309,7 @@ pub struct FragMap<'link> {
 impl<'link> FragMap<'link> {
     pub fn new(
         storage: &'link LinkStorage,
-        outsec: u32,
+        outsec: OutputSectionId,
         frags: &'link [MergeFrag],
         compact_bucket: bool,
     ) -> Self {
@@ -325,7 +325,7 @@ impl<'link> FragMap<'link> {
 
     pub fn alias(
         storage: &'link LinkStorage,
-        outsec: u32,
+        outsec: OutputSectionId,
         frags: &'link [MergeFrag],
         compact_bucket: bool,
     ) -> Self {
@@ -352,7 +352,7 @@ impl<'link> FragMap<'link> {
     /// Map an input-section offset to its absolute output address.
     #[inline]
     pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
-        Ok(outsecs[self.outsec as usize].addr + self.map_offset(in_off)?)
+        Ok(outsecs[self.outsec.index()].addr + self.map_offset(in_off)?)
     }
 
     /// Map an input-section offset to its byte offset within the output
@@ -548,7 +548,7 @@ pub fn align_up(v: u64, align: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{FragMap, MergeFrag};
+    use super::{FragMap, MergeFrag, OutputSectionId};
     use bald_input_storage::LinkStorage;
 
     #[test]
@@ -567,8 +567,8 @@ mod tests {
         let storage = LinkStorage::new();
         let wide_frags = storage.retain(frags.clone()).as_slice();
         let compact_frags = storage.retain(frags).as_slice();
-        let wide = FragMap::new(&storage, 0, wide_frags, false);
-        let compact = FragMap::new(&storage, 0, compact_frags, true);
+        let wide = FragMap::new(&storage, OutputSectionId::from_u32(0), wide_frags, false);
+        let compact = FragMap::new(&storage, OutputSectionId::from_u32(0), compact_frags, true);
 
         for offset in 0..70_000u64 {
             assert_eq!(

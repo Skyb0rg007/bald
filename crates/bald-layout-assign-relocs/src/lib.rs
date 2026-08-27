@@ -166,8 +166,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             let fm = &merge[tp.offset as usize];
                             let addr = fm.map_addr(outsecs, in_off.max(0) as u64).ok()?;
                             Some((
-                                section_sym[fm.outsec as usize],
-                                addr as i64 - outsecs[fm.outsec as usize].addr as i64,
+                                section_sym[fm.outsec.index()],
+                                addr as i64 - outsecs[fm.outsec.index()].addr as i64,
                             ))
                         };
                         let in_merge = target.is_some_and(|tp| tp.out_sec == MERGE_SEC);

@@ -86,7 +86,7 @@ impl MergeWriter<'_> {
     fn write(self, split: bool) {
         let split_chunk = split.then_some(4096usize);
         self.groups.par_iter().for_each(|group| {
-            let output_section = &self.outsecs[group.outsec as usize];
+            let output_section = &self.outsecs[group.outsec.index()];
             if output_section.flags & SHF_COMPRESSED != 0 {
                 return;
             }

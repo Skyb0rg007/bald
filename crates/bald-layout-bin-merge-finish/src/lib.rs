@@ -9,7 +9,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
 use bald_layout_merge_types::{
-    FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, align_up,
+    FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, OutputSectionId, align_up,
 };
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Placement};
@@ -422,14 +422,14 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
 
     // Intern the canonical output names in first-occurrence (command-line)
     // order — the same get_sec sequence the old per-input loop made.
-    let mut osec_of: Vec<u32> = Vec::with_capacity(names.len());
+    let mut osec_of: Vec<OutputSectionId> = Vec::with_capacity(names.len());
     for (ni, &nm) in names.iter().enumerate() {
         let (fl, ty) = name_meta[ni];
         let idx = outsecs.get_sec(nm, fl, ty);
         outsecs[idx.index()].align = outsecs[idx.index()].align.max(name_align[ni]);
-        osec_of.push(idx.get());
+        osec_of.push(idx);
     }
-    let sec_out: Vec<u32> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
+    let sec_out: Vec<OutputSectionId> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
     let noutsec = outsecs.len();
 
     // Lay the shard regions end to end within each output section. Keeping
@@ -437,7 +437,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // per-section allocation erased the large-link parallel win.
     let mut ni_of_osec: Vec<u32> = vec![u32::MAX; noutsec];
     for (ni, &os) in osec_of.iter().enumerate() {
-        ni_of_osec[os as usize] = ni as u32;
+        ni_of_osec[os.index()] = ni as u32;
     }
     let mut shard_base = vec![[0u64; SHARDS]; noutsec];
     for osec_i in 0..noutsec {
@@ -475,7 +475,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                 continue;
             }
             let outsec = osec_of[ni];
-            let base = shard_base[outsec as usize][sh] as u32;
+            let base = shard_base[outsec.index()][sh] as u32;
             for write in &mut writes {
                 write.out_off += base;
             }
@@ -492,7 +492,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             let Some(frags) = frags.as_mut() else {
                 return;
             };
-            let osec = sec_out[si] as usize;
+            let osec = sec_out[si].index();
             let (scan, offsets) = scanned[si];
             for sh in 0..SHARDS {
                 let base = shard_base[osec][sh] as u32;

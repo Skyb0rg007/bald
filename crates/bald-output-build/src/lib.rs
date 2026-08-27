@@ -7,7 +7,7 @@ use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Layout, Placement};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -93,7 +93,7 @@ pub fn compress_sections<'link>(
     // Output sections that receive SHF_MERGE fragments (`.debug_str`,
     // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
     // the merge path below to assemble their bytes.
-    let merge_targets: std::collections::HashSet<u32> =
+    let merge_targets: std::collections::HashSet<OutputSectionId> =
         layout.merge.iter().map(|fm| fm.outsec).collect();
     let relocation_layout = RelocationLayout::from_layout(layout);
     let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
@@ -116,7 +116,8 @@ pub fn compress_sections<'link>(
         };
         let (jstart, jlen) = span_of[idx];
         let jobs = &all_jobs[jstart as usize..(jstart + jlen) as usize];
-        let is_merge = merge_targets.contains(&(idx as u32));
+        let output_section = OutputSectionId::from_usize(idx);
+        let is_merge = merge_targets.contains(&output_section);
         if jobs.is_empty() && !is_merge {
             continue; // no content
         }
@@ -144,7 +145,7 @@ pub fn compress_sections<'link>(
         // so the assembled buffer matches what `write` would have emitted.
         if ok && is_merge {
             for (&section, fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
-                if fm.outsec != idx as u32 || !fm.owns_fragments() {
+                if fm.outsec != output_section || !fm.owns_fragments() {
                     continue;
                 }
                 let Ok(data) =
@@ -268,8 +269,9 @@ pub fn build_jobs<'link>(
         shndx: u32,
         out_off: u32,
         size: u32,
-        outsec: u32,
+        outsec: OutputSectionId,
     }
+    const _: [(); 16] = [(); std::mem::size_of::<StagedJob>()];
 
     // Stage 1: per-file job lists (section order) + per-output-section counts.
     let per_file: Vec<(&[StagedJob], &[u32])> = files
@@ -325,7 +327,7 @@ pub fn build_jobs<'link>(
                     // making every ordinary staged job carry eight-byte size.
                     // The sentinel is recomputed once during scatter.
                     size: u32::try_from(size).unwrap_or(u32::MAX),
-                    outsec: output_section.get(),
+                    outsec: output_section,
                 });
                 counts[output_section.index()] += 1;
                 n += 1;
@@ -390,9 +392,9 @@ pub fn build_jobs<'link>(
             let cur = unsafe { starts_view.range(f * nsec..(f + 1) * nsec) };
             for &staged in list.iter() {
                 let sec = staged.outsec;
-                let slot = cur[sec as usize];
-                cur[sec as usize] += 1;
-                let osec = &layout.outsecs[sec as usize];
+                let slot = cur[sec.index()];
+                cur[sec.index()] += 1;
+                let osec = &layout.outsecs[sec.index()];
                 let out_off = if staged.out_off == u32::MAX {
                     let placement = &layout.placements[f][staged.shndx as usize];
                     osec.offset + placement.offset
@@ -423,9 +425,9 @@ pub fn build_jobs<'link>(
             let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
             for &staged in list.iter() {
                 let sec = staged.outsec;
-                let slot = cur[sec as usize];
-                cur[sec as usize] += 1;
-                let osec = &layout.outsecs[sec as usize];
+                let slot = cur[sec.index()];
+                cur[sec.index()] += 1;
+                let osec = &layout.outsecs[sec.index()];
                 let out_off = if staged.out_off == u32::MAX {
                     let placement = &layout.placements[f][staged.shndx as usize];
                     osec.offset + placement.offset

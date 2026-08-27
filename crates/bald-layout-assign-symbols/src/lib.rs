@@ -170,7 +170,7 @@ pub fn section_sym_value(
             && f.in_off == 0
             && f.len != 0
         {
-            return Ok(outsecs[fm.outsec as usize].addr + f.out_off as u64);
+            return Ok(outsecs[fm.outsec.index()].addr + f.out_off as u64);
         }
         // A named symbol can point inside a tiny merge section. A direct walk
         // is cheaper than allocating a radix solely to choose between one or
@@ -184,7 +184,7 @@ pub fn section_sym_value(
         {
             let delta = sym.st_value - f.in_off as u64;
             if delta < f.len as u64 {
-                return Ok(outsecs[fm.outsec as usize].addr + f.out_off as u64 + delta);
+                return Ok(outsecs[fm.outsec.index()].addr + f.out_off as u64 + delta);
             }
         }
         return fm.map_addr(outsecs, sym.st_value);
