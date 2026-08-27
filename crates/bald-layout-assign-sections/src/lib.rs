@@ -45,18 +45,19 @@ fn order_sections(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &mut [OutputSection],
     placements: &[&mut [Placement]],
-    opts: &Options<'_>,
+    script: Option<&bald_script_sections::Sections>,
+    orphan_handling: bald_args_elf::OrphanHandling,
 ) -> Result<(Vec<u32>, Vec<i64>)> {
     for osec in &mut *outsecs {
         osec.rank = section_rank(&osec.name, osec.flags, osec.sh_type);
     }
     let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
     let mut script_anchors = Vec::new();
-    match opts.script {
+    match script {
         // Script order, with the sections it never named slotted in by their
         // ordinary rank (see `script::order_keys`).
         Some(sc) if sc.insert().is_none() => {
-            report_orphans(diagnostics, sc, outsecs, placements, opts)?;
+            report_orphans(diagnostics, sc, outsecs, placements, orphan_handling)?;
             let keys = order_keys(sc, outsecs);
             script_anchors = anchors(&keys);
             order.sort_by_key(|&i| keys[i as usize]);
@@ -100,10 +101,10 @@ fn report_orphans(
     sc: &bald_script_sections::Sections,
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
-    opts: &Options<'_>,
+    orphan_handling: bald_args_elf::OrphanHandling,
 ) -> Result<()> {
     if matches!(
-        opts.orphan_handling,
+        orphan_handling,
         bald_args_elf::OrphanHandling::Place | bald_args_elf::OrphanHandling::Discard
     ) {
         return Ok(());
@@ -120,7 +121,7 @@ fn report_orphans(
         }
     }
     let orphans = orphans(sc, outsecs, &fed);
-    let fatal = opts.orphan_handling == bald_args_elf::OrphanHandling::Error;
+    let fatal = orphan_handling == bald_args_elf::OrphanHandling::Error;
     for name in &orphans {
         let name = String::from_utf8_lossy(name);
         if fatal {
@@ -186,10 +187,13 @@ fn build_load_segments(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &[OutputSection],
     order: &[u32],
-    opts: &Options<'_>,
+    magic: bald_args_elf::Magic,
+    rosegment: bool,
+    section_start: &[(String, u64)],
+    execute_only: bool,
     scripted: bool,
 ) -> (Vec<Segment>, bool) {
-    let one_segment = opts.magic != bald_args_elf::Magic::Normal;
+    let one_segment = magic != bald_args_elf::Magic::Normal;
     let mut segments: Vec<Segment> = Vec::new();
     if !scripted {
         for (pos, &i) in order.iter().enumerate() {
@@ -198,7 +202,7 @@ fn build_load_segments(
                 continue;
             }
             let perm = match outsecs[i as usize].perm() {
-                PF_R if !opts.rosegment => PF_R | PF_X,
+                PF_R if !rosegment => PF_R | PF_X,
                 p => p,
             };
             if one_segment {
@@ -213,8 +217,7 @@ fn build_load_segments(
             }
             // A section placed by hand starts its own LOAD segment even when
             // its permissions match the previous one.
-            let placed = opts
-                .section_start
+            let placed = section_start
                 .iter()
                 .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name.as_ref());
             match segments.last_mut() {
@@ -226,7 +229,7 @@ fn build_load_segments(
 
     // The first LOAD carries the readable ELF and program headers. Any later
     // executable LOAD can be made execute-only.
-    if opts.execute_only {
+    if execute_only {
         let mut demoted = false;
         for (i, seg) in segments.iter_mut().enumerate() {
             if i > 0 && seg.flags == PF_R | PF_X {
@@ -260,9 +263,10 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
 fn validate_section_addresses(
     outsecs: &[OutputSection],
     order: &[u32],
-    opts: &Options<'_>,
+    check_sections: bool,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Result<()> {
-    if !opts.check_sections {
+    if !check_sections {
         return Ok(());
     }
     let mut placed: Vec<u32> = order
@@ -279,7 +283,7 @@ fn validate_section_addresses(
         .collect();
     placed.sort_by_key(|&i| outsecs[i as usize].addr);
     let overlay_of = |i: u32| -> Option<u32> {
-        opts.script
+        script
             .and_then(|sc| sc.output(&outsecs[i as usize].name))
             .and_then(|os| os.overlay)
     };
@@ -338,7 +342,10 @@ fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
 }
 
 struct AddressInputs<'a, 'opts, 'link> {
-    opts: &'a Options<'opts>,
+    script: Option<&'opts bald_script_sections::Sections>,
+    section_start: &'opts [(String, u64)],
+    magic: bald_args_elf::Magic,
+    now: bool,
     resolution: &'a Resolution<'link>,
     order: &'a [u32],
     script_dots: &'a [(u32, u32, u64)],
@@ -373,7 +380,10 @@ fn assign_addresses(
     mut script_fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
     let AddressInputs {
-        opts,
+        script,
+        section_start,
+        magic,
+        now,
         resolution,
         order,
         script_dots,
@@ -408,7 +418,9 @@ fn assign_addresses(
             outsecs,
             order,
             segments: &mut segments,
-            opts,
+            section_start,
+            magic,
+            now,
             base,
             page,
             relro_enabled,
@@ -417,7 +429,7 @@ fn assign_addresses(
             relro_start: &mut relro_start,
             relro_end: &mut relro_end,
         })?;
-        match opts.script {
+        match script {
             Some(sc) => script::symbols(
                 ScriptLayoutInputs {
                     sections: sc,
@@ -436,7 +448,7 @@ fn assign_addresses(
         }
     };
 
-    if let Some(sc) = opts.script {
+    if let Some(sc) = script {
         script_fills.extend(data_writes(
             sc,
             outsecs,
@@ -483,7 +495,9 @@ struct BuiltinLayout<'a, 'opts> {
     outsecs: &'a mut [OutputSection],
     order: &'a [u32],
     segments: &'a mut [Segment],
-    opts: &'a Options<'opts>,
+    section_start: &'opts [(String, u64)],
+    magic: bald_args_elf::Magic,
+    now: bool,
     base: u64,
     page: u64,
     relro_enabled: bool,
@@ -498,7 +512,9 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         outsecs,
         order,
         segments,
-        opts,
+        section_start,
+        magic,
+        now,
         base,
         page,
         relro_enabled,
@@ -512,7 +528,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             *vaddr = align_up(*vaddr, page);
             *off = align_up(*off, page);
         }
-        let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
+        let placed_addr = section_start.iter().find_map(|(name, addr)| {
             (name.as_bytes() == outsecs[order[seg.first] as usize].name.as_ref()).then_some(*addr)
         });
         if let Some(addr) = placed_addr {
@@ -538,7 +554,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         let mut wrote_writable = false;
         for &sec in &order[seg.first..=seg.last] {
             let section = &mut outsecs[sec as usize];
-            if opts.magic == bald_args_elf::Magic::NMagic
+            if magic == bald_args_elf::Magic::NMagic
                 && !wrote_writable
                 && section.flags & SHF_WRITE != 0
             {
@@ -547,7 +563,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 *off += aligned - *vaddr;
                 *vaddr = aligned;
             }
-            let this_relro = relro_enabled && is_relro(&section.name, opts.now);
+            let this_relro = relro_enabled && is_relro(&section.name, now);
             if prev_relro && !this_relro {
                 let aligned = align_up(*vaddr, page);
                 *off += aligned - *vaddr;
@@ -684,7 +700,13 @@ pub fn prepare<'link>(
         deletions,
     )?;
 
-    let (order, script_anchors) = order_sections(diagnostics, &mut outsecs, &placements, opts)?;
+    let (order, script_anchors) = order_sections(
+        diagnostics,
+        &mut outsecs,
+        &placements,
+        opts.script,
+        opts.orphan_handling,
+    )?;
 
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
     // RELRO is a page-granular region the linker inserts padding to create.
@@ -750,8 +772,16 @@ pub fn prepare<'link>(
         None => None,
     };
 
-    let (segments, one_segment) =
-        build_load_segments(diagnostics, &outsecs, &order, opts, script_plan.is_some());
+    let (segments, one_segment) = build_load_segments(
+        diagnostics,
+        &outsecs,
+        &order,
+        opts.magic,
+        opts.rosegment,
+        opts.section_start,
+        opts.execute_only,
+        script_plan.is_some(),
+    );
     let phnum = match &script_plan {
         Some(p) => p.phnum,
         None => segments.len() as u64 + extra_phdrs,
@@ -778,7 +808,10 @@ pub fn prepare<'link>(
         relro_size,
     } = assign_addresses(
         AddressInputs {
-            opts,
+            script: opts.script,
+            section_start: opts.section_start,
+            magic: opts.magic,
+            now: opts.now,
             resolution,
             order: &order,
             script_dots: &script_dots,
@@ -800,7 +833,7 @@ pub fn prepare<'link>(
     // as an internal error about overlapping output ranges, which names
     // neither section. GNU ld makes this check by default and so does this;
     // --no-check-sections turns it off.
-    validate_section_addresses(&outsecs, &order, opts)?;
+    validate_section_addresses(&outsecs, &order, opts.check_sections, opts.script)?;
     let got_addr = got_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
     // What `_GLOBAL_OFFSET_TABLE_` names: `.got.plt` on i386 when there is
     // one, `.got` otherwise.
