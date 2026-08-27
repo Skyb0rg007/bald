@@ -513,7 +513,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Names whose absence `--ignore-unresolved-symbol` suppresses.
     pub ignore_unresolved: &'a [String],
     /// `--just-symbols` names and addresses borrowed from another program.
-    pub just_symbols: &'a [(String, u64)],
+    pub just_symbols: &'a [(Vec<u8>, u64)],
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_symbols: &'a [(&'a str, bool, bool)],
 }
@@ -651,7 +651,7 @@ fn inject_explicit_definitions<'link>(
     // --just-symbols is a reference rather than an override: keep definitions
     // supplied by this link and fill only names that remain undefined.
     for (name, value) in inputs.just_symbols {
-        let name = aligned_copy(inputs.storage, name.as_bytes());
+        let name = aligned_copy(inputs.storage, name);
         let index = intern_extra(shards, globals, name_hash_keys, name);
         let global = &mut globals[index.index()];
         if global.rank == RANK_UNDEF {

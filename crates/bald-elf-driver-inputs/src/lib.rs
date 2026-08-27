@@ -9,55 +9,84 @@ use bald_resolve_types as resolve;
 pub fn load_just_symbols(
     input_context: &InputContext<'_>,
     paths: &[String],
-) -> Result<Vec<(String, u64)>> {
-    use bald_elf::{SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL};
-    use bald_elf_abi::{Ehdr, Shdr, Sym};
+) -> Result<Vec<(Vec<u8>, u64)>> {
     use std::path::Path;
     let mut out = Vec::new();
     for path in paths {
         let p = Path::new(path);
         let data =
             mmap_input(input_context, p).with_context(|| format!("--just-symbols {path}"))?;
-        let ehdr: &Ehdr = bytemuck::from_bytes(
-            data.get(..std::mem::size_of::<Ehdr>())
-                .with_context(|| format!("--just-symbols {path}: not an ELF file"))?,
-        );
-        if data.get(..4) != Some(&[0x7f, b'E', b'L', b'F']) {
-            anyhow::bail!("--just-symbols {path}: not an ELF file");
+        out.extend(parse_just_symbols(path, data)?);
+    }
+    Ok(out)
+}
+
+fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
+    use bald_elf::{
+        ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL,
+    };
+    use bald_elf_abi::{Ehdr, Shdr, Sym};
+
+    let header_bytes = data
+        .get(..std::mem::size_of::<Ehdr>())
+        .with_context(|| format!("--just-symbols {path}: not an ELF file"))?;
+    let ehdr: Ehdr = bytemuck::try_pod_read_unaligned(header_bytes)
+        .map_err(|_| anyhow::anyhow!("--just-symbols {path}: invalid ELF header"))?;
+    if ehdr.e_ident[..4] != ELF_MAGIC
+        || ehdr.e_ident[4] != ELFCLASS64
+        || ehdr.e_ident[5] != ELFDATA2LSB
+        || ehdr.e_ident[6] != EV_CURRENT
+    {
+        anyhow::bail!("--just-symbols {path}: not a supported 64-bit ELF file");
+    }
+
+    let file_range = |offset: u64, size: u64| {
+        let start = usize::try_from(offset).ok()?;
+        let size = usize::try_from(size).ok()?;
+        data.get(start..start.checked_add(size)?)
+    };
+    let section_size = std::mem::size_of::<Shdr>();
+    if ehdr.e_shentsize as usize != section_size {
+        anyhow::bail!("--just-symbols {path}: bad section-header entry size");
+    }
+    let section_bytes = file_range(ehdr.e_shoff, (ehdr.e_shnum as u64) * section_size as u64)
+        .with_context(|| format!("--just-symbols {path}: bad section headers"))?;
+    let sections: &[Shdr] = bytemuck::try_cast_slice(section_bytes)
+        .map_err(|_| anyhow::anyhow!("--just-symbols {path}: bad section headers"))?;
+    // A stripped executable still names its exports through .dynsym,
+    // which is the only table it has left to offer.
+    let table = sections
+        .iter()
+        .find(|s| s.sh_type == SHT_SYMTAB)
+        .or_else(|| sections.iter().find(|s| s.sh_type == SHT_DYNSYM))
+        .with_context(|| format!("--just-symbols {path}: no symbol table"))?;
+    if table.sh_entsize as usize != std::mem::size_of::<Sym>() {
+        anyhow::bail!("--just-symbols {path}: bad symbol-table entry size");
+    }
+    let strtab_header = sections
+        .get(table.sh_link as usize)
+        .with_context(|| format!("--just-symbols {path}: bad symbol string table"))?;
+    let strtab = file_range(strtab_header.sh_offset, strtab_header.sh_size)
+        .with_context(|| format!("--just-symbols {path}: bad symbol string table"))?;
+    let symbol_bytes = file_range(table.sh_offset, table.sh_size)
+        .with_context(|| format!("--just-symbols {path}: bad symbol table"))?;
+    let symbols: &[Sym] = bytemuck::try_cast_slice(symbol_bytes)
+        .map_err(|_| anyhow::anyhow!("--just-symbols {path}: bad symbol table"))?;
+
+    let mut out = Vec::new();
+    for symbol in symbols {
+        if symbol.is_undef() || symbol.binding() == STB_LOCAL {
+            continue;
         }
-        let start = ehdr.e_shoff as usize;
-        let count = ehdr.e_shnum as usize;
-        let sections: &[Shdr] = data
-            .get(start..start + count * std::mem::size_of::<Shdr>())
-            .map(bytemuck::cast_slice)
-            .with_context(|| format!("--just-symbols {path}: bad section headers"))?;
-        // A stripped executable still names its exports through .dynsym,
-        // which is the only table it has left to offer.
-        let table = sections
+        let tail = strtab
+            .get(symbol.st_name as usize..)
+            .with_context(|| format!("--just-symbols {path}: bad symbol name offset"))?;
+        let end = tail
             .iter()
-            .find(|s| s.sh_type == SHT_SYMTAB)
-            .or_else(|| sections.iter().find(|s| s.sh_type == SHT_DYNSYM))
-            .with_context(|| format!("--just-symbols {path}: no symbol table"))?;
-        let strtab = sections
-            .get(table.sh_link as usize)
-            .and_then(|h| data.get(h.sh_offset as usize..(h.sh_offset + h.sh_size) as usize))
-            .with_context(|| format!("--just-symbols {path}: bad symbol string table"))?;
-        let syms: &[Sym] = data
-            .get(table.sh_offset as usize..(table.sh_offset + table.sh_size) as usize)
-            .map(bytemuck::cast_slice)
-            .with_context(|| format!("--just-symbols {path}: bad symbol table"))?;
-        for sym in syms {
-            if sym.is_undef() || sym.binding() == STB_LOCAL {
-                continue;
-            }
-            let name = strtab
-                .get(sym.st_name as usize..)
-                .and_then(|tail| tail.split(|&b| b == 0).next())
-                .unwrap_or_default();
-            if name.is_empty() {
-                continue;
-            }
-            out.push((String::from_utf8_lossy(name).into_owned(), sym.st_value));
+            .position(|&byte| byte == 0)
+            .with_context(|| format!("--just-symbols {path}: unterminated symbol name"))?;
+        if end != 0 {
+            out.push((tail[..end].to_vec(), symbol.st_value));
         }
     }
     Ok(out)
@@ -440,4 +469,87 @@ pub fn append_dependent_libraries<'link>(
     .context("resolving a library an object asked for through .deplibs")?;
     raw.extend(expanded);
     Ok(())
+}
+
+#[cfg(test)]
+mod just_symbols_tests {
+    use super::parse_just_symbols;
+    use bald_elf::{
+        ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHN_ABS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL,
+    };
+    use bald_elf_abi::{Ehdr, Shdr, Sym};
+    use bytemuck::Zeroable;
+
+    fn symbols_elf() -> Vec<u8> {
+        let header_size = std::mem::size_of::<Ehdr>();
+        let section_size = std::mem::size_of::<Shdr>();
+        let symbol_size = std::mem::size_of::<Sym>();
+        let string_offset = header_size + 3 * section_size;
+        let symbol_offset = (string_offset + 4 + 7) & !7;
+        let mut data = vec![0u8; symbol_offset + 2 * symbol_size];
+
+        let mut ident = [0u8; 16];
+        ident[..4].copy_from_slice(&ELF_MAGIC);
+        ident[4] = ELFCLASS64;
+        ident[5] = ELFDATA2LSB;
+        ident[6] = EV_CURRENT;
+        let header = Ehdr {
+            e_ident: ident,
+            e_shoff: header_size as u64,
+            e_shentsize: section_size as u16,
+            e_shnum: 3,
+            ..Ehdr::zeroed()
+        };
+        data[..header_size].copy_from_slice(bytemuck::bytes_of(&header));
+
+        let sections = [
+            Shdr::zeroed(),
+            Shdr {
+                sh_type: SHT_STRTAB,
+                sh_offset: string_offset as u64,
+                sh_size: 4,
+                ..Shdr::zeroed()
+            },
+            Shdr {
+                sh_type: SHT_SYMTAB,
+                sh_offset: symbol_offset as u64,
+                sh_size: (2 * symbol_size) as u64,
+                sh_link: 1,
+                sh_entsize: symbol_size as u64,
+                ..Shdr::zeroed()
+            },
+        ];
+        data[header_size..string_offset].copy_from_slice(bytemuck::cast_slice(&sections));
+        data[string_offset..string_offset + 4].copy_from_slice(&[0, b'_', 0xff, 0]);
+
+        let symbols = [
+            Sym::zeroed(),
+            Sym {
+                st_name: 1,
+                st_info: STB_GLOBAL << 4,
+                st_shndx: SHN_ABS,
+                st_value: 42,
+                ..Sym::zeroed()
+            },
+        ];
+        data[symbol_offset..].copy_from_slice(bytemuck::cast_slice(&symbols));
+        data
+    }
+
+    #[test]
+    fn preserves_non_utf8_symbol_names() {
+        assert_eq!(
+            parse_just_symbols("symbols", &symbols_elf()).unwrap(),
+            [(b"_\xff".to_vec(), 42)]
+        );
+    }
+
+    #[test]
+    fn rejects_overflowing_section_table_offsets() {
+        let mut data = symbols_elf();
+        let mut header: Ehdr = bytemuck::pod_read_unaligned(&data[..std::mem::size_of::<Ehdr>()]);
+        header.e_shoff = u64::MAX;
+        data[..std::mem::size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&header));
+        assert!(parse_just_symbols("symbols", &data).is_err());
+    }
 }
