@@ -11,5 +11,6 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }

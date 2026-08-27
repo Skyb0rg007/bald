@@ -7,7 +7,7 @@ use bald_elf::{
 use bald_elf::{SHT_PROGBITS, SHT_STRTAB};
 use bald_elf_abi::{Ehdr, Shdr, Sym, valid_section_header_entsize};
 use bald_input_elf32 as elf32;
-use bald_input_name::{c_str_hash2, name_bytes_hash, name_confirm};
+use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::assume_init_prefix;
@@ -24,6 +24,7 @@ pub fn is_bitcode(data: &[u8]) -> bool {
 /// make early LTO extraction fail closed rather than discard a live member.
 fn scan_gcc_lto_symbols<'link>(
     storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
     data: &'link [u8],
 ) -> Option<(&'link [LazySym<'link>], &'link [GsymMeta])> {
     const RECORD_TAIL: usize = 1 + 1 + 8 + 4;
@@ -64,7 +65,7 @@ fn scan_gcc_lto_symbols<'link>(
     for (row, slot) in meta.iter_mut().zip(syms.iter_mut()) {
         let (name, kind) = next(&mut pos)?;
         let h = name_bytes_hash(name);
-        let c = name_confirm(name);
+        let c = name_confirm(name_hash_keys, name);
         *row = GsymMeta {
             len: name.len() as u32,
             _pad: 0,
@@ -166,6 +167,7 @@ fn scan_member_impl<'link>(
     data: &'link [u8],
     prefer_lto_symbols: bool,
 ) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
+    let name_hash_keys = storage.name_hash().keys();
     // The summary reads the same tables the parser does, so a 32-bit member
     // is widened here too — and the widened bytes are what a later full
     // parse of the same member sees, since it goes through the same door.
@@ -285,7 +287,7 @@ fn scan_member_impl<'link>(
         && prefer_lto_symbols
         && let Some(lto_data) = lto_symtab
     {
-        if let Some(summary) = scan_gcc_lto_symbols(storage, lto_data) {
+        if let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, lto_data) {
             return Ok((summary.0, summary.1, true, true));
         }
     }
@@ -352,7 +354,7 @@ fn scan_member_impl<'link>(
             let st_shndx = u16::from_le_bytes([e[6], e[7]]);
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
-            let (nm, h, c) = c_str_hash2(strtab, st_name);
+            let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
                 _pad: 0,

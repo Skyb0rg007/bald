@@ -1,6 +1,8 @@
 //! Microbenchmark for the fused name hash: single-threaded, tight loop,
 //! so route-hash latency changes show up loud even on a noisy box.
 fn main() {
+    let context = bald_input_name::NameHashContext::default();
+    let keys = context.keys();
     // Synthetic strtab shaped like mangled C++ names: 200k names, ~250B.
     let mut strtab: Vec<u8> = vec![0];
     let mut offsets = Vec::new();
@@ -21,7 +23,7 @@ fn main() {
     for _ in 0..15 {
         let t = std::time::Instant::now();
         for &off in &offsets {
-            let (_, h, c) = bald_input_name::c_str_hash2(&strtab, off);
+            let (_, h, c) = bald_input_name::c_str_hash2(keys, &strtab, off);
             sink = sink.wrapping_add(h ^ c);
         }
         best = best.min(t.elapsed().as_nanos());

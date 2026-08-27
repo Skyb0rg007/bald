@@ -45,6 +45,7 @@ pub struct Record<'link> {
 pub struct CacheSession<'link> {
     cache_path: PathBuf,
     output_path: PathBuf,
+    name_hash_keys: &'link bald_input_name::NameHashKeys,
     loaded: Option<Loaded<'link>>,
     records: Mutex<Vec<Record<'link>>>,
     record_idx: Mutex<rustc_hash::FxHashMap<&'link str, usize>>,
@@ -71,6 +72,7 @@ impl<'link> CacheSession<'link> {
     fn new(
         cache_path: PathBuf,
         output_path: PathBuf,
+        name_hash_keys: &'link bald_input_name::NameHashKeys,
         loaded: Option<Loaded<'link>>,
         args_hash: u64,
         rename_args_hash: u64,
@@ -78,6 +80,7 @@ impl<'link> CacheSession<'link> {
         Self {
             cache_path,
             output_path,
+            name_hash_keys,
             loaded,
             records: Mutex::new(Vec::new()),
             record_idx: Mutex::new(rustc_hash::FxHashMap::default()),
@@ -105,6 +108,10 @@ impl<'link> CacheSession<'link> {
 
     pub fn output_path(&self) -> &std::path::Path {
         &self.output_path
+    }
+
+    pub fn name_hash_keys(&self) -> &bald_input_name::NameHashKeys {
+        self.name_hash_keys
     }
 
     pub fn loaded(&self) -> Option<&Loaded<'link>> {
@@ -504,6 +511,7 @@ pub fn open_for_output<'link>(
         }
     };
     let loaded = load(storage, &path);
+    let name_hash_keys = storage.name_hash().keys();
     // Zero is the disabled sentinel in the on-disk format. Preserve real
     // hashes that happen to land there by nudging them during the one setup
     // transition rather than relying on later setter ordering.
@@ -516,6 +524,7 @@ pub fn open_for_output<'link>(
     Some(CacheSession::new(
         path,
         output.to_path_buf(),
+        name_hash_keys,
         loaded,
         args_hash,
         rename_args_hash,

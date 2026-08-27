@@ -242,12 +242,11 @@ fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
 /// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path — the
 /// confirm value must be bit-identical because probe-time equality compares
 /// values from both producers.
-pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
+pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&'a [u8], u64, u64) {
     let offset = offset as usize;
     if offset >= strtab.len() {
-        return (b"", name_hash_finish(0, 0), name_confirm(b""));
+        return (b"", name_hash_finish(0, 0), name_confirm(keys, b""));
     }
-    let keys = nh_keys();
     let rest = &strtab[offset..];
     // Find the length first (SIMD), then run the keyed lane with no per-word
     // NUL tests. The deterministic route value samples three words after the
@@ -270,8 +269,8 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
             while i + 16 <= len {
                 let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
                 let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
-                let a = w0.wrapping_add(*keys.get_unchecked(wi));
-                let b = w1.wrapping_add(*keys.get_unchecked(wi + 1));
+                let a = w0.wrapping_add(*keys.0.get_unchecked(wi));
+                let b = w1.wrapping_add(*keys.0.get_unchecked(wi + 1));
                 acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
                 wi += 2;
                 i += 16;
@@ -298,7 +297,7 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
         }
         (acc as u64) ^ ((acc >> 64) as u64)
     } else {
-        name_confirm(name)
+        name_confirm(keys, name)
     };
     (name, name_route_hash(name), confirm)
 }
@@ -341,22 +340,45 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
 const NH_CHUNK_WORDS: usize = 1024; // 8KB of name per NH level
 pub const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
 
-static NH_KEYS: std::sync::OnceLock<[u64; NH_KEY_WORDS]> = std::sync::OnceLock::new();
+/// Per-link key material for the symbol-name confirmation hash.
+///
+/// Keeping the keys behind a distinct type makes it impossible to hash a
+/// name without naming the link whose cache and resolution tables own that
+/// hash. The wrapper is transparent to the hot hashing loops.
+pub struct NameHashKeys([u64; NH_KEY_WORDS]);
 
-/// Install the NH key material from a warm-relink cache, BEFORE any name
-/// is hashed (the cache session opens ahead of input expansion). The
-/// cached confirm hashes are functions of these keys, so a warm run must
-/// hash with the same keys the cache was built with. Trust: an agent able
-/// to tamper with the cache file could already forge the cached hashes
-/// themselves, so persisting keys inside it adds no new attack surface —
-/// cache integrity was always the boundary. Returns false if keys were
-/// already fixed this process (the cache is then simply not used).
-pub fn install_nh_keys(keys: &[u64; NH_KEY_WORDS]) -> bool {
-    NH_KEYS.set(*keys).is_ok() || NH_KEYS.get() == Some(keys)
+impl NameHashKeys {
+    pub fn words(&self) -> &[u64; NH_KEY_WORDS] {
+        &self.0
+    }
 }
 
-pub fn current_nh_keys() -> &'static [u64; NH_KEY_WORDS] {
-    nh_keys()
+/// Lazily initialized name-hash state owned by one link.
+///
+/// A cache may install its persisted keys before the first symbol is parsed.
+/// Otherwise `keys` draws fresh process entropy on first use. Independent
+/// links therefore cannot accidentally inherit each other's cache identity.
+#[derive(Default)]
+pub struct NameHashContext {
+    keys: std::sync::OnceLock<Box<NameHashKeys>>,
+}
+
+impl NameHashContext {
+    /// Install key material read from this link's warm-relink cache. Returns
+    /// false only when this context was already initialized with different
+    /// keys.
+    pub fn install(&self, keys: &[u64; NH_KEY_WORDS]) -> bool {
+        self.keys.set(Box::new(NameHashKeys(*keys))).is_ok()
+            || self
+                .keys
+                .get()
+                .is_some_and(|current| current.words() == keys)
+    }
+
+    pub fn keys(&self) -> &NameHashKeys {
+        self.keys
+            .get_or_init(|| Box::new(NameHashKeys(generate_nh_keys(self as *const _ as u64))))
+    }
 }
 
 /// Fill `bytes` at `buf` with kernel entropy. False if the OS declined, which
@@ -437,32 +459,29 @@ pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<(u6
     ))
 }
 
-fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
-    NH_KEYS.get_or_init(|| {
-        let mut k = [0u64; NH_KEY_WORDS];
-        let bytes = std::mem::size_of_val(&k);
-        if !os_random(k.as_mut_ptr().cast(), bytes) {
-            // Fallback entropy (containers without getrandom): ASLR + time.
-            // Weaker, but the scheme degrades toward "hard to predict", never
-            // toward wrong linking — equality still requires the length to
-            // agree, and sharded tables also require the deterministic route.
-            let t = std::time::SystemTime::UNIX_EPOCH
-                .elapsed()
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let a = &NH_KEYS as *const _ as u64;
-            let mut x = (t as u64) ^ a.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
-            for w in k.iter_mut() {
-                // splitmix64
-                x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-                let mut z = x;
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-                *w = z ^ (z >> 31);
-            }
+fn generate_nh_keys(context_address: u64) -> [u64; NH_KEY_WORDS] {
+    let mut keys = [0u64; NH_KEY_WORDS];
+    let bytes = std::mem::size_of_val(&keys);
+    if !os_random(keys.as_mut_ptr().cast(), bytes) {
+        // Fallback entropy (containers without getrandom): ASLR + time.
+        // Weaker, but the scheme degrades toward "hard to predict", never
+        // toward wrong linking — equality still requires the length to
+        // agree, and sharded tables also require the deterministic route.
+        let t = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut x = (t as u64) ^ context_address.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
+        for word in &mut keys {
+            // splitmix64
+            x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = x;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            *word = z ^ (z >> 31);
         }
-        k
-    })
+    }
+    keys
 }
 
 /// One NH word step: pair the word (⊞ its key word) with the previous
@@ -471,17 +490,11 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
 /// `c_str_hash2` so their accumulation is the same code, not two copies
 /// that must be kept bit-identical by hand.
 #[inline]
-fn nh_push(
-    w: u64,
-    wi: &mut usize,
-    pending: &mut Option<u64>,
-    acc: &mut u128,
-    keys: &[u64; NH_KEY_WORDS],
-) {
+fn nh_push(w: u64, wi: &mut usize, pending: &mut Option<u64>, acc: &mut u128, keys: &NameHashKeys) {
     match pending.take() {
-        None => *pending = Some(w.wrapping_add(keys[*wi])),
+        None => *pending = Some(w.wrapping_add(keys.0[*wi])),
         Some(a) => {
-            let b = w.wrapping_add(keys[*wi]);
+            let b = w.wrapping_add(keys.0[*wi]);
             *acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
         }
     }
@@ -491,7 +504,7 @@ fn nh_push(
 /// NH over one <= NH_CHUNK_WORDS chunk of 8-byte LE words (the final
 /// partial word zero-padded), with `tag` appended as one more word. One
 /// widening multiply per word pair, summed mod 2^128.
-fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
+fn nh_chunk(bytes: &[u8], keys: &NameHashKeys, tag: u64) -> u128 {
     debug_assert!(bytes.len() <= NH_CHUNK_WORDS * 8);
     let mut acc: u128 = 0;
     let mut wi = 0usize; // word index (key position)
@@ -504,8 +517,8 @@ fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
             // with an Option on every word.
             let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
             let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
-            let a = w0.wrapping_add(keys[wi]);
-            let b = w1.wrapping_add(keys[wi + 1]);
+            let a = w0.wrapping_add(keys.0[wi]);
+            let b = w1.wrapping_add(keys.0[wi + 1]);
             acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
             wi += 2;
             i += 16;
@@ -538,8 +551,7 @@ fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
 /// chunk (8KB — pathological template instantiations) hash chunkwise and
 /// then hash the chunk digests, recursively; each level folds its level
 /// number into the appended tag so levels cannot alias.
-pub fn name_confirm(name: &[u8]) -> u64 {
-    let keys = nh_keys();
+pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
     let mut level = 0u64;
     let mut acc128 = nh_chunk(
         &name[..name.len().min(NH_CHUNK_WORDS * 8)],
@@ -571,4 +583,23 @@ pub fn name_confirm(name: &[u8]) -> u64 {
     }
     let _ = level;
     (acc128 as u64) ^ ((acc128 >> 64) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_installation_is_scoped_to_one_context() {
+        let first_words = [1; NH_KEY_WORDS];
+        let second_words = [2; NH_KEY_WORDS];
+        let first = NameHashContext::default();
+        let second = NameHashContext::default();
+
+        assert!(first.install(&first_words));
+        assert!(second.install(&second_words));
+        assert_eq!(first.keys().words(), &first_words);
+        assert_eq!(second.keys().words(), &second_words);
+        assert!(!first.install(&second_words));
+    }
 }

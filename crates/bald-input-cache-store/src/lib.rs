@@ -18,7 +18,6 @@ use bald_input_cache_state::{
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
     take_pending_cache_data,
 };
-use bald_input_name::current_nh_keys;
 use bald_input_types::GsymMeta;
 
 #[inline]
@@ -320,7 +319,7 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     );
     // The keys the metas were hashed with (either loaded from the previous
     // cache or this process's fresh random draw).
-    for (i, k) in current_nh_keys().iter().enumerate() {
+    for (i, k) in session.name_hash_keys().words().iter().enumerate() {
         buf[HDR_LEN + i * 8..HDR_LEN + i * 8 + 8].copy_from_slice(&k.to_le_bytes());
     }
     let mut path_cursor = paths_off;

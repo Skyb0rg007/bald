@@ -31,6 +31,7 @@ pub struct LinkStorage {
 
 struct LinkStorageInner {
     owned: std::sync::atomic::AtomicPtr<OwnedHeader>,
+    name_hash: bald_input_name::NameHashContext,
     one_shot: bool,
 }
 
@@ -66,6 +67,7 @@ impl LinkStorage {
             arena_counter: None,
             inner: std::sync::Arc::new(LinkStorageInner {
                 owned: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+                name_hash: bald_input_name::NameHashContext::default(),
                 one_shot,
             }),
         }
@@ -73,6 +75,10 @@ impl LinkStorage {
 
     pub fn is_one_shot(&self) -> bool {
         self.inner.one_shot
+    }
+
+    pub fn name_hash(&self) -> &bald_input_name::NameHashContext {
+        &self.inner.name_hash
     }
 
     /// Retain one value for this link and return its stable address.

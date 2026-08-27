@@ -5,7 +5,7 @@ use bald_elf::{
     SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
 };
 use bald_elf_abi::{Rela, Shdr, Sym};
-use bald_input_name::{c_str, c_str_hash, c_str_hash2};
+use bald_input_name::{NameHashKeys, c_str, c_str_hash, c_str_hash2};
 
 macro_rules! index_type {
     ($name:ident, $description:literal) => {
@@ -390,8 +390,12 @@ impl<'link> ObjectFile<'link> {
     /// per-global cache (`gsym_meta`) — no strtab scan. Falls back to the
     /// direct producer for locals (rare callers) or a missing cache.
     #[inline]
-    pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'link [u8], u64) {
-        let (name, h, _) = self.sym_name_hashed2_at(sym_idx);
+    pub fn sym_name_hashed_at(
+        &self,
+        name_hash_keys: &NameHashKeys,
+        sym_idx: usize,
+    ) -> (&'link [u8], u64) {
+        let (name, h, _) = self.sym_name_hashed2_at(name_hash_keys, sym_idx);
         (name, h)
     }
 
@@ -410,7 +414,11 @@ impl<'link> ObjectFile<'link> {
 
     /// Name + routing sample + keyed identity hash (see `name_confirm`).
     #[inline]
-    pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'link [u8], u64, u64) {
+    pub fn sym_name_hashed2_at(
+        &self,
+        name_hash_keys: &NameHashKeys,
+        sym_idx: usize,
+    ) -> (&'link [u8], u64, u64) {
         if sym_idx >= self.first_global
             && let Some(&GsymMeta { len, h, c, .. }) =
                 self.gsym_meta.get(sym_idx - self.first_global)
@@ -421,7 +429,7 @@ impl<'link> ObjectFile<'link> {
             }
             return (b"", h, c);
         }
-        c_str_hash2(self.strtab, self.symbols[sym_idx].st_name)
+        c_str_hash2(name_hash_keys, self.strtab, self.symbols[sym_idx].st_name)
     }
 
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed

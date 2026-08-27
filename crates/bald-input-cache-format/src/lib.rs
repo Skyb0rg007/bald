@@ -1,7 +1,7 @@
 use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{NH_KEY_WORDS, install_nh_keys, metadata_identity};
+use bald_input_name::{NH_KEY_WORDS, metadata_identity};
 use bald_input_types::GsymMeta;
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
@@ -135,8 +135,8 @@ pub const HDR_RENAME_ARGS: usize = 112;
 pub const HDR_INCREMENTAL: usize = 101; // layout had --incremental slack
 pub const HDR_RECENT_RELINK: usize = 102; // repeated-warm routing hint
 /// The NH key material sits right after the header: the cached confirm
-/// hashes are functions of these keys, so a warm run installs them before
-/// hashing anything (see `install_nh_keys` for the trust argument).
+/// hashes are functions of these keys, so a warm run installs them into its
+/// link-owned name-hash context before hashing anything.
 pub const KEYS_LEN: usize = NH_KEY_WORDS * 8;
 pub const ENTRY_LEN: usize = 152;
 
@@ -271,7 +271,7 @@ pub fn load<'link>(
     for (i, k) in keys.iter_mut().enumerate() {
         *k = rd_u64(data, HDR_LEN + i * 8);
     }
-    if !install_nh_keys(&keys) {
+    if !storage.name_hash().install(&keys) {
         return None;
     }
     let count = rd_u64(data, 16) as usize;

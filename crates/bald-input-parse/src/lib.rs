@@ -15,7 +15,7 @@ use bald_input_cache_format::Key;
 use bald_input_cache_state::CacheRef;
 use bald_input_cache_store::{ParsedFileRecord, lookup, record};
 use bald_input_elf32 as elf32;
-use bald_input_name::{c_str, c_str_hash2};
+use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::{is_bitcode, validate_elf64_section_table};
 use bald_input_storage::{LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_zeroed};
 use bald_input_types::{
@@ -507,6 +507,7 @@ fn lookup_cache<'link>(
 
 fn global_symbol_metadata<'link>(
     storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
     symbols: SymbolTables<'link>,
     lookup: CacheLookup<'link>,
     prehashed_globals: Option<&'link [GsymMeta]>,
@@ -524,7 +525,7 @@ fn global_symbol_metadata<'link>(
                 _ => {
                     let m = arena_slice_zeroed::<GsymMeta>(storage, nglobals);
                     for (i, sym) in symbols.symbols[symbols.first_global..].iter().enumerate() {
-                        let (nm, h, c) = c_str_hash2(symbols.strtab, sym.st_name);
+                        let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
                         m[i] = GsymMeta {
                             len: nm.len() as u32,
                             _pad: 0,
@@ -543,6 +544,7 @@ fn global_symbol_metadata<'link>(
 
 fn parse_comdat_tables<'link>(
     storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
     name: &str,
     headers: Headers<'link>,
     scan: &SectionScan<'link>,
@@ -607,7 +609,11 @@ fn parse_comdat_tables<'link>(
             }) {
                 Some(x) => x,
                 None => {
-                    let (nm, h, c) = c_str_hash2(symbols.strtab, symbols.symbols[sig_idx].st_name);
+                    let (nm, h, c) = c_str_hash2(
+                        name_hash_keys,
+                        symbols.strtab,
+                        symbols.symbols[sig_idx].st_name,
+                    );
                     (nm, h, c)
                 }
             };
@@ -681,6 +687,7 @@ fn object_parse_impl<'link>(
     cache_key: Option<Key<'link>>,
     prehashed_globals: Option<&'link [GsymMeta]>,
 ) -> Result<Option<&'link mut ObjectFile<'link>>> {
+    let name_hash_keys = storage.name_hash().keys();
     let options = ParseOptions {
         cache: cache_session,
         probe_lto,
@@ -698,8 +705,23 @@ fn object_parse_impl<'link>(
         parse_relocations(storage, name, headers, symbols, scan.has_relocations)?;
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
     let lookup = lookup_cache(options.cache, headers, symbols, options.cache_key);
-    let gsym_meta = global_symbol_metadata(storage, symbols, lookup, options.prehashed_globals);
-    let comdats = parse_comdat_tables(storage, name, headers, &scan, symbols, gsym_meta, lookup)?;
+    let gsym_meta = global_symbol_metadata(
+        storage,
+        name_hash_keys,
+        symbols,
+        lookup,
+        options.prehashed_globals,
+    );
+    let comdats = parse_comdat_tables(
+        storage,
+        name_hash_keys,
+        name,
+        headers,
+        &scan,
+        symbols,
+        gsym_meta,
+        lookup,
+    )?;
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
     if let Some(key) = options.cache_key
         && symbols.symbols.len() > symbols.first_global

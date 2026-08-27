@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_elf::{SHF_ALLOC, STB_WEAK, STT_NOTYPE};
+use bald_input_name::NameHashKeys;
 use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
@@ -44,6 +45,7 @@ pub fn resolve_phase1<'link>(
     files: &[FileRef<'link>],
     wrap: &[String],
 ) -> Phase1<'link> {
+    let name_hash_keys = storage.name_hash().keys();
     // --wrap: redirect *undefined references* only. `sym` -> `__wrap_sym`,
     // `__real_sym` -> `sym`. Definitions keep their own names, so the
     // wrapper (`__wrap_sym`) and the real target (`sym`) still resolve
@@ -111,7 +113,7 @@ pub fn resolve_phase1<'link>(
                     };
                     if let Some(&renamed) = wrap_rename.get(name) {
                         hash = name_hash(renamed);
-                        let confirm = name_confirm(renamed);
+                        let confirm = name_confirm(name_hash_keys, renamed);
                         wrapped.push((sym_idx as u32, renamed, hash, confirm));
                     }
                 }
@@ -175,6 +177,7 @@ const _: () = assert!(
 /// none of which is a section definition — so a gc mark can resolve its
 /// section targets from this view while `resolve_finish` runs.
 pub struct ResolveMid<'link> {
+    name_hash_keys: &'link NameHashKeys,
     shard_out: Vec<ShardOut<'link>>,
     file_globals: Vec<&'link mut [u32]>,
     errors: Vec<String>,
@@ -194,7 +197,7 @@ impl ResolveMid<'_> {
     /// final; anything else may still be refined by the finish tail.
     pub fn lookup_def(&self, name: &[u8]) -> Option<&Definition> {
         let h = name_hash(name);
-        let c = name_confirm(name);
+        let c = name_confirm(self.name_hash_keys, name);
         let s = shard_of_hash(h);
         self.shard_out[s]
             .map
@@ -214,6 +217,7 @@ pub fn resolve_mid<'link>(
     phase1: Phase1<'link>,
     allow_multiple_def: bool,
 ) -> ResolveMid<'link> {
+    let name_hash_keys = storage.name_hash().keys();
     let errors: Vec<String> = Vec::new();
 
     let per_file = phase1.per_file;
@@ -471,6 +475,7 @@ pub fn resolve_mid<'link>(
         })
         .collect();
     ResolveMid {
+        name_hash_keys,
         shard_out,
         file_globals,
         errors,
@@ -500,6 +505,7 @@ pub struct ResolveInputs<'a, 'link> {
 }
 
 struct MergedResolution<'link> {
+    name_hash_keys: &'link NameHashKeys,
     globals: Vec<Global<'link>>,
     file_globals: Vec<&'link mut [u32]>,
     shards: Vec<Shard>,
@@ -513,6 +519,7 @@ struct MergedResolution<'link> {
 /// only for the semantic classification stages that follow it.
 fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
     let ResolveMid {
+        name_hash_keys,
         shard_out,
         mut file_globals,
         mut errors,
@@ -582,6 +589,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
         }
     });
     MergedResolution {
+        name_hash_keys,
         globals,
         file_globals,
         shards,
@@ -596,11 +604,12 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
 fn inject_explicit_definitions<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
+    name_hash_keys: &NameHashKeys,
     inputs: ResolveInputs<'_, 'link>,
 ) {
     for (name, value) in inputs.defsyms {
         let name = aligned_copy(inputs.storage, name.as_bytes());
-        let index = intern_extra(shards, globals, name);
+        let index = intern_extra(shards, globals, name_hash_keys, name);
         let global = &mut globals[index as usize];
         global.def = Definition::Absolute(*value);
         global.value = *value;
@@ -610,7 +619,7 @@ fn inject_explicit_definitions<'link>(
     // supplied by this link and fill only names that remain undefined.
     for (name, value) in inputs.just_symbols {
         let name = aligned_copy(inputs.storage, name.as_bytes());
-        let index = intern_extra(shards, globals, name);
+        let index = intern_extra(shards, globals, name_hash_keys, name);
         let global = &mut globals[index as usize];
         if global.rank == RANK_UNDEF {
             global.def = Definition::Absolute(*value);
@@ -620,7 +629,7 @@ fn inject_explicit_definitions<'link>(
     }
     for &(name, provide, _hidden) in inputs.script_symbols {
         if provide {
-            let Some(index) = lookup_gidx(shards, name.as_bytes()) else {
+            let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
                 continue;
             };
             let global = &mut globals[index as usize];
@@ -630,7 +639,7 @@ fn inject_explicit_definitions<'link>(
             }
         } else {
             let name = aligned_copy(inputs.storage, name.as_bytes());
-            let index = intern_extra(shards, globals, name);
+            let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index as usize];
             global.def = Definition::LinkerDefined;
             global.rank = RANK_STRONG;
@@ -639,7 +648,7 @@ fn inject_explicit_definitions<'link>(
     // -u/--require-defined is a strong reference in its own right.
     for name in inputs.undefined {
         let name = aligned_copy(inputs.storage, name.as_bytes());
-        let index = intern_extra(shards, globals, name);
+        let index = intern_extra(shards, globals, name_hash_keys, name);
         let global = &mut globals[index as usize];
         if global.strong_ref.is_none() {
             if global.rank == RANK_UNDEF {
@@ -750,6 +759,7 @@ fn classify_undefined<'link>(
 /// installed. Unresolved and cyclic chains become stable diagnostics.
 fn resolve_defsym_aliases<'link>(
     storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
     aliases: &[(String, String)],
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -762,7 +772,7 @@ fn resolve_defsym_aliases<'link>(
         let mut unresolved = Vec::new();
         for index in pending {
             let (alias, target) = &aliases[index];
-            let target = lookup_gidx(shards, target.as_bytes()).map(|target| {
+            let target = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
                 let global = &globals[target as usize];
                 (global.def, global.value, global.rank)
             });
@@ -775,7 +785,7 @@ fn resolve_defsym_aliases<'link>(
                 continue;
             }
             let name = aligned_copy(storage, alias.as_bytes());
-            let index = intern_extra(shards, globals, name);
+            let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index as usize];
             global.def = definition;
             global.value = value;
@@ -895,6 +905,7 @@ pub fn resolve_finish<'link>(
     inputs: ResolveInputs<'_, 'link>,
 ) -> Result<Resolution<'link>> {
     let MergedResolution {
+        name_hash_keys,
         mut globals,
         file_globals,
         mut shards,
@@ -902,7 +913,7 @@ pub fn resolve_finish<'link>(
         positional_history,
         has_common,
     } = merge_mid(mid);
-    inject_explicit_definitions(&mut shards, &mut globals, inputs);
+    inject_explicit_definitions(&mut shards, &mut globals, name_hash_keys, inputs);
 
     let UndefinedClassification {
         candidates: undef_candidates,
@@ -911,6 +922,7 @@ pub fn resolve_finish<'link>(
     } = classify_undefined(&mut globals, inputs);
     resolve_defsym_aliases(
         inputs.storage,
+        name_hash_keys,
         inputs.defsym_aliases,
         &mut shards,
         &mut globals,
@@ -935,6 +947,7 @@ pub fn resolve_finish<'link>(
     }
 
     Ok(Resolution {
+        name_hash_keys,
         globals,
         file_globals,
         shards,

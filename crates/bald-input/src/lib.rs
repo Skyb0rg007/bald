@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_materialize::materialize_raw;
 #[cfg(test)]
-use bald_input_name::{c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
+use bald_input_name::{NameHashContext, c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::is_bitcode;
 use bald_input_scan::scan_member_retained;
@@ -905,6 +905,8 @@ mod hash_tests {
     /// compares values from both, so any divergence is silent misresolution.
     #[test]
     fn combined_metadata_matches_separate_lanes() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
         let mut state = 0x1234_5678_9abc_def0u64;
         // Every length through several NH pair/word/chunk boundaries, the 8KB
         // chunk edge (8185..8200 crosses the recursive fallback), and a deep
@@ -924,14 +926,14 @@ mod hash_tests {
                     *b = (rng(&mut state) % 255) as u8 + 1; // non-NUL
                 }
                 strtab[1 + len] = 0;
-                let (name, h, c) = c_str_hash2(&strtab, 1);
+                let (name, h, c) = c_str_hash2(keys, &strtab, 1);
                 let (name1, h1) = c_str_hash(&strtab, 1);
                 assert_eq!(name, name1);
                 assert_eq!(name.len(), len);
                 assert_eq!(h, h1, "routing lane diverged at len {len} pad {pad}");
                 assert_eq!(
                     c,
-                    name_confirm(name),
+                    name_confirm(keys, name),
                     "confirm lane diverged at len {len} pad {pad}"
                 );
                 assert_eq!(h, name_bytes_hash(name));
@@ -940,21 +942,23 @@ mod hash_tests {
         // Degenerate offsets: empty name, offset at/past the end.
         let strtab = b"\0abc\0";
         assert_eq!(
-            c_str_hash2(strtab, 0),
-            (&b""[..], c_str_hash(strtab, 0).1, name_confirm(b""))
+            c_str_hash2(keys, strtab, 0),
+            (&b""[..], c_str_hash(strtab, 0).1, name_confirm(keys, b""))
         );
-        assert_eq!(c_str_hash2(strtab, 5).2, name_confirm(b""));
-        assert_eq!(c_str_hash2(strtab, 9).2, name_confirm(b""));
+        assert_eq!(c_str_hash2(keys, strtab, 5).2, name_confirm(keys, b""));
+        assert_eq!(c_str_hash2(keys, strtab, 9).2, name_confirm(keys, b""));
         // Unterminated name running to the end of the strtab.
         let strtab = b"xhello";
-        let (name, h, c) = c_str_hash2(strtab, 1);
+        let (name, h, c) = c_str_hash2(keys, strtab, 1);
         assert_eq!(name, b"hello");
         assert_eq!(h, c_str_hash(strtab, 1).1);
-        assert_eq!(c, name_confirm(b"hello"));
+        assert_eq!(c, name_confirm(keys, b"hello"));
     }
 
     #[test]
     fn route_collision_keeps_distinct_keyed_identity() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
         // The route deliberately samples [0..8], [36..44], and [72..80].
         // A difference elsewhere must be allowed to collide there while the
         // keyed identity lane still distinguishes the two symbol names.
@@ -962,7 +966,7 @@ mod hash_tests {
         let mut b = a;
         b[16] = b'y';
         assert_eq!(name_bytes_hash(&a), name_bytes_hash(&b));
-        assert_ne!(name_confirm(&a), name_confirm(&b));
+        assert_ne!(name_confirm(keys, &a), name_confirm(keys, &b));
     }
 
     #[test]

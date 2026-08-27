@@ -16,6 +16,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
+use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, SymbolId};
 
 /// Number of interning shards. Global symbol resolution partitions names into
@@ -36,8 +37,8 @@ pub type Shard = hashbrown::HashTable<(u64, u32, u32), bald_input_storage::Arena
 
 /// Keyed confirmation for by-name entries (lookup, --defsym, drain names).
 #[inline]
-pub fn name_confirm(name: &[u8]) -> u64 {
-    bald_input_name::name_confirm(name)
+pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
+    bald_input_name::name_confirm(keys, name)
 }
 
 /// The equality decision used by every name table after routing: keyed
@@ -198,6 +199,8 @@ pub fn visibility_name(visibility: u8) -> &'static str {
 }
 
 pub struct Resolution<'link> {
+    /// Key material shared with parse-time metadata and this link's cache.
+    pub name_hash_keys: &'link NameHashKeys,
     pub globals: Vec<Global<'link>>,
     /// For each file, maps (symbol index - first_global) to a global index.
     pub file_globals: Vec<&'link mut [u32]>,
@@ -224,20 +227,20 @@ pub struct Resolution<'link> {
 
 impl<'link> Resolution<'link> {
     pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {
-        lookup_gidx(&self.shards, name).map(|i| &self.globals[i as usize])
+        lookup_gidx(&self.shards, self.name_hash_keys, name).map(|i| &self.globals[i as usize])
     }
 
     /// Index form of `lookup`, for callers that key side tables by gidx.
     pub fn lookup_idx(&self, name: &[u8]) -> Option<u32> {
-        lookup_gidx(&self.shards, name)
+        lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
 }
 
 /// Look up a name's global index in the sharded table (post-resolution, when
 /// the shard maps already hold absolute `globals` indices).
-pub fn lookup_gidx(shards: &[Shard], name: &[u8]) -> Option<u32> {
+pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<u32> {
     let h = name_hash(name);
-    let c = name_confirm(name);
+    let c = name_confirm(keys, name);
     shards[shard_of_hash(h)]
         .find(c, |e| same_name(e.0, e.1 as usize, c, name.len()))
         .map(|e| e.2)
@@ -249,10 +252,11 @@ pub fn lookup_gidx(shards: &[Shard], name: &[u8]) -> Option<u32> {
 pub fn intern_extra<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
+    keys: &NameHashKeys,
     name: &'link [u8],
 ) -> u32 {
     let h = name_hash(name);
-    let c = name_confirm(name);
+    let c = name_confirm(keys, name);
     let shard = &mut shards[shard_of_hash(h)];
     if let Some(e) = shard.find(c, |e| same_name(e.0, e.1 as usize, c, name.len())) {
         return e.2;

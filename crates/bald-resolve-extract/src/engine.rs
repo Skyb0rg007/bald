@@ -3,6 +3,7 @@ use rayon::prelude::*;
 use bald_elf::STB_WEAK;
 use bald_elf_abi::Sym;
 use bald_input_materialize::PreParsed;
+use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 
@@ -122,6 +123,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Vec<bool> {
+    let name_hash_keys = storage.name_hash().keys();
     let want_why = why.is_some();
     let live: Vec<bool> = files
         .iter()
@@ -145,8 +147,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         causes: Vec::new(),
         live,
     };
-    seed_command_line(storage, undefined, want_why, &mut worklist);
+    seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
     let file_seeds = collect_eager_seeds(
+        name_hash_keys,
         files,
         &worklist.lazy,
         &rename,
@@ -156,6 +159,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     merge_file_seeds(file_seeds, want_why, &mut worklist);
     drain_with_pipeline(
         storage,
+        name_hash_keys,
         files,
         &lazy_metadata,
         &rename,
@@ -286,6 +290,7 @@ fn build_lazy_table<'link, T: ExtractionInput<'link>>(
 
 fn seed_command_line<'link>(
     storage: &'link bald_input_storage::LinkStorage,
+    name_hash_keys: &NameHashKeys,
     undefined: &[String],
     want_why: bool,
     worklist: &mut Worklist<'link>,
@@ -295,7 +300,7 @@ fn seed_command_line<'link>(
         let name: &'link [u8] = storage.retain(name.clone().into_bytes());
         worklist.queue.push((
             name_hash(name),
-            name_confirm(name),
+            name_confirm(name_hash_keys, name),
             name.len() as u32,
             false,
         ));
@@ -306,6 +311,7 @@ fn seed_command_line<'link>(
 }
 
 fn collect_eager_seeds<'link, T, R>(
+    name_hash_keys: &NameHashKeys,
     files: &[T],
     lazy: &LazyTable,
     rename: &R,
@@ -322,7 +328,15 @@ where
             let mut seed = FileSeed::new();
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
-                    collect_object_seed(object, lazy, rename, has_wrap, want_why, &mut seed);
+                    collect_object_seed(
+                        name_hash_keys,
+                        object,
+                        lazy,
+                        rename,
+                        has_wrap,
+                        want_why,
+                        &mut seed,
+                    );
                 }
                 ExtractionView::Summary {
                     syms,
@@ -330,9 +344,20 @@ where
                     lazy: false,
                     ..
                 } => {
-                    collect_summary_seed(syms, meta, lazy, rename, has_wrap, want_why, &mut seed);
+                    collect_summary_seed(
+                        name_hash_keys,
+                        syms,
+                        meta,
+                        lazy,
+                        rename,
+                        has_wrap,
+                        want_why,
+                        &mut seed,
+                    );
                 }
-                ExtractionView::Dso(dso) => collect_dso_definitions(dso, lazy, &mut seed),
+                ExtractionView::Dso(dso) => {
+                    collect_dso_definitions(name_hash_keys, dso, lazy, &mut seed)
+                }
                 ExtractionView::Summary { lazy: true, .. } => {}
             }
             debug_assert!(!want_why || seed.names.len() == seed.queue.len());
@@ -342,6 +367,7 @@ where
 }
 
 fn collect_object_seed<'link, R>(
+    name_hash_keys: &NameHashKeys,
     object: &ObjectFile<'link>,
     lazy: &LazyTable,
     rename: &R,
@@ -359,13 +385,18 @@ fn collect_object_seed<'link, R>(
         for index in 0..object.symbols.len() - first_global {
             let confirm = match metadata.get(index) {
                 Some(meta) => meta.c,
-                None => object.sym_name_hashed2_at(first_global + index).2,
+                None => {
+                    object
+                        .sym_name_hashed2_at(name_hash_keys, first_global + index)
+                        .2
+                }
             };
             if !lazy.may_contain(confirm) {
                 continue;
             }
             let symbol = &object.symbols[first_global + index];
-            let (name, hash, confirm) = object.sym_name_hashed2_at(first_global + index);
+            let (name, hash, confirm) =
+                object.sym_name_hashed2_at(name_hash_keys, first_global + index);
             if lazy.find(hash, confirm, name.len()).is_none() {
                 continue;
             }
@@ -375,13 +406,14 @@ fn collect_object_seed<'link, R>(
     }
     for index in 0..object.symbols.len() - first_global {
         let symbol = &object.symbols[first_global + index];
-        let (mut name, mut hash, mut confirm) = object.sym_name_hashed2_at(first_global + index);
+        let (mut name, mut hash, mut confirm) =
+            object.sym_name_hashed2_at(name_hash_keys, first_global + index);
         if symbol.is_undef()
             && let Some(renamed) = rename(name)
         {
             name = renamed;
             hash = name_hash(renamed);
-            confirm = name_confirm(renamed);
+            confirm = name_confirm(name_hash_keys, renamed);
         }
         if !lazy.may_contain(confirm) || lazy.find(hash, confirm, name.len()).is_none() {
             continue;
@@ -425,6 +457,7 @@ fn record_object_hit<'link>(
 }
 
 fn collect_summary_seed<'link, R>(
+    name_hash_keys: &NameHashKeys,
     symbols: &[LazySym<'link>],
     metadata: &[GsymMeta],
     lazy: &LazyTable,
@@ -441,7 +474,7 @@ fn collect_summary_seed<'link, R>(
             && let LazySym::StrongUndef(name) = *symbol
             && let Some(renamed) = rename(name)
         {
-            let (hash, confirm) = (name_hash(renamed), name_confirm(renamed));
+            let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if lazy.find(hash, confirm, renamed.len()).is_some() {
                 seed.queue
                     .push((hash, confirm, renamed.len() as u32, false));
@@ -487,13 +520,14 @@ fn collect_summary_seed<'link, R>(
 }
 
 fn collect_dso_definitions<'link>(
+    name_hash_keys: &NameHashKeys,
     dso: &bald_dynamic::SharedObject<'link>,
     lazy: &LazyTable,
     seed: &mut FileSeed<'link>,
 ) {
     for name in dso.defs.keys() {
         let hash = name_hash(name);
-        let confirm = name_confirm(name);
+        let confirm = name_confirm(name_hash_keys, name);
         if lazy.find(hash, confirm, name.len()).is_some() {
             seed.definitions
                 .push((hash, confirm, name.len() as u32, REAL_DEF));
@@ -539,6 +573,7 @@ fn merge_file_seeds<'link>(
 }
 
 fn scan_member<'link, R>(
+    name_hash_keys: &NameHashKeys,
     symbols: &[LazySym<'link>],
     metadata: &[GsymMeta],
     rename: &R,
@@ -553,7 +588,11 @@ fn scan_member<'link, R>(
         match *symbol {
             LazySym::StrongUndef(name) => {
                 let (name, hash, confirm) = match rename(name) {
-                    Some(renamed) => (renamed, name_hash(renamed), name_confirm(renamed)),
+                    Some(renamed) => (
+                        renamed,
+                        name_hash(renamed),
+                        name_confirm(name_hash_keys, renamed),
+                    ),
                     None => (name, meta.h, meta.c),
                 };
                 worklist
@@ -591,6 +630,7 @@ fn scan_member<'link, R>(
 
 fn drain_with_pipeline<'link, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
+    name_hash_keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     rename: &R,
@@ -612,6 +652,7 @@ fn drain_with_pipeline<'link, T, R>(
             const MIN_SPAWN_MEMBER_BYTES: usize = 4 << 10;
             let mut extracted_bytes = 0usize;
             drain(
+                name_hash_keys,
                 files,
                 lazy_metadata,
                 rename,
@@ -634,6 +675,7 @@ fn drain_with_pipeline<'link, T, R>(
             );
         }),
         None => drain(
+            name_hash_keys,
             files,
             lazy_metadata,
             rename,
@@ -646,6 +688,7 @@ fn drain_with_pipeline<'link, T, R>(
 }
 
 fn drain<'link, T, R, S>(
+    name_hash_keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     rename: &R,
@@ -702,6 +745,7 @@ fn drain<'link, T, R, S>(
         } = files[member_index].extraction_view()
         {
             scan_member(
+                name_hash_keys,
                 syms,
                 lazy_metadata[member_index].0,
                 rename,
