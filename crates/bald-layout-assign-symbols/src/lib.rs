@@ -10,6 +10,7 @@ use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::*;
+use bald_parallel_write::UninitVec;
 
 pub type InputSymbolId = (u32, u32);
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
@@ -104,44 +105,31 @@ where
         acc += count;
     }
     let n_globals = acc;
-    let mut syms: Vec<NamedSymbol<'link>> = Vec::with_capacity(n_globals);
-    let mut origins: Vec<CachedSymbolOrigin> =
-        Vec::with_capacity(if record_origins { n_globals } else { 0 });
-    struct GlobView<'link>(*mut NamedSymbol<'link>, *mut CachedSymbolOrigin);
-    // SAFETY: each parallel chunk owns a distinct run determined by the
-    // prefix sums; no workers overlap.
-    unsafe impl Sync for GlobView<'_> {}
-    impl<'link> GlobView<'link> {
-        fn ptrs(&self) -> (*mut NamedSymbol<'link>, *mut CachedSymbolOrigin) {
-            (self.0, self.1)
-        }
-    }
-    let view = GlobView(syms.as_mut_ptr(), origins.as_mut_ptr());
+    let mut syms = UninitVec::<NamedSymbol<'link>>::new(n_globals);
+    let mut origins =
+        UninitVec::<CachedSymbolOrigin>::new(if record_origins { n_globals } else { 0 });
+    let sym_out = syms.writer();
+    let origin_out = origins.writer();
     records
         .par_chunks(CCHUNK)
         .zip(starts.par_iter())
         .for_each(|(chunk, &start)| {
-            let (symp, originp) = view.ptrs();
             for (i, entry) in (start..).zip(chunk.iter().flatten()) {
                 let (sym, origin) = split(*entry);
                 // SAFETY: i stays inside this chunk's reserved run, and the
                 // runs are disjoint.
                 unsafe {
-                    symp.add(i).write(sym);
+                    sym_out.write(i, sym);
                     if record_origins {
-                        originp.add(i).write(origin);
+                        origin_out.write(i, origin);
                     }
                 }
             }
         });
-    // SAFETY: every slot below n_globals was initialized exactly once above
-    // (origins only when their vector reserved matching space).
-    unsafe {
-        syms.set_len(n_globals);
-        if record_origins {
-            origins.set_len(n_globals);
-        }
-    }
+    // SAFETY: every symbol slot was initialized exactly once above; origins
+    // has the same property when enabled and is empty otherwise.
+    let syms = unsafe { syms.assume_init() };
+    let origins = unsafe { origins.assume_init() };
     (syms, origins)
 }
 

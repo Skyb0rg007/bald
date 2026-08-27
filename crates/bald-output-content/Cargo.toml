@@ -19,4 +19,4 @@ bald-output-code-fill = { path = "../bald-output-code-fill" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }
-bald-output-view = { path = "../bald-output-view" }
+bald-parallel-write = { path = "../bald-parallel-write" }

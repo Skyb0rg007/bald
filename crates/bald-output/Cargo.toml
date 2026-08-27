@@ -31,7 +31,7 @@ bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-output-prepare = { path = "../bald-output-prepare" }
 bald-output-tail = { path = "../bald-output-tail" }
-bald-output-view = { path = "../bald-output-view" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [

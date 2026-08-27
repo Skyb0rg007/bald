@@ -259,13 +259,11 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
                     .map(move |offset| (offset, (offset + ZERO_CHUNK).min(end)))
             })
             .collect();
-        let base = map.as_mut_ptr() as usize;
-        pieces.par_iter().for_each(|&(start, end)| unsafe {
-            std::ptr::write_bytes(
-                (base + start as usize) as *mut u8,
-                0,
-                (end - start) as usize,
-            );
+        let output = bald_parallel_write::SharedMut::new(&mut map);
+        pieces.par_iter().for_each(|&(start, end)| {
+            // SAFETY: `pieces` partitions the selected upfront ranges into
+            // disjoint, in-bounds chunks.
+            unsafe { output.range(start as usize..end as usize).fill(0) };
         });
     }
 

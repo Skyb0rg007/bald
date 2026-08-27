@@ -177,8 +177,8 @@ impl LayoutPrepopulate {
         let thread_stop = stop.clone();
         let handle = std::thread::spawn(move || {
             const CHUNK: usize = 2 << 20;
-            let base = map.as_mut_ptr() as usize;
             let len = map.len();
+            let output = bald_parallel_write::SharedMut::new(&mut map);
             let next = std::sync::atomic::AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for _ in 0..workers {
@@ -204,8 +204,10 @@ impl LayoutPrepopulate {
                                 }
                                 // A newly extended file reads as zero. Storing
                                 // that same byte installs its writable PTE.
+                                // SAFETY: the atomic hands each worker a unique
+                                // chunk, and every page offset is in that chunk.
                                 unsafe {
-                                    std::ptr::write_volatile((base + page) as *mut u8, 0);
+                                    output.write_volatile(page, 0);
                                 }
                                 page += page_size;
                             }

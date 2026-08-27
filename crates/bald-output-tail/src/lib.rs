@@ -90,8 +90,8 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             string_offset: usize,
         }
         let view = (
-            bald_output_view::SharedOutput::new(sym_region),
-            bald_output_view::SharedOutput::new(str_region),
+            bald_parallel_write::SharedMut::new(sym_region),
+            bald_parallel_write::SharedMut::new(str_region),
         );
         let mut units = Vec::with_capacity(local_chunks.len() + global_meta.len());
         let (mut si, mut so) = (1usize, 1usize);
@@ -114,8 +114,8 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             so += global_meta[i];
         }
         units.par_iter().for_each(|unit| {
-            let (symp, _) = view.0.raw_parts();
-            let (strp, _) = view.1.raw_parts();
+            let symp = view.0.as_mut_ptr();
+            let strp = view.1.as_mut_ptr();
             let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
             for &(mut sym, name) in unit.entries {
                 sym.st_name = so as u32;

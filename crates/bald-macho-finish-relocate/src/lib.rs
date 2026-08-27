@@ -40,7 +40,7 @@ pub fn relocate(input: RelocateInput<'_, '_>) -> Result<()> {
     // share the image while retaining disjoint writes.
     {
         use rayon::prelude::*;
-        let view = bald_output_view::SharedOutput::new(output);
+        let view = bald_parallel_write::SharedMut::new(output);
         let view = &view;
         let mut jobs: Vec<(usize, usize, Placement)> = Vec::new();
         for (object_index, object) in objects.iter().enumerate() {
@@ -69,8 +69,7 @@ pub fn relocate(input: RelocateInput<'_, '_>) -> Result<()> {
         jobs.into_par_iter().try_for_each(
             |(object_index, section_index, placement)| -> Result<()> {
                 // SAFETY: every job owns its placement's non-overlapping range.
-                let (pointer, length) = view.raw_parts();
-                let output = unsafe { std::slice::from_raw_parts_mut(pointer, length) };
+                let output = unsafe { view.as_mut_slice() };
                 match arch {
                     Arch::Arm64 => {
                         apply_relocs_arm64(output, &context, object_index, section_index, placement)

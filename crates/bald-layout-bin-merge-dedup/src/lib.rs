@@ -16,6 +16,7 @@ use bald_layout_bin_merge_scan::{
 };
 use bald_layout_bin_names::output_name;
 use bald_layout_merge_types::{MergeFrag, MergeWrite};
+use bald_parallel_write::{SharedInit, assume_init_mut};
 
 /// The SHF_MERGE fragment scan, runnable ahead of binning (opaque: the
 /// fragment tables are keyed to the merge-input order both sides derive
@@ -260,30 +261,19 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         })
         .collect();
     let nnames = names.len();
-    // Each shard writes only its own fragments' `MergeFrag` slots —
-    // disjoint by construction — via the raw-pointer view below.
-    struct FragTables(Vec<(*mut MergeFrag, usize)>);
-    // SAFETY: shards write disjoint slots (a fragment belongs to exactly
-    // one shard); the rayon barrier orders the writes before any read.
-    unsafe impl Sync for FragTables {}
-    impl FragTables {
-        // Accessor rather than direct field indexing: precise closure
-        // capture would otherwise borrow the inner Vec, sidestepping the
-        // wrapper's Sync.
-        fn slot(&self, si: usize) -> (*mut MergeFrag, usize) {
-            self.0[si]
-        }
-    }
-    let tables_ptr = FragTables(
-        frag_tables
-            .iter_mut()
-            .map(|s| {
-                s.as_mut().map_or((std::ptr::null_mut(), 0), |s| {
-                    (s.as_mut_ptr().cast::<MergeFrag>(), s.len())
-                })
-            })
-            .collect(),
-    );
+    // Each shard writes only its own fragments' `MergeFrag` slots, disjoint by
+    // construction. Non-representative rows are never visited and carry an
+    // empty capability to keep this lookup branch-free.
+    let mut empty = [];
+    let empty_writer = SharedInit::new(&mut empty);
+    let table_writers: Vec<SharedInit<'_, MergeFrag>> = frag_tables
+        .iter_mut()
+        .map(|table| {
+            table
+                .as_mut()
+                .map_or(empty_writer, |slots| SharedInit::new(&mut **slots))
+        })
+        .collect();
     let mut representative_frags_by_name = vec![0usize; nnames];
     for (si, scan) in scanned.iter().enumerate() {
         if representatives[si] as usize == si {
@@ -369,8 +359,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 if own.is_empty() {
                     continue;
                 }
-                let (ptr, n) = tables_ptr.slot(si);
-                let fragments = FragmentSlots { ptr, len: n };
+                let fragments = table_writers[si];
                 let ni = sec_ni[si];
                 let align = sec_align[si];
                 let data = merge_data[si];
@@ -406,12 +395,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 // SAFETY: each representative scan contains every fragment
                 // index exactly once, the shard ranges partition that scan,
                 // and the completed parallel collect above is a write barrier.
-                unsafe {
-                    std::slice::from_raw_parts_mut(
-                        table.as_mut_ptr().cast::<MergeFrag>(),
-                        table.len(),
-                    )
-                }
+                unsafe { assume_init_mut(table) }
             })
         })
         .collect();

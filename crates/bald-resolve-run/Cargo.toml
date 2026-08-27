@@ -14,4 +14,5 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }

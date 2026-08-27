@@ -10,6 +10,7 @@ use bald_output_apply::apply_relocations;
 use bald_output_apply_types::Job;
 use bald_output_io::copy_bytes;
 use bald_output_patch::DIGEST_CHUNK;
+use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
@@ -23,35 +24,29 @@ struct JobWriter<'a, 'link> {
     resolution: &'a Resolution<'link>,
     layout: &'a Layout<'link>,
     error: &'a Mutex<Option<anyhow::Error>>,
-    output_base: usize,
+    output: SharedMut<'a, u8>,
 }
 
 impl JobWriter<'_, '_> {
     fn run(&self, job: &Job, gap: Option<(u32, u32)>) {
         if let Some((lead, trail)) = gap {
+            let start = job.out_off as usize;
+            let end = (job.out_off + job.size) as usize;
+            // SAFETY: validated jobs and their recorded gaps form disjoint,
+            // in-bounds ranges, and this worker owns this job.
             unsafe {
                 if lead > 0 {
-                    std::ptr::write_bytes(
-                        (self.output_base + job.out_off as usize - lead as usize) as *mut u8,
-                        0,
-                        lead as usize,
-                    );
+                    self.output.range(start - lead as usize..start).fill(0);
                 }
                 if trail > 0 {
-                    std::ptr::write_bytes(
-                        (self.output_base + (job.out_off + job.size) as usize) as *mut u8,
-                        0,
-                        trail as usize,
-                    );
+                    self.output.range(end..end + trail as usize).fill(0);
                 }
             }
         }
-        let destination = unsafe {
-            std::slice::from_raw_parts_mut(
-                (self.output_base + job.out_off as usize) as *mut u8,
-                job.size as usize,
-            )
-        };
+        let start = job.out_off as usize;
+        // SAFETY: `validate_jobs` proved the jobs are in bounds and disjoint;
+        // the parallel iterator assigns this job to one worker.
+        let destination = unsafe { self.output.range(start..start + job.size as usize) };
         let result = (|| -> Result<()> {
             let object = &self.files[job.file as usize];
             let section_index = job.shndx as usize;
@@ -81,7 +76,7 @@ impl JobWriter<'_, '_> {
 #[derive(Clone, Copy)]
 struct MergeWriter<'a, 'link> {
     layout: &'a Layout<'link>,
-    output_base: usize,
+    output: SharedMut<'a, u8>,
     early_digest: Option<EarlyDigest<'a>>,
 }
 
@@ -96,13 +91,11 @@ impl MergeWriter<'_, '_> {
             let base = output_section.offset as usize;
             let write_chunk = |writes: &[MergeWrite]| {
                 for write in writes {
-                    let destination = base + write.out_off as usize;
-                    let destination = unsafe {
-                        std::slice::from_raw_parts_mut(
-                            (self.output_base + destination) as *mut u8,
-                            write.len as usize,
-                        )
-                    };
+                    let start = base + write.out_off as usize;
+                    // SAFETY: dedup assigned each retained merge write a
+                    // distinct in-bounds fragment range.
+                    let destination =
+                        unsafe { self.output.range(start..start + write.len as usize) };
                     copy_bytes(destination, write.bytes());
                 }
             };
@@ -119,7 +112,7 @@ impl MergeWriter<'_, '_> {
                 let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
                 let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
                 hash_and_discard_chunks(
-                    self.output_base,
+                    self.output.as_mut_ptr() as usize,
                     first_chunk,
                     end_chunk,
                     digest.early_partials,
@@ -192,7 +185,7 @@ impl OrderedCopy<'_, '_, '_> {
         let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
         let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
         hash_and_discard_chunks(
-            self.merge.output_base,
+            self.merge.output.as_mut_ptr() as usize,
             first_chunk,
             end_chunk,
             digest.early_partials,
@@ -210,7 +203,7 @@ impl OrderedCopy<'_, '_, '_> {
         let end_chunk = ((output_section.offset + output_section.size) as usize / DIGEST_CHUNK)
             .min(digest.boundary_chunk);
         hash_missing_chunks(
-            self.merge.output_base,
+            self.merge.output.as_mut_ptr() as usize,
             first_chunk,
             end_chunk,
             digest.early_partials,
@@ -221,9 +214,9 @@ impl OrderedCopy<'_, '_, '_> {
 pub(super) fn run(
     request: &CopyRequest<'_, '_>,
     copy_error: &Mutex<Option<anyhow::Error>>,
-    output_base: usize,
-    output_len: usize,
+    output: SharedMut<'_, u8>,
 ) -> Result<bool> {
+    let output_len = output.len();
     validate_jobs(request.plan.jobs, output_len)?;
     let overlap_merge = should_overlap_merge(request.inputs.layout, request.mode, output_len);
     let writer = JobWriter {
@@ -231,11 +224,11 @@ pub(super) fn run(
         resolution: request.inputs.resolution,
         layout: request.inputs.layout,
         error: copy_error,
-        output_base,
+        output,
     };
     let merge = MergeWriter {
         layout: request.inputs.layout,
-        output_base,
+        output,
         early_digest: request.early_digest,
     };
     if request.mode.reused {
@@ -257,7 +250,9 @@ pub(super) fn run(
         run_fresh(request.inputs.cache, &writer, merge, overlap_merge);
     }
     if request.mode.reused {
-        let output = unsafe { std::slice::from_raw_parts_mut(output_base as *mut u8, output_len) };
+        // SAFETY: all copy and merge workers have joined; code fill writes only
+        // gaps between their completed ranges.
+        let output = unsafe { output.as_mut_slice() };
         bald_output_code_fill::write_code_fill(output, request.inputs.files, request.inputs.layout);
     }
     Ok(overlap_merge)
@@ -265,13 +260,13 @@ pub(super) fn run(
 
 pub(super) fn write_retained_merge(
     layout: &Layout<'_>,
-    output_base: usize,
+    output: SharedMut<'_, u8>,
     early_digest: Option<EarlyDigest<'_>>,
     split: bool,
 ) {
     MergeWriter {
         layout,
-        output_base,
+        output,
         early_digest,
     }
     .write(split);

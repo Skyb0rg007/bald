@@ -1,0 +1,311 @@
+//! Low-level building blocks for disjoint parallel writes.
+//!
+//! These types centralize two contracts used throughout the linker:
+//!
+//! - workers may share a mutable allocation when every write is in bounds and
+//!   no two live writes overlap; and
+//! - uninitialized storage may become `T` only after every exposed slot has
+//!   been written exactly once.
+//!
+//! The operations remain unsafe because those facts come from linker-specific
+//! prefix sums, shards, or output placements. Keeping the pointer-to-reference,
+//! `Sync`, allocation, and type-conversion machinery here means call sites only
+//! need to document those domain facts.
+
+use std::marker::PhantomData;
+use std::mem::{ManuallyDrop, MaybeUninit};
+use std::ops::Range;
+
+/// A lifetime-tracked mutable slice shared by disjoint parallel writers.
+pub struct SharedMut<'a, T> {
+    ptr: *mut T,
+    len: usize,
+    borrow: PhantomData<&'a mut [T]>,
+}
+
+impl<'a, T> SharedMut<'a, T> {
+    #[inline]
+    pub fn new(slice: &'a mut [T]) -> Self {
+        Self {
+            ptr: slice.as_mut_ptr(),
+            len: slice.len(),
+            borrow: PhantomData,
+        }
+    }
+
+    #[inline(always)]
+    pub fn len(self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    /// Return the allocation's base pointer without creating a reference.
+    #[inline(always)]
+    pub fn as_mut_ptr(self) -> *mut T {
+        self.ptr
+    }
+
+    /// Borrow the complete allocation for one writer.
+    ///
+    /// # Safety
+    ///
+    /// For the returned borrow's duration, no other access through this or a
+    /// copied `SharedMut` may overlap it.
+    #[inline(always)]
+    pub unsafe fn as_mut_slice(&self) -> &mut [T] {
+        // SAFETY: construction retains the original mutable borrow; the caller
+        // supplies the non-overlap guarantee required to materialize another.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+
+    /// Borrow one in-bounds range owned by the current writer.
+    ///
+    /// # Safety
+    ///
+    /// `range` must be in bounds and must not overlap any concurrent access.
+    #[inline(always)]
+    pub unsafe fn range(&self, range: Range<usize>) -> &mut [T] {
+        debug_assert!(range.start <= range.end && range.end <= self.len);
+        // SAFETY: bounds and disjointness are the caller's contract.
+        unsafe {
+            std::slice::from_raw_parts_mut(self.ptr.add(range.start), range.end - range.start)
+        }
+    }
+
+    /// Write one in-bounds slot owned by the current writer.
+    ///
+    /// # Safety
+    ///
+    /// `index` must be in bounds and its slot must not overlap any concurrent
+    /// access. If the old value is initialized, the caller is also responsible
+    /// for whether overwriting it without dropping is valid.
+    #[inline(always)]
+    pub unsafe fn write(&self, index: usize, value: T) {
+        debug_assert!(index < self.len);
+        // SAFETY: bounds and disjointness are the caller's contract.
+        unsafe { self.ptr.add(index).write(value) };
+    }
+
+    /// Volatile-write one in-bounds slot owned by the current writer.
+    ///
+    /// # Safety
+    ///
+    /// `index` must be in bounds and its slot must not overlap any concurrent
+    /// Rust access. The destination must be suitable for a volatile write.
+    #[inline(always)]
+    pub unsafe fn write_volatile(&self, index: usize, value: T) {
+        debug_assert!(index < self.len);
+        // SAFETY: bounds and disjointness are the caller's contract.
+        unsafe { self.ptr.add(index).write_volatile(value) };
+    }
+
+    /// Copy values into an in-bounds range owned by the current writer.
+    ///
+    /// # Safety
+    ///
+    /// The destination must be in bounds, disjoint from `source`, and must not
+    /// overlap any concurrent access. The caller owns any drop implications of
+    /// replacing destination values or subsequently forgetting source values.
+    #[inline(always)]
+    pub unsafe fn copy_from_nonoverlapping(&self, start: usize, source: *const T, len: usize) {
+        debug_assert!(start <= self.len && len <= self.len - start);
+        // SAFETY: bounds, source validity, and disjointness are the caller's
+        // contract.
+        unsafe { std::ptr::copy_nonoverlapping(source, self.ptr.add(start), len) };
+    }
+}
+
+impl<T> Copy for SharedMut<'_, T> {}
+
+impl<T> Clone for SharedMut<'_, T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+// SAFETY: moving or sharing the capability does not access `T`. All access is
+// behind methods whose contracts require in-bounds, disjoint writes, and `T`
+// itself may be transferred between threads.
+unsafe impl<T: Send> Send for SharedMut<'_, T> {}
+unsafe impl<T: Send> Sync for SharedMut<'_, T> {}
+
+/// A vector whose slots are allocated but deliberately uninitialized.
+pub struct UninitVec<T> {
+    slots: Vec<MaybeUninit<T>>,
+}
+
+impl<T> UninitVec<T> {
+    #[inline]
+    pub fn new(len: usize) -> Self {
+        let mut slots = Vec::with_capacity(len);
+        // SAFETY: every bit pattern is valid for `MaybeUninit<T>`.
+        unsafe { slots.set_len(len) };
+        Self { slots }
+    }
+
+    #[inline]
+    pub fn writer(&mut self) -> SharedInit<'_, T> {
+        SharedInit {
+            slots: SharedMut::new(&mut self.slots),
+        }
+    }
+
+    /// Convert the allocation after every slot has been initialized.
+    ///
+    /// # Safety
+    ///
+    /// Every slot must contain a valid `T`, and all writers must have finished.
+    #[inline]
+    pub unsafe fn assume_init(self) -> Vec<T> {
+        let slots = ManuallyDrop::new(self.slots);
+        // SAFETY: `MaybeUninit<T>` has the same layout as `T`; the caller
+        // guarantees initialization and the writer borrow has ended.
+        unsafe {
+            Vec::from_raw_parts(
+                slots.as_ptr().cast_mut().cast::<T>(),
+                slots.len(),
+                slots.capacity(),
+            )
+        }
+    }
+}
+
+/// Shared write access to the slots of an [`UninitVec`].
+pub struct SharedInit<'a, T> {
+    slots: SharedMut<'a, MaybeUninit<T>>,
+}
+
+impl<T> Copy for SharedInit<'_, T> {}
+
+impl<T> Clone for SharedInit<'_, T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> SharedInit<'_, T> {
+    #[inline]
+    pub fn new(slots: &mut [MaybeUninit<T>]) -> SharedInit<'_, T> {
+        SharedInit {
+            slots: SharedMut::new(slots),
+        }
+    }
+
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Initialize one slot owned by the current writer.
+    ///
+    /// # Safety
+    ///
+    /// `index` must be in bounds, no other writer may access that slot, and the
+    /// slot must not already contain a value requiring drop.
+    #[inline(always)]
+    pub unsafe fn write(&self, index: usize, value: T) {
+        // SAFETY: forwarded from the caller; wrapping makes arbitrary old bytes
+        // a valid `MaybeUninit<T>` value.
+        unsafe { self.slots.write(index, MaybeUninit::new(value)) };
+    }
+
+    /// Move a non-overlapping source slice into this allocation.
+    ///
+    /// # Safety
+    ///
+    /// The destination range must be in bounds and exclusively owned by this
+    /// writer. The caller must prevent the moved source values from dropping.
+    #[inline(always)]
+    pub unsafe fn copy_from_nonoverlapping(&self, start: usize, source: *const T, len: usize) {
+        debug_assert!(start <= self.len() && len <= self.len() - start);
+        // SAFETY: `MaybeUninit<T>` has `T`'s layout, and all remaining
+        // requirements are forwarded from the caller.
+        unsafe {
+            self.slots
+                .copy_from_nonoverlapping(start, source.cast::<MaybeUninit<T>>(), len)
+        };
+    }
+}
+
+/// Expose an initialized prefix of a `MaybeUninit` slice.
+///
+/// # Safety
+///
+/// `len` must not exceed `slots.len()`, and every slot below `len` must contain
+/// a valid `T`. No mutable access to those slots may overlap the returned slice.
+#[inline(always)]
+pub unsafe fn assume_init_prefix<T>(slots: &[MaybeUninit<T>], len: usize) -> &[T] {
+    debug_assert!(len <= slots.len());
+    // SAFETY: `MaybeUninit<T>` has `T`'s layout and initialization is the
+    // caller's contract.
+    unsafe { std::slice::from_raw_parts(slots.as_ptr().cast::<T>(), len) }
+}
+
+/// Expose an initialized mutable prefix of a `MaybeUninit` slice.
+///
+/// # Safety
+///
+/// `len` must not exceed `slots.len()`, every slot below it must contain a
+/// valid `T`, and no other access may overlap the returned slice.
+#[inline(always)]
+pub unsafe fn assume_init_prefix_mut<T>(slots: &mut [MaybeUninit<T>], len: usize) -> &mut [T] {
+    debug_assert!(len <= slots.len());
+    // SAFETY: `MaybeUninit<T>` has `T`'s layout and initialization is the
+    // caller's contract.
+    unsafe { std::slice::from_raw_parts_mut(slots.as_mut_ptr().cast::<T>(), len) }
+}
+
+/// Expose a completely initialized mutable `MaybeUninit` slice as `T`.
+///
+/// # Safety
+///
+/// Every slot must contain a valid `T`, and no other access may overlap the
+/// returned slice.
+#[inline(always)]
+pub unsafe fn assume_init_mut<T>(slots: &mut [MaybeUninit<T>]) -> &mut [T] {
+    // SAFETY: `MaybeUninit<T>` has `T`'s layout and initialization is the
+    // caller's contract.
+    unsafe { std::slice::from_raw_parts_mut(slots.as_mut_ptr().cast::<T>(), slots.len()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disjoint_ranges_share_one_slice() {
+        let mut values = [0u32; 4];
+        let shared = SharedMut::new(&mut values);
+        std::thread::scope(|scope| {
+            for (index, value) in [3, 5, 7, 9].into_iter().enumerate() {
+                let shared = shared;
+                scope.spawn(move || {
+                    // SAFETY: each scoped worker owns one distinct index.
+                    unsafe { shared.write(index, value) };
+                });
+            }
+        });
+        assert_eq!(values, [3, 5, 7, 9]);
+    }
+
+    #[test]
+    fn initializes_vector_without_default_values() {
+        let mut values = UninitVec::new(3);
+        let writer = values.writer();
+        // SAFETY: each in-bounds slot is initialized exactly once.
+        unsafe {
+            writer.write(0, String::from("a"));
+            writer.write(1, String::from("b"));
+            writer.write(2, String::from("c"));
+        }
+        // SAFETY: all writers ended and all three slots were initialized.
+        let values = unsafe { values.assume_init() };
+        assert_eq!(values, ["a", "b", "c"]);
+    }
+}

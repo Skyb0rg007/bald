@@ -103,8 +103,8 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: &Layout) {
         })
         .collect();
     veneer_spans.sort_unstable();
-    let base = out.as_mut_ptr() as usize;
-    let out_len = out.len();
+    let output = bald_parallel_write::SharedMut::new(out);
+    let out_len = output.len();
     let arch = layout.arch;
     let outsecs = &layout.outsecs;
     let veneer_spans = &veneer_spans;
@@ -117,8 +117,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: &Layout) {
         // output section, so no copy job and no other worker writes it.
         let fill = |from: usize, to: usize| {
             if to > from {
-                let slice =
-                    unsafe { std::slice::from_raw_parts_mut((base + from) as *mut u8, to - from) };
+                let slice = unsafe { output.range(from..to) };
                 bald_elf::code_fill(arch, slice);
             }
         };

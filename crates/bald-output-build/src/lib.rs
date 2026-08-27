@@ -11,6 +11,7 @@ use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::Job;
 use bald_output_io::copy_bytes;
+use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
 
 /// Collect copy jobs (one per non-empty PROGBITS input section), bucketed
@@ -309,7 +310,7 @@ pub fn build_jobs<'link>(
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
-            let out = unsafe { std::slice::from_raw_parts(out.as_ptr().cast::<StagedJob>(), n) };
+            let out = unsafe { assume_init_prefix(out, n) };
             (out, &counts[..])
         })
         .collect();
@@ -349,36 +350,16 @@ pub fn build_jobs<'link>(
     // Stage 3: scatter into the flat list. Each file writes a disjoint set of
     // slots (the prefix sums make that so), and every slot in 0..total_jobs is
     // written exactly once, so the vector is fully initialized on return.
-    let mut jobs: Vec<Job> = Vec::with_capacity(total_jobs);
-    struct JobsView(*mut Job);
-    // SAFETY: writers touch disjoint slots (disjointness argued above).
-    unsafe impl Sync for JobsView {}
-    impl JobsView {
-        // A method, not a field read: `view.0` inside the closure would
-        // capture the raw pointer itself (2021 disjoint capture) and lose the
-        // Sync wrapper.
-        fn ptr(&self) -> *mut Job {
-            self.0
-        }
-    }
-    let view = JobsView(jobs.as_mut_ptr());
-    struct StartsView(*mut u32);
-    // SAFETY: each scatter worker mutates only its own `nsec`-element row.
-    unsafe impl Sync for StartsView {}
-    impl StartsView {
-        fn ptr(&self) -> *mut u32 {
-            self.0
-        }
-    }
+    let mut jobs = UninitVec::<Job>::new(total_jobs);
+    let job_out = jobs.writer();
     if in_place_cursors {
-        let starts_view = StartsView(starts.as_mut_ptr());
+        let starts_view = bald_parallel_write::SharedMut::new(&mut starts);
         per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
             // Reuse the prefix table as this file's mutable cursors. Copying
             // each row into a temporary Vec caused one allocation per object
             // just as the many-object write path was trying to start.
-            let cur =
-                unsafe { std::slice::from_raw_parts_mut(starts_view.ptr().add(f * nsec), nsec) };
-            let ptr = view.ptr();
+            // SAFETY: each file owns one distinct `nsec`-element row.
+            let cur = unsafe { starts_view.range(f * nsec..(f + 1) * nsec) };
             for &staged in list.iter() {
                 let sec = staged.outsec;
                 let slot = cur[sec as usize];
@@ -405,13 +386,12 @@ pub fn build_jobs<'link>(
                 };
                 // SAFETY: `slot` is this file's next reserved slot for `sec`,
                 // inside the section's span and inside the allocation.
-                unsafe { ptr.add(slot as usize).write(job) };
+                unsafe { job_out.write(slot as usize, job) };
             }
         });
     } else {
         per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
             let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
-            let ptr = view.ptr();
             for &staged in list.iter() {
                 let sec = staged.outsec;
                 let slot = cur[sec as usize];
@@ -438,12 +418,13 @@ pub fn build_jobs<'link>(
                 };
                 // SAFETY: `slot` is this file's next reserved slot for `sec`,
                 // inside the section's span and inside the allocation.
-                unsafe { ptr.add(slot as usize).write(job) };
+                unsafe { job_out.write(slot as usize, job) };
             }
         });
     }
-    // SAFETY: every slot below total_jobs was written exactly once above.
-    unsafe { jobs.set_len(total_jobs) };
+    // SAFETY: the section/file prefix sums partition every slot below
+    // `total_jobs`, and each staged job advances exactly one cursor.
+    let jobs = unsafe { jobs.assume_init() };
     (jobs, spans)
 }
 

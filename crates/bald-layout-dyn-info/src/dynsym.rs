@@ -11,22 +11,6 @@ pub(super) struct Summary {
     pub cached_hashes: bool,
 }
 
-struct DynstrOut(*mut u8);
-
-// SAFETY: callers use disjoint ranges calculated by a prefix sum.
-unsafe impl Sync for DynstrOut {}
-
-impl DynstrOut {
-    unsafe fn write(&self, offset: usize, name: &[u8]) {
-        // SAFETY: the caller guarantees an in-bounds, disjoint range with one
-        // byte available for the terminator.
-        unsafe {
-            std::ptr::copy_nonoverlapping(name.as_ptr(), self.0.add(offset), name.len());
-            *self.0.add(offset + name.len()) = 0;
-        }
-    }
-}
-
 pub(super) fn build(
     info: &mut DynInfo,
     resolution: &Resolution,
@@ -119,15 +103,16 @@ fn build_large(
     // does not copy the complete multi-MiB table.
     info.dynstr.reserve(next - info.dynstr.len() + (64 << 10));
     info.dynstr.resize(next, 0);
-    let output = DynstrOut(info.dynstr.as_mut_ptr());
+    let output = bald_parallel_write::SharedMut::new(&mut info.dynstr);
     info.dynsym_hashes = names
         .par_iter()
         .zip(offsets.par_iter())
         .map(|(&name, &offset)| {
             // SAFETY: the prefix sum assigned each name a distinct range.
-            unsafe {
-                output.write(offset as usize, name);
-            }
+            let destination =
+                unsafe { output.range(offset as usize..offset as usize + name.len() + 1) };
+            destination[..name.len()].copy_from_slice(name);
+            destination[name.len()] = 0;
             dynamic_symbol_hashes(name, opts.hash_style)
         })
         .collect();

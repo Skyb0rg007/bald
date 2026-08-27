@@ -312,18 +312,16 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         Vec::new()
     };
 
-    let content_view = bald_output_view::SharedOutput::new(content);
+    let content_view = bald_parallel_write::SharedMut::new(content);
     let dyn_eh_side = || -> Result<()> {
-        let (ptr, len) = content_view.raw_parts();
         // SAFETY: this arm writes only synthetic dynamic and EH sections.
-        let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        let out = unsafe { content_view.as_mut_slice() };
         write_dynamic(cache, out, files, resolution, layout, interp_path)?;
         write_eh_frame(cache, out, files, layout)
     };
     let content_side = || -> Result<()> {
-        let (ptr, len) = content_view.raw_parts();
         // SAFETY: this arm owns input content and its padding ranges.
-        let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        let out = unsafe { content_view.as_mut_slice() };
         bald_output_content::write_content(
             bald_output_content::ContentRequest {
                 copy: bald_output_content::CopyRequest {
@@ -390,9 +388,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let ((content_res, dyn_eh_res, content_partials), tail_partials) = rayon::join(
         || {
             let (content_res, dyn_eh_res) = rayon::join(content_side, dyn_eh_side);
-            let (ptr, len) = content_view.raw_parts();
             // SAFETY: the tail arm writes only at or past `symtab_off`.
-            let content = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+            let content = unsafe { content_view.as_mut_slice() };
             if hash_id {
                 write_elf_headers(content, layout, shoff, shnum);
             }

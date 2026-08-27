@@ -9,7 +9,7 @@ use bald_layout_types::Layout;
 use bald_output_apply_types::Job;
 use bald_output_patch::DigestPartial;
 use bald_output_synthetic::write as write_synthetic;
-use bald_output_view::SharedOutput;
+use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 
 pub struct ContentRequest<'a, 'link> {
@@ -54,30 +54,32 @@ pub struct EarlyDigest<'a> {
 pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Result<()> {
     let ContentRequest { copy, debug_blobs } = request;
     let copy_error = std::sync::Mutex::new(None);
-    let output_view = SharedOutput::new(output);
-    let (output_pointer, output_len) = output_view.raw_parts();
-    let output_base = output_pointer as usize;
-    let output = unsafe { std::slice::from_raw_parts_mut(output_pointer, output_len) };
+    let output_view = SharedMut::new(output);
+    // SAFETY: this arm writes GOT, discovered merge, and synthetic ranges;
+    // the sibling arm owns code-fill ranges only.
+    let output = unsafe { output_view.as_mut_slice() };
     let (_, result) = rayon::join(
         || {
             if !copy.mode.reused {
-                let (pointer, len) = output_view.raw_parts();
+                // SAFETY: code-fill ranges contain no copied input content and
+                // are disjoint from the other arm's writes.
+                let output = unsafe { output_view.as_mut_slice() };
                 bald_output_code_fill::write_code_fill(
-                    unsafe { std::slice::from_raw_parts_mut(pointer, len) },
+                    output,
                     copy.inputs.files,
                     copy.inputs.layout,
                 );
             }
         },
         || -> Result<()> {
-            let overlapped_merge = copy::run(&copy, &copy_error, output_base, output_len)?;
+            let overlapped_merge = copy::run(&copy, &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout);
             if copy.inputs.layout.merge_writes.is_empty() {
-                merge::write_discovered(output_base, copy.inputs.files, copy.inputs.layout)?;
+                merge::write_discovered(output_view, copy.inputs.files, copy.inputs.layout)?;
             } else if !overlapped_merge {
                 copy::write_retained_merge(
                     copy.inputs.layout,
-                    output_base,
+                    output_view,
                     copy.early_digest,
                     false,
                 );

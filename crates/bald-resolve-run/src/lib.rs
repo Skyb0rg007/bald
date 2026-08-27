@@ -10,6 +10,7 @@ use bald_input_storage::{
     arena_slice_zeroed,
 };
 use bald_input_types::FileRef;
+use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::*;
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
@@ -73,9 +74,7 @@ pub fn resolve_phase1<'link>(
                 }
                 // SAFETY: the per-shard counts partition `0..n`, and the
                 // second metadata walk advances one matching cursor per row.
-                let sorted = unsafe {
-                    std::slice::from_raw_parts(sorted.as_ptr().cast::<Occ>(), sorted.len())
-                };
+                let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
                 return ((sorted, &*arena_box(storage, offsets)), Vec::new());
             }
             // --wrap is the only case whose final route differs from the
@@ -134,8 +133,7 @@ pub fn resolve_phase1<'link>(
             }
             // SAFETY: the per-shard counts partition `0..n`, and every
             // metadata row advances exactly one matching cursor.
-            let sorted =
-                unsafe { std::slice::from_raw_parts(sorted.as_ptr().cast::<Occ>(), sorted.len()) };
+            let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
             ((sorted, &*arena_box(storage, offsets)), wrapped)
         })
         .collect::<Vec<_>>();
@@ -232,20 +230,13 @@ pub fn resolve_mid<'link>(
         .par_iter()
         .map(|o| arena_slice_zeroed::<u32>(storage, o.symbols.len().saturating_sub(o.first_global)))
         .collect();
-    struct FileGlobalsOut(Vec<(*mut u32, usize, usize)>); // (ptr, len, first_global)
-    unsafe impl Sync for FileGlobalsOut {}
-    impl FileGlobalsOut {
-        fn slot(&self, file: usize) -> (*mut u32, usize, usize) {
-            self.0[file]
-        }
-    }
-    let fg_out = FileGlobalsOut(
-        file_globals
-            .iter_mut()
-            .zip(files)
-            .map(|(sl, o)| (sl.as_mut_ptr(), sl.len(), o.first_global))
-            .collect(),
-    );
+    // Each file slice is one retained allocation. Shards share its capability
+    // but own disjoint symbol indices selected by the symbol-name hash.
+    let fg_out: Vec<(SharedMut<'_, u32>, usize)> = file_globals
+        .iter_mut()
+        .zip(files)
+        .map(|(slots, object)| (SharedMut::new(&mut **slots), object.first_global))
+        .collect();
     let fg_out = &fg_out;
     let shard_out: Vec<ShardOut<'link>> = (0..NSHARDS)
         .into_par_iter()
@@ -271,7 +262,7 @@ pub fn resolve_mid<'link>(
 
             for (file_idx, obj) in files.iter().enumerate() {
                 let comdat_mask = discarded[file_idx].as_deref();
-                let (ptr, len, fg) = fg_out.slot(file_idx);
+                let (slots, fg) = fg_out[file_idx];
                 let (occs, offsets) = &per_file[file_idx];
                 for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
                     let sym_idx = occ.sym as usize;
@@ -334,11 +325,11 @@ pub fn resolve_mid<'link>(
                     };
                     debug_assert!(gidx <= LOCAL_MASK && (s as u32) < (1 << (32 - SHARD_SHIFT)));
                     let idx = occ.sym as usize - fg;
-                    debug_assert!(idx < len);
+                    debug_assert!(idx < slots.len());
                     // SAFETY: in-bounds (parse validated the symbol index;
-                    // idx < len by construction) and disjoint — this
+                    // idx < slots.len() by construction) and disjoint — this
                     // (file, sym)'s name belongs to this shard alone.
-                    unsafe { ptr.add(idx).write(((s as u32) << SHARD_SHIFT) | gidx) };
+                    unsafe { slots.write(idx, ((s as u32) << SHARD_SHIFT) | gidx) };
                     let g = &mut globals[gidx as usize];
 
                     // Visibility is independent of binding strength. Even a
@@ -529,17 +520,8 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
         shard_base[shard] = acc;
         acc += out.globals.len() as u32;
     }
-    let mut globals: Vec<Global<'link>> = Vec::with_capacity(acc as usize);
-
-    // Each shard writes a disjoint range of the reserved dense table.
-    struct GlobalsOut<'link>(*mut Global<'link>);
-    unsafe impl Sync for GlobalsOut<'_> {}
-    impl<'link> GlobalsOut<'link> {
-        fn ptr(&self) -> *mut Global<'link> {
-            self.0
-        }
-    }
-    let globals_out = GlobalsOut(globals.as_mut_ptr());
+    let mut globals = UninitVec::<Global<'link>>::new(acc as usize);
+    let globals_out = globals.writer();
     let merged_shards = shard_out
         .into_par_iter()
         .enumerate()
@@ -555,8 +537,11 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
             // SAFETY: this shard owns [base, base + len), every Global is
             // moved exactly once, and the source is forgotten before drop.
             unsafe {
-                let dst = globals_out.ptr().add(base as usize);
-                std::ptr::copy_nonoverlapping(shard_globals.as_ptr(), dst, shard_globals.len());
+                globals_out.copy_from_nonoverlapping(
+                    base as usize,
+                    shard_globals.as_ptr(),
+                    shard_globals.len(),
+                );
                 shard_globals.set_len(0);
             }
             let mut map = map;
@@ -582,8 +567,9 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
             map
         })
         .collect();
-    // SAFETY: every slot in [0, acc) was written by exactly one shard above.
-    unsafe { globals.set_len(acc as usize) };
+    // SAFETY: shard prefix sums partition [0, acc), each shard moved its full
+    // local vector into its assigned range, and all workers have joined.
+    let globals = unsafe { globals.assume_init() };
     file_globals.par_iter_mut().for_each(|symbols| {
         for value in symbols.iter_mut() {
             *value = shard_base[(*value >> SHARD_SHIFT) as usize] + (*value & LOCAL_MASK);

@@ -6,6 +6,7 @@ use bald_input_elf32 as elf32;
 use bald_input_name::{c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{GsymMeta, LazySym};
+use bald_parallel_write::assume_init_prefix;
 
 pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
@@ -77,8 +78,7 @@ fn scan_gcc_lto_symbols<'link>(
     }
     // SAFETY: the validation pass counted exactly `count` records, and the
     // second pass initialized one slot for every metadata row.
-    let syms =
-        unsafe { std::slice::from_raw_parts(syms.as_ptr().cast::<LazySym<'link>>(), syms.len()) };
+    let syms = unsafe { assume_init_prefix(syms, syms.len()) };
     Some((syms, meta))
 }
 
@@ -374,9 +374,7 @@ fn scan_member_impl<'link>(
         // SAFETY: `chunks_exact(24)` has `sym_count` entries, skipping the
         // validated `first_global` leaves exactly `nglobals`, and the loop
         // initialized the correspondingly indexed slot on every iteration.
-        syms = unsafe {
-            std::slice::from_raw_parts(sym_slots.as_ptr().cast::<LazySym<'link>>(), sym_slots.len())
-        };
+        syms = unsafe { assume_init_prefix(sym_slots, sym_slots.len()) };
         meta = globals;
     }
     Ok((syms, meta, lto, !lto || !prefer_lto_symbols))

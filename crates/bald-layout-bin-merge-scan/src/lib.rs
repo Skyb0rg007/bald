@@ -18,6 +18,7 @@ use bald_input_storage::{
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_core::*;
 use bald_layout_bin_names::{is_placed, name_irrelevant_type, output_name};
+use bald_parallel_write::assume_init_prefix;
 
 /// Large-shard fragment scans completed beside archive-member parsing. The
 /// global dedup still runs later in command-line order; only the pure
@@ -141,8 +142,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
         in_off += len;
     }
     // SAFETY: the counting scatter above initializes every slot exactly once.
-    let sorted =
-        unsafe { std::slice::from_raw_parts(sorted.as_ptr().cast::<FragScan>(), sorted.len()) };
+    let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
     (sorted, &*arena_box(storage, offsets))
 }
 

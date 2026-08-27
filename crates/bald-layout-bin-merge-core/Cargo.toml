@@ -8,3 +8,4 @@ bytemuck.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }

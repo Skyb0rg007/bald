@@ -15,3 +15,4 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-io = { path = "../bald-output-io" }
+bald-parallel-write = { path = "../bald-parallel-write" }

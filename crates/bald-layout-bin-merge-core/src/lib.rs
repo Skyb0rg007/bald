@@ -7,6 +7,7 @@ use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 
 use bald_layout_merge_types::{MergeFrag, MergeWrite, align_up};
+use bald_parallel_write::SharedInit;
 
 /// Dedup shard count and selector: fragments partition by content, so the
 /// merge layout that falls out is deterministic. Use middle hash bits: the
@@ -142,18 +143,12 @@ pub unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) 
 /// section rather than testing every hash-table candidate and every new
 /// fragment. The strict variant retains the mixed-alignment rule for constant
 /// pools which share a canonical output section.
-#[derive(Clone, Copy)]
-pub struct FragmentSlots {
-    pub ptr: *mut MergeFrag,
-    pub len: usize,
-}
-
 #[inline(never)]
 pub fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &[u8],
     table: &mut HashTable<DedupEntry>,
-    output: FragmentSlots,
+    output: SharedInit<'_, MergeFrag>,
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite>>,
@@ -215,15 +210,18 @@ pub fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
-        debug_assert!((fi as usize) < output.len);
+        debug_assert!((fi as usize) < output.len());
         // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
-            output.ptr.add(fi as usize).write(MergeFrag {
-                in_off,
-                out_off: out as u32,
-                len,
-                owned,
-            });
+            output.write(
+                fi as usize,
+                MergeFrag {
+                    in_off,
+                    out_off: out as u32,
+                    len,
+                    owned,
+                },
+            );
         }
     }
 }
@@ -237,7 +235,7 @@ pub fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &[u8],
     table: &mut HashTable<DedupEntry>,
-    output: FragmentSlots,
+    output: SharedInit<'_, MergeFrag>,
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite>>,
@@ -296,15 +294,18 @@ pub fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
-        debug_assert!((fi as usize) < output.len);
+        debug_assert!((fi as usize) < output.len());
         // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
-            output.ptr.add(fi as usize).write(MergeFrag {
-                in_off,
-                out_off: out as u32,
-                len,
-                owned,
-            });
+            output.write(
+                fi as usize,
+                MergeFrag {
+                    in_off,
+                    out_off: out as u32,
+                    len,
+                    owned,
+                },
+            );
         }
     }
 }

@@ -17,3 +17,4 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-parallel-write = { path = "../bald-parallel-write" }

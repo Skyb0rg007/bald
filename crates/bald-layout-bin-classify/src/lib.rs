@@ -17,6 +17,7 @@ use bald_layout_bin_names::{
 use bald_layout_bin_script::ORPHAN_RANK;
 use bald_layout_merge_types::align_up;
 use bald_layout_types::*;
+use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 
 /// Per-section binning verdict from the parallel classification pass.
 #[derive(Clone, Copy)]
@@ -84,9 +85,7 @@ impl<'link> Chunks<'link> {
     pub fn as_slice(&self) -> &[Chunk<'link>] {
         match self {
             // SAFETY: `push` initialized every slot below `n`.
-            Chunks::Inline(arr, n) => unsafe {
-                std::slice::from_raw_parts(arr.as_ptr().cast::<Chunk<'link>>(), *n)
-            },
+            Chunks::Inline(arr, n) => unsafe { assume_init_prefix(arr, *n) },
             Chunks::Spilled(v) => v,
         }
     }
@@ -94,9 +93,7 @@ impl<'link> Chunks<'link> {
     pub fn as_mut_slice(&mut self) -> &mut [Chunk<'link>] {
         match self {
             // SAFETY: `push` initialized every slot below `n`.
-            Chunks::Inline(arr, n) => unsafe {
-                std::slice::from_raw_parts_mut(arr.as_mut_ptr().cast::<Chunk<'link>>(), *n)
-            },
+            Chunks::Inline(arr, n) => unsafe { assume_init_prefix_mut(arr, *n) },
             Chunks::Spilled(v) => v,
         }
     }
@@ -110,8 +107,7 @@ impl<'link> Chunks<'link> {
                     return *n - 1;
                 }
                 // SAFETY: all `INLINE` slots are initialized (`n` is full).
-                let full =
-                    unsafe { std::slice::from_raw_parts(arr.as_ptr().cast::<Chunk<'link>>(), *n) };
+                let full = unsafe { assume_init_prefix(arr, *n) };
                 let mut v = Vec::with_capacity(Self::INLINE * 2);
                 v.extend_from_slice(full);
                 v.push(c);
@@ -442,12 +438,10 @@ fn prepass_file<'link>(
     // SAFETY: exactly `active_n` consecutive slots were initialised above;
     // the arena owns the allocation for the duration of the link.
     let active = match active_buf {
-        ActiveBuffer::Packed(buf) => ActiveSet::Packed(unsafe {
-            std::slice::from_raw_parts(buf.as_ptr().cast::<u32>(), active_n)
-        }),
-        ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe {
-            std::slice::from_raw_parts(buf.as_ptr().cast::<u64>(), active_n)
-        }),
+        ActiveBuffer::Packed(buf) => {
+            ActiveSet::Packed(unsafe { assume_init_prefix(buf, active_n) })
+        }
+        ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe { assume_init_prefix(buf, active_n) }),
     };
     Ok(PreFile {
         active,

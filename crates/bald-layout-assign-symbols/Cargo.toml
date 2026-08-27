@@ -15,3 +15,4 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }

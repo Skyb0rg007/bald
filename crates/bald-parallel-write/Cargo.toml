@@ -1,0 +1,4 @@
+[package]
+name = "bald-parallel-write"
+version.workspace = true
+edition.workspace = true
