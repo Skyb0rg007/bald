@@ -128,6 +128,7 @@ struct PluginSetup {
     plugin: LtoPlugin,
     gcc: bool,
     resolution_file: Option<TemporaryFile>,
+    gcc_environment: Option<bald_env::ScopedVariables<3>>,
 }
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
@@ -154,7 +155,18 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
         .is_some_and(|file| file.contains("lto_plugin"));
     let mut options = args.plugin_opts.clone();
     let mut resolution_file = None;
+    let mut gcc_environment = None;
     if gcc {
+        // SAFETY: plugin setup and finish form one serial handshake. The
+        // process does not inspect or mutate these compiler variables from
+        // another thread while the returned guard is alive.
+        gcc_environment = Some(unsafe {
+            bald_env::ScopedVariables::capture([
+                "COLLECT_GCC",
+                "COLLECT_GCC_OPTIONS",
+                "GLIBC_TUNABLES",
+            ])
+        });
         let have_wrapper = options.iter().any(|option| option.ends_with("lto-wrapper"));
         let have_resolution = options
             .iter()
@@ -221,6 +233,7 @@ fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>) -> Result<PluginSetup> {
         plugin,
         gcc,
         resolution_file,
+        gcc_environment,
     })
 }
 
@@ -541,11 +554,14 @@ pub fn run(
     if lto_count == 0 {
         return Ok((raw, None, ExcludedLtoSymbols::default()));
     }
-    let PluginSetup {
-        mut plugin,
-        gcc: is_gcc_plugin,
-        resolution_file,
-    } = load_plugin(&raw, args)?;
+    let setup = load_plugin(&raw, args)?;
+    // Declare the scoped resources before the plugin so error-path drop order
+    // tears the plugin down while its compiler environment and resolution file
+    // are still available. Successful finish drops them explicitly below.
+    let gcc_environment = setup.gcc_environment;
+    let resolution_file = setup.resolution_file;
+    let is_gcc_plugin = setup.gcc;
+    let mut plugin = setup.plugin;
 
     let ClaimedInputs {
         kept,
@@ -583,6 +599,7 @@ pub fn run(
             claimed_bytes,
         },
     )?;
+    drop(gcc_environment);
     drop(resolution_file);
     let out = integrate_generated(input_context, kept, objs, libs, extra_paths, args)?;
     // The plugin has finished reading the IR, and every generated object has

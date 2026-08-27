@@ -1457,6 +1457,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-env",
  "bald-gcc-lto-route",
  "bald-input",
  "bald-input-load",

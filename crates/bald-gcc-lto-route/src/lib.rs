@@ -127,25 +127,7 @@ pub fn route_gcc_lto_tunables(
 /// real make, so this needs no installed helper and preserves the compiler
 /// argv.
 pub struct GccLtransRoute {
-    original_make: Option<std::ffi::OsString>,
-}
-
-impl Drop for GccLtransRoute {
-    fn drop(&mut self) {
-        // SAFETY: the plugin handshake is serial and all compiler children
-        // have exited when all_symbols_read returns.
-        unsafe {
-            if let Some(make) = &self.original_make {
-                std::env::set_var("MAKE", make);
-            } else {
-                std::env::remove_var("MAKE");
-            }
-            std::env::remove_var(GCC_MAKE_WRAPPER);
-            std::env::remove_var(GCC_MAKE_REAL);
-            std::env::remove_var(GCC_MAKE_CRITICAL_CPUS);
-            std::env::remove_var(GCC_MAKE_OTHER_CPUS);
-        }
-    }
+    _environment: bald_env::ScopedVariables<5>,
 }
 
 pub fn install_gcc_ltrans_route(
@@ -176,14 +158,22 @@ pub fn install_gcc_ltrans_route(
         return None;
     }
     let (critical_cpus, other_cpus) = gcc_ltrans_cpu_sets()?;
-    let original_make = std::env::var_os("MAKE");
-    let real_make = original_make
-        .clone()
-        .unwrap_or_else(|| std::ffi::OsString::from("/usr/bin/make"));
+    let real_make = std::ffi::OsString::from("/usr/bin/make");
     let wrapper = std::env::current_exe().ok()?;
     if std::path::Path::new(&real_make) == wrapper {
         return None;
     }
+    // SAFETY: this runs immediately before the serial plugin finish call;
+    // Bald's idle Rayon workers do not inspect or mutate the environment.
+    let environment = unsafe {
+        bald_env::ScopedVariables::capture([
+            "MAKE",
+            GCC_MAKE_WRAPPER,
+            GCC_MAKE_REAL,
+            GCC_MAKE_CRITICAL_CPUS,
+            GCC_MAKE_OTHER_CPUS,
+        ])
+    };
     // SAFETY: this runs immediately before the serial plugin finish call;
     // Bald's idle Rayon workers do not inspect or mutate the environment.
     unsafe {
@@ -193,7 +183,9 @@ pub fn install_gcc_ltrans_route(
         std::env::set_var(GCC_MAKE_OTHER_CPUS, other_cpus);
         std::env::set_var("MAKE", wrapper);
     }
-    Some(GccLtransRoute { original_make })
+    Some(GccLtransRoute {
+        _environment: environment,
+    })
 }
 
 #[cfg(target_os = "linux")]
