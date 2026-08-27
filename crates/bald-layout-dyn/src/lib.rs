@@ -22,8 +22,8 @@ use relocations::{
     count_abs64_dynamic_relocations, count_got_relative_relocations, finalize_global_flags,
 };
 use sections::{
-    DynamicSectionPlan, IfuncRouting, configure_dynamic_sections, configure_got_section,
-    configure_ifunc_sections,
+    DynamicSectionOptions, DynamicSectionPlan, IfuncRouting, configure_dynamic_sections,
+    configure_got_section, configure_ifunc_sections,
 };
 
 /// Everything phase 2 decides.
@@ -184,10 +184,26 @@ pub fn build_dynamic_shape(
                 relr_hint: relr.size_hint,
                 has_dsos: !dsos.is_empty(),
             },
-            opts,
+            DynamicSectionOptions {
+                arch: opts.arch,
+                shared: opts.shared,
+                pie: opts.pie,
+                interp: opts.interp,
+                hash_style: opts.hash_style,
+                android_relr_tags: opts.android_relr_tags,
+                init: opts.init,
+                fini: opts.fini,
+                bind_now: opts.now && opts.relro,
+                symbolic: opts.shared
+                    && opts.bsymbolic == bald_args_elf::Bsymbolic::All
+                    && opts.dynamic_list.is_none(),
+                dt_flags_1: opts.dt_flags_1,
+                dt_flags: opts.dt_flags,
+                spare_dynamic_tags: opts.spare_dynamic_tags,
+            },
         );
     }
-    let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts);
+    let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts.arch);
     let got_sec = configure_got_section(outsecs, &got, resolution, dyn_info.is_some());
 
     Ok(DynShape {
