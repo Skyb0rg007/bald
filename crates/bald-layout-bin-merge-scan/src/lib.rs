@@ -15,7 +15,7 @@ use bald_input_cache_store::mergescan;
 use bald_input_storage::{
     LinkStorage, arena_box, arena_slice_sparse_prefault, arena_slice_zeroed, par_collect_ok,
 };
-use bald_input_types::{FileRef, InputSectionId, ObjectFile};
+use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::{
     FragScan, FragStage, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LARGE_MERGE_SHARDS_MIN_BYTES,
     LargeScan, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
@@ -29,7 +29,7 @@ use bald_parallel_write::assume_init_prefix;
 /// per-section boundary/hash/counting-sort pass moves into the extraction
 /// window while each member's bytes are already hot.
 pub struct MergePipeline<'link> {
-    slots: Vec<std::sync::OnceLock<Vec<(u32, LargeScan<'link>)>>>,
+    slots: Vec<std::sync::OnceLock<Vec<(SectionId, LargeScan<'link>)>>>,
     strip_debug: bool,
     has_scans: AtomicBool,
 }
@@ -51,7 +51,7 @@ impl<'link> MergePipeline<'link> {
         obj: &'link ObjectFile<'link>,
     ) {
         self.slots[idx].get_or_init(|| {
-            let scans = (|| -> Result<Vec<(u32, LargeScan<'link>)>> {
+            let scans = (|| -> Result<Vec<(SectionId, LargeScan<'link>)>> {
                 let mut out = Vec::new();
                 for (shndx, shdr) in obj.sections.iter().enumerate() {
                     if shdr.sh_flags & SHF_MERGE == 0 || name_irrelevant_type(shdr.sh_type) {
@@ -65,13 +65,14 @@ impl<'link> MergePipeline<'link> {
                     if !is_mergeable(shdr, data, !obj.relas_for(shndx)?.is_empty()) {
                         continue;
                     }
+                    let section = SectionId::from_usize(shndx);
                     out.push((
-                        shndx as u32,
+                        section,
                         scan_merge_section_obj::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                             storage,
                             cache_session,
                             obj,
-                            shndx as u32,
+                            section,
                         )?,
                     ));
                 }
@@ -93,11 +94,11 @@ impl<'link> MergePipeline<'link> {
         self.has_scans.load(Ordering::Relaxed)
     }
 
-    fn get(&self, idx: usize, shndx: u32) -> Option<LargeScan<'link>> {
+    fn get(&self, idx: usize, section: SectionId) -> Option<LargeScan<'link>> {
         self.slots[idx]
             .get()?
             .iter()
-            .find(|(s, _)| *s == shndx)
+            .find(|(stored, _)| *stored == section)
             .map(|(_, x)| *x)
     }
 }
@@ -166,10 +167,10 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
 fn cached_merge_scan<'link, const OFFSETS: usize>(
     cache_session: CacheRef<'link>,
     obj: &ObjectFile<'link>,
-    shndx: u32,
+    section: SectionId,
 ) -> Option<ScanSec<'link, OFFSETS>> {
     let blob = mergescan(cache_session, obj.name)?;
-    let section_len = obj.section_bytes(shndx as usize).ok()?.len() as u64;
+    let section_len = obj.section_bytes(section.index()).ok()?.len() as u64;
     if blob.len() < 8 {
         return None;
     }
@@ -198,7 +199,7 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
         if fbytes.1 > blob.len() {
             return None;
         }
-        if sx == shndx as usize {
+        if sx == section.index() {
             let offsets: &'link [u32] = bytemuck::cast_slice(&blob[obytes.0..obytes.1]);
             let offsets: &'link [u32; OFFSETS] = offsets.try_into().ok()?;
             let frags: &'link [FragScan] = bytemuck::cast_slice(&blob[fbytes.0..fbytes.1]);
@@ -422,16 +423,16 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     cache_session: CacheRef<'link>,
     obj: &'link ObjectFile<'link>,
-    shndx: u32,
+    section: SectionId,
 ) -> Result<(ScanSec<'link, OFFSETS>, bool)> {
     // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
     // deterministic), and shard sort are pure functions of the section
     // bytes, all pinned by the file's validated cache entry.
-    if let Some(sec) = cached_merge_scan::<OFFSETS>(cache_session, obj, shndx) {
+    if let Some(sec) = cached_merge_scan::<OFFSETS>(cache_session, obj, section) {
         return Ok((sec, true));
     }
-    let shdr = &obj.sections[shndx as usize];
-    let data = obj.section_bytes(shndx as usize)?;
+    let shdr = &obj.sections[section.index()];
+    let data = obj.section_bytes(section.index())?;
     if data.len() > u32::MAX as usize {
         bail!("{}: merge section is larger than 4 GiB", obj.name);
     }
@@ -554,7 +555,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 storage,
                 cache_session,
                 files[section.file().index()],
-                section.section().get(),
+                section.section(),
             )
         }))?;
         return Ok(ScannedSections {
@@ -622,7 +623,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 storage,
                 cache_session,
                 files[section.file().index()],
-                section.section().get(),
+                section.section(),
             )
         }))?;
     let mut rep_scans: Vec<Option<(ScanSec<'link, OFFSETS>, bool)>> =
@@ -639,7 +640,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 if let Some(sec) = cached_merge_scan::<OFFSETS>(
                     cache_session,
                     files[section.file().index()],
-                    section.section().get(),
+                    section.section(),
                 ) {
                     return (sec, true);
                 }
@@ -679,7 +680,7 @@ fn scan_merge_sections_large_pipelined<'link>(
     let sections = par_collect_ok(merge_inputs.par_iter().map(
         |&section| -> Result<LargeScan<'link>> {
             if let Some(&loaded_idx) = loaded_indices.get(section.file().index())
-                && let Some(scan) = pipeline.get(loaded_idx, section.section().get())
+                && let Some(scan) = pipeline.get(loaded_idx, section.section())
             {
                 return Ok(scan);
             }
@@ -687,7 +688,7 @@ fn scan_merge_sections_large_pipelined<'link>(
                 storage,
                 cache_session,
                 files[section.file().index()],
-                section.section().get(),
+                section.section(),
             )
         },
     ))?;

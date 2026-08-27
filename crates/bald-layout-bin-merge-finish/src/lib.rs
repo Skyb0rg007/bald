@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId};
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, OutputSectionId, align_up,
@@ -133,32 +133,31 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // instead of resolving and reparsing the whole link here. The GC
     // precompute carries `.eh_frame` roots alongside its FDE skeleton too, so
     // the raw scan remains only as a fallback for callers without a precompute.
-    let mut mark_root =
-        |source_obj: &ObjectFile, target_file: u32, target_sec: u32, in_off: i128| {
-            if !(0..=u64::MAX as i128).contains(&in_off) {
-                return Ok(());
-            }
-            let si = merge_index[target_file as usize][target_sec as usize];
-            if si == u32::MAX || wholly_live_names[pd.sec_ni[si as usize].index()] {
-                return Ok(());
-            }
-            let rep = pd.representatives[si as usize] as usize;
-            let frags = pd.frag_tables[rep]
-                .as_deref()
-                .expect("merge representative has fragments");
-            if !mark_merge_fragment(frags, &mut live[si as usize], in_off as u64) {
-                let target_obj = files[target_file as usize];
-                bail!(
-                    "{}: live relocation references offset {:#x} outside merge section {}",
-                    source_obj.name,
-                    in_off,
-                    String::from_utf8_lossy(
-                        target_obj.section_name(&target_obj.sections[target_sec as usize])
-                    )
-                );
-            }
-            Ok(())
-        };
+    let mut mark_root = |source_obj: &ObjectFile, target: InputSectionId, in_off: i128| {
+        if !(0..=u64::MAX as i128).contains(&in_off) {
+            return Ok(());
+        }
+        let si = merge_index[target.file().index()][target.section().index()];
+        if si == u32::MAX || wholly_live_names[pd.sec_ni[si as usize].index()] {
+            return Ok(());
+        }
+        let rep = pd.representatives[si as usize] as usize;
+        let frags = pd.frag_tables[rep]
+            .as_deref()
+            .expect("merge representative has fragments");
+        if !mark_merge_fragment(frags, &mut live[si as usize], in_off as u64) {
+            let target_obj = files[target.file().index()];
+            bail!(
+                "{}: live relocation references offset {:#x} outside merge section {}",
+                source_obj.name,
+                in_off,
+                String::from_utf8_lossy(
+                    target_obj.section_name(&target_obj.sections[target.section().index()])
+                )
+            );
+        }
+        Ok(())
+    };
     if let Some(roots) = merge_roots {
         for root in roots {
             let source_obj = files[root.file.index()];
@@ -172,8 +171,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
             mark_root(
                 source_obj,
-                root.file.get(),
-                root.target_section.get(),
+                InputSectionId::new(root.file, root.target_section),
                 root.offset as i128,
             )?;
         }
@@ -200,10 +198,13 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             let Some(sym) = target_obj.symbols.get(target.sym.index()) else {
                 continue;
             };
-            let Some(target_sec) = target_obj.sym_real_shndx(target.sym.index()) else {
+            let Some(target_section) = target_obj
+                .sym_real_shndx(target.sym.index())
+                .map(SectionId::from_u32)
+            else {
                 continue;
             };
-            if merge_index[target.file.index()][target_sec as usize] == u32::MAX {
+            if merge_index[target.file.index()][target_section.index()] == u32::MAX {
                 continue;
             }
             // Only a section-symbol relocation uses its addend to select the
@@ -215,7 +216,11 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             } else {
                 sym.st_value as i128
             };
-            mark_root(obj, target.file.get(), target_sec, in_off)?;
+            mark_root(
+                obj,
+                InputSectionId::new(target.file, target_section),
+                in_off,
+            )?;
         }
         Ok(())
     };
