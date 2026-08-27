@@ -31,8 +31,6 @@ impl AlignArena {
     /// block takes a single fault instead (when THP is available; otherwise
     /// it degrades to ordinary pages with no correctness impact).
     const BLOCK: usize = 2 * 1024 * 1024;
-    const WIDE_POOL: usize = 32;
-
     const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         AlignArena {
@@ -66,31 +64,29 @@ impl AlignArena {
     #[cold]
     fn alloc_slow(&self, len: usize) -> &'static mut [u8] {
         let need = len.div_ceil(8) * 8;
-        // A very wide pool can give dozens of workers only a handful of tiny
-        // objects each. Paying the 2 MiB arena's aligned over-map, two trims,
-        // and huge-page advice on every such worker creates a burst of VM
-        // lock contention that costs more than their parser work. Give those
-        // workers one compact block from a shared reservation; a worker that
-        // fills it promotes to the regular THP-sized block on its next slow
-        // allocation. Narrow pools keep the established one-block path, where
-        // every worker has enough sustained work to amortize it.
-        let first = std::ptr::eq(self.cur.get(), std::ptr::dangling_mut::<u64>().cast::<u8>());
-        let compact = COMPACT_WIDE_ARENA.load(std::sync::atomic::Ordering::Relaxed);
-        let compact_first = first
-            && compact
-            && need <= COMPACT_ARENA_BLOCK
-            && rayon::current_num_threads() > Self::WIDE_POOL;
-        let block = if compact_first {
-            compact_arena_block().unwrap_or_else(|| Self::map_block(Self::BLOCK))
-        } else {
-            Self::map_block(need.max(Self::BLOCK))
-        };
+        let block = Self::map_block(need.max(Self::BLOCK));
         let start = block.as_mut_ptr();
         // SAFETY: fresh block of at least `need` bytes.
         unsafe {
             self.end.set(start.add(block.len()));
             self.cur.set(start.add(need));
             std::slice::from_raw_parts_mut(start, len)
+        }
+    }
+
+    /// Seed a fresh worker with its compact first block. A thread that has
+    /// already allocated must retain its existing bump pointers; replacing
+    /// them would let later allocations overwrite live arena data.
+    fn install_compact_block(&self, block: &'static mut [u8]) {
+        let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
+        if !std::ptr::eq(self.cur.get(), dangling) || !std::ptr::eq(self.end.get(), dangling) {
+            return;
+        }
+        let start = block.as_mut_ptr();
+        // SAFETY: `block` is a fresh, leaked reservation slice.
+        unsafe {
+            self.cur.set(start);
+            self.end.set(start.add(block.len()));
         }
     }
 
@@ -236,56 +232,56 @@ impl AlignArena {
 
 /// Total bytes ever handed out by all arenas.
 static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static COMPACT_WIDE_ARENA: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
 const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
-static COMPACT_ARENA_BASE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-static COMPACT_ARENA_TOP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub fn arena_total() -> usize {
     ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Use a compact first per-thread arena when a very wide, byte-light
-/// link is likely to hand each worker only a few tiny objects.
-pub fn configure_compact_wide_arena(enabled: bool) {
-    COMPACT_WIDE_ARENA.store(enabled, std::sync::atomic::Ordering::Relaxed);
+/// One explicitly owned reservation for the compact first blocks of a wide
+/// expansion pool. The mapping is intentionally never unmapped because the
+/// worker-local arenas return `&'static` slices into it. Every owner receives
+/// a distinct mapping, so repeated links in one process could not reset or
+/// reuse another link's live blocks.
+pub struct CompactArena {
+    base: usize,
 }
 
-/// Carve one zero-filled first block from a single process-wide reservation.
-/// The link is one-shot and blocks are disjoint, so they need neither headers
-/// nor reclamation. This turns one mmap per lightly used worker into one mmap
-/// for the whole wide pool.
-fn compact_arena_block() -> Option<&'static mut [u8]> {
-    let base = *COMPACT_ARENA_BASE.get_or_init(map_compact_arena);
-    if base == 0 {
-        return None;
+impl CompactArena {
+    /// Reserve the compact region and seed every worker in the current Rayon
+    /// pool with one disjoint, zero-filled first block.
+    pub fn install_current_pool() -> Option<Self> {
+        let arena = Self {
+            base: map_compact_arena()?,
+        };
+        rayon::broadcast(|context| {
+            if let Some(block) = arena.block(context.index()) {
+                ALIGN_ARENA.with(|local| local.install_compact_block(block));
+            }
+        });
+        Some(arena)
     }
-    let offset = COMPACT_ARENA_TOP
-        .fetch_update(
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-            |offset| {
-                offset
-                    .checked_add(COMPACT_ARENA_BLOCK)
-                    .filter(|&next| next <= COMPACT_ARENA_REGION)
-            },
-        )
-        .ok()?;
-    // SAFETY: fetch_add hands each caller one disjoint block inside a leaked
-    // anonymous mapping. Fresh anonymous pages satisfy the arena's zero-fill
-    // invariant and the 256 KiB stride preserves its 8-byte alignment.
-    unsafe {
-        Some(std::slice::from_raw_parts_mut(
-            (base + offset) as *mut u8,
-            COMPACT_ARENA_BLOCK,
-        ))
+
+    fn block(&self, worker: usize) -> Option<&'static mut [u8]> {
+        let offset = worker.checked_mul(COMPACT_ARENA_BLOCK)?;
+        offset
+            .checked_add(COMPACT_ARENA_BLOCK)
+            .filter(|&end| end <= COMPACT_ARENA_REGION)?;
+        // SAFETY: Rayon gives every worker a unique stable index, so each gets
+        // one disjoint block inside the leaked anonymous mapping. Fresh pages
+        // satisfy the zero-fill invariant and the stride preserves alignment.
+        unsafe {
+            Some(std::slice::from_raw_parts_mut(
+                (self.base + offset) as *mut u8,
+                COMPACT_ARENA_BLOCK,
+            ))
+        }
     }
 }
 
 #[cfg(unix)]
-fn map_compact_arena() -> usize {
+fn map_compact_arena() -> Option<usize> {
     unsafe {
         let raw = libc::mmap(
             std::ptr::null_mut(),
@@ -296,26 +292,27 @@ fn map_compact_arena() -> usize {
             0,
         );
         if raw == libc::MAP_FAILED {
-            0
+            None
         } else {
-            raw as usize
+            Some(raw as usize)
         }
     }
 }
 
 #[cfg(windows)]
-fn map_compact_arena() -> usize {
+fn map_compact_arena() -> Option<usize> {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
     };
-    unsafe {
+    let base = unsafe {
         VirtualAlloc(
             std::ptr::null_mut(),
             COMPACT_ARENA_REGION,
             MEM_RESERVE | MEM_COMMIT,
             PAGE_READWRITE,
         ) as usize
-    }
+    };
+    (base != 0).then_some(base)
 }
 
 thread_local! {
@@ -506,4 +503,29 @@ where
         out.push(r?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_arena_seeds_distinct_worker_blocks() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let arena = pool
+            .install(CompactArena::install_current_pool)
+            .expect("compact reservation");
+        let mut addresses = pool.broadcast(|_| arena_alloc(8).as_mut_ptr() as usize);
+        addresses.sort_unstable();
+        addresses.dedup();
+        assert_eq!(addresses.len(), 4);
+        assert!(
+            addresses
+                .iter()
+                .all(|&address| (arena.base..arena.base + COMPACT_ARENA_REGION).contains(&address))
+        );
+    }
 }

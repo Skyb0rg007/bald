@@ -445,19 +445,6 @@ fn link(
         common: &args.common,
         elf: &args.elf,
     };
-    if let Some(estimate) = execution.input_estimate {
-        let expansion_workers = execution
-            .route_bootstrap_workers
-            .or_else(|| {
-                execution
-                    .automatic_route
-                    .map(|route| route.bootstrap_workers)
-            })
-            // Without a route the non-deferred pool was entered before this
-            // call, so this is a read rather than lazy global creation.
-            .unwrap_or_else(rayon::current_num_threads);
-        bald_elf_memory::configure_compact_wide_arena(&elf_args, estimate, expansion_workers);
-    }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
     // deferred pool has to be entered before handing either one off.
     // A SECTIONS command is an ELF layout: the Mach-O and PE backends have

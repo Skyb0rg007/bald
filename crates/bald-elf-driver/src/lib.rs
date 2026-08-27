@@ -11,9 +11,7 @@ use bald_elf_estimate::{
     SMALL_DYNAMIC_MAX_DIRECT_BYTES, archive_rescue_estimate, is_small_dynamic_link,
 };
 use bald_elf_finish::finish_link_expanded;
-use bald_elf_memory::{
-    build_primed_route_pool, configure_compact_wide_arena, start_layout_prepopulate,
-};
+use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
 #[cfg(test)]
 use bald_elf_memory::{
     compact_archive_prepopulate_mib, compact_gc_prepopulate_mib, early_sparse_prepopulate_mib,
@@ -145,6 +143,7 @@ pub fn link(
                 runtime,
                 layout_tuning,
                 input_estimate: estimate,
+                compact_wide_arena: compact_wide_arena(args, estimate, plan.bootstrap_workers),
                 plan,
                 fast_relink_check,
             },
@@ -189,7 +188,6 @@ pub fn link(
         automatic_route
     };
     if let Some(plan) = two_stage_plan(args, runtime, route_bootstrap_workers, automatic_route)? {
-        configure_compact_wide_arena(args, input_estimate, plan.bootstrap_workers);
         return link_full_two_stage(
             input_context,
             diagnostics,
@@ -200,6 +198,11 @@ pub fn link(
                 runtime,
                 layout_tuning,
                 input_estimate,
+                compact_wide_arena: compact_wide_arena(
+                    args,
+                    input_estimate,
+                    plan.bootstrap_workers,
+                ),
                 plan,
                 fast_relink_check: FastRelinkCheck::AlreadyCompleted,
             },
@@ -214,9 +217,8 @@ pub fn link(
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,
         )?;
-        if automatic_route_deferred {
-            configure_compact_wide_arena(args, input_estimate, executor.current_num_threads());
-        }
+        let compact_wide_arena =
+            compact_wide_arena(args, input_estimate, executor.current_num_threads());
         return pool::install_one_shot(executor, || {
             link_full_scoped(
                 input_context,
@@ -227,14 +229,13 @@ pub fn link(
                     runtime,
                     input_estimate,
                     layout_tuning,
+                    compact_wide_arena,
                 },
                 timer,
             )
         });
     }
-    if automatic_route_deferred {
-        configure_compact_wide_arena(args, input_estimate, rayon::current_num_threads());
-    }
+    let compact_wide_arena = compact_wide_arena(args, input_estimate, rayon::current_num_threads());
 
     link_full_scoped(
         input_context,
@@ -245,6 +246,7 @@ pub fn link(
             runtime,
             input_estimate,
             layout_tuning,
+            compact_wide_arena,
         },
         timer,
     )
@@ -255,6 +257,7 @@ struct FullLinkExecution<'a> {
     runtime: LinkRuntime<'a>,
     input_estimate: InputEstimate,
     layout_tuning: bald_layout_options::Tuning,
+    compact_wide_arena: bool,
 }
 
 fn link_full_scoped(
@@ -294,11 +297,15 @@ fn link_full(
         runtime,
         input_estimate,
         layout_tuning,
+        compact_wide_arena,
     } = execution;
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
+    let _compact_arena = compact_wide_arena
+        .then(bald_input_storage::CompactArena::install_current_pool)
+        .flatten();
     let workers = rayon::current_num_threads();
     let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(args, workers)?;
     input_context.set_random_mmap_input(random_mmap_input);
@@ -408,6 +415,7 @@ struct TwoStageExecution<'a> {
     runtime: LinkRuntime<'a>,
     layout_tuning: bald_layout_options::Tuning,
     input_estimate: InputEstimate,
+    compact_wide_arena: bool,
     plan: TwoStagePlan,
     fast_relink_check: FastRelinkCheck,
 }
@@ -424,6 +432,7 @@ fn link_full_two_stage(
         runtime,
         layout_tuning,
         input_estimate,
+        compact_wide_arena,
         plan,
         fast_relink_check,
     } = execution;
@@ -490,8 +499,11 @@ fn link_full_two_stage(
     let (layout_prepopulate, random_mmap_input) =
         start_layout_prepopulate(args, plan.post_workers)?;
     input_context.set_random_mmap_input(random_mmap_input);
-    let expanded = bootstrap_pool.install(|| {
-        if input_estimate.prefer_known_len {
+    let (_compact_arena, expanded) = bootstrap_pool.install(|| {
+        let compact_arena = compact_wide_arena
+            .then(bald_input_storage::CompactArena::install_current_pool)
+            .flatten();
+        let expanded = if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths_with_stats(
                 input_context,
                 &args.common.inputs,
@@ -505,8 +517,10 @@ fn link_full_two_stage(
                 &args.common.lib_dirs,
                 args.static_mode,
             )
-        }
-    })?;
+        };
+        (compact_arena, expanded)
+    });
+    let expanded = expanded?;
     // Measure the fixed-width expansion itself before dropping its executor.
     // The following `expand` boundary preserves the routing objective: it is
     // still after bootstrap teardown, while this sample can diagnose whether

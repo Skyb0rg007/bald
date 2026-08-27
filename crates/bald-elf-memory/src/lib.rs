@@ -8,18 +8,16 @@ use bald_pool as pool;
 use rayon::prelude::*;
 
 #[inline]
-pub fn configure_compact_wide_arena(
+pub fn compact_wide_arena(
     args: &LinkArgs<'_>,
     estimate: InputEstimate,
     expansion_workers: usize,
-) {
-    bald_input_storage::configure_compact_wide_arena(
-        expansion_workers > 32
-            && args.common.inputs.len() <= 64
-            && estimate
-                .bytes
-                .is_some_and(|bytes| bytes < pool::SMALL_LINK_BYTES),
-    );
+) -> bool {
+    expansion_workers > 32
+        && args.common.inputs.len() <= 64
+        && estimate
+            .bytes
+            .is_some_and(|bytes| bytes < pool::SMALL_LINK_BYTES)
 }
 
 pub fn start_layout_prepopulate(
