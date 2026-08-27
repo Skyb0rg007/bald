@@ -2460,6 +2460,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-types",
  "bald-reloc-scan",
  "bald-reloc-scan-x86-64",

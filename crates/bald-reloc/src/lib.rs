@@ -6,6 +6,7 @@
 use anyhow::{Result, bail};
 use bald_elf::*;
 use bald_input_types::{FileRef, ObjectFile};
+use bald_layout_merge_types::OutputSection;
 use bald_layout_types::*;
 use bald_reloc_scan::*;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
@@ -357,6 +358,18 @@ pub fn got_target(
     ))
 }
 
+/// The exact layout state needed to discover RELR relocation sites.
+pub struct RelrLayout<'view, 'link> {
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    pub got: &'view GotTable,
+    pub got_addr: u64,
+    pub abs64_sites: &'view [Vec<(u32, u32)>],
+    pub global_flags: &'view [u8],
+    pub glob_dat: &'view [u32],
+    pub pie: bool,
+}
+
 /// The addresses of every R_*_RELATIVE dynamic relocation site, sorted,
 /// for RELR packing. THE SINGLE SOURCE for which sites are relative: both
 /// `.relr.dyn` sizing (the layout two-pass) and `.relr.dyn` content (the
@@ -368,11 +381,8 @@ pub fn got_target(
 pub fn relr_addresses(
     files: &[FileRef],
     resolution: &Resolution,
-    layout: &Layout,
+    layout: RelrLayout<'_, '_>,
 ) -> Result<Vec<u64>> {
-    let Some(d) = &layout.dynamic else {
-        return Ok(Vec::new());
-    };
     let mut addrs: Vec<u64> = Vec::new();
     // Absolute 64-bit data sites that resolve base-relative (PIE only).
     if layout.pie {
@@ -402,7 +412,7 @@ pub fn relr_addresses(
         let slot_at = layout.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
-                if !d.glob_dat.contains(&gidx)
+                if !layout.glob_dat.contains(&gidx)
                     && layout.global_flags[gidx as usize] & GF_BASE_REL != 0
                 {
                     addrs.push(slot_at);

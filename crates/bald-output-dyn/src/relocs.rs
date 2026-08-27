@@ -3,11 +3,49 @@ use anyhow::{Context, Result};
 use bald_elf::*;
 use bald_elf_abi::Rela;
 use bald_input_types::FileRef;
-use bald_layout_types::{DynInfo, GotEntry, GotTarget, Layout, MERGE_SEC};
+use bald_layout_merge_types::{FragMap, OutputSection};
+use bald_layout_types::{
+    DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
+};
 use bald_output_plt::put_reloc;
 use bald_resolve_types::{Definition, Resolution};
 
-pub(super) fn write_iplt(out: &mut [u8], layout: &Layout, dynamic: &DynInfo) {
+#[derive(Clone, Copy)]
+pub(super) struct RelocationLayout<'view, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    pub got: &'view GotTable,
+    pub got_addr: u64,
+    pub iplt_resolvers: &'view [u64],
+    pub ifunc_sections: Option<IfuncSections>,
+    pub abs64_sites: &'view [Vec<(u32, u32)>],
+    pub global_flags: &'view [u8],
+    pub merge: &'view [FragMap<'link>],
+    pub values: &'view [&'link [u64]],
+    pub tls_base: u64,
+    pub pie: bool,
+    pub shared: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RelocationInfo<'a> {
+    pub rela_dyn_sec: Option<u32>,
+    pub relr_dyn_sec: Option<u32>,
+    pub rela_plt_sec: Option<u32>,
+    pub relacount: u64,
+    pub plt_symbol_count: usize,
+    pub glob_dat: &'a [u32],
+    pub copies: &'a [(u32, u64)],
+    pub preemptible: &'a GlobalSet,
+    pub dynsym_map: &'a DynsymMap,
+}
+
+pub(super) fn write_iplt(
+    out: &mut [u8],
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+) {
     // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them
     // last and a resolver can call through an already-resolved PLT.
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
@@ -23,7 +61,7 @@ pub(super) fn write_iplt(out: &mut [u8], layout: &Layout, dynamic: &DynInfo) {
     let word_size = layout.arch.word_size();
     let stride = if layout.arch.is_32bit() { 8 } else { 24 };
     let igot = &layout.outsecs[ifunc_sections.igot as usize];
-    let mut offset = (rela_plt.offset + dynamic.plt_syms.len() as u64 * stride) as usize;
+    let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride) as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
             r_offset: igot.addr + index as u64 * word_size,
@@ -38,8 +76,8 @@ pub(super) fn write_dynamic(
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
-    layout: &Layout,
-    dynamic: &DynInfo,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
         return Ok(());
@@ -85,11 +123,11 @@ pub(super) fn write_dynamic(
 fn write_imports_and_ifuncs(
     out: &mut [u8],
     resolution: &Resolution,
-    layout: &Layout,
-    dynamic: &DynInfo,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    for &global_index in &dynamic.glob_dat {
+    for &global_index in dynamic.glob_dat {
         let entry = GotEntry::Addr(GotTarget::Global(global_index));
         let slot = *layout.got.offsets.get(&entry).with_context(|| {
             format!(
@@ -110,7 +148,7 @@ fn write_imports_and_ifuncs(
             },
         );
     }
-    for &(global_index, address) in &dynamic.copies {
+    for &(global_index, address) in dynamic.copies {
         put_reloc(
             out,
             layout.arch,
@@ -149,38 +187,45 @@ fn write_imports_and_ifuncs(
     Ok(())
 }
 
-fn dynamic_symbol(target: GotTarget, resolution: &Resolution, dynamic: &DynInfo) -> Option<u32> {
+fn dynamic_symbol(
+    target: GotTarget,
+    resolution: &Resolution,
+    preemptible: &GlobalSet,
+    dynsym_map: &DynsymMap,
+) -> Option<u32> {
     let GotTarget::Global(global_index) = target else {
         return None;
     };
     let loader_bound = matches!(
         resolution.globals[global_index as usize].def,
         Definition::Dynamic { .. }
-    ) || dynamic.preemptible.contains(&global_index);
-    loader_bound.then(|| dynamic.dynsym_map.index(global_index))
+    ) || preemptible.contains(&global_index);
+    loader_bound.then(|| dynsym_map.index(global_index))
 }
 
-fn target_value(target: GotTarget, resolution: &Resolution, layout: &Layout) -> u64 {
+fn target_value(target: GotTarget, resolution: &Resolution, values: &[&[u64]]) -> u64 {
     match target {
         GotTarget::Global(global_index) => resolution.globals[global_index as usize].value,
-        GotTarget::Local(file, symbol) => layout.values[file as usize][symbol as usize],
+        GotTarget::Local(file, symbol) => values[file as usize][symbol as usize],
     }
 }
 
 fn write_tls(
     out: &mut [u8],
     resolution: &Resolution,
-    layout: &Layout,
-    dynamic: &DynInfo,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) {
-    let tls_base = layout.tls.map(|tls| tls.vaddr).unwrap_or(0);
+    let tls_base = layout.tls_base;
     for &(entry, got_offset) in &layout.got.entries {
         let address = layout.got_addr + got_offset;
         match entry {
             GotEntry::TpOff(target) => {
                 let relocation_type = layout.arch.r_tpoff64() as u64;
-                if let Some(symbol) = dynamic_symbol(target, resolution, dynamic) {
+                if let Some(symbol) =
+                    dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
+                {
                     put_reloc(
                         out,
                         layout.arch,
@@ -201,7 +246,7 @@ fn write_tls(
                         Rela {
                             r_offset: address,
                             r_info: relocation_type,
-                            r_addend: target_value(target, resolution, layout)
+                            r_addend: target_value(target, resolution, layout.values)
                                 .wrapping_sub(tls_base)
                                 as i64,
                         },
@@ -210,7 +255,9 @@ fn write_tls(
             }
             GotEntry::TlsIndex(target) => {
                 let dtpmod = layout.arch.r_dtpmod() as u64;
-                if let Some(symbol) = dynamic_symbol(target, resolution, dynamic) {
+                if let Some(symbol) =
+                    dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
+                {
                     put_reloc(
                         out,
                         layout.arch,
@@ -261,11 +308,17 @@ fn write_tls(
                 },
             ),
             GotEntry::TlsDesc(target) => {
-                let (symbol, addend) = match dynamic_symbol(target, resolution, dynamic) {
+                let (symbol, addend) = match dynamic_symbol(
+                    target,
+                    resolution,
+                    dynamic.preemptible,
+                    dynamic.dynsym_map,
+                ) {
                     Some(symbol) => ((symbol as u64) << 32, 0),
                     None => (
                         0,
-                        target_value(target, resolution, layout).wrapping_sub(tls_base) as i64,
+                        target_value(target, resolution, layout.values).wrapping_sub(tls_base)
+                            as i64,
                     ),
                 };
                 put_reloc(
@@ -289,8 +342,8 @@ fn write_pie_relative(
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
-    layout: &Layout,
-    dynamic: &DynInfo,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
     relative_offset: &mut usize,
 ) -> Result<Vec<(u64, u32, i64)>> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
@@ -344,7 +397,7 @@ fn write_pie_relative(
                 file_index as u32,
                 object,
                 resolution,
-                &dynamic.preemptible,
+                dynamic.preemptible,
                 relocation.sym(),
             ) {
                 symbolic.push((address, global_index, relocation.r_addend));
@@ -395,8 +448,8 @@ fn write_pie_relative(
 fn collect_non_pie_symbolic(
     files: &[FileRef],
     resolution: &Resolution,
-    layout: &Layout,
-    dynamic: &DynInfo,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
 ) -> Result<Vec<(u64, u32, i64)>> {
     let mut symbolic = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
@@ -409,7 +462,7 @@ fn collect_non_pie_symbolic(
                 file_index as u32,
                 object,
                 resolution,
-                &dynamic.preemptible,
+                dynamic.preemptible,
                 relocation.sym(),
             ) else {
                 continue;
@@ -437,13 +490,26 @@ pub(super) fn write_relr(
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
-    layout: &Layout,
-    dynamic: &DynInfo,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     let Some(relr_sec) = dynamic.relr_dyn_sec else {
         return Ok(());
     };
-    let mut addresses = bald_reloc::relr_addresses(files, resolution, layout)?;
+    let mut addresses = bald_reloc::relr_addresses(
+        files,
+        resolution,
+        bald_reloc::RelrLayout {
+            outsecs: layout.outsecs,
+            placements: layout.placements,
+            got: layout.got,
+            got_addr: layout.got_addr,
+            abs64_sites: layout.abs64_sites,
+            global_flags: layout.global_flags,
+            glob_dat: dynamic.glob_dat,
+            pie: layout.pie,
+        },
+    )?;
     let words = bald_elf_relr::encode_relr(&mut addresses);
     let section = &layout.outsecs[relr_sec as usize];
     debug_assert_eq!(words.len() as u64 * 8, section.size, "relr size mismatch");

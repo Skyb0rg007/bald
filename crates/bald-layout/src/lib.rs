@@ -57,10 +57,26 @@ pub fn compute<'link>(
         options: opts,
         ..
     } = inputs;
-    if !opts.pack_relative_relocs || l0.dynamic.as_ref().and_then(|d| d.relr_dyn_sec).is_none() {
+    let Some(dynamic) = &l0.dynamic else {
+        return Ok(l0);
+    };
+    if !opts.pack_relative_relocs || dynamic.relr_dyn_sec.is_none() {
         return Ok(l0);
     }
-    let mut addrs = bald_reloc::relr_addresses(files, resolution, &l0)?;
+    let mut addrs = bald_reloc::relr_addresses(
+        files,
+        resolution,
+        bald_reloc::RelrLayout {
+            outsecs: &l0.outsecs,
+            placements: &l0.placements,
+            got: &l0.got,
+            got_addr: l0.got_addr,
+            abs64_sites: &l0.abs64_sites,
+            global_flags: &l0.global_flags,
+            glob_dat: &dynamic.glob_dat,
+            pie: l0.pie,
+        },
+    )?;
     let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.

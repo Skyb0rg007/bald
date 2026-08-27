@@ -53,9 +53,44 @@ pub fn write_dynamic<'link>(
         layout.shared || layout.pie,
         dynamic,
     );
-    relocs::write_iplt(out, layout, dynamic);
-    relocs::write_dynamic(out, files, resolution, layout, dynamic)?;
-    relocs::write_relr(out, files, resolution, layout, dynamic)?;
+    let relocation_layout = relocs::RelocationLayout {
+        arch: layout.arch,
+        outsecs: &layout.outsecs,
+        placements: &layout.placements,
+        got: &layout.got,
+        got_addr: layout.got_addr,
+        iplt_resolvers: &layout.iplt_resolvers,
+        ifunc_sections: layout.ifunc_sections,
+        abs64_sites: &layout.abs64_sites,
+        global_flags: &layout.global_flags,
+        merge: &layout.merge,
+        values: &layout.values,
+        tls_base: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
+        pie: layout.pie,
+        shared: layout.shared,
+    };
+    let relocation_info = relocs::RelocationInfo {
+        rela_dyn_sec: dynamic.rela_dyn_sec,
+        relr_dyn_sec: dynamic.relr_dyn_sec,
+        rela_plt_sec: dynamic.rela_plt_sec,
+        relacount: dynamic.relacount,
+        plt_symbol_count: dynamic.plt_syms.len(),
+        glob_dat: &dynamic.glob_dat,
+        copies: &dynamic.copies,
+        preemptible: &dynamic.preemptible,
+        dynsym_map: &dynamic.dynsym_map,
+    };
+    relocs::write_iplt(out, relocation_layout, relocation_info);
+    relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    relocs::write_relr(out, files, resolution, relocation_layout, relocation_info)?;
     write_version_tables(out, dynamic, &layout.outsecs);
-    table::write(out, resolution, layout, dynamic)
+    table::write(
+        out,
+        resolution,
+        layout.arch,
+        &layout.outsecs,
+        layout.shared,
+        layout.android_relr_tags,
+        dynamic,
+    )
 }
