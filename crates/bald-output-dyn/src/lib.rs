@@ -27,7 +27,8 @@ pub fn write_dynamic(
     let Some(dynamic) = &layout.dynamic else {
         return Ok(());
     };
-    let dynamic_symbols = write_symbols(cache, out, files, resolution, layout, interp_path);
+    let dynamic_symbols =
+        write_symbols(cache, out, files, resolution, layout, dynamic, interp_path);
     write_hash_tables(out, dynamic, layout, &dynamic_symbols);
     plt::write(out, layout, dynamic);
     relocs::write_iplt(out, layout, dynamic);

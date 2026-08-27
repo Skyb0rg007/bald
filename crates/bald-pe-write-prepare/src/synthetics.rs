@@ -7,14 +7,14 @@ use bald_pe_write_plan::*;
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;
 
-use crate::{exports::ExportPlan, imports::ImportPlan};
+use crate::{IdataSection, exports::ExportPlan, imports::ImportPlan};
 
 type RangeThunks = FxHashMap<(usize, usize, usize), (usize, u64)>;
 
 pub(super) struct SyntheticPlan {
     pub thunk_base: u64,
     pub text_idx: Option<usize>,
-    pub idata_idx: Option<usize>,
+    pub idata_section: Option<IdataSection>,
     pub edata_idx: Option<usize>,
     pub debug_plan: Option<DebugPlan>,
     pub arm64_range_thunks: RangeThunks,
@@ -38,7 +38,7 @@ pub(super) fn plan<'a>(
             6
         },
     );
-    let idata_idx = add_idata_section(sections, imports);
+    let idata_section = add_idata_section(sections, imports);
     let edata_idx = add_edata_section(sections, exports);
     let debug_plan = add_debug_section(objects, source_imports, sections, opts)?;
     let arm64_range_thunks = if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
@@ -55,7 +55,7 @@ pub(super) fn plan<'a>(
     Ok(SyntheticPlan {
         thunk_base,
         text_idx,
-        idata_idx,
+        idata_section,
         edata_idx,
         debug_plan,
         arm64_range_thunks,
@@ -92,12 +92,12 @@ fn reserve_import_thunks<'a>(
 fn add_idata_section<'a>(
     sections: &mut SectionPlan<'a>,
     imports: &ImportPlan<'_>,
-) -> Option<usize> {
-    if imports.mixed {
-        return Some(sections.traditional_import.unwrap().out);
+) -> Option<IdataSection> {
+    if let Some(out) = imports.mixed_out {
+        return Some(IdataSection::Mixed(out));
     }
     (imports.idata.size > 0).then(|| {
-        add_output_section(
+        IdataSection::Short(add_output_section(
             sections,
             b".idata",
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
@@ -105,7 +105,7 @@ fn add_idata_section<'a>(
             imports.idata.size,
             true,
             false,
-        )
+        ))
     })
 }
 
@@ -165,6 +165,7 @@ fn add_debug_section<'a>(
         record_off,
         record_size,
         guid: codeview_guid(objects, imports),
+        pdb_path: path.to_owned(),
     }))
 }
 

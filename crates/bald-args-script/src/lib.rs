@@ -52,7 +52,7 @@ pub fn read_remap_file(
 }
 
 pub struct LinkerScriptState<'a> {
-    pub sections: &'a mut Option<std::sync::Arc<bald_script_sections::Sections>>,
+    pub sections: &'a mut Option<bald_script_sections::Sections>,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
@@ -168,7 +168,7 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
         if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
         }
-        *state.sections = Some(std::sync::Arc::new(new));
+        *state.sections = Some(new);
     }
     if let Some(e) = script.entry {
         state.entry.get_or_insert(e);

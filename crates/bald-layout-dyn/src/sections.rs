@@ -23,12 +23,6 @@ impl IfuncRouting {
     }
 }
 
-pub(super) struct IfuncSections {
-    pub iplt: Option<u32>,
-    pub igot: Option<u32>,
-    pub rela_iplt: Option<u32>,
-}
-
 pub(super) struct DynamicSectionPlan {
     pub counts: DynamicRelocCounts,
     pub ifunc: IfuncRouting,
@@ -389,13 +383,9 @@ pub(super) fn configure_ifunc_sections(
     iplt: &IpltTable,
     routing: IfuncRouting,
     opts: &Options,
-) -> IfuncSections {
+) -> Option<IfuncSections> {
     if iplt.keys.is_empty() {
-        return IfuncSections {
-            iplt: None,
-            igot: None,
-            rela_iplt: None,
-        };
+        return None;
     }
 
     let count = iplt.keys.len() as u64;
@@ -422,11 +412,11 @@ pub(super) fn configure_ifunc_sections(
         outsecs[section_index as usize].size = count * rel_bytes;
         Some(section_index)
     };
-    IfuncSections {
-        iplt: Some(iplt_section),
-        igot: Some(igot_section),
+    Some(IfuncSections {
+        iplt: iplt_section,
+        igot: igot_section,
         rela_iplt,
-    }
+    })
 }
 
 pub(super) fn configure_got_section(

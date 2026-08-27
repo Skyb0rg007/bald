@@ -190,7 +190,7 @@ pub struct DiagnosticsState {
 
 #[derive(Default)]
 pub struct ScriptState {
-    pub script_sections: Option<std::sync::Arc<bald_script_sections::Sections>>,
+    pub script_sections: Option<bald_script_sections::Sections>,
     pub script_format: Option<String>,
     pub startup_file: Option<String>,
     pub output_from_script: Option<String>,

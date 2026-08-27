@@ -447,14 +447,17 @@ fn link_full_two_stage(
             None
         }
         route::PoolLifecycle::Fresh => None,
-        route::PoolLifecycle::Single => unreachable!("two-stage lifecycle cannot be single"),
+        route::PoolLifecycle::Single => {
+            anyhow::bail!("two-stage execution cannot start with a single-pool lifecycle")
+        }
     };
     timer.phase("startup");
     if matches!(fast_relink_check, FastRelinkCheck::PrecreatedPostPool) {
-        let verdict = precreated_post_pool
-            .as_ref()
-            .expect("automatic deferred bootstrap requires a precreated post pool")
-            .install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
+        let Some(post_pool) = precreated_post_pool.as_ref() else {
+            anyhow::bail!("deferred bootstrap requires a precreated post pool")
+        };
+        let verdict =
+            post_pool.install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
         if let Some(result) = complete_fast_relink(
             input_context.cache(),
             verdict,
@@ -544,9 +547,9 @@ fn link_full_two_stage(
         plan.late_post
             .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
     {
-        let speculative_pool = precreated_post_pool
-            .take()
-            .expect("late automatic route requires a precreated post pool");
+        let Some(speculative_pool) = precreated_post_pool.take() else {
+            anyhow::bail!("late post routing requires a precreated post pool")
+        };
         let speculative_workers = speculative_pool.current_num_threads();
         drop(speculative_pool);
         (
@@ -558,13 +561,13 @@ fn link_full_two_stage(
     } else {
         let (post_pool, pool_lifecycle) = match retained_bootstrap_pool {
             Some(pool) => (pool, route::PoolLifecycle::Single),
-            None => (
-                match precreated_post_pool.take() {
+            None => {
+                let post_pool = match precreated_post_pool.take() {
                     Some(pool) => pool,
                     None => build_primed_route_pool(plan.post_workers)?,
-                },
-                plan.lifecycle,
-            ),
+                };
+                (post_pool, plan.lifecycle)
+            }
         };
         (post_pool, pool_lifecycle, None, None)
     };

@@ -303,11 +303,15 @@ fn prepass_file<'link>(
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<PreFile<'link>> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
-    let mut packed_buf = (obj.sections.len() <= PACKED_SECTION_LIMIT)
-        .then(|| arena_slice_uninit::<u32>(storage, obj.sections.len()));
-    let mut wide_buf = packed_buf
-        .is_none()
-        .then(|| arena_slice_uninit::<u64>(storage, obj.sections.len()));
+    enum ActiveBuffer<'a> {
+        Packed(&'a mut [std::mem::MaybeUninit<u32>]),
+        Wide(&'a mut [std::mem::MaybeUninit<u64>]),
+    }
+    let mut active_buf = if obj.sections.len() <= PACKED_SECTION_LIMIT {
+        ActiveBuffer::Packed(arena_slice_uninit(storage, obj.sections.len()))
+    } else {
+        ActiveBuffer::Wide(arena_slice_uninit(storage, obj.sections.len()))
+    };
     let mut active_n = 0usize;
     let mut stack_exec = false;
     let mut priority_secs: Vec<u32> = Vec::new();
@@ -410,10 +414,13 @@ fn prepass_file<'link>(
             })
         };
         let code = class.packed();
-        if let Some(buf) = &mut packed_buf {
-            buf[active_n].write(((shndx as u32) << 8) | code as u32);
-        } else {
-            wide_buf.as_mut().unwrap()[active_n].write(((shndx as u64) << 8) | code as u64);
+        match &mut active_buf {
+            ActiveBuffer::Packed(buf) => {
+                buf[active_n].write(((shndx as u32) << 8) | code as u32);
+            }
+            ActiveBuffer::Wide(buf) => {
+                buf[active_n].write(((shndx as u64) << 8) | code as u64);
+            }
         }
         active_n += 1;
     }
@@ -434,13 +441,13 @@ fn prepass_file<'link>(
     };
     // SAFETY: exactly `active_n` consecutive slots were initialised above;
     // the arena owns the allocation for the duration of the link.
-    let active = if let Some(buf) = packed_buf {
-        ActiveSet::Packed(unsafe {
+    let active = match active_buf {
+        ActiveBuffer::Packed(buf) => ActiveSet::Packed(unsafe {
             std::slice::from_raw_parts(buf.as_ptr().cast::<u32>(), active_n)
-        })
-    } else {
-        let buf = wide_buf.unwrap();
-        ActiveSet::Wide(unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u64>(), active_n) })
+        }),
+        ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe {
+            std::slice::from_raw_parts(buf.as_ptr().cast::<u64>(), active_n)
+        }),
     };
     Ok(PreFile {
         active,

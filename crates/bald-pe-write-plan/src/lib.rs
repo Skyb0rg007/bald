@@ -188,6 +188,18 @@ pub struct ExportRequest {
     pub private: bool,
 }
 
+/// Export request after the ordinal-assignment phase. Downstream PE writers
+/// consume this type, so an export without an ordinal cannot reach them.
+pub struct AssignedExport {
+    pub name: String,
+    pub target: String,
+    pub forwarder: bool,
+    pub ordinal: u16,
+    pub noname: bool,
+    pub data: bool,
+    pub private: bool,
+}
+
 /// Parse the common grammar used by command-line and `.drectve` `/EXPORT:`
 /// requests. Options after a comma (`DATA`, `NONAME`, `PRIVATE`, or an
 /// ordinal) do not change which COFF definition supplies an alias's RVA.
@@ -389,6 +401,8 @@ pub struct DebugPlan {
     pub record_off: u64,
     pub record_size: u32,
     pub guid: [u8; 16],
+    /// The CodeView path validated while the debug section was planned.
+    pub pdb_path: String,
 }
 
 /// Import metadata contributed by a traditional GNU/MinGW import library.

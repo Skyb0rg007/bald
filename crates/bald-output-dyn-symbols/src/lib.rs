@@ -4,7 +4,7 @@ use bald_elf::*;
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
+use bald_layout_types::{DROPPED, DynInfo, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_resolve_types::Resolution;
 
 pub fn write_symbols(
@@ -13,12 +13,10 @@ pub fn write_symbols(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
+    dynamic: &DynInfo,
     interp_path: &str,
 ) -> Vec<Sym> {
-    let d = layout
-        .dynamic
-        .as_ref()
-        .expect("dynamic symbols without a dynamic layout");
+    let d = dynamic;
     let sec = |i: u32| &layout.outsecs[i as usize];
 
     if let Some(is) = d.interp_sec {

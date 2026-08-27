@@ -20,9 +20,9 @@ pub fn write(out: &mut [u8], layout: &Layout, debug_blobs: &[(u32, Vec<u8>)]) {
     // contents. The IRELATIVE records go in .rela.iplt for a static link
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
     // the latter is emitted in write_dynamic.
-    if let (Some(iplt_sec), Some(igot_sec)) = (layout.iplt_sec, layout.igot_sec) {
-        let iplt = &layout.outsecs[iplt_sec as usize];
-        let igot = &layout.outsecs[igot_sec as usize];
+    if let Some(sections) = layout.ifunc_sections {
+        let iplt = &layout.outsecs[sections.iplt as usize];
+        let igot = &layout.outsecs[sections.igot as usize];
         for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
             let stub_addr = iplt.addr + i as u64 * 16;
             // One slot per resolver, at the target's word size.
@@ -92,7 +92,7 @@ pub fn write(out: &mut [u8], layout: &Layout, debug_blobs: &[(u32, Vec<u8>)]) {
             let slot_off = (igot.offset + i as u64 * word) as usize;
             out[slot_off..slot_off + word as usize]
                 .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
-            if let Some(rela_sec) = layout.rela_iplt_sec {
+            if let Some(rela_sec) = sections.rela_iplt {
                 let rela = &layout.outsecs[rela_sec as usize];
                 let r = Rela {
                     r_offset: slot_addr,

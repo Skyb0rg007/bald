@@ -325,6 +325,16 @@ pub struct IpltTable {
     pub keys: Vec<GotTarget>,
 }
 
+/// Synthetic sections that always exist as a pair when a link references an
+/// IFUNC. The relocation section is absent when its records are routed into a
+/// dynamic relocation table instead.
+#[derive(Clone, Copy)]
+pub struct IfuncSections {
+    pub iplt: u32,
+    pub igot: u32,
+    pub rela_iplt: Option<u32>,
+}
+
 impl IpltTable {
     pub fn add(&mut self, key: GotTarget) {
         let n = self.keys.len() as u32;
@@ -705,9 +715,7 @@ pub struct Layout<'link> {
     /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
     /// so dynamic counting and emission need one dense load per target.
     pub global_flags: Vec<u8>,
-    pub iplt_sec: Option<u32>,
-    pub igot_sec: Option<u32>,
-    pub rela_iplt_sec: Option<u32>,
+    pub ifunc_sections: Option<IfuncSections>,
     pub dynamic: Option<DynInfo>,
     pub tls: Option<TlsInfo>,
     /// x86-64 thread pointer for the executable's TLS block: TP points just

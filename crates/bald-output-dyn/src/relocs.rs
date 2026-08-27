@@ -16,10 +16,13 @@ pub(super) fn write_iplt(out: &mut [u8], layout: &Layout, dynamic: &DynInfo) {
     if layout.iplt_resolvers.is_empty() {
         return;
     }
+    let Some(ifunc_sections) = layout.ifunc_sections else {
+        return;
+    };
     let rela_plt = &layout.outsecs[rela_plt_sec as usize];
     let word_size = layout.arch.word_size();
     let stride = if layout.arch.is_32bit() { 8 } else { 24 };
-    let igot = &layout.outsecs[layout.igot_sec.expect("ifuncs without an .igot") as usize];
+    let igot = &layout.outsecs[ifunc_sections.igot as usize];
     let mut offset = (rela_plt.offset + dynamic.plt_syms.len() as u64 * stride) as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
@@ -116,7 +119,10 @@ fn write_imports_and_ifuncs(
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
     // in `.rela.dyn`, where startup's own relocation loop finds them.
     if dynamic.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty() {
-        let igot = &layout.outsecs[layout.igot_sec.expect("ifuncs without an .igot") as usize];
+        let Some(ifunc_sections) = layout.ifunc_sections else {
+            return Ok(());
+        };
+        let igot = &layout.outsecs[ifunc_sections.igot as usize];
         let word_size = layout.arch.word_size();
         for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
             put_reloc(

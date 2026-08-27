@@ -65,18 +65,18 @@ pub fn finish_link_expanded<'link>(
     // most per-file pieces during extraction; this join assembles those pieces
     // while the other work runs. Smaller links compute the original batch here.
     // Either way, staged gc's target build never waits on the classify arm.
-    let ((discarded, phase1), gc_pre) = rayon::join(
+    let ((discarded, phase1), gc_work) = rayon::join(
         || {
             rayon::join(
                 || dedup_comdats(input_context.storage(), &files),
                 || resolve_phase1(input_context.storage(), &files, &args.wrap),
             )
         },
-        || -> Option<anyhow::Result<_>> {
+        || -> anyhow::Result<resolution::GcWork<'link>> {
             if !args.gc_sections || args.common.relocatable {
-                return None;
+                return Ok(resolution::GcWork::Disabled);
             }
-            let r = match gc_pipeline {
+            let pre = match gc_pipeline {
                 Some(pipeline) => bald_gc_pre::precompute_pipelined(
                     input_context.storage(),
                     input_context.cache(),
@@ -87,15 +87,12 @@ pub fn finish_link_expanded<'link>(
                 None => {
                     bald_gc_pre::precompute(input_context.storage(), input_context.cache(), &files)
                 }
-            };
-            Some(r)
+            }?;
+            Ok(resolution::GcWork::Ready(pre))
         },
     );
     let discarded = discarded?;
-    let gc_pre = match gc_pre {
-        Some(r) => Some(r?),
-        None => None,
-    };
+    let gc_work = gc_work?;
     // With neither section GC nor ICF, COMDAT dedup above is the last pass
     // that can discard ordinary input sections. Price that exact live set now
     // and start the sparse mapping while resolve and layout are still ahead.
@@ -148,7 +145,7 @@ pub fn finish_link_expanded<'link>(
             opts: &opts,
             phase1,
             discarded,
-            gc_pre,
+            gc_work,
         },
     )?;
     let icf_folds = post_resolution::apply(

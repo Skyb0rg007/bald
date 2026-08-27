@@ -667,9 +667,7 @@ pub fn prepare<'link>(
         abs64_sites,
         global_flags,
         dyn_info,
-        iplt_sec,
-        igot_sec,
-        rela_iplt_sec,
+        ifunc_sections,
         eh,
         eh_sec,
         eh_hdr_sec,
@@ -815,9 +813,14 @@ pub fn prepare<'link>(
     } else {
         got_addr
     };
-    let iplt_addr = iplt_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
-    let igot_addr = igot_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
-    let rela_iplt_bounds = rela_iplt_sec
+    let iplt_addr = ifunc_sections
+        .map(|sections| outsecs[sections.iplt as usize].addr)
+        .unwrap_or(0);
+    let igot_addr = ifunc_sections
+        .map(|sections| outsecs[sections.igot as usize].addr)
+        .unwrap_or(0);
+    let rela_iplt_bounds = ifunc_sections
+        .and_then(|sections| sections.rela_iplt)
         .map(|i| {
             let s = &outsecs[i as usize];
             (s.addr, s.addr + s.size)
@@ -854,9 +857,7 @@ pub fn prepare<'link>(
                 abs64_sites,
                 global_flags,
                 dyn_info,
-                iplt_sec,
-                igot_sec,
-                rela_iplt_sec,
+                ifunc_sections,
                 eh,
                 eh_sec,
                 eh_hdr_sec,

@@ -38,12 +38,20 @@ pub struct OpenPlanRequest<'a, 'link> {
 }
 
 pub struct OpenPlan {
-    pub file: Result<(std::fs::File, bool)>,
-    pub prepared_map: Option<MmapMut>,
+    pub output: Result<OpenedOutput>,
     pub jobs: Vec<Job>,
     pub spans: Vec<(u32, u32, u32)>,
     pub job_gaps: Vec<(u32, u32)>,
     pub upfront: Vec<(u64, u64)>,
+}
+
+/// Successfully opened output and the mapping state that belongs to that
+/// exact open route. A failed prepared mapping can no longer be paired with a
+/// separately successful file result by accident.
+pub struct OpenedOutput {
+    pub file: std::fs::File,
+    pub reused: bool,
+    pub prepared_map: Option<MmapMut>,
 }
 
 pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
@@ -59,14 +67,22 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
         streaming_write,
         giant_write,
     } = request;
-    let (file, prepared_map) = match prepared_output {
+    let output = match prepared_output {
         Some(prepared) => match prepared.finish() {
-            Ok((file, map)) => (Ok((file, false)), Some(map)),
-            Err(error) => (Err(error), None),
+            Ok((file, map)) => Ok(OpenedOutput {
+                file,
+                reused: false,
+                prepared_map: Some(map),
+            }),
+            Err(error) => Err(error),
         },
-        None => (open_output(path, deferred_unlinks), None),
+        None => open_output(path, deferred_unlinks).map(|(file, reused)| OpenedOutput {
+            file,
+            reused,
+            prepared_map: None,
+        }),
     };
-    let reused = matches!(&file, Ok((_, true)));
+    let reused = output.as_ref().is_ok_and(|output| output.reused);
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {
         build_jobs(
             storage,
@@ -115,8 +131,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
         }
     }
     OpenPlan {
-        file,
-        prepared_map,
+        output,
         jobs,
         spans,
         job_gaps,

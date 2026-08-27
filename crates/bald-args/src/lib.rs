@@ -140,9 +140,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState) -> Result<F
         (OrphanHandling::Place, _) => {}
         (mode, Some(sections)) if sections.insert().is_none() => {
             if mode == OrphanHandling::Discard {
-                std::sync::Arc::get_mut(sections)
-                    .expect("the script is not shared yet")
-                    .set_discard_orphans();
+                sections.set_discard_orphans();
             }
         }
         _ => diagnostics.warn(format_args!(
@@ -480,7 +478,7 @@ fn build_elf_args(
         incremental,
         print_map,
         max_page_size: z.max_page_size,
-        script_sections,
+        script_sections: script_sections.map(std::sync::Arc::new),
         script_format,
         force_common,
         unique_orphans,

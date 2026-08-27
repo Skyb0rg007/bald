@@ -1,7 +1,7 @@
 use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE};
 use bald_pe_import as import;
 use bald_pe_write_plan::{PeOptions, align_up};
-use bald_pe_write_prepare::Prepared;
+use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::write_u32;
 
 use crate::layout::ImageLayout;
@@ -63,7 +63,7 @@ fn copy_sections(file: &mut [u8], objects: &[CoffObject<'_>], prepared: &Prepare
     }
 }
 
-fn write_debug_directory(file: &mut [u8], opts: &PeOptions, prepared: &Prepared<'_>) {
+fn write_debug_directory(file: &mut [u8], _opts: &PeOptions, prepared: &Prepared<'_>) {
     let Some(debug) = &prepared.debug_plan else {
         return;
     };
@@ -81,7 +81,7 @@ fn write_debug_directory(file: &mut [u8], opts: &PeOptions, prepared: &Prepared<
     file[record..record + 4].copy_from_slice(b"RSDS");
     file[record + 4..record + 20].copy_from_slice(&debug.guid);
     write_u32(file, record + 20, 1);
-    let path = opts.pdb_path.as_deref().expect("debug plan has PDB path");
+    let path = &debug.pdb_path;
     file[record + 24..record + 24 + path.len()].copy_from_slice(path.as_bytes());
 }
 
@@ -99,9 +99,10 @@ pub fn write_imports(file: &mut [u8], prepared: &Prepared<'_>, addresses: &Impor
             );
         }
     }
-    if let Some(idata) = prepared.idata_idx {
+    if let Some(idata_section) = prepared.idata_section {
+        let idata = idata_section.index();
         let at = prepared.outsecs[idata].file_off as usize;
-        if prepared.mixed_import {
+        if matches!(idata_section, IdataSection::Mixed(_)) {
             let end = at + prepared.outsecs[idata].size as usize;
             import::write_into(
                 &prepared.idata_plan,

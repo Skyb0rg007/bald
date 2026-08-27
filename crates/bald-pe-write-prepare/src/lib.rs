@@ -36,16 +36,29 @@ pub struct Prepared<'a> {
     pub forced_imports: FxHashSet<&'a [u8]>,
     pub thunk_syms: Vec<String>,
     pub idata_plan: import::Idata,
-    pub mixed_import: bool,
-    pub export_requests: Vec<ExportRequest>,
+    pub idata_section: Option<IdataSection>,
+    pub export_requests: Vec<AssignedExport>,
     pub edata_plan: Option<export::Edata>,
     pub thunk_base: u64,
     pub text_idx: Option<usize>,
-    pub idata_idx: Option<usize>,
     pub edata_idx: Option<usize>,
     pub debug_plan: Option<DebugPlan>,
     pub arm64_range_thunks: FxHashMap<(usize, usize, usize), (usize, u64)>,
     pub order: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub enum IdataSection {
+    Short(usize),
+    Mixed(usize),
+}
+
+impl IdataSection {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Short(index) | Self::Mixed(index) => index,
+        }
+    }
 }
 
 pub fn prepare<'a>(
@@ -97,7 +110,7 @@ pub fn prepare<'a>(
         forced_imports,
         thunk_syms,
         idata: idata_plan,
-        mixed: mixed_import,
+        mixed_out: _,
     } = imports;
     let exports::ExportPlan {
         requests: export_requests,
@@ -106,7 +119,7 @@ pub fn prepare<'a>(
     let synthetics::SyntheticPlan {
         thunk_base,
         text_idx,
-        idata_idx,
+        idata_section,
         edata_idx,
         debug_plan,
         arm64_range_thunks,
@@ -134,12 +147,11 @@ pub fn prepare<'a>(
         forced_imports,
         thunk_syms,
         idata_plan,
-        mixed_import,
+        idata_section,
         export_requests,
         edata_plan,
         thunk_base,
         text_idx,
-        idata_idx,
         edata_idx,
         debug_plan,
         arm64_range_thunks,

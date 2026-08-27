@@ -3,10 +3,10 @@ use rustc_hash::FxHashMap;
 
 use bald_coff::*;
 use bald_pe_export as export;
-use bald_pe_write_plan::{ExportRequest, PeOptions, Placement, collect_exports};
+use bald_pe_write_plan::{AssignedExport, ExportRequest, PeOptions, Placement, collect_exports};
 
 pub(super) struct ExportPlan {
-    pub requests: Vec<ExportRequest>,
+    pub requests: Vec<AssignedExport>,
     pub edata: Option<export::Edata>,
 }
 
@@ -24,7 +24,7 @@ pub(super) fn plan(
         .iter()
         .map(|request| export::Entry {
             name: request.name.clone(),
-            ordinal: request.ordinal.unwrap(),
+            ordinal: request.ordinal,
             noname: request.noname,
             forwarder: request.forwarder.then(|| request.target.clone()),
         })
@@ -96,7 +96,7 @@ fn add_all_symbols(
     }
 }
 
-fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<ExportRequest>> {
+fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<AssignedExport>> {
     let mut requests: Vec<_> = requests.into_values().collect();
     requests.sort_by(|left, right| left.name.cmp(&right.name));
     let mut claimed = FxHashMap::default();
@@ -115,13 +115,27 @@ fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<Exp
     }
     // Explicit ordinals establish the upper bound; implicit exports follow in
     // lexical order, matching link.exe and LLD.
-    for request in &mut requests {
-        if request.ordinal.is_none() {
-            next_ordinal = next_ordinal
-                .checked_add(1)
-                .context("no PE export ordinals remain after explicit assignments")?;
-            request.ordinal = Some(next_ordinal);
-        }
-    }
-    Ok(requests)
+    requests
+        .into_iter()
+        .map(|request| {
+            let ordinal = match request.ordinal {
+                Some(ordinal) => ordinal,
+                None => {
+                    next_ordinal = next_ordinal
+                        .checked_add(1)
+                        .context("no PE export ordinals remain after explicit assignments")?;
+                    next_ordinal
+                }
+            };
+            Ok(AssignedExport {
+                name: request.name,
+                target: request.target,
+                forwarder: request.forwarder,
+                ordinal,
+                noname: request.noname,
+                data: request.data,
+                private: request.private,
+            })
+        })
+        .collect()
 }

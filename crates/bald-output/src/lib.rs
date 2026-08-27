@@ -630,14 +630,17 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         global_bytes: global_meta,
     } = metadata;
     let OpenPlan {
-        file: file_res,
-        prepared_map,
+        output,
         jobs,
         spans,
         job_gaps,
         upfront,
     } = open_plan;
-    let (file, reused) = file_res?;
+    let bald_output_prepare::OpenedOutput {
+        file,
+        reused,
+        prepared_map,
+    } = output?;
     // Sizes are known from the layout-gathered symbols; the tables themselves
     // are assembled directly into the output mapping below, sparing an
     // intermediate copy of half a megabyte on a large link.
