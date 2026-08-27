@@ -40,9 +40,9 @@ pub struct ElfHeaderLayout<'a> {
     pub segments: &'a [Segment],
     pub load_align: u64,
     pub relro: Option<RelroSegment>,
-    pub gnu_property_sec: Option<u32>,
+    pub gnu_property_sec: Option<OutputSectionId>,
     pub note_segments: &'a [(u64, u64, u64, u64)],
-    pub eh_hdr_sec: Option<u32>,
+    pub eh_hdr_sec: Option<OutputSectionId>,
     pub tls: Option<TlsInfo>,
     pub stack_exec: bool,
     pub stack_size: u64,
@@ -167,7 +167,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
         });
     }
     if let Some(gp) = layout.gnu_property_sec {
-        let note = &layout.outsecs[gp as usize];
+        let note = &layout.outsecs[gp.index()];
         phdrs.push(Phdr {
             p_type: PT_GNU_PROPERTY,
             p_flags: PF_R,
@@ -192,7 +192,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
         });
     }
     if let Some(hdr_sec) = layout.eh_hdr_sec {
-        let hdr = &layout.outsecs[hdr_sec as usize];
+        let hdr = &layout.outsecs[hdr_sec.index()];
         phdrs.push(Phdr {
             p_type: PT_GNU_EH_FRAME,
             p_flags: PF_R,

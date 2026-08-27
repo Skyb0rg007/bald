@@ -435,7 +435,7 @@ fn build<'link>(
         let osec = &mut bin.outsecs[sec.index()];
         osec.align = osec.align.max(8);
         osec.size = eh.size;
-        shape.eh_sec = Some(sec.get());
+        shape.eh_sec = Some(sec);
         // --no-eh-frame-hdr drops the search table and the PT_GNU_EH_FRAME
         // segment that points at it, leaving .eh_frame itself in place: an
         // image that supplies its own unwinder does not need the index, and
@@ -448,7 +448,7 @@ fn build<'link>(
             osec.align = 4;
             // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
             osec.size = 12 + eh.fde_count as u64 * 8;
-            shape.eh_hdr_sec = Some(hdr.get());
+            shape.eh_hdr_sec = Some(hdr);
         }
     }
     shape.eh = eh;

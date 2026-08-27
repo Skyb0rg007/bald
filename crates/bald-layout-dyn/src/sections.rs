@@ -5,6 +5,7 @@ use bald_elf::{
     SHT_STRTAB,
 };
 use bald_elf_abi::REL32_SIZE;
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{
     DynInfo, GlobalSet, GotEntry, GotTable, GotTarget, IPLT_ENTRY_SIZE, IfuncSections, IpltTable,
@@ -459,11 +460,11 @@ pub(super) fn configure_ifunc_sections(
         let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
         outsecs[section_index.index()].align = word;
         outsecs[section_index.index()].size = count * rel_bytes;
-        Some(section_index.get())
+        Some(section_index)
     };
     Some(IfuncSections {
-        iplt: iplt_section.get(),
-        igot: igot_section.get(),
+        iplt: iplt_section,
+        igot: igot_section,
         rela_iplt,
     })
 }
@@ -473,7 +474,7 @@ pub(super) fn configure_got_section(
     got: &GotTable,
     resolution: &Resolution,
     dynamic: bool,
-) -> Option<u32> {
+) -> Option<OutputSectionId> {
     if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() {
         return None;
     }
@@ -487,5 +488,5 @@ pub(super) fn configure_got_section(
     section.flags |= flags;
     section.align = 8;
     section.size = got.size;
-    Some(index.get())
+    Some(index)
 }

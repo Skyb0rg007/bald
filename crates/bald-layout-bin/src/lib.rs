@@ -269,7 +269,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         let osec = &mut outsecs[sec.index()];
         osec.align = 1;
         osec.size = attributes.len() as u64;
-        (Some(attributes), Some(sec.get()))
+        (Some(attributes), Some(sec))
     };
 
     // --- Merged program properties (.note.gnu.property + PT_GNU_PROPERTY).
@@ -315,7 +315,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         osec.align = 8;
         // namesz/descsz/type + "GNU\0" + 16 bytes per 4-byte property.
         osec.size = 16 + gnu_properties.len() as u64 * 16;
-        Some(s.get())
+        Some(s)
     };
 
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
@@ -327,7 +327,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // reserved space is 4-byte aligned per the ELF note format.
         osec.size = 16 + align_up(bid.len() as u64, 4);
-        Some(s.get())
+        Some(s)
     } else {
         None
     };
@@ -340,7 +340,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         osec.align = 4;
         // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
         osec.size = 16 + align_up(json.len() as u64 + 1, 4);
-        s.get()
+        s
     });
 
     // --- Android's memory-tagging note: four bytes telling the loader which
@@ -351,7 +351,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         osec.align = 4;
         // namesz/descsz/type + "Android\0" + the four-byte descriptor.
         osec.size = 12 + 8 + 4;
-        s.get()
+        s
     });
 
     // Replay every script section once here, at offset zero: an INSERT

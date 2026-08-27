@@ -10,7 +10,7 @@ use bald_elf::{
 };
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::EhFrames;
 use bald_output_apply_util::{check_i32, write32, write64};
 
@@ -99,8 +99,8 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
 pub struct EhLayout<'a, 'link> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
-    pub eh_sec: Option<u32>,
-    pub eh_hdr_sec: Option<u32>,
+    pub eh_sec: Option<OutputSectionId>,
+    pub eh_hdr_sec: Option<OutputSectionId>,
     pub eh: &'a EhFrames,
     pub values: &'a [&'link [u64]],
 }
@@ -114,7 +114,7 @@ pub fn write_eh_frame<'link>(
     let Some(eh_sec) = layout.eh_sec else {
         return Ok(());
     };
-    let osec = &layout.outsecs[eh_sec as usize];
+    let osec = &layout.outsecs[eh_sec.index()];
     let mut fde_table: Vec<(i64, i64)> = Vec::with_capacity(layout.eh.fde_count);
     // Incremental recording: remember where each FDE record landed in the
     // output so a later relink can copy a drifted FDE body (pc_range, CFI
@@ -236,7 +236,7 @@ pub fn write_eh_frame<'link>(
     let Some(hdr_sec) = layout.eh_hdr_sec else {
         return Ok(());
     };
-    let hdr = &layout.outsecs[hdr_sec as usize];
+    let hdr = &layout.outsecs[hdr_sec.index()];
     let h = hdr.offset as usize;
     out[h] = 1;
     out[h + 1] = 0x1b; // DW_EH_PE_pcrel | sdata4

@@ -60,7 +60,7 @@ pub(super) fn write_iplt(
     let rela_plt = &layout.outsecs[rela_plt_sec.index()];
     let word_size = layout.arch.word_size();
     let stride = if layout.arch.is_32bit() { 8 } else { 24 };
-    let igot = &layout.outsecs[ifunc_sections.igot as usize];
+    let igot = &layout.outsecs[ifunc_sections.igot.index()];
     let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride) as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
@@ -172,7 +172,7 @@ fn write_imports_and_ifuncs(
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
-        let igot = &layout.outsecs[ifunc_sections.igot as usize];
+        let igot = &layout.outsecs[ifunc_sections.igot.index()];
         let word_size = layout.arch.word_size();
         for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
             put_reloc(

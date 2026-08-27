@@ -396,9 +396,9 @@ pub struct IpltTable {
 /// dynamic relocation table instead.
 #[derive(Clone, Copy)]
 pub struct IfuncSections {
-    pub iplt: u32,
-    pub igot: u32,
-    pub rela_iplt: Option<u32>,
+    pub iplt: OutputSectionId,
+    pub igot: OutputSectionId,
+    pub rela_iplt: Option<OutputSectionId>,
 }
 
 impl IpltTable {
@@ -760,7 +760,7 @@ pub struct Layout<'link> {
     pub icf_folded: rustc_hash::FxHashSet<InputSectionId>,
     pub segments: Vec<Segment>,
     pub got: GotTable,
-    pub got_sec: Option<u32>,
+    pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     /// The address code means by `_GLOBAL_OFFSET_TABLE_`.
     ///
@@ -776,8 +776,8 @@ pub struct Layout<'link> {
     /// re-hashing a `GotEntry` per relocation.
     pub got_addr_off_global: Vec<u32>,
     pub eh: EhFrames,
-    pub eh_sec: Option<u32>,
-    pub eh_hdr_sec: Option<u32>,
+    pub eh_sec: Option<OutputSectionId>,
+    pub eh_hdr_sec: Option<OutputSectionId>,
     /// Fragment maps for SHF_MERGE inputs, indexed by the corresponding
     /// MERGE_SEC placement's otherwise-unused `offset` field.
     pub merge: Vec<FragMap<'link>>,
@@ -850,12 +850,12 @@ pub struct Layout<'link> {
     /// p_align for the LOAD segments: the page size normally, 1 under
     /// `-N`/`-n`, where the point is that nothing is page-separated.
     pub load_align: u64,
-    pub build_id_sec: Option<u32>,
+    pub build_id_sec: Option<OutputSectionId>,
     /// .note.package section, if --package-metadata was given, and the JSON
     /// it carries.
-    pub package_note_sec: Option<u32>,
+    pub package_note_sec: Option<OutputSectionId>,
     /// `.note.android.memtag`, when `--android-memtag-mode` asked for one.
-    pub memtag_note_sec: Option<u32>,
+    pub memtag_note_sec: Option<OutputSectionId>,
     /// The descriptor that note carries.
     pub memtag_bits: u32,
     /// `--use-android-relr-tags`.
@@ -866,10 +866,10 @@ pub struct Layout<'link> {
     /// The build-id descriptor to write into that section (kind + length).
     pub build_id: Option<bald_args_elf::BuildId>,
     /// Merged .note.gnu.property section and its (pr_type, value) contents.
-    pub gnu_property_sec: Option<u32>,
+    pub gnu_property_sec: Option<OutputSectionId>,
     pub gnu_properties: Vec<(u32, u32)>,
     /// Merged RISC-V file attributes and their synthetic output section.
-    pub riscv_attributes_sec: Option<u32>,
+    pub riscv_attributes_sec: Option<OutputSectionId>,
     pub riscv_attributes: Option<Vec<u8>>,
     /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
     pub relro_addr: u64,

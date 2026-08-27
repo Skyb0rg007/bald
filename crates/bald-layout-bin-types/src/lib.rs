@@ -36,13 +36,13 @@ pub struct Bin<'link> {
     /// section their sh_link points at: the header says so, as ld's does.
     pub link_order_targets: Vec<LinkOrderTarget>,
     pub gnu_properties: Vec<(u32, u32)>,
-    pub gnu_property_sec: Option<u32>,
+    pub gnu_property_sec: Option<OutputSectionId>,
     /// Fully merged `.riscv.attributes` payload and its synthetic section.
     pub riscv_attributes: Option<Vec<u8>>,
-    pub riscv_attributes_sec: Option<u32>,
-    pub build_id_sec: Option<u32>,
-    pub package_note_sec: Option<u32>,
-    pub memtag_note_sec: Option<u32>,
+    pub riscv_attributes_sec: Option<OutputSectionId>,
+    pub build_id_sec: Option<OutputSectionId>,
+    pub package_note_sec: Option<OutputSectionId>,
+    pub memtag_note_sec: Option<OutputSectionId>,
     pub stack_exec: bool,
     /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
     /// shape pass skip the whole-link placement scan when there is none.

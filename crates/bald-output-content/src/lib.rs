@@ -5,7 +5,7 @@ mod merge;
 
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_merge_types::MergeWriteGroup;
+use bald_layout_merge_types::{MergeWriteGroup, OutputSectionId};
 use bald_layout_types::Layout;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_patch::DigestPartial;
@@ -43,7 +43,7 @@ pub struct ContentLayout<'a, 'link> {
     merge_inputs: &'a [InputSectionId],
     merge_writes: &'a [MergeWriteGroup],
     veneers: &'a [(u64, u64)],
-    got_sec: Option<u32>,
+    got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
     notes: NoteLayout<'a>,
 }

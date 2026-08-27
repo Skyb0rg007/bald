@@ -39,12 +39,12 @@ pub struct PreparedSections<'link> {
 
 pub struct PreparedMetadata {
     pub gnu_properties: Vec<(u32, u32)>,
-    pub gnu_property_sec: Option<u32>,
+    pub gnu_property_sec: Option<OutputSectionId>,
     pub riscv_attributes: Option<Vec<u8>>,
-    pub riscv_attributes_sec: Option<u32>,
-    pub build_id_sec: Option<u32>,
-    pub package_note_sec: Option<u32>,
-    pub memtag_note_sec: Option<u32>,
+    pub riscv_attributes_sec: Option<OutputSectionId>,
+    pub build_id_sec: Option<OutputSectionId>,
+    pub package_note_sec: Option<OutputSectionId>,
+    pub memtag_note_sec: Option<OutputSectionId>,
     pub stack_exec: bool,
 }
 
@@ -56,9 +56,9 @@ pub struct PreparedSynthetic {
     pub dyn_info: Option<DynInfo>,
     pub ifunc_sections: Option<IfuncSections>,
     pub eh: EhFrames,
-    pub eh_sec: Option<u32>,
-    pub eh_hdr_sec: Option<u32>,
-    pub got_sec: Option<u32>,
+    pub eh_sec: Option<OutputSectionId>,
+    pub eh_hdr_sec: Option<OutputSectionId>,
+    pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     pub got_base: u64,
     pub iplt_addr: u64,

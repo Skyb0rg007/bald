@@ -883,7 +883,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         out,
         descriptor: layout
             .build_id_sec
-            .map(|section| layout.outsecs[section as usize].offset as usize + 16),
+            .map(|section| layout.outsecs[section.index()].offset as usize + 16),
         build_id: layout.build_id.as_ref(),
         content_partials: &content_partials,
         tail_partials: &tail_partials,

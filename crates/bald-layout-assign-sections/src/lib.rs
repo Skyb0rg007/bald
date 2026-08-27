@@ -845,7 +845,9 @@ pub fn prepare<'link>(
     // neither section. GNU ld makes this check by default and so does this;
     // --no-check-sections turns it off.
     validate_section_addresses(&outsecs, &order, opts.check_sections, opts.script)?;
-    let got_addr = got_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
+    let got_addr = got_sec
+        .map(|section| outsecs[section.index()].addr)
+        .unwrap_or(0);
     // What `_GLOBAL_OFFSET_TABLE_` names: `.got.plt` on i386 when there is
     // one, `.got` otherwise.
     let got_base = if arch == Arch::X86 {
@@ -858,15 +860,15 @@ pub fn prepare<'link>(
         got_addr
     };
     let iplt_addr = ifunc_sections
-        .map(|sections| outsecs[sections.iplt as usize].addr)
+        .map(|sections| outsecs[sections.iplt.index()].addr)
         .unwrap_or(0);
     let igot_addr = ifunc_sections
-        .map(|sections| outsecs[sections.igot as usize].addr)
+        .map(|sections| outsecs[sections.igot.index()].addr)
         .unwrap_or(0);
     let rela_iplt_bounds = ifunc_sections
         .and_then(|sections| sections.rela_iplt)
-        .map(|i| {
-            let s = &outsecs[i as usize];
+        .map(|section| {
+            let s = &outsecs[section.index()];
             (s.addr, s.addr + s.size)
         })
         .unwrap_or((0, 0));

@@ -360,7 +360,7 @@ fn write_i386_addends(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Result<(
 
 fn write_synthetic_sections(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     if let Some(section) = context.bin.gnu_property_sec {
-        let offset = context.layout.sections[section as usize] as usize;
+        let offset = context.layout.sections[section.index()] as usize;
         out[offset..offset + 4].copy_from_slice(&4u32.to_le_bytes());
         out[offset + 4..offset + 8]
             .copy_from_slice(&(context.bin.gnu_properties.len() as u32 * 16).to_le_bytes());
@@ -377,7 +377,7 @@ fn write_synthetic_sections(context: &EmitContext<'_, '_>, out: &mut [u8]) {
         context.bin.riscv_attributes_sec,
         &context.bin.riscv_attributes,
     ) {
-        let offset = context.layout.sections[section as usize] as usize;
+        let offset = context.layout.sections[section.index()] as usize;
         out[offset..offset + attributes.len()].copy_from_slice(attributes);
     }
 }

@@ -14,6 +14,7 @@ use bald_input_types::{FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_scan::ScanPre;
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_options::Options;
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable, Placement};
@@ -40,9 +41,9 @@ pub struct DynShape {
     pub dyn_info: Option<DynInfo>,
     pub ifunc_sections: Option<IfuncSections>,
     pub eh: EhFrames,
-    pub eh_sec: Option<u32>,
-    pub eh_hdr_sec: Option<u32>,
-    pub got_sec: Option<u32>,
+    pub eh_sec: Option<OutputSectionId>,
+    pub eh_hdr_sec: Option<OutputSectionId>,
+    pub got_sec: Option<OutputSectionId>,
 }
 
 struct RelrPolicy {

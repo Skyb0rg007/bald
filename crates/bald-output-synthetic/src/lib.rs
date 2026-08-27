@@ -5,7 +5,7 @@ use bald_elf::{
     NT_GNU_PROPERTY_TYPE_0,
 };
 use bald_elf_abi::{REL32_SIZE, Rel32, Rela};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::IfuncSections;
 use bald_output_apply_util::write32;
 use bald_output_build::align_up;
@@ -30,11 +30,11 @@ pub struct VeneerLayout<'a> {
 #[derive(Clone, Copy)]
 pub struct NoteLayout<'a> {
     pub outsecs: &'a [OutputSection],
-    pub gnu_property: Option<(u32, &'a [(u32, u32)])>,
-    pub riscv_attributes: Option<(u32, &'a [u8])>,
-    pub package: Option<(u32, &'a str)>,
-    pub memtag: Option<(u32, u32)>,
-    pub build_id: Option<(u32, usize)>,
+    pub gnu_property: Option<(OutputSectionId, &'a [(u32, u32)])>,
+    pub riscv_attributes: Option<(OutputSectionId, &'a [u8])>,
+    pub package: Option<(OutputSectionId, &'a str)>,
+    pub memtag: Option<(OutputSectionId, u32)>,
+    pub build_id: Option<(OutputSectionId, usize)>,
 }
 
 pub fn write(
@@ -69,8 +69,8 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) {
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
     // the latter is emitted in write_dynamic.
     let sections = layout.sections;
-    let iplt = &layout.outsecs[sections.iplt as usize];
-    let igot = &layout.outsecs[sections.igot as usize];
+    let iplt = &layout.outsecs[sections.iplt.index()];
+    let igot = &layout.outsecs[sections.igot.index()];
     for (i, &resolver) in layout.resolvers.iter().enumerate() {
         let stub_addr = iplt.addr + i as u64 * 16;
         // One slot per resolver, at the target's word size.
@@ -141,7 +141,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) {
         out[slot_off..slot_off + word as usize]
             .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
         if let Some(rela_sec) = sections.rela_iplt {
-            let rela = &layout.outsecs[rela_sec as usize];
+            let rela = &layout.outsecs[rela_sec.index()];
             let r = Rela {
                 r_offset: slot_addr,
                 r_info: layout.arch.r_irelative() as u64,
@@ -190,7 +190,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
 fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     // --- Merged .note.gnu.property contents.
     if let Some((gp, properties)) = layout.gnu_property {
-        let o = layout.outsecs[gp as usize].offset as usize;
+        let o = layout.outsecs[gp.index()].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
         write32(out, o + 4, properties.len() as u32 * 16); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
@@ -203,14 +203,14 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
         }
     }
     if let Some((sec, attributes)) = layout.riscv_attributes {
-        let offset = layout.outsecs[sec as usize].offset as usize;
+        let offset = layout.outsecs[sec.index()].offset as usize;
         out[offset..offset + attributes.len()].copy_from_slice(attributes);
     }
 
     // --- Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
     if let Some((pn, json)) = layout.package {
-        let o = layout.outsecs[pn as usize].offset as usize;
+        let o = layout.outsecs[pn.index()].offset as usize;
         write32(out, o, 4); // namesz "FDO\0"
         // ld rounds the descriptor size up to the note's 4-byte padding
         // rather than reporting the string's own length; readers take
@@ -224,7 +224,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     // --- Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
     if let Some((mt, memtag_bits)) = layout.memtag {
-        let o = layout.outsecs[mt as usize].offset as usize;
+        let o = layout.outsecs[mt.index()].offset as usize;
         write32(out, o, 8); // namesz "Android\0"
         write32(out, o + 4, 4); // descsz
         write32(out, o + 8, NT_ANDROID_TYPE_MEMTAG);
@@ -234,7 +234,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
 
     // --- Build-ID note header (descriptor filled after the file is complete).
     if let Some((bi, len)) = layout.build_id {
-        let o = layout.outsecs[bi as usize].offset as usize;
+        let o = layout.outsecs[bi.index()].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
         write32(out, o + 4, len as u32); // descsz
         write32(out, o + 8, NT_GNU_BUILD_ID); // type
