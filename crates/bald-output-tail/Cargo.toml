@@ -10,5 +10,6 @@ rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-parallel-write = { path = "../bald-parallel-write" }

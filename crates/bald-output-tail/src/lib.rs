@@ -4,11 +4,23 @@ use rayon::prelude::*;
 
 use bald_elf::*;
 use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
-use bald_layout_types::{Layout, SymChunk, sym_size};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::{SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
+#[derive(Clone, Copy)]
+pub struct TailLayout<'a> {
+    pub arch: Arch,
+    pub outsecs: &'a [OutputSection],
+    pub order: &'a [u32],
+    pub emit_relocs: &'a [(u32, u32, Vec<Rela>)],
+    pub link_order_targets: &'a [(u32, u32)],
+    pub verneed_count: u32,
+    pub verdef_count: u32,
+}
+
 pub struct TailRequest<'a, 'link> {
-    pub layout: &'a Layout<'link>,
+    pub layout: TailLayout<'a>,
     pub local_chunks: &'a [SymChunk<'link>],
     pub global_syms: &'a [(Sym, &'link [u8])],
     pub local_meta: &'a [usize],
@@ -244,23 +256,9 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
                 SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
                 // sh_info = number of Verneed entries.
-                SHT_GNU_VERNEED => (
-                    dynstr_shndx,
-                    layout
-                        .dynamic
-                        .as_ref()
-                        .map_or(0, |d| d.verneeds.len() as u32),
-                    0,
-                ),
+                SHT_GNU_VERNEED => (dynstr_shndx, layout.verneed_count, 0),
                 // sh_info = number of Verdef entries.
-                SHT_GNU_VERDEF => (
-                    dynstr_shndx,
-                    layout
-                        .dynamic
-                        .as_ref()
-                        .map_or(0, |d| d.verdefs.len() as u32),
-                    0,
-                ),
+                SHT_GNU_VERDEF => (dynstr_shndx, layout.verdef_count, 0),
                 // The arrays are tables of pointers, and ld says so:
                 // an entry size of 8 is what a reader uses to walk one.
                 SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, 8),

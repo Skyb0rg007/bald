@@ -9,7 +9,6 @@ use std::path::Path;
 
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
-use bald_layout_types::Layout;
 use bald_output_apply_types::Job;
 use bald_output_build::{JobLayout, build_jobs};
 use bald_output_io::{DeferredUnlinks, LayoutPrepopulate, open_output};
@@ -30,7 +29,8 @@ pub struct OpenPlanRequest<'a, 'link> {
     pub cache: bald_input_cache_state::CacheRef<'link>,
     pub path: &'a Path,
     pub files: &'a [FileRef<'link>],
-    pub layout: &'a Layout<'link>,
+    pub job_layout: JobLayout<'a, 'link>,
+    pub file_data_end: u64,
     pub prepared_output: Option<LayoutPrepopulate>,
     pub ordered_chunk_bytes: Option<u64>,
     pub streaming_write: bool,
@@ -61,7 +61,8 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
         cache,
         path,
         files,
-        layout,
+        job_layout,
+        file_data_end,
         prepared_output,
         ordered_chunk_bytes,
         streaming_write,
@@ -88,12 +89,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
             storage,
             cache,
             files,
-            JobLayout {
-                outsecs: &layout.outsecs,
-                placements: &layout.placements,
-                icf_folded: &layout.icf_folded,
-                deletions: &layout.deletions,
-            },
+            job_layout,
             true,
             streaming_write && !giant_write,
         )
@@ -110,7 +106,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
             section_jobs.sort_unstable_by_key(|job| job.out_off);
         }
         if reused {
-            let output = &layout.outsecs[section as usize];
+            let output = &job_layout.outsecs[section as usize];
             let mut previous_end = output.offset;
             for job in section_jobs.iter() {
                 job_gaps.push(((job.out_off - previous_end) as u32, 0));
@@ -125,14 +121,14 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
     if reused {
         let mut cursor = 0;
         for &(section, _, _) in &spans {
-            let output = &layout.outsecs[section as usize];
+            let output = &job_layout.outsecs[section as usize];
             if output.offset > cursor {
                 upfront.push((cursor, output.offset));
             }
             cursor = cursor.max(output.offset + output.size);
         }
-        if layout.file_data_end > cursor {
-            upfront.push((cursor, layout.file_data_end));
+        if file_data_end > cursor {
+            upfront.push((cursor, file_data_end));
         }
     }
     OpenPlan {

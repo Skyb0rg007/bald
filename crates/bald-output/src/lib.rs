@@ -434,7 +434,21 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let tail_side = || {
         bald_output_tail::write_tail(
             bald_output_tail::TailRequest {
-                layout,
+                layout: bald_output_tail::TailLayout {
+                    arch: layout.arch,
+                    outsecs: &layout.outsecs,
+                    order: &layout.order,
+                    emit_relocs: &layout.emit_relocs,
+                    link_order_targets: &layout.link_order_targets,
+                    verneed_count: layout
+                        .dynamic
+                        .as_ref()
+                        .map_or(0, |dynamic| dynamic.verneeds.len() as u32),
+                    verdef_count: layout
+                        .dynamic
+                        .as_ref()
+                        .map_or(0, |dynamic| dynamic.verdefs.len() as u32),
+                },
                 local_chunks: &layout.symtab.local_chunks,
                 global_syms: &layout.symtab.global_syms,
                 local_meta,
@@ -695,7 +709,13 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
                 cache,
                 path,
                 files,
-                layout,
+                job_layout: bald_output_build::JobLayout {
+                    outsecs: &layout.outsecs,
+                    placements: &layout.placements,
+                    icf_folded: &layout.icf_folded,
+                    deletions: &layout.deletions,
+                },
+                file_data_end: layout.file_data_end,
                 prepared_output,
                 ordered_chunk_bytes,
                 streaming_write,
