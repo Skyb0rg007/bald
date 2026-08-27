@@ -404,8 +404,11 @@ fn main() {
                 }
                 std::process::exit(1);
             }
-            if let Some(fd) = done_fd {
-                subprocess::notify_parent(fd);
+            if let Some(fd) = done_fd
+                && let Err(e) = subprocess::notify_parent(fd)
+            {
+                eprintln!("bald: cannot signal completed link: {e}");
+                std::process::exit(1);
             }
             // Delete the renamed-aside previous output only AFTER the parent
             // is released: evicting its pages zeroes them on kernels with

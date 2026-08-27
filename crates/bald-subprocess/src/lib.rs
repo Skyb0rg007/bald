@@ -71,24 +71,49 @@ pub fn fork_early_exit() -> Option<i32> {
 
 /// Signal the waiting parent that the output file is complete.
 #[cfg(unix)]
-pub fn notify_parent(fd: i32) {
+pub fn notify_parent(fd: i32) -> std::io::Result<()> {
     // A caller that captures linker output waits for EOF on these pipes as
     // well as for the parent PID. Leaving the teardown child holding them
     // open silently defeats early exit in Cargo and benchmark harnesses that
     // collect diagnostics. Flush first so -M and any successful-link output
     // are complete, then release the descriptors after the success byte.
     use std::io::Write as _;
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
-    unsafe {
+
+    let result = (|| {
+        std::io::stdout().flush()?;
+        std::io::stderr().flush()?;
         let byte = 1u8;
-        while libc::write(fd, (&raw const byte).cast(), 1) < 0 && errno() == libc::EINTR {}
+        loop {
+            let written = unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
+            if written == 1 {
+                break Ok(());
+            }
+            if written < 0 && errno() == libc::EINTR {
+                continue;
+            }
+            break Err(if written < 0 {
+                std::io::Error::last_os_error()
+            } else {
+                std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "failed to signal linker completion",
+                )
+            });
+        }
+    })();
+    unsafe {
         libc::close(fd);
+    }
+    result?;
+    unsafe {
         libc::close(libc::STDOUT_FILENO);
         libc::close(libc::STDERR_FILENO);
     }
+    Ok(())
 }
 
 #[cfg(windows)]
 #[inline]
-pub fn notify_parent(_fd: i32) {}
+pub fn notify_parent(_fd: i32) -> std::io::Result<()> {
+    Ok(())
+}
