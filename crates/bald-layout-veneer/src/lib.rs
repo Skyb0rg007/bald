@@ -25,14 +25,15 @@ use std::collections::BTreeMap;
 use bald_elf::*;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
-use bald_layout_types::*;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::{DEFERRED_VALUE, DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
 
 /// The main executable output section (`.text`) — where islands are placed.
-pub fn text_sec(layout: &Layout) -> Option<u32> {
-    layout
-        .outsecs
+pub fn text_sec(outsecs: &[OutputSection]) -> Option<u32> {
+    outsecs
         .iter()
         .position(|s| s.name.as_ref() == b".text" && s.flags & SHF_EXECINSTR != 0)
         .map(|i| i as u32)
@@ -45,9 +46,20 @@ pub struct OutOfRange {
     pub target: u64,
 }
 
+#[derive(Clone, Copy)]
+pub struct VeneerLayout<'view, 'link> {
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    pub values: &'view [&'link [u64]],
+}
+
 /// Find every CALL26/JUMP26 whose resolved target is beyond `range` of the
 /// branch instruction. Reads the already-assigned addresses in `layout`.
-pub fn scan(files: &[FileRef], layout: &Layout, range: i64) -> anyhow::Result<Vec<OutOfRange>> {
+pub fn scan(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    range: i64,
+) -> anyhow::Result<Vec<OutOfRange>> {
     let mut oor = Vec::new();
     for (file_idx, obj) in files.iter().enumerate() {
         let placements = &layout.placements[file_idx];
@@ -89,16 +101,20 @@ pub fn scan(files: &[FileRef], layout: &Layout, range: i64) -> anyhow::Result<Ve
 /// a function). Keeping them all means each island holds only the few veneers
 /// for branches nearest it, so island sizes stay small and stable — which is
 /// what lets the fixpoint converge.
-pub fn candidates(layout: &Layout, text: u32, _range: i64) -> Vec<u64> {
+pub fn candidates(
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+    text: u32,
+) -> Vec<u64> {
     let mut bounds: Vec<u64> = Vec::new();
-    for placements in &layout.placements {
+    for placements in placements {
         for p in placements.iter() {
             if p.out_sec == text {
                 bounds.push(p.offset);
             }
         }
     }
-    bounds.push(layout.outsecs[text as usize].size); // end-of-text boundary
+    bounds.push(outsecs[text as usize].size); // end-of-text boundary
     bounds.sort_unstable();
     bounds.dedup();
     bounds
@@ -164,7 +180,7 @@ pub struct Route {
 /// ever grows; a slot it stops using is simply left unwritten).
 pub fn route(
     files: &[FileRef],
-    layout: &Layout,
+    layout: VeneerLayout<'_, '_>,
     range: i64,
     text: u32,
     positions: &[u64],
@@ -205,14 +221,14 @@ pub fn route(
 /// in principle, push a stub past the range the base check reserved for it);
 /// a violation is reported rather than silently emitting a broken branch.
 pub fn finalize(
-    layout: &mut Layout,
-    text: u32,
+    text_addr: u64,
+    veneers: &mut Vec<(u64, u64)>,
+    veneer_route: &mut FxHashMap<u64, u64>,
     positions: &[u64],
     counts: &[usize],
     route: &Route,
     range: i64,
 ) -> anyhow::Result<()> {
-    let text_addr = layout.outsecs[text as usize].addr;
     // Address with the island sizes the layout was actually built with (which
     // may exceed the routed demand — unused slots are just left as traps).
     let addrs: Vec<u64> = (0..positions.len())
@@ -227,7 +243,7 @@ pub fn finalize(
     }
     for m in &slots {
         for (&target, &addr) in m {
-            layout.veneers.push((addr, target));
+            veneers.push((addr, target));
         }
     }
     for &(site, i, target) in &route.routes {
@@ -239,7 +255,7 @@ pub fn finalize(
                  {site:#x} (thunk island overfull)"
             );
         }
-        layout.veneer_route.insert(site, addr);
+        veneer_route.insert(site, addr);
     }
     Ok(())
 }

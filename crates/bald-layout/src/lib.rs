@@ -128,7 +128,17 @@ fn compute_inner<'link>(
         return Ok(layout);
     }
     let range = opts.aarch64_branch_range;
-    if veneer::scan(files, &layout, range)?.is_empty() {
+    if veneer::scan(
+        files,
+        veneer::VeneerLayout {
+            outsecs: &layout.outsecs,
+            placements: &layout.placements,
+            values: &layout.values,
+        },
+        range,
+    )?
+    .is_empty()
+    {
         return Ok(layout);
     }
 
@@ -136,11 +146,11 @@ fn compute_inner<'link>(
     // through .text and grow them until the routing stabilizes. Islands only
     // ever gain slots, so this converges; the bound guards against a
     // pathological non-convergence.
-    let Some(text) = veneer::text_sec(&layout) else {
+    let Some(text) = veneer::text_sec(&layout.outsecs) else {
         // No .text to host islands — re-run so the scan reports the branch.
         return Ok(layout);
     };
-    let positions = veneer::candidates(&layout, text, range);
+    let positions = veneer::candidates(&layout.outsecs, &layout.placements, text);
     let mut counts = vec![0usize; positions.len()];
     // Grow island sizes monotonically (elementwise max) until a build already
     // covers every routed branch. Monotonic growth guarantees convergence in
@@ -161,13 +171,32 @@ fn compute_inner<'link>(
             None,
             relr_size_hint,
         )?;
-        let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
+        let r = veneer::route(
+            files,
+            veneer::VeneerLayout {
+                outsecs: &layout.outsecs,
+                placements: &layout.placements,
+                values: &layout.values,
+            },
+            range,
+            text,
+            &positions,
+            &counts,
+        )?;
         if r.counts
             .iter()
             .zip(&counts)
             .all(|(routed, built)| routed <= built)
         {
-            veneer::finalize(&mut layout, text, &positions, &counts, &r, range)?;
+            veneer::finalize(
+                layout.outsecs[text as usize].addr,
+                &mut layout.veneers,
+                &mut layout.veneer_route,
+                &positions,
+                &counts,
+                &r,
+                range,
+            )?;
             return Ok(layout);
         }
         for (c, routed) in counts.iter_mut().zip(&r.counts) {
