@@ -52,18 +52,19 @@ struct RelrPolicy {
 impl RelrPolicy {
     fn determine(
         dsos: &[bald_dynamic::SharedObject],
-        opts: &Options,
+        pack_relative_relocs: bool,
+        shared: bool,
         pic: bool,
         size_hint: u64,
     ) -> Self {
-        let needs_marker = opts.pack_relative_relocs && pic && (opts.shared || !dsos.is_empty());
+        let needs_marker = pack_relative_relocs && pic && (shared || !dsos.is_empty());
         let provider = needs_marker
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
             .flatten()
             .map(|index| index as u32);
         Self {
             provider,
-            enabled: opts.pack_relative_relocs && pic && (!needs_marker || provider.is_some()),
+            enabled: pack_relative_relocs && pic && (!needs_marker || provider.is_some()),
             size_hint,
         }
     }
@@ -80,7 +81,13 @@ pub fn build_dynamic_shape(
     pre: Option<ScanPre>,
 ) -> Result<DynShape> {
     let pic = opts.pie || opts.shared;
-    let relr = RelrPolicy::determine(dsos, opts, pic, relr_size_hint);
+    let relr = RelrPolicy::determine(
+        dsos,
+        opts.pack_relative_relocs,
+        opts.shared,
+        pic,
+        relr_size_hint,
+    );
     let scan_options = bald_layout_dyn_scan::ScanOptions {
         arch: opts.arch,
         pie: opts.pie,
@@ -119,61 +126,62 @@ pub fn build_dynamic_shape(
         pre,
     )?;
 
-    let mut dyn_info = if dynamic_sections_disabled(dsos, opts) {
-        None
-    } else {
-        let selection = bald_layout_dyn_select::select_dynamic_inputs(
-            files,
-            dsos,
-            resolution,
-            bald_layout_dyn_select::SelectionOptions {
-                order: bald_layout_dyn_select::InputOrder {
-                    positional: opts.positional_input_order,
-                    file_positions: opts.file_input_indices,
-                    dso_positions: opts.dso_input_indices,
-                },
-                unresolved: bald_layout_dyn_select::UnresolvedPolicy {
-                    shared: opts.shared,
-                    no_undefined: opts.no_undefined,
-                    unresolved: opts.unresolved,
-                    allow_shlib_undefined: opts.allow_shlib_undefined,
-                },
-            },
-            &import_flags,
-            &import_order,
-            &naked_dynamic_imports,
-        )?;
-        Some(bald_layout_dyn_info::build_dyn_info(
-            bald_layout_dyn_info::DynInfoRequest {
+    let mut dyn_info =
+        if dynamic_sections_disabled(!dsos.is_empty(), opts.shared, opts.pie, opts.script) {
+            None
+        } else {
+            let selection = bald_layout_dyn_select::select_dynamic_inputs(
                 files,
                 dsos,
                 resolution,
-                outsecs,
-                options: bald_layout_dyn_info::DynInfoOptions {
-                    arch: opts.arch,
-                    shared: opts.shared,
-                    export_dynamic: opts.export_dynamic,
-                    hash_style: opts.hash_style,
-                    soname: opts.soname,
-                    output_basename: opts.output_basename,
-                    rpath: opts.rpath,
-                    audit: opts.audit.as_deref(),
-                    depaudit: opts.depaudit.as_deref(),
-                    filter: opts.filter,
-                    auxiliary: opts.auxiliary,
-                    version_script: opts.version_script,
+                bald_layout_dyn_select::SelectionOptions {
+                    order: bald_layout_dyn_select::InputOrder {
+                        positional: opts.positional_input_order,
+                        file_positions: opts.file_input_indices,
+                        dso_positions: opts.dso_input_indices,
+                    },
+                    unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                        shared: opts.shared,
+                        no_undefined: opts.no_undefined,
+                        unresolved: opts.unresolved,
+                        allow_shlib_undefined: opts.allow_shlib_undefined,
+                    },
                 },
-                import_flags: &import_flags,
-                import_order: &import_order,
-                exports,
-                export_node,
-                explicit_ver,
-                preemptible: &preemptible,
-                selection,
-                relr_provider: relr.provider,
-            },
-        )?)
-    };
+                &import_flags,
+                &import_order,
+                &naked_dynamic_imports,
+            )?;
+            Some(bald_layout_dyn_info::build_dyn_info(
+                bald_layout_dyn_info::DynInfoRequest {
+                    files,
+                    dsos,
+                    resolution,
+                    outsecs,
+                    options: bald_layout_dyn_info::DynInfoOptions {
+                        arch: opts.arch,
+                        shared: opts.shared,
+                        export_dynamic: opts.export_dynamic,
+                        hash_style: opts.hash_style,
+                        soname: opts.soname,
+                        output_basename: opts.output_basename,
+                        rpath: opts.rpath,
+                        audit: opts.audit.as_deref(),
+                        depaudit: opts.depaudit.as_deref(),
+                        filter: opts.filter,
+                        auxiliary: opts.auxiliary,
+                        version_script: opts.version_script,
+                    },
+                    import_flags: &import_flags,
+                    import_order: &import_order,
+                    exports,
+                    export_node,
+                    explicit_ver,
+                    preemptible: &preemptible,
+                    selection,
+                    relr_provider: relr.provider,
+                },
+            )?)
+        };
 
     finalize_global_flags(
         files,
@@ -244,13 +252,18 @@ pub fn build_dynamic_shape(
     })
 }
 
-fn dynamic_sections_disabled(dsos: &[bald_dynamic::SharedObject], opts: &Options) -> bool {
-    let discarded_by_script = opts.script.is_some_and(|script| {
+fn dynamic_sections_disabled(
+    has_dsos: bool,
+    shared: bool,
+    pie: bool,
+    script: Option<&bald_script_sections::Sections>,
+) -> bool {
+    let discarded_by_script = script.is_some_and(|script| {
         script.insert().is_none()
             && script.place("", b".dynamic", SHF_ALLOC | SHF_WRITE)
                 == Some(bald_script_sections::Place::Discard)
     });
-    (!opts.shared && !opts.pie && dsos.is_empty()) || discarded_by_script
+    (!shared && !pie && !has_dsos) || discarded_by_script
 }
 
 #[cfg(test)]
