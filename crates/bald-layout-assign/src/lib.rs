@@ -150,12 +150,12 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
         let iplt = &self.layout.synthetic.iplt;
         let emitted = match global.def {
             Definition::Section(reference) => {
-                let object = &self.files[reference.file as usize];
-                let symbol = &object.symbols[reference.sym as usize];
+                let object = &self.files[reference.file.index()];
+                let symbol = &object.symbols[reference.sym.index()];
                 let placed = object
-                    .sym_real_shndx(reference.sym as usize)
+                    .sym_real_shndx(reference.sym.index())
                     .and_then(|index| {
-                        placements[reference.file as usize]
+                        placements[reference.file.index()]
                             .get(index as usize)
                             .map(|placement| (index, placement))
                     });
@@ -167,8 +167,8 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 }
                 global.value = section_sym_value(
                     object,
-                    reference.file,
-                    reference.sym as usize,
+                    reference.file.get(),
+                    reference.sym.index(),
                     placed,
                     outsecs,
                     merge,
@@ -220,7 +220,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                             st_size: symbol.st_size,
                         },
                         global.name,
-                        Some((reference.file, reference.sym)),
+                        Some((reference.file.get(), reference.sym.get())),
                     ))
                 }
             }
@@ -369,14 +369,14 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
         global: &mut bald_resolve_types::Global<'link>,
     ) -> Result<Option<FastGlobalOut<'link>>> {
         if let Definition::Section(reference) = global.def {
-            let object = &self.files[reference.file as usize];
-            let symbol = &object.symbols[reference.sym as usize];
+            let object = &self.files[reference.file.index()];
+            let symbol = &object.symbols[reference.sym.index()];
             let shndx = symbol.st_shndx;
             if shndx != SHN_UNDEF
                 && shndx < SHN_LORESERVE
                 && symbol.sym_type() != STT_GNU_IFUNC
                 && let Some(placement) =
-                    self.layout.sections.placements[reference.file as usize].get(shndx as usize)
+                    self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec < MERGE_SEC
             {
                 global.value = self.layout.sections.outsecs[placement.out_sec as usize].addr

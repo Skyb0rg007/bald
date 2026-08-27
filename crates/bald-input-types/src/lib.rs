@@ -4,6 +4,44 @@ use bald_elf::*;
 use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{c_str, c_str_hash, c_str_hash2};
 
+macro_rules! index_type {
+    ($name:ident, $description:literal) => {
+        #[doc = $description]
+        #[repr(transparent)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(u32);
+
+        impl $name {
+            #[inline]
+            pub const fn from_u32(value: u32) -> Self {
+                Self(value)
+            }
+
+            #[inline]
+            pub fn from_usize(value: usize) -> Self {
+                debug_assert!(u32::try_from(value).is_ok());
+                Self(value as u32)
+            }
+
+            #[inline]
+            pub const fn get(self) -> u32 {
+                self.0
+            }
+
+            #[inline]
+            pub const fn index(self) -> usize {
+                self.0 as usize
+            }
+        }
+    };
+}
+
+index_type!(FileId, "Index of a regular input file within one link.");
+index_type!(SymbolId, "Index of a symbol within one input file.");
+
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
+
 /// Merge RISC-V processor flags according to the ELF psABI. Capability bits
 /// accumulate, while fields that select an incompatible calling convention
 /// must match. Unknown bits are deliberately treated as ABI selectors: until

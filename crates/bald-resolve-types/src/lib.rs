@@ -16,6 +16,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
+use bald_input_types::{FileId, SymbolId};
 
 /// Number of interning shards. Global symbol resolution partitions names into
 /// this many independent shards by deterministic name route, so shards
@@ -62,8 +63,8 @@ pub fn shard_of_hash(h: u64) -> usize {
 
 #[derive(Clone, Copy, Debug)]
 pub struct SymRef {
-    pub file: u32,
-    pub sym: u32,
+    pub file: FileId,
+    pub sym: SymbolId,
 }
 
 #[derive(Clone, Copy, Debug)]

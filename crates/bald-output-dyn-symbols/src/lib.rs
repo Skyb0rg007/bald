@@ -109,13 +109,13 @@ pub fn write_symbols<'link>(
                 ((bind << 4) | sym_type, shndx, size, value)
             }
             bald_resolve_types::Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
-                let eff = obj.sym_shndx(r.sym as usize);
+                let obj = &files[r.file.index()];
+                let sym = &obj.symbols[r.sym.index()];
+                let eff = obj.sym_shndx(r.sym.index());
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
-                    let p = &layout.placements[r.file as usize][eff as usize];
+                    let p = &layout.placements[r.file.index()][eff as usize];
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         SHN_ABS
                     } else if p.out_sec == MERGE_SEC {
@@ -166,7 +166,7 @@ pub fn write_symbols<'link>(
         // Resolution already merged declaration visibility at the winner.
         let st_other = g.visibility();
         if recording && let bald_resolve_types::Definition::Section(r) = g.def {
-            dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
+            dynsym_slots[r.file.index()].push((r.sym.get(), dynsyms.len() as u32));
         }
         dynsyms.push(Sym {
             st_name: name_off,

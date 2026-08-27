@@ -104,7 +104,7 @@ pub fn scan_prepare(
                         matches!(g.def, Definition::Common { .. }) || {
                             match g.def {
                                 Definition::Section(r) => {
-                                    files[r.file as usize].symbols[r.sym as usize].sym_type()
+                                    files[r.file.index()].symbols[r.sym.index()].sym_type()
                                         == STT_OBJECT
                                 }
                                 _ => false,
@@ -118,7 +118,7 @@ pub fn scan_prepare(
 
             match g.def {
                 Definition::Section(r) => {
-                    let obj = &files[r.file as usize];
+                    let obj = &files[r.file.index()];
                     // --exclude-libs: definitions pulled from the named
                     // archives are treated as hidden for export purposes.
                     // After LTO the defining file is the plugin's own object,
@@ -273,7 +273,7 @@ pub fn scan_prepare(
             let g = &resolution.globals[gidx as usize];
             let exported_vis = match g.def {
                 Definition::Section(r) => {
-                    let obj = &files[r.file as usize];
+                    let obj = &files[r.file.index()];
                     !archive_member_is_excluded(obj.name, exclude_libs)
                         && matches!(g.visibility(), 0 | 3)
                 }
@@ -393,7 +393,7 @@ pub fn scan_prepare(
         let classify = |&gidx: &u32| {
             let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
                 Definition::Section(r) => {
-                    let s = &files[r.file as usize].symbols[r.sym as usize];
+                    let s = &files[r.file.index()].symbols[r.sym.index()];
                     (
                         s.sym_type() == STT_GNU_IFUNC,
                         resolution.globals[gidx as usize].visibility() == 3,
@@ -413,7 +413,7 @@ pub fn scan_prepare(
             // COMMON — not merely "everything that is not a function".
             let is_data = match resolution.globals[gidx as usize].def {
                 Definition::Section(r) => {
-                    files[r.file as usize].symbols[r.sym as usize].sym_type() == STT_OBJECT
+                    files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT
                 }
                 Definition::Common { .. } => true,
                 _ => false,

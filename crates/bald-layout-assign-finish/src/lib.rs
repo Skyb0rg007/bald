@@ -135,7 +135,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         .map(|key| -> Result<u64> {
             let (file, sym_idx) = match *key {
                 GotTarget::Global(gidx) => match resolution.globals[gidx as usize].def {
-                    bald_resolve_types::Definition::Section(r) => (r.file, r.sym),
+                    bald_resolve_types::Definition::Section(r) => (r.file.get(), r.sym.get()),
                     _ => bail!("ifunc symbol without a definition"),
                 },
                 GotTarget::Local(f, s) => (f, s),

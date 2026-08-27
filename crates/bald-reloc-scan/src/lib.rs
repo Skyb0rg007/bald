@@ -209,7 +209,7 @@ fn ifunc_target(
     if i >= obj.first_global {
         let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
         if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx as usize].def {
-            let def = &files[r.file as usize].symbols[r.sym as usize];
+            let def = &files[r.file.index()].symbols[r.sym.index()];
             if def.sym_type() == STT_GNU_IFUNC {
                 return Some(GotTarget::Global(gidx));
             }

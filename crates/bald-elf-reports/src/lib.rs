@@ -184,7 +184,7 @@ pub fn write_symbol_counts(
     for global in &resolution.globals {
         match global.def {
             Definition::Section(r) => {
-                if let Some(slot) = won_by_file.get_mut(r.file as usize) {
+                if let Some(slot) = won_by_file.get_mut(r.file.index()) {
                     *slot += 1;
                 }
             }

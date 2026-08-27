@@ -190,13 +190,13 @@ fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u3
             let Definition::Section(r) = g.def else {
                 return None;
             };
-            let obj = &files[r.file as usize];
-            let sym = obj.symbols.get(r.sym as usize)?;
+            let obj = &files[r.file.index()];
+            let sym = obj.symbols.get(r.sym.index())?;
             if !matches!(sym.st_other & 0x3, 0 | 3) {
                 return None;
             }
-            let si = obj.sym_real_shndx(r.sym as usize)?;
-            (obj.sections.get(si as usize)?.sh_flags & SHF_ALLOC != 0).then_some((r.file, si))
+            let si = obj.sym_real_shndx(r.sym.index())?;
+            (obj.sections.get(si as usize)?.sh_flags & SHF_ALLOC != 0).then_some((r.file.get(), si))
         })
         .collect()
 }
@@ -269,9 +269,9 @@ fn definition_section(files: &[FileRef], def: Definition) -> Option<(u32, u32)> 
     let Definition::Section(r) = def else {
         return None;
     };
-    files[r.file as usize]
-        .sym_real_shndx(r.sym as usize)
-        .map(|section| (r.file, section))
+    files[r.file.index()]
+        .sym_real_shndx(r.sym.index())
+        .map(|section| (r.file.get(), section))
 }
 
 /// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
@@ -296,10 +296,10 @@ pub fn gc_early<'link>(
             .and_then(|def| definition_section(files, *def))
     });
     if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
-        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
-        && early.live.mark(r.file, x)
+        && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
+        && early.live.mark(r.file.get(), x)
     {
-        early.worklist.push((r.file, x));
+        early.worklist.push((r.file.get(), x));
     }
     early
 }
@@ -564,9 +564,9 @@ pub fn gc_finish<'link>(
     // alias copying a section definition) — cheap to re-check.
     if let Some(g) = resolution.lookup(entry.as_bytes())
         && let Definition::Section(r) = g.def
-        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+        && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
     {
-        late_roots.push((r.file, x));
+        late_roots.push((r.file.get(), x));
     }
     // -u/--undefined/--require-defined is both an archive-extraction request
     // and a GC root. Extraction happens before this phase; retain the selected
@@ -574,9 +574,9 @@ pub fn gc_finish<'link>(
     for name in undefined {
         if let Some(g) = resolution.lookup(name.as_bytes())
             && let Definition::Section(r) = g.def
-            && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+            && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
         {
-            late_roots.push((r.file, x));
+            late_roots.push((r.file.get(), x));
         }
     }
     let GcEarly {

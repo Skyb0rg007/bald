@@ -168,8 +168,8 @@ pub fn plan<'link>(
     for g in &resolution.globals {
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
+                let obj = &files[r.file.index()];
+                let sym = &obj.symbols[r.sym.index()];
                 if sym.is_abs() {
                     (
                         sym.st_info,
@@ -179,7 +179,7 @@ pub fn plan<'link>(
                         sym.st_size,
                     )
                 } else {
-                    let p = &placements[r.file as usize][obj.sym_shndx(r.sym as usize) as usize];
+                    let p = &placements[r.file.index()][obj.sym_shndx(r.sym.index()) as usize];
                     if p.out_sec == DROPPED {
                         (
                             (STB_GLOBAL << 4) | STT_NOTYPE,

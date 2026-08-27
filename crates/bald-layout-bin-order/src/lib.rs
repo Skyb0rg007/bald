@@ -97,7 +97,7 @@ pub fn collect_call_graph(
             let slot = sym - obj.first_global;
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
             match resolution.globals.get(gidx as usize)?.def {
-                bald_resolve_types::Definition::Section(r) => (r.file as usize, r.sym as usize),
+                bald_resolve_types::Definition::Section(r) => (r.file.index(), r.sym.index()),
                 _ => return None,
             }
         } else {
@@ -183,8 +183,8 @@ pub fn collect_call_graph(
         let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
                 bald_resolve_types::Definition::Section(r) => {
-                    let shndx = files[r.file as usize].sym_real_shndx(r.sym as usize)?;
-                    Some((r.file, shndx))
+                    let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
+                    Some((r.file.get(), shndx))
                 }
                 _ => None,
             }
@@ -214,10 +214,10 @@ pub fn write_symbol_order(
     let mut by_section: FxHashMap<InputSectionId, Vec<&[u8]>> = FxHashMap::default();
     for global in &resolution.globals {
         if let bald_resolve_types::Definition::Section(r) = global.def
-            && let Some(shndx) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+            && let Some(shndx) = files[r.file.index()].sym_real_shndx(r.sym.index())
         {
             by_section
-                .entry((r.file, shndx))
+                .entry((r.file.get(), shndx))
                 .or_default()
                 .push(global.name);
         }

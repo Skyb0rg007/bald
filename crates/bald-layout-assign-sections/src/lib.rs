@@ -157,20 +157,20 @@ fn script_object_symbols(
             let value = match g.def {
                 Definition::Absolute(value) => ObjSym::Abs(value),
                 Definition::Section(reference) => {
-                    let object = &files[reference.file as usize];
-                    let symbol = object.symbols.get(reference.sym as usize)?;
+                    let object = &files[reference.file.index()];
+                    let symbol = object.symbols.get(reference.sym.index())?;
                     if symbol.st_shndx == SHN_ABS {
                         ObjSym::Abs(symbol.st_value)
                     } else {
                         let placement =
-                            placements[reference.file as usize].get(symbol.st_shndx as usize)?;
+                            placements[reference.file.index()].get(symbol.st_shndx as usize)?;
                         if placement.out_sec >= MERGE_SEC {
                             return None;
                         }
                         ObjSym::Sec {
                             sec: placement.out_sec,
                             off: placement.offset + symbol.st_value,
-                            file: reference.file,
+                            file: reference.file.get(),
                             shndx: symbol.st_shndx as u32,
                             val: symbol.st_value,
                         }

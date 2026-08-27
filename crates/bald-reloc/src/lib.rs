@@ -41,7 +41,7 @@ pub fn build_global_flags(
             match glob.def {
                 Definition::Dynamic { .. } => f |= GF_DYNAMIC,
                 Definition::Section(r) => {
-                    let s = &files[r.file as usize].symbols[r.sym as usize];
+                    let s = &files[r.file.index()].symbols[r.sym.index()];
                     if !s.is_abs() {
                         f |= GF_BASE_REL;
                     }
@@ -97,7 +97,7 @@ pub fn base_relative_global(
         return false;
     }
     match resolution.globals[gidx as usize].def {
-        Definition::Section(r) => !files[r.file as usize].symbols[r.sym as usize].is_abs(),
+        Definition::Section(r) => !files[r.file.index()].symbols[r.sym.index()].is_abs(),
         Definition::Common { .. } | Definition::LinkerDefined => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
         Definition::Absolute(_) => false,
@@ -298,9 +298,9 @@ pub fn check_no_cross_refs<'link, 'names>(
                     // local symbol's own section.
                     let target = match mapped_global(file_globals, obj.first_global, si) {
                         Some(g) => match resolution.globals[g as usize].def {
-                            Definition::Section(r) => files[r.file as usize]
-                                .sym_real_shndx(r.sym as usize)
-                                .and_then(|s| placements[r.file as usize].get(s as usize)),
+                            Definition::Section(r) => files[r.file.index()]
+                                .sym_real_shndx(r.sym.index())
+                                .and_then(|s| placements[r.file.index()].get(s as usize)),
                             _ => None,
                         },
                         None => obj

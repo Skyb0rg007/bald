@@ -272,7 +272,7 @@ fn collect_history_events<'link>(
             schedule.events.push((
                 order
                     .file_positions
-                    .get(definition.file as usize)
+                    .get(definition.file.index())
                     .copied()
                     .unwrap_or(0),
                 RegularEvent::Definition(global.name),
@@ -581,7 +581,7 @@ fn regular_definition_available<'link>(
             }
             let position = order
                 .file_positions
-                .get(definition.file as usize)
+                .get(definition.file.index())
                 .copied()
                 .unwrap_or(0);
             if position < dso_position {

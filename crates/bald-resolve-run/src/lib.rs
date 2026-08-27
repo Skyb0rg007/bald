@@ -392,7 +392,7 @@ pub fn resolve_mid<'link>(
                                     };
                                     positional_history.push(PositionalHistory::WeakDefinition {
                                         global: gidx,
-                                        file: definition.file,
+                                        file: definition.file.get(),
                                     });
                                 }
                                 g.def = Definition::Common {
@@ -415,7 +415,7 @@ pub fn resolve_mid<'link>(
                             continue; // keep the first definition, ignore the rest
                         }
                         let prev = match g.def {
-                            Definition::Section(r) => files[r.file as usize].name,
+                            Definition::Section(r) => files[r.file.index()].name,
                             _ => "<internal>",
                         };
                         errors.push(format!(
@@ -440,7 +440,7 @@ pub fn resolve_mid<'link>(
                                 };
                                 positional_history.push(PositionalHistory::WeakDefinition {
                                     global: gidx,
-                                    file: definition.file,
+                                    file: definition.file.get(),
                                 });
                             }
                             RANK_COMMON => positional_history
@@ -448,8 +448,8 @@ pub fn resolve_mid<'link>(
                             _ => {}
                         }
                         g.def = Definition::Section(SymRef {
-                            file: file_idx as u32,
-                            sym: sym_idx as u32,
+                            file: bald_input_types::FileId::from_usize(file_idx),
+                            sym: bald_input_types::SymbolId::from_usize(sym_idx),
                         });
                         g.rank = rank;
                     }

@@ -378,11 +378,11 @@ fn relocation_target(
             context.resolution.file_globals[file as usize][symbol_index - obj.first_global];
         match context.resolution.globals[global as usize].def {
             Definition::Section(reference) => {
-                let defining_object = &context.files[reference.file as usize];
-                let defining_symbol = &defining_object.symbols[reference.sym as usize];
-                match defining_object.sym_real_shndx(reference.sym as usize) {
+                let defining_object = &context.files[reference.file.index()];
+                let defining_symbol = &defining_object.symbols[reference.sym.index()];
+                match defining_object.sym_real_shndx(reference.sym.index()) {
                     Some(section) => Ok((
-                        reference.file,
+                        reference.file.get(),
                         section,
                         defining_symbol.st_value,
                         defining_symbol.sym_type() == STT_SECTION,

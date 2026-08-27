@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
 use bald_gc_pre::{SHF_GNU_RETAIN, is_pinned};
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
 
 /// `--why-live=<glob>`: the chain of references that kept a symbol in the
@@ -51,12 +51,12 @@ pub fn why_live(
             }
         } else {
             bald_resolve_types::SymRef {
-                file: fi as u32,
-                sym: sym as u32,
+                file: FileId::from_usize(fi),
+                sym: SymbolId::from_usize(sym),
             }
         };
-        let shndx = files[r.file as usize].sym_real_shndx(r.sym as usize)?;
-        Some((r.file, shndx))
+        let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
+        Some((r.file.get(), shndx))
     };
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
@@ -81,9 +81,9 @@ pub fn why_live(
     let entry_section = resolution
         .lookup(entry.as_bytes())
         .and_then(|g| match g.def {
-            Definition::Section(r) => files[r.file as usize]
-                .sym_real_shndx(r.sym as usize)
-                .map(|s| (r.file, s)),
+            Definition::Section(r) => files[r.file.index()]
+                .sym_real_shndx(r.sym.index())
+                .map(|s| (r.file.get(), s)),
             _ => None,
         });
     let patterns: Vec<bald_version_script::Pattern> = patterns
@@ -98,18 +98,18 @@ pub fn why_live(
         let Definition::Section(r) = global.def else {
             continue;
         };
-        let Some(shndx) = files[r.file as usize].sym_real_shndx(r.sym as usize) else {
+        let Some(shndx) = files[r.file.index()].sym_real_shndx(r.sym.index()) else {
             continue;
         };
-        if !live(r.file, shndx) {
+        if !live(r.file.get(), shndx) {
             continue;
         }
         // Walk back to a section nothing live references. The first referrer
         // is enough — any one chain answers why the symbol is present — and
         // `seen` keeps ordinary mutual-recursion cycles finite.
-        let mut steps = vec![(r.file, shndx)];
+        let mut steps = vec![(r.file.get(), shndx)];
         let mut seen: FxHashSet<(u32, u32)> = FxHashSet::default();
-        seen.insert((r.file, shndx));
+        seen.insert((r.file.get(), shndx));
         loop {
             let last = *steps.last().expect("a chain starts with its symbol");
             let Some(next) = referrers

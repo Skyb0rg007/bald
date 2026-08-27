@@ -47,8 +47,7 @@ pub(super) fn classify(
                 Some(metadata) => (metadata.sym_type, metadata.size, true),
                 None => match global.def {
                     Definition::Section(reference) => {
-                        let symbol =
-                            &files[reference.file as usize].symbols[reference.sym as usize];
+                        let symbol = &files[reference.file.index()].symbols[reference.sym.index()];
                         (symbol.sym_type(), symbol.st_size, false)
                     }
                     Definition::Common { size, .. } => (STT_OBJECT, size, false),
