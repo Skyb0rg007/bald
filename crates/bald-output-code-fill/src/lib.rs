@@ -1,10 +1,20 @@
 use rayon::prelude::*;
 
-use bald_elf::SHF_EXECINSTR;
+use bald_elf::{Arch, SHF_EXECINSTR};
 use bald_input_types::FileRef;
-use bald_layout_types::{Layout, MERGE_SEC};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::{Deletions, MERGE_SEC, Placement};
 
-pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: &Layout) {
+#[derive(Clone, Copy)]
+pub struct CodeFillLayout<'view, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    pub deletions: &'view Deletions,
+    pub veneers: &'view [(u64, u64)],
+}
+
+pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout<'_, '_>) {
     let exec: Vec<bool> = layout
         .outsecs
         .iter()

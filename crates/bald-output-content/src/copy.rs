@@ -253,7 +253,17 @@ pub(super) fn run(
         // SAFETY: all copy and merge workers have joined; code fill writes only
         // gaps between their completed ranges.
         let output = unsafe { output.as_mut_slice() };
-        bald_output_code_fill::write_code_fill(output, request.inputs.files, request.inputs.layout);
+        bald_output_code_fill::write_code_fill(
+            output,
+            request.inputs.files,
+            bald_output_code_fill::CodeFillLayout {
+                arch: request.inputs.layout.arch,
+                outsecs: &request.inputs.layout.outsecs,
+                placements: &request.inputs.layout.placements,
+                deletions: &request.inputs.layout.deletions,
+                veneers: &request.inputs.layout.veneers,
+            },
+        );
     }
     Ok(overlap_merge)
 }

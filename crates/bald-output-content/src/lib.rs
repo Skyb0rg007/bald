@@ -67,15 +67,46 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 bald_output_code_fill::write_code_fill(
                     output,
                     copy.inputs.files,
-                    copy.inputs.layout,
+                    bald_output_code_fill::CodeFillLayout {
+                        arch: copy.inputs.layout.arch,
+                        outsecs: &copy.inputs.layout.outsecs,
+                        placements: &copy.inputs.layout.placements,
+                        deletions: &copy.inputs.layout.deletions,
+                        veneers: &copy.inputs.layout.veneers,
+                    },
                 );
             }
         },
         || -> Result<()> {
             let overlapped_merge = copy::run(&copy, &copy_error, output_view)?;
-            got::write(output, copy.inputs.resolution, copy.inputs.layout);
+            got::write(
+                output,
+                copy.inputs.resolution,
+                got::GotLayout {
+                    arch: copy.inputs.layout.arch,
+                    outsecs: &copy.inputs.layout.outsecs,
+                    got_sec: copy.inputs.layout.got_sec,
+                    got: &copy.inputs.layout.got,
+                    values: &copy.inputs.layout.values,
+                    tls_base: copy.inputs.layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
+                    tp_addr: copy.inputs.layout.tp_addr,
+                    shared: copy.inputs.layout.shared,
+                    preemptible: copy
+                        .inputs
+                        .layout
+                        .dynamic
+                        .as_ref()
+                        .map(|dynamic| &dynamic.preemptible),
+                },
+            );
             if copy.inputs.layout.merge_writes.is_empty() {
-                merge::write_discovered(output_view, copy.inputs.files, copy.inputs.layout)?;
+                merge::write_discovered(
+                    output_view,
+                    copy.inputs.files,
+                    &copy.inputs.layout.merge_inputs,
+                    &copy.inputs.layout.merge,
+                    &copy.inputs.layout.outsecs,
+                )?;
             } else if !overlapped_merge {
                 copy::write_retained_merge(
                     copy.inputs.layout,
