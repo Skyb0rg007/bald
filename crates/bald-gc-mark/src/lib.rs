@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use bald_elf::SHF_ALLOC;
 use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep_roots};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed};
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -40,16 +40,18 @@ impl Live {
         Live { base, bits }
     }
     #[inline]
-    fn idx(&self, f: u32, s: u32) -> usize {
-        debug_assert!((f as usize) + 1 < self.base.len());
-        debug_assert!(s < self.base[f as usize + 1] - self.base[f as usize]);
+    fn idx(&self, section: InputSectionId) -> usize {
+        let f = section.file().index();
+        let s = section.section().get();
+        debug_assert!(f + 1 < self.base.len());
+        debug_assert!(s < self.base[f + 1] - self.base[f]);
         // GC nodes come only from parsed section indices or resolved
         // definitions, both of which are validated against their file.
-        (unsafe { *self.base.get_unchecked(f as usize) } + s) as usize
+        (unsafe { *self.base.get_unchecked(f) } + s) as usize
     }
     #[inline]
-    fn get(&self, f: u32, s: u32) -> bool {
-        let i = self.idx(f, s);
+    fn get(&self, section: InputSectionId) -> bool {
+        let i = self.idx(section);
         debug_assert!(i >> 6 < self.bits.len());
         unsafe { self.bits.get_unchecked(i >> 6) }.load(Ordering::Relaxed) & (1u64 << (i & 63)) != 0
     }
@@ -61,8 +63,8 @@ impl Live {
     /// live, where the plain load leaves the cache line shared instead of
     /// taking it exclusive on every one of ~800k edges across 12 workers.
     #[inline]
-    fn mark(&self, f: u32, s: u32) -> bool {
-        let i = self.idx(f, s);
+    fn mark(&self, section: InputSectionId) -> bool {
+        let i = self.idx(section);
         let bit = 1u64 << (i & 63);
         debug_assert!(i >> 6 < self.bits.len());
         let word = unsafe { self.bits.get_unchecked(i >> 6) };
@@ -88,7 +90,8 @@ fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Optio
                 while bits != 0 {
                     let si = (w * 64 + bits.trailing_zeros() as usize) as u32;
                     bits &= bits - 1;
-                    if live.get(fi as u32, si) {
+                    let section = InputSectionId::from_u32(fi as u32, si);
+                    if live.get(section) {
                         continue;
                     }
                     disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])
@@ -109,12 +112,12 @@ fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<Mer
     let mut roots = Vec::with_capacity(pre.merge_refs.iter().map(|refs| refs.len()).sum());
     for (fi, refs) in pre.merge_refs.iter().enumerate() {
         for merge_ref in refs {
-            let source = merge_ref.source as usize;
+            let source = merge_ref.source.index();
             if discarded[fi].as_deref().is_some_and(|mask| mask[source]) {
                 continue;
             }
             roots.push(MergeRoot {
-                file: fi as u32,
+                file: FileId::from_usize(fi),
                 source_section: merge_ref.source,
                 target_section: merge_ref.target_section,
                 offset: merge_ref.offset,
@@ -127,14 +130,14 @@ fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<Mer
 /// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
 /// (and what the LSDA references) alive, but never the reverse.
 struct Fde {
-    func: (u32, u32),
+    func: InputSectionId,
     lsda_start: u32,
     lsda_len: u32,
 }
 
 struct ArmedFdeGroup {
     fdes: Vec<Fde>,
-    lsdas: Vec<(u32, u32)>,
+    lsdas: Vec<InputSectionId>,
 }
 
 #[derive(Default)]
@@ -144,7 +147,7 @@ struct ArmedFdes {
 
 fn arm_fdes<F>(pre: &GcPre, target_of: &F) -> ArmedFdes
 where
-    F: Fn(u32, u32) -> Option<(u32, u32)> + Sync,
+    F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
 {
     let arm_group = |fi: u32, fdes: &[(u32, &[u32])]| {
         let mut out = ArmedFdeGroup {
@@ -152,12 +155,16 @@ where
             lsdas: Vec::new(),
         };
         for &(func_sym, lsda_syms) in fdes {
-            let Some(func) = target_of(fi, func_sym) else {
+            let file = FileId::from_u32(fi);
+            let Some(func) = target_of(file, SymbolId::from_u32(func_sym)) else {
                 continue;
             };
             let start = out.lsdas.len();
-            out.lsdas
-                .extend(lsda_syms.iter().filter_map(|&sym| target_of(fi, sym)));
+            out.lsdas.extend(
+                lsda_syms
+                    .iter()
+                    .filter_map(|&sym| target_of(file, SymbolId::from_u32(sym))),
+            );
             out.fdes.push(Fde {
                 func,
                 lsda_start: start as u32,
@@ -182,7 +189,7 @@ where
 /// ordinary reachability nodes. Version scripts may hide additional names,
 /// but retaining those sections is a conservative size-only difference; GC
 /// must never turn a still-exported dynsym into SHN_ABS address zero.
-fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u32, u32)> {
+fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<InputSectionId> {
     resolution
         .globals
         .par_iter()
@@ -196,7 +203,8 @@ fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u3
                 return None;
             }
             let si = obj.sym_real_shndx(r.sym.index())?;
-            (obj.sections.get(si as usize)?.sh_flags & SHF_ALLOC != 0).then_some((r.file.get(), si))
+            (obj.sections.get(si as usize)?.sh_flags & SHF_ALLOC != 0)
+                .then_some(InputSectionId::from_u32(r.file.get(), si))
         })
         .collect()
 }
@@ -208,7 +216,7 @@ fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u3
 pub struct GcEarly<'link> {
     pre: GcPre<'link>,
     live: Live,
-    worklist: Vec<(u32, u32)>,
+    worklist: Vec<InputSectionId>,
     targets: Vec<&'link [u64]>,
     fdes: ArmedFdes,
 }
@@ -220,7 +228,7 @@ fn prepare_gc<'link, F>(
     target_of: F,
 ) -> GcEarly<'link>
 where
-    F: Fn(usize, usize) -> Option<(u32, u32)> + Sync,
+    F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
 {
     let live = Live::new(files);
     let mut worklist = Vec::new();
@@ -240,9 +248,12 @@ where
                     let i = w * 64 + b.trailing_zeros() as usize;
                     b &= b - 1;
                     if i < obj.symbols.len()
-                        && let Some((target_file, target_section)) = target_of(fi, i)
+                        && let Some(target) =
+                            target_of(FileId::from_usize(fi), SymbolId::from_usize(i))
                     {
-                        t[di] = (((target_file as u64) << 32) | target_section as u64) + 1;
+                        t[di] = (((target.file().get() as u64) << 32)
+                            | target.section().get() as u64)
+                            + 1;
                     }
                     di += 1;
                 }
@@ -251,9 +262,9 @@ where
             &*t
         })
         .collect();
-    for &(fi, si) in &pre.pinned {
-        if live.mark(fi, si) {
-            worklist.push((fi, si));
+    for &section in &pre.pinned {
+        if live.mark(section) {
+            worklist.push(section);
         }
     }
     GcEarly {
@@ -265,13 +276,13 @@ where
     }
 }
 
-fn definition_section(files: &[FileRef], def: Definition) -> Option<(u32, u32)> {
+fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
     let Definition::Section(r) = def else {
         return None;
     };
     files[r.file.index()]
         .sym_real_shndx(r.sym.index())
-        .map(|section| (r.file.get(), section))
+        .map(|section| InputSectionId::from_u32(r.file.get(), section))
 }
 
 /// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
@@ -289,17 +300,19 @@ pub fn gc_early<'link>(
     pre: GcPre<'link>,
     entry: &str,
 ) -> GcEarly<'link> {
-    let mut early = prepare_gc(storage, files, pre, |fi, sym| {
-        let obj = &files[fi];
-        (sym >= obj.first_global)
-            .then(|| mid.peek_def(fi, sym - obj.first_global))
+    let mut early = prepare_gc(storage, files, pre, |file, symbol| {
+        let obj = &files[file.index()];
+        (symbol.index() >= obj.first_global)
+            .then(|| mid.peek_def(file.index(), symbol.index() - obj.first_global))
             .and_then(|def| definition_section(files, *def))
     });
     if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
         && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
-        && early.live.mark(r.file.get(), x)
+        && early.live.mark(InputSectionId::from_u32(r.file.get(), x))
     {
-        early.worklist.push((r.file.get(), x));
+        early
+            .worklist
+            .push(InputSectionId::from_u32(r.file.get(), x));
     }
     early
 }
@@ -310,32 +323,33 @@ fn expand_pre(
     pre: &GcPre,
     targets: &[&[u64]],
     live: &Live,
-    f: u32,
-    s: u32,
-    out: &mut Vec<(u32, u32)>,
+    section: InputSectionId,
+    out: &mut Vec<InputSectionId>,
 ) {
     // `f`/`s` are live nodes created from validated file/section indices;
     // every precompute table is parallel to that same input collection.
-    let (edges, offsets) = unsafe { *pre.per_file.get_unchecked(f as usize) };
+    let file = section.file();
+    let input = section.section();
+    let (edges, offsets) = unsafe { *pre.per_file.get_unchecked(file.index()) };
     let (lo, hi) = (
-        unsafe { *offsets.get_unchecked(s as usize) } as usize,
-        unsafe { *offsets.get_unchecked(s as usize + 1) } as usize,
+        unsafe { *offsets.get_unchecked(input.index()) } as usize,
+        unsafe { *offsets.get_unchecked(input.index() + 1) } as usize,
     );
     for &e in &edges[lo..hi] {
         let t = if e & EDGE_GLOBAL != 0 {
-            let file_targets = unsafe { targets.get_unchecked(f as usize) };
+            let file_targets = unsafe { targets.get_unchecked(file.index()) };
             match file_targets.get((e & !EDGE_GLOBAL) as usize) {
                 Some(&v) if v != 0 => {
                     let v = v - 1;
-                    ((v >> 32) as u32, v as u32)
+                    InputSectionId::from_u32((v >> 32) as u32, v as u32)
                 }
                 _ => continue,
             }
         } else {
             // Direct edges are section indices in the file being walked.
-            (f, local_edge_section(e))
+            InputSectionId::new(file, local_edge_section(e))
         };
-        if live.mark(t.0, t.1) {
+        if live.mark(t) {
             out.push(t);
         }
     }
@@ -343,7 +357,7 @@ fn expand_pre(
 
 /// Drain a worklist to its fixpoint over the compact edges — the same
 /// hybrid serial-chase / parallel-round shape as the monolith.
-fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<(u32, u32)>) {
+fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<InputSectionId>) {
     // Work-stealing traversal, no global rounds.
     //
     // This was level-synchronous: expand the whole frontier in parallel,
@@ -368,12 +382,12 @@ fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<(u
         pre: &'sc GcPre,
         targets: &'sc [&'sc [u64]],
         live: &'sc Live,
-        mut batch: Vec<(u32, u32)>,
+        mut batch: Vec<InputSectionId>,
     ) {
         loop {
             let mut found = Vec::new();
-            for &(f, s) in &batch {
-                expand_pre(pre, targets, live, f, s, &mut found);
+            for &section in &batch {
+                expand_pre(pre, targets, live, section, &mut found);
             }
             if found.is_empty() {
                 return;
@@ -403,18 +417,18 @@ fn fde_fixpoint(
     targets: &[&[u64]],
     live: &Live,
     fdes: &ArmedFdes,
-    worklist: &mut Vec<(u32, u32)>,
+    worklist: &mut Vec<InputSectionId>,
 ) {
     loop {
         let mut changed = false;
         for group in &fdes.groups {
             for fde in &group.fdes {
-                if live.get(fde.func.0, fde.func.1) {
+                if live.get(fde.func) {
                     let start = fde.lsda_start as usize;
                     let end = start + fde.lsda_len as usize;
-                    for &(tf, ts) in &group.lsdas[start..end] {
-                        if live.mark(tf, ts) {
-                            worklist.push((tf, ts));
+                    for &target in &group.lsdas[start..end] {
+                        if live.mark(target) {
+                            worklist.push(target);
                             changed = true;
                         }
                     }
@@ -443,21 +457,23 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let pre: &GcPre = pre;
     let (armed, ()) = rayon::join(
         || {
-            let tof = |fi: u32, sym_idx: u32| -> Option<(u32, u32)> {
-                let obj = &files[fi as usize];
-                let i = sym_idx as usize;
+            let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
+                let obj = &files[file.index()];
+                let i = symbol.index();
                 obj.symbols.get(i)?;
                 if i < obj.first_global {
-                    return obj.sym_real_shndx(i).map(|x| (fi, x));
+                    return obj
+                        .sym_real_shndx(i)
+                        .map(|section| InputSectionId::new(file, SectionId::from_u32(section)));
                 }
                 // FDE skeletons carry RAW symbol indices; the table is
                 // dense, so translate through the referenced-bit rank.
-                let f = fi as usize;
+                let f = file.index();
                 let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
                 match targets[f].get(di) {
                     Some(&v) if v != 0 => {
                         let v = v - 1;
-                        Some(((v >> 32) as u32, v as u32))
+                        Some(InputSectionId::from_u32((v >> 32) as u32, v as u32))
                     }
                     _ => None,
                 }
@@ -494,10 +510,10 @@ pub fn collect_after_resolve<'link>(
 ) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
-    let mut early = prepare_gc(storage, files, pre, |fi, sym| {
-        let obj = &files[fi];
-        let global = sym.checked_sub(obj.first_global)?;
-        let global_index = *resolution.file_globals.get(fi)?.get(global)?;
+    let mut early = prepare_gc(storage, files, pre, |file, symbol| {
+        let obj = &files[file.index()];
+        let global = symbol.index().checked_sub(obj.first_global)?;
+        let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
         let def = resolution.globals.get(global_index as usize)?.def;
         definition_section(files, def)
     });
@@ -533,7 +549,7 @@ pub fn gc_finish<'link>(
         .filter(|g| matches!(g.def, Definition::LinkerDefined))
         .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
         .collect();
-    let mut late_roots: Vec<(u32, u32)> = if keep_exported {
+    let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution)
     } else {
         Vec::new()
@@ -554,7 +570,7 @@ pub fn gc_finish<'link>(
                         .filter_map(move |(si, shdr)| {
                             (shdr.sh_flags & SHF_ALLOC != 0
                                 && ssr.contains(&obj.section_name(shdr)))
-                            .then_some((fi as u32, si as u32))
+                            .then_some(InputSectionId::from_usize(fi, si))
                         })
                 })
                 .collect::<Vec<_>>(),
@@ -566,7 +582,7 @@ pub fn gc_finish<'link>(
         && let Definition::Section(r) = g.def
         && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
     {
-        late_roots.push((r.file.get(), x));
+        late_roots.push(InputSectionId::from_u32(r.file.get(), x));
     }
     // -u/--undefined/--require-defined is both an archive-extraction request
     // and a GC root. Extraction happens before this phase; retain the selected
@@ -576,7 +592,7 @@ pub fn gc_finish<'link>(
             && let Definition::Section(r) = g.def
             && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
         {
-            late_roots.push((r.file.get(), x));
+            late_roots.push(InputSectionId::from_u32(r.file.get(), x));
         }
     }
     let GcEarly {
@@ -587,9 +603,9 @@ pub fn gc_finish<'link>(
         fdes,
     } = early;
     let mut changed = false;
-    for (fi, si) in late_roots {
-        if live.mark(fi, si) {
-            worklist.push((fi, si));
+    for section in late_roots {
+        if live.mark(section) {
+            worklist.push(section);
             changed = true;
         }
     }

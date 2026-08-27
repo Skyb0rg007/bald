@@ -1330,6 +1330,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-input-storage",
+ "bald-input-types",
  "bytemuck",
 ]
 

@@ -14,7 +14,7 @@ use bald_input_cache_format::GcPreParts;
 use bald_input_cache_state::CacheRef;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed, par_collect_ok};
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 
 pub const SHF_GNU_RETAIN: u64 = 1 << 21;
 
@@ -68,7 +68,7 @@ fn collectable_sections<'link>(
 pub fn script_keep_roots(
     files: &[FileRef],
     sc: &bald_script_sections::Sections,
-) -> Vec<(u32, u32)> {
+) -> Vec<InputSectionId> {
     if !sc.has_keep() {
         return Vec::new();
     }
@@ -87,7 +87,7 @@ pub fn script_keep_roots(
                         sc.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
                         Some(bald_script_sections::Place::Into { keep: true, .. })
                     )
-                    .then_some((fi as u32, si as u32))
+                    .then_some(InputSectionId::from_usize(fi, si))
                 })
         })
         .collect()
@@ -132,7 +132,7 @@ pub struct GcPre<'link> {
     pub fde_groups: Vec<(u32, u32, u32)>,
     /// Pinned root sections (name-matched; start/stop roots need
     /// resolution and are handled at gc time — they are rare).
-    pub pinned: Vec<(u32, u32)>,
+    pub pinned: Vec<InputSectionId>,
     /// Per file, a compact bitmap of sections the sweep is allowed to drop.
     /// Built while precompute already has section flags/names hot.
     pub collectable: Vec<&'link [u64]>,
@@ -174,8 +174,8 @@ pub const EDGE_GLOBAL: u64 = 1 << 63;
 
 #[derive(Clone, Copy)]
 pub struct MergeRef {
-    pub source: u32,
-    pub target_section: u32,
+    pub source: SectionId,
+    pub target_section: SectionId,
     pub offset: u32,
 }
 
@@ -187,8 +187,8 @@ fn extract_merge_refs(edges: &[u64], offsets: &[u32]) -> Vec<MergeRef> {
         for &e in &edges[lo..hi] {
             if e & EDGE_GLOBAL == 0 && e > u32::MAX as u64 {
                 refs.push(MergeRef {
-                    source: source as u32,
-                    target_section: (e >> 32) as u32,
+                    source: SectionId::from_usize(source),
+                    target_section: SectionId::from_u32((e >> 32) as u32),
                     offset: e as u32,
                 });
             }
@@ -202,11 +202,11 @@ fn extract_merge_refs(edges: &[u64], offsets: &[u32]) -> Vec<MergeRef> {
 /// section indices. Section zero is the ELF null section, so the two forms
 /// cannot collide; the global marker retains the top bit.
 #[inline]
-pub fn local_edge_section(e: u64) -> u32 {
+pub fn local_edge_section(e: u64) -> SectionId {
     if e > u32::MAX as u64 {
-        (e >> 32) as u32
+        SectionId::from_u32((e >> 32) as u32)
     } else {
-        e as u32
+        SectionId::from_u32(e as u32)
     }
 }
 
@@ -297,7 +297,7 @@ fn precompute_impl<'link>(
         // indices later consumed through GC's invariant-backed hot paths.
         if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
             || p.edges.iter().any(|&e| {
-                e & EDGE_GLOBAL == 0 && local_edge_section(e) as usize >= obj.sections.len()
+                e & EDGE_GLOBAL == 0 && local_edge_section(e).index() >= obj.sections.len()
             })
             || p.offsets.last().copied()? as usize != p.edges.len()
             || p.offsets.windows(2).any(|w| w[0] > w[1])
@@ -407,8 +407,8 @@ fn precompute_impl<'link>(
                         let off = u32::try_from(off).unwrap_or(u32::MAX);
                         let e = ((target_section as u64) << 32) | off as u64;
                         merge_refs.push(MergeRef {
-                            source: si as u32,
-                            target_section,
+                            source: SectionId::from_usize(si),
+                            target_section: SectionId::from_u32(target_section),
                             offset: off,
                         });
                         // Keep the metadata in the cached edge table too.
@@ -565,8 +565,8 @@ fn precompute_impl<'link>(
                     filt_stamps[h] = si;
                     if e & EDGE_GLOBAL == 0 && e > u32::MAX as u64 {
                         merge_refs.push(MergeRef {
-                            source: si as u32,
-                            target_section: (e >> 32) as u32,
+                            source: SectionId::from_usize(si),
+                            target_section: SectionId::from_u32((e >> 32) as u32),
                             offset: e as u32,
                         });
                     }
@@ -656,8 +656,11 @@ fn precompute_impl<'link>(
                 (start + FDE_GROUP).min(nfde) as u32,
             ));
         }
-        pre.pinned
-            .extend(fp.pinned.iter().map(|&si| (fi as u32, si)));
+        pre.pinned.extend(
+            fp.pinned
+                .iter()
+                .map(|&si| InputSectionId::new(FileId::from_usize(fi), SectionId::from_u32(si))),
+        );
         pre.collectable.push(fp.collectable);
         pre.merge_refs.push(fp.merge_refs);
     }
@@ -714,7 +717,7 @@ pub fn precompute_pipelined<'link>(
         }
         out.fde_groups.append(&mut pre.fde_groups);
         for root in &mut pre.pinned {
-            root.0 = fi as u32;
+            *root = InputSectionId::new(FileId::from_usize(fi), root.section());
         }
         out.pinned.append(&mut pre.pinned);
         out.collectable.extend(pre.collectable);

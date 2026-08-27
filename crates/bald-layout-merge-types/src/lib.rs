@@ -3,6 +3,7 @@
 use anyhow::Result;
 use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::LinkStorage;
+use bald_input_types::{FileId, SectionId};
 
 /// Index of a real ELF output section.
 ///
@@ -46,11 +47,13 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<OutputSecti
 #[derive(Clone, Copy)]
 pub struct MergeRoot {
     /// Owning file for both the relocation site and local target symbol.
-    pub file: u32,
-    pub source_section: u32,
-    pub target_section: u32,
+    pub file: FileId,
+    pub source_section: SectionId,
+    pub target_section: SectionId,
     pub offset: u32,
 }
+
+const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
 
 pub struct OutputSection {
     pub name: Box<[u8]>,

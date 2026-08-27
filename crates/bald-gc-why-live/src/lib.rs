@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::SHF_ALLOC;
 use bald_gc_pre::{SHF_GNU_RETAIN, is_pinned};
-use bald_input_types::{FileId, FileRef, SymbolId};
+use bald_input_types::{FileId, FileRef, InputSectionId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
 
 /// `--why-live=<glob>`: the chain of references that kept a symbol in the
@@ -17,7 +17,7 @@ pub struct LiveChain {
     /// The symbol the pattern matched.
     pub symbol: Vec<u8>,
     /// Its section, then each referrer in turn, ending at a root.
-    pub steps: Vec<(u32, u32)>,
+    pub steps: Vec<InputSectionId>,
     /// Why the last step is live at all, when that can be named.
     pub root_reason: &'static str,
 }
@@ -29,17 +29,17 @@ pub fn why_live(
     entry: &str,
     patterns: &[String],
 ) -> Result<Vec<LiveChain>> {
-    let live = |f: u32, s: u32| -> bool {
+    let live = |section: InputSectionId| -> bool {
         discarded
-            .get(f as usize)
+            .get(section.file().index())
             .and_then(|m| m.as_ref())
-            .and_then(|m| m.get(s as usize))
+            .and_then(|m| m.get(section.section().index()))
             .is_none_or(|dead| !*dead)
     };
     // Reverse edges over the live graph only: who still references each
     // section. One pass over the relocations that survived.
-    let mut referrers: FxHashMap<(u32, u32), Vec<(u32, u32)>> = FxHashMap::default();
-    let target_of = |fi: usize, obj: &FileRef, sym: usize| -> Option<(u32, u32)> {
+    let mut referrers: FxHashMap<InputSectionId, Vec<InputSectionId>> = FxHashMap::default();
+    let target_of = |fi: usize, obj: &FileRef, sym: usize| -> Option<InputSectionId> {
         let r = if sym >= obj.first_global {
             let gidx = *resolution
                 .file_globals
@@ -56,23 +56,24 @@ pub fn why_live(
             }
         };
         let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
-        Some((r.file.get(), shndx))
+        Some(InputSectionId::from_u32(r.file.get(), shndx))
     };
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
-            if obj.sections[si].sh_flags & SHF_ALLOC == 0 || !live(fi as u32, si as u32) {
+            let source = InputSectionId::from_usize(fi, si);
+            if obj.sections[si].sh_flags & SHF_ALLOC == 0 || !live(source) {
                 continue;
             }
             for rela in obj.relas_for(si)? {
                 let Some(target) = target_of(fi, obj, rela.sym() as usize) else {
                     continue;
                 };
-                if target == (fi as u32, si as u32) || !live(target.0, target.1) {
+                if target == source || !live(target) {
                     continue;
                 }
                 let list = referrers.entry(target).or_default();
-                if !list.contains(&(fi as u32, si as u32)) {
-                    list.push((fi as u32, si as u32));
+                if !list.contains(&source) {
+                    list.push(source);
                 }
             }
         }
@@ -83,7 +84,7 @@ pub fn why_live(
         .and_then(|g| match g.def {
             Definition::Section(r) => files[r.file.index()]
                 .sym_real_shndx(r.sym.index())
-                .map(|s| (r.file.get(), s)),
+                .map(|s| InputSectionId::from_u32(r.file.get(), s)),
             _ => None,
         });
     let patterns: Vec<bald_version_script::Pattern> = patterns
@@ -101,15 +102,16 @@ pub fn why_live(
         let Some(shndx) = files[r.file.index()].sym_real_shndx(r.sym.index()) else {
             continue;
         };
-        if !live(r.file.get(), shndx) {
+        let section = InputSectionId::from_u32(r.file.get(), shndx);
+        if !live(section) {
             continue;
         }
         // Walk back to a section nothing live references. The first referrer
         // is enough — any one chain answers why the symbol is present — and
         // `seen` keeps ordinary mutual-recursion cycles finite.
-        let mut steps = vec![(r.file.get(), shndx)];
-        let mut seen: FxHashSet<(u32, u32)> = FxHashSet::default();
-        seen.insert((r.file.get(), shndx));
+        let mut steps = vec![section];
+        let mut seen: FxHashSet<InputSectionId> = FxHashSet::default();
+        seen.insert(section);
         loop {
             let last = *steps.last().expect("a chain starts with its symbol");
             let Some(next) = referrers
@@ -123,8 +125,8 @@ pub fn why_live(
             steps.push(next);
         }
         let root = *steps.last().expect("a chain starts with its symbol");
-        let obj = &files[root.0 as usize];
-        let shdr = &obj.sections[root.1 as usize];
+        let obj = &files[root.file().index()];
+        let shdr = &obj.sections[root.section().index()];
         let root_reason = if Some(root) == entry_section {
             "the entry point"
         } else if shdr.sh_flags & SHF_GNU_RETAIN != 0 {

@@ -149,9 +149,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         };
     if let Some(roots) = merge_roots {
         for root in roots {
-            let source_obj = files[root.file as usize];
-            let source = root.source_section as usize;
-            let Some(placement) = placements[root.file as usize].get(source) else {
+            let source_obj = files[root.file.index()];
+            let source = root.source_section.index();
+            let Some(placement) = placements[root.file.index()].get(source) else {
                 continue;
             };
             if placement.out_sec == DROPPED || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
@@ -160,8 +160,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
             mark_root(
                 source_obj,
-                root.file,
-                root.target_section,
+                root.file.get(),
+                root.target_section.get(),
                 root.offset as i128,
             )?;
         }

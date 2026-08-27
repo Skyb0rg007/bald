@@ -40,6 +40,7 @@ macro_rules! index_type {
 }
 
 index_type!(FileId, "Index of a regular input file within one link.");
+index_type!(SectionId, "Index of a section within one input file.");
 index_type!(SymbolId, "Index of a symbol within one input file.");
 index_type!(GlobalId, "Index of a symbol in the resolved global table.");
 index_type!(
@@ -48,9 +49,52 @@ index_type!(
 );
 
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SectionId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
+
+/// A section in one regular input file.
+///
+/// Keeping the file and section indices in one type prevents the ubiquitous
+/// `(u32, u32)` pairs from being confused with symbol pairs, offset ranges,
+/// and output-section coordinates. The representation is the same two words
+/// those pairs used, and its accessors inline to the same integer operations.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InputSectionId {
+    file: FileId,
+    section: SectionId,
+}
+
+impl InputSectionId {
+    #[inline]
+    pub const fn new(file: FileId, section: SectionId) -> Self {
+        Self { file, section }
+    }
+
+    #[inline]
+    pub const fn from_u32(file: u32, section: u32) -> Self {
+        Self::new(FileId::from_u32(file), SectionId::from_u32(section))
+    }
+
+    #[inline]
+    pub fn from_usize(file: usize, section: usize) -> Self {
+        Self::new(FileId::from_usize(file), SectionId::from_usize(section))
+    }
+
+    #[inline]
+    pub const fn file(self) -> FileId {
+        self.file
+    }
+
+    #[inline]
+    pub const fn section(self) -> SectionId {
+        self.section
+    }
+}
+
+const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSectionId>()];
 
 /// Merge RISC-V processor flags according to the ELF psABI. Capability bits
 /// accumulate, while fields that select an incompatible calling convention
