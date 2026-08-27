@@ -4,6 +4,40 @@ use anyhow::Result;
 use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::LinkStorage;
 
+/// Index of a real ELF output section.
+///
+/// This is deliberately distinct from input-section indices and from the
+/// synthetic placement states used for dropped, merge, and `.eh_frame`
+/// inputs. It has the same representation and indexing code as `u32`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck::Zeroable)]
+pub struct OutputSectionId(u32);
+
+impl OutputSectionId {
+    #[inline]
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+
+    #[inline]
+    pub fn from_usize(value: usize) -> Self {
+        debug_assert!(u32::try_from(value).is_ok());
+        Self(value as u32)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<OutputSectionId>()];
+
 /// A relocation root for one input fragment of an SHF_MERGE section.
 ///
 /// Section GC discovers these while it is already streaming relocations.

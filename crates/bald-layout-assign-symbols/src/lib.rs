@@ -195,7 +195,7 @@ pub fn section_sym_value(
             String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
         );
     }
-    let osec = &outsecs[p.out_sec as usize];
+    let osec = &outsecs[p.out_sec.output_index()];
     // A symbol's position within a relaxed section moves down by the bytes
     // deleted before it (identity for every non-relaxed section).
     Ok(osec.addr + p.offset + deletions.remap(file_idx, shndx as u32, sym.st_value))

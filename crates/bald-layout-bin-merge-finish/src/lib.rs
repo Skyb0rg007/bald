@@ -425,8 +425,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     for (ni, &nm) in names.iter().enumerate() {
         let (fl, ty) = name_meta[ni];
         let idx = outsecs.get_sec(nm, fl, ty);
-        outsecs[idx as usize].align = outsecs[idx as usize].align.max(name_align[ni]);
-        osec_of.push(idx);
+        outsecs[idx.index()].align = outsecs[idx.index()].align.max(name_align[ni]);
+        osec_of.push(idx.get());
     }
     let sec_out: Vec<u32> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
     let noutsec = outsecs.len();

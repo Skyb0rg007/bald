@@ -8,7 +8,7 @@ use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, Layout, MERGE_SEC, Placement};
+use bald_layout_types::{Deletions, Layout, Placement};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_io::copy_bytes;
@@ -283,10 +283,10 @@ pub fn build_jobs<'link>(
             let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
                 let p = &layout.placements[file_idx][shndx];
-                if p.out_sec == DROPPED
-                    || p.out_sec == EH_FRAME_SEC
-                    || p.out_sec == MERGE_SEC
-                    || shdr.sh_type == SHT_NOBITS
+                let Some(output_section) = p.out_sec.output_section() else {
+                    continue;
+                };
+                if shdr.sh_type == SHT_NOBITS
                     || shdr.sh_size == 0
                     // --icf: a folded placement aliases its representative's
                     // range; the representative's job writes the bytes.
@@ -295,7 +295,7 @@ pub fn build_jobs<'link>(
                 {
                     continue;
                 }
-                let osec = &layout.outsecs[p.out_sec as usize];
+                let osec = &layout.outsecs[output_section.index()];
                 if osec.is_nobits() {
                     continue;
                 }
@@ -319,9 +319,9 @@ pub fn build_jobs<'link>(
                     // making every ordinary staged job carry eight-byte size.
                     // The sentinel is recomputed once during scatter.
                     size: u32::try_from(size).unwrap_or(u32::MAX),
-                    outsec: p.out_sec,
+                    outsec: output_section.get(),
                 });
-                counts[p.out_sec as usize] += 1;
+                counts[output_section.index()] += 1;
                 n += 1;
                 if record {
                     file_jobs.push((shndx as u32, out_off, size));

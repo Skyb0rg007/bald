@@ -569,7 +569,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 self.scan_eh_frame(section_index, demands)?;
                 continue;
             }
-            if self.context.section_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
+            if self.context.section_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
                 continue;
             }
             let relocations = self.object.relas_for(section_index)?;

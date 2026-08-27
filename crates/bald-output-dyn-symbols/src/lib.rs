@@ -124,7 +124,7 @@ pub fn write_symbols<'link>(
                         let fm = &layout.merge[p.offset as usize];
                         sec_shndx[fm.outsec as usize]
                     } else {
-                        sec_shndx[p.out_sec as usize]
+                        sec_shndx[p.out_sec.output_index()]
                     }
                 };
                 let value = if sym.sym_type() == STT_TLS {

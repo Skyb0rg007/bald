@@ -19,7 +19,10 @@ pub fn render_map(
         let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
         for (fi, obj) in files.iter().enumerate() {
             for (shndx, p) in layout.placements[fi].iter().enumerate() {
-                if p.out_sec == i {
+                if p.out_sec
+                    .output_section()
+                    .is_some_and(|section| section.get() == i)
+                {
                     let (size, _) = obj.section_geometry(shndx);
                     let _ = writeln!(
                         out,

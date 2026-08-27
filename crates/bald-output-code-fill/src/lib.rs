@@ -2,8 +2,8 @@ use rayon::prelude::*;
 
 use bald_elf::{Arch, SHF_EXECINSTR};
 use bald_input_types::FileRef;
-use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{Deletions, MERGE_SEC, Placement};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_types::{Deletions, Placement};
 
 #[derive(Clone, Copy)]
 pub struct CodeFillLayout<'view, 'link> {
@@ -29,19 +29,22 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // Reading each contribution's size touches its section header again,
     // which is the expensive half; the files are walked in parallel and
     // only the cursor over what they found is serial.
-    let per_file: Vec<Vec<(u32, u64, u64)>> = layout
+    let per_file: Vec<Vec<(OutputSectionId, u64, u64)>> = layout
         .placements
         .par_iter()
         .enumerate()
         .map(|(fi, file)| {
             let mut found = Vec::new();
             for (shndx, p) in file.iter().enumerate() {
-                if p.out_sec >= MERGE_SEC || !exec[p.out_sec as usize] {
+                let Some(section) = p.out_sec.output_section() else {
+                    continue;
+                };
+                if !exec[section.index()] {
                     continue;
                 }
                 let size = size_of(fi, shndx);
                 if size > 0 {
-                    found.push((p.out_sec, p.offset, size));
+                    found.push((section, p.offset, size));
                 }
             }
             found
@@ -53,11 +56,11 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // sort — cannot be read with a cursor, and reading it wrong would
     // fill over real code. Those few are collected and sorted below.
     let mut jumbled = vec![false; layout.outsecs.len()];
-    let mut fills: Vec<(u32, u64, u64)> = Vec::new();
+    let mut fills: Vec<(OutputSectionId, u64, u64)> = Vec::new();
     for (sec, offset, size) in per_file.iter().flatten().copied() {
-        let at = &mut cursor[sec as usize];
+        let at = &mut cursor[sec.index()];
         if offset < *at {
-            jumbled[sec as usize] = true;
+            jumbled[sec.index()] = true;
         } else if offset > *at {
             fills.push((sec, *at, offset - *at));
         }
@@ -69,33 +72,42 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // and their bytes are written by the code that knows what they are.
     for (i, at) in cursor.iter().enumerate() {
         if exec[i] && *at > 0 && layout.outsecs[i].size > *at && !jumbled[i] {
-            fills.push((i as u32, *at, layout.outsecs[i].size - *at));
+            fills.push((
+                OutputSectionId::from_usize(i),
+                *at,
+                layout.outsecs[i].size - *at,
+            ));
         }
     }
     if jumbled.iter().any(|&j| j) {
-        fills.retain(|&(sec, _, _)| !jumbled[sec as usize]);
-        let mut pieces: Vec<(u32, u64, u64)> = per_file
+        fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
+        let mut pieces: Vec<(OutputSectionId, u64, u64)> = per_file
             .iter()
             .flatten()
             .copied()
-            .filter(|&(sec, _, _)| jumbled[sec as usize])
+            .filter(|&(sec, _, _)| jumbled[sec.index()])
             .collect();
         pieces.sort_unstable();
-        let (mut sec, mut at) = (u32::MAX, 0u64);
+        let mut current: Option<(OutputSectionId, u64)> = None;
         for (s, off, size) in pieces {
-            if s != sec {
-                if sec != u32::MAX && layout.outsecs[sec as usize].size > at {
-                    fills.push((sec, at, layout.outsecs[sec as usize].size - at));
+            if current.is_none_or(|(section, _)| section != s) {
+                if let Some((section, at)) = current
+                    && layout.outsecs[section.index()].size > at
+                {
+                    fills.push((section, at, layout.outsecs[section.index()].size - at));
                 }
-                (sec, at) = (s, 0);
+                current = Some((s, 0));
             }
-            if off > at {
-                fills.push((s, at, off - at));
+            let (_, at) = current.as_mut().unwrap();
+            if off > *at {
+                fills.push((s, *at, off - *at));
             }
-            at = at.max(off + size);
+            *at = (*at).max(off + size);
         }
-        if sec != u32::MAX && layout.outsecs[sec as usize].size > at {
-            fills.push((sec, at, layout.outsecs[sec as usize].size - at));
+        if let Some((section, at)) = current
+            && layout.outsecs[section.index()].size > at
+        {
+            fills.push((section, at, layout.outsecs[section.index()].size - at));
         }
     }
     // A range-extension veneer sits in exactly the kind of gap this
@@ -119,7 +131,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     let outsecs = &layout.outsecs;
     let veneer_spans = &veneer_spans;
     fills.par_iter().for_each(|&(sec, offset, len)| {
-        let osec = &outsecs[sec as usize];
+        let osec = &outsecs[sec.index()];
         let start = (osec.offset + offset) as usize;
         let end = (start + len as usize).min(out_len);
         let mut at = start;

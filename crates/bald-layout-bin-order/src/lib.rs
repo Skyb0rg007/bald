@@ -7,8 +7,8 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
 use bald_input_types::FileRef;
-use bald_layout_merge_types::{OutputSection, align_up};
-use bald_layout_types::{Deletions, MERGE_SEC, Placement};
+use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
+use bald_layout_types::{Deletions, Placement};
 
 /// Move the sections in `wanted` to the front of their output sections, in
 /// the order given, leaving everything else where it was. Both
@@ -22,15 +22,15 @@ pub fn place_first(
     outsecs: &mut [OutputSection],
 ) {
     let mut rank: FxHashMap<(u32, u32), usize> = FxHashMap::default();
-    let mut touched: Vec<u32> = Vec::new();
+    let mut touched: Vec<OutputSectionId> = Vec::new();
     for (i, &(fi, shndx)) in wanted.iter().enumerate() {
         let p = &placements[fi as usize][shndx as usize];
-        if p.out_sec >= MERGE_SEC {
+        let Some(output_section) = p.out_sec.output_section() else {
             continue;
-        }
+        };
         rank.insert((fi, shndx), i);
-        if !touched.contains(&p.out_sec) {
-            touched.push(p.out_sec);
+        if !touched.contains(&output_section) {
+            touched.push(output_section);
         }
     }
     if touched.is_empty() {
@@ -38,11 +38,13 @@ pub fn place_first(
     }
     // Every contribution to those sections, in the order they have now: one
     // pass over the placements, taken only for a link that asked for this.
-    let mut members: FxHashMap<u32, Vec<(u64, u32, u32)>> =
+    let mut members: FxHashMap<OutputSectionId, Vec<(u64, u32, u32)>> =
         touched.iter().map(|&s| (s, Vec::new())).collect();
     for (fi, file) in placements.iter().enumerate() {
         for (shndx, p) in file.iter().enumerate() {
-            if let Some(list) = members.get_mut(&p.out_sec) {
+            if let Some(output_section) = p.out_sec.output_section()
+                && let Some(list) = members.get_mut(&output_section)
+            {
                 list.push((p.offset, fi as u32, shndx as u32));
             }
         }
@@ -67,7 +69,7 @@ pub fn place_first(
             placements[fi as usize][shndx as usize].offset = size;
             size += sec_size;
         }
-        outsecs[out_idx as usize].size = size;
+        outsecs[out_idx.index()].size = size;
     }
 }
 
@@ -110,7 +112,7 @@ pub fn collect_call_graph(
         placements
             .get(sec.0 as usize)
             .and_then(|f| f.get(sec.1 as usize))
-            .is_some_and(|p| p.out_sec < MERGE_SEC)
+            .is_some_and(|p| p.out_sec.output_section().is_some())
     };
     let mut edges: FxHashMap<(InputSectionId, InputSectionId), u64> = FxHashMap::default();
     let mut add = |from: InputSectionId, to: InputSectionId, weight: u64| {

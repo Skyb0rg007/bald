@@ -262,7 +262,7 @@ pub(super) fn bin<'link>(
             } else {
                 outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type)
             };
-            let osec = &mut outsecs[idx as usize];
+            let osec = &mut outsecs[idx.index()];
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
@@ -293,7 +293,7 @@ pub(super) fn bin<'link>(
             osec.align = osec.align.max(align);
             osec.size = align_up(osec.size, align);
             file_placements[shndx] = Placement {
-                out_sec: idx,
+                out_sec: idx.into(),
                 offset: osec.size,
             };
             let advance = if opts.incremental

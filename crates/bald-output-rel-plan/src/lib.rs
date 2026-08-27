@@ -145,7 +145,7 @@ pub fn plan<'link>(
                     continue; // COMDAT loser
                 }
                 (
-                    SecIdx::Real(shndx_of[p.out_sec as usize]),
+                    SecIdx::Real(shndx_of[p.out_sec.output_index()]),
                     p.offset + sym.st_value,
                 )
             };
@@ -195,7 +195,7 @@ pub fn plan<'link>(
                         (
                             sym.st_info,
                             (sym.st_other & !0x3) | g.visibility(),
-                            SecIdx::Real(shndx_of[p.out_sec as usize]),
+                            SecIdx::Real(shndx_of[p.out_sec.output_index()]),
                             p.offset + sym.st_value,
                             sym.st_size,
                         )
@@ -291,8 +291,8 @@ pub fn plan<'link>(
                 if p.out_sec == DROPPED {
                     continue;
                 }
-                members.push(shndx_of[p.out_sec as usize]);
-                rela_members.push(p.out_sec as usize);
+                members.push(shndx_of[p.out_sec.output_index()]);
+                rela_members.push(p.out_sec.output_index());
             }
             let si = obj.sections[gsec as usize].sh_info as usize;
             let sig_sym = if si >= obj.first_global {
@@ -325,12 +325,12 @@ pub fn plan<'link>(
             let mut map: FxHashMap<&'link [u8], (u32, u64)> = FxHashMap::default();
             for (fi, obj) in files.iter().enumerate() {
                 for (shndx, p) in placements[fi].iter().enumerate() {
-                    if p.out_sec == DROPPED {
+                    let Some(output_section) = p.out_sec.output_section() else {
                         continue;
-                    }
+                    };
                     // First file wins, which is the COMDAT election order.
                     map.entry(obj.section_name(&obj.sections[shndx]))
-                        .or_insert((p.out_sec, p.offset));
+                        .or_insert((output_section.get(), p.offset));
                 }
             }
             map
@@ -377,7 +377,7 @@ pub fn plan<'link>(
                             match redirect {
                                 Some((out_sec, offset)) => (section_sym(out_sec), offset as i64),
                                 None => {
-                                    out_relas[p.out_sec as usize].push(Rela {
+                                    out_relas[p.out_sec.output_index()].push(Rela {
                                         r_offset: p.offset + rela.r_offset,
                                         r_info: R_X86_64_NONE as u64,
                                         r_addend: 0,
@@ -385,14 +385,16 @@ pub fn plan<'link>(
                                     continue;
                                 }
                             }
+                        } else if let Some(output_section) = tp.out_sec.output_section() {
+                            (section_sym(output_section.get()), tp.offset as i64)
                         } else {
-                            (section_sym(tp.out_sec), tp.offset as i64)
+                            (0, 0)
                         }
                     } else {
                         let mapped = local_map[fi][si];
                         if mapped == 0 {
                             // Local defined in a discarded COMDAT copy.
-                            out_relas[p.out_sec as usize].push(Rela {
+                            out_relas[p.out_sec.output_index()].push(Rela {
                                 r_offset: p.offset + rela.r_offset,
                                 r_info: R_X86_64_NONE as u64,
                                 r_addend: 0,
@@ -405,7 +407,7 @@ pub fn plan<'link>(
                     let gidx = resolution.file_globals[fi][si - obj.first_global];
                     (global_map[gidx as usize], 0)
                 };
-                out_relas[p.out_sec as usize].push(Rela {
+                out_relas[p.out_sec.output_index()].push(Rela {
                     r_offset: p.offset + rela.r_offset,
                     r_info: ((new_sym as u64) << 32) | (rela.rtype() as u64),
                     r_addend: rela.r_addend + extra_addend,

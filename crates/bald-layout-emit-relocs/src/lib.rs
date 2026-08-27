@@ -6,8 +6,8 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
 use bald_elf_abi::{REL32_SIZE, Rela};
 use bald_input_types::FileRef;
-use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{Deletions, MERGE_SEC, Placement};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_types::{Deletions, Placement};
 
 pub fn plan_sections(
     enabled: bool,
@@ -21,14 +21,14 @@ pub fn plan_sections(
         return Ok(Vec::new());
     }
 
-    let mut counts: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut counts: FxHashMap<OutputSectionId, usize> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
         for (shndx, placement) in placements[fi].iter().enumerate() {
             // Merged and rebuilt sections have no linear input-to-output
             // offset map, so their relocation records cannot be rewritten.
-            if placement.out_sec >= MERGE_SEC {
+            let Some(output_section) = placement.out_sec.output_section() else {
                 continue;
-            }
+            };
             let relas = obj.relas_for(shndx)?;
             let count = match deletions.section(fi as u32, shndx as u32) {
                 None => relas.len(),
@@ -38,12 +38,12 @@ pub fn plan_sections(
                     .count(),
             };
             if count != 0 {
-                *counts.entry(placement.out_sec).or_default() += count;
+                *counts.entry(output_section).or_default() += count;
             }
         }
     }
 
-    let mut targets: Vec<(u32, usize)> = counts.into_iter().collect();
+    let mut targets: Vec<(OutputSectionId, usize)> = counts.into_iter().collect();
     targets.sort_unstable();
     Ok(targets
         .into_iter()
@@ -55,7 +55,7 @@ pub fn plan_sections(
             } else {
                 (b".rela".as_slice(), size_of::<Rela>() as u64, SHT_RELA)
             };
-            let name = [prefix, outsecs[target as usize].name.as_ref()]
+            let name = [prefix, outsecs[target.index()].name.as_ref()]
                 .concat()
                 .into_boxed_slice();
             let index = outsecs.len() as u32;
@@ -72,7 +72,7 @@ pub fn plan_sections(
                 offset: 0,
                 rank: 0,
             });
-            (index, target, count)
+            (index, target.get(), count)
         })
         .collect())
 }

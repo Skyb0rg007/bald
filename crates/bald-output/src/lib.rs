@@ -552,7 +552,7 @@ fn write_auxiliary_content(
     }
 
     for write in script_writes {
-        let section = &outsecs[write.out_sec as usize];
+        let section = &outsecs[write.out_sec.index()];
         if section.is_nobits() || write.plen == 0 {
             continue;
         }

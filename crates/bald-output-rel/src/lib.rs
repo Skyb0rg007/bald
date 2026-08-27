@@ -292,18 +292,18 @@ fn copy_section_contents(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Resul
             if placement.out_sec == DROPPED {
                 continue;
             }
-            let output_section = &outsecs[placement.out_sec as usize];
+            let output_section = &outsecs[placement.out_sec.output_index()];
             if output_section.is_nobits() {
                 continue;
             }
             let bytes = object.section_bytes(section_index)?;
-            let destination =
-                (context.layout.sections[placement.out_sec as usize] + placement.offset) as usize;
+            let destination = (context.layout.sections[placement.out_sec.output_index()]
+                + placement.offset) as usize;
             if output_section.flags & SHF_EXECINSTR != 0 {
-                let gap = &mut filled[placement.out_sec as usize];
+                let gap = &mut filled[placement.out_sec.output_index()];
                 if placement.offset > *gap {
                     let start =
-                        (context.layout.sections[placement.out_sec as usize] + *gap) as usize;
+                        (context.layout.sections[placement.out_sec.output_index()] + *gap) as usize;
                     code_fill(context.arch, &mut out[start..destination]);
                 }
                 *gap = (*gap).max(placement.offset + bytes.len() as u64);

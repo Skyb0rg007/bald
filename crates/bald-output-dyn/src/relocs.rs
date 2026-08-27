@@ -364,7 +364,7 @@ fn write_pie_relative(
         for &(section_index, relocation_index) in &layout.abs64_sites[file_index] {
             let section_index = section_index as usize;
             let placement = &layout.placements[file_index][section_index];
-            let output_section = &layout.outsecs[placement.out_sec as usize];
+            let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[relocation_index as usize];
             let address = output_section.addr + placement.offset + relocation.r_offset;
             if bald_reloc::base_relative_target_cached(
@@ -467,7 +467,7 @@ fn collect_non_pie_symbolic(
         for &(section_index, relocation_index) in &layout.abs64_sites[file_index] {
             let section_index = section_index as usize;
             let placement = &layout.placements[file_index][section_index];
-            let output_section = &layout.outsecs[placement.out_sec as usize];
+            let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[relocation_index as usize];
             let Some(global_index) = bald_reloc::interposable_gidx(
                 file_index as u32,

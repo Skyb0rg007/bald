@@ -335,7 +335,7 @@ fn run_fresh(
                 {
                     continue;
                 }
-                let output_section = &writer.layout.outsecs[placement.out_sec as usize];
+                let output_section = &writer.layout.outsecs[placement.out_sec.output_index()];
                 if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
                     continue;
                 }

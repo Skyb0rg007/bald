@@ -15,7 +15,7 @@ pub fn collect(
         combined.dots.append(&mut section.dots);
         combined.data.append(&mut section.data);
         for fill in section.fills {
-            if !outsecs[fill.out_sec as usize].is_nobits() {
+            if !outsecs[fill.out_sec.index()].is_nobits() {
                 combined.fills.push(fill);
             }
         }

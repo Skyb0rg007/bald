@@ -242,7 +242,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .inputs
             .plans
             .iter()
-            .find(|plan| plan.out_sec == section as u32)
+            .find(|plan| plan.out_sec.index() == section)
         else {
             return Ok(());
         };

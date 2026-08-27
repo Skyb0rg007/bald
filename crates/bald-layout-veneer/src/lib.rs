@@ -25,18 +25,18 @@ use std::collections::BTreeMap;
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DEFERRED_VALUE, DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
 
 /// The main executable output section (`.text`) — where islands are placed.
-pub fn text_sec(outsecs: &[OutputSection]) -> Option<u32> {
+pub fn text_sec(outsecs: &[OutputSection]) -> Option<OutputSectionId> {
     outsecs
         .iter()
         .position(|s| s.name.as_ref() == b".text" && s.flags & SHF_EXECINSTR != 0)
-        .map(|i| i as u32)
+        .map(OutputSectionId::from_usize)
 }
 
 /// An out-of-range branch: the site (address of the branch instruction) and
@@ -71,7 +71,7 @@ pub fn scan(
             {
                 continue;
             }
-            let osec = &layout.outsecs[placement.out_sec as usize];
+            let osec = &layout.outsecs[placement.out_sec.output_index()];
             if osec.flags & SHF_EXECINSTR == 0 {
                 continue;
             }
@@ -104,17 +104,17 @@ pub fn scan(
 pub fn candidates(
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
-    text: u32,
+    text: OutputSectionId,
 ) -> Vec<u64> {
     let mut bounds: Vec<u64> = Vec::new();
     for placements in placements {
         for p in placements.iter() {
-            if p.out_sec == text {
+            if p.out_sec.output_section() == Some(text) {
                 bounds.push(p.offset);
             }
         }
     }
-    bounds.push(outsecs[text as usize].size); // end-of-text boundary
+    bounds.push(outsecs[text.index()].size); // end-of-text boundary
     bounds.sort_unstable();
     bounds.dedup();
     bounds
@@ -123,7 +123,7 @@ pub fn candidates(
 /// The injectable island set for one layout pass: the `.text` section and the
 /// per-candidate veneer counts (parallel to `positions`).
 pub struct Islands<'a> {
-    pub text: u32,
+    pub text: OutputSectionId,
     pub positions: &'a [u64],
     pub counts: &'a [usize],
 }
@@ -139,7 +139,7 @@ impl Islands<'_> {
         }
         for placements in &mut bin.placements {
             for p in placements.iter_mut() {
-                if p.out_sec != self.text {
+                if p.out_sec.output_section() != Some(self.text) {
                     continue;
                 }
                 let mut shift = 0u64;
@@ -151,7 +151,7 @@ impl Islands<'_> {
                 p.offset += shift;
             }
         }
-        bin.outsecs.secs[self.text as usize].size += total;
+        bin.outsecs.secs[self.text.index()].size += total;
     }
 }
 
@@ -182,11 +182,11 @@ pub fn route(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
-    text: u32,
+    text: OutputSectionId,
     positions: &[u64],
     counts: &[usize],
 ) -> anyhow::Result<Route> {
-    let text_addr = layout.outsecs[text as usize].addr;
+    let text_addr = layout.outsecs[text.index()].addr;
     let addrs: Vec<u64> = (0..positions.len())
         .map(|i| candidate_addr(text_addr, positions, counts, i))
         .collect();

@@ -2,7 +2,7 @@
 
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
-use bald_layout_merge_types::{FragMap, MergeWriteGroup};
+use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSectionId};
 use bald_layout_script_types::{OutSecs, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::Placement;
 
@@ -28,8 +28,8 @@ pub struct Bin<'link> {
     pub script_plans: Vec<ScriptSecPlan>,
     /// The provisional replay: where each symbol assignment, data command
     /// and fill landed with the sections at the offsets binning assumed.
-    pub script_dots: Vec<(u32, u32, u64)>,
-    pub script_data: Vec<(u32, u32, u64, u8)>,
+    pub script_dots: Vec<(u32, OutputSectionId, u64)>,
+    pub script_data: Vec<(u32, OutputSectionId, u64, u8)>,
     pub script_fills: Vec<ScriptWrite>,
     /// Output sections built from SHF_LINK_ORDER inputs, and the output
     /// section their sh_link points at: the header says so, as ld's does.

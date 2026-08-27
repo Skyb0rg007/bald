@@ -12,7 +12,7 @@ use bald_layout_assign_state::{
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
-use bald_layout_merge_types::{OutputSection, align_up};
+use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
 use bald_layout_options::Options;
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
@@ -21,8 +21,7 @@ use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{OutSecs, ScriptWrite};
 use bald_layout_types::{
-    BASE_ADDR, Deletions, MERGE_SEC, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo,
-    ehdr_size, phdr_size,
+    BASE_ADDR, Deletions, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo, ehdr_size, phdr_size,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -121,7 +120,9 @@ fn report_orphans(
     let mut fed = vec![false; outsecs.len()];
     for file in placements {
         for p in file.iter() {
-            if let Some(slot) = fed.get_mut(p.out_sec as usize) {
+            if let Some(output_section) = p.out_sec.output_section()
+                && let Some(slot) = fed.get_mut(output_section.index())
+            {
                 *slot = true;
             }
         }
@@ -170,11 +171,9 @@ fn script_object_symbols(
                     } else {
                         let placement =
                             placements[reference.file.index()].get(symbol.st_shndx as usize)?;
-                        if placement.out_sec >= MERGE_SEC {
-                            return None;
-                        }
+                        let sec = placement.out_sec.output_section()?;
                         ObjSym::Sec {
-                            sec: placement.out_sec,
+                            sec,
                             off: placement.offset + symbol.st_value,
                             file: reference.file.get(),
                             shndx: symbol.st_shndx as u32,
@@ -354,7 +353,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     now: bool,
     resolution: &'a Resolution<'link>,
     order: &'a [u32],
-    script_dots: &'a [(u32, u32, u64)],
+    script_dots: &'a [(u32, OutputSectionId, u64)],
     script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
     base: u64,
     page: u64,
@@ -382,7 +381,7 @@ fn assign_addresses(
     placements: &mut [&mut [Placement]],
     mut segments: Vec<Segment>,
     script_plan: Option<Plan>,
-    mut script_data: Vec<(u32, u32, u64, u8)>,
+    mut script_data: Vec<(u32, OutputSectionId, u64, u8)>,
     mut script_fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
     let AddressInputs {
@@ -927,7 +926,10 @@ pub fn prepare<'link>(
             },
         },
         symbols: PreparedSymbols {
-            by_name,
+            by_name: by_name
+                .into_iter()
+                .map(|(name, section)| (name, section.get()))
+                .collect(),
             common_offsets,
             common_sec,
             common_sec_base,

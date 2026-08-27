@@ -120,10 +120,13 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
             let mut buckets: Vec<Vec<Rela>> = vec![Vec::new(); emit_reloc_secs.len()];
             for (shndx, p) in placements[fi].iter().enumerate() {
-                let Some(&slot) = slot_of.get(&p.out_sec) else {
+                let Some(output_section) = p.out_sec.output_section() else {
                     continue;
                 };
-                let sec_addr = outsecs[p.out_sec as usize].addr;
+                let Some(&slot) = slot_of.get(&output_section.get()) else {
+                    continue;
+                };
+                let sec_addr = outsecs[output_section.index()].addr;
                 // Relaxation moved this section's bytes about: a surviving
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.
@@ -166,7 +169,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             ))
                         };
                         let in_merge = target.is_some_and(|tp| tp.out_sec == MERGE_SEC);
-                        let plain = target.filter(|tp| tp.out_sec < MERGE_SEC);
+                        let plain = target.filter(|tp| tp.out_sec.output_section().is_some());
                         if local.sym_type() == STT_SECTION {
                             if in_merge {
                                 // A section symbol's addend is the offset into
@@ -178,7 +181,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             } else {
                                 match plain {
                                     Some(tp) => {
-                                        (section_sym[tp.out_sec as usize], tp.offset as i64)
+                                        (section_sym[tp.out_sec.output_index()], tp.offset as i64)
                                     }
                                     None => (0, 0),
                                 }
@@ -194,7 +197,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 None if in_merge => merged(local.st_value as i64).unwrap_or((0, 0)),
                                 None => match plain {
                                     Some(tp) => (
-                                        section_sym[tp.out_sec as usize],
+                                        section_sym[tp.out_sec.output_index()],
                                         tp.offset as i64 + local.st_value as i64,
                                     ),
                                     None => (0, 0),

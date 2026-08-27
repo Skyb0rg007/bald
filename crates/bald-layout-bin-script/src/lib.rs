@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::FileRef;
-use bald_layout_merge_types::align_up;
+use bald_layout_merge_types::{OutputSectionId, align_up};
 use bald_layout_script_types::{OutSecs, ReplayOut, ScriptItem, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::Placement;
 
@@ -14,7 +14,7 @@ use bald_layout_types::Placement;
 /// the spec that claimed them.
 #[derive(Clone, Copy)]
 pub struct Contrib<'link> {
-    pub out_sec: u32,
+    pub out_sec: OutputSectionId,
     /// Which input spec of the script claimed it; ORPHAN_RANK for a section
     /// the script never named that landed here by its ordinary output name.
     pub rank: u32,
@@ -181,14 +181,14 @@ pub fn apply_script_order(
     let mut orphan_slot = vec![usize::MAX; outsecs.len()];
     let mut nslots = 0usize;
     for c in contribs {
-        if c.rank == ORPHAN_RANK && orphan_slot[c.out_sec as usize] == usize::MAX {
-            orphan_slot[c.out_sec as usize] = nslots;
+        if c.rank == ORPHAN_RANK && orphan_slot[c.out_sec.index()] == usize::MAX {
+            orphan_slot[c.out_sec.index()] = nslots;
             nslots += 1;
         }
     }
     let bucket = |c: &Contrib<'_>| -> usize {
         if c.rank == ORPHAN_RANK {
-            nspecs + orphan_slot[c.out_sec as usize]
+            nspecs + orphan_slot[c.out_sec.index()]
         } else {
             c.rank as usize
         }
@@ -240,7 +240,7 @@ pub fn apply_script_order(
     // The range of `contribs` a spec owns, and the one an output section's
     // unnamed sections do.
     let spec_range = |rank: u32| ends[rank as usize] as usize..ends[rank as usize + 1] as usize;
-    let orphan_range = |osec: u32| match orphan_slot.get(osec as usize) {
+    let orphan_range = |osec: OutputSectionId| match orphan_slot.get(osec.index()) {
         Some(&slot) if slot != usize::MAX => {
             ends[nspecs + slot] as usize..ends[nspecs + slot + 1] as usize
         }
@@ -274,7 +274,7 @@ pub fn apply_script_order(
         // `(NOLOAD)`: the section takes address space and no file space,
         // which in ELF is exactly SHT_NOBITS.
         if os.noload {
-            outsecs[idx as usize].sh_type = SHT_NOBITS;
+            outsecs[idx.index()].sh_type = SHT_NOBITS;
         }
         let subalign = match &os.subalign {
             Some(e) => Some(
@@ -283,7 +283,7 @@ pub fn apply_script_order(
             ),
             None => None,
         };
-        let mut sec_align = outsecs[idx as usize].align;
+        let mut sec_align = outsecs[idx.index()].align;
         // `: ALIGN(n)` raises the output section's own alignment.
         for e in os.alignments() {
             if let Ok(a) = bald_script_expr::eval(e, &cenv) {
@@ -346,7 +346,7 @@ pub fn apply_script_order(
                 }
             }
         }
-        outsecs[idx as usize].align = sec_align;
+        outsecs[idx.index()].align = sec_align;
         // Two descriptions of one name — `.eh_frame` under ONLY_IF_RO and
         // again under ONLY_IF_RW, as ld's own script writes it — fill one
         // output section, in the order they appear.
@@ -373,7 +373,7 @@ pub fn apply_script_order(
                 align: c.align,
                 advance: c.advance,
             });
-            let osec = &mut outsecs[osec_i as usize];
+            let osec = &mut outsecs[osec_i.index()];
             osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
         }
     }

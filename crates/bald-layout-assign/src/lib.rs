@@ -211,7 +211,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                             let fragment = &merge[placement.offset as usize];
                             self.prep.sec_shndx[fragment.outsec as usize]
                         } else {
-                            self.prep.sec_shndx[placement.out_sec as usize]
+                            self.prep.sec_shndx[placement.out_sec.output_index()]
                         }
                     };
                     Some((
@@ -385,9 +385,9 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 && symbol.sym_type() != STT_GNU_IFUNC
                 && let Some(placement) =
                     self.layout.sections.placements[reference.file.index()].get(shndx as usize)
-                && placement.out_sec < MERGE_SEC
+                && placement.out_sec.output_section().is_some()
             {
-                global.value = self.layout.sections.outsecs[placement.out_sec as usize].addr
+                global.value = self.layout.sections.outsecs[placement.out_sec.output_index()].addr
                     + placement.offset
                     + symbol.st_value;
                 return Ok(Some((
@@ -395,7 +395,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                         st_name: 0,
                         st_info: plain_binding(symbol.st_info, self.opts.gnu_unique),
                         st_other: global.visibility(),
-                        st_shndx: self.prep.sec_shndx[placement.out_sec as usize],
+                        st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
                         st_value: if symbol.sym_type() == STT_TLS {
                             global.value - self.prep.tls_vaddr
                         } else {
@@ -549,7 +549,7 @@ fn build_file_symbols<'link>(
                         let fragment = &merge[placement.offset as usize];
                         context.prep.sec_shndx[fragment.outsec as usize]
                     } else {
-                        context.prep.sec_shndx[placement.out_sec as usize]
+                        context.prep.sec_shndx[placement.out_sec.output_index()]
                     }
                 };
                 local_symbols[local_count].write((

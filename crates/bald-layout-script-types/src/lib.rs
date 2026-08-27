@@ -4,7 +4,7 @@ use bald_elf::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
     SHT_PREINIT_ARRAY,
 };
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use rustc_hash::FxHashMap;
 
 /// A run of bytes a linker script contributes to an output section: the
@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 /// made of. Everything else in an output section comes from an input file.
 #[derive(Clone, Debug)]
 pub struct ScriptWrite {
-    pub out_sec: u32,
+    pub out_sec: OutputSectionId,
     /// Offset within the output section.
     pub offset: u64,
     /// Total bytes to write; `pattern[..plen]` repeats to cover it.
@@ -58,7 +58,7 @@ pub enum ScriptItem {
 /// The body of one script output section, ready to replay.
 #[derive(Clone, Debug)]
 pub struct ScriptSecPlan {
-    pub out_sec: u32,
+    pub out_sec: OutputSectionId,
     /// `SUBALIGN(n)`: the alignment forced on every input section in it.
     pub subalign: Option<u64>,
     pub items: Vec<ScriptItem>,
@@ -72,9 +72,9 @@ pub struct ReplayOut {
     /// replay only reports it.
     pub moved_back: Option<(u32, u64, u64)>,
     /// (assignment id, output section, offset).
-    pub dots: Vec<(u32, u32, u64)>,
+    pub dots: Vec<(u32, OutputSectionId, u64)>,
     /// (data command id, output section, offset, size).
-    pub data: Vec<(u32, u32, u64, u8)>,
+    pub data: Vec<(u32, OutputSectionId, u64, u8)>,
     /// Padding the section's fill pattern covers.
     pub fills: Vec<ScriptWrite>,
     /// Where the common symbols' block starts in the section.
@@ -87,13 +87,13 @@ pub struct ReplayOut {
 #[derive(Default)]
 pub struct OutSecs {
     pub secs: Vec<OutputSection>,
-    pub by_name: FxHashMap<Vec<u8>, u32>,
+    pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
 }
 
 impl OutSecs {
     /// A section that must stay its own output section (COMDAT group members
     /// under -r): never merged by name, SHF_GROUP retained.
-    pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> u32 {
+    pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(OutputSection {
             name: name.into(),
             flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
@@ -106,10 +106,10 @@ impl OutSecs {
             offset: 0,
             rank: 0,
         });
-        (self.secs.len() - 1) as u32
+        OutputSectionId::from_usize(self.secs.len() - 1)
     }
 
-    pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> u32 {
+    pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         // The three arrays are typed by their name, not by what fell into
         // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
         // leaving the output section that way would misdescribe a table the
@@ -123,7 +123,7 @@ impl OutSecs {
         if let Some(&index) = self.by_name.get(name) {
             return index;
         }
-        let index = self.secs.len() as u32;
+        let index = OutputSectionId::from_usize(self.secs.len());
         self.secs.push(OutputSection {
             name: name.into(),
             flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),

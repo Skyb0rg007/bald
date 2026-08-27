@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::{PT_LOAD, SHF_ALLOC};
 use bald_elf_abi::Phdr;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::ehdr_size;
@@ -184,7 +184,7 @@ pub fn data_writes(
     outsecs: &[OutputSection],
     syms: &FxHashMap<Vec<u8>, u64>,
     objsyms: &FxHashMap<Vec<u8>, ObjSym>,
-    sites: &[(u32, u32, u64, u8)],
+    sites: &[(u32, OutputSectionId, u64, u8)],
     page: u64,
     headers_size: u64,
 ) -> Result<Vec<ScriptWrite>> {
@@ -214,7 +214,7 @@ pub fn data_writes(
             // Addresses are final here, so a false ASSERT is fatal on the
             // spot.
             asserts: None,
-            dot: outsecs[osec as usize].addr + off,
+            dot: outsecs[osec.index()].addr + off,
             syms,
             outsecs,
             placed: &placed,

@@ -2,7 +2,7 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection};
+use bald_layout_merge_types::{FragMap, MergeWriteGroup, OutputSection, OutputSectionId};
 use bald_layout_script_types::{EhFrames, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -39,18 +39,62 @@ pub const fn sym_size(arch: bald_elf::Arch) -> u64 {
     if arch.is_32bit() { 16 } else { 24 }
 }
 
-pub const DROPPED: u32 = u32::MAX;
+/// Either a real output section or a non-output placement state.
+///
+/// A transparent wrapper keeps `Placement` ABI- and cache-identical while
+/// preventing its sentinels from being passed as arbitrary section indices.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PlacementTarget(u32);
+
+impl PlacementTarget {
+    const DROPPED: Self = Self(u32::MAX);
+    const EH_FRAME: Self = Self(u32::MAX - 1);
+    const MERGE: Self = Self(u32::MAX - 2);
+
+    #[inline]
+    pub const fn output(section: OutputSectionId) -> Self {
+        Self(section.get())
+    }
+
+    #[inline]
+    pub const fn output_section(self) -> Option<OutputSectionId> {
+        if self.0 < Self::MERGE.0 {
+            Some(OutputSectionId::from_u32(self.0))
+        } else {
+            None
+        }
+    }
+
+    /// Index a table whose preceding control flow established that this is a
+    /// real output section. The assertion is free in release builds.
+    #[inline]
+    pub fn output_index(self) -> usize {
+        debug_assert!(self.output_section().is_some());
+        self.0 as usize
+    }
+}
+
+impl From<OutputSectionId> for PlacementTarget {
+    fn from(section: OutputSectionId) -> Self {
+        Self::output(section)
+    }
+}
+
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<PlacementTarget>()];
+
+pub const DROPPED: PlacementTarget = PlacementTarget::DROPPED;
 /// Placement marker for input .eh_frame sections: they are not copied
 /// wholesale but rebuilt fragment by fragment (see eh_frame.rs).
-pub const EH_FRAME_SEC: u32 = u32::MAX - 1;
+pub const EH_FRAME_SEC: PlacementTarget = PlacementTarget::EH_FRAME;
 /// Placement marker for SHF_MERGE sections: contents deduplicate at
 /// fragment granularity; addresses go through Layout::merge maps.
-pub const MERGE_SEC: u32 = u32::MAX - 2;
+pub const MERGE_SEC: PlacementTarget = PlacementTarget::MERGE;
 
 #[derive(Clone, Copy)]
 pub struct Placement {
-    /// Index into `Layout::outsecs`, or `DROPPED`.
-    pub out_sec: u32,
+    /// A real `Layout::outsecs` index or a typed non-output state.
+    pub out_sec: PlacementTarget,
     /// Byte offset within the output section.
     pub offset: u64,
 }
@@ -826,3 +870,20 @@ pub const DEFERRED_VALUE: u64 = u64::MAX;
 
 /// Length of the build-id descriptor in bytes (160-bit, like GNU ld's sha1).
 pub const BUILD_ID_LEN: usize = 20;
+
+#[cfg(test)]
+mod placement_target_tests {
+    use super::*;
+
+    #[test]
+    fn only_real_targets_expose_output_section_ids() {
+        let section = OutputSectionId::from_u32(17);
+        let target = PlacementTarget::from(section);
+
+        assert_eq!(target.output_section(), Some(section));
+        assert_eq!(target.output_index(), 17);
+        assert_eq!(DROPPED.output_section(), None);
+        assert_eq!(EH_FRAME_SEC.output_section(), None);
+        assert_eq!(MERGE_SEC.output_section(), None);
+    }
+}

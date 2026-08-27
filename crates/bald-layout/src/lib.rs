@@ -199,7 +199,7 @@ fn compute_inner<'link>(
             .all(|(routed, built)| routed <= built)
         {
             veneer::finalize(
-                layout.outsecs[text as usize].addr,
+                layout.outsecs[text.index()].addr,
                 &mut layout.veneers,
                 &mut layout.veneer_route,
                 &positions,
@@ -431,10 +431,10 @@ fn build<'link>(
     let eh = eh?;
     if !eh.frags.is_empty() {
         let sec = bin.outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-        let osec = &mut bin.outsecs[sec as usize];
+        let osec = &mut bin.outsecs[sec.index()];
         osec.align = osec.align.max(8);
         osec.size = eh.size;
-        shape.eh_sec = Some(sec);
+        shape.eh_sec = Some(sec.get());
         // --no-eh-frame-hdr drops the search table and the PT_GNU_EH_FRAME
         // segment that points at it, leaving .eh_frame itself in place: an
         // image that supplies its own unwinder does not need the index, and
@@ -443,11 +443,11 @@ fn build<'link>(
             let hdr = bin
                 .outsecs
                 .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-            let osec = &mut bin.outsecs[hdr as usize];
+            let osec = &mut bin.outsecs[hdr.index()];
             osec.align = 4;
             // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
             osec.size = 12 + eh.fde_count as u64 * 8;
-            shape.eh_hdr_sec = Some(hdr);
+            shape.eh_hdr_sec = Some(hdr.get());
         }
     }
     shape.eh = eh;

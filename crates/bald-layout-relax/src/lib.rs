@@ -179,7 +179,7 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
             {
                 continue;
             }
-            let osec = &layout.outsecs[placement.out_sec as usize];
+            let osec = &layout.outsecs[placement.out_sec.output_index()];
             if osec.flags & SHF_EXECINSTR == 0 {
                 continue;
             }

@@ -288,7 +288,7 @@ pub fn scan_file_aarch64(
         // their relocations are applied but never create GOT/dynamic needs —
         // skip them without touching their relocation records (they are also
         // exempt from parse's symbol-index validation).
-        if sec_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
+        if sec_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
             continue;
         }
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
@@ -498,7 +498,7 @@ pub fn scan_file_i386(
         {
             continue;
         }
-        let alloc = sec_flags[placement.out_sec as usize] & SHF_ALLOC != 0;
+        let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             let rtype = rela.rtype();
             // An absolute address baked into allocated data: base-relative in
@@ -626,7 +626,7 @@ pub fn scan_file_riscv64(
         }
         // Non-alloc sections (debug info) resolve to link-time values only;
         // they never create GOT slots or dynamic relocations.
-        let alloc = sec_flags[placement.out_sec as usize] & SHF_ALLOC != 0;
+        let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             if alloc && rela.rtype() == R_RISCV_64 {
                 abs64.push((shndx as u32, ri as u32));

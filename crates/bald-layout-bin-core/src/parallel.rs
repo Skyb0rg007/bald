@@ -12,7 +12,7 @@ use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
-use bald_layout_merge_types::align_up;
+use bald_layout_merge_types::{OutputSectionId, align_up};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 
@@ -103,18 +103,19 @@ pub(super) fn bin<'link>(
     // names (`.debug_*`, `.comment`, ...) have a distinct pointer per
     // file that never recurs, and appending each one made the old
     // linear scan quadratic — 15% of a 300-file C++ -g link.
-    let mut sec_cache: [(usize, usize, u32); SEC_CACHE_SLOTS] = [(0, 0, 0); SEC_CACHE_SLOTS];
+    let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
+        [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
     let mut has_eh_frame = false;
-    let mut chunk_places: Vec<&'link [(u32, u64)]> = Vec::with_capacity(files.len());
+    let mut chunk_places: Vec<&'link [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
     let fold = |outsecs: &mut OutSecs,
-                chunk_places: &mut Vec<&'link [(u32, u64)]>,
+                chunk_places: &mut Vec<&'link [(OutputSectionId, u64)]>,
                 property_inputs: &mut Vec<(u32, u32)>,
                 riscv_attribute_inputs: &mut Vec<(u32, u32)>,
                 has_eh_frame: &mut bool,
-                sec_cache: &mut [(usize, usize, u32); SEC_CACHE_SLOTS]| {
+                sec_cache: &mut [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS]| {
         for (fi, fb) in file_bins.iter().enumerate() {
             let chunks = fb.chunks.as_slice();
-            let places = arena_slice_zeroed::<(u32, u64)>(storage, chunks.len());
+            let places = arena_slice_zeroed::<(OutputSectionId, u64)>(storage, chunks.len());
             for (ci, c) in chunks.iter().enumerate() {
                 let key = (c.name.as_ptr() as usize, c.name.len());
                 let slot =
@@ -127,7 +128,7 @@ pub(super) fn bin<'link>(
                     *e = (key.0, key.1, idx);
                     idx
                 };
-                let osec = &mut outsecs[idx as usize];
+                let osec = &mut outsecs[idx.index()];
                 osec.flags |= c.wx;
                 if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {
                     osec.sh_type = c.sh_type;
@@ -225,7 +226,7 @@ pub(super) fn bin<'link>(
                 SecClass::Normal { chunk, rel } => {
                     let (idx, base) = places[chunk as usize];
                     Placement {
-                        out_sec: idx,
+                        out_sec: idx.into(),
                         offset: base + rel as u64,
                     }
                 }
@@ -249,12 +250,12 @@ pub(super) fn bin<'link>(
     let script_plans = match script {
         None => Vec::new(),
         Some(sc) => {
-            let named: rustc_hash::FxHashSet<u32> = outsecs
+            let named: rustc_hash::FxHashSet<OutputSectionId> = outsecs
                 .secs
                 .iter()
                 .enumerate()
                 .filter(|(_, o)| sc.output(&o.name).is_some())
-                .map(|(i, _)| i as u32)
+                .map(|(i, _)| OutputSectionId::from_usize(i))
                 .collect();
             let per_file: Vec<Vec<Contrib<'link>>> = files
                 .par_iter()

@@ -224,7 +224,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
             _ => b".bss",
         };
         let bss = outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
-        common_sec = Some(bss);
+        common_sec = Some(bss.get());
         // In a script-planned section the commons are a block the replay
         // reserves: their offsets are relative to it, and rebased once the
         // section's body has been laid out at a real address.
@@ -243,12 +243,12 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
                     size += csize;
                 }
             }
-            outsecs[bss as usize].align = outsecs[bss as usize].align.max(align);
+            outsecs[bss.index()].align = outsecs[bss.index()].align.max(align);
             plan.items.push(ScriptItem::Commons { align, size });
         } else {
             for (gidx, g) in resolution.globals.iter().enumerate() {
                 if let Definition::Common { size, align } = g.def {
-                    let osec = &mut outsecs[bss as usize];
+                    let osec = &mut outsecs[bss.index()];
                     osec.align = osec.align.max(align);
                     osec.size = align_up(osec.size, align);
                     common_offsets.push((gidx as u32, osec.size));
@@ -266,10 +266,10 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     } else {
         let attributes = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
         let sec = outsecs.get_sec(b".riscv.attributes", 0, SHT_RISCV_ATTRIBUTES);
-        let osec = &mut outsecs[sec as usize];
+        let osec = &mut outsecs[sec.index()];
         osec.align = 1;
         osec.size = attributes.len() as u64;
-        (Some(attributes), Some(sec))
+        (Some(attributes), Some(sec.get()))
     };
 
     // --- Merged program properties (.note.gnu.property + PT_GNU_PROPERTY).
@@ -310,23 +310,23 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         None
     } else {
         let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s as usize];
+        let osec = &mut outsecs[s.index()];
         osec.align = 8;
         // namesz/descsz/type + "GNU\0" + 16 bytes per 4-byte property.
         osec.size = 16 + gnu_properties.len() as u64 * 16;
-        Some(s)
+        Some(s.get())
     };
 
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
     // filled with a content hash after the output is written.
     let build_id_sec = if let Some(bid) = &build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s as usize];
+        let osec = &mut outsecs[s.index()];
         osec.align = 4;
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // reserved space is 4-byte aligned per the ELF note format.
         osec.size = 16 + align_up(bid.len() as u64, 4);
-        Some(s)
+        Some(s.get())
     } else {
         None
     };
@@ -335,22 +335,22 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     // a crash handler reads out of the core dump.
     let package_note_sec = opts.package_metadata.as_ref().map(|json| {
         let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s as usize];
+        let osec = &mut outsecs[s.index()];
         osec.align = 4;
         // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
         osec.size = 16 + align_up(json.len() as u64 + 1, 4);
-        s
+        s.get()
     });
 
     // --- Android's memory-tagging note: four bytes telling the loader which
     // mode to run this program in, and whether to tag the heap and stack.
     let memtag_note_sec = opts.memtag_mode.map(|_| {
         let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s as usize];
+        let osec = &mut outsecs[s.index()];
         osec.align = 4;
         // namesz/descsz/type + "Android\0" + the four-byte descriptor.
         osec.size = 12 + 8 + 4;
-        s
+        s.get()
     });
 
     // Replay every script section once here, at offset zero: an INSERT
@@ -362,7 +362,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     let mut script_fills = Vec::new();
     for plan in &script_plans {
         let mut out = replay_script_section(plan, 0, &mut placements, None);
-        let osec = &mut outsecs[plan.out_sec as usize];
+        let osec = &mut outsecs[plan.out_sec.index()];
         osec.size = out.size;
         if let Some(base) = out.commons_base {
             for (_, off) in common_offsets.iter_mut() {

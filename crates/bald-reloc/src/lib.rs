@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, MERGE_SEC, Placement};
+use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
     scan_file_aarch64, scan_file_i386, scan_file_riscv64, target_of,
@@ -284,10 +284,10 @@ pub fn check_no_cross_refs<'link, 'names>(
         for (fi, obj) in files.iter().enumerate() {
             let file_globals = &resolution.file_globals[fi];
             for (shndx, placement) in placements[fi].iter().enumerate() {
-                if placement.out_sec >= MERGE_SEC {
+                let Some(from_section) = placement.out_sec.output_section() else {
                     continue;
-                }
-                let Some(from) = member(placement.out_sec) else {
+                };
+                let Some(from) = member(from_section.get()) else {
                     continue;
                 };
                 // Under NOCROSSREFS_TO only the sections after the first may
@@ -310,10 +310,15 @@ pub fn check_no_cross_refs<'link, 'names>(
                             .sym_real_shndx(si)
                             .and_then(|s| placements[fi].get(s as usize)),
                     };
-                    let Some(target) = target.filter(|p| p.out_sec < MERGE_SEC) else {
+                    let Some((_target, target_section)) = target.and_then(|target| {
+                        target
+                            .out_sec
+                            .output_section()
+                            .map(|section| (target, section))
+                    }) else {
                         continue;
                     };
-                    let Some(to) = member(target.out_sec) else {
+                    let Some(to) = member(target_section.get()) else {
                         continue;
                     };
                     if to == from || (*to_only && to != 0) {
@@ -328,8 +333,8 @@ pub fn check_no_cross_refs<'link, 'names>(
                         "{}: NOCROSSREFS: `{}` in section {} references `{sym}` in section {}",
                         obj.name,
                         String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
-                        String::from_utf8_lossy(outsec_name(placement.out_sec)),
-                        String::from_utf8_lossy(outsec_name(target.out_sec)),
+                        String::from_utf8_lossy(outsec_name(from_section.get())),
+                        String::from_utf8_lossy(outsec_name(target_section.get())),
                     );
                 }
             }
@@ -401,7 +406,7 @@ pub fn relr_addresses(
             for &(shndx, ri) in &layout.abs64_sites[fi] {
                 let shndx = shndx as usize;
                 let pl = &layout.placements[fi][shndx];
-                let osec = &layout.outsecs[pl.out_sec as usize];
+                let osec = &layout.outsecs[pl.out_sec.output_index()];
                 let rela = &obj.relas_for(shndx)?[ri as usize];
                 if base_relative_target_cached(
                     fi as u32,
