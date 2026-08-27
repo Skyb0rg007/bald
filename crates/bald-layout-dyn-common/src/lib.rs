@@ -1,4 +1,5 @@
 use bald_elf::{elf_hash, gnu_hash};
+use bald_input_types::DsoId;
 use rustc_hash::FxHashSet;
 
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the
@@ -81,10 +82,10 @@ pub fn dynamic_symbol_hashes(name: &[u8], style: bald_args_elf::HashStyle) -> (u
 /// through the runtime loader's full dependency closure.
 pub fn mark_available_dsos(
     dsos: &[bald_dynamic::SharedObject],
-    identities: &[u32],
+    identities: &[DsoId],
     start: usize,
-    available: &mut FxHashSet<u32>,
-) -> Vec<u32> {
+    available: &mut FxHashSet<DsoId>,
+) -> Vec<DsoId> {
     let mut added = Vec::new();
     if available.insert(identities[start]) {
         added.push(identities[start]);

@@ -10,7 +10,7 @@ use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
 };
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ, PositionalHistory,
@@ -708,7 +708,7 @@ fn classify_undefined<'link>(
         for (index, dso) in inputs.dsos.iter().enumerate() {
             if let Some(definition) = dso.defs.get(name) {
                 return Some(Definition::Dynamic {
-                    dso: index as u32,
+                    dso: DsoId::from_usize(index),
                     sym_type: definition.import_type(),
                     size: definition.size,
                     weak,

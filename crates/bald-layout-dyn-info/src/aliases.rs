@@ -2,7 +2,7 @@ use rustc_hash::FxHashMap;
 
 use bald_args_elf::HashStyle;
 use bald_elf::STT_OBJECT;
-use bald_input_types::GlobalId;
+use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_types::DynInfo;
@@ -17,7 +17,7 @@ pub(super) fn build_copy_aliases<'link>(
     hash_style: HashStyle,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     cache_hashes: bool,
-) -> Vec<Option<(u32, &'link [u8])>> {
+) -> Vec<Option<(DsoId, &'link [u8])>> {
     let mut versions = Vec::new();
     for copy_index in 0..info.copies.len() {
         let global_index = info.copies[copy_index].0;
@@ -28,7 +28,7 @@ pub(super) fn build_copy_aliases<'link>(
         if metadata.dso == bald_resolve_types::NO_DSO {
             continue;
         }
-        let source = &dsos[metadata.dso as usize];
+        let source = &dsos[metadata.dso.index()];
         let Some(original) = source.defs.get(global.name) else {
             continue;
         };

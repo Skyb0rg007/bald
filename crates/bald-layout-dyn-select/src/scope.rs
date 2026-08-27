@@ -1,12 +1,12 @@
 use rustc_hash::FxHashSet;
 
-use bald_input_types::GlobalId;
+use bald_input_types::{DsoId, GlobalId};
 use bald_resolve_types::Resolution;
 
 use crate::selection::{loaded_closure, retained_direct};
 
 pub(super) struct LoaderScope {
-    pub retained_dsos: Vec<u32>,
+    pub retained_dsos: Vec<DsoId>,
     pub participating_naked: Vec<GlobalId>,
 }
 
@@ -15,8 +15,8 @@ pub(super) fn build(
     resolution: &Resolution,
     shared: bool,
     naked_dynamic_imports: &[GlobalId],
-    used_dsos: &FxHashSet<u32>,
-    identities: &[u32],
+    used_dsos: &FxHashSet<DsoId>,
+    identities: &[DsoId],
 ) -> LoaderScope {
     let retained_dsos = retained_direct(dsos, used_dsos, identities);
     let participating_naked = if shared {
@@ -31,7 +31,7 @@ pub(super) fn build(
             .filter(|&global_index| {
                 let name = resolution.globals[global_index.index()].name;
                 loaded_dsos.iter().any(|loaded| {
-                    let dso = &dsos[*loaded as usize];
+                    let dso = &dsos[loaded.index()];
                     dso.defs.contains_key(name)
                         || dso.refs.iter().any(|reference| {
                             reference.kind != bald_dynamic::DsoRefKind::Needed

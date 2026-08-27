@@ -10,7 +10,7 @@ use anyhow::Result;
 use bald_elf::{SHF_ALLOC, SHF_WRITE};
 #[cfg(test)]
 use bald_elf::{elf_hash, gnu_hash};
-use bald_input_types::{FileRef, SectionRelocationId};
+use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_scan::ScanPre;
@@ -47,7 +47,7 @@ pub struct DynShape {
 }
 
 struct RelrPolicy {
-    provider: Option<u32>,
+    provider: Option<DsoId>,
     enabled: bool,
     size_hint: u64,
 }
@@ -64,7 +64,7 @@ impl RelrPolicy {
         let provider = needs_marker
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
             .flatten()
-            .map(|index| index as u32);
+            .map(DsoId::from_usize);
         Self {
             provider,
             enabled: pack_relative_relocs && pic && (!needs_marker || provider.is_some()),

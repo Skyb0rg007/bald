@@ -9,7 +9,7 @@ mod versions;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
+use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_dyn_select::{DynamicSelection, RefFlags};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, GlobalSet};
@@ -49,7 +49,7 @@ pub struct DynInfoRequest<'a> {
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: &'a GlobalSet,
     pub selection: DynamicSelection,
-    pub relr_provider: Option<u32>,
+    pub relr_provider: Option<DsoId>,
 }
 
 pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {

@@ -27,7 +27,7 @@ pub(super) fn allocate(
         let metadata = dynamic_metadata(global_index.get(), resolution, effective)
             .expect("COPY relocation without a dynamic provider");
         debug_assert_ne!(metadata.dso, bald_resolve_types::NO_DSO);
-        let source_value = dsos[metadata.dso as usize]
+        let source_value = dsos[metadata.dso.index()]
             .defs
             .get(resolution.globals[global_index.index()].name)
             .map(|symbol| symbol.value)

@@ -192,7 +192,7 @@ pub fn write_symbol_counts(
                 }
             }
             Definition::Dynamic { dso, .. } => {
-                if let Some(slot) = won_by_dso.get_mut(dso as usize) {
+                if let Some(slot) = won_by_dso.get_mut(dso.index()) {
                     *slot += 1;
                 }
             }

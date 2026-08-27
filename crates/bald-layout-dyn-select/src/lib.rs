@@ -5,7 +5,7 @@ mod selection;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_input_types::{FileRef, GlobalId};
+use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_resolve_types::Resolution;
 
 #[derive(Default, Clone, Copy)]
@@ -19,14 +19,14 @@ pub struct RefFlags {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct EffectiveDynamic {
-    pub dso: u32,
+    pub dso: DsoId,
     pub sym_type: u8,
     pub size: u64,
 }
 
 pub struct DynamicSelection {
-    pub used_dsos: FxHashSet<u32>,
-    pub dso_identities: Vec<u32>,
+    pub used_dsos: FxHashSet<DsoId>,
+    pub dso_identities: Vec<DsoId>,
     pub participating_naked: Vec<GlobalId>,
     pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
 }

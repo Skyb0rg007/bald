@@ -1,7 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
-use bald_input_types::GlobalId;
+use bald_input_types::{DsoId, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::EffectiveDynamic;
@@ -11,7 +11,7 @@ pub(super) fn effective_dynamic(
     resolution: &Resolution,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
-    retained_dsos: &[u32],
+    retained_dsos: &[DsoId],
 ) -> FxHashMap<GlobalId, EffectiveDynamic> {
     let mut effective = FxHashMap::default();
     for &global_index in import_order.iter().chain(naked_dynamic_imports) {
@@ -58,10 +58,10 @@ fn original_metadata(global: &bald_resolve_types::Global) -> EffectiveDynamic {
 fn selected_metadata(
     dsos: &[bald_dynamic::SharedObject],
     global: &bald_resolve_types::Global,
-    retained_dsos: &[u32],
+    retained_dsos: &[DsoId],
 ) -> EffectiveDynamic {
     let definition = retained_dsos.iter().find_map(|&index| {
-        dsos[index as usize]
+        dsos[index.index()]
             .defs
             .get(global.name)
             .map(|symbol| (index, *symbol))
@@ -76,7 +76,7 @@ fn selected_metadata(
     let sym_type = retained_dsos
         .iter()
         .find_map(|&index| {
-            dsos[index as usize].refs.iter().find_map(|reference| {
+            dsos[index.index()].refs.iter().find_map(|reference| {
                 (reference.kind != bald_dynamic::DsoRefKind::Needed
                     && reference.name == global.name)
                     .then_some(reference.sym_type)

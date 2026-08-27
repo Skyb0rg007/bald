@@ -4,7 +4,7 @@ use std::collections::{BinaryHeap, VecDeque};
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_input_types::{FileId, FileRef, GlobalId};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::mark_available_dsos;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -31,8 +31,8 @@ enum RegularEvent<'link> {
 
 #[derive(Default)]
 struct DemandState<'link> {
-    used_dsos: FxHashSet<u32>,
-    available_dsos: FxHashSet<u32>,
+    used_dsos: FxHashSet<DsoId>,
+    available_dsos: FxHashSet<DsoId>,
     unresolved: FxHashMap<&'link [u8], Demand>,
     available_regular_defs: FxHashSet<&'link [u8]>,
 }
@@ -53,7 +53,7 @@ pub(super) fn select_needed<'link>(
     import_flags: &FxHashMap<GlobalId, RefFlags>,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
-) -> Result<(FxHashSet<u32>, Vec<u32>)> {
+) -> Result<(FxHashSet<DsoId>, Vec<DsoId>)> {
     let identities = dso_identities(dsos);
     let mut state = DemandState::default();
     let mut schedule = RegularSchedule::default();
@@ -88,7 +88,7 @@ pub(super) fn select_needed<'link>(
     Ok((state.used_dsos, identities))
 }
 
-fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<u32> {
+fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<DsoId> {
     // Repeated occurrences with one SONAME are one dependency identity. A
     // later occurrence can activate an earlier one, but DT_NEEDED appears at
     // most once.
@@ -98,7 +98,7 @@ fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<u32> {
         .map(|(index, dso)| {
             *identity_by_soname
                 .entry(dso.soname.as_str())
-                .or_insert(index as u32)
+                .or_insert(DsoId::from_usize(index))
         })
         .collect()
 }
@@ -349,7 +349,7 @@ fn walk_occurrences<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
-    identities: &[u32],
+    identities: &[DsoId],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
@@ -401,7 +401,7 @@ fn apply_regular_event<'link>(
             let already_direct = state
                 .used_dsos
                 .iter()
-                .any(|provider| dsos[*provider as usize].defs.contains_key(name));
+                .any(|provider| dsos[provider.index()].defs.contains_key(name));
             if !already_direct {
                 let demand = state.unresolved.entry(name).or_default();
                 demand.regular = true;
@@ -423,7 +423,7 @@ fn apply_regular_event<'link>(
             let already_direct = state
                 .used_dsos
                 .iter()
-                .any(|provider| dsos[*provider as usize].defs.contains_key(name));
+                .any(|provider| dsos[provider.index()].defs.contains_key(name));
             let demand = state.unresolved.entry(name).or_default();
             demand.regular = false;
             demand.regular_diagnostic = false;
@@ -462,14 +462,14 @@ fn apply_definitions_before<'link>(
 fn activate_indirect_dependencies(
     index: usize,
     dsos: &[bald_dynamic::SharedObject],
-    identities: &[u32],
+    identities: &[DsoId],
     state: &mut DemandState,
 ) {
     let added = mark_available_dsos(dsos, identities, index, &mut state.available_dsos);
     state.unresolved.retain(|name, demand| {
         if added
             .iter()
-            .any(|provider| dsos[*provider as usize].defs.contains_key(*name))
+            .any(|provider| dsos[provider.index()].defs.contains_key(*name))
         {
             demand.dso = false;
         }
@@ -480,10 +480,10 @@ fn activate_indirect_dependencies(
 fn retain_direct_dso(
     index: usize,
     dsos: &[bald_dynamic::SharedObject],
-    identities: &[u32],
+    identities: &[DsoId],
     state: &mut DemandState,
 ) {
-    state.used_dsos.insert(index as u32);
+    state.used_dsos.insert(DsoId::from_usize(index));
     let added = mark_available_dsos(dsos, identities, index, &mut state.available_dsos);
     state.unresolved.retain(|name, demand| {
         if dsos[index].defs.contains_key(*name) {
@@ -491,7 +491,7 @@ fn retain_direct_dso(
         }
         if added
             .iter()
-            .any(|provider| dsos[*provider as usize].defs.contains_key(*name))
+            .any(|provider| dsos[provider.index()].defs.contains_key(*name))
         {
             demand.dso = false;
         }
@@ -530,7 +530,7 @@ fn record_strong_references<'link>(
         let available_dso = state
             .available_dsos
             .iter()
-            .any(|provider| dsos[*provider as usize].defs.contains_key(reference.name));
+            .any(|provider| dsos[provider.index()].defs.contains_key(reference.name));
         if !regular && !available_dso && !has_unseen_dependency {
             state.unresolved.entry(reference.name).or_default().dso = true;
         }
@@ -640,7 +640,7 @@ fn check_unresolved(
         state
             .available_dsos
             .iter()
-            .any(|provider| dsos[*provider as usize].defs.contains_key(name))
+            .any(|provider| dsos[provider.index()].defs.contains_key(name))
     };
     let mut missing: Vec<_> = state
         .unresolved
@@ -668,18 +668,19 @@ fn check_unresolved(
 
 pub(super) fn retained_direct(
     dsos: &[bald_dynamic::SharedObject],
-    used_dsos: &FxHashSet<u32>,
-    identities: &[u32],
-) -> Vec<u32> {
+    used_dsos: &FxHashSet<DsoId>,
+    identities: &[DsoId],
+) -> Vec<DsoId> {
     let mut retained = Vec::new();
     for index in 0..dsos.len() {
         let identity = identities[index];
-        if used_dsos.contains(&(index as u32))
+        let dso = DsoId::from_usize(index);
+        if used_dsos.contains(&dso)
             && !retained
                 .iter()
-                .any(|&prior| identities[prior as usize] == identity)
+                .any(|prior| identities[prior.index()] == identity)
         {
-            retained.push(index as u32);
+            retained.push(dso);
         }
     }
     retained
@@ -687,19 +688,19 @@ pub(super) fn retained_direct(
 
 pub(super) fn loaded_closure(
     dsos: &[bald_dynamic::SharedObject],
-    retained: &[u32],
-    identities: &[u32],
-) -> Vec<u32> {
+    retained: &[DsoId],
+    identities: &[DsoId],
+) -> Vec<DsoId> {
     let mut loaded_identities = FxHashSet::default();
     let mut loaded = Vec::new();
     let mut pending = VecDeque::from(retained.to_vec());
     while let Some(index) = pending.pop_front() {
-        let identity = identities[index as usize];
+        let identity = identities[index.index()];
         if !loaded_identities.insert(identity) {
             continue;
         }
         loaded.push(index);
-        for reference in &dsos[index as usize].refs {
+        for reference in &dsos[index.index()].refs {
             if reference.kind != bald_dynamic::DsoRefKind::Needed {
                 continue;
             }
@@ -707,7 +708,7 @@ pub(super) fn loaded_closure(
                 .iter()
                 .position(|dso| dso.soname.as_bytes() == reference.name)
             {
-                pending.push_back(provider as u32);
+                pending.push_back(DsoId::from_usize(provider));
             }
         }
     }

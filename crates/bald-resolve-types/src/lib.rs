@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
 use bald_input_name::NameHashKeys;
-use bald_input_types::{FileId, GlobalId, InputSymbolId};
+use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId};
 
 /// Number of interning shards. Global symbol resolution partitions names into
 /// this many independent shards by deterministic name route, so shards
@@ -85,7 +85,7 @@ pub enum Definition {
     /// symbol left undefined in a shared library (resolved at load from
     /// wherever): an import with no source DSO, no version, never copied.
     Dynamic {
-        dso: u32,
+        dso: DsoId,
         sym_type: u8,
         size: u64,
         /// The symbol was only ever weakly referenced: its .dynsym entry is
@@ -96,7 +96,7 @@ pub enum Definition {
 }
 
 /// Sentinel `dso` for an undefined import in a shared library (no source DSO).
-pub const NO_DSO: u32 = u32::MAX;
+pub const NO_DSO: DsoId = DsoId::from_u32(u32::MAX);
 
 pub struct Global<'link> {
     pub name: &'link [u8],

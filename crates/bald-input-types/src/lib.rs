@@ -51,6 +51,7 @@ macro_rules! index_type {
 }
 
 index_type!(FileId, "Index of a regular input file within one link.");
+index_type!(DsoId, "Index of a shared-object input within one link.");
 index_type!(SectionId, "Index of a section within one input file.");
 index_type!(SymbolId, "Index of a symbol within one input file.");
 index_type!(
@@ -64,6 +65,7 @@ index_type!(
 );
 
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DsoId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SectionId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<RelocationId>()];
