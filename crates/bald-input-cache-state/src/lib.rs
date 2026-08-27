@@ -1,6 +1,6 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
-use bald_input_types::{DynamicSymbolId, GsymMeta, SymbolSlot, SymbolTableId};
+use bald_input_types::{DynamicSymbolId, GsymMeta, SectionId, SymbolSlot, SymbolTableId};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -27,7 +27,7 @@ pub struct Record<'link> {
     pub data: &'link [u8],
     /// Output placements of this file's copied sections, recorded by the
     /// write phase: (shndx, out_off, size).
-    pub jobs: Vec<(u32, u64, u64)>,
+    pub jobs: Vec<(SectionId, u64, u64)>,
     /// (input symbol index, output symtab entry index), recorded by the
     /// write phase for the st_size drift repair.
     pub sym_slots: Vec<SymbolSlot<SymbolTableId>>,
@@ -311,7 +311,7 @@ pub fn build_id_record(cache: CacheRef<'_>) -> (u64, u32, u8) {
 /// Output placements of one file's copied sections, recorded by the write
 /// phase for the patch path. Ignored for paths without a record (archive
 /// members, DSOs).
-pub fn record_jobs(cache: CacheRef<'_>, path: &str, jobs: Vec<(u32, u64, u64)>) {
+pub fn record_jobs(cache: CacheRef<'_>, path: &str, jobs: Vec<(SectionId, u64, u64)>) {
     if let Some(session) = cache {
         session.update_record(path, |record| record.jobs = jobs);
     }

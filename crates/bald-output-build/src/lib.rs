@@ -6,7 +6,7 @@ use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SH
 use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Layout, Placement};
 use bald_output_apply::apply_relocations;
@@ -283,7 +283,7 @@ pub fn build_jobs<'link>(
             let out = arena_slice_uninit::<StagedJob>(storage, obj.sections.len());
             let counts = arena_slice_zeroed::<u32>(storage, nsec);
             let mut n = 0usize;
-            let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
+            let mut file_jobs: Vec<(SectionId, u64, u64)> = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
                 let p = &layout.placements[file_idx][shndx];
                 let Some(output_section) = p.out_sec.output_section() else {
@@ -331,7 +331,7 @@ pub fn build_jobs<'link>(
                 counts[output_section.index()] += 1;
                 n += 1;
                 if record {
-                    file_jobs.push((shndx as u32, out_off, size));
+                    file_jobs.push((SectionId::from_usize(shndx), out_off, size));
                 }
             }
             if record && !file_jobs.is_empty() {

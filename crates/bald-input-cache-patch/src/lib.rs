@@ -7,7 +7,7 @@ use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 use bald_input_cache_fingerprint::{
     Fingerprint, PatchBlobView, decode_patch_blob, fingerprint, sorted_rela_offsets, win_range,
 };
-use bald_input_types::SymbolId;
+use bald_input_types::{SectionId, SymbolId};
 
 /// How one drifted section is patched.
 pub enum PatchMode {
@@ -182,6 +182,7 @@ pub fn build_patch_file(
     let mut defer_symtab = false;
     let mut defer_eh = false;
     for (i, sec) in fp.secs.iter().enumerate() {
+        let section = SectionId::from_usize(i);
         let size_drift = sec.size as u32 != pb.sizes[i];
         if sec.sechash == pb.sechash[i] && !size_drift {
             continue;
@@ -211,7 +212,7 @@ pub fn build_patch_file(
             return None;
         }
         let sechash_field_off = patch_blob_file_off + pb.sechash_off + i * 8;
-        let Some(&(out_off, job_size)) = pb.jobs.get(&(i as u32)) else {
+        let Some(&(out_off, job_size)) = pb.jobs.get(&section) else {
             // Not in the output (gc'd or stripped): the drift is
             // irrelevant, but refresh the stored hash on commit. Size
             // drift of an unplaced section never moves the layout.

@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use anyhow::{Result, bail};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::apply_relocations;
@@ -353,7 +353,7 @@ fn run_fresh(
                     addr: output_section.addr + placement.offset,
                 };
                 if record {
-                    file_jobs.push((section_index as u32, output_offset, size));
+                    file_jobs.push((SectionId::from_usize(section_index), output_offset, size));
                 }
                 writer.run(&job, None);
             }

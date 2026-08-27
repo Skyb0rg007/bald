@@ -1,7 +1,7 @@
 use bald_elf::Arch;
 
 use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
-use bald_input_types::{DynamicSymbolId, SymbolId, SymbolSlot, SymbolTableId};
+use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolSlot, SymbolTableId};
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
@@ -395,7 +395,7 @@ pub fn patch_blob_len(
 
 pub struct PatchBlobInputs<'a> {
     pub fingerprint: &'a Fingerprint,
-    pub jobs: &'a [(u32, u64, u64)],
+    pub jobs: &'a [(SectionId, u64, u64)],
     pub symtab_slots: &'a [SymbolSlot<SymbolTableId>],
     pub dynsym_slots: &'a [SymbolSlot<DynamicSymbolId>],
     pub fde_slots: &'a [(u32, u64)],
@@ -505,8 +505,8 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
             off += 16;
         }
     }
-    for &(shndx, out_off, size) in jobs {
-        buf[off..off + 4].copy_from_slice(&shndx.to_le_bytes());
+    for &(section, out_off, size) in jobs {
+        buf[off..off + 4].copy_from_slice(&section.get().to_le_bytes());
         buf[off + 8..off + 16].copy_from_slice(&out_off.to_le_bytes());
         buf[off + 16..off + 24].copy_from_slice(&size.to_le_bytes());
         off += 24;
@@ -565,7 +565,7 @@ pub struct PatchBlobView<'a> {
     /// when absent.
     pub rela_snap: Vec<(u32, u32)>,
     /// shndx -> (out_off, size)
-    pub jobs: rustc_hash::FxHashMap<u32, (u64, u64)>,
+    pub jobs: rustc_hash::FxHashMap<SectionId, (u64, u64)>,
     pub blob: &'a [u8],
 }
 
@@ -656,7 +656,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     for _ in 0..njobs {
         fits(off, 24)?;
         jobs.insert(
-            rd_u32(blob, off)?,
+            SectionId::from_u32(rd_u32(blob, off)?),
             (rd_u64(blob, off + 8)?, rd_u64(blob, off + 16)?),
         );
         off += 24;
