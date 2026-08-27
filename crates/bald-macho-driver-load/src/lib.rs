@@ -591,14 +591,15 @@ fn run_lto<'link>(
                 "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
             )
         })?;
+    let lto = bald_macho_lto::Session::open(&library)?;
 
-    select_bitcode_archive_members(state, request, &library)?;
+    select_bitcode_archive_members(state, request, &lto)?;
     if state.bitcode.is_empty() {
         return Ok(());
     }
 
-    let preserve = lto_preserve_set(state, request, &library)?;
-    let object = bald_macho_lto::compile(&library, &state.bitcode, &preserve)?;
+    let preserve = lto_preserve_set(state, request, &lto)?;
+    let object = lto.compile(&state.bitcode, &preserve)?;
     let generated = storage.retain(object).as_slice();
     state
         .objects
@@ -610,7 +611,7 @@ fn run_lto<'link>(
 fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
-    library: &std::path::Path,
+    lto: &bald_macho_lto::Session,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
         return Ok(());
@@ -639,13 +640,13 @@ fn select_bitcode_archive_members(
             .map(|(real, _)| real.as_bytes().to_vec()),
     );
     for module in &state.bitcode {
-        wanted.extend(bald_macho_lto::module_symbols(library, module)?.undefined);
+        wanted.extend(lto.module_symbols(module)?.undefined);
     }
 
     let symbols: Vec<bald_macho_lto::ModuleSymbols> = state
         .bitcode_members
         .iter()
-        .map(|(_, module)| bald_macho_lto::module_symbols(library, module))
+        .map(|(_, module)| lto.module_symbols(module))
         .collect::<Result<_>>()?;
     let mut selected = vec![false; state.bitcode_members.len()];
     loop {
@@ -673,7 +674,7 @@ fn select_bitcode_archive_members(
 fn lto_preserve_set(
     state: &LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
-    library: &std::path::Path,
+    lto: &bald_macho_lto::Session,
 ) -> Result<Vec<Vec<u8>>> {
     let mut preserve: Vec<Vec<u8>> = state
         .objects
@@ -700,7 +701,7 @@ fn lto_preserve_set(
     );
     if request.shared {
         for module in &state.bitcode {
-            preserve.extend(bald_macho_lto::module_defined_symbols(library, module)?);
+            preserve.extend(lto.module_defined_symbols(module)?);
         }
     }
     preserve.sort_unstable();
