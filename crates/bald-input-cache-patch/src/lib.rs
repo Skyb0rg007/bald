@@ -237,7 +237,7 @@ pub fn build_patch_file(
                 return None;
             }
             let windows = match sec.rela {
-                Some((ro, rn)) => sorted_rela_offsets(&data[ro..ro + rn])
+                Some((ro, rn)) => sorted_rela_offsets(&data[ro..ro + rn])?
                     .into_iter()
                     .map(|o| win_range(o, sec.size))
                     .collect(),
@@ -309,7 +309,7 @@ pub fn build_patch_file(
             if o[8..24] != n[8..24] {
                 return None;
             }
-            let rtype = rd_u32(o, 8);
+            let rtype = rd_u32(o, 8)?;
             let kind = match (fp.arch, rtype) {
                 (Arch::X86_64, R_X86_64_NONE) | (Arch::Aarch64, R_AARCH64_NONE) => continue,
                 (Arch::X86_64, R_X86_64_64) => PatchReloc::Abs(8),
@@ -324,8 +324,8 @@ pub fn build_patch_file(
                 (Arch::Aarch64, R_AARCH64_PREL16) => PatchReloc::Pc(2),
                 _ => return None,
             };
-            let old_off = rd_u64(o, 0);
-            let new_off = rd_u64(n, 0);
+            let old_off = rd_u64(o, 0)?;
+            let new_off = rd_u64(n, 0)?;
             let width = kind.width();
             // old_off is a position in the PREVIOUS content (which may
             // itself have drifted within the slot via an earlier patch);
@@ -401,7 +401,7 @@ pub fn build_patch_file(
             if st_shndx >= nsec || !patched[st_shndx] {
                 return None;
             }
-            let new_size = rd_u64(e, 16);
+            let new_size = rd_u64(e, 16)?;
             if let Some(&slot) = pb.sym_slots.get(&(k as u32)) {
                 if pb.out_symtab_off == 0 {
                     return None;
@@ -474,7 +474,7 @@ pub fn build_patch_file(
         let mut relas: Vec<(u64, u64)> = Vec::new(); // (r_offset, width)
         if let Some((ro, rn)) = sec.rela {
             for r in data[ro..ro + rn].chunks_exact(24) {
-                let rtype = rd_u32(r, 8);
+                let rtype = rd_u32(r, 8)?;
                 let width = match (fp.arch, rtype) {
                     (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64) => 8,
                     (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32 | R_X86_64_32S) => {
@@ -484,7 +484,7 @@ pub fn build_patch_file(
                     (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32) => 4,
                     _ => return None,
                 };
-                relas.push((rd_u64(r, 0), width));
+                relas.push((rd_u64(r, 0)?, width));
             }
         }
         for (nf, of) in eh.fdes.iter().zip(&pb.fdes) {

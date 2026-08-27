@@ -6,7 +6,6 @@ use bald_input_types::GsymMeta;
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
-
 /// The gc precompute's per-file tables, all pure functions of the input
 /// file (edges are fi-free, FDEs a flat u32 stream). Cached as one blob
 /// per entry; served back as slices into the cache mmap.
@@ -29,11 +28,11 @@ impl<'link> GcPreParts<'link> {
         if blob.len() < 24 || !(blob.as_ptr() as usize).is_multiple_of(8) {
             return None;
         }
-        let nsec = rd_u32(blob, 0) as usize;
-        let nedges = rd_u32(blob, 4) as usize;
-        let nrefw = rd_u32(blob, 8) as usize;
-        let npinned = rd_u32(blob, 12) as usize;
-        let nfdew = rd_u32(blob, 16) as usize;
+        let nsec = rd_u32(blob, 0)? as usize;
+        let nedges = rd_u32(blob, 4)? as usize;
+        let nrefw = rd_u32(blob, 8)? as usize;
+        let npinned = rd_u32(blob, 12)? as usize;
+        let nfdew = rd_u32(blob, 16)? as usize;
         if nsec != want_nsec || nrefw != want_nrefw {
             return None;
         }
@@ -219,28 +218,28 @@ impl CacheHeader {
             return None;
         }
         let running_exe = exe_identity();
-        if rd_u32(data, 8) as usize != ENTRY_LEN
-            || rd_u32(data, 12) as usize != size_of::<GsymMeta>()
-            || usize::try_from(rd_u64(data, 24)).ok()? != data.len()
+        if rd_u32(data, 8)? as usize != ENTRY_LEN
+            || rd_u32(data, 12)? as usize != size_of::<GsymMeta>()
+            || usize::try_from(rd_u64(data, 24)?).ok()? != data.len()
             || running_exe == 0
-            || rd_u64(data, HEADER_EXE_ID) != running_exe
+            || rd_u64(data, HEADER_EXE_ID)? != running_exe
         {
             return None;
         }
         let header = Self {
-            entry_count: usize::try_from(rd_u64(data, 16)).ok()?,
-            args_hash: rd_u64(data, HEADER_ARGS),
-            rename_args_hash: rd_u64(data, HEADER_RENAME_ARGS),
+            entry_count: usize::try_from(rd_u64(data, 16)?).ok()?,
+            args_hash: rd_u64(data, HEADER_ARGS)?,
+            rename_args_hash: rd_u64(data, HEADER_RENAME_ARGS)?,
             output: CacheOutputIdentity {
-                size: rd_u64(data, HEADER_OUT_SIZE),
-                mtime_ns: rd_u64(data, HEADER_OUT_MTIME),
-                inode: rd_u64(data, HEADER_OUT_INO),
-                device: rd_u64(data, HEADER_OUT_DEV),
+                size: rd_u64(data, HEADER_OUT_SIZE)?,
+                mtime_ns: rd_u64(data, HEADER_OUT_MTIME)?,
+                inode: rd_u64(data, HEADER_OUT_INO)?,
+                device: rd_u64(data, HEADER_OUT_DEV)?,
             },
-            notes_offset: usize::try_from(rd_u64(data, HEADER_NOTES_OFF)).ok()?,
-            notes_len: usize::try_from(rd_u64(data, HEADER_NOTES_LEN)).ok()?,
-            build_id_offset: rd_u64(data, HEADER_BUILD_ID_OFF),
-            build_id_len: rd_u32(data, HEADER_BUILD_ID_LEN),
+            notes_offset: usize::try_from(rd_u64(data, HEADER_NOTES_OFF)?).ok()?,
+            notes_len: usize::try_from(rd_u64(data, HEADER_NOTES_LEN)?).ok()?,
+            build_id_offset: rd_u64(data, HEADER_BUILD_ID_OFF)?,
+            build_id_len: rd_u32(data, HEADER_BUILD_ID_LEN)?,
             build_id_kind: data[HEADER_BUILD_ID_KIND],
             incremental: data[HEADER_INCREMENTAL] != 0,
             recent_relink: data[HEADER_RECENT_RELINK] != 0,
@@ -252,7 +251,7 @@ impl CacheHeader {
         let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
         let mut decoded = [0u64; NH_KEY_WORDS];
         for (i, key) in decoded.iter_mut().enumerate() {
-            *key = rd_u64(keys, i * 8);
+            *key = rd_u64(keys, i * 8)?;
         }
         Some(decoded)
     }
@@ -353,26 +352,26 @@ impl CacheEntryRecord {
         Some((
             offset,
             Self {
-                path_offset: usize::try_from(rd_u64(entry, ENTRY_PATH_OFF)).ok()?,
-                path_len: rd_u32(entry, ENTRY_PATH_LEN) as usize,
-                size: rd_u64(entry, ENTRY_SIZE),
-                mtime_ns: rd_u64(entry, ENTRY_MTIME),
-                symbol_count: rd_u32(entry, ENTRY_NSYMS),
-                first_global: rd_u32(entry, ENTRY_FIRST_GLOBAL),
-                string_table_len: rd_u64(entry, ENTRY_STRTAB_LEN),
-                metadata_offset: usize::try_from(rd_u64(entry, ENTRY_META_OFF)).ok()?,
-                symbol_table_hash: rd_u64(entry, ENTRY_SYMTAB_HASH),
-                metadata_count: rd_u32(entry, ENTRY_META_COUNT) as usize,
-                signature_offset: usize::try_from(rd_u64(entry, ENTRY_SIG_OFF)).ok()?,
-                signature_count: rd_u32(entry, ENTRY_SIG_COUNT) as usize,
-                section_lengths_offset: usize::try_from(rd_u64(entry, ENTRY_SECLENS_OFF)).ok()?,
-                section_lengths_count: rd_u32(entry, ENTRY_SECLENS_COUNT) as usize,
-                gc_precompute_offset: usize::try_from(rd_u64(entry, ENTRY_GCPRE_OFF)).ok()?,
-                gc_precompute_len: rd_u32(entry, ENTRY_GCPRE_LEN) as usize,
-                merge_scan_offset: usize::try_from(rd_u64(entry, ENTRY_MERGESCAN_OFF)).ok()?,
-                merge_scan_len: rd_u32(entry, ENTRY_MERGESCAN_LEN) as usize,
-                patch_offset: usize::try_from(rd_u64(entry, ENTRY_PATCH_OFF)).ok()?,
-                patch_len: rd_u32(entry, ENTRY_PATCH_LEN) as usize,
+                path_offset: usize::try_from(rd_u64(entry, ENTRY_PATH_OFF)?).ok()?,
+                path_len: rd_u32(entry, ENTRY_PATH_LEN)? as usize,
+                size: rd_u64(entry, ENTRY_SIZE)?,
+                mtime_ns: rd_u64(entry, ENTRY_MTIME)?,
+                symbol_count: rd_u32(entry, ENTRY_NSYMS)?,
+                first_global: rd_u32(entry, ENTRY_FIRST_GLOBAL)?,
+                string_table_len: rd_u64(entry, ENTRY_STRTAB_LEN)?,
+                metadata_offset: usize::try_from(rd_u64(entry, ENTRY_META_OFF)?).ok()?,
+                symbol_table_hash: rd_u64(entry, ENTRY_SYMTAB_HASH)?,
+                metadata_count: rd_u32(entry, ENTRY_META_COUNT)? as usize,
+                signature_offset: usize::try_from(rd_u64(entry, ENTRY_SIG_OFF)?).ok()?,
+                signature_count: rd_u32(entry, ENTRY_SIG_COUNT)? as usize,
+                section_lengths_offset: usize::try_from(rd_u64(entry, ENTRY_SECLENS_OFF)?).ok()?,
+                section_lengths_count: rd_u32(entry, ENTRY_SECLENS_COUNT)? as usize,
+                gc_precompute_offset: usize::try_from(rd_u64(entry, ENTRY_GCPRE_OFF)?).ok()?,
+                gc_precompute_len: rd_u32(entry, ENTRY_GCPRE_LEN)? as usize,
+                merge_scan_offset: usize::try_from(rd_u64(entry, ENTRY_MERGESCAN_OFF)?).ok()?,
+                merge_scan_len: rd_u32(entry, ENTRY_MERGESCAN_LEN)? as usize,
+                patch_offset: usize::try_from(rd_u64(entry, ENTRY_PATCH_OFF)?).ok()?,
+                patch_len: rd_u32(entry, ENTRY_PATCH_LEN)? as usize,
             },
         ))
     }
@@ -588,10 +587,22 @@ impl<'a> CacheNotesCursor<'a> {
             return None;
         }
         let counts = CacheNotesCounts {
-            notes: rd_u32(data, 0) as usize,
-            misses: rd_u32(data, 4) as usize,
-            direct_inputs: rd_u32(data, 8) as usize,
+            notes: rd_u32(data, 0)? as usize,
+            misses: rd_u32(data, 4)? as usize,
+            direct_inputs: rd_u32(data, 8)? as usize,
         };
+        let minimum_payload = counts
+            .notes
+            .checked_mul(NOTE_RECORD_HEADER_LEN)?
+            .checked_add(
+                counts
+                    .misses
+                    .checked_add(counts.direct_inputs)?
+                    .checked_mul(PATH_RECORD_HEADER_LEN)?,
+            )?;
+        if minimum_payload > data.len() - NOTES_HEADER_LEN {
+            return None;
+        }
         Some((
             Self {
                 data,
@@ -608,7 +619,7 @@ impl<'a> CacheNotesCursor<'a> {
         if header_end > self.data.len() {
             return None;
         }
-        let path_len = rd_u32(self.data, record_offset) as usize;
+        let path_len = rd_u32(self.data, record_offset)? as usize;
         let path_end = header_end.checked_add(path_len)?;
         let path = std::str::from_utf8(self.data.get(header_end..path_end)?).ok()?;
         self.position = path_end.next_multiple_of(8);
@@ -622,9 +633,9 @@ impl<'a> CacheNotesCursor<'a> {
         };
         Some(CacheNoteView {
             path,
-            size: rd_u64(self.data, record_offset + 8),
-            mtime_ns: rd_u64(self.data, record_offset + 16),
-            content_hash: rd_u64(self.data, record_offset + 24),
+            size: rd_u64(self.data, record_offset + 8)?,
+            mtime_ns: rd_u64(self.data, record_offset + 16)?,
+            content_hash: rd_u64(self.data, record_offset + 24)?,
             size_field_offset: field_offset(8)?,
             mtime_field_offset: field_offset(16)?,
             content_hash_field_offset: field_offset(24)?,
@@ -638,7 +649,7 @@ impl<'a> CacheNotesCursor<'a> {
         if path_offset > self.data.len() {
             return None;
         }
-        let path_len = rd_u32(self.data, record_offset) as usize;
+        let path_len = rd_u32(self.data, record_offset)? as usize;
         let path_end = path_offset.checked_add(path_len)?;
         let path = std::str::from_utf8(self.data.get(path_offset..path_end)?).ok()?;
         self.position = path_end.next_multiple_of(8);
@@ -932,9 +943,9 @@ mod wire_format_tests {
             CacheEntryRecord::decode_at(&data, 0),
             Some((entry_offset, entry))
         );
-        assert_eq!(rd_u64(&data, 32), header.args_hash);
-        assert_eq!(rd_u64(&data, 40), header.output.size);
-        assert_eq!(rd_u64(&data, entry_offset + 24), entry.mtime_ns);
+        assert_eq!(rd_u64(&data, 32), Some(header.args_hash));
+        assert_eq!(rd_u64(&data, 40), Some(header.output.size));
+        assert_eq!(rd_u64(&data, entry_offset + 24), Some(entry.mtime_ns));
 
         let patch = CacheHeader::output_mtime_patch(909);
         data[patch.offset()..patch.offset() + patch.bytes().len()].copy_from_slice(patch.bytes());
@@ -977,5 +988,12 @@ mod wire_format_tests {
         assert_eq!(cursor.next_path().unwrap().path, "missing.a");
         assert_eq!(cursor.next_path().unwrap().path, "direct.o");
         assert!(cursor.is_finished());
+    }
+
+    #[test]
+    fn notes_decoder_rejects_impossible_counts_before_allocating() {
+        let mut data = [0u8; NOTES_HEADER_LEN];
+        data[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(CacheNotesCursor::new(&data, 0).is_none());
     }
 }

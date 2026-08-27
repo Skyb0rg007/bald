@@ -110,7 +110,7 @@ pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
     let mut fdes = Vec::new();
     let mut pos = 0usize;
     while pos + 4 <= sec.len() {
-        let len = rd_u32(sec, pos) as usize;
+        let len = rd_u32(sec, pos)? as usize;
         if len == 0 {
             break; // terminator
         }
@@ -118,7 +118,7 @@ pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
         if len == u32::MAX as usize || end > sec.len() || len < 4 {
             return None;
         }
-        let is_cie = rd_u32(sec, pos + 4) == 0;
+        let is_cie = rd_u32(sec, pos + 4)? == 0;
         h = fnv1a_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
         if is_cie {
             h = fnv1a_bytes(h, &sec[pos..end]);
@@ -154,13 +154,13 @@ pub struct Fingerprint {
     pub rela_target: Vec<u32>,
 }
 
-pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Vec<usize> {
+pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Option<Vec<usize>> {
     let mut offs: Vec<usize> = rela_bytes
         .chunks_exact(24)
-        .map(|r| rd_u64(r, 0) as usize)
-        .collect();
+        .map(|record| usize::try_from(rd_u64(record, 0)?).ok())
+        .collect::<Option<_>>()?;
     offs.sort_unstable();
-    offs
+    Some(offs)
 }
 
 fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
@@ -194,7 +194,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     {
         return None;
     }
-    let shoff = usize::try_from(rd_u64(data, 0x28)).ok()?;
+    let shoff = usize::try_from(rd_u64(data, 0x28)?).ok()?;
     let shnum = u16::from_le_bytes([data[0x3c], data[0x3d]]) as usize;
     let shstrndx = u16::from_le_bytes([data[0x3e], data[0x3f]]) as usize;
     let sh_bytes = shnum.checked_mul(64).and_then(|n| shoff.checked_add(n))?;
@@ -205,9 +205,9 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let sec_range = |i: usize| -> Option<(u32, u64, usize, usize)> {
         let sh = shdr(i);
         let sh_type = u32::from_le_bytes(sh[4..8].try_into().unwrap());
-        let sh_flags = rd_u64(sh, 8);
-        let off = usize::try_from(rd_u64(sh, 24)).ok()?;
-        let size = usize::try_from(rd_u64(sh, 32)).ok()?;
+        let sh_flags = rd_u64(sh, 8)?;
+        let off = usize::try_from(rd_u64(sh, 24)?).ok()?;
+        let size = usize::try_from(rd_u64(sh, 32)?).ok()?;
         if sh_type == SHT_NOBITS_ {
             return Some((sh_type, sh_flags, 0, 0));
         }
@@ -242,7 +242,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             let mut h = 0xCBF2_9CE4_8422_2325u64;
             for e in data[o..o + n].chunks_exact(24) {
                 h = fnv1a_bytes(h, &e[0..16]); // name, info, other, shndx, value
-                let size = rd_u64(e, 16);
+                let size = rd_u64(e, 16)?;
                 sym_sizes.push(size.min(u32::MAX as u64) as u32);
             }
             masked_symtab_hash = h;
@@ -274,7 +274,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             let (_, _, ro, rn) = sec_range(rela_idx as usize)?;
             rela = Some((ro, rn));
             let mut h = 0xCBF2_9CE4_8422_2325u64;
-            for o in sorted_rela_offsets(&data[ro..ro + rn]) {
+            for o in sorted_rela_offsets(&data[ro..ro + rn])? {
                 let (lo, hi) = win_range(o, size);
                 h = fnv1a_bytes(h ^ (o as u64), &bytes[lo..hi]);
             }
@@ -572,87 +572,96 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     if blob.len() < 80 {
         return None;
     }
-    let nsec = rd_u32(blob, 0) as usize;
+    let nsec = rd_u32(blob, 0)? as usize;
     let flags = blob.get(80..80usize.checked_add(nsec)?)?;
     // Every read below must be inside the blob BEFORE it happens: this
     // decoder runs on an on-disk file where torn writes are a fact of
     // life, and a bad length field must read as "no cache", never panic
     // (the coverage-guided fuzzer found exactly that panic here).
     let fits = |o: usize, n: usize| (o.checked_add(n)? <= blob.len()).then_some(());
-    let mut off = 80 + nsec.next_multiple_of(8);
-    fits(off, nsec * 4)?;
-    let sizes: Vec<u32> = (0..nsec).map(|i| rd_u32(blob, off + i * 4)).collect();
-    off = (off + nsec * 4).next_multiple_of(8);
+    let mut off = 80usize.checked_add(nsec.checked_next_multiple_of(8)?)?;
+    let u32_table_len = nsec.checked_mul(4)?;
+    fits(off, u32_table_len)?;
+    let sizes: Vec<u32> = (0..nsec)
+        .map(|i| rd_u32(blob, off + i * 4))
+        .collect::<Option<_>>()?;
+    off = off
+        .checked_add(u32_table_len)?
+        .checked_next_multiple_of(8)?;
     let sechash_off = off;
-    fits(off, nsec * 16)?;
-    let sechash: Vec<u64> = (0..nsec).map(|i| rd_u64(blob, off + i * 8)).collect();
-    off += nsec * 8;
-    let winhash: Vec<u64> = (0..nsec).map(|i| rd_u64(blob, off + i * 8)).collect();
-    off += nsec * 8;
+    let u64_table_len = nsec.checked_mul(8)?;
+    fits(off, u64_table_len.checked_mul(2)?)?;
+    let sechash: Vec<u64> = (0..nsec)
+        .map(|i| rd_u64(blob, off + i * 8))
+        .collect::<Option<_>>()?;
+    off = off.checked_add(u64_table_len)?;
+    let winhash: Vec<u64> = (0..nsec)
+        .map(|i| rd_u64(blob, off + i * 8))
+        .collect::<Option<_>>()?;
+    off = off.checked_add(u64_table_len)?;
     let rela_off_pos = off;
-    fits(rela_off_pos, nsec * 4)?;
-    off = (off + nsec * 4).next_multiple_of(8);
+    fits(rela_off_pos, u32_table_len)?;
+    off = off
+        .checked_add(u32_table_len)?
+        .checked_next_multiple_of(8)?;
     let rela_len_pos = off;
-    fits(rela_len_pos, nsec * 4)?;
-    off = (off + nsec * 4).next_multiple_of(8);
-    let nsyms = rd_u32(blob, 28) as usize;
+    fits(rela_len_pos, u32_table_len)?;
+    off = off
+        .checked_add(u32_table_len)?
+        .checked_next_multiple_of(8)?;
+    let nsyms = rd_u32(blob, 28)? as usize;
     let sym_size_off = off;
-    if off + nsyms * 4 > blob.len() {
-        return None;
-    }
-    let sym_sizes: Vec<u32> = (0..nsyms).map(|i| rd_u32(blob, off + i * 4)).collect();
-    off = (off + nsyms * 4).next_multiple_of(8);
-    let nslots = rd_u32(blob, 32) as usize;
-    if off + nslots * 8 > blob.len() {
-        return None;
-    }
+    let sym_sizes_len = nsyms.checked_mul(4)?;
+    fits(off, sym_sizes_len)?;
+    let sym_sizes: Vec<u32> = (0..nsyms)
+        .map(|i| rd_u32(blob, off + i * 4))
+        .collect::<Option<_>>()?;
+    off = off
+        .checked_add(sym_sizes_len)?
+        .checked_next_multiple_of(8)?;
+    let nslots = rd_u32(blob, 32)? as usize;
+    fits(off, nslots.checked_mul(8)?)?;
     let mut sym_slots = rustc_hash::FxHashMap::default();
     for _ in 0..nslots {
-        sym_slots.insert(rd_u32(blob, off), rd_u32(blob, off + 4));
+        sym_slots.insert(rd_u32(blob, off)?, rd_u32(blob, off + 4)?);
         off += 8;
     }
-    let ndynslots = rd_u32(blob, 44) as usize;
-    if off + ndynslots * 8 > blob.len() {
-        return None;
-    }
+    let ndynslots = rd_u32(blob, 44)? as usize;
+    fits(off, ndynslots.checked_mul(8)?)?;
     let mut dynsym_slots = rustc_hash::FxHashMap::default();
     for _ in 0..ndynslots {
-        dynsym_slots.insert(rd_u32(blob, off), rd_u32(blob, off + 4));
+        dynsym_slots.insert(rd_u32(blob, off)?, rd_u32(blob, off + 4)?);
         off += 8;
     }
-    let nfdes = rd_u32(blob, 68) as usize;
-    if off + nfdes * 16 > blob.len() {
-        return None;
-    }
+    let nfdes = rd_u32(blob, 68)? as usize;
+    fits(off, nfdes.checked_mul(16)?)?;
     let mut fdes = Vec::with_capacity(nfdes);
     for _ in 0..nfdes {
         fdes.push(FdeBlobRec {
-            in_off: rd_u32(blob, off),
-            len: rd_u32(blob, off + 4),
-            out_off: rd_u64(blob, off + 8),
+            in_off: rd_u32(blob, off)?,
+            len: rd_u32(blob, off + 4)?,
+            out_off: rd_u64(blob, off + 8)?,
         });
         off += 16;
     }
-    let njobs = rd_u32(blob, 4) as usize;
+    let njobs = rd_u32(blob, 4)? as usize;
     let mut jobs = rustc_hash::FxHashMap::default();
     for _ in 0..njobs {
-        if off + 24 > blob.len() {
-            return None;
-        }
+        fits(off, 24)?;
         jobs.insert(
-            rd_u32(blob, off),
-            (rd_u64(blob, off + 8), rd_u64(blob, off + 16)),
+            rd_u32(blob, off)?,
+            (rd_u64(blob, off + 8)?, rd_u64(blob, off + 16)?),
         );
         off += 24;
     }
     let rela_snap: Vec<(u32, u32)> = (0..nsec)
         .map(|i| {
-            (
-                rd_u32(blob, rela_off_pos + i * 4),
-                rd_u32(blob, rela_len_pos + i * 4),
-            )
+            Some((
+                rd_u32(blob, rela_off_pos + i * 4)?,
+                rd_u32(blob, rela_len_pos + i * 4)?,
+            ))
         })
-        .collect();
+        .collect::<Option<_>>()?;
     for &(ro, rl) in &rela_snap {
         if (ro as usize)
             .checked_add(rl as usize)
@@ -668,17 +677,17 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     };
     Some(PatchBlobView {
         arch,
-        shdr_hash: rd_u64(blob, 8),
-        strtab_hash: rd_u64(blob, 16),
+        shdr_hash: rd_u64(blob, 8)?,
+        strtab_hash: rd_u64(blob, 16)?,
         incremental: blob[24] != 0,
         has_dynsym: blob[25] & 1 != 0,
         symtab_idx: u16::from_le_bytes([blob[26], blob[27]]) as u32,
-        masked_symtab_hash: rd_u64(blob, 48),
-        out_symtab_off: rd_u64(blob, 36),
-        out_dynsym_off: rd_u64(blob, 72),
+        masked_symtab_hash: rd_u64(blob, 48)?,
+        out_symtab_off: rd_u64(blob, 36)?,
+        out_dynsym_off: rd_u64(blob, 72)?,
         dynsym_slots,
-        eh_struct_hash: rd_u64(blob, 56),
-        eh_shndx: rd_u32(blob, 64),
+        eh_struct_hash: rd_u64(blob, 56)?,
+        eh_shndx: rd_u32(blob, 64)?,
         fdes,
         sym_sizes,
         sym_size_off,
@@ -717,5 +726,12 @@ mod tests {
     #[test]
     fn rejects_wrong_elf64_section_header_size() {
         assert!(fingerprint(&minimal_elf64(32)).is_none());
+    }
+
+    #[test]
+    fn patch_blob_decoder_rejects_overflowing_table_counts() {
+        let mut blob = vec![0u8; 80];
+        blob[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode_patch_blob(&blob).is_none());
     }
 }
