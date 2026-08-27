@@ -414,7 +414,13 @@ pub fn patch_output(
     // synchronous writeback on a 47 MB output).
     drop(map);
     // Match a full link's observable result: the file was written to.
-    let _ = file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()));
+    file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))
+        .with_context(|| {
+            format!(
+                "cannot update patched output timestamp for {}",
+                path.display()
+            )
+        })?;
     Ok(())
 }
 

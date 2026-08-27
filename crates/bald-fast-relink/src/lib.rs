@@ -18,10 +18,12 @@ pub fn complete_fast_relink(
 ) -> Option<Result<()>> {
     match verdict {
         FastVerdict::Null(plan) => {
-            commit::commit_null(cache, &plan);
-            commit::mark_recent_fast_relink(cache);
-            timer.phase("null-link");
-            Some(Ok(()))
+            let result = commit::commit_null(cache, &plan).map_err(Into::into);
+            if result.is_ok() {
+                commit::mark_recent_fast_relink(cache);
+                timer.phase("null-link");
+            }
+            Some(result)
         }
         FastVerdict::Patch(plan) => match patch_output(output_path, &plan.output) {
             Ok(()) => {

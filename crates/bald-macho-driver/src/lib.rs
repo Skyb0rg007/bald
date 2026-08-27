@@ -1,6 +1,6 @@
 //! Mach-O linker-driver orchestration.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
 use bald_fast_relink_commit::commit_null;
@@ -32,6 +32,22 @@ pub struct LinkRequest<'a> {
     pub options: &'a MachoArgs,
 }
 
+#[cfg(unix)]
+fn ensure_executable(path: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = std::fs::metadata(path)
+        .with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
+    let mut permissions = metadata.permissions();
+    let mode = permissions.mode();
+    if mode & 0o111 != 0o111 {
+        permissions.set_mode(mode | 0o111);
+        std::fs::set_permissions(path, permissions)
+            .with_context(|| format!("cannot make linked output {} executable", path.display()))?;
+    }
+    Ok(())
+}
+
 pub fn link(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -58,18 +74,11 @@ pub fn link(
     } = request;
 
     if let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache(), inputs) {
-        commit_null(input_context.cache(), &plan);
         // chmod changes ctime, not the output identity used by the null-link
         // proof, so restore an accidentally cleared executable bit explicitly.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Ok(metadata) = std::fs::metadata(output)
-                && metadata.permissions().mode() & 0o111 != 0o111
-            {
-                let _ = std::fs::set_permissions(output, std::fs::Permissions::from_mode(0o755));
-            }
-        }
+        ensure_executable(output)?;
+        commit_null(input_context.cache(), &plan)?;
         timer.phase("null-link");
         return Ok(());
     }
@@ -177,6 +186,40 @@ pub fn link(
         &weak_dylibs,
         &mut |phase| timer.phase(phase),
     )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::ensure_executable;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn executable_repair_preserves_other_permission_bits() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-macho-permissions-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"output").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        ensure_executable(&path).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o751
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn executable_repair_reports_missing_output() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-missing-macho-output-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        assert!(ensure_executable(&path).is_err());
+    }
 }
 
 /// Write Xcode's compact linker-dependency ledger when requested.

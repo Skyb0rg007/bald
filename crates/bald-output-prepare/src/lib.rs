@@ -131,11 +131,14 @@ pub struct Population {
 }
 
 impl Population {
-    pub fn stop(self) {
+    pub fn stop(self) -> Result<()> {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(handle) = self.handle {
-            let _ = handle.join();
+            handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("output population worker panicked"))?;
         }
+        Ok(())
     }
 }
 
@@ -246,4 +249,22 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         prepared_covers_output,
         population: Population { stop, handle },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn population_reports_worker_panics() {
+        let population = Population {
+            stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            handle: Some(std::thread::spawn(|| panic!("population failed"))),
+        };
+
+        assert_eq!(
+            population.stop().unwrap_err().to_string(),
+            "output population worker panicked"
+        );
+    }
 }

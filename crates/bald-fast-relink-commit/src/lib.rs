@@ -10,7 +10,7 @@ use bald_input_cache_state::{
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
-pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) {
+pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) -> std::io::Result<()> {
     let cache_file = cache
         .map(CacheSession::cache_path)
         .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok());
@@ -24,7 +24,7 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) {
     }
 
     if let Some(out) = cache.map(CacheSession::output_path) {
-        touch_modified(out);
+        touch_modified(out)?;
         if fields_valid && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
             let (_, mtime_ns, _, _) = stat_id(&metadata);
             // The output mtime is the null-link commit marker. Leave its old
@@ -34,6 +34,7 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) {
         }
     }
     mark_fast_relink_committed(cache);
+    Ok(())
 }
 
 /// Commit cache metadata after the caller successfully patched the output.

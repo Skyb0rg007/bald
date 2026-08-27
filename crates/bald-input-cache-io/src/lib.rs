@@ -51,10 +51,13 @@ pub fn write_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Res
 }
 
 #[cfg(unix)]
-pub fn touch_modified(path: &std::path::Path) {
-    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
-        return;
-    };
+pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
+    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "output path contains an interior NUL",
+        )
+    })?;
     let times = [
         libc::timespec {
             tv_sec: 0,
@@ -65,16 +68,17 @@ pub fn touch_modified(path: &std::path::Path) {
             tv_nsec: libc::UTIME_NOW,
         },
     ];
-    unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+    if unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
-pub fn touch_modified(path: &std::path::Path) {
-    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
-        return;
-    };
+pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
     let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::now());
-    let _ = file.set_times(times);
+    file.set_times(times)
 }
 
 /// Read one large-batch patch candidate while proving that the opened file did
@@ -111,7 +115,20 @@ pub fn read_stable_patch_candidate(
 
 #[cfg(test)]
 mod stable_read_tests {
-    use super::{read_stable_patch_candidate, stat_file};
+    use super::{read_stable_patch_candidate, stat_file, touch_modified};
+
+    #[test]
+    fn touching_a_missing_output_reports_the_error() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-missing-touch-output-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        assert_eq!(
+            touch_modified(&path).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
 
     #[test]
     fn patch_candidate_read_rejects_a_replaced_file() {

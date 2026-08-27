@@ -427,7 +427,7 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
         },
         tail_side,
     );
-    population.stop();
+    population.stop()?;
     content_res?;
     dyn_eh_res?;
     Ok(ParallelWriteResult {
