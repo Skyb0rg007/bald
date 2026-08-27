@@ -340,10 +340,20 @@ impl WorkloadRecord {
         std::fs::create_dir_all(&self.dir)?;
         let recorded_unix_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
+            .map_err(|error| {
+                io::Error::other(format!("system clock precedes Unix epoch: {error}"))
+            })?
             .as_nanos();
         let pid = std::process::id();
-        let output_bytes = output.metadata().map(|m| m.len()).unwrap_or(0);
+        let output_bytes = output
+            .metadata()
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("cannot inspect output {}: {error}", output.display()),
+                )
+            })?
+            .len();
         let body = self.to_json(recorded_unix_ns, pid, output_bytes, phases);
         for sequence in 0..100u32 {
             let stem = format!("route-{recorded_unix_ns}-{pid}-{sequence}");
@@ -351,14 +361,11 @@ impl WorkloadRecord {
             let final_path = self.dir.join(format!("{stem}.json"));
             match create_new(&temporary) {
                 Ok(mut file) => {
-                    if let Err(error) = file.write_all(body.as_bytes()) {
-                        let _ = std::fs::remove_file(&temporary);
-                        return Err(error);
-                    }
+                    let result = file.write_all(body.as_bytes());
                     drop(file);
-                    if let Err(error) = std::fs::rename(&temporary, &final_path) {
-                        let _ = std::fs::remove_file(&temporary);
-                        return Err(error);
+                    let result = result.and_then(|()| std::fs::rename(&temporary, &final_path));
+                    if let Err(error) = result {
+                        return Err(error_with_cleanup(error, &temporary));
                     }
                     return Ok(());
                 }
@@ -526,6 +533,20 @@ fn count_raw(raw: &[RawInput]) -> UnitCounts {
 
 fn create_new(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+fn error_with_cleanup(error: io::Error, temporary: &Path) -> io::Error {
+    match std::fs::remove_file(temporary) {
+        Ok(()) => error,
+        Err(cleanup) if cleanup.kind() == io::ErrorKind::NotFound => error,
+        Err(cleanup) => io::Error::new(
+            error.kind(),
+            format!(
+                "{error}; additionally failed to remove {}: {cleanup}",
+                temporary.display()
+            ),
+        ),
+    }
 }
 
 fn optional_number(value: Option<u64>) -> String {
