@@ -5,7 +5,7 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileRef, GlobalId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement};
 use bald_reloc_scan::{
@@ -92,14 +92,14 @@ pub fn base_relative_global(
     files: &[FileRef],
     resolution: &Resolution,
     dynamic: Option<BaseRelativeDynamic<'_>>,
-    gidx: u32,
+    gidx: GlobalId,
 ) -> bool {
     // A preemptible export's address is chosen by the loader (it may be
     // interposed): a symbolic dynamic relocation binds it, never RELATIVE.
-    if dynamic.is_some_and(|d| d.preemptible.contains(&gidx)) {
+    if dynamic.is_some_and(|d| d.preemptible.contains(&gidx.get())) {
         return false;
     }
-    match resolution.globals[gidx as usize].def {
+    match resolution.globals[gidx.index()].def {
         Definition::Section(r) => !files[r.file.index()].symbols[r.sym.index()].is_abs(),
         Definition::Common { .. } | Definition::LinkerDefined => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
@@ -110,7 +110,9 @@ pub fn base_relative_global(
         // never baked in as a canonical address — a 64-bit reference becomes a
         // symbolic dynamic relocation so pointer equality holds process-wide.
         Definition::Dynamic { .. } => dynamic.is_some_and(|d| {
-            !d.shared && (d.plt_map.contains_key(&gidx) || d.copies.iter().any(|(g, _)| *g == gidx))
+            !d.shared
+                && (d.plt_map.contains_key(&gidx.get())
+                    || d.copies.iter().any(|(g, _)| *g == gidx.get()))
         }),
     }
 }
@@ -153,7 +155,7 @@ pub fn base_relative_target_cached(
     }
     if i >= obj.first_global {
         let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-        global_flags[gidx as usize] & GF_BASE_REL != 0
+        global_flags[gidx.index()] & GF_BASE_REL != 0
     } else {
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()
@@ -171,11 +173,11 @@ pub fn base_relative_target_cached(
 /// it is a preemptible export of this shared library? Sharing this with the
 /// wrapper lets the scan pass resolve `gidx` once per relocation and reuse it.
 #[inline]
-pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: u32) -> bool {
+pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: GlobalId) -> bool {
     matches!(
-        resolution.globals[gidx as usize].def,
+        resolution.globals[gidx.index()].def,
         bald_resolve_types::Definition::Dynamic { .. }
-    ) || preemptible.contains(&gidx)
+    ) || preemptible.contains(&gidx.get())
 }
 
 /// Core of `gotpcrel_relaxable` for a global whose index is already known.
@@ -183,13 +185,13 @@ pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: u
 pub fn gotpcrel_relaxable_global(
     resolution: &Resolution,
     preemptible: Option<&GlobalSet>,
-    gidx: u32,
+    gidx: GlobalId,
 ) -> bool {
-    if preemptible.is_some_and(|p| p.contains(&gidx)) {
+    if preemptible.is_some_and(|p| p.contains(&gidx.get())) {
         return false;
     }
     matches!(
-        resolution.globals[gidx as usize].def,
+        resolution.globals[gidx.index()].def,
         Definition::Section(_) | Definition::Common { .. } | Definition::LinkerDefined
     )
 }
@@ -219,14 +221,14 @@ pub fn dynamic_gidx(
     obj: &ObjectFile,
     resolution: &Resolution,
     sym_idx: u32,
-) -> Option<u32> {
+) -> Option<GlobalId> {
     let i = sym_idx as usize;
     if i < obj.first_global || i >= obj.symbols.len() {
         return None;
     }
     let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
     matches!(
-        resolution.globals[gidx as usize].def,
+        resolution.globals[gidx.index()].def,
         bald_resolve_types::Definition::Dynamic { .. }
     )
     .then_some(gidx)
@@ -241,7 +243,7 @@ pub fn interposable_gidx(
     resolution: &Resolution,
     preemptible: &GlobalSet,
     sym_idx: u32,
-) -> Option<u32> {
+) -> Option<GlobalId> {
     let i = sym_idx as usize;
     if i < obj.first_global || i >= obj.symbols.len() {
         return None;
@@ -254,7 +256,11 @@ pub fn interposable_gidx(
 /// The map itself supplies the upper bound, so malformed non-allocated input
 /// remains safe without reloading `obj.symbols.len()` on the hot path.
 #[inline(always)]
-fn mapped_global(file_globals: &[u32], first_global: usize, sym_idx: usize) -> Option<u32> {
+fn mapped_global(
+    file_globals: &[GlobalId],
+    first_global: usize,
+    sym_idx: usize,
+) -> Option<GlobalId> {
     if sym_idx < first_global {
         None
     } else {
@@ -300,7 +306,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                     // Where the target lives: a global's definition, or the
                     // local symbol's own section.
                     let target = match mapped_global(file_globals, obj.first_global, si) {
-                        Some(g) => match resolution.globals[g as usize].def {
+                        Some(g) => match resolution.globals[g.index()].def {
                             Definition::Section(r) => files[r.file.index()]
                                 .sym_real_shndx(r.sym.index())
                                 .and_then(|s| placements[r.file.index()].get(s as usize)),

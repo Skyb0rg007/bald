@@ -98,7 +98,7 @@ pub fn collect_call_graph(
         let sym_ref = if sym >= obj.first_global {
             let slot = sym - obj.first_global;
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
-            match resolution.globals.get(gidx as usize)?.def {
+            match resolution.globals.get(gidx.index())?.def {
                 bald_resolve_types::Definition::Section(r) => r,
                 _ => return None,
             }

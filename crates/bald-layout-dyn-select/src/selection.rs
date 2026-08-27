@@ -4,7 +4,7 @@ use std::collections::{BinaryHeap, VecDeque};
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::mark_available_dsos;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -41,8 +41,8 @@ struct DemandState<'link> {
 struct RegularSchedule<'link> {
     events: Vec<(usize, RegularEvent<'link>)>,
     next: usize,
-    scheduled_definitions: FxHashSet<u32>,
-    definitions: BinaryHeap<Reverse<(usize, u32)>>,
+    scheduled_definitions: FxHashSet<GlobalId>,
+    definitions: BinaryHeap<Reverse<(usize, GlobalId)>>,
 }
 
 pub(super) fn select_needed<'link>(
@@ -50,9 +50,9 @@ pub(super) fn select_needed<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
     options: SelectionOptions<'_>,
-    import_flags: &FxHashMap<u32, RefFlags>,
-    import_order: &[u32],
-    naked_dynamic_imports: &[u32],
+    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_order: &[GlobalId],
+    naked_dynamic_imports: &[GlobalId],
 ) -> Result<(FxHashSet<u32>, Vec<u32>)> {
     let identities = dso_identities(dsos);
     let mut state = DemandState::default();
@@ -106,14 +106,14 @@ fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<u32> {
 fn collect_initial_demands<'link>(
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
-    import_flags: &FxHashMap<u32, RefFlags>,
-    import_order: &[u32],
-    naked_dynamic_imports: &[u32],
+    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_order: &[GlobalId],
+    naked_dynamic_imports: &[GlobalId],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
     for &global_index in import_order {
-        let global = &resolution.globals[global_index as usize];
+        let global = &resolution.globals[global_index.index()];
         if let Definition::Dynamic {
             dso, weak: false, ..
         } = global.def
@@ -121,11 +121,9 @@ fn collect_initial_demands<'link>(
         {
             if order.positional {
                 let position = match global.strong_reference() {
-                    Some(bald_resolve_types::StrongReference::File(file)) => order
-                        .file_positions
-                        .get(file as usize)
-                        .copied()
-                        .unwrap_or(0),
+                    Some(bald_resolve_types::StrongReference::File(file)) => {
+                        order.file_positions.get(file.index()).copied().unwrap_or(0)
+                    }
                     Some(bald_resolve_types::StrongReference::Forced) | None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;
@@ -145,7 +143,7 @@ fn collect_initial_demands<'link>(
         }
     }
     for &global_index in naked_dynamic_imports {
-        let global = &resolution.globals[global_index as usize];
+        let global = &resolution.globals[global_index.index()];
         let Definition::Dynamic { dso, .. } = global.def else {
             continue;
         };
@@ -158,11 +156,7 @@ fn collect_initial_demands<'link>(
                 continue;
             };
             schedule.events.push((
-                order
-                    .file_positions
-                    .get(file as usize)
-                    .copied()
-                    .unwrap_or(0),
+                order.file_positions.get(file.index()).copied().unwrap_or(0),
                 RegularEvent::Demand(global.name, false),
             ));
         } else {
@@ -186,14 +180,14 @@ fn collect_history_events<'link>(
     for &history in &resolution.positional_history {
         match history {
             bald_resolve_types::PositionalHistory::Demand { global, file } => {
-                after_reference.push((global, file));
+                after_reference.push((GlobalId::from_u32(global), FileId::from_u32(file)));
             }
             bald_resolve_types::PositionalHistory::WeakDefinition { global, .. } => {
-                historical_globals.insert(global);
+                historical_globals.insert(GlobalId::from_u32(global));
             }
             bald_resolve_types::PositionalHistory::CommonDefinition { global } => {
-                historical_globals.insert(global);
-                prior_common_globals.insert(global);
+                historical_globals.insert(GlobalId::from_u32(global));
+                prior_common_globals.insert(GlobalId::from_u32(global));
             }
         }
     }
@@ -205,7 +199,7 @@ fn collect_history_events<'link>(
                 return;
             };
             let final_common = matches!(
-                resolution.globals[global_index as usize].def,
+                resolution.globals[global_index.index()].def,
                 Definition::Common { .. }
             );
             if final_common || historical_globals.contains(&global_index) {
@@ -233,25 +227,22 @@ fn collect_history_events<'link>(
         }
         historical_globals.insert(global_index);
         schedule.events.push((
-            order
-                .file_positions
-                .get(file as usize)
-                .copied()
-                .unwrap_or(0),
-            RegularEvent::Demand(resolution.globals[global_index as usize].name, false),
+            order.file_positions.get(file.index()).copied().unwrap_or(0),
+            RegularEvent::Demand(resolution.globals[global_index.index()].name, false),
         ));
     }
     for &history in &resolution.positional_history {
         if let bald_resolve_types::PositionalHistory::WeakDefinition { global, file } = history
-            && relevant_globals.contains(&global)
+            && relevant_globals.contains(&GlobalId::from_u32(global))
         {
+            let global = GlobalId::from_u32(global);
             schedule.events.push((
                 order
                     .file_positions
                     .get(file as usize)
                     .copied()
                     .unwrap_or(0),
-                RegularEvent::Definition(resolution.globals[global as usize].name),
+                RegularEvent::Definition(resolution.globals[global.index()].name),
             ));
         }
     }
@@ -266,7 +257,7 @@ fn collect_history_events<'link>(
         if !relevant_globals.contains(&global_index) {
             continue;
         }
-        let global = &resolution.globals[global_index as usize];
+        let global = &resolution.globals[global_index.index()];
         if let Definition::Section(definition) = global.def {
             schedule.scheduled_definitions.insert(global_index);
             schedule.events.push((
@@ -284,13 +275,13 @@ fn collect_history_events<'link>(
 fn mark_referenced_dso_definitions(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    after_reference: &[(u32, u32)],
-    relevant: &mut FxHashSet<u32>,
+    after_reference: &[(GlobalId, FileId)],
+    relevant: &mut FxHashSet<GlobalId>,
 ) {
     let definition_count: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
     if after_reference.len().saturating_mul(dsos.len()) <= definition_count {
         for &(global_index, _) in after_reference {
-            let name = resolution.globals[global_index as usize].name;
+            let name = resolution.globals[global_index.index()].name;
             if dsos.iter().any(|dso| dso.defs.contains_key(name)) {
                 relevant.insert(global_index);
             }
@@ -298,12 +289,12 @@ fn mark_referenced_dso_definitions(
     } else if !after_reference.is_empty() {
         let mut referenced = vec![false; resolution.globals.len()];
         for &(global_index, _) in after_reference {
-            referenced[global_index as usize] = true;
+            referenced[global_index.index()] = true;
         }
         for dso in dsos {
             for &name in dso.defs.keys() {
                 if let Some(global_index) = resolution.lookup_idx(name)
-                    && referenced[global_index as usize]
+                    && referenced[global_index.index()]
                 {
                     relevant.insert(global_index);
                 }
@@ -316,7 +307,7 @@ fn collect_common_positions<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
-    common_globals: &FxHashSet<u32>,
+    common_globals: &FxHashSet<GlobalId>,
     events: &mut Vec<(usize, RegularEvent<'link>)>,
 ) {
     if common_globals.is_empty() {
@@ -335,7 +326,7 @@ fn collect_common_positions<'link>(
             positioned.insert(global_index);
             events.push((
                 order.file_positions.get(file).copied().unwrap_or(0),
-                RegularEvent::CommonDefinition(resolution.globals[global_index as usize].name),
+                RegularEvent::CommonDefinition(resolution.globals[global_index.index()].name),
             ));
         }
     }
@@ -463,7 +454,7 @@ fn apply_definitions_before<'link>(
         .is_some_and(|Reverse((position, _))| *position < before)
     {
         let Reverse((_, global_index)) = schedule.definitions.pop().unwrap();
-        let global = &resolution.globals[global_index as usize];
+        let global = &resolution.globals[global_index.index()];
         let event = if matches!(global.def, Definition::Common { .. }) {
             RegularEvent::CommonDefinition(global.name)
         } else {
@@ -573,7 +564,7 @@ fn regular_definition_available<'link>(
     let Some(global_index) = resolution.lookup_idx(name) else {
         return false;
     };
-    let global = &resolution.globals[global_index as usize];
+    let global = &resolution.globals[global_index.index()];
     match global.def {
         Definition::Section(definition) => {
             if state.available_regular_defs.contains(name) {
@@ -618,11 +609,11 @@ fn finish_regular_events<'link>(
 
 fn forgive_naked_dso_demands(
     resolution: &Resolution,
-    naked_dynamic_imports: &[u32],
+    naked_dynamic_imports: &[GlobalId],
     state: &mut DemandState,
 ) {
     for &global_index in naked_dynamic_imports {
-        let name = resolution.globals[global_index as usize].name;
+        let name = resolution.globals[global_index.index()].name;
         if let Some(demand) = state.unresolved.get_mut(name) {
             demand.dso = false;
         }

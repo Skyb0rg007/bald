@@ -10,11 +10,11 @@ use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
 };
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
-    Definition, FORCED_REF, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ,
-    PositionalHistory, RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, SymRef,
+    Definition, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ, PositionalHistory,
+    RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, StrongReference, SymRef,
     WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined, lookup_gidx,
     merge_visibility, name_confirm, name_hash, same_name, shard_of_hash, start_stop_target,
     visibility_name,
@@ -358,7 +358,8 @@ pub fn resolve_mid<'link>(
                             if g.strong_ref.is_none() {
                                 // A strong declaration supersedes any weak
                                 // declaration's type, including with NOTYPE.
-                                g.strong_ref = Some(file_idx as u32);
+                                g.strong_ref =
+                                    Some(StrongReference::File(FileId::from_usize(file_idx)));
                                 g.undef_type = sym.sym_type();
                             } else if g.undef_type == STT_NOTYPE {
                                 g.undef_type = sym.sym_type();
@@ -391,10 +392,12 @@ pub fn resolve_mid<'link>(
                             }
                             _ => {
                                 if g.rank == RANK_UNDEF
-                                    && let Some(file) = g.strong_ref
+                                    && let Some(StrongReference::File(file)) = g.strong_ref
                                 {
-                                    positional_history
-                                        .push(PositionalHistory::Demand { global: gidx, file });
+                                    positional_history.push(PositionalHistory::Demand {
+                                        global: gidx,
+                                        file: file.get(),
+                                    });
                                 }
                                 if g.rank == RANK_WEAK {
                                     let Definition::Section(definition) = g.def else {
@@ -438,10 +441,12 @@ pub fn resolve_mid<'link>(
                     }
                     if rank > g.rank {
                         if g.rank == RANK_UNDEF
-                            && let Some(file) = g.strong_ref
+                            && let Some(StrongReference::File(file)) = g.strong_ref
                         {
-                            positional_history
-                                .push(PositionalHistory::Demand { global: gidx, file });
+                            positional_history.push(PositionalHistory::Demand {
+                                global: gidx,
+                                file: file.get(),
+                            });
                         }
                         match g.rank {
                             RANK_WEAK => {
@@ -507,7 +512,7 @@ pub struct ResolveInputs<'a, 'link> {
 struct MergedResolution<'link> {
     name_hash_keys: &'link NameHashKeys,
     globals: Vec<Global<'link>>,
-    file_globals: Vec<&'link mut [u32]>,
+    file_globals: Vec<&'link mut [GlobalId]>,
     shards: Vec<Shard>,
     errors: Vec<String>,
     positional_history: Vec<PositionalHistory>,
@@ -588,6 +593,10 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
             *value = shard_base[(*value >> SHARD_SHIFT) as usize] + (*value & LOCAL_MASK);
         }
     });
+    let file_globals = file_globals
+        .into_iter()
+        .map(bytemuck::cast_slice_mut)
+        .collect();
     MergedResolution {
         name_hash_keys,
         globals,
@@ -610,7 +619,7 @@ fn inject_explicit_definitions<'link>(
     for (name, value) in inputs.defsyms {
         let name = aligned_copy(inputs.storage, name.as_bytes());
         let index = intern_extra(shards, globals, name_hash_keys, name);
-        let global = &mut globals[index as usize];
+        let global = &mut globals[index.index()];
         global.def = Definition::Absolute(*value);
         global.value = *value;
         global.rank = RANK_STRONG;
@@ -620,7 +629,7 @@ fn inject_explicit_definitions<'link>(
     for (name, value) in inputs.just_symbols {
         let name = aligned_copy(inputs.storage, name.as_bytes());
         let index = intern_extra(shards, globals, name_hash_keys, name);
-        let global = &mut globals[index as usize];
+        let global = &mut globals[index.index()];
         if global.rank == RANK_UNDEF {
             global.def = Definition::Absolute(*value);
             global.value = *value;
@@ -632,7 +641,7 @@ fn inject_explicit_definitions<'link>(
             let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
                 continue;
             };
-            let global = &mut globals[index as usize];
+            let global = &mut globals[index.index()];
             if global.rank == RANK_UNDEF {
                 global.def = Definition::LinkerDefined;
                 global.rank = RANK_STRONG;
@@ -640,7 +649,7 @@ fn inject_explicit_definitions<'link>(
         } else {
             let name = aligned_copy(inputs.storage, name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index as usize];
+            let global = &mut globals[index.index()];
             global.def = Definition::LinkerDefined;
             global.rank = RANK_STRONG;
         }
@@ -649,20 +658,20 @@ fn inject_explicit_definitions<'link>(
     for name in inputs.undefined {
         let name = aligned_copy(inputs.storage, name.as_bytes());
         let index = intern_extra(shards, globals, name_hash_keys, name);
-        let global = &mut globals[index as usize];
+        let global = &mut globals[index.index()];
         if global.strong_ref.is_none() {
             if global.rank == RANK_UNDEF {
                 global.visibility = 0;
             }
-            global.strong_ref = Some(FORCED_REF);
+            global.strong_ref = Some(StrongReference::Forced);
         }
     }
 }
 
 struct UndefinedClassification {
-    candidates: Vec<(u32, u32, u8)>,
-    start_stop_defined: Vec<u32>,
-    strong_dynamic_references: Vec<u32>,
+    candidates: Vec<(GlobalId, StrongReference, u8)>,
+    start_stop_defined: Vec<GlobalId>,
+    strong_dynamic_references: Vec<GlobalId>,
 }
 
 /// Bind names left undefined after object resolution to DSOs, synthetic
@@ -705,6 +714,7 @@ fn classify_undefined<'link>(
     let mut start_stop_defined = Vec::new();
     let mut strong_dynamic_references = Vec::new();
     for (index, global) in globals.iter_mut().enumerate() {
+        let index = GlobalId::from_usize(index);
         if global.rank != RANK_UNDEF {
             continue;
         }
@@ -713,13 +723,13 @@ fn classify_undefined<'link>(
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
-            start_stop_defined.push(index as u32);
+            start_stop_defined.push(index);
         } else if (global.visibility == 0 || inputs.relocatable)
             && let Some(dynamic) = dso_lookup(global.name, weak_ref)
         {
             global.def = dynamic;
-            if global.strong_ref.is_some_and(|file| file != FORCED_REF) {
-                strong_dynamic_references.push(index as u32);
+            if matches!(global.strong_ref, Some(StrongReference::File(_))) {
+                strong_dynamic_references.push(index);
             }
         } else if (global.visibility == 0 || inputs.relocatable)
             && global.name == b"__tls_get_addr"
@@ -741,11 +751,11 @@ fn classify_undefined<'link>(
                 size: 0,
                 weak: weak_ref,
             };
-            if global.strong_ref.is_some_and(|file| file != FORCED_REF) {
-                strong_dynamic_references.push(index as u32);
+            if matches!(global.strong_ref, Some(StrongReference::File(_))) {
+                strong_dynamic_references.push(index);
             }
         } else if let Some(file) = global.strong_ref {
-            candidates.push((index as u32, file, global.visibility));
+            candidates.push((index, file, global.visibility));
         }
     }
     UndefinedClassification {
@@ -763,7 +773,7 @@ fn resolve_defsym_aliases<'link>(
     aliases: &[(String, String)],
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
-    start_stop_defined: &mut Vec<u32>,
+    start_stop_defined: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
 ) {
     let mut pending: Vec<usize> = (0..aliases.len()).collect();
@@ -773,7 +783,7 @@ fn resolve_defsym_aliases<'link>(
         for index in pending {
             let (alias, target) = &aliases[index];
             let target = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
-                let global = &globals[target as usize];
+                let global = &globals[target.index()];
                 (global.def, global.value, global.rank)
             });
             let Some((definition, value, rank)) = target else {
@@ -786,7 +796,7 @@ fn resolve_defsym_aliases<'link>(
             }
             let name = aligned_copy(storage, alias.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index as usize];
+            let global = &mut globals[index.index()];
             global.def = definition;
             global.value = value;
             global.rank = RANK_STRONG;
@@ -812,17 +822,17 @@ fn resolve_defsym_aliases<'link>(
 /// apply the requested ignore/warn/report/fail policy.
 fn diagnose_undefined<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    candidates: Vec<(u32, u32, u8)>,
+    candidates: Vec<(GlobalId, StrongReference, u8)>,
     globals: &[Global<'link>],
-    file_globals: &[&'link mut [u32]],
+    file_globals: &[&'link mut [GlobalId]],
     inputs: ResolveInputs<'_, 'link>,
-    strong_dynamic_references: &mut Vec<u32>,
+    strong_dynamic_references: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
 ) {
     if candidates.is_empty() {
         return;
     }
-    let mut referenced: FxHashSet<u32> = FxHashSet::default();
+    let mut referenced: FxHashSet<GlobalId> = FxHashSet::default();
     for (file_index, object) in inputs.files.iter().enumerate() {
         for section in 0..object.sections.len() {
             let Ok(relocations) = object.relas_for(section) else {
@@ -841,8 +851,8 @@ fn diagnose_undefined<'link>(
     }
     let mut warnings = Vec::new();
     let mut reports = Vec::new();
-    for (index, file, visibility) in candidates {
-        let global = &globals[index as usize];
+    for (index, reference, visibility) in candidates {
+        let global = &globals[index.index()];
         // A --defsym alias may have defined this name after classification.
         if global.rank != RANK_UNDEF {
             continue;
@@ -855,18 +865,19 @@ fn diagnose_undefined<'link>(
             ));
             continue;
         }
-        if file != FORCED_REF && !referenced.contains(&index) {
+        if matches!(reference, StrongReference::File(_)) && !referenced.contains(&index) {
             strong_dynamic_references.push(index);
             continue;
         }
-        let referenced_by = if file == FORCED_REF {
-            "-u/--require-defined"
-        } else {
-            inputs.files[file as usize].name
+        let referenced_by = match reference {
+            StrongReference::Forced => "-u/--require-defined",
+            StrongReference::File(file) => inputs.files[file.index()].name,
         };
         let ignored = match inputs.unresolved {
             bald_args_elf::Unresolved::IgnoreAll => true,
-            bald_args_elf::Unresolved::IgnoreInObjectFiles => file != FORCED_REF,
+            bald_args_elf::Unresolved::IgnoreInObjectFiles => {
+                matches!(reference, StrongReference::File(_))
+            }
             _ => false,
         } || inputs
             .ignore_unresolved

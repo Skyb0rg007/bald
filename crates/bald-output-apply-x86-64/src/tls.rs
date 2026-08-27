@@ -141,8 +141,8 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
     let imported = sym_idx >= obj.first_global
         && matches!(
             resolution.globals
-                [resolution.file_globals[job.file as usize][sym_idx - obj.first_global] as usize]
-                .def,
+                [resolution.file_globals[job.file as usize][sym_idx - obj.first_global].index()]
+            .def,
             bald_resolve_types::Definition::Dynamic { .. }
         );
     if imported {
@@ -254,8 +254,8 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let imported = sym_idx >= obj.first_global
         && matches!(
             resolution.globals
-                [resolution.file_globals[job.file as usize][sym_idx - obj.first_global] as usize]
-                .def,
+                [resolution.file_globals[job.file as usize][sym_idx - obj.first_global].index()]
+            .def,
             bald_resolve_types::Definition::Dynamic { .. }
         );
     if imported {

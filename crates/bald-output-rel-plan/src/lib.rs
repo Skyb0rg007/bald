@@ -296,7 +296,7 @@ pub fn plan<'link>(
             }
             let si = obj.sections[gsec as usize].sh_info as usize;
             let sig_sym = if si >= obj.first_global {
-                global_map[resolution.file_globals[fi][si - obj.first_global] as usize]
+                global_map[resolution.file_globals[fi][si - obj.first_global].index()]
             } else {
                 local_map[fi].get(si).copied().unwrap_or(0)
             };
@@ -405,7 +405,7 @@ pub fn plan<'link>(
                     }
                 } else {
                     let gidx = resolution.file_globals[fi][si - obj.first_global];
-                    (global_map[gidx as usize], 0)
+                    (global_map[gidx.index()], 0)
                 };
                 out_relas[p.out_sec.output_index()].push(Rela {
                     r_offset: p.offset + rela.r_offset,

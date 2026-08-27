@@ -412,7 +412,7 @@ fn write_pie_relative(
                 dynamic.preemptible,
                 relocation.sym(),
             ) {
-                symbolic.push((address, global_index, relocation.r_addend));
+                symbolic.push((address, global_index.get(), relocation.r_addend));
             }
         }
     }
@@ -489,7 +489,7 @@ fn collect_non_pie_symbolic(
             }
             symbolic.push((
                 output_section.addr + placement.offset + relocation.r_offset,
-                global_index,
+                global_index.get(),
                 relocation.r_addend,
             ));
         }

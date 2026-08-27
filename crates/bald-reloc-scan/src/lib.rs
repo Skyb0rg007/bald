@@ -37,9 +37,9 @@ use bald_resolve_types::Resolution;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.
 #[inline]
-pub fn target_of(gidx: Option<u32>, file_idx: u32, sym_idx: u32) -> GotTarget {
+pub fn target_of(gidx: Option<GlobalId>, file_idx: u32, sym_idx: u32) -> GotTarget {
     match gidx {
-        Some(g) => GotTarget::global(GlobalId::from_u32(g)),
+        Some(g) => GotTarget::global(g),
         None => GotTarget::local(FileId::from_u32(file_idx), SymbolId::from_u32(sym_idx)),
     }
 }
@@ -55,7 +55,7 @@ pub fn target_of(gidx: Option<u32>, file_idx: u32, sym_idx: u32) -> GotTarget {
 pub type ScanResult = (
     Vec<GotEntry>,
     Vec<GotTarget>,
-    Vec<(u32, ImportKind)>,
+    Vec<(GlobalId, ImportKind)>,
     Vec<(u32, u32)>,
 );
 
@@ -237,10 +237,10 @@ fn ifunc_target(
     let sym = obj.symbols.get(i)?;
     if i >= obj.first_global {
         let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-        if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx as usize].def {
+        if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx.index()].def {
             let def = &files[r.file.index()].symbols[r.sym.index()];
             if def.sym_type() == STT_GNU_IFUNC {
-                return Some(GotTarget::global(GlobalId::from_u32(gidx)));
+                return Some(GotTarget::global(gidx));
             }
         }
         None
@@ -301,7 +301,7 @@ pub fn scan_file_aarch64(
             // classifications below, instead of each wrapper recomputing it.
             // Mirrors the fused x86 scan.
             let si = rela.sym() as usize;
-            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills (IRELATIVE).
@@ -313,7 +313,7 @@ pub fn scan_file_aarch64(
             // A reference to a symbol defined in a shared object becomes an
             // import: a call routes through the PLT (JUMP_SLOT), a GOT load
             // through a GLOB_DAT slot.
-            let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
+            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             match rela.rtype() {
                 // ABS64 against a DSO import: a symbolic dynamic relocation
                 // (loader binds it; process-wide pointer equality).
@@ -384,7 +384,7 @@ pub fn scan_file_aarch64(
                 // Anchor the GOT need on ADR_PAGE21; the paired relocations
                 // reference the same slot and dedup to it.
                 R_AARCH64_TLSDESC_ADR_PAGE21 => {
-                    let interposable = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0);
+                    let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
                     if shared {
                         keys.push(GotEntry::TlsDesc(target_of(gidx, file_idx, rela.sym())));
                     } else if interposable.is_some() {
@@ -407,7 +407,7 @@ pub fn scan_file_aarch64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::PltCall));
                     }
                 }
@@ -423,7 +423,7 @@ pub fn scan_file_aarch64(
                 | R_AARCH64_LD64_GOT_LO12_NC
                 | R_AARCH64_LD64_GOTPAGE_LO15 => {
                     keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
-                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
                     }
                 }
@@ -507,10 +507,10 @@ pub fn scan_file_i386(
                 abs64.push((shndx as u32, ri as u32));
             }
             let si = rela.sym() as usize;
-            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
-            let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
-            let interposable = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0);
+            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
+            let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills.
             if has_ifuncs
@@ -635,14 +635,14 @@ pub fn scan_file_riscv64(
             // interposable / GOT-target classifications, as scan_file_aarch64
             // does (parse validated rela.sym() < symbols.len()).
             let si = rela.sym() as usize;
-            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
             if has_ifuncs
                 && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
             {
                 itargets.push(t);
             }
-            let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
+            let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             match rela.rtype() {
                 // A 64-bit data pointer to a DSO import: a symbolic dynamic
                 // relocation (loader binds it; process-wide pointer equality).
@@ -659,7 +659,7 @@ pub fn scan_file_riscv64(
                 // consistent. Keyed on interposable_gidx, not just DSO imports.
                 R_RISCV_GOT_HI20 if alloc => {
                     keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
-                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
                     }
                 }
@@ -670,7 +670,7 @@ pub fn scan_file_riscv64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => {
-                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::PltCall));
                     }
                 }

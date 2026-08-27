@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
 use bald_input_name::NameHashKeys;
-use bald_input_types::{FileId, SymbolId};
+use bald_input_types::{FileId, GlobalId, SymbolId};
 
 /// Number of interning shards. Global symbol resolution partitions names into
 /// this many independent shards by deterministic name route, so shards
@@ -110,8 +110,8 @@ pub struct Global<'link> {
     /// Absolute address, filled in after layout.
     pub value: u64,
     pub rank: u8,
-    /// Some(file index) if a non-weak undefined reference was seen.
-    pub strong_ref: Option<u32>,
+    /// Origin of a non-weak undefined reference, if one was seen.
+    pub strong_ref: Option<StrongReference>,
     /// Type of the undefined regular-object declaration that determines an
     /// unresolved import's dynsym metadata. GNU keeps the first non-NOTYPE
     /// declaration at the strongest binding seen; a first strong declaration
@@ -123,11 +123,16 @@ pub struct Global<'link> {
     pub visibility: u8,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrongReference {
-    File(u32),
+    File(FileId),
     Forced,
 }
+
+// Replacing the sentinel-bearing Option<u32> must not enlarge the hot Global
+// record: the explicit state is representationally free.
+const _: [(); std::mem::size_of::<Option<u32>>()] =
+    [(); std::mem::size_of::<Option<StrongReference>>()];
 
 /// Sparse regular-object history that final global resolution deliberately
 /// forgets but positional `--as-needed` selection still needs.
@@ -147,13 +152,7 @@ impl Global<'_> {
     /// reference. Dynamic dependency selection uses the file ordinal to keep
     /// `--as-needed` decisions positional after global resolution completes.
     pub fn strong_reference(&self) -> Option<StrongReference> {
-        self.strong_ref.map(|file| {
-            if file == FORCED_REF {
-                StrongReference::Forced
-            } else {
-                StrongReference::File(file)
-            }
-        })
+        self.strong_ref
     }
 
     /// ELF type carried by an unresolved regular-object declaration.
@@ -203,7 +202,7 @@ pub struct Resolution<'link> {
     pub name_hash_keys: &'link NameHashKeys,
     pub globals: Vec<Global<'link>>,
     /// For each file, maps (symbol index - first_global) to a global index.
-    pub file_globals: Vec<&'link mut [u32]>,
+    pub file_globals: Vec<&'link mut [GlobalId]>,
     /// Interning table, sharded by deterministic name route: each shard maps
     /// a name to its index in `globals`. Sharding is what lets resolution run
     /// in parallel; `lookup` recomputes the shard from the name.
@@ -211,7 +210,7 @@ pub struct Resolution<'link> {
     /// Indices of `__start_`/`__stop_` encapsulation globals that resolved
     /// to LinkerDefined, recorded at assignment so gc-sections reads a
     /// short list instead of scanning every global for its roots.
-    pub start_stop_defined: Vec<u32>,
+    pub start_stop_defined: Vec<GlobalId>,
     /// True when at least one regular definition is tentative COMMON. Dynamic
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.
@@ -222,28 +221,28 @@ pub struct Resolution<'link> {
     /// Strong symbol-table references with no regular definition, including
     /// names with no relocation or DSO definition. Dynamic layout's
     /// relocation scan cannot discover those potential imports on its own.
-    pub strong_dynamic_references: Vec<u32>,
+    pub strong_dynamic_references: Vec<GlobalId>,
 }
 
 impl<'link> Resolution<'link> {
     pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {
-        lookup_gidx(&self.shards, self.name_hash_keys, name).map(|i| &self.globals[i as usize])
+        lookup_gidx(&self.shards, self.name_hash_keys, name).map(|i| &self.globals[i.index()])
     }
 
     /// Index form of `lookup`, for callers that key side tables by gidx.
-    pub fn lookup_idx(&self, name: &[u8]) -> Option<u32> {
+    pub fn lookup_idx(&self, name: &[u8]) -> Option<GlobalId> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
 }
 
 /// Look up a name's global index in the sharded table (post-resolution, when
 /// the shard maps already hold absolute `globals` indices).
-pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<u32> {
+pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<GlobalId> {
     let h = name_hash(name);
     let c = name_confirm(keys, name);
     shards[shard_of_hash(h)]
         .find(c, |e| same_name(e.0, e.1 as usize, c, name.len()))
-        .map(|e| e.2)
+        .map(|e| GlobalId::from_u32(e.2))
 }
 
 /// Intern a linker-injected name (--defsym, -u, alias) into the sharded table,
@@ -254,12 +253,12 @@ pub fn intern_extra<'link>(
     globals: &mut Vec<Global<'link>>,
     keys: &NameHashKeys,
     name: &'link [u8],
-) -> u32 {
+) -> GlobalId {
     let h = name_hash(name);
     let c = name_confirm(keys, name);
     let shard = &mut shards[shard_of_hash(h)];
     if let Some(e) = shard.find(c, |e| same_name(e.0, e.1 as usize, c, name.len())) {
-        return e.2;
+        return GlobalId::from_u32(e.2);
     }
     let g = globals.len() as u32;
     globals.push(Global {
@@ -272,7 +271,7 @@ pub fn intern_extra<'link>(
         visibility: 0,
     });
     shard.insert_unique(c, (c, name.len() as u32, g), |e| e.0);
-    g
+    GlobalId::from_u32(g)
 }
 
 /// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is
@@ -345,9 +344,6 @@ pub fn build_wrap_rename<'link>(
     }
     rename
 }
-
-/// Sentinel "file index" for references forced by -u/--require-defined.
-pub const FORCED_REF: u32 = u32::MAX;
 
 /// One global-symbol occurrence from phase 1: symbol index, final (post
 /// --wrap) name length, and keyed identity. Its deterministic route is already

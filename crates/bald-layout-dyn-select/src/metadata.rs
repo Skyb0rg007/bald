@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
+use bald_input_types::GlobalId;
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::EffectiveDynamic;
@@ -8,16 +9,16 @@ use crate::EffectiveDynamic;
 pub(super) fn effective_dynamic(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    import_order: &[u32],
-    naked_dynamic_imports: &[u32],
+    import_order: &[GlobalId],
+    naked_dynamic_imports: &[GlobalId],
     retained_dsos: &[u32],
-) -> FxHashMap<u32, EffectiveDynamic> {
+) -> FxHashMap<GlobalId, EffectiveDynamic> {
     let mut effective = FxHashMap::default();
     for &global_index in import_order.iter().chain(naked_dynamic_imports) {
         if effective.contains_key(&global_index) {
             continue;
         }
-        let global = &resolution.globals[global_index as usize];
+        let global = &resolution.globals[global_index.index()];
         if !matches!(
             global.def,
             Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef

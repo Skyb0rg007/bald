@@ -587,7 +587,7 @@ fn build_file_symbols<'link>(
                         && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
                 );
                 let global_index = context.resolution.file_globals[file_index][global_offset];
-                values[index] = context.resolution.globals[global_index as usize].value;
+                values[index] = context.resolution.globals[global_index.index()].value;
             }
             // SAFETY: each slot below local_count was initialized exactly
             // once; the MaybeUninit suffix is never exposed.

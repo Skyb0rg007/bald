@@ -379,7 +379,7 @@ fn relocation_target(
         }
     } else {
         let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
-        match context.resolution.globals[global as usize].def {
+        match context.resolution.globals[global.index()].def {
             Definition::Section(reference) => {
                 let defining_object = &context.files[reference.file.index()];
                 let defining_symbol = &defining_object.symbols[reference.sym.index()];
@@ -389,10 +389,10 @@ fn relocation_target(
                         defining_symbol.st_value,
                         defining_symbol.sym_type() == STT_SECTION,
                     )),
-                    None => Err(h(h(4, global as u64), addend)),
+                    None => Err(h(h(4, global.get() as u64), addend)),
                 }
             }
-            _ => Err(h(h(5, global as u64), addend)),
+            _ => Err(h(h(5, global.get() as u64), addend)),
         }
     };
 

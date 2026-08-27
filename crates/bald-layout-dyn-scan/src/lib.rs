@@ -267,10 +267,10 @@ pub fn scan_prepare(
             let Some(gidx) = resolution.lookup_idx(name) else {
                 return;
             };
-            if !seen.insert(gidx) {
+            if !seen.insert(gidx.get()) {
                 return;
             }
-            let g = &resolution.globals[gidx as usize];
+            let g = &resolution.globals[gidx.index()];
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
@@ -281,7 +281,7 @@ pub fn scan_prepare(
                 _ => false,
             };
             if exported_vis {
-                exports.push(gidx);
+                exports.push(gidx.get());
             }
         };
         // Virtually every DSO name misses the regular-definition table

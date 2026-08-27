@@ -5,7 +5,7 @@ mod selection;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::Resolution;
 
 #[derive(Default, Clone, Copy)]
@@ -27,8 +27,8 @@ pub struct EffectiveDynamic {
 pub struct DynamicSelection {
     pub used_dsos: FxHashSet<u32>,
     pub dso_identities: Vec<u32>,
-    pub participating_naked: Vec<u32>,
-    pub effective_dynamic: FxHashMap<u32, EffectiveDynamic>,
+    pub participating_naked: Vec<GlobalId>,
+    pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,9 +57,9 @@ pub fn select_dynamic_inputs<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
     options: SelectionOptions<'_>,
-    import_flags: &FxHashMap<u32, RefFlags>,
-    import_order: &[u32],
-    naked_dynamic_imports: &[u32],
+    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_order: &[GlobalId],
+    naked_dynamic_imports: &[GlobalId],
 ) -> Result<DynamicSelection> {
     let (used_dsos, dso_identities) = selection::select_needed(
         files,

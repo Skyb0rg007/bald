@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_input_types::{FileId, FileRef, GlobalId, ObjectFile, SymbolId};
+use bald_input_types::{FileId, FileRef, ObjectFile, SymbolId};
 use bald_layout_script_types::{EhFrames, Frag, FragKind};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotTarget, Placement};
 use bald_resolve_types::Resolution;
@@ -381,9 +381,9 @@ fn resolve_target<'link>(
         bail!("relocation references bad symbol index {i}");
     }
     if i >= obj.first_global {
-        Ok(GotTarget::global(GlobalId::from_u32(
+        Ok(GotTarget::global(
             resolution.file_globals[file_idx as usize][i - obj.first_global],
-        )))
+        ))
     } else {
         Ok(GotTarget::local(
             FileId::from_u32(file_idx),

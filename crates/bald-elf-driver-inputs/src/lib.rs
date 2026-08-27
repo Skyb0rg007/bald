@@ -137,7 +137,7 @@ pub fn check_shlib_undefined<'link>(
         .strong_dynamic_references
         .iter()
         .filter_map(|&gidx| {
-            let global = &resolution.globals[gidx as usize];
+            let global = &resolution.globals[gidx.index()];
             matches!(
                 global.def,
                 resolve::Definition::WeakUndef | resolve::Definition::DeferredUndef

@@ -14,7 +14,7 @@ use bald_elf::{
     R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, rtype_name,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::ObjectFile;
+use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
@@ -44,7 +44,7 @@ fn got_addr_offset(
 ) -> Result<u64> {
     if sym_idx >= obj.first_global {
         let global = resolution.file_globals[file as usize][sym_idx - obj.first_global];
-        let offset = layout.got_addr_off_global[global as usize];
+        let offset = layout.got_addr_off_global[global.index()];
         if offset != u32::MAX {
             return Ok(offset as u64);
         }
@@ -58,7 +58,7 @@ fn preemptible_plt_target(
     symbol: i64,
     sym_idx: usize,
     first_global: usize,
-    file_globals: &[u32],
+    file_globals: &[GlobalId],
     dynamic: Option<&DynamicLayout<'_>>,
     outsecs: &[OutputSection],
 ) -> i64 {
@@ -72,8 +72,8 @@ fn preemptible_plt_target(
     else {
         return symbol;
     };
-    if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
-        dynamic.plt_addr(outsecs, global) as i64
+    if dynamic.preemptible.contains(&global.get()) && dynamic.plt_map.contains_key(&global.get()) {
+        dynamic.plt_addr(outsecs, global.get()) as i64
     } else {
         symbol
     }

@@ -2,6 +2,7 @@ use rustc_hash::FxHashMap;
 
 use bald_args_elf::HashStyle;
 use bald_elf::STT_OBJECT;
+use bald_input_types::GlobalId;
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_types::DynInfo;
@@ -14,7 +15,7 @@ pub(super) fn build_copy_aliases<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
     hash_style: HashStyle,
-    effective: &FxHashMap<u32, EffectiveDynamic>,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     cache_hashes: bool,
 ) -> Vec<Option<(u32, &'link [u8])>> {
     let mut versions = Vec::new();

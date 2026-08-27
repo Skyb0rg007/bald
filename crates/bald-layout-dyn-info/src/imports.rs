@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::{Arch, STT_OBJECT};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{DynInfo, GlobalSet};
 use bald_resolve_types::{Definition, Resolution};
@@ -10,7 +10,7 @@ use bald_resolve_types::{Definition, Resolution};
 use crate::base::dynamic_metadata;
 
 struct ImportCandidate<'a> {
-    global_index: u32,
+    global_index: GlobalId,
     name: &'a [u8],
     symbol_type: u8,
     size: u64,
@@ -28,22 +28,22 @@ pub(super) fn classify(
     files: &[FileRef],
     resolution: &Resolution,
     policy: ImportPolicy,
-    import_flags: &FxHashMap<u32, RefFlags>,
-    import_order: &[u32],
-    effective: &FxHashMap<u32, EffectiveDynamic>,
+    import_flags: &FxHashMap<GlobalId, RefFlags>,
+    import_order: &[GlobalId],
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
 ) -> Result<()> {
     let mut canonical = Vec::new();
     for &global_index in import_order {
         let flags = import_flags[&global_index];
-        let global = &resolution.globals[global_index as usize];
+        let global = &resolution.globals[global_index.index()];
         if matches!(global.def, Definition::WeakUndef) {
             if flags.got {
-                info.glob_dat.push(global_index);
+                info.glob_dat.push(global_index.get());
             }
             continue;
         }
         let (symbol_type, size, is_import) =
-            match dynamic_metadata(global_index, resolution, effective) {
+            match dynamic_metadata(global_index.get(), resolution, effective) {
                 Some(metadata) => (metadata.sym_type, metadata.size, true),
                 None => match global.def {
                     Definition::Section(reference) => {
@@ -58,7 +58,7 @@ pub(super) fn classify(
             continue;
         }
         if flags.got {
-            info.glob_dat.push(global_index);
+            info.glob_dat.push(global_index.get());
         }
         if policy.shared {
             classify_shared(
@@ -90,7 +90,7 @@ pub(super) fn classify(
 
 fn classify_shared(
     info: &mut DynInfo,
-    global_index: u32,
+    global_index: GlobalId,
     name: &[u8],
     symbol_type: u8,
     is_import: bool,
@@ -106,10 +106,10 @@ fn classify_shared(
             );
         }
         let index = info.plt_syms.len() as u32;
-        info.plt_map.insert(global_index, index);
-        info.plt_syms.push(global_index);
+        info.plt_map.insert(global_index.get(), index);
+        info.plt_syms.push(global_index.get());
     } else if flags.abs_ref && is_import {
-        info.abs_imports.push(global_index);
+        info.abs_imports.push(global_index.get());
     }
     Ok(())
 }
@@ -127,15 +127,15 @@ fn classify_executable(
                 String::from_utf8_lossy(candidate.name)
             );
         }
-        info.copies.push((candidate.global_index, 0));
+        info.copies.push((candidate.global_index.get(), 0));
     } else {
         let index = info.plt_syms.len() as u32;
-        info.plt_map.insert(candidate.global_index, index);
-        info.plt_syms.push(candidate.global_index);
+        info.plt_map.insert(candidate.global_index.get(), index);
+        info.plt_syms.push(candidate.global_index.get());
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         if candidate.flags.abs_ref || arch == Arch::Riscv64 {
-            canonical.push(candidate.global_index);
+            canonical.push(candidate.global_index.get());
         }
     }
     Ok(())

@@ -206,7 +206,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         }
                     } else {
                         let gidx = resolution.file_globals[fi][si - obj.first_global];
-                        (global_sym[gidx as usize], 0)
+                        (global_sym[gidx.index()], 0)
                     };
                     buckets[slot].push(Rela {
                         r_offset: sec_addr + p.offset + r_offset,

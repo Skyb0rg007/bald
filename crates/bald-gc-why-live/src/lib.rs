@@ -45,7 +45,7 @@ pub fn why_live(
                 .file_globals
                 .get(fi)?
                 .get(sym - obj.first_global)?;
-            match resolution.globals.get(gidx as usize)?.def {
+            match resolution.globals.get(gidx.index())?.def {
                 Definition::Section(r) => r,
                 _ => return None,
             }

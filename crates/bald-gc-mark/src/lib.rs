@@ -514,7 +514,7 @@ pub fn collect_after_resolve<'link>(
         let obj = &files[file.index()];
         let global = symbol.index().checked_sub(obj.first_global)?;
         let global_index = *resolution.file_globals.get(file.index())?.get(global)?;
-        let def = resolution.globals.get(global_index as usize)?.def;
+        let def = resolution.globals.get(global_index.index())?.def;
         definition_section(files, def)
     });
     gc_drain(&mut early, files);
@@ -545,7 +545,7 @@ pub fn gc_finish<'link>(
     let start_stop_roots: Vec<&[u8]> = resolution
         .start_stop_defined
         .iter()
-        .map(|&gi| &resolution.globals[gi as usize])
+        .map(|&gi| &resolution.globals[gi.index()])
         .filter(|g| matches!(g.def, Definition::LinkerDefined))
         .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
         .collect();

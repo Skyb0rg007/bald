@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
+use bald_input_types::GlobalId;
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
@@ -14,7 +15,7 @@ pub(super) fn allocate(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &mut OutSecs,
-    effective: &FxHashMap<u32, EffectiveDynamic>,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
 ) {
     if info.copies.is_empty() {
         return;

@@ -11,7 +11,18 @@ macro_rules! index_type {
     ($name:ident, $description:literal) => {
         #[doc = $description]
         #[repr(transparent)]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            bytemuck::Pod,
+            bytemuck::Zeroable,
+        )]
         pub struct $name(u32);
 
         impl $name {

@@ -118,7 +118,7 @@ static RCLASS: [[[u8; 256]; 2]; 2] = [
 struct Demands {
     got: Vec<GotEntry>,
     ifuncs: Vec<GotTarget>,
-    imports: Vec<(u32, ImportKind)>,
+    imports: Vec<(GlobalId, ImportKind)>,
     absolute: Vec<(u32, u32)>,
     import_filter: [u64; 128],
 }
@@ -134,11 +134,11 @@ impl Demands {
         }
     }
 
-    fn import(&mut self, global: u32, kind: ImportKind) {
+    fn import(&mut self, global: GlobalId, kind: ImportKind) {
         // Suppress common repeats before growing the exact result. A filter
         // collision only lets a duplicate through; finish() remains the
         // correctness-owning deduplication pass.
-        let key = ((global as u64) << 3) | kind as u64;
+        let key = ((global.get() as u64) << 3) | kind as u64;
         let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
         if self.import_filter[slot] != key {
             self.import_filter[slot] = key;
@@ -187,7 +187,7 @@ struct FileScan<'scan, 'context> {
     context: &'scan ScanContext<'context>,
     file: u32,
     object: &'scan ObjectFile<'context>,
-    globals: &'context [u32],
+    globals: &'context [GlobalId],
     classes: &'static [u8; 256],
 }
 
@@ -207,7 +207,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     }
 
     #[inline(always)]
-    fn global(&self, symbol: usize) -> Option<u32> {
+    fn global(&self, symbol: usize) -> Option<GlobalId> {
         if symbol < self.object.first_global {
             None
         } else {
@@ -215,16 +215,14 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         }
     }
 
-    fn record_ifunc(&self, symbol: u32, global: Option<u32>, demands: &mut Demands) {
+    fn record_ifunc(&self, symbol: u32, global: Option<GlobalId>, demands: &mut Demands) {
         if !self.context.has_ifuncs {
             return;
         }
         let index = symbol as usize;
         match global {
-            Some(global) if self.context.global_flags[global as usize] & GF_IFUNC != 0 => {
-                demands
-                    .ifuncs
-                    .push(GotTarget::global(GlobalId::from_u32(global)));
+            Some(global) if self.context.global_flags[global.index()] & GF_IFUNC != 0 => {
+                demands.ifuncs.push(GotTarget::global(global));
             }
             None if index < self.object.first_global
                 && index < self.object.symbols.len()
@@ -243,7 +241,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         for relocation in self.object.relas_for(section)? {
             let Some(global) = self
                 .global(relocation.sym() as usize)
-                .filter(|&global| self.context.global_flags[global as usize] & GF_DYNAMIC != 0)
+                .filter(|&global| self.context.global_flags[global.index()] & GF_DYNAMIC != 0)
             else {
                 continue;
             };
@@ -267,7 +265,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         let global = self.global(relocation.sym() as usize);
         self.record_ifunc(relocation.sym(), global, demands);
         let Some(global) = global
-            .filter(|&global| self.context.global_flags[global as usize] & GF_INTERPOSABLE != 0)
+            .filter(|&global| self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0)
         else {
             return Ok(());
         };
@@ -279,7 +277,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 demands.import(global, ImportKind::Direct);
             }
             RK_PLTCALL => demands.import(global, ImportKind::PltCall),
-            RK_DTPOFF_SH if self.context.global_flags[global as usize] & GF_DYNAMIC == 0 => {}
+            RK_DTPOFF_SH if self.context.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
             RK_DTPOFF_SH | RK_TLSERR => self.unsupported_imported_tls(relocation)?,
             _ => {}
         }
@@ -299,7 +297,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         )
     }
 
-    fn reject_pie_absolute(&self, relocation: &Rela, global: Option<u32>) -> Result<()> {
+    fn reject_pie_absolute(&self, relocation: &Rela, global: Option<GlobalId>) -> Result<()> {
         if !self.context.pie
             || !matches!(
                 relocation.rtype(),
@@ -310,7 +308,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         }
         let symbol_index = relocation.sym() as usize;
         let base_relative = match global {
-            Some(global) => self.context.global_flags[global as usize] & GF_BASE_REL != 0,
+            Some(global) => self.context.global_flags[global.index()] & GF_BASE_REL != 0,
             None => {
                 symbol_index < self.object.first_global
                     && symbol_index < self.object.symbols.len()
@@ -338,7 +336,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     fn record_interposable_import(
         &self,
         relocation: &Rela,
-        global: u32,
+        global: GlobalId,
         demands: &mut Demands,
     ) -> Result<()> {
         match relocation.rtype() {
@@ -351,7 +349,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             }
             R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
                 if self.context.shared
-                    && self.context.global_flags[global as usize] & GF_DYNAMIC == 0 => {}
+                    && self.context.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
             R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
             | R_X86_64_DTPOFF64 => self.unsupported_imported_tls(relocation)?,
             R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
@@ -371,7 +369,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     fn scan_tls_need(
         &self,
         cursor: RelocationCursor<'_>,
-        global: Option<u32>,
+        global: Option<GlobalId>,
         demands: &mut Demands,
     ) -> Result<TlsScan> {
         let relocation = cursor.relocation();
@@ -395,7 +393,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     );
                 }
                 if global.is_some_and(|global| {
-                    self.context.global_flags[global as usize] & GF_INTERPOSABLE != 0
+                    self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0
                 }) {
                     demands.got.push(GotEntry::TpOff(target()));
                 }
@@ -428,7 +426,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     );
                 }
                 if global.is_some_and(|global| {
-                    self.context.global_flags[global as usize] & GF_INTERPOSABLE != 0
+                    self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0
                 }) {
                     demands.got.push(GotEntry::TpOff(target()));
                 }
@@ -453,7 +451,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     fn record_got_need(
         &self,
         cursor: RelocationCursor<'_>,
-        global: Option<u32>,
+        global: Option<GlobalId>,
         demands: &mut Demands,
     ) -> Result<usize> {
         let relocation = cursor.relocation();
@@ -481,7 +479,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             relocation_type @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
                 let symbol_index = symbol as usize;
                 let relaxable = match global {
-                    Some(global) => self.context.global_flags[global as usize] & GF_RELAXABLE != 0,
+                    Some(global) => self.context.global_flags[global.index()] & GF_RELAXABLE != 0,
                     None => {
                         symbol_index < self.object.first_global
                             && !self.object.symbols[symbol_index].is_undef()
@@ -553,7 +551,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         self.record_ifunc(relocation.sym(), global, demands);
         self.reject_pie_absolute(relocation, global)?;
         if let Some(global) = global
-            .filter(|&global| self.context.global_flags[global as usize] & GF_INTERPOSABLE != 0)
+            .filter(|&global| self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0)
         {
             self.record_interposable_import(relocation, global, demands)?;
         }

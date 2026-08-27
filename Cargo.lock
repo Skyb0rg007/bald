@@ -2566,6 +2566,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-resolve-types",
+ "bytemuck",
  "hashbrown",
  "rayon",
  "rustc-hash",

@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, ObjectFile};
+use bald_input_types::{FileRef, GlobalId, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::UninitVec;
@@ -26,7 +26,7 @@ pub fn relocation_globals(
     placements: &[&mut [Placement]],
     resolution: &bald_resolve_types::Resolution,
 ) -> Result<Vec<bool>> {
-    let per_file: Vec<Vec<u32>> =
+    let per_file: Vec<Vec<GlobalId>> =
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
             let mut named = Vec::new();
             for (shndx, p) in placements[fi].iter().enumerate() {
@@ -45,7 +45,7 @@ pub fn relocation_globals(
     let mut needed = vec![false; resolution.globals.len()];
     for file in &per_file {
         for &gidx in file {
-            needed[gidx as usize] = true;
+            needed[gidx.index()] = true;
         }
     }
     Ok(needed)

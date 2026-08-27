@@ -176,7 +176,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 else {
                     continue;
                 };
-                match resolution.globals[gidx as usize].def {
+                match resolution.globals[gidx.index()].def {
                     Definition::Section(r) => Some((r.file.get(), r.sym.get())),
                     _ => None,
                 }

@@ -23,8 +23,8 @@ pub(super) fn build(
     info: &mut DynInfo,
     resolution: &Resolution,
     policy: DynsymPolicy,
-    import_order: &[u32],
-    participating_naked: &[u32],
+    import_order: &[GlobalId],
+    participating_naked: &[GlobalId],
     explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
 ) -> Summary {
     let copy_set: FxHashSet<u32> = info.copies.iter().map(|(global, _)| *global).collect();
@@ -36,12 +36,16 @@ pub(super) fn build(
     };
     let undefined_imports: Vec<u32> = import_order
         .iter()
-        .copied()
+        .map(|global| global.get())
         .filter(|global| {
             !copy_set.contains(global) && !export_set.contains(global) && !tail_import(global)
         })
         .collect();
-    let canonical_imports: Vec<u32> = import_order.iter().copied().filter(tail_import).collect();
+    let canonical_imports: Vec<u32> = import_order
+        .iter()
+        .map(|global| global.get())
+        .filter(tail_import)
+        .collect();
     let canonical_dynsyms = canonical_imports.len() as u32;
     let order: Vec<u32> = undefined_imports
         .iter()
@@ -154,7 +158,7 @@ fn build_small(info: &mut DynInfo, resolution: &Resolution, order: Vec<u32>) {
 fn insert_participating(
     info: &mut DynInfo,
     resolution: &Resolution,
-    participating: &[u32],
+    participating: &[GlobalId],
     insertion: usize,
     hash_style: HashStyle,
     cached_hashes: bool,
@@ -165,7 +169,7 @@ fn insert_participating(
     let mut name_offsets = Vec::with_capacity(participating.len());
     let mut hashes = Vec::with_capacity(participating.len());
     for &global in participating {
-        let name = split_symver(resolution.globals[global as usize].name).0;
+        let name = split_symver(resolution.globals[global.index()].name).0;
         name_offsets.push(info.dynstr.len() as u32);
         if cached_hashes {
             hashes.push(dynamic_symbol_hashes(name, hash_style));
@@ -173,8 +177,10 @@ fn insert_participating(
         info.dynstr.extend_from_slice(name);
         info.dynstr.push(0);
     }
-    info.dynsyms
-        .splice(insertion..insertion, participating.iter().copied());
+    info.dynsyms.splice(
+        insertion..insertion,
+        participating.iter().map(|global| global.get()),
+    );
     info.dynsym_name_offs
         .splice(insertion..insertion, name_offsets);
     if cached_hashes {
