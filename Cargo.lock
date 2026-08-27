@@ -2175,6 +2175,7 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve-types",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

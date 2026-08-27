@@ -72,7 +72,7 @@ pub(super) fn configure_dynamic_sections(
     configure_symbol_tables(info, outsecs, nsym, word, opts.arch, opts.hash_style);
     configure_version_sections(info, outsecs, nsym, word);
 
-    let tls_reloc_count = count_tls_relocations(info, resolution, got, opts.shared);
+    let tls_reloc_count = count_tls_relocations(&info.preemptible, resolution, got, opts.shared);
     let use_relr = plan.relr_ok && plan.counts.relative > 0;
     let relr_relative = if use_relr { plan.counts.relative } else { 0 };
     let irelative_count = if plan.ifunc.in_rela_dyn {
@@ -201,7 +201,7 @@ fn configure_version_sections(info: &mut DynInfo, outsecs: &mut OutSecs, nsym: u
 }
 
 fn count_tls_relocations(
-    info: &DynInfo,
+    preemptible: &GlobalSet,
     resolution: &Resolution,
     got: &GotTable,
     shared: bool,
@@ -210,7 +210,7 @@ fn count_tls_relocations(
         matches!(target, GotTarget::Global(gidx) if matches!(
             resolution.globals[gidx as usize].def,
             Definition::Dynamic { .. }
-        ) || info.preemptible.contains(&gidx))
+        ) || preemptible.contains(&gidx))
     };
     got.entries
         .iter()

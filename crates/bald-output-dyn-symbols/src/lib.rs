@@ -5,8 +5,9 @@ use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::{FragMap, OutputSection};
-use bald_layout_types::{DROPPED, DynInfo, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement};
 use bald_resolve_types::Resolution;
+use rustc_hash::FxHashMap;
 
 /// The finalized layout facts used while emitting dynamic symbols.
 pub struct SymbolLayout<'a, 'link> {
@@ -20,26 +21,41 @@ pub struct SymbolLayout<'a, 'link> {
     pub gnu_unique: bool,
 }
 
+/// Dynamic-table facts needed specifically for `.dynsym` and `.dynstr`.
+pub struct DynamicSymbols<'a> {
+    pub interp_sec: Option<u32>,
+    pub dynstr_sec: u32,
+    pub dynstr: &'a [u8],
+    pub dynsyms: &'a [u32],
+    pub dynsym_name_offs: &'a [u32],
+    pub dynsym_undef_overrides: &'a FxHashMap<u32, (u8, u64)>,
+    pub copies: &'a [(u32, u64)],
+    pub plt_map: &'a FxHashMap<u32, u32>,
+    pub canonical_plts: &'a GlobalSet,
+    pub copy_aliases: &'a [(u32, u32, u8, u64)],
+    pub dynsym_sec: u32,
+}
+
 pub fn write_symbols<'link>(
     cache_session: cache::CacheRef<'_>,
     out: &mut [u8],
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     layout: SymbolLayout<'_, 'link>,
-    dynamic: &DynInfo,
+    dynamic: DynamicSymbols<'_>,
     interp_path: &str,
 ) -> Vec<Sym> {
-    let d = dynamic;
     let sec = |i: u32| &layout.outsecs[i as usize];
 
-    if let Some(is) = d.interp_sec {
+    if let Some(is) = dynamic.interp_sec {
         let interp = sec(is);
         out[interp.offset as usize..interp.offset as usize + interp_path.len()]
             .copy_from_slice(interp_path.as_bytes());
     }
 
-    let dynstr = sec(d.dynstr_sec);
-    out[dynstr.offset as usize..dynstr.offset as usize + d.dynstr.len()].copy_from_slice(&d.dynstr);
+    let dynstr = sec(dynamic.dynstr_sec);
+    out[dynstr.offset as usize..dynstr.offset as usize + dynamic.dynstr.len()]
+        .copy_from_slice(dynamic.dynstr);
 
     // Output section index (in the section header table) per outsec.
     let mut sec_shndx = vec![0u16; layout.outsecs.len()];
@@ -63,8 +79,8 @@ pub fn write_symbols<'link>(
     } else {
         Vec::new()
     };
-    debug_assert_eq!(d.dynsyms.len(), d.dynsym_name_offs.len());
-    for (&gidx, &name_off) in d.dynsyms.iter().zip(&d.dynsym_name_offs) {
+    debug_assert_eq!(dynamic.dynsyms.len(), dynamic.dynsym_name_offs.len());
+    for (&gidx, &name_off) in dynamic.dynsyms.iter().zip(dynamic.dynsym_name_offs) {
         let g = &resolution.globals[gidx as usize];
         let (st_info, shndx, size, value) = match g.def {
             bald_resolve_types::Definition::Dynamic {
@@ -73,18 +89,18 @@ pub fn write_symbols<'link>(
                 weak,
                 ..
             } => {
-                let (sym_type, size) = d
+                let (sym_type, size) = dynamic
                     .dynsym_undef_overrides
                     .get(&gidx)
                     .copied()
                     .unwrap_or((resolved_type, size));
-                let copy = d.copies.iter().find(|(gi, _)| *gi == gidx);
-                let plt = d.plt_map.contains_key(&gidx);
+                let copy = dynamic.copies.iter().find(|(gi, _)| *gi == gidx);
+                let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
                     Some(&(_, addr)) => (bss_shndx, addr, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
-                    None if plt && !layout.shared && d.canonical_plts.contains(&gidx) => {
+                    None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
                         (SHN_UNDEF, g.value, 0)
                     }
                     None => (SHN_UNDEF, 0, 0),
@@ -139,7 +155,7 @@ pub fn write_symbols<'link>(
                 } else {
                     STB_WEAK
                 };
-                let sym_type = d
+                let sym_type = dynamic
                     .dynsym_undef_overrides
                     .get(&gidx)
                     .map(|metadata| metadata.0)
@@ -162,17 +178,17 @@ pub fn write_symbols<'link>(
         });
     }
     // DSO-side aliases of copy-relocated symbols, exported at the copy.
-    for &(name_off, copy_idx, sym_type, size) in &d.copy_aliases {
+    for &(name_off, copy_idx, sym_type, size) in dynamic.copy_aliases {
         dynsyms.push(Sym {
             st_name: name_off,
             st_info: (STB_GLOBAL << 4) | sym_type,
             st_other: 0,
             st_shndx: bss_shndx,
-            st_value: d.copies[copy_idx as usize].1,
+            st_value: dynamic.copies[copy_idx as usize].1,
             st_size: size,
         });
     }
-    let dynsym = sec(d.dynsym_sec);
+    let dynsym = sec(dynamic.dynsym_sec);
     let narrowed_dynsyms: Vec<Sym32>;
     let bytes: &[u8] = if layout.arch.is_32bit() {
         narrowed_dynsyms = dynsyms.iter().map(Sym32::from).collect();

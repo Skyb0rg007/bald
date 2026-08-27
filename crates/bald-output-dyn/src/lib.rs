@@ -13,7 +13,7 @@ use bald_input_types::FileRef;
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, Placement};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
-use bald_output_dyn_symbols::{SymbolLayout, write_symbols};
+use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
 use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
@@ -66,7 +66,19 @@ pub fn write_dynamic<'link>(
             shared: layout.shared,
             gnu_unique: layout.gnu_unique,
         },
-        dynamic,
+        DynamicSymbols {
+            interp_sec: dynamic.interp_sec,
+            dynstr_sec: dynamic.dynstr_sec,
+            dynstr: &dynamic.dynstr,
+            dynsyms: &dynamic.dynsyms,
+            dynsym_name_offs: &dynamic.dynsym_name_offs,
+            dynsym_undef_overrides: &dynamic.dynsym_undef_overrides,
+            copies: &dynamic.copies,
+            plt_map: &dynamic.plt_map,
+            canonical_plts: &dynamic.canonical_plts,
+            copy_aliases: &dynamic.copy_aliases,
+            dynsym_sec: dynamic.dynsym_sec,
+        },
         interp_path,
     );
     write_hash_tables(
