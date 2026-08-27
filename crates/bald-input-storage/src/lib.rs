@@ -25,6 +25,7 @@ pub struct LinkStorage {
     // Arc for every bump allocation added an otherwise unnecessary dependent
     // load on the parser's hottest allocation path.
     id: usize,
+    arena_counter: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     inner: std::sync::Arc<LinkStorageInner>,
 }
 
@@ -47,12 +48,22 @@ impl LinkStorage {
         Self::with_policy(true)
     }
 
+    /// Attach opt-in arena accounting to this link owner.
+    pub fn with_arena_counter(
+        mut self,
+        counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.arena_counter = Some(counter);
+        self
+    }
+
     fn with_policy(one_shot: bool) -> Self {
         static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert_ne!(id, 0, "link-storage identifier overflow");
         Self {
             id,
+            arena_counter: None,
             inner: std::sync::Arc::new(LinkStorageInner {
                 owned: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
                 one_shot,
@@ -201,7 +212,9 @@ impl AlignArena {
     )]
     fn alloc<'link>(&self, storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
         self.select(storage);
-        ARENA_TOTAL.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
+        if let Some(counter) = &storage.arena_counter {
+            counter.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
+        }
         let need = len.div_ceil(8) * 8;
         let cur = self.cur.get();
         // The free tail; zero at startup (cur == end == dangling).
@@ -534,14 +547,8 @@ impl Drop for Mapping {
     }
 }
 
-/// Total bytes ever handed out by all arenas.
-static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
 const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
-
-pub fn arena_total() -> usize {
-    ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
-}
 
 /// One reservation owned by a link for the compact first blocks of a wide
 /// expansion pool.
@@ -900,6 +907,19 @@ mod tests {
                 .iter()
                 .all(|&address| (arena.base..arena.base + COMPACT_ARENA_REGION).contains(&address))
         );
+    }
+
+    #[test]
+    fn arena_accounting_is_opt_in_and_link_local() {
+        let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let measured = LinkStorage::new().with_arena_counter(counter.clone());
+        let _ = arena_alloc(&measured, 13);
+        let _ = arena_alloc(&measured, 7);
+        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 20);
+
+        let ordinary = LinkStorage::new();
+        let _ = arena_alloc(&ordinary, 64);
+        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 20);
     }
 
     #[test]

@@ -65,8 +65,6 @@ pub struct CacheSession<'link> {
     symtab_offset: AtomicU64,
     has_dynsym: AtomicBool,
     dynsym_offset: AtomicU64,
-    lookup_hits: AtomicU64,
-    lookup_misses: AtomicU64,
 }
 
 impl<'link> CacheSession<'link> {
@@ -98,8 +96,6 @@ impl<'link> CacheSession<'link> {
             symtab_offset: AtomicU64::new(0),
             has_dynsym: AtomicBool::new(false),
             dynsym_offset: AtomicU64::new(0),
-            lookup_hits: AtomicU64::new(0),
-            lookup_misses: AtomicU64::new(0),
         }
     }
 
@@ -524,27 +520,6 @@ pub fn open_for_output<'link>(
         args_hash,
         rename_args_hash,
     ))
-}
-
-pub fn record_lookup_hit(cache: CacheRef<'_>) {
-    if let Some(session) = cache {
-        session.lookup_hits.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-pub fn record_lookup_miss(cache: CacheRef<'_>) {
-    if let Some(session) = cache {
-        session.lookup_misses.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-pub fn lookup_counts(cache: CacheRef<'_>) -> (u64, u64) {
-    cache.map_or((0, 0), |session| {
-        (
-            session.lookup_hits.load(Ordering::Relaxed),
-            session.lookup_misses.load(Ordering::Relaxed),
-        )
-    })
 }
 
 /// Update a routing hint that never affects link correctness. Failure merely

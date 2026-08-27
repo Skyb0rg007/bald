@@ -177,13 +177,15 @@ fn main() {
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
     // deliberately starts at process entry. Without this offset the first
     // phase omitted argument parsing and other pre-fork CPU/fault work.
-    #[cfg(unix)]
     let capture_resources =
         parsed.common.stats || route_config.enabled() || parsed.common.time_trace.is_some();
     #[cfg(unix)]
     let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
     let pre_fork_usage: Option<bald_timing::Usage> = None;
+
+    let arena_counter =
+        capture_resources.then(|| std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
 
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
@@ -199,7 +201,7 @@ fn main() {
         parsed.common.time_trace.is_some(),
         timing_start,
         pre_fork_usage,
-        bald_input_storage::arena_total,
+        arena_counter.clone(),
     );
     // After the fork (threads do not survive it), before any rayon use.
     //
@@ -311,7 +313,10 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let link_storage = bald_input_storage::LinkStorage::new_one_shot();
+    let link_storage = arena_counter
+        .map_or_else(bald_input_storage::LinkStorage::new_one_shot, |counter| {
+            bald_input_storage::LinkStorage::new_one_shot().with_arena_counter(counter)
+        });
     let cache_session = if input_format != InputFormat::Coff {
         let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(

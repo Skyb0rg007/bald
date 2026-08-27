@@ -15,8 +15,8 @@ use bald_input_cache_state::{
     CacheRef, Note, PendingCacheData, Record, append_record_merge_scans, args_identity,
     build_id_record, cache_stale, direct_inputs, fast_relink_committed, incremental_enabled,
     loaded_cache, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
-    record_lookup_hit, set_recent_fast_relink_best_effort, set_record_gcpre,
-    sync_output_best_effort, take_pending_cache_data,
+    set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
+    take_pending_cache_data,
 };
 use bald_input_name::current_nh_keys;
 use bald_input_types::GsymMeta;
@@ -72,7 +72,6 @@ pub fn lookup<'link>(
         && e.symtab_hash == symtab_hash
         && e.meta.len() == (nsyms - first_global) as usize)
         .then(|| {
-            record_lookup_hit(cache);
             e.validated.store(true, Ordering::Release);
             (e.meta, e.sig, e.seclens)
         })
