@@ -254,6 +254,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
@@ -263,6 +264,10 @@ dependencies = [
  "rayon",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-eh-frame-read"
+version = "0.1.0"
 
 [[package]]
 name = "bald-elf"
@@ -579,6 +584,7 @@ name = "bald-gc-pre"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-cache-format",
@@ -617,6 +623,7 @@ dependencies = [
 name = "bald-icf"
 version = "0.1.0"
 dependencies = [
+ "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
@@ -675,6 +682,7 @@ name = "bald-input-cache-fingerprint"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
@@ -1727,6 +1735,7 @@ dependencies = [
 name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
+ "bald-eh-frame-read",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-input",
@@ -1810,6 +1819,7 @@ dependencies = [
 name = "bald-macho-live"
 version = "0.1.0"
 dependencies = [
+ "bald-eh-frame-read",
  "bald-macho",
  "bald-macho-input",
  "bald-macho-table",
@@ -1946,6 +1956,7 @@ name = "bald-macho-unwind"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-eh-frame-read",
  "bald-macho",
 ]
 

@@ -417,16 +417,16 @@ fn precompute_impl<'link>(
                         unsafe { *edges.get_unchecked_mut(n) = e };
                         n += 1;
                     }
-                    let mut pos = 0usize;
-                    while pos + 8 <= data.len() {
-                        let len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
-                        if len == 0 || len == u32::MAX {
+                    for entry in bald_eh_frame_read::records(data) {
+                        let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
+                            break;
+                        };
+                        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
                             break;
                         }
-                        let end = (pos + 4 + len as usize).min(data.len());
-                        let cie_ptr =
-                            u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap());
-                        if cie_ptr == 0 {
+                        let pos = record.offset();
+                        let end = record.end();
+                        if record.is_cie() {
                             // A CIE. Its only relocation is the personality
                             // routine, reached through a `DW.ref.*` pointer in
                             // a section of its own that nothing else names, so
@@ -459,7 +459,7 @@ fn precompute_impl<'link>(
                                 }
                             }
                         }
-                        if cie_ptr != 0 {
+                        if record.is_fde() {
                             let lo = relas.partition_point(|r| (r.r_offset as usize) < pos);
                             let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
                             let frelas = &relas[lo..hi];
@@ -480,7 +480,6 @@ fn precompute_impl<'link>(
                                 }
                             }
                         }
-                        pos = end;
                     }
                     continue;
                 }

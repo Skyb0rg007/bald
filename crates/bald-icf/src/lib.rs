@@ -174,27 +174,26 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> {
         let bytes = obj.section_bytes(ei).ok()?;
         let relas = obj.relas_for(ei).ok()?;
         let mut cies: FxHashMap<u32, u32> = FxHashMap::default(); // off -> len
-        let mut pos = 0usize;
-        while pos + 8 <= bytes.len() {
-            let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap());
-            if len == 0 {
-                break;
-            }
-            if len == u32::MAX {
+        for entry in bald_eh_frame_read::records(bytes) {
+            let record = match entry.ok()? {
+                bald_eh_frame_read::Entry::Terminator { .. } => break,
+                bald_eh_frame_read::Entry::Record(record) => record,
+            };
+            if record.format() != bald_eh_frame_read::Format::Dwarf32 {
                 return None; // 64-bit DWARF records: out of scope
             }
-            let rec_end = pos.checked_add(4 + len as usize)?;
-            if rec_end > bytes.len() {
-                return None;
-            }
-            let id = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
-            if id == 0 {
-                cies.insert(pos as u32, 4 + len);
+            let pos = record.offset();
+            let pos_u32 = u32::try_from(pos).ok()?;
+            let record_len = u32::try_from(record.total_len()).ok()?;
+            if record.is_cie() {
+                cies.insert(pos_u32, record_len);
             } else {
-                let cie_off = (pos as u32 + 4).checked_sub(id)?;
+                let cie_off = u32::try_from(record.id_offset())
+                    .ok()?
+                    .checked_sub(record.id().try_into().ok()?)?;
                 let cie_len = *cies.get(&cie_off)?;
-                // pc_begin's relocation sits at record offset 8.
-                let want = (pos + 8) as u64;
+                // pc_begin follows the record's CIE-pointer field.
+                let want = (record.id_offset() + 4) as u64;
                 let r = relas
                     .binary_search_by_key(&want, |r| r.r_offset)
                     .ok()
@@ -208,13 +207,12 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> {
                     .or_default()
                     .push(FdeRef {
                         eh_shndx: SectionId::from_usize(ei),
-                        off: pos as u32,
-                        len: 4 + len,
+                        off: pos_u32,
+                        len: record_len,
                         cie_off,
                         cie_len,
                     });
             }
-            pos = rec_end;
         }
     }
     Some(map)

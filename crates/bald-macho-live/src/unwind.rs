@@ -49,22 +49,16 @@ fn index_eh_frame(
 ) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
-    let mut offset = 0;
-    while offset + 8 <= bytes.len() {
-        let length = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
-        if length == 0 {
-            break;
-        }
-        let Some(end) = offset
-            .checked_add(4)
-            .and_then(|value| value.checked_add(length))
-            .filter(|&end| end <= bytes.len())
-        else {
+    for entry in bald_eh_frame_read::records(bytes) {
+        let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
             break;
         };
-        let is_cie = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) == 0;
-        if !is_cie {
-            let references = frame_references(object, section, offset, end, subtractor);
+        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
+            break;
+        }
+        if record.is_fde() {
+            let references =
+                frame_references(object, section, record.offset(), record.end(), subtractor);
             if let Some(&function) = references.first() {
                 for &other in &references[1..] {
                     if object
@@ -77,7 +71,6 @@ fn index_eh_frame(
                 }
             }
         }
-        offset = end;
     }
 }
 

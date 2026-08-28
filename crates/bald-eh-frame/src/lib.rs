@@ -252,28 +252,24 @@ fn parse_section<'link>(
     // Input offset of each CIE in this section to its bytes and (once some
     // FDE has needed it) its parsed FDE pointer encoding.
     let mut local_cies: FxHashMap<u32, (&'link [u8], Option<u8>)> = FxHashMap::default();
-    let mut pos: usize = 0;
-
-    while pos + 4 <= data.len() {
-        let len = bald_binary_read::read_u32_le(data, pos).unwrap();
-        if len == 0 {
-            break; // terminator (crtend-style); we emit our own at the end
-        }
-        if len == u32::MAX {
+    for entry in bald_eh_frame_read::records(data) {
+        let record = match entry? {
+            bald_eh_frame_read::Entry::Terminator { .. } => {
+                break; // crtend-style terminator; we emit our own at the end
+            }
+            bald_eh_frame_read::Entry::Record(record) => record,
+        };
+        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
             bail!("64-bit DWARF .eh_frame records are not supported");
         }
-        let total = 4 + len as usize;
-        let end = pos + total;
-        if end > data.len() {
-            bail!("record at offset {pos} overruns section");
-        }
-        // Every record needs at least the length field plus the 4-byte CIE
-        // pointer; a shorter one (len < 4) is malformed.
-        if total < 8 {
-            bail!("record at offset {pos} is too short");
-        }
-        let record = &data[pos..end];
-        let cie_ptr = bald_binary_read::read_u32_le(record, 4).unwrap();
+        let pos = record.offset();
+        let end = record.end();
+        let total = record.total_len();
+        let in_off = u32::try_from(pos).context(".eh_frame record offset does not fit u32")?;
+        let record_len =
+            u32::try_from(total).context(".eh_frame record length does not fit u32")?;
+        let bytes = record.bytes();
+        let cie_ptr = record.id() as u32;
 
         if cie_ptr == 0 {
             // CIE: dedup by content + resolved relocation targets.
@@ -282,19 +278,16 @@ fn parse_section<'link>(
                 let target = resolve_target(section.file(), obj, resolution, r.sym())?;
                 relocs.push(((r.r_offset - pos as u64) as u32, target, r.r_addend));
             }
-            let key = CieKey {
-                bytes: record,
-                relocs,
-            };
+            let key = CieKey { bytes, relocs };
             keys.push(key);
             out.push(Rec {
-                in_off: pos as u32,
-                len: total as u32,
-                cie_off: pos as u32,
+                in_off,
+                len: record_len,
+                cie_off: in_off,
                 pc_enc: 0,
                 is_cie: true,
             });
-            local_cies.insert(pos as u32, (record, None));
+            local_cies.insert(in_off, (bytes, None));
         } else {
             // FDE: find its CIE (cie_ptr counts back from the field at pos+4).
             let cie_off = (pos as u64 + 4)
@@ -313,7 +306,6 @@ fn parse_section<'link>(
                     .sym_real_shndx(r.sym() as usize)
                     .and_then(|x| placements[section.file().index()].get(x as usize));
                 if !sym.is_undef() && pl.is_some_and(|p| p.out_sec == DROPPED) {
-                    pos = end;
                     continue;
                 }
             }
@@ -329,14 +321,13 @@ fn parse_section<'link>(
                 }
             };
             out.push(Rec {
-                in_off: pos as u32,
-                len: total as u32,
+                in_off,
+                len: record_len,
                 cie_off: cie_off as u32,
                 pc_enc,
                 is_cie: false,
             });
         }
-        pos = end;
     }
     Ok((out, keys))
 }

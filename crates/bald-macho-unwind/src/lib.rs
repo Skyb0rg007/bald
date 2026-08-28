@@ -137,44 +137,40 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
     // FDE pointer encoding per CIE, by the CIE's offset in the section.
     let mut cie_enc: Vec<(usize, u8)> = Vec::new();
     let mut out: Vec<(u64, u32)> = Vec::new();
-    let mut p = 0usize;
-    while p + 8 <= eh.len() {
-        let len = bald_binary_read::read_u32_le(eh, p).unwrap() as usize;
+    for entry in bald_eh_frame_read::records(eh) {
         // Each input __eh_frame section may carry its own zero terminator,
         // and the output concatenates several such sections (plus alignment
         // padding). A zero therefore ends one contribution, not the synthetic
         // output section. Advance one word and look for the next CIE. Stopping
         // at the first terminator made every later object's FDE unfindable.
-        if len == 0 {
-            p += 4;
-            continue;
-        }
+        let record = match entry {
+            Ok(bald_eh_frame_read::Entry::Terminator { .. }) => continue,
+            Ok(bald_eh_frame_read::Entry::Record(record)) => record,
+            Err(_) => break,
+        };
         // 64-bit DWARF lengths do not occur in Mach-O unwind sections.
-        if len == 0xffff_ffff {
+        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
             break;
         }
-        let next = p + 4 + len;
-        if next > eh.len() {
-            break;
-        }
-        let id = bald_binary_read::read_u32_le(eh, p + 4).unwrap();
-        if id == 0 {
-            if let Some(enc) = parse_cie_fde_encoding(&eh[p + 8..next]) {
-                cie_enc.push((p, enc));
+        if record.is_cie() {
+            if let Some(enc) = parse_cie_fde_encoding(record.body()) {
+                cie_enc.push((record.offset(), enc));
             }
         } else {
             // The CIE pointer is the distance back from this field.
-            let cie_at = (p + 4).checked_sub(id as usize);
+            let cie_at = record.id_offset().checked_sub(record.id() as usize);
             if let Some(cie_at) = cie_at
                 && let Some(&(_, enc)) = cie_enc.iter().find(|&&(o, _)| o == cie_at)
             {
-                let at = p + 8;
+                let at = record.id_offset() + 4;
                 if let Some(func) = read_encoded(eh, at, enc, eh_addr) {
-                    out.push((func, p as u32));
+                    let Ok(offset) = u32::try_from(record.offset()) else {
+                        break;
+                    };
+                    out.push((func, offset));
                 }
             }
         }
-        p = next;
     }
     out
 }

@@ -109,27 +109,28 @@ pub struct EhFp {
 pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
     let mut h = 0xCBF2_9CE4_8422_2325u64;
     let mut fdes = Vec::new();
-    let mut pos = 0usize;
-    while pos + 4 <= sec.len() {
-        let len = rd_u32(sec, pos)? as usize;
-        if len == 0 {
-            break; // terminator
-        }
-        let end = pos.checked_add(4)?.checked_add(len)?;
-        if len == u32::MAX as usize || end > sec.len() || len < 4 {
+    for entry in bald_eh_frame_read::records(sec) {
+        let record = match entry.ok()? {
+            bald_eh_frame_read::Entry::Terminator { .. } => break,
+            bald_eh_frame_read::Entry::Record(record) => record,
+        };
+        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
             return None;
         }
-        let is_cie = rd_u32(sec, pos + 4)? == 0;
+        let pos = record.offset();
+        let end = record.end();
+        let in_off = u32::try_from(pos).ok()?;
+        let record_len = u32::try_from(record.total_len()).ok()?;
+        let is_cie = record.is_cie();
         h = fnv1a_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
         if is_cie {
-            h = fnv1a_bytes(h, &sec[pos..end]);
+            h = fnv1a_bytes(h, record.bytes());
         } else {
             fdes.push(FdeRec {
-                in_off: pos as u32,
-                len: (4 + len) as u32,
+                in_off,
+                len: record_len,
             });
         }
-        pos = end;
     }
     Some((h, fdes))
 }

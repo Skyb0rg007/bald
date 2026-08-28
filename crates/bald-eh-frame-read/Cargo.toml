@@ -1,0 +1,5 @@
+[package]
+name = "bald-eh-frame-read"
+version.workspace = true
+edition.workspace = true
+

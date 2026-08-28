@@ -313,29 +313,32 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_macho_table::Obje
 
         // Entry boundaries, and for each whether it is a CIE.
         let mut entries: Vec<(usize, usize, bool)> = Vec::new(); // (start, end, is_cie)
-        let mut at = 0usize;
+        let mut tail = 0usize;
         let mut malformed = false;
-        while at + 4 <= bytes.len() {
-            let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-            if len == 0 {
-                break; // terminator
-            }
-            let end = match at.checked_add(4).and_then(|v| v.checked_add(len)) {
-                Some(e) if e <= bytes.len() && at + 8 <= bytes.len() => e,
+        for entry in bald_eh_frame_read::records(&bytes) {
+            let record = match entry {
+                Ok(bald_eh_frame_read::Entry::Terminator { offset }) => {
+                    tail = offset;
+                    break;
+                }
+                Ok(bald_eh_frame_read::Entry::Record(record))
+                    if record.format() == bald_eh_frame_read::Format::Dwarf32 =>
+                {
+                    record
+                }
                 _ => {
                     malformed = true;
                     break;
                 }
             };
-            let cie_id = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
-            entries.push((at, end, cie_id == 0));
-            at = end;
+            entries.push((record.offset(), record.end(), record.is_cie()));
+            tail = record.end();
         }
         if malformed || entries.is_empty() {
             obj.sections[si].relocs = relocs;
             continue; // leave anything unexpected exactly as it was
         }
-        let tail = at; // the terminator and anything after it
+        // `tail` starts the terminator/alignment bytes after the last record.
 
         // An FDE lives if the function its first relocation names does.
         let mut keep: Vec<bool> = Vec::with_capacity(entries.len());
