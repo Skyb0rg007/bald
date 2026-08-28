@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use bald_args_elf::LinkArgs;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
 
@@ -37,16 +36,15 @@ fn build_gdb_index(
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    args: &LinkArgs<'_, '_>,
+    output: &std::path::Path,
+    add_gdb_index: bool,
+    separate_debug_file: Option<&std::path::Path>,
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<()> {
-    let output = &args.common.output;
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
-    if args.gdb_index
-        && let Some(index) = build_gdb_index(diagnostics, &image)?
-    {
+    if add_gdb_index && let Some(index) = build_gdb_index(diagnostics, &image)? {
         image = debug_split::add_section(
             &image,
             &[
@@ -59,7 +57,7 @@ pub fn post_process_debug(
         )?;
         rewritten = true;
     }
-    match &args.separate_debug_file {
+    match separate_debug_file {
         Some(debug) => {
             let name = debug
                 .file_name()

@@ -415,8 +415,13 @@ fn finish_plugin(
             }
         }
     }
-    let ltrans_route =
-        install_gcc_ltrans_route(gcc, options_routed, args, claimed_units, claimed_bytes);
+    let ltrans_route = install_gcc_ltrans_route(
+        gcc,
+        options_routed,
+        !args.common.shared && !args.common.relocatable,
+        claimed_units,
+        claimed_bytes,
+    );
     let output = plugin.finish(resolutions);
     drop(ltrans_route);
     output

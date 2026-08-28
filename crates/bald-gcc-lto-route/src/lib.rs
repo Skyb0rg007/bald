@@ -1,6 +1,5 @@
 //! GCC LTO partition and LTRANS process routing.
 
-use bald_args_elf::LinkArgs;
 use bald_env::{
     GCC_MAKE_CRITICAL_CPUS_ENV as GCC_MAKE_CRITICAL_CPUS,
     GCC_MAKE_OTHER_CPUS_ENV as GCC_MAKE_OTHER_CPUS, GCC_MAKE_REAL_ENV as GCC_MAKE_REAL,
@@ -133,15 +132,14 @@ pub struct GccLtransRoute {
 pub fn install_gcc_ltrans_route(
     is_gcc_plugin: bool,
     options_routed: bool,
-    args: &LinkArgs<'_, '_>,
+    final_executable: bool,
     claimed_units: usize,
     claimed_bytes: usize,
 ) -> Option<GccLtransRoute> {
     if !cfg!(target_os = "linux")
         || !is_gcc_plugin
         || !options_routed
-        || args.common.shared
-        || args.common.relocatable
+        || !final_executable
         || claimed_units < GCC_LTO_ROUTE_HEAVY_UNITS
         || claimed_bytes < GCC_LTO_ROUTE_HEAVY_BYTES
     {

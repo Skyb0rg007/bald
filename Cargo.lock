@@ -482,7 +482,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-elf",
  "bald-input-storage",
  "bald-output-debug-split",
  "bald-output-gdb-index",
@@ -498,7 +497,6 @@ name = "bald-elf-reports"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
@@ -618,7 +616,6 @@ dependencies = [
 name = "bald-gcc-lto-route"
 version = "0.1.0"
 dependencies = [
- "bald-args-elf",
  "bald-binary-read",
  "bald-env",
  "libc",

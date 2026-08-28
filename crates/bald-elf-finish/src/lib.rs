@@ -205,7 +205,13 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("write");
         if args.gdb_index || args.separate_debug_file.is_some() {
-            post_process_debug(diagnostics, args, output_transaction)?;
+            post_process_debug(
+                diagnostics,
+                &args.common.output,
+                args.gdb_index,
+                args.separate_debug_file.as_deref(),
+                output_transaction,
+            )?;
             timer.phase("debug-split");
         }
         if let Some(plugin) = &mut lto {
@@ -320,7 +326,13 @@ pub fn finish_link_expanded<'link>(
     }
     timer.phase("write");
     if args.gdb_index || args.separate_debug_file.is_some() {
-        post_process_debug(diagnostics, args, output_transaction)?;
+        post_process_debug(
+            diagnostics,
+            &args.common.output,
+            args.gdb_index,
+            args.separate_debug_file.as_deref(),
+            output_transaction,
+        )?;
         timer.phase("debug-split");
     }
 

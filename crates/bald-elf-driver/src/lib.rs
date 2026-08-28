@@ -18,7 +18,9 @@ use bald_elf_memory::{
     late_sparse_prepopulate_mib, layout_prepopulate_input_bytes, layout_prepopulate_mib,
     layout_prepopulate_mib_for_shape, moderate_gc_prepopulate_mib_for_shape,
 };
-use bald_elf_reports::{loaded_unit_name, raw_unit_name, write_extraction_reports};
+use bald_elf_reports::{
+    ExtractionReports, loaded_unit_name, raw_unit_name, write_extraction_reports,
+};
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
 use bald_fast_relink_probe::cached_fast_relink;
@@ -724,7 +726,11 @@ fn prepare_large_raw_archive<'link>(
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of = |i: u32| raw_unit_name(&raw[i as usize]);
         write_extraction_reports(
-            args,
+            ExtractionReports {
+                why_extract: args.why_extract.as_deref(),
+                archive_stats: args.print_archive_stats.as_deref(),
+                count_symbols: args.print_symbol_counts.is_some(),
+            },
             output_transaction,
             &live,
             &why_records,
@@ -929,7 +935,11 @@ fn prepare_link_expanded<'link>(
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of = |i: u32| loaded_unit_name(&loaded[i as usize]);
         write_extraction_reports(
-            args,
+            ExtractionReports {
+                why_extract: args.why_extract.as_deref(),
+                archive_stats: args.print_archive_stats.as_deref(),
+                count_symbols: args.print_symbol_counts.is_some(),
+            },
             output_transaction,
             &live,
             &why_records,

@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use bald_args_elf::LinkArgs;
 use bald_input_types as input;
 use bald_layout_types as layout;
 use bald_resolve_extract::{WhyExtract, WhyReferrer};
@@ -83,8 +82,15 @@ pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> &'a str {
 /// is what lets the archive report be a fold over the same list — a
 /// `--start-lib` object, lazy in exactly the same way, has no parentheses and
 /// belongs to no archive, so it is correctly left out.
+#[derive(Clone, Copy)]
+pub struct ExtractionReports<'a> {
+    pub why_extract: Option<&'a std::path::Path>,
+    pub archive_stats: Option<&'a std::path::Path>,
+    pub count_symbols: bool,
+}
+
 pub fn write_extraction_reports<'a>(
-    args: &LinkArgs<'_, '_>,
+    reports: ExtractionReports<'_>,
     output_transaction: &bald_output_io::OutputTransaction,
     live: &[bool],
     why: &[WhyExtract],
@@ -92,7 +98,7 @@ pub fn write_extraction_reports<'a>(
     name_of: &dyn Fn(u32) -> &'a str,
 ) -> Result<Vec<(String, usize, usize)>> {
     use std::io::Write as _;
-    if let Some(path) = &args.why_extract {
+    if let Some(path) = reports.why_extract {
         let mut out = std::io::BufWriter::new(
             bald_output_io::create_artifact(path, output_transaction)
                 .with_context(|| format!("cannot write --why-extract {}", path.display()))?,
@@ -112,9 +118,9 @@ pub fn write_extraction_reports<'a>(
         }
         out.flush()?;
     }
-    if args.print_archive_stats.is_some() || args.print_symbol_counts.is_some() {
+    if reports.archive_stats.is_some() || reports.count_symbols {
         let counts = archive_extraction_counts(live, units, name_of);
-        if let Some(path) = &args.print_archive_stats {
+        if let Some(path) = reports.archive_stats {
             let mut out = std::io::BufWriter::new(
                 bald_output_io::create_artifact(path, output_transaction).with_context(|| {
                     format!("cannot write --print-archive-stats {}", path.display())
