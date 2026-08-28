@@ -91,7 +91,8 @@ fn link_output<'a>(
                 [prepared.outsecs[debug.out].rva + debug.directory_off, 28]
             }),
         },
-    );
+    )
+    .map_err(anyhow::Error::msg)?;
     Ok(LinkOutput {
         image: file,
         pdb,
