@@ -36,10 +36,10 @@ pub fn is_elf32(data: &[u8]) -> bool {
 }
 
 fn u16_at(d: &[u8], o: usize) -> u16 {
-    u16::from_le_bytes(d[o..o + 2].try_into().unwrap())
+    bald_binary_read::read_u16_le(d, o).expect("validated ELF32 field")
 }
 fn u32_at(d: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes(d[o..o + 4].try_into().unwrap())
+    bald_binary_read::read_u32_le(d, o).expect("validated ELF32 field")
 }
 
 /// Widen a 32-bit ELF relocatable object into the 64-bit object bald reads.
@@ -89,11 +89,8 @@ pub fn widen<'link>(
         else {
             bail!("{name}: section header {i} offset overflows");
         };
-        let Some(end) = o.checked_add(SHDR32) else {
-            bail!("{name}: section header {i} offset overflows");
-        };
-        if end > data.len() {
-            bail!("{name}: section header {i} is outside the file");
+        if bald_binary_read::range_end(data, o, SHDR32).is_none() {
+            bail!("{name}: section header {i} is outside the file or overflows");
         }
         let mut out = [0u32; 10];
         for (k, slot) in out.iter_mut().enumerate() {
@@ -113,10 +110,7 @@ pub fn widen<'link>(
     // extended count comes from untrusted section-zero bytes; handing a huge
     // count directly to `collect` can attempt a correspondingly huge
     // preallocation before the second header reports truncation.
-    shnum
-        .checked_mul(SHDR32)
-        .and_then(|size| e_shoff.checked_add(size))
-        .filter(|&end| end <= data.len())
+    bald_binary_read::array_end(data, e_shoff, shnum, SHDR32)
         .ok_or_else(|| anyhow::anyhow!("{name}: section header table is outside the file"))?;
     let headers: Vec<[u32; 10]> = (0..shnum).map(shdr).collect::<Result<_>>()?;
     let content = |h: &[u32; 10]| -> Result<&'link [u8]> {
@@ -124,10 +118,7 @@ pub fn widen<'link>(
             return Ok(&[]);
         }
         let (off, size) = (h[4] as usize, h[5] as usize);
-        let end = off
-            .checked_add(size)
-            .ok_or_else(|| anyhow::anyhow!("{name}: section content range overflows"))?;
-        data.get(off..end)
+        bald_binary_read::slice(data, off, size)
             .ok_or_else(|| anyhow::anyhow!("{name}: section content is outside the file"))
     };
 
@@ -190,16 +181,16 @@ pub fn widen<'link>(
                             None => 0,
                             Some(w) => {
                                 let at = r_offset as usize;
-                                match target.get(at..at + w) {
-                                    Some(b) if w == 1 => b[0] as i8 as i64,
-                                    Some(b) if w == 2 => {
-                                        i16::from_le_bytes(b.try_into().unwrap()) as i64
-                                    }
-                                    Some(b) => i32::from_le_bytes(b.try_into().unwrap()) as i64,
+                                match w {
+                                    1 => target.get(at).map_or(0, |&b| b as i8 as i64),
+                                    2 => bald_binary_read::read_i16_le(target, at)
+                                        .map_or(0, |value| value as i64),
+                                    4 => bald_binary_read::read_i32_le(target, at)
+                                        .map_or(0, |value| value as i64),
                                     // A relocation pointing outside its
                                     // section is malformed; the parser will
                                     // reject it in its own terms.
-                                    None => 0,
+                                    _ => 0,
                                 }
                             }
                         }
