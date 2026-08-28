@@ -11,7 +11,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::{JobLayout, build_jobs};
-use bald_output_io::{DeferredUnlinks, LayoutPrepopulate, open_output};
+use bald_output_io::{LayoutPrepopulate, OutputTransaction, open_output};
 
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
 
@@ -25,7 +25,7 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
 
 pub struct OpenPlanRequest<'a, 'link> {
     pub storage: &'link LinkStorage,
-    pub deferred_unlinks: &'a DeferredUnlinks,
+    pub output_transaction: &'a OutputTransaction,
     pub cache: bald_input_cache_state::CacheRef<'link>,
     pub path: &'a Path,
     pub files: &'a [FileRef<'link>],
@@ -56,7 +56,7 @@ pub struct OpenedOutput {
 
 pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     let OpenPlanRequest {
-        deferred_unlinks,
+        output_transaction,
         storage,
         cache,
         path,
@@ -69,7 +69,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         giant_write,
     } = request;
     let output = match prepared_output {
-        Some(prepared) => match prepared.finish() {
+        Some(prepared) => match prepared.finish(output_transaction) {
             Ok((file, map)) => Ok(OpenedOutput {
                 file,
                 reused: false,
@@ -77,7 +77,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             }),
             Err(error) => Err(error),
         },
-        None => open_output(path, deferred_unlinks).map(|(file, reused)| OpenedOutput {
+        None => open_output(path, output_transaction).map(|(file, reused)| OpenedOutput {
             file,
             reused,
             prepared_map: None,

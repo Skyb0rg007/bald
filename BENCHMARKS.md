@@ -12402,7 +12402,7 @@ through a heavily-tuned writer for no measured gain is exactly what round 147
 declined at 2%.
 
 What survives is the knowledge, recorded where the next person will look: a
-comment on `write_executable` saying it is a serial `write_all` on purpose,
+comment on `bald_output_io::write_file` saying it is a serial `write_all` on purpose,
 naming all three rejected alternatives and their numbers. **The Mach-O write
 path is at its floor on this machine**, for the same reason the input path is
 — the kernel, not the linker.
@@ -20160,9 +20160,9 @@ Fix: the rename-aside still happens (an O_TRUNC open would stall the
 link on the same eviction, synchronously), but the unlink is now
 deferred until after the parent process has been released — it runs in
 the lingering early-exit teardown child, off the build's critical path
-(`take_deferred_unlinks` drained in main after `notify_parent`; also
-drained on the error path so failed links leave no `.bald-old-*`
-litter).
+(`OutputTransaction::take_superseded` drains in main after `notify_parent`;
+rollback restores a renamed predecessor on the error path, so failed links
+leave no `.bald-old-*` litter).
 
 Interleaved same-session W6: **bald min 77.8 / median 83.8** (from
 79.6 / 90.1), wild 60.3 / 66.4. The median moved more than the min —

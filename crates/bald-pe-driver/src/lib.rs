@@ -380,6 +380,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [std::path::PathBuf],
     pub output: &'view std::path::Path,
+    pub output_transaction: &'view bald_output_io::OutputTransaction,
     pub entry: &'view str,
     pub shared: bool,
     pub image_base: Option<u64>,
@@ -395,6 +396,7 @@ pub fn link(request: LinkRequest<'_, '_>) -> Result<()> {
         inputs,
         lib_dirs,
         output,
+        output_transaction,
         entry: requested_entry,
         shared,
         image_base,
@@ -616,7 +618,11 @@ pub fn link(request: LinkRequest<'_, '_>) -> Result<()> {
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;
     }
-    std::fs::write(output, &linked.image)
-        .with_context(|| format!("cannot create output file {}", output.display()))?;
+    bald_output_io::write_file(
+        output,
+        &linked.image,
+        output_transaction,
+        bald_output_io::OutputMode::Regular,
+    )?;
     Ok(())
 }

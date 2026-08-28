@@ -2,7 +2,6 @@
 
 use anyhow::Result;
 use rustc_hash::FxHashMap;
-use std::path::Path;
 
 use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, BuildVersionCommand, LC_BUILD_VERSION,
@@ -280,7 +279,6 @@ pub fn append_debug_map(
 }
 
 pub struct OutputSpec<'a> {
-    pub output: &'a Path,
     pub objects: &'a [MachoObject<'a>],
     pub arch: Arch,
     pub platform_version: (u32, u32, u32),
@@ -293,9 +291,8 @@ pub struct OutputSpec<'a> {
     pub strtab: &'a Strtab,
 }
 
-pub fn write_output(spec: OutputSpec<'_>) -> Result<()> {
+pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     let OutputSpec {
-        output,
         objects,
         arch,
         platform_version,
@@ -483,7 +480,5 @@ pub fn write_output(spec: OutputSpec<'_>) -> Result<()> {
     buf[symoff as usize..symoff as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
     buf[stroff as usize..stroff as usize + strtab.bytes.len()].copy_from_slice(&strtab.bytes);
 
-    std::fs::write(output, &buf)
-        .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", output.display()))?;
-    Ok(())
+    Ok(buf)
 }

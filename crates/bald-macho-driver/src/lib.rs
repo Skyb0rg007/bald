@@ -11,12 +11,14 @@ use bald_macho_core::{MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
 use bald_macho_link as macho_layout;
+use bald_output_io::{OutputMode, OutputTransaction, write_file};
 use bald_timing::Timer;
 
 pub struct LinkRequest<'view, 'arg> {
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [std::path::PathBuf],
     pub output: &'view std::path::Path,
+    pub output_transaction: &'view OutputTransaction,
     pub entry: &'view str,
     pub strip_all: bool,
     pub strip_debug: bool,
@@ -59,6 +61,7 @@ pub fn link(
         inputs,
         lib_dirs,
         output,
+        output_transaction,
         entry,
         strip_all,
         strip_debug,
@@ -114,7 +117,8 @@ pub fn link(
                 "-r ignores dynamic libraries on the command line"
             ));
         }
-        bald_macho_rel::write(output, &mut objects, macho_args.platform_version)?;
+        let image = bald_macho_rel::build(&mut objects, macho_args.platform_version)?;
+        write_file(output, &image, output_transaction, OutputMode::Regular)?;
         timer.phase("write");
         return Ok(());
     }
@@ -180,14 +184,17 @@ pub fn link(
     write_dependency_info(macho_args, &paths, output)?;
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, weak, _)| *weak).collect();
-    macho_layout::link(
+    let image = macho_layout::link(
         output,
         &options,
         objects,
         dylibs,
         &weak_dylibs,
         &mut |phase| timer.phase(phase),
-    )
+    )?;
+    write_file(output, &image, output_transaction, OutputMode::Executable)?;
+    timer.phase("macho-write");
+    Ok(())
 }
 
 #[cfg(all(test, unix))]

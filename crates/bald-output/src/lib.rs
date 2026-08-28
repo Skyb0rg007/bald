@@ -18,7 +18,7 @@ use bald_output_build::align_up;
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;
-use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
+use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 #[cfg(all(test, target_arch = "x86_64"))]
 use bald_output_patch::digest_chunk_aes;
 use bald_output_patch::{
@@ -172,7 +172,7 @@ fn binary_image_span(parts: &[(u64, u64, u64)]) -> Result<(u64, usize)> {
 /// Inputs for materializing a completed ELF layout.
 pub struct WriteRequest<'a, 'link> {
     pub storage: &'link LinkStorage,
-    pub deferred_unlinks: &'a DeferredUnlinks,
+    pub output_transaction: &'a OutputTransaction,
     pub cache: cache::CacheRef<'link>,
     pub path: &'a Path,
     pub files: &'a [FileRef<'link>],
@@ -664,7 +664,7 @@ fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
 
 pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     let WriteRequest {
-        deferred_unlinks,
+        output_transaction,
         storage,
         cache,
         path,
@@ -711,7 +711,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         || symbol_metadata(&layout.symtab),
         move || {
             open_and_plan(OpenPlanRequest {
-                deferred_unlinks,
+                output_transaction,
                 storage,
                 cache,
                 path,
@@ -959,15 +959,16 @@ mod tests {
         std::fs::write(&peer, b"peer must survive").unwrap();
         std::fs::hard_link(&peer, &output).unwrap();
 
-        let deferred_unlinks = DeferredUnlinks::default();
-        let (mut file, reused) = open_output(&output, &deferred_unlinks).unwrap();
+        let output_transaction = OutputTransaction::default();
+        let (mut file, reused) = open_output(&output, &output_transaction).unwrap();
         assert!(!reused);
         file.write_all(b"new output").unwrap();
         drop(file);
         assert_eq!(std::fs::read(&peer).unwrap(), b"peer must survive");
         assert_eq!(std::fs::read(&output).unwrap(), b"new output");
 
-        for aside in deferred_unlinks.take() {
+        output_transaction.commit();
+        for aside in output_transaction.take_superseded() {
             drop(std::fs::remove_file(aside));
         }
         drop(std::fs::remove_file(output));

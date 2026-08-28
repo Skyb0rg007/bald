@@ -517,6 +517,7 @@ dependencies = [
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-input-cache-state",
+ "bald-output-io",
  "bald-output-patch",
  "bald-timing",
 ]
@@ -1618,6 +1619,7 @@ dependencies = [
  "bald-macho-driver-load",
  "bald-macho-link",
  "bald-macho-rel",
+ "bald-output-io",
  "bald-timing",
 ]
 
@@ -2290,6 +2292,7 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-output-io",
  "bald-output-patch-validate",
  "bytemuck",
  "memmap2",
@@ -2351,6 +2354,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-output-io",
  "bald-output-rel-plan",
  "bald-resolve-types",
  "bytemuck",
@@ -2425,6 +2429,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-input-format",
+ "bald-output-io",
  "bald-pe-definition",
  "bald-pe-implib",
  "bald-pe-write-link",

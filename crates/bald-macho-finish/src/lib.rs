@@ -85,7 +85,7 @@ pub struct FinishImage {
     pub linkedit_fileoff: u64,
 }
 
-pub fn finish(input: FinishInput<'_>) -> Result<()> {
+pub fn finish(input: FinishInput<'_>) -> Result<Vec<u8>> {
     let FinishInput {
         context,
         config,

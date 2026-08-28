@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_binary_read::read_u32_le;
 use bald_macho::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
@@ -9,7 +9,6 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::path::Path;
 
 pub fn image_digest(data: &[u8]) -> [u8; 32] {
     use rayon::prelude::*;
@@ -47,51 +46,6 @@ pub fn find_uuid_field(out: &[u8]) -> Option<usize> {
         off = off.checked_add(size)?;
     }
     None
-}
-
-/// Write the finished image and make it runnable.
-///
-/// `fs::write` leaves the default 0644, so the link "succeeds" and the
-/// binary it produced cannot be executed — `permission denied`. ld64 and
-/// ld64.lld both emit 0755. The mode is also set explicitly after the write
-/// because `OpenOptions::mode` applies only when the file is *created*, and
-/// relinking over a previous output would otherwise keep its old mode.
-///
-/// It is a single serial `write_all` ON PURPOSE. Three alternatives were
-/// built and measured on a 60 MB output (round 159), and all three lost:
-///
-///   * assembling into a MAPPING of the output, as the ELF writer does,
-///     produces a byte-correct and `codesign`-valid file that the kernel then
-///     refuses to exec (SIGKILL) — macOS will not validate a signature on a
-///     vnode written through a writable mapping, though a copy of the same
-///     bytes runs. That rules the approach out regardless of speed;
-///   * parallel `pwrite` into disjoint ranges keeps the file exec-able but
-///     costs +12.9%;
-///   * parallelising the section copy that fills the buffer costs +8.9%,
-///     because first-touch faults serialise in the kernel.
-///
-/// The write path is at its floor on this machine. Re-measure before
-/// assuming otherwise.
-pub fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
-    use std::io::Write;
-    #[cfg(unix)]
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    options.mode(0o755);
-    let mut f = options
-        // Named, because the bare io::Error is not actionable: a link whose
-        // output directory does not exist reported only "No such file or
-        // directory (os error 2)", which reads like a missing INPUT.
-        .open(output)
-        .with_context(|| format!("cannot create output file {}", output.display()))?;
-    f.write_all(out)
-        .with_context(|| format!("cannot write {}", output.display()))?;
-    #[cfg(unix)]
-    f.set_permissions(std::fs::Permissions::from_mode(0o755))
-        .with_context(|| format!("cannot set permissions on {}", output.display()))?;
-    Ok(())
 }
 
 /// Inputs used to find in-image pointers that dyld must slide.

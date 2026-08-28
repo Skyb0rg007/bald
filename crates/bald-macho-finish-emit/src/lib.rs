@@ -8,7 +8,7 @@ use bald_macho_commands::{
 use bald_macho_core::{Arch, Def, MachoOpts, MachoPlacements, OutSec, SegOut, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_input::{MachoDylib, MachoObject};
-use bald_macho_link_util::{find_uuid_field, image_digest, write_executable};
+use bald_macho_link_util::{find_uuid_field, image_digest};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
@@ -74,7 +74,7 @@ pub struct EmitInput<'a> {
     pub config: EmitConfig,
 }
 
-pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
+pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<Vec<u8>> {
     let EmitInput {
         context:
             EmitContext {
@@ -336,9 +336,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         .context("Mach-O code signature exceeds the image")?
         .copy_from_slice(&signature);
     phase("macho-sign");
-    write_executable(output, &image)?;
-    phase("macho-write");
-    Ok(())
+    Ok(image)
 }
 
 struct IndirectInputs<'a> {

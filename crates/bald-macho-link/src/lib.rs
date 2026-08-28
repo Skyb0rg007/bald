@@ -33,7 +33,7 @@ pub fn link(
     dylibs: Vec<MachoDylib>,
     weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     let Prepared {
         arch,
         page,

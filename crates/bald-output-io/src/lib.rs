@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use memmap2::MmapMut;
 use std::fs::OpenOptions;
+use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(target_os = "linux")]
@@ -67,31 +68,229 @@ pub fn copy_bytes(dst: &mut [u8], src: &[u8]) {
     }
 }
 
-/// Renamed-aside outputs whose deletion is deferred until the link's real
-/// work is done. Unlinking one evicts every resident page of a file the size
-/// of the one being written, and on kernels that zero pages as they free
-/// (init_on_free) that measured ~40% of the link's total CPU when it ran on a
-/// helper thread during the link. `main` owns one collector per invocation and
-/// drains it after notifying the parent.
-#[derive(Default)]
-pub struct DeferredUnlinks(std::sync::Mutex<Vec<std::path::PathBuf>>);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileIdentity(u64, u64);
 
-impl DeferredUnlinks {
-    fn push(&self, path: std::path::PathBuf) {
+struct TrackedOutput {
+    path: std::path::PathBuf,
+    identity: FileIdentity,
+}
+
+struct DisplacedOutput {
+    original: std::path::PathBuf,
+    aside: std::path::PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TransactionStatus {
+    #[default]
+    Open,
+    Committed,
+    RolledBack,
+}
+
+#[derive(Default)]
+struct TransactionState {
+    status: TransactionStatus,
+    touched: Vec<TrackedOutput>,
+    displaced: Vec<DisplacedOutput>,
+}
+
+/// Exact output files owned by one link invocation.
+///
+/// Successful links retain their established direct-write path: no copy and
+/// no mandatory temporary inode. On failure, only an inode recorded after a
+/// successful open is removed. An old output which had to be renamed aside is
+/// restored instead of discarded. Superseded files are kept until the parent
+/// has observed success because unlinking a large resident image can otherwise
+/// dominate the visible link time.
+#[derive(Default)]
+pub struct OutputTransaction(std::sync::Mutex<TransactionState>);
+
+impl OutputTransaction {
+    fn state(&self) -> std::sync::MutexGuard<'_, TransactionState> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(path);
     }
 
-    pub fn take(&self) -> Vec<std::path::PathBuf> {
-        std::mem::take(
-            &mut self
-                .0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        )
+    fn record_displaced(&self, original: &Path, aside: std::path::PathBuf) {
+        let mut state = self.state();
+        debug_assert_eq!(state.status, TransactionStatus::Open);
+        state.displaced.push(DisplacedOutput {
+            original: original.to_owned(),
+            aside,
+        });
     }
+
+    /// Record the exact inode before any output bytes are changed.
+    pub fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
+        let metadata = file
+            .metadata()
+            .with_context(|| format!("cannot inspect opened output file {}", path.display()))?;
+        let identity = file_identity(file, &metadata)
+            .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
+        let mut state = self.state();
+        if state.status != TransactionStatus::Open {
+            bail!("internal error: output opened after its transaction ended");
+        }
+        if let Some(existing) = state.touched.iter().find(|output| output.path == path) {
+            if existing.identity != identity {
+                bail!("internal error: output path was reopened as a different file");
+            }
+            return Ok(());
+        }
+        state.touched.push(TrackedOutput {
+            path: path.to_owned(),
+            identity,
+        });
+        Ok(())
+    }
+
+    /// Make every tracked output durable from the transaction's perspective.
+    /// Superseded inodes remain available for deferred deletion.
+    pub fn commit(&self) {
+        let mut state = self.state();
+        debug_assert_eq!(state.status, TransactionStatus::Open);
+        state.status = TransactionStatus::Committed;
+        state.touched.clear();
+    }
+
+    /// Remove outputs this link touched and restore any predecessor which was
+    /// renamed aside. Identity checks prevent deleting an unrelated file that
+    /// replaced the output path concurrently.
+    pub fn rollback(&self) -> Result<()> {
+        self.rollback_inner()
+    }
+
+    fn rollback_inner(&self) -> Result<()> {
+        let (touched, displaced) = {
+            let mut state = self.state();
+            match state.status {
+                TransactionStatus::RolledBack => return Ok(()),
+                TransactionStatus::Committed => {
+                    bail!("internal error: committed output transaction cannot roll back")
+                }
+                TransactionStatus::Open => {}
+            }
+            state.status = TransactionStatus::RolledBack;
+            (
+                std::mem::take(&mut state.touched),
+                std::mem::take(&mut state.displaced),
+            )
+        };
+
+        let mut failures = Vec::new();
+        for output in touched.into_iter().rev() {
+            if let Err(error) = remove_tracked_output(&output) {
+                failures.push(error.to_string());
+            }
+        }
+        for old in displaced.into_iter().rev() {
+            if old.original.exists() {
+                failures.push(format!(
+                    "cannot restore previous output {}: the output path is occupied (saved as {})",
+                    old.original.display(),
+                    old.aside.display()
+                ));
+                continue;
+            }
+            if let Err(error) = std::fs::rename(&old.aside, &old.original) {
+                failures.push(format!(
+                    "cannot restore previous output {} from {}: {error}",
+                    old.original.display(),
+                    old.aside.display()
+                ));
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            bail!("{}", failures.join("; "))
+        }
+    }
+
+    pub fn take_superseded(&self) -> Vec<std::path::PathBuf> {
+        let mut state = self.state();
+        debug_assert_eq!(state.status, TransactionStatus::Committed);
+        state
+            .displaced
+            .drain(..)
+            .map(|output| output.aside)
+            .collect()
+    }
+}
+
+impl Drop for OutputTransaction {
+    fn drop(&mut self) {
+        if self
+            .0
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .status
+            == TransactionStatus::Open
+        {
+            let _rollback_result = self.rollback_inner();
+        }
+    }
+}
+
+fn remove_tracked_output(output: &TrackedOutput) -> Result<()> {
+    let file = match std::fs::File::open(&output.path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!("cannot inspect failed output {}", output.path.display())
+            });
+        }
+    };
+    let metadata = file
+        .metadata()
+        .with_context(|| format!("cannot inspect failed output {}", output.path.display()))?;
+    if file_identity(&file, &metadata) != Some(output.identity) {
+        bail!(
+            "cannot remove failed output {}: the path now names a different file",
+            output.path.display()
+        );
+    }
+    drop(file);
+    std::fs::remove_file(&output.path)
+        .with_context(|| format!("cannot remove failed output {}", output.path.display()))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutputMode {
+    Regular,
+    Executable,
+}
+
+/// Write a fully assembled output through the same ownership protocol as the
+/// mmap writer.
+///
+/// This intentionally remains one serial `write_all`. Mach-O measurements on
+/// a 60 MB image found parallel `pwrite` 12.9% slower and parallel buffer
+/// assembly 8.9% slower. A writable output mmap was byte-correct but macOS
+/// refused to execute the signed vnode. Keep the single-allocation, single-
+/// write path unless new measurements justify changing it.
+pub fn write_file(
+    path: &Path,
+    bytes: &[u8],
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+) -> Result<()> {
+    let (mut file, _) = open_output_mode(path, transaction, mode)?;
+    file.set_len(0)
+        .with_context(|| format!("cannot truncate output file {}", path.display()))?;
+    file.write_all(bytes)
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    #[cfg(unix)]
+    if mode == OutputMode::Executable {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("cannot set permissions on {}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Reserve and fault an estimated fresh output while the link computes its
@@ -101,8 +300,7 @@ pub struct LayoutPrepopulate {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
     cleanup_path: Option<std::path::PathBuf>,
-    dev: u64,
-    ino: u64,
+    identity: FileIdentity,
 }
 
 impl LayoutPrepopulate {
@@ -132,11 +330,11 @@ impl LayoutPrepopulate {
             Err(_) => return Ok(None),
         };
         let metadata = file.metadata()?;
-        let Some((dev, ino)) = file_identity(&file, &metadata) else {
+        let Some(identity) = file_identity(&file, &metadata) else {
             drop(file);
             return Ok(None);
         };
-        let cleanup = || remove_if_same_file(path, dev, ino);
+        let cleanup = || remove_if_same_file(path, identity);
         #[cfg(target_os = "linux")]
         if !reserve {
             let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -221,21 +419,30 @@ impl LayoutPrepopulate {
             stop,
             handle: Some(handle),
             cleanup_path: Some(path.to_owned()),
-            dev,
-            ino,
+            identity,
         }))
     }
 
-    pub fn finish(mut self) -> Result<(std::fs::File, MmapMut)> {
+    pub fn finish(
+        mut self,
+        output_transaction: &OutputTransaction,
+    ) -> Result<(std::fs::File, MmapMut)> {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
-            let result = handle
+            let (file, map) = handle
                 .join()
-                .map_err(|_| anyhow::anyhow!("output prepopulate thread panicked"));
-            if result.is_ok() {
-                self.cleanup_path = None;
+                .map_err(|_| anyhow::anyhow!("output prepopulate thread panicked"))?;
+            let path = self
+                .cleanup_path
+                .as_deref()
+                .context("prepopulated output lost its cleanup path")?;
+            if let Err(error) = output_transaction.track_opened(path, &file) {
+                drop(map);
+                drop(file);
+                return Err(error);
             }
-            return result;
+            self.cleanup_path = None;
+            return Ok((file, map));
         }
         bail!("output prepopulate thread was already joined")
     }
@@ -248,15 +455,15 @@ impl Drop for LayoutPrepopulate {
             drop(handle.join());
         }
         if let Some(path) = self.cleanup_path.take() {
-            remove_if_same_file(&path, self.dev, self.ino);
+            remove_if_same_file(&path, self.identity);
         }
     }
 }
 
-fn remove_if_same_file(path: &Path, dev: u64, ino: u64) {
+fn remove_if_same_file(path: &Path, identity: FileIdentity) {
     let same = std::fs::File::open(path).is_ok_and(|file| {
         file.metadata()
-            .is_ok_and(|metadata| file_identity(&file, &metadata) == Some((dev, ino)))
+            .is_ok_and(|metadata| file_identity(&file, &metadata) == Some(identity))
     });
     if same {
         drop(std::fs::remove_file(path));
@@ -267,10 +474,40 @@ fn remove_if_same_file(path: &Path, dev: u64, ino: u64) {
 /// kernel frees every resident page) and open a fresh inode; the aside file
 /// is deleted after the parent process has been released. See the caller's
 /// join: this runs concurrently with symbol collection.
-#[cfg(unix)]
-pub fn open_output(
+pub fn open_output(path: &Path, transaction: &OutputTransaction) -> Result<(std::fs::File, bool)> {
+    open_output_mode(path, transaction, OutputMode::Executable)
+}
+
+pub fn open_regular_output(
     path: &Path,
-    deferred_unlinks: &DeferredUnlinks,
+    transaction: &OutputTransaction,
+) -> Result<(std::fs::File, bool)> {
+    open_output_mode(path, transaction, OutputMode::Regular)
+}
+
+fn displaced_path(path: &Path) -> std::path::PathBuf {
+    let mut candidate = path.as_os_str().to_owned();
+    candidate.push(format!(".bald-old-{}", std::process::id()));
+    let first = std::path::PathBuf::from(candidate);
+    if !first.exists() {
+        return first;
+    }
+    for suffix in 1u32.. {
+        let mut candidate = path.as_os_str().to_owned();
+        candidate.push(format!(".bald-old-{}-{suffix}", std::process::id()));
+        let candidate = std::path::PathBuf::from(candidate);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+#[cfg(unix)]
+fn open_output_mode(
+    path: &Path,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
 ) -> Result<(std::fs::File, bool)> {
     // Relink fast path: REUSE the existing output inode. Its page cache is
     // already allocated, so the mapping faults in without page allocation
@@ -285,36 +522,39 @@ pub fn open_output(
     use std::os::unix::fs::MetadataExt;
     if let Ok(m) = std::fs::symlink_metadata(path) {
         if m.is_file()
-            && m.mode() & 0o7777 == 0o755
+            && (mode == OutputMode::Regular || m.mode() & 0o7777 == 0o755)
             && m.nlink() == 1
             && let Ok(f) = OpenOptions::new().read(true).write(true).open(path)
         {
+            transaction.track_opened(path, &f)?;
             return Ok((f, true));
         }
         if !m.is_dir() {
-            let mut tmp = path.as_os_str().to_owned();
-            tmp.push(format!(".bald-old-{}", std::process::id()));
-            let tmp = std::path::PathBuf::from(tmp);
+            let tmp = displaced_path(path);
             std::fs::rename(path, &tmp)
                 .with_context(|| format!("cannot replace output file {}", path.display()))?;
-            deferred_unlinks.push(tmp);
+            transaction.record_displaced(path, tmp);
         }
     }
-    let f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o755)
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(true);
+    options.mode(if mode == OutputMode::Executable {
+        0o755
+    } else {
+        0o666
+    });
+    let f = options
         .open(path)
         .with_context(|| format!("cannot create output file {}", path.display()))?;
+    transaction.track_opened(path, &f)?;
     Ok((f, false))
 }
 
 #[cfg(windows)]
-pub fn open_output(
+fn open_output_mode(
     path: &Path,
-    deferred_unlinks: &DeferredUnlinks,
+    transaction: &OutputTransaction,
+    _mode: OutputMode,
 ) -> Result<(std::fs::File, bool)> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -325,15 +565,14 @@ pub fn open_output(
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
             && windows_single_link(&file)
         {
+            transaction.track_opened(path, &file)?;
             return Ok((file, true));
         }
         if !metadata.is_dir() {
-            let mut temporary = path.as_os_str().to_owned();
-            temporary.push(format!(".bald-old-{}", std::process::id()));
-            let temporary = std::path::PathBuf::from(temporary);
+            let temporary = displaced_path(path);
             std::fs::rename(path, &temporary)
                 .with_context(|| format!("cannot replace output file {}", path.display()))?;
-            deferred_unlinks.push(temporary);
+            transaction.record_displaced(path, temporary);
         }
     }
     let file = OpenOptions::new()
@@ -343,12 +582,13 @@ pub fn open_output(
         .truncate(true)
         .open(path)
         .with_context(|| format!("cannot create output file {}", path.display()))?;
+    transaction.track_opened(path, &file)?;
     Ok((file, false))
 }
 
 #[cfg(unix)]
-fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
-    Some((metadata.dev(), metadata.ino()))
+fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<FileIdentity> {
+    Some(FileIdentity(metadata.dev(), metadata.ino()))
 }
 
 #[cfg(windows)]
@@ -364,10 +604,10 @@ fn windows_file_information(
 }
 
 #[cfg(windows)]
-fn file_identity(file: &std::fs::File, _metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+fn file_identity(file: &std::fs::File, _metadata: &std::fs::Metadata) -> Option<FileIdentity> {
     windows_file_information(file).map(|information| {
         let index = ((information.nFileIndexHigh as u64) << 32) | information.nFileIndexLow as u64;
-        (information.dwVolumeSerialNumber as u64, index)
+        FileIdentity(information.dwVolumeSerialNumber as u64, index)
     })
 }
 

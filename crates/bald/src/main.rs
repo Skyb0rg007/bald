@@ -3,7 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
-use bald_output_io::DeferredUnlinks;
+use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_response::Arguments;
 use bald_route as route;
@@ -344,7 +344,7 @@ fn main() {
         parsed.verbose,
         input_remap,
     );
-    let deferred_unlinks = DeferredUnlinks::default();
+    let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
         runtime: bald_elf_driver::LinkRuntime {
             workers: worker_environment,
@@ -361,7 +361,7 @@ fn main() {
             link(
                 &input_context,
                 &diagnostics,
-                &deferred_unlinks,
+                &output_transaction,
                 &parsed,
                 &mut timer,
                 input_format,
@@ -371,7 +371,7 @@ fn main() {
         None => link(
             &input_context,
             &diagnostics,
-            &deferred_unlinks,
+            &output_transaction,
             &parsed,
             &mut timer,
             input_format,
@@ -385,6 +385,7 @@ fn main() {
                 write_side_reports(&diagnostics, &parsed, &argv, &dependencies, timer.samples())
             {
                 eprintln!("bald: {e:#}");
+                rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
             // --dependency-file: the make rule, written before the caller is
@@ -398,6 +399,7 @@ fn main() {
                 )
             {
                 eprintln!("bald: {e:#}");
+                rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
             // --fatal-warnings: the link ran, but a link that warned did not
@@ -406,24 +408,23 @@ fn main() {
             if parsed.common.fatal_warnings && diagnostics.warnings() > 0 {
                 let n = diagnostics.warnings();
                 eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
-                remove_file_reporting(&parsed.common.output, "failed output");
-                for p in deferred_unlinks.take() {
-                    remove_file_reporting(&p, "superseded output");
-                }
+                rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
             if let Some(fd) = done_fd
                 && let Err(e) = subprocess::notify_parent(fd)
             {
                 eprintln!("bald: cannot signal completed link: {e}");
+                rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
+            output_transaction.commit();
             // Delete the renamed-aside previous output only AFTER the parent
             // is released: evicting its pages zeroes them on kernels with
             // init_on_free, which measured ~40% of the link's CPU when it
             // ran concurrently with the write phase. Here it happens in the
             // lingering teardown child, invisible to the build.
-            for p in deferred_unlinks.take() {
+            for p in output_transaction.take_superseded() {
                 remove_file_after_success(&p);
             }
             if bald_input_cache_state::needs_direct_inputs(cache_session.as_ref()) {
@@ -442,6 +443,7 @@ fn main() {
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
+            rollback_output_reporting(&output_transaction);
             // A link that failed is exactly the one worth reproducing
             // elsewhere, so the tar and the trace are written before the
             // error takes the process down.
@@ -450,9 +452,6 @@ fn main() {
                 write_side_reports(&diagnostics, &parsed, &argv, &dependencies, timer.samples())
             {
                 eprintln!("bald: {side:#}");
-            }
-            for p in deferred_unlinks.take() {
-                remove_file_reporting(&p, "superseded output");
             }
             std::process::exit(1);
         }
@@ -463,14 +462,9 @@ fn main() {
     std::mem::forget(link_storage);
 }
 
-fn remove_file_reporting(path: &std::path::Path, description: &str) {
-    if let Err(error) = std::fs::remove_file(path)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        eprintln!(
-            "bald: cannot remove {description} {}: {error}",
-            path.display()
-        );
+fn rollback_output_reporting(transaction: &OutputTransaction) {
+    if let Err(error) = transaction.rollback() {
+        eprintln!("bald: cannot clean up failed output: {error:#}");
     }
 }
 
@@ -484,7 +478,7 @@ fn remove_file_after_success(path: &std::path::Path) {
 fn link<'arg: 'link, 'link>(
     input_context: &bald_input_load::InputContext<'link>,
     diagnostics: &Diagnostics,
-    deferred_unlinks: &DeferredUnlinks,
+    output_transaction: &OutputTransaction,
     args: &Args<'arg>,
     timer: &mut Timer,
     input_format: InputFormat,
@@ -508,6 +502,7 @@ fn link<'arg: 'link, 'link>(
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
                 output: &args.common.output,
+                output_transaction,
                 entry: &args.common.entry,
                 strip_all: args.common.strip_all,
                 strip_debug: args.common.strip_debug,
@@ -538,6 +533,7 @@ fn link<'arg: 'link, 'link>(
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
                 output: &args.common.output,
+                output_transaction,
                 entry: &args.common.entry,
                 shared: args.common.shared,
                 image_base: args.common.image_base,
@@ -570,7 +566,7 @@ fn link<'arg: 'link, 'link>(
     bald_elf_driver::link(
         input_context,
         diagnostics,
-        deferred_unlinks,
+        output_transaction,
         &elf_args,
         timer,
         execution,

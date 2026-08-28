@@ -28,7 +28,7 @@ use bald_input_load::InputContext;
 use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
 use bald_link_lto as lto;
-use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
+use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_pool as pool;
 use bald_resolve_extract as resolve;
 use bald_route as route;
@@ -82,7 +82,7 @@ pub struct LinkExecution<'a> {
 pub fn link<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &DeferredUnlinks,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     execution: LinkExecution<'_>,
@@ -136,7 +136,7 @@ pub fn link<'arg: 'link, 'link>(
         return link_full_two_stage(
             input_context,
             diagnostics,
-            deferred_unlinks,
+            output_transaction,
             args,
             timer,
             TwoStageExecution {
@@ -160,6 +160,7 @@ pub fn link<'arg: 'link, 'link>(
         input_context.cache(),
         cached_fast_relink(input_context.cache(), &args.common.inputs),
         &args.common.output,
+        output_transaction,
         args.common.stats,
         timer,
     ) {
@@ -191,7 +192,7 @@ pub fn link<'arg: 'link, 'link>(
         return link_full_two_stage(
             input_context,
             diagnostics,
-            deferred_unlinks,
+            output_transaction,
             args,
             timer,
             TwoStageExecution {
@@ -223,7 +224,7 @@ pub fn link<'arg: 'link, 'link>(
             link_full_scoped(
                 input_context,
                 diagnostics,
-                deferred_unlinks,
+                output_transaction,
                 args,
                 FullLinkExecution {
                     runtime,
@@ -240,7 +241,7 @@ pub fn link<'arg: 'link, 'link>(
     link_full_scoped(
         input_context,
         diagnostics,
-        deferred_unlinks,
+        output_transaction,
         args,
         FullLinkExecution {
             runtime,
@@ -263,7 +264,7 @@ struct FullLinkExecution<'a> {
 fn link_full_scoped<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &DeferredUnlinks,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
@@ -277,7 +278,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
         link_full(
             input_context,
             diagnostics,
-            deferred_unlinks,
+            output_transaction,
             args,
             execution,
             timer,
@@ -288,7 +289,7 @@ fn link_full_scoped<'arg: 'link, 'link>(
 fn link_full<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &DeferredUnlinks,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
@@ -357,7 +358,7 @@ fn link_full<'arg: 'link, 'link>(
             finish_link_expanded(
                 input_context,
                 diagnostics,
-                deferred_unlinks,
+                output_transaction,
                 args,
                 timer,
                 layout_tuning,
@@ -384,7 +385,7 @@ fn link_full<'arg: 'link, 'link>(
         finish_link_expanded(
             input_context,
             diagnostics,
-            deferred_unlinks,
+            output_transaction,
             args,
             timer,
             layout_tuning,
@@ -423,7 +424,7 @@ struct TwoStageExecution<'a> {
 fn link_full_two_stage<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &DeferredUnlinks,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     execution: TwoStageExecution<'_>,
@@ -462,6 +463,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             input_context.cache(),
             verdict,
             &args.common.output,
+            output_transaction,
             args.common.stats,
             timer,
         ) {
@@ -485,6 +487,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             input_context.cache(),
             verdict,
             &args.common.output,
+            output_transaction,
             args.common.stats,
             timer,
         ) {
@@ -596,7 +599,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         finish_link_expanded(
             input_context,
             diagnostics,
-            deferred_unlinks,
+            output_transaction,
             args,
             timer,
             layout_tuning,

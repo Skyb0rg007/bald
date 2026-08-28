@@ -16,7 +16,7 @@ use bald_elf_reports::write_symbol_counts;
 use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_output as output;
-use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
+use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_run::resolve_phase1;
 use bald_timing::Timer;
@@ -24,7 +24,7 @@ use bald_timing::Timer;
 pub fn finish_link_expanded<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    deferred_unlinks: &DeferredUnlinks,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     layout_tuning: bald_layout_options::Tuning,
@@ -191,7 +191,10 @@ pub fn finish_link_expanded<'link>(
         timer.phase("layout");
         bald_output_rel::write(
             input_context.storage(),
-            &args.common.output,
+            bald_output_rel::RelocatableOutput {
+                path: &args.common.output,
+                transaction: output_transaction,
+            },
             &files,
             &resolution,
             &bin,
@@ -286,7 +289,7 @@ pub fn finish_link_expanded<'link>(
         });
     let write = || {
         output::write(output::WriteRequest {
-            deferred_unlinks,
+            output_transaction,
             storage: input_context.storage(),
             cache: input_context.cache(),
             path: &args.common.output,

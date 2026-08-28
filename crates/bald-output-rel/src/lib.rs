@@ -269,14 +269,19 @@ struct EmitContext<'a, 'link> {
     e_flags: u32,
 }
 
-fn create_output(path: &Path, size: u64) -> Result<memmap2::MmapMut> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))?;
+/// The path and ownership capability for one relocatable output.
+#[derive(Clone, Copy)]
+pub struct RelocatableOutput<'a> {
+    pub path: &'a Path,
+    pub transaction: &'a bald_output_io::OutputTransaction,
+}
+
+fn create_output(
+    path: &Path,
+    size: u64,
+    output_transaction: &bald_output_io::OutputTransaction,
+) -> Result<memmap2::MmapMut> {
+    let (file, _) = bald_output_io::open_regular_output(path, output_transaction)?;
     file.set_len(size)?;
     unsafe { memmap2::MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", path.display()))
@@ -657,7 +662,7 @@ fn write_section_headers(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Resul
 
 pub fn write<'link>(
     storage: &'link LinkStorage,
-    path: &Path,
+    output: RelocatableOutput<'_>,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
@@ -666,7 +671,7 @@ pub fn write<'link>(
 ) -> Result<()> {
     let mut plan = plan_relocatable(storage, files, resolution, bin)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch);
-    let mut output = create_output(path, layout.tables.total)?;
+    let mut output = create_output(output.path, layout.tables.total, output.transaction)?;
     let context = EmitContext {
         files,
         bin,

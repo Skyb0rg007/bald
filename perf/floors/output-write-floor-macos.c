@@ -24,7 +24,7 @@
 //   validate a code signature on a vnode written through a writable mapping,
 //   so the binary is byte-correct, `codesign`-valid and SIGKILLed on exec.
 //   Renaming a temp file into place does not clear it; copying the bytes to a
-//   fresh inode does. See the comment on `write_executable`.
+//   fresh inode does. See the comment on `bald_output_io::write_file`.
 //
 // Numbers here are for the machine you run it on. Re-measure before changing
 // the writer.

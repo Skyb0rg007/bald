@@ -9,4 +9,5 @@ bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-output-patch = { path = "../bald-output-patch" }
+bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }

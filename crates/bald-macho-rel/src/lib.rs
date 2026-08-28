@@ -65,21 +65,15 @@ mod reachability;
 mod relocations;
 
 use anyhow::Result;
-use std::path::Path;
-
 use bald_macho_core::validate_architecture;
 use bald_macho_input::MachoObject;
-use bald_macho_rel_support::{OutputSpec, write_output};
+use bald_macho_rel_support::{OutputSpec, build_output};
 use bald_macho_rel_symbols::{
     SymbolInputs, SymbolPlan, build as build_symbols, merge as merge_globals,
 };
 
-/// Write the merged relocatable object.
-pub fn write(
-    output: &Path,
-    objects: &mut [MachoObject],
-    platform_version: (u32, u32, u32),
-) -> Result<()> {
+/// Build the merged relocatable object.
+pub fn build(objects: &mut [MachoObject], platform_version: (u32, u32, u32)) -> Result<Vec<u8>> {
     let arch = validate_architecture(
         objects
             .iter()
@@ -112,8 +106,7 @@ pub fn write(
         &layout.out_number,
         &sym_map,
     )?;
-    write_output(OutputSpec {
-        output,
+    build_output(OutputSpec {
         objects,
         arch,
         platform_version,

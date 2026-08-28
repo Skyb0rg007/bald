@@ -338,6 +338,7 @@ fn write_headers(
 pub fn patch_output(
     path: &std::path::Path,
     plan: &bald_input_cache_patch::PatchPlan,
+    output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<()> {
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -352,6 +353,9 @@ pub fn patch_output(
     // which ranges are executable.
     let (arch, exec_ranges) = patched_exec_ranges(&map)?;
     let build_id_range = validate_patch_plan(&map, plan)?;
+    // Validation failure falls back to a full link without touching the old
+    // output. Record ownership only once this path is committed to mutation.
+    output_transaction.track_opened(path, &file)?;
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;
