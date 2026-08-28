@@ -346,7 +346,15 @@ fn link_full<'arg: 'link, 'link>(
     };
     timer.phase("expand");
     let mut raw = expanded.units;
-    append_dependent_libraries(input_context, args, &mut raw)?;
+    append_dependent_libraries(
+        input_context,
+        args.dependent_libraries,
+        &args.common.inputs,
+        args.static_mode,
+        args.verbose,
+        &args.common.lib_dirs,
+        &mut raw,
+    )?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         runtime.workers,
         args.common.threads,
@@ -688,7 +696,8 @@ fn prepare_large_raw_archive<'link>(
     // itself: the pipelines beside it are borrowed by the same closure and a
     // `move` would swallow them too.
     let undefined = expand_undefined_globs(
-        args,
+        &args.undefined,
+        &args.undefined_glob,
         raw.iter().filter_map(|u| match u {
             input_types::RawInput::Member(m) => Some(m.syms),
             input_types::RawInput::Lto(u) => u.syms,
@@ -895,7 +904,8 @@ fn prepare_link_expanded<'link>(
     // itself: the pipelines beside it are borrowed by the same closure and a
     // `move` would swallow them too.
     let undefined = expand_undefined_globs(
-        args,
+        &args.undefined,
+        &args.undefined_glob,
         loaded.iter().filter_map(|f| match f {
             input_types::LoadedFile::Lazy { syms, .. } => Some(*syms),
             _ => None,

@@ -364,7 +364,6 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-diagnostics",
- "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",

@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
-use bald_args_elf::LinkArgs;
 use bald_input as input;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::RawInput;
@@ -140,7 +139,8 @@ pub fn write_dependency_file(
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    args: &LinkArgs<'_, '_>,
+    dynamic_linker: &str,
+    library_directories: &[std::path::PathBuf],
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
@@ -151,7 +151,7 @@ pub fn check_shlib_undefined<'link>(
     // AS_NEEDED input. Positional selection correctly omits a duplicate
     // DT_NEEDED entry, but the interpreter is still in the process-wide
     // lookup scope and satisfies libc's private `_dl_*` imports.
-    let interpreter_soname = Path::new(&args.dynamic_linker)
+    let interpreter_soname = Path::new(dynamic_linker)
         .file_name()
         .map(|name| name.as_encoded_bytes());
     let is_runtime_provider = |dso: &bald_dynamic::SharedObject| {
@@ -202,9 +202,9 @@ pub fn check_shlib_undefined<'link>(
     // Something is missing, so the DT_NEEDED chain has to be walked: a
     // library commonly leans on one it names itself rather than one the
     // command line mentions, and those definitions count.
-    let mut dirs: Vec<PathBuf> = args.common.lib_dirs.clone();
-    if !args.dynamic_linker.is_empty()
-        && let Some(parent) = Path::new(&args.dynamic_linker).parent()
+    let mut dirs: Vec<PathBuf> = library_directories.to_vec();
+    if !dynamic_linker.is_empty()
+        && let Some(parent) = Path::new(dynamic_linker).parent()
     {
         dirs.push(parent.to_path_buf());
     }
@@ -313,15 +313,15 @@ pub fn check_shlib_undefined<'link>(
 /// works in hashes: it has no names to match against, and giving it some
 /// would cost every link that never asked.
 pub fn expand_undefined_globs<'link>(
-    args: &LinkArgs<'_, '_>,
+    undefined: &[String],
+    undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
 ) -> Vec<String> {
-    let mut out = args.undefined.clone();
-    if args.undefined_glob.is_empty() {
+    let mut out = undefined.to_vec();
+    if undefined_globs.is_empty() {
         return out;
     }
-    let patterns: Vec<bald_version_script::Pattern> = args
-        .undefined_glob
+    let patterns: Vec<bald_version_script::Pattern> = undefined_globs
         .iter()
         .map(|p| bald_version_script::Pattern::parse(p))
         .collect();
@@ -349,16 +349,16 @@ pub fn expand_undefined_globs<'link>(
 /// bald appends them after the command line's own inputs, which is where a
 /// library that satisfies a reference has to be.
 ///
-/// Only objects the command line named are consulted. An archive member's
-/// request would arrive after the extraction fixpoint has already run, and
-/// pulling a library in at that point could extract members that change the
-/// fixpoint's own answer — a loop lld guards with a work list and bald does
-/// not have; it says so rather than half-obeying.
+/// Only objects the command line named are consulted. Archive summaries do
+/// not carry `.deplibs`, and reading an extracted member's request after the
+/// fixpoint would be too late for that library to participate in extraction.
 pub fn dependent_library_inputs<'link>(
-    args: &LinkArgs<'_, '_>,
+    enabled: bool,
+    command_inputs: &[Input<'_>],
+    link_static: bool,
     raw: &[RawInput<'link>],
 ) -> Result<Vec<Input<'static>>> {
-    if !args.dependent_libraries
+    if !enabled
         || !raw
             .iter()
             .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
@@ -366,17 +366,9 @@ pub fn dependent_library_inputs<'link>(
         return Ok(Vec::new());
     }
     let mut named: Vec<String> = Vec::new();
-    let mut from_member = false;
     for unit in raw {
         let obj = match unit {
             RawInput::Object(obj) if obj.has_deplibs => obj,
-            RawInput::Member(m) => {
-                // A member's own section table was never parsed here; the
-                // summary knows nothing about `.deplibs`. Noting the
-                // possibility is cheap and the alternative is silence.
-                from_member |= m.name.ends_with(')');
-                continue;
-            }
             _ => continue,
         };
         for (i, shdr) in obj.sections.iter().enumerate() {
@@ -399,13 +391,12 @@ pub fn dependent_library_inputs<'link>(
             }
         }
     }
-    let _ = from_member;
     // A name the command line already carries is not added twice: `-lm`
     // beside an object asking for `m` is one library, in the position the
     // command line gave it.
     let already =
         |name: &str| -> bool {
-            args.common.inputs.iter().any(|input| match &input.kind {
+            command_inputs.iter().any(|input| match &input.kind {
                 InputKind::Lib(lib) => lib == name,
                 InputKind::File(path) => std::path::Path::new(path.as_ref())
                     .file_name()
@@ -431,7 +422,7 @@ pub fn dependent_library_inputs<'link>(
             as_needed: false,
             weak: false,
             whole_archive: false,
-            link_static: args.static_mode,
+            link_static,
             binary: false,
             lazy: false,
         })
@@ -442,14 +433,18 @@ pub fn dependent_library_inputs<'link>(
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
 pub fn append_dependent_libraries<'link>(
     input_context: &InputContext<'link>,
-    args: &LinkArgs<'_, '_>,
+    enabled: bool,
+    command_inputs: &[Input<'_>],
+    link_static: bool,
+    verbose: bool,
+    library_directories: &[std::path::PathBuf],
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
-    let extra = dependent_library_inputs(args, raw)?;
+    let extra = dependent_library_inputs(enabled, command_inputs, link_static, raw)?;
     if extra.is_empty() {
         return Ok(());
     }
-    if args.verbose {
+    if verbose {
         for input in &extra {
             let what = match &input.kind {
                 InputKind::Lib(name) => format!("-l{name}"),
@@ -461,13 +456,8 @@ pub fn append_dependent_libraries<'link>(
     }
     // A library an object asked for and nobody can find is the same failure
     // as a `-l` nobody can find, said with the reason it was looked for.
-    let expanded = input::expand_inputs(
-        input_context,
-        &extra,
-        &args.common.lib_dirs,
-        args.static_mode,
-    )
-    .context("resolving a library an object asked for through .deplibs")?;
+    let expanded = input::expand_inputs(input_context, &extra, library_directories, link_static)
+        .context("resolving a library an object asked for through .deplibs")?;
     raw.extend(expanded);
     Ok(())
 }

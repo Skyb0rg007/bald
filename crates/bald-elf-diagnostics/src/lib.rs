@@ -166,7 +166,8 @@ pub fn check_and_compress<'link>(
         check_shlib_undefined(
             input_context,
             diagnostics,
-            args,
+            &args.dynamic_linker,
+            &args.common.lib_dirs,
             dsos,
             resolution,
             &retained,
