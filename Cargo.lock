@@ -253,6 +253,7 @@ name = "bald-eh-frame"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
@@ -1913,6 +1914,7 @@ dependencies = [
 name = "bald-macho-unwind"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-macho",
 ]
 

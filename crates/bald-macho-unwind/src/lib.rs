@@ -139,7 +139,7 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
     let mut out: Vec<(u64, u32)> = Vec::new();
     let mut p = 0usize;
     while p + 8 <= eh.len() {
-        let len = u32::from_le_bytes(eh[p..p + 4].try_into().unwrap()) as usize;
+        let len = bald_binary_read::read_u32_le(eh, p).unwrap() as usize;
         // Each input __eh_frame section may carry its own zero terminator,
         // and the output concatenates several such sections (plus alignment
         // padding). A zero therefore ends one contribution, not the synthetic
@@ -157,7 +157,7 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
         if next > eh.len() {
             break;
         }
-        let id = u32::from_le_bytes(eh[p + 4..p + 8].try_into().unwrap());
+        let id = bald_binary_read::read_u32_le(eh, p + 4).unwrap();
         if id == 0 {
             if let Some(enc) = parse_cie_fde_encoding(&eh[p + 8..next]) {
                 cie_enc.push((p, enc));
@@ -236,12 +236,12 @@ fn encoded_size(enc: u8) -> Option<usize> {
 /// Read a DWARF-encoded pointer at `at`, applying pc-relative adjustment.
 fn read_encoded(d: &[u8], at: usize, enc: u8, sec_addr: u64) -> Option<u64> {
     let raw: i64 = match enc & 0x0f {
-        0x00 | 0x04 => i64::from_le_bytes(d.get(at..at + 8)?.try_into().ok()?),
-        0x0c => i64::from_le_bytes(d.get(at..at + 8)?.try_into().ok()?),
-        0x03 => u32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?) as i64,
-        0x0b => i32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?) as i64,
-        0x02 => u16::from_le_bytes(d.get(at..at + 2)?.try_into().ok()?) as i64,
-        0x0a => i16::from_le_bytes(d.get(at..at + 2)?.try_into().ok()?) as i64,
+        0x00 | 0x04 => bald_binary_read::read_i64_le(d, at)?,
+        0x0c => bald_binary_read::read_i64_le(d, at)?,
+        0x03 => bald_binary_read::read_u32_le(d, at)? as i64,
+        0x0b => bald_binary_read::read_i32_le(d, at)? as i64,
+        0x02 => bald_binary_read::read_u16_le(d, at)? as i64,
+        0x0a => bald_binary_read::read_i16_le(d, at)? as i64,
         _ => return None,
     };
     match enc & 0x70 {

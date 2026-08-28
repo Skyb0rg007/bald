@@ -72,10 +72,8 @@ impl<'a> Reader<'a> {
         self.uleb().map(|v| v as i64)
     }
     fn skip(&mut self, n: usize) -> Result<()> {
-        if self.pos + n > self.data.len() {
-            bail!("eh_frame: truncated");
-        }
-        self.pos += n;
+        self.pos =
+            bald_binary_read::range_end(self.data, self.pos, n).context("eh_frame: truncated")?;
         Ok(())
     }
     fn skip_cstr(&mut self) -> Result<&'a [u8]> {
@@ -257,7 +255,7 @@ fn parse_section<'link>(
     let mut pos: usize = 0;
 
     while pos + 4 <= data.len() {
-        let len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+        let len = bald_binary_read::read_u32_le(data, pos).unwrap();
         if len == 0 {
             break; // terminator (crtend-style); we emit our own at the end
         }
@@ -275,7 +273,7 @@ fn parse_section<'link>(
             bail!("record at offset {pos} is too short");
         }
         let record = &data[pos..end];
-        let cie_ptr = u32::from_le_bytes(record[4..8].try_into().unwrap());
+        let cie_ptr = bald_binary_read::read_u32_le(record, 4).unwrap();
 
         if cie_ptr == 0 {
             // CIE: dedup by content + resolved relocation targets.
@@ -392,17 +390,31 @@ pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64) -> Result<u64> {
     if enc == DW_EH_PE_OMIT {
         bail!("eh_frame: FDE with omitted pc_begin");
     }
-    let raw: i64 = match enc & 0x0f {
-        DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
-            i64::from_le_bytes(bytes[..8].try_into().unwrap())
-        }
-        DW_EH_PE_UDATA4 => u32::from_le_bytes(bytes[..4].try_into().unwrap()) as i64,
-        DW_EH_PE_SDATA4 => i32::from_le_bytes(bytes[..4].try_into().unwrap()) as i64,
-        f => bail!("eh_frame: unsupported pc_begin encoding 0x{f:02x}"),
-    };
+    let raw: i64 =
+        match enc & 0x0f {
+            DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
+                bald_binary_read::read_i64_le(bytes, 0).context("eh_frame: truncated pc_begin")?
+            }
+            DW_EH_PE_UDATA4 => bald_binary_read::read_u32_le(bytes, 0)
+                .context("eh_frame: truncated pc_begin")? as i64,
+            DW_EH_PE_SDATA4 => bald_binary_read::read_i32_le(bytes, 0)
+                .context("eh_frame: truncated pc_begin")? as i64,
+            f => bail!("eh_frame: unsupported pc_begin encoding 0x{f:02x}"),
+        };
     match enc & 0x70 {
         0 => Ok(raw as u64),
         DW_EH_PE_PCREL => Ok((field_addr as i64 + raw) as u64),
         m => bail!("eh_frame: unsupported pc_begin modifier 0x{m:02x}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_pc_begin_is_an_error() {
+        let error = decode_pc_begin(&[0; 3], DW_EH_PE_UDATA4, 0).unwrap_err();
+        assert!(error.to_string().contains("truncated pc_begin"));
     }
 }
