@@ -1,0 +1,5 @@
+[package]
+name = "bald-ragged-table"
+version.workspace = true
+edition.workspace = true
+

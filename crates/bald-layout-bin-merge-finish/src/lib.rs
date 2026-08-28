@@ -3,6 +3,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::num::NonZeroU32;
 
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
@@ -13,6 +14,7 @@ use bald_layout_merge_types::{
 };
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Placement};
+use bald_ragged_table::RaggedTable;
 use bald_resolve_types::{Definition, Resolution};
 
 /// Identity of one deduplicated fragment before GC compacts shard-local
@@ -26,6 +28,29 @@ struct MergeFragmentKey {
 }
 
 const _: [(); 12] = [(); std::mem::size_of::<MergeFragmentKey>()];
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct MergeInputId(NonZeroU32);
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<MergeInputId>>()];
+
+impl MergeInputId {
+    #[inline]
+    fn from_index(index: usize) -> Self {
+        let index = u32::try_from(index).expect("too many merge inputs");
+        let encoded = index
+            .checked_add(1)
+            .and_then(NonZeroU32::new)
+            .expect("merge input index overflow");
+        Self(encoded)
+    }
+
+    #[inline]
+    const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.
@@ -57,12 +82,13 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
-    let mut merge_index: Vec<Vec<u32>> = files
-        .iter()
-        .map(|obj| vec![u32::MAX; obj.sections.len()])
-        .collect();
+    let mut merge_index = RaggedTable::filled(
+        files.iter().map(|obj| obj.sections.len()),
+        None::<MergeInputId>,
+    );
     for (si, &section) in merge_inputs.iter().enumerate() {
-        merge_index[section.file().index()][section.section().index()] = si as u32;
+        merge_index[section.file().index()][section.section().index()] =
+            Some(MergeInputId::from_index(si));
     }
     let mut live: Vec<Vec<bool>> = pd
         .scanned
@@ -109,10 +135,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             let Some(shndx) = obj.sym_real_shndx(sym_idx) else {
                 continue;
             };
-            let si = merge_index[fi][shndx as usize];
-            if si == u32::MAX {
+            let Some(si) = merge_index[fi][shndx as usize] else {
                 continue;
-            }
+            };
             // A name is relevant only after the symbol has proved to belong
             // to one of the few merge inputs. Decoding every ordinary symbol
             // here made fragment GC rescan the complete symbol-name corpus.
@@ -120,11 +145,12 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
                 continue;
             }
-            let rep = pd.representatives[si as usize] as usize;
+            let si = si.index();
+            let rep = pd.representatives[si] as usize;
             let frags = pd.frag_tables[rep]
                 .as_deref()
                 .expect("merge representative has fragments");
-            mark_merge_fragment(frags, &mut live[si as usize], sym.st_value);
+            mark_merge_fragment(frags, &mut live[si], sym.st_value);
         }
     }
     // Relocations in discarded allocated sections do not keep their target;
@@ -137,15 +163,18 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if !(0..=u64::MAX as i128).contains(&in_off) {
             return Ok(());
         }
-        let si = merge_index[target.file().index()][target.section().index()];
-        if si == u32::MAX || wholly_live_names[pd.sec_ni[si as usize].index()] {
+        let Some(si) = merge_index[target.file().index()][target.section().index()] else {
+            return Ok(());
+        };
+        let si = si.index();
+        if wholly_live_names[pd.sec_ni[si].index()] {
             return Ok(());
         }
-        let rep = pd.representatives[si as usize] as usize;
+        let rep = pd.representatives[si] as usize;
         let frags = pd.frag_tables[rep]
             .as_deref()
             .expect("merge representative has fragments");
-        if !mark_merge_fragment(frags, &mut live[si as usize], in_off as u64) {
+        if !mark_merge_fragment(frags, &mut live[si], in_off as u64) {
             let target_obj = files[target.file().index()];
             bail!(
                 "{}: live relocation references offset {:#x} outside merge section {}",
@@ -204,7 +233,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             else {
                 continue;
             };
-            if merge_index[target.file.index()][target_section.index()] == u32::MAX {
+            if merge_index[target.file.index()][target_section.index()].is_none() {
                 continue;
             }
             // Only a section-symbol relocation uses its addend to select the

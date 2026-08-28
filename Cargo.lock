@@ -1162,6 +1162,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-ragged-table",
  "bald-resolve-types",
  "bald-script-sections",
  "rayon",
@@ -1567,7 +1568,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-names",
- "bald-macho-table",
+ "bald-ragged-table",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1739,7 +1740,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-input",
- "bald-macho-table",
+ "bald-ragged-table",
  "rustc-hash",
 ]
 
@@ -1821,8 +1822,9 @@ version = "0.1.0"
 dependencies = [
  "bald-eh-frame-read",
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-input",
- "bald-macho-table",
+ "bald-ragged-table",
  "rustc-hash",
 ]
 
@@ -1882,7 +1884,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-rel-support",
  "bald-macho-rel-symbols",
- "bald-macho-table",
+ "bald-ragged-table",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1906,9 +1908,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-input",
  "bald-macho-rel-support",
- "bald-macho-table",
+ "bald-ragged-table",
  "rustc-hash",
 ]
 
@@ -1946,10 +1949,6 @@ dependencies = [
  "bald-sha256",
  "rayon",
 ]
-
-[[package]]
-name = "bald-macho-table"
-version = "0.1.0"
 
 [[package]]
 name = "bald-macho-unwind"
@@ -2536,6 +2535,10 @@ version = "0.1.0"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "bald-ragged-table"
+version = "0.1.0"
 
 [[package]]
 name = "bald-reloc"

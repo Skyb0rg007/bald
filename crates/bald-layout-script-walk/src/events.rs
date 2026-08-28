@@ -32,7 +32,7 @@ pub fn build(
                     events.push(Event::Command(command_index));
                     command_index += 1;
                 }
-                events.push(Event::Section(section, position));
+                events.push(Event::Section(section, Some(position)));
                 command_index = position + 1;
             }
             None => {
@@ -41,7 +41,7 @@ pub fn build(
                     events.push(Event::Command(command_index));
                     command_index += 1;
                 }
-                events.push(Event::Section(section, usize::MAX));
+                events.push(Event::Section(section, None));
             }
         }
     }

@@ -263,11 +263,33 @@ pub fn build_jobs<'link>(
 ) -> (Vec<Job>, Vec<JobSpan>) {
     let nsec = layout.outsecs.len();
     let record = record && cache_session.is_some();
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct InlineU32(u32);
+
+    impl InlineU32 {
+        const RECOMPUTE: Self = Self(u32::MAX);
+
+        #[inline]
+        fn new(value: u64) -> Self {
+            u32::try_from(value).map_or(Self::RECOMPUTE, Self)
+        }
+
+        #[inline]
+        fn resolve(self, recompute: impl FnOnce() -> u64) -> u64 {
+            if self.0 == Self::RECOMPUTE.0 {
+                recompute()
+            } else {
+                self.0 as u64
+            }
+        }
+    }
+
     #[derive(Clone, Copy)]
     struct StagedJob {
         shndx: u32,
-        out_off: u32,
-        size: u32,
+        out_off: InlineU32,
+        size: InlineU32,
         outsec: OutputSectionId,
     }
     const _: [(); 16] = [(); std::mem::size_of::<StagedJob>()];
@@ -321,11 +343,11 @@ pub fn build_jobs<'link>(
                     // The routed outputs are below 4 GiB. Preserve the
                     // general ELF case with a recompute sentinel instead of
                     // widening every one of a million ordinary records.
-                    out_off: u32::try_from(out_off).unwrap_or(u32::MAX),
+                    out_off: InlineU32::new(out_off),
                     // Preserve support for enormous ELF sections without
                     // making every ordinary staged job carry eight-byte size.
                     // The sentinel is recomputed once during scatter.
-                    size: u32::try_from(size).unwrap_or(u32::MAX),
+                    size: InlineU32::new(size),
                     outsec: output_section,
                 });
                 counts[output_section.index()] += 1;
@@ -399,20 +421,16 @@ pub fn build_jobs<'link>(
                 let slot = cur[sec.index()];
                 cur[sec.index()] += 1;
                 let osec = &layout.outsecs[sec.index()];
-                let out_off = if staged.out_off == u32::MAX {
+                let out_off = staged.out_off.resolve(|| {
                     let placement = &layout.placements[f][staged.shndx as usize];
                     osec.offset + placement.offset
-                } else {
-                    staged.out_off as u64
-                };
-                let size = if staged.size == u32::MAX {
+                });
+                let size = staged.size.resolve(|| {
                     files[f].section_geometry(staged.shndx as usize).0
                         - layout
                             .deletions
                             .total(InputSectionId::from_u32(f as u32, staged.shndx))
-                } else {
-                    staged.size as u64
-                };
+                });
                 let job = Job {
                     section: InputSectionId::from_u32(f as u32, staged.shndx),
                     out_off,
@@ -432,20 +450,16 @@ pub fn build_jobs<'link>(
                 let slot = cur[sec.index()];
                 cur[sec.index()] += 1;
                 let osec = &layout.outsecs[sec.index()];
-                let out_off = if staged.out_off == u32::MAX {
+                let out_off = staged.out_off.resolve(|| {
                     let placement = &layout.placements[f][staged.shndx as usize];
                     osec.offset + placement.offset
-                } else {
-                    staged.out_off as u64
-                };
-                let size = if staged.size == u32::MAX {
+                });
+                let size = staged.size.resolve(|| {
                     files[f].section_geometry(staged.shndx as usize).0
                         - layout
                             .deletions
                             .total(InputSectionId::from_u32(f as u32, staged.shndx))
-                } else {
-                    staged.size as u64
-                };
+                });
                 let job = Job {
                     section: InputSectionId::from_u32(f as u32, staged.shndx),
                     out_off,

@@ -143,17 +143,17 @@ pub struct Fingerprint {
     /// one symtab field a pure body edit changes (the function's size), so
     /// it is compared per symbol instead.
     pub masked_symtab_hash: u64,
-    /// Section index of the symtab (`SectionId(u32::MAX)` if absent).
-    pub symtab_idx: SectionId,
+    /// Section index of the symtab, when the input has one.
+    pub symtab_idx: Option<SectionId>,
     /// Every symbol's st_size, saturated to u32.
     pub sym_sizes: Vec<u32>,
     /// The (single) .eh_frame section's patchable view, when parseable.
     pub eh: Option<EhFp>,
     pub secs: Vec<SecFp>,
     /// For each section that IS an SHT_RELA table: the section it
-    /// relocates (u32::MAX otherwise). A rela section's drift is judged by
+    /// relocates, or `None` for non-relocation sections. A rela section's drift is judged by
     /// its TARGET's verdict — a resize validates the rela pairwise.
-    pub rela_target: Vec<u32>,
+    pub rela_target: Vec<Option<SectionId>>,
 }
 
 pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Option<Vec<usize>> {
@@ -225,12 +225,12 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // and the per-symbol sizes for the drift check.
     let mut strtab_hash = 0u64;
     let mut masked_symtab_hash = 0u64;
-    let mut symtab_idx = SectionId::from_u32(u32::MAX);
+    let mut symtab_idx = None;
     let mut sym_sizes: Vec<u32> = Vec::new();
     for i in 0..shnum {
         let sh = shdr(i);
         if rd_u32(sh, 4) == Some(2) {
-            symtab_idx = SectionId::from_usize(i);
+            symtab_idx = Some(SectionId::from_usize(i));
             let link = rd_u32(sh, 40)? as usize;
             if link < shnum {
                 let (_, _, o, n) = sec_range(link)?;
@@ -249,15 +249,15 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     }
     // Rela targets: rela_for[i] = index of the SHT_RELA section whose
     // sh_info names section i, and the reverse map.
-    let mut rela_for: Vec<u32> = vec![u32::MAX; shnum];
-    let mut rela_target: Vec<u32> = vec![u32::MAX; shnum];
+    let mut rela_for: Vec<Option<SectionId>> = vec![None; shnum];
+    let mut rela_target: Vec<Option<SectionId>> = vec![None; shnum];
     for (i, target) in rela_target.iter_mut().enumerate() {
         let sh = shdr(i);
         if rd_u32(sh, 4) == Some(SHT_RELA_) {
             let info = rd_u32(sh, 44)? as usize;
             if info < shnum {
-                rela_for[info] = i as u32;
-                *target = info as u32;
+                rela_for[info] = Some(SectionId::from_usize(i));
+                *target = Some(SectionId::from_usize(info));
             }
         }
     }
@@ -268,8 +268,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         let bytes = &data[off..off + size];
         let sechash = if size == 0 { 0 } else { probe_hash(bytes) };
         let mut rela = None;
-        let winhash = if rela_idx != u32::MAX && size > 0 {
-            let (_, _, ro, rn) = sec_range(rela_idx as usize)?;
+        let winhash = if let Some(rela_idx) = rela_idx.filter(|_| size > 0) {
+            let (_, _, ro, rn) = sec_range(rela_idx.index())?;
             rela = Some((ro, rn));
             let mut h = 0xCBF2_9CE4_8422_2325u64;
             for o in sorted_rela_offsets(&data[ro..ro + rn])? {
@@ -433,7 +433,11 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
         }
     };
     buf[25] = has_dynsym as u8 | arch_tag << 1;
-    buf[26..28].copy_from_slice(&(fp.symtab_idx.get().min(u16::MAX as u32) as u16).to_le_bytes());
+    let symtab_idx = fp
+        .symtab_idx
+        .and_then(|section| u16::try_from(section.get()).ok())
+        .unwrap_or(u16::MAX);
+    buf[26..28].copy_from_slice(&symtab_idx.to_le_bytes());
     buf[28..32].copy_from_slice(&(nsyms as u32).to_le_bytes());
     buf[32..36].copy_from_slice(&(symtab_slots.len() as u32).to_le_bytes());
     buf[36..44].copy_from_slice(&symtab_off.to_le_bytes());
@@ -490,8 +494,7 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
     }
     if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
         for f in &eh.fdes {
-            // Where this FDE landed in the output (u64::MAX = not emitted,
-            // e.g. its function was gc'd), recorded by the write phase.
+            // Where this FDE landed in the output, when its function survived.
             let out_off = fde_slots
                 .iter()
                 .find(|&&(io, _)| io == f.in_off)
@@ -528,8 +531,8 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
 pub struct FdeBlobRec {
     pub in_off: u32,
     pub len: u32,
-    /// Output file offset of the FDE record; u64::MAX = not emitted.
-    pub out_off: u64,
+    /// Output file offset of the FDE record, or `None` when it was not emitted.
+    pub out_off: Option<u64>,
 }
 
 pub struct PatchBlobView<'a> {
@@ -538,7 +541,7 @@ pub struct PatchBlobView<'a> {
     pub strtab_hash: u64,
     pub incremental: bool,
     pub has_dynsym: bool,
-    pub symtab_idx: SectionId,
+    pub symtab_idx: Option<SectionId>,
     pub masked_symtab_hash: u64,
     pub out_symtab_off: u64,
     /// Output file offset of the dynsym (0 = none recorded).
@@ -546,7 +549,7 @@ pub struct PatchBlobView<'a> {
     /// input symbol index -> output dynsym entry index (exported syms only)
     pub dynsym_slots: rustc_hash::FxHashMap<SymbolId, DynamicSymbolId>,
     pub eh_struct_hash: u64,
-    pub eh_shndx: SectionId,
+    pub eh_shndx: Option<SectionId>,
     pub fdes: Vec<FdeBlobRec>,
     pub sym_sizes: Vec<u32>,
     /// Blob-relative offset of sym_sizes[0], for commit repairs.
@@ -641,10 +644,11 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     fits(off, nfdes.checked_mul(16)?)?;
     let mut fdes = Vec::with_capacity(nfdes);
     for _ in 0..nfdes {
+        let out_off = rd_u64(blob, off + 8)?;
         fdes.push(FdeBlobRec {
             in_off: rd_u32(blob, off)?,
             len: rd_u32(blob, off + 4)?,
-            out_off: rd_u64(blob, off + 8)?,
+            out_off: (out_off != u64::MAX).then_some(out_off),
         });
         off += 16;
     }
@@ -679,19 +683,21 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         2 => Arch::Aarch64,
         _ => return None,
     };
+    let symtab_idx = rd_u16(blob, 26)?;
+    let eh_shndx = rd_u32(blob, 64)?;
     Some(PatchBlobView {
         arch,
         shdr_hash: rd_u64(blob, 8)?,
         strtab_hash: rd_u64(blob, 16)?,
         incremental: blob[24] != 0,
         has_dynsym: blob[25] & 1 != 0,
-        symtab_idx: SectionId::from_u32(rd_u16(blob, 26)? as u32),
+        symtab_idx: (symtab_idx != u16::MAX).then(|| SectionId::from_u32(symtab_idx as u32)),
         masked_symtab_hash: rd_u64(blob, 48)?,
         out_symtab_off: rd_u64(blob, 36)?,
         out_dynsym_off: rd_u64(blob, 72)?,
         dynsym_slots,
         eh_struct_hash: rd_u64(blob, 56)?,
-        eh_shndx: SectionId::from_u32(rd_u32(blob, 64)?),
+        eh_shndx: (eh_shndx != u32::MAX).then(|| SectionId::from_u32(eh_shndx)),
         fdes,
         sym_sizes,
         sym_size_off,

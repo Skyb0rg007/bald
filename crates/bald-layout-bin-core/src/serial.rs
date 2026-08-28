@@ -13,7 +13,7 @@ use bald_layout_bin_names::{
     incremental_pad_eligible, incremental_slot, is_linker_ir_section, is_placed,
     name_irrelevant_type, named_by_default_script, output_name_from,
 };
-use bald_layout_bin_script::{Contrib, ORPHAN_RANK, apply_script_order};
+use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
@@ -212,7 +212,7 @@ pub(super) fn bin<'link>(
             };
             // A SECTIONS command decides where this section goes; only the
             // sections it never names fall back to the rule above.
-            let mut rank = ORPHAN_RANK;
+            let mut rank = ContribRank::ORPHAN;
             if let Some(bald_script_sections::Place::Into {
                 name: into,
                 rank: r,
@@ -220,7 +220,7 @@ pub(super) fn bin<'link>(
             }) = script_place
             {
                 name = into;
-                rank = r;
+                rank = ContribRank::named(r);
             }
             let init_name = output_name_from(obj.name, in_name);
             if init_name == b".init_array" || init_name == b".fini_array" {

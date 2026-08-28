@@ -4,6 +4,116 @@ use bald_macho::{ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, S_ATTR_PURE_INS
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ObjectId(u32);
+
+impl ObjectId {
+    #[inline]
+    pub fn from_usize(index: usize) -> Self {
+        Self(u32::try_from(index).expect("too many Mach-O objects"))
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct SectionId(u32);
+
+impl SectionId {
+    #[inline]
+    pub fn from_usize(index: usize) -> Self {
+        Self(u32::try_from(index).expect("too many sections in a Mach-O object"))
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct SymbolId(u32);
+
+impl SymbolId {
+    #[inline]
+    pub fn from_usize(index: usize) -> Self {
+        Self(u32::try_from(index).expect("too many symbols in a Mach-O object"))
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct AtomId {
+    object: ObjectId,
+    section: SectionId,
+}
+
+impl AtomId {
+    #[inline]
+    pub const fn new(object: ObjectId, section: SectionId) -> Self {
+        Self { object, section }
+    }
+
+    #[inline]
+    pub fn from_indices(object: usize, section: usize) -> Self {
+        Self::new(ObjectId::from_usize(object), SectionId::from_usize(section))
+    }
+
+    #[inline]
+    pub const fn object(self) -> ObjectId {
+        self.object
+    }
+
+    #[inline]
+    pub const fn section(self) -> SectionId {
+        self.section
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct InputSymbolId {
+    object: ObjectId,
+    symbol: SymbolId,
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<ObjectId>()];
+const _: [(); 4] = [(); std::mem::size_of::<SectionId>()];
+const _: [(); 4] = [(); std::mem::size_of::<SymbolId>()];
+const _: [(); 8] = [(); std::mem::size_of::<AtomId>()];
+const _: [(); 8] = [(); std::mem::size_of::<InputSymbolId>()];
+
+impl InputSymbolId {
+    #[inline]
+    pub const fn new(object: ObjectId, symbol: SymbolId) -> Self {
+        Self { object, symbol }
+    }
+
+    #[inline]
+    pub fn from_indices(object: usize, symbol: usize) -> Self {
+        Self::new(ObjectId::from_usize(object), SymbolId::from_usize(symbol))
+    }
+
+    #[inline]
+    pub const fn object(self) -> ObjectId {
+        self.object
+    }
+
+    #[inline]
+    pub const fn symbol(self) -> SymbolId {
+        self.symbol
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IcfMode {
     None,
@@ -11,8 +121,8 @@ pub enum IcfMode {
     All,
 }
 
-/// folded (obj, sect) -> the representative (obj, sect) it now shares.
-pub type Folds = FxHashMap<(usize, usize), (usize, usize)>;
+/// Folded atom -> the representative whose output bytes it shares.
+pub type Folds = FxHashMap<AtomId, AtomId>;
 
 ///
 /// Code only. Folding data would need proof that nothing depends on two

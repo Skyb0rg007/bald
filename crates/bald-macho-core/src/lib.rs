@@ -207,7 +207,7 @@ pub struct OutSec {
     pub reserved1: u32,
     pub reserved2: u32,
     /// (object index, input section index, offset within this out section).
-    pub parts: Vec<(usize, usize, u64)>,
+    pub parts: Vec<(bald_macho_atoms::AtomId, u64)>,
 }
 
 /// Where an input section landed: output section index and byte offset.
@@ -218,7 +218,7 @@ pub struct Placement {
 }
 
 /// Flat per-object placement table for one Mach-O link.
-pub type MachoPlacements = bald_macho_table::ObjectTable<Option<Placement>>;
+pub type MachoPlacements = bald_ragged_table::RaggedTable<Option<Placement>>;
 
 /// A resolved global definition.
 #[derive(Clone, Copy)]

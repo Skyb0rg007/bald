@@ -35,7 +35,7 @@ use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo,
     X86_64_RELOC_SUBTRACTOR,
 };
-use bald_macho_atoms::{Folds, IcfMode, splittable};
+use bald_macho_atoms::{AtomId, Folds, IcfMode, SectionId, splittable};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 
@@ -59,32 +59,35 @@ enum Target {
     /// Something defined in this object: (section, offset into it). Whether
     /// two of these match depends on whether the sections turn out to be
     /// equivalent, which is what the fixpoint decides.
-    Local(usize, u64),
+    Local(SectionId, u64),
 }
 
-fn target_of(obj: &MachoObject, oi: usize, r: &RelocationInfo) -> Option<(usize, Target)> {
+fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
     if !r.is_extern() {
         // A section-based relocation names a 1-based section of this object;
         // the addend sits in the field, which the byte comparison covers.
         let si = (r.symbolnum() as usize).checked_sub(1)?;
-        return Some((oi, Target::Local(si, 0)));
+        return Some(Target::Local(SectionId::from_usize(si), 0));
     }
     let sym = obj.symbols.get(r.symbolnum() as usize)?;
     if sym.is_defined_sect() {
         let si = *obj.sym_sect.get(r.symbolnum() as usize)? as usize;
         let sec = obj.sections.get(si)?;
-        Some((oi, Target::Local(si, sym.n_value.saturating_sub(sec.addr))))
-    } else {
-        Some((
-            oi,
-            Target::Name(hash_bytes(0xcbf2_9ce4_8422_2325, obj.sym_name(sym))),
+        Some(Target::Local(
+            SectionId::from_usize(si),
+            sym.n_value.saturating_sub(sec.addr),
         ))
+    } else {
+        Some(Target::Name(hash_bytes(
+            0xcbf2_9ce4_8422_2325,
+            obj.sym_name(sym),
+        )))
     }
 }
 
 /// Everything about an atom that does not depend on what its relocations
 /// resolve to: size, bytes, and the shape of the relocation list.
-fn shape(obj: &MachoObject, oi: usize, sec: &MachoSection) -> u64 {
+fn shape(obj: &MachoObject, sec: &MachoSection) -> u64 {
     let mut h = hash(0x517c_c1b7_2722_0a95, sec.size);
     h = hash_bytes(h, obj.section_bytes(sec));
     h = hash(h, sec.relocs.len() as u64);
@@ -94,7 +97,7 @@ fn shape(obj: &MachoObject, oi: usize, sec: &MachoSection) -> u64 {
         h = hash(h, r.length() as u64);
         h = hash(h, r.pcrel() as u64);
         h = hash(h, r.is_extern() as u64);
-        if let Some((_, Target::Name(n))) = target_of(obj, oi, r) {
+        if let Some(Target::Name(n)) = target_of(obj, r) {
             h = hash(h, n);
         }
     }
@@ -119,12 +122,15 @@ fn shape(obj: &MachoObject, oi: usize, sec: &MachoSection) -> u64 {
 /// "verified exactly" would be too strong a claim for this line.
 fn equivalent(
     objects: &[MachoObject],
-    class: &FxHashMap<(usize, usize), u64>,
-    a: (usize, usize),
-    b: (usize, usize),
+    class: &FxHashMap<AtomId, u64>,
+    a: AtomId,
+    b: AtomId,
 ) -> bool {
-    let (ao, bo) = (&objects[a.0], &objects[b.0]);
-    let (asec, bsec) = (&ao.sections[a.1], &bo.sections[b.1]);
+    let (ao, bo) = (&objects[a.object().index()], &objects[b.object().index()]);
+    let (asec, bsec) = (
+        &ao.sections[a.section().index()],
+        &bo.sections[b.section().index()],
+    );
     if asec.size != bsec.size
         || asec.flags != bsec.flags
         || asec.sectname != bsec.sectname
@@ -138,9 +144,9 @@ fn equivalent(
         if ra.r_address != rb.r_address || ra.r_info != rb.r_info {
             return false;
         }
-        match (target_of(ao, a.0, ra), target_of(bo, b.0, rb)) {
-            (Some((_, Target::Name(x))), Some((_, Target::Name(y)))) if x == y => {}
-            (Some((_, Target::Local(sa, oa))), Some((_, Target::Local(sb, ob)))) => {
+        match (target_of(ao, ra), target_of(bo, rb)) {
+            (Some(Target::Name(x)), Some(Target::Name(y))) if x == y => {}
+            (Some(Target::Local(sa, oa)), Some(Target::Local(sb, ob))) => {
                 if oa != ob {
                     return false;
                 }
@@ -148,9 +154,11 @@ fn equivalent(
                 // An unclassified target (a data section, say) is identified
                 // by nothing but itself, so only the very same section of the
                 // very same object will do.
-                match (class.get(&(a.0, sa)), class.get(&(b.0, sb))) {
+                let left = AtomId::new(a.object(), sa);
+                let right = AtomId::new(b.object(), sb);
+                match (class.get(&left), class.get(&right)) {
                     (Some(x), Some(y)) if x == y => {}
-                    (None, None) if (a.0, sa) == (b.0, sb) => {}
+                    (None, None) if left == right => {}
                     _ => return false,
                 }
             }
@@ -170,14 +178,14 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
     }
 
     // Candidates: code atoms out of objects that allowed splitting.
-    let mut atoms: Vec<(usize, usize)> = Vec::new();
+    let mut atoms: Vec<AtomId> = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
             continue;
         }
         for (si, sec) in obj.sections.iter().enumerate() {
             if splittable(sec) {
-                atoms.push((oi, si));
+                atoms.push(AtomId::from_indices(oi, si));
             }
         }
     }
@@ -187,15 +195,21 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
 
     // Initial classes: everything the atom is, ignoring where its local
     // references land.
-    let mut class: FxHashMap<(usize, usize), u64> = atoms
+    let mut class: FxHashMap<AtomId, u64> = atoms
         .iter()
-        .map(|&(oi, si)| ((oi, si), shape(&objects[oi], oi, &objects[oi].sections[si])))
+        .map(|&atom| {
+            let object = &objects[atom.object().index()];
+            (
+                atom,
+                shape(object, &object.sections[atom.section().index()]),
+            )
+        })
         .collect();
 
     // Refine: an atom's class absorbs the classes of what it references, so
     // two functions that call different things separate on the next round.
     // A round that splits nothing has reached the fixpoint.
-    let count = |c: &FxHashMap<(usize, usize), u64>| {
+    let count = |c: &FxHashMap<AtomId, u64>| {
         c.values()
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
@@ -204,25 +218,27 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
     let mut prev = count(&class);
     for _ in 0..16 {
         let mut next = FxHashMap::default();
-        for &(oi, si) in &atoms {
+        for &atom in &atoms {
+            let object_id = atom.object();
+            let oi = object_id.index();
             let obj = &objects[oi];
-            let mut h = class[&(oi, si)];
-            for r in &obj.sections[si].relocs {
-                match target_of(obj, oi, r) {
-                    Some((_, Target::Local(ts, off))) => {
+            let mut h = class[&atom];
+            for r in &obj.sections[atom.section().index()].relocs {
+                match target_of(obj, r) {
+                    Some(Target::Local(ts, off)) => {
                         h = hash(h, off);
                         // An unclassified target keeps its own identity, so
                         // atoms pointing into different data never merge.
-                        h = match class.get(&(oi, ts)) {
+                        h = match class.get(&AtomId::new(object_id, ts)) {
                             Some(&c) => hash(h, c),
-                            None => hash(hash(h, oi as u64), ts as u64),
+                            None => hash(hash(h, oi as u64), ts.index() as u64),
                         };
                     }
-                    Some((_, Target::Name(n))) => h = hash(h, n),
+                    Some(Target::Name(n)) => h = hash(h, n),
                     None => h = hash(h, 0xdead),
                 }
             }
-            next.insert((oi, si), h);
+            next.insert(atom, h);
         }
         class = next;
         let now = count(&class);
@@ -234,7 +250,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
 
     // Group by final class, then VERIFY exactly before folding anything: a
     // hash collision may cost a fold, never correctness.
-    let mut groups: FxHashMap<u64, Vec<(usize, usize)>> = FxHashMap::default();
+    let mut groups: FxHashMap<u64, Vec<AtomId>> = FxHashMap::default();
     for &a in &atoms {
         groups.entry(class[&a]).or_default().push(a);
     }
@@ -277,7 +293,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
 /// CIEs are always kept. There are two of them in a 60 KB section, so
 /// deciding which are still referenced is not worth the risk of getting it
 /// wrong.
-pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_macho_table::ObjectTable<bool>) {
+pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_ragged_table::RaggedTable<bool>) {
     for (oi, obj) in objects.iter_mut().enumerate() {
         let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
             continue;
@@ -525,7 +541,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_macho_table::Obje
 /// Worth 7.8 KB on a dead-stripped Rust link, where the same messages arrive
 /// from many objects.
 pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
-    let mut seen: FxHashMap<&[u8], (usize, usize)> = FxHashMap::default();
+    let mut seen: FxHashMap<&[u8], AtomId> = FxHashMap::default();
     let mut folds = Folds::default();
     for (oi, obj) in objects.iter().enumerate() {
         let data = obj.data;
@@ -534,12 +550,13 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
                 continue;
             }
             let bytes = &data[sec.offset as usize..sec.offset as usize + sec.size as usize];
+            let atom = AtomId::from_indices(oi, si);
             match seen.get(bytes) {
                 Some(&rep) => {
-                    folds.insert((oi, si), rep);
+                    folds.insert(atom, rep);
                 }
                 None => {
-                    seen.insert(bytes, (oi, si));
+                    seen.insert(bytes, atom);
                 }
             }
         }

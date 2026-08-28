@@ -156,7 +156,9 @@ fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]
         if output_section.zerofill {
             continue;
         }
-        for &(object_index, section_index, offset) in &output_section.parts {
+        for &(atom, offset) in &output_section.parts {
+            let object_index = atom.object().index();
+            let section_index = atom.section().index();
             let section = &objects[object_index].sections[section_index];
             let bytes = objects[object_index].section_bytes(section);
             let destination = output_section.offset as usize + offset as usize;

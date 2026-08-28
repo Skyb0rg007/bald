@@ -1,10 +1,12 @@
 use anyhow::{Result, bail};
 
 use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
+use bald_macho_atoms::AtomId;
 use bald_macho_core::Arch;
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
-use bald_macho_table::ObjectTable;
+use bald_macho_rel_symbols::OutputSymbolId;
+use bald_ragged_table::RaggedTable;
 
 use crate::{layout::Placements, reachability::Reachability};
 
@@ -15,7 +17,7 @@ pub(super) fn rewrite(
     place: &Placements,
     out: &mut [OutSect],
     out_number: &[u32],
-    symbol_map: &ObjectTable<u32>,
+    symbol_map: &RaggedTable<Option<OutputSymbolId>>,
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
@@ -23,9 +25,10 @@ pub(super) fn rewrite(
                 continue;
             };
             for relocation in &section.relocs {
-                let Some(within) =
-                    live.carved_offset(object_index, section_index, relocation.r_address as u64)
-                else {
+                let Some(within) = live.carved_offset(
+                    AtomId::from_indices(object_index, section_index),
+                    relocation.r_address as u64,
+                ) else {
                     continue;
                 };
                 let address = base + within;
@@ -88,22 +91,19 @@ fn rewrite_external(
     section: &MachoSection,
     relocation: &RelocationInfo,
     r_address: i32,
-    symbol_map: &ObjectTable<u32>,
+    symbol_map: &RaggedTable<Option<OutputSymbolId>>,
     output: &mut OutSect,
 ) -> Result<()> {
     let symbol = relocation.symbolnum() as usize;
-    let new = symbol_map[object_index]
-        .get(symbol)
-        .copied()
-        .unwrap_or(u32::MAX);
-    if new == u32::MAX {
+    let Some(new) = symbol_map[object_index].get(symbol).copied().flatten() else {
         bail!(
             "{}: relocation in ({},{}) names symbol {symbol}, which the merged object has no entry for",
             object.name,
             section.segname,
             section.sectname,
         );
-    }
+    };
+    let new = new.raw();
     if new > 0x00ff_ffff {
         bail!("-r output has more than 2^24 symbols");
     }
@@ -172,7 +172,7 @@ fn rewrite_section(
     }
     if live
         .carved_records
-        .contains_key(&(object_index, target_section_index))
+        .contains_key(&AtomId::from_indices(object_index, target_section_index))
     {
         bail!(
             "{}: a relocation in ({},{}) points into ({},{}), whose records -r removes individually",

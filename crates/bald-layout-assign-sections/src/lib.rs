@@ -321,19 +321,22 @@ fn validate_section_addresses(
 }
 
 fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
-    if !outsecs.iter().any(|section| section.flags & SHF_TLS != 0) {
+    let mut sections = outsecs
+        .iter()
+        .filter(|section| section.flags & SHF_TLS != 0);
+    let Some(first) = sections.next() else {
         return (None, 0);
-    }
+    };
     let mut tls = TlsInfo {
-        vaddr: u64::MAX,
-        offset: 0,
+        vaddr: first.addr,
+        offset: first.offset,
         filesz: 0,
         memsz: 0,
         align: 1,
     };
     let mut filesz_end = 0;
     let mut memsz_end = 0;
-    for section in outsecs.iter().filter(|s| s.flags & SHF_TLS != 0) {
+    for section in std::iter::once(first).chain(sections) {
         if section.addr < tls.vaddr {
             tls.vaddr = section.addr;
             tls.offset = section.offset;

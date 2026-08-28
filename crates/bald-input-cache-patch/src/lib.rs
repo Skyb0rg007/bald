@@ -61,7 +61,7 @@ impl PatchReloc {
 /// One drifted section to patch: copy from `data[src_off..]` of the NEW
 /// object to output offset `out_off` per `mode`.
 pub struct PatchSec {
-    pub out_off: u64,
+    pub out_off: Option<u64>,
     pub size: u64,
     pub src_off: usize,
     pub mode: PatchMode,
@@ -190,20 +190,20 @@ pub fn build_patch_file(
         // A drifted RELA table is judged by its target's verdict: a
         // resize validates the rela records pairwise (and stores the new
         // snapshot); anything else keeps rela drift fatal.
-        if (fp.rela_target[i] as usize) < nsec && !size_drift {
+        if fp.rela_target[i].is_some() && !size_drift {
             deferred_rela.push(i);
             continue;
         }
         // A drifted symtab is judged after the section verdicts: st_size
         // is the one field a body edit changes, and only for symbols
         // defined in resized sections.
-        if section == pb.symtab_idx && !size_drift {
+        if Some(section) == pb.symtab_idx && !size_drift {
             defer_symtab = true;
             continue;
         }
         // Likewise the .eh_frame: a body edit changes only its function's
         // FDE pc_range (the length). Judged after section verdicts.
-        if section == pb.eh_shndx && !size_drift {
+        if Some(section) == pb.eh_shndx && !size_drift {
             defer_eh = true;
             continue;
         }
@@ -217,7 +217,7 @@ pub fn build_patch_file(
             // irrelevant, but refresh the stored hash on commit. Size
             // drift of an unplaced section never moves the layout.
             secs.push(PatchSec {
-                out_off: u64::MAX,
+                out_off: None,
                 size: 0,
                 src_off: 0,
                 mode: PatchMode::Window {
@@ -255,7 +255,7 @@ pub fn build_patch_file(
             };
             patched[i] = true;
             secs.push(PatchSec {
-                out_off,
+                out_off: Some(out_off),
                 size: job_size,
                 src_off: sec.off,
                 mode: PatchMode::Window { windows, zero_to },
@@ -341,7 +341,7 @@ pub fn build_patch_file(
         resized[i] = true;
         patched[i] = true;
         secs.push(PatchSec {
-            out_off,
+            out_off: Some(out_off),
             size: old_size,
             src_off: sec.off,
             mode: PatchMode::Resize {
@@ -361,12 +361,12 @@ pub fn build_patch_file(
     // as a resize (the pairwise check validated the records and the new
     // snapshot replaces the old on commit). Refresh their stored hashes.
     for i in deferred_rela {
-        let target = fp.rela_target[i] as usize;
+        let target = fp.rela_target[i]?.index();
         if !resized[target] {
             return None;
         }
         secs.push(PatchSec {
-            out_off: u64::MAX,
+            out_off: None,
             size: 0,
             src_off: 0,
             mode: PatchMode::Window {
@@ -380,7 +380,7 @@ pub fn build_patch_file(
         });
     }
     if defer_symtab {
-        let i = pb.symtab_idx.index();
+        let i = pb.symtab_idx?.index();
         if !pb.incremental
             || fp.masked_symtab_hash != pb.masked_symtab_hash
             || fp.sym_sizes.len() != pb.sym_sizes.len()
@@ -440,7 +440,7 @@ pub fn build_patch_file(
         // store per-entry pwrites for the CHANGED ones.
         let mut size_field_writes = secs_symsize_commits(patch_blob_file_off, &pb, &fp);
         secs.push(PatchSec {
-            out_off: u64::MAX,
+            out_off: None,
             size: 0,
             src_off: 0,
             mode: PatchMode::FieldWrites { writes },
@@ -452,7 +452,8 @@ pub fn build_patch_file(
         symsize_commits.append(&mut size_field_writes);
     }
     if defer_eh {
-        let i = pb.eh_shndx.index();
+        let eh_shndx = pb.eh_shndx?;
+        let i = eh_shndx.index();
         let eh = fp.eh.as_ref()?;
         // The output's FDE bytes are the input's verbatim except the fields
         // the linker writes: the CIE-pointer at record+4 and every
@@ -465,7 +466,7 @@ pub fn build_patch_file(
         // applied values are position/symbol-derived quantities the stable
         // layout keeps fixed.
         if !pb.incremental
-            || eh.shndx != pb.eh_shndx
+            || eh.shndx != eh_shndx
             || eh.struct_hash != pb.eh_struct_hash
             || eh.fdes.len() != pb.fdes.len()
         {
@@ -475,7 +476,8 @@ pub fn build_patch_file(
         // Relocation identity: the .rela.eh_frame section must be
         // byte-identical to the recorded generation (its own sechash is
         // judged here, not in the main loop — RELA sections are deferred).
-        if let Some(j) = (0..nsec).find(|&j| fp.rela_target[j] as usize == i)
+        if let Some(j) =
+            (0..nsec).find(|&j| fp.rela_target[j].is_some_and(|target| target.index() == i))
             && fp.secs[j].sechash != pb.sechash[j]
         {
             return None;
@@ -502,9 +504,9 @@ pub fn build_patch_file(
             if nf.in_off != of.in_off || nf.len != of.len {
                 return None;
             }
-            if of.out_off == u64::MAX {
+            let Some(out_off) = of.out_off else {
                 continue; // not emitted (function gc'd): nothing to repair
-            }
+            };
             let (in_off, len) = (nf.in_off as usize, nf.len as usize);
             let mut windows = vec![(4usize, 8usize)]; // CIE pointer
             for &(r_off, width) in &relas {
@@ -520,7 +522,7 @@ pub fn build_patch_file(
                 windows.push((rel, rel + width as usize));
             }
             secs.push(PatchSec {
-                out_off: of.out_off,
+                out_off: Some(out_off),
                 size: len as u64,
                 src_off: sec.off + in_off,
                 mode: PatchMode::Window {
@@ -535,7 +537,7 @@ pub fn build_patch_file(
         }
         // All FDEs skipped (nothing emitted): still refresh the hashes.
         secs.push(PatchSec {
-            out_off: u64::MAX,
+            out_off: None,
             size: 0,
             src_off: 0,
             mode: PatchMode::Window {

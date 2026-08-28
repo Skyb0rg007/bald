@@ -368,17 +368,40 @@ impl GotTable {
         self.offsets[&entry]
     }
     /// Per-global byte offset of each global's `Addr` slot, indexed by global
-    /// index (`u32::MAX` where a global has no `Addr` slot). Built once from
+    /// index (`None` where a global has no `Addr` slot). Built once from
     /// the entry list so the apply pass can skip the per-relocation hash lookup
     /// for the common GOTPCREL-slot case.
-    pub fn global_addr_offsets(&self, num_globals: usize) -> Vec<u32> {
-        let mut v = vec![u32::MAX; num_globals];
+    pub fn global_addr_offsets(&self, num_globals: usize) -> Vec<Option<GotOffset>> {
+        let mut v = vec![None; num_globals];
         for (entry, off) in &self.entries {
             if let GotEntry::Addr(GotTarget::Global(g)) = entry {
-                v[g.index()] = *off as u32;
+                v[g.index()] = Some(GotOffset::new(*off));
             }
         }
         v
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GotOffset(std::num::NonZeroU32);
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<GotOffset>>()];
+
+impl GotOffset {
+    #[inline]
+    fn new(offset: u64) -> Self {
+        let offset = u32::try_from(offset).expect("GOT exceeds 4 GiB");
+        let encoded = offset
+            .checked_add(1)
+            .and_then(std::num::NonZeroU32::new)
+            .expect("GOT offset overflow");
+        Self(encoded)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0.get() - 1
     }
 }
 
@@ -770,11 +793,11 @@ pub struct Layout<'link> {
     /// immediately below it and its entries are reached at NEGATIVE offsets.
     /// Everywhere else it is `.got` itself.
     pub got_base: u64,
-    /// Per-global byte offset of each global's `Addr` GOT slot (or `u32::MAX`
-    /// when it has none), indexed by global index. Lets the apply pass resolve
+    /// Per-global byte offset of each global's `Addr` GOT slot, indexed by
+    /// global index. Lets the apply pass resolve
     /// the common GOTPCREL-slot case with a single indexed load instead of
     /// re-hashing a `GotEntry` per relocation.
-    pub got_addr_off_global: Vec<u32>,
+    pub got_addr_off_global: Vec<Option<GotOffset>>,
     pub eh: EhFrames,
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,

@@ -1,21 +1,24 @@
 use rustc_hash::FxHashMap;
 
 use bald_macho::{ARM64_RELOC_ADDEND, S_ATTR_NO_DEAD_STRIP};
+use bald_macho_atoms::{AtomId, InputSymbolId};
 use bald_macho_core::Arch;
 use bald_macho_input::MachoObject;
-use bald_macho_table::ObjectTable;
+use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;
 
 pub(super) struct Reachability {
-    pub dropped: ObjectTable<bool>,
-    pub carved_records: FxHashMap<(usize, usize), Vec<bool>>,
+    pub dropped: RaggedTable<bool>,
+    pub carved_records: FxHashMap<AtomId, Vec<bool>>,
 }
 
 impl Reachability {
-    pub fn kept_size(&self, objects: &[MachoObject], object: usize, section: usize) -> u64 {
+    pub fn kept_size(&self, objects: &[MachoObject], atom: AtomId) -> u64 {
+        let object = atom.object().index();
+        let section = atom.section().index();
         let input = &objects[object].sections[section];
-        match self.carved_records.get(&(object, section)) {
+        match self.carved_records.get(&atom) {
             Some(removed) => {
                 input.size - removed.iter().filter(|&&gone| gone).count() as u64 * CU_RECORD
             }
@@ -23,8 +26,8 @@ impl Reachability {
         }
     }
 
-    pub fn carved_offset(&self, object: usize, section: usize, offset: u64) -> Option<u64> {
-        let Some(removed) = self.carved_records.get(&(object, section)) else {
+    pub fn carved_offset(&self, atom: AtomId, offset: u64) -> Option<u64> {
+        let Some(removed) = self.carved_records.get(&atom) else {
             return Some(offset);
         };
         let record = (offset / CU_RECORD) as usize;
@@ -39,11 +42,7 @@ impl Reachability {
     }
 }
 
-pub(super) fn plan(
-    objects: &[MachoObject],
-    arch: Arch,
-    demoted: &[(usize, usize)],
-) -> Reachability {
+pub(super) fn plan(objects: &[MachoObject], arch: Arch, demoted: &[InputSymbolId]) -> Reachability {
     let mut dropped = initial_dropped(objects, demoted);
     let mut carved_records = carve_unwind_records(objects, arch, &dropped);
     while restore_referenced_atoms(objects, arch, &mut dropped, &carved_records) {
@@ -56,11 +55,11 @@ pub(super) fn plan(
     }
 }
 
-fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> ObjectTable<bool> {
+fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> RaggedTable<bool> {
     // An atom is removable only when every definition on it lost the global
     // merge. One surviving alias keeps the shared atom.
     let mut definitions =
-        ObjectTable::filled(objects.iter().map(|object| object.sections.len()), 0u32);
+        RaggedTable::filled(objects.iter().map(|object| object.sections.len()), 0u32);
     let mut lost = definitions.clone();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
@@ -76,7 +75,9 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> Objec
             }
         }
     }
-    for &(object_index, symbol_index) in demoted {
+    for &symbol_id in demoted {
+        let object_index = symbol_id.object().index();
+        let symbol_index = symbol_id.symbol().index();
         if let Some(count) = objects[object_index]
             .sym_sect
             .get(symbol_index)
@@ -85,7 +86,7 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> Objec
             *count += 1;
         }
     }
-    ObjectTable::from_fn(
+    RaggedTable::from_fn(
         objects.iter().map(|object| object.sections.len()),
         |object, section| {
             let definitions = definitions[object][section];
@@ -97,11 +98,12 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> Objec
 fn carve_unwind_records(
     objects: &[MachoObject],
     arch: Arch,
-    dropped: &ObjectTable<bool>,
-) -> FxHashMap<(usize, usize), Vec<bool>> {
+    dropped: &RaggedTable<bool>,
+) -> FxHashMap<AtomId, Vec<bool>> {
     let mut carved = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
+            let atom = AtomId::from_indices(object_index, section_index);
             if section.sectname != "__compact_unwind" || dropped[object_index][section_index] {
                 continue;
             }
@@ -124,7 +126,7 @@ fn carve_unwind_records(
                 }
             }
             if removed.contains(&true) {
-                carved.insert((object_index, section_index), removed);
+                carved.insert(atom, removed);
             }
         }
     }
@@ -134,16 +136,17 @@ fn carve_unwind_records(
 fn restore_referenced_atoms(
     objects: &[MachoObject],
     arch: Arch,
-    dropped: &mut ObjectTable<bool>,
-    carved: &FxHashMap<(usize, usize), Vec<bool>>,
+    dropped: &mut RaggedTable<bool>,
+    carved: &FxHashMap<AtomId, Vec<bool>>,
 ) -> bool {
     let mut changed = false;
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
+            let atom = AtomId::from_indices(object_index, section_index);
             if dropped[object_index][section_index] {
                 continue;
             }
-            let removed = carved.get(&(object_index, section_index));
+            let removed = carved.get(&atom);
             for relocation in &section.relocs {
                 if arch == Arch::Arm64 && relocation.r_type() == ARM64_RELOC_ADDEND
                     || relocation.is_extern()
@@ -170,17 +173,18 @@ fn restore_referenced_atoms(
 fn drop_unreferenced_lsdas(
     objects: &[MachoObject],
     arch: Arch,
-    dropped: &mut ObjectTable<bool>,
-    carved: &FxHashMap<(usize, usize), Vec<bool>>,
+    dropped: &mut RaggedTable<bool>,
+    carved: &FxHashMap<AtomId, Vec<bool>>,
 ) {
     let mut referenced =
-        ObjectTable::filled(objects.iter().map(|object| object.sections.len()), false);
+        RaggedTable::filled(objects.iter().map(|object| object.sections.len()), false);
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
+            let atom = AtomId::from_indices(object_index, section_index);
             if dropped[object_index][section_index] {
                 continue;
             }
-            let removed = carved.get(&(object_index, section_index));
+            let removed = carved.get(&atom);
             for relocation in &section.relocs {
                 if arch == Arch::Arm64 && relocation.r_type() == ARM64_RELOC_ADDEND
                     || removed.is_some_and(|removed| {

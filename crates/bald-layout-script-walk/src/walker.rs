@@ -169,8 +169,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
 
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
         let commands = &self.inputs.layout.sections.commands;
-        if let Some(Command::Output(output)) =
-            commands.get(match_cmd(commands, &self.outsecs[section].name))
+        if let Some(Command::Output(output)) = match_cmd(commands, &self.outsecs[section].name)
+            .and_then(|command| commands.get(command))
             && (output.has_fixed_addr()
                 || output.region.is_some()
                 || output.lma_region.is_some()
@@ -193,19 +193,24 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
 
-    fn place_section(&mut self, section: usize, command: usize) -> Result<()> {
+    fn place_section(&mut self, section: usize, command: Option<usize>) -> Result<()> {
         let (declared_align, vma_region) = self.place_vma(section, command)?;
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region)
     }
 
-    fn place_vma(&mut self, section: usize, command: usize) -> Result<(u64, Option<usize>)> {
+    fn place_vma(
+        &mut self,
+        section: usize,
+        command: Option<usize>,
+    ) -> Result<(u64, Option<usize>)> {
         let script = self.inputs.layout.sections;
         let mut align = self.outsecs[section].align.max(1);
         let mut declared_align = 1;
         let vma_region;
-        if let Some(Command::Output(output)) = script.commands.get(command) {
+        if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
+        {
             if let Some(address) = &output.addr {
                 self.dot = self.eval(address, self.dot)?;
                 vma_region = output
@@ -320,8 +325,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
 
-    fn write_body_symbols(&mut self, section: usize, command: usize) -> Result<()> {
-        let Some(Command::Output(output)) = self.inputs.layout.sections.commands.get(command)
+    fn write_body_symbols(&mut self, section: usize, command: Option<usize>) -> Result<()> {
+        let Some(Command::Output(output)) =
+            command.and_then(|index| self.inputs.layout.sections.commands.get(index))
         else {
             return Ok(());
         };
@@ -347,14 +353,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn place_lma(
         &mut self,
         section: usize,
-        command: usize,
+        command: Option<usize>,
         declared_align: u64,
         vma_region: Option<usize>,
     ) -> Result<()> {
         let script = self.inputs.layout.sections;
-        let output = script
-            .commands
-            .get(command)
+        let output = command
+            .and_then(|index| script.commands.get(index))
             .and_then(|command| match command {
                 Command::Output(output) => Some(output),
                 _ => None,

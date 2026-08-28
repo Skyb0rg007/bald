@@ -88,7 +88,7 @@ pub fn write(
     bald_macho_atoms::split_atoms(objects);
     let objects: &[MachoObject] = objects;
 
-    let mut merged_globals = merge_globals(objects)?;
+    let merged_globals = merge_globals(objects)?;
     let live = reachability::plan(objects, arch, merged_globals.demoted());
     let mut layout = layout::plan(objects, &live)?;
     let SymbolPlan {
@@ -97,7 +97,7 @@ pub fn write(
         sym_map,
     } = build_symbols(SymbolInputs {
         objects,
-        merged: &mut merged_globals,
+        merged: &merged_globals,
         place: &layout.place,
         out: &layout.out,
         out_number: &layout.out_number,

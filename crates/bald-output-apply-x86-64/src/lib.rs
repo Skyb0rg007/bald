@@ -44,9 +44,8 @@ fn got_addr_offset(
     let sym_idx = target.sym.index();
     if sym_idx >= obj.first_global {
         let global = resolution.file_globals[target.file.index()][sym_idx - obj.first_global];
-        let offset = layout.got_addr_off_global[global.index()];
-        if offset != u32::MAX {
-            return Ok(offset as u64);
+        if let Some(offset) = layout.got_addr_off_global[global.index()] {
+            return Ok(offset.get() as u64);
         }
     }
     let got_target = got_target(obj, resolution, target)?;

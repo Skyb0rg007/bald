@@ -275,9 +275,8 @@ pub enum Event {
     /// Run script command `i` (an assignment, an assertion, or an output
     /// section that placed nothing).
     Command(usize),
-    /// Place output section `si`; `cmd` is the script command describing it,
-    /// or usize::MAX for an orphan.
-    Section(usize, usize),
+    /// Place output section `si`; `cmd` is `None` for an orphan.
+    Section(usize, Option<usize>),
 }
 
 pub struct PassInputs<'a> {

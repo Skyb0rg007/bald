@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::num::NonZeroUsize;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
@@ -15,9 +16,8 @@ use bald_layout_types::Placement;
 #[derive(Clone, Copy)]
 pub struct Contrib<'link> {
     pub out_sec: OutputSectionId,
-    /// Which input spec of the script claimed it; ORPHAN_RANK for a section
-    /// the script never named that landed here by its ordinary output name.
-    pub rank: u32,
+    /// Which input spec claimed it, or `ContribRank::ORPHAN` when none did.
+    pub rank: ContribRank,
     /// Input section name — the sort key under SORT_BY_NAME.
     pub name: &'link [u8],
     pub section: InputSectionId,
@@ -27,8 +27,36 @@ pub struct Contrib<'link> {
     pub advance: u64,
 }
 
-/// A section no input spec claimed sorts after every spec that did.
-pub const ORPHAN_RANK: u32 = u32::MAX;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContribRank(u32);
+
+const _: [(); 4] = [(); std::mem::size_of::<ContribRank>()];
+
+impl ContribRank {
+    /// A section no script input spec claimed.
+    pub const ORPHAN: Self = Self(u32::MAX);
+
+    #[inline]
+    pub const fn named(spec: u32) -> Self {
+        assert!(spec != u32::MAX, "script input-spec rank overflow");
+        Self(spec)
+    }
+
+    #[inline]
+    pub const fn spec(self) -> Option<u32> {
+        if self.0 == u32::MAX {
+            None
+        } else {
+            Some(self.0)
+        }
+    }
+
+    #[inline]
+    pub const fn is_orphan(self) -> bool {
+        self.spec().is_none()
+    }
+}
 
 /// The constructor priority in a name like `.init_array.00101` — the sort
 /// key `SORT_BY_INIT_PRIORITY` asks for. An unsuffixed name has the default
@@ -176,19 +204,19 @@ pub fn apply_script_order(
     // than a comparison sort over every input section in the link — which on
     // a 27k-section link with ld's own script was the whole cost of binning.
     let nspecs = sc.spec_count();
-    let mut orphan_slot = vec![usize::MAX; outsecs.len()];
+    let mut orphan_slot = vec![None; outsecs.len()];
     let mut nslots = 0usize;
     for c in contribs {
-        if c.rank == ORPHAN_RANK && orphan_slot[c.out_sec.index()] == usize::MAX {
-            orphan_slot[c.out_sec.index()] = nslots;
+        if c.rank.is_orphan() && orphan_slot[c.out_sec.index()].is_none() {
             nslots += 1;
+            orphan_slot[c.out_sec.index()] = NonZeroUsize::new(nslots);
         }
     }
     let bucket = |c: &Contrib<'_>| -> usize {
-        if c.rank == ORPHAN_RANK {
-            nspecs + orphan_slot[c.out_sec.index()]
+        if c.rank.is_orphan() {
+            nspecs + orphan_slot[c.out_sec.index()].unwrap().get() - 1
         } else {
-            c.rank as usize
+            c.rank.spec().unwrap() as usize
         }
     };
     let nbuckets = nspecs + nslots;
@@ -239,7 +267,8 @@ pub fn apply_script_order(
     // unnamed sections do.
     let spec_range = |rank: u32| ends[rank as usize] as usize..ends[rank as usize + 1] as usize;
     let orphan_range = |osec: OutputSectionId| match orphan_slot.get(osec.index()) {
-        Some(&slot) if slot != usize::MAX => {
+        Some(&Some(slot)) => {
+            let slot = slot.get() - 1;
             ends[nspecs + slot] as usize..ends[nspecs + slot + 1] as usize
         }
         _ => 0..0,

@@ -71,9 +71,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
     let mut out = Vec::with_capacity(decls.len());
     for (di, d) in decls.iter().enumerate() {
         let secs = &members[di];
-        let mut vaddr = u64::MAX;
-        let mut paddr = u64::MAX;
-        let mut offset = u64::MAX;
+        let mut vaddr: Option<u64> = None;
+        let mut paddr: Option<u64> = None;
+        let mut offset: Option<u64> = None;
         let mut file_end = 0u64;
         let mut mem_end = 0u64;
         // Flags and alignment come from the sections that land in the
@@ -82,19 +82,19 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut align = 0u64;
         for &si in secs {
             let o = &outsecs[si];
-            vaddr = vaddr.min(o.addr);
-            paddr = paddr.min(o.lma);
+            vaddr = Some(vaddr.map_or(o.addr, |current| current.min(o.addr)));
+            paddr = Some(paddr.map_or(o.lma, |current| current.min(o.lma)));
             mem_end = mem_end.max(o.addr + o.size);
             if !o.is_nobits() {
-                offset = offset.min(o.offset);
+                offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
                 file_end = file_end.max(o.offset + o.size);
             }
             flags |= o.perm();
             align = align.max(o.align);
         }
-        if secs.is_empty() {
-            (vaddr, paddr, offset) = (0, 0, 0);
-        }
+        let mut vaddr = vaddr.unwrap_or(0);
+        let mut paddr = paddr.unwrap_or(0);
+        let mut offset = offset.unwrap_or(0);
         // FILEHDR/PHDRS extend the segment back over the headers, which sit
         // at the very start of the file.
         if d.filehdr || d.phdrs {
@@ -110,12 +110,6 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             offset = back;
             file_end = file_end.max(head_len);
             mem_end = mem_end.max(vaddr + head_len);
-        }
-        if offset == u64::MAX {
-            offset = 0;
-        }
-        if vaddr == u64::MAX {
-            (vaddr, paddr) = (0, 0);
         }
         if let Some(e) = &d.at {
             let env = LayoutEnv {
@@ -257,12 +251,10 @@ pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The script command describing an output section of this name, or
-/// usize::MAX when the script does not name it.
-pub fn match_cmd(cmds: &[Command], name: &[u8]) -> usize {
+/// The script command describing an output section of this name.
+pub fn match_cmd(cmds: &[Command], name: &[u8]) -> Option<usize> {
     cmds.iter()
         .position(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
-        .unwrap_or(usize::MAX)
 }
 
 /// The smallest file offset that is at least `min` and congruent to `addr`

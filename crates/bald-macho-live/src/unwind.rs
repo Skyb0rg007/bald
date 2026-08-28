@@ -1,16 +1,18 @@
 use bald_macho::RelocationInfo;
+use bald_macho_atoms::{AtomId, ObjectId, SectionId};
 use bald_macho_input::{MachoObject, MachoSection};
-use bald_macho_table::ObjectTable;
+use bald_ragged_table::RaggedTable;
 
-use crate::{Atom, graph::subtractor_type};
+use crate::graph::subtractor_type;
 
-pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec<Atom>>) {
+pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
     add_compact_unwind_edges(objects, edges);
     add_eh_frame_edges(objects, edges);
 }
 
-fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec<Atom>>) {
+fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
     for (object_index, object) in objects.iter().enumerate() {
+        let object_id = ObjectId::from_usize(object_index);
         for section in object
             .sections
             .iter()
@@ -22,14 +24,15 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec
                 let lsda =
                     relocation_at(section, offset + 24).and_then(|reloc| atom(object, reloc));
                 if let (Some(function), Some(lsda)) = (function, lsda) {
-                    edges[object_index][function].push((object_index, lsda));
+                    edges[object_index][function]
+                        .push(AtomId::new(object_id, SectionId::from_usize(lsda)));
                 }
             }
         }
     }
 }
 
-fn add_eh_frame_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec<Atom>>) {
+fn add_eh_frame_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
     for (object_index, object) in objects.iter().enumerate() {
         for section in object
             .sections
@@ -45,8 +48,9 @@ fn index_eh_frame(
     object: &MachoObject,
     object_index: usize,
     section: &MachoSection,
-    edges: &mut ObjectTable<Vec<Atom>>,
+    edges: &mut RaggedTable<Vec<AtomId>>,
 ) {
+    let object_id = ObjectId::from_usize(object_index);
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
     for entry in bald_eh_frame_read::records(bytes) {
@@ -66,7 +70,8 @@ fn index_eh_frame(
                         .get(other)
                         .is_some_and(|section| section.sectname == "__gcc_except_tab")
                     {
-                        edges[object_index][function].push((object_index, other));
+                        edges[object_index][function]
+                            .push(AtomId::new(object_id, SectionId::from_usize(other)));
                     }
                 }
             }

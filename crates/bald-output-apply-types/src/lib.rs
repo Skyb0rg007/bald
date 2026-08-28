@@ -77,7 +77,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub got: &'a GotTable,
     pub got_addr: u64,
     pub got_base: u64,
-    pub got_addr_off_global: &'a [u32],
+    pub got_addr_off_global: &'a [Option<bald_layout_types::GotOffset>],
     pub tp_addr: u64,
     pub tls_vaddr: u64,
     pub shared: bool,

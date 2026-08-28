@@ -339,12 +339,11 @@ pub fn patch_output(
     use bald_input_cache_patch::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
-            if sec.out_off == u64::MAX && !matches!(sec.mode, PatchMode::FieldWrites { .. }) {
-                continue; // drift in a section the output does not contain
-            }
-            let off = sec.out_off as usize;
             match &sec.mode {
                 PatchMode::Window { windows, zero_to } => {
+                    let Some(off) = sec.out_off.map(|offset| offset as usize) else {
+                        continue; // drift in a section the output does not contain
+                    };
                     let size = sec.size as usize;
                     let zero_to = *zero_to as usize;
                     if off.checked_add(size).is_none_or(|e| e > out_len)
@@ -383,6 +382,9 @@ pub fn patch_output(
                     transplants,
                     ..
                 } => {
+                    let Some(off) = sec.out_off.map(|offset| offset as usize) else {
+                        continue; // drift in a section the output does not contain
+                    };
                     let (old_size, new_size, slot) =
                         (sec.size as usize, *new_size as usize, *slot as usize);
                     if off.checked_add(slot).is_none_or(|e| e > out_len)

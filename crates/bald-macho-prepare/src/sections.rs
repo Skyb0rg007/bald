@@ -1,4 +1,4 @@
-use bald_macho_atoms::Folds;
+use bald_macho_atoms::{AtomId, Folds};
 use bald_macho_core::{MachoOpts, MachoPlacements, OutSec, Placement, align_up};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
@@ -20,9 +20,11 @@ pub fn merge(
     let mut output_index = FxHashMap::default();
     let mut placements =
         MachoPlacements::filled(objects.iter().map(|object| object.sections.len()), None);
-    for (object_index, section_index) in visit {
+    for atom in visit {
+        let object_index = atom.object().index();
+        let section_index = atom.section().index();
         let section = &objects[object_index].sections[section_index];
-        if should_skip(section, folds, live, object_index, section_index) {
+        if should_skip(section, folds, live, atom) {
             continue;
         }
         let key = (section.segname.clone(), section.sectname.clone());
@@ -48,7 +50,7 @@ pub fn merge(
             & (bald_macho::S_ATTR_PURE_INSTRUCTIONS | bald_macho::S_ATTR_SOME_INSTRUCTIONS);
         out.size = align_up(out.size, 1u64 << section.align_pow2);
         let offset = out.size;
-        out.parts.push((object_index, section_index, offset));
+        out.parts.push((atom, offset));
         out.size += section.size;
         placements[object_index][section_index] = Some(Placement {
             out_sec: index,
@@ -56,7 +58,8 @@ pub fn merge(
         });
     }
     for (&atom, &representative) in folds {
-        placements[atom.0][atom.1] = placements[representative.0][representative.1];
+        placements[atom.object().index()][atom.section().index()] =
+            placements[representative.object().index()][representative.section().index()];
     }
     Plan { output, placements }
 }
@@ -65,24 +68,23 @@ fn should_skip(
     section: &bald_macho_input::MachoSection,
     folds: &Folds,
     live: Option<&LiveSections>,
-    object: usize,
-    index: usize,
+    atom: AtomId,
 ) -> bool {
     section.segname == "__LD"
         || section.sectname == "__compact_unwind"
         || section.segname == "__LLVM"
         || section.segname == "__DWARF"
-        || folds.contains_key(&(object, index))
-        || live.is_some_and(|sections| !sections[object][index])
+        || folds.contains_key(&atom)
+        || live.is_some_and(|sections| !sections[atom.object().index()][atom.section().index()])
 }
 
-fn visit_order(opts: &MachoOpts<'_>, objects: &[MachoObject]) -> Vec<(usize, usize)> {
+fn visit_order(opts: &MachoOpts<'_>, objects: &[MachoObject]) -> Vec<AtomId> {
     let default = || {
         objects
             .iter()
             .enumerate()
             .flat_map(|(object, input)| {
-                (0..input.sections.len()).map(move |section| (object, section))
+                (0..input.sections.len()).map(move |section| AtomId::from_indices(object, section))
             })
             .collect()
     };
@@ -110,15 +112,17 @@ fn visit_order(opts: &MachoOpts<'_>, objects: &[MachoObject]) -> Vec<(usize, usi
         }
         for section in 0..object.sections.len() {
             match best.get(&section) {
-                Some(&section_rank) => ranked.push((section_rank, object_index, section)),
-                None => rest.push((object_index, section)),
+                Some(&section_rank) => {
+                    ranked.push((section_rank, AtomId::from_indices(object_index, section)))
+                }
+                None => rest.push(AtomId::from_indices(object_index, section)),
             }
         }
     }
     ranked.sort_unstable();
     ranked
         .into_iter()
-        .map(|(_, object, section)| (object, section))
+        .map(|(_, atom)| atom)
         .chain(rest)
         .collect()
 }

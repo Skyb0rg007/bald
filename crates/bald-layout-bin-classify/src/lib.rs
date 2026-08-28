@@ -14,7 +14,7 @@ use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     incremental_pad_eligible, incremental_slot, is_placed, name_irrelevant_type, output_name_from,
 };
-use bald_layout_bin_script::ORPHAN_RANK;
+use bald_layout_bin_script::ContribRank;
 use bald_layout_merge_types::align_up;
 use bald_layout_types::Deletions;
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
@@ -46,10 +46,10 @@ pub enum SecClass {
 #[derive(Clone, Copy)]
 pub struct Chunk<'link> {
     pub name: &'link [u8],
-    /// The script input spec that claimed these sections; ORPHAN_RANK when
+    /// The script input spec that claimed these sections; `ORPHAN` when
     /// no script did. Chunks split on it so one output section's
     /// contributions can be replayed in the script's order.
-    pub rank: u32,
+    pub rank: ContribRank,
     /// sh_flags of the file's first contributor (creation flags for get_sec).
     pub first_flags: u64,
     /// OR of SHF_WRITE|SHF_EXECINSTR over all contributors.
@@ -142,8 +142,8 @@ pub struct PreFile<'link> {
     pub stack_exec: bool,
     /// Distinct (output name, script spec rank) pairs of this file, in
     /// first-use order; `PreSec::Place` entries index it. Without a script
-    /// every rank is ORPHAN_RANK and this is just the names.
-    pub names: &'link [(&'link [u8], u32)],
+    /// every rank is `ORPHAN` and this is just the names.
+    pub names: &'link [(&'link [u8], ContribRank)],
     /// Init/fini-array contributors. GC pins these sections by name, so a
     /// list built before the mark remains valid afterwards.
     pub priority_secs: &'link [SectionId],
@@ -314,7 +314,7 @@ fn prepass_file<'link>(
     let mut link_order_secs: Vec<SectionId> = Vec::new();
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
-    let mut onames: Vec<(&'link [u8], u32)> = Vec::new();
+    let mut onames: Vec<(&'link [u8], ContribRank)> = Vec::new();
     let mut script_names = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // These types are never placed, and their names are deliberately
@@ -380,10 +380,11 @@ fn prepass_file<'link>(
             PreSec::EhFrame
         } else {
             let (oname, rank) = match placed {
-                Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                    (retain_script_name(storage, &mut script_names, name), rank)
-                }
-                _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
+                Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                    retain_script_name(storage, &mut script_names, name),
+                    ContribRank::named(rank),
+                ),
+                _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
             };
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
@@ -420,8 +421,12 @@ fn prepass_file<'link>(
         }
         active_n += 1;
     }
-    let names: &'link [(&'link [u8], u32)] = {
-        let m = arena_slice(storage, onames.len(), (b"" as &'link [u8], ORPHAN_RANK));
+    let names: &'link [(&'link [u8], ContribRank)] = {
+        let m = arena_slice(
+            storage,
+            onames.len(),
+            (b"" as &'link [u8], ContribRank::ORPHAN),
+        );
         m.copy_from_slice(&onames);
         &*m
     };
@@ -530,9 +535,9 @@ pub fn pack_file<'link>(
                         .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
                     {
                         Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                            (aligned_copy(storage, name), rank)
+                            (aligned_copy(storage, name), ContribRank::named(rank))
                         }
-                        _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
+                        _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
                     }
                 } else {
                     names[ni as usize]
@@ -736,10 +741,11 @@ pub fn classify_file<'link>(
             continue;
         }
         let (name, rank) = match placed {
-            Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                (retain_script_name(storage, &mut script_names, name), rank)
-            }
-            _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
+            Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                retain_script_name(storage, &mut script_names, name),
+                ContribRank::named(rank),
+            ),
+            _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
         };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
             priority_secs.push(SectionId::from_usize(shndx));

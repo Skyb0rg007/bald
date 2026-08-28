@@ -296,7 +296,7 @@ impl<'a> CoffObject<'a> {
                     RELOC_SIZE,
                 ) else {
                     bail!(
-                        "{name}: section {i} relocation table is out of bounds in the {:#x}-byte object",
+                        "{name}: section {i} relocation table extends past the end of the {:#x}-byte object",
                         data.len()
                     );
                 };

@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use bald_macho::{
     S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
 };
+use bald_macho_atoms::AtomId;
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
@@ -56,7 +57,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                 }
                 // A folded atom shares its representative's bytes and must not
                 // schedule a second writer for that range.
-                if folds.contains_key(&(object_index, section_index)) {
+                if folds.contains_key(&AtomId::from_indices(object_index, section_index)) {
                     continue;
                 }
                 jobs.push((object_index, section_index, placement));

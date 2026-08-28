@@ -1,15 +1,14 @@
 use bald_macho::{N_NO_DEAD_STRIP, S_ATTR_NO_DEAD_STRIP};
+use bald_macho_atoms::AtomId;
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
-
-use crate::Atom;
 
 pub fn collect(
     objects: &[MachoObject],
     candidates: &[Vec<u8>],
     keep_all_globals: bool,
-    definitions: &FxHashMap<&[u8], Vec<Atom>>,
-) -> Vec<Atom> {
+    definitions: &FxHashMap<&[u8], Vec<AtomId>>,
+) -> Vec<AtomId> {
     let mut roots = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
         roots.extend(
@@ -18,7 +17,7 @@ pub fn collect(
                 .iter()
                 .enumerate()
                 .filter(|(_, section)| is_root(section))
-                .map(|(section, _)| (object_index, section)),
+                .map(|(section, _)| AtomId::from_indices(object_index, section)),
         );
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
@@ -28,7 +27,7 @@ pub fn collect(
             let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
             let section = object.sym_sect[symbol_index] as usize;
             if (pinned || exported) && section < object.sections.len() {
-                roots.push((object_index, section));
+                roots.push(AtomId::from_indices(object_index, section));
             }
         }
     }

@@ -2,14 +2,16 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_macho::SECTION_TYPE;
+use bald_macho_atoms::{AtomId, Folds};
 use bald_macho_core::align_up;
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::OutSect;
+use bald_ragged_table::RaggedTable;
 
 use crate::reachability::Reachability;
 
 const CU_RECORD: usize = 32;
-pub(super) type Placements = Vec<Vec<Option<(usize, u64)>>>;
+pub(super) type Placements = RaggedTable<Option<(usize, u64)>>;
 
 pub(super) struct LayoutPlan {
     pub out: Vec<OutSect>,
@@ -40,20 +42,15 @@ pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<Layou
 
 type Binned = (Vec<OutSect>, Placements, FxHashMap<String, usize>);
 
-fn bin_sections(
-    objects: &[MachoObject],
-    live: &Reachability,
-    folds: &FxHashMap<(usize, usize), (usize, usize)>,
-) -> Result<Binned> {
+fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> Result<Binned> {
     let mut out = Vec::new();
     let mut by_name = FxHashMap::default();
     let mut segment_order = FxHashMap::default();
-    let mut place: Placements = Vec::with_capacity(objects.len());
+    let mut place = Placements::filled(objects.iter().map(|object| object.sections.len()), None);
     for (object_index, object) in objects.iter().enumerate() {
-        let mut object_place = Vec::with_capacity(object.sections.len());
         for (section_index, section) in object.sections.iter().enumerate() {
+            let atom = AtomId::from_indices(object_index, section_index);
             if live.dropped[object_index][section_index] || section.segname == "__DWARF" {
-                object_place.push(None);
                 continue;
             }
             let key = (section.segname.clone(), section.sectname.clone());
@@ -94,27 +91,24 @@ fn bin_sections(
 
             // Literal sections may reuse the representative's already assigned
             // placement when both output identity and alignment agree.
-            if let Some(&(representative_object, representative_section)) =
-                folds.get(&(object_index, section_index))
+            if let Some(&representative) =
+                folds.get(&AtomId::from_indices(object_index, section_index))
             {
-                let representative = if representative_object == object_index {
-                    object_place.get(representative_section).copied().flatten()
-                } else {
-                    place[representative_object][representative_section]
-                };
+                let representative_object = representative.object().index();
+                let representative_section = representative.section().index();
+                let representative = place[representative_object][representative_section];
                 if let Some((index, offset)) = representative
                     && index == output_index
                     && offset % (1u64 << section.align_pow2) == 0
                 {
-                    object_place.push(Some((index, offset)));
+                    place[object_index][section_index] = Some((index, offset));
                     continue;
                 }
             }
             let offset = align_up(output.size, 1u64 << section.align_pow2);
-            output.size = offset + live.kept_size(objects, object_index, section_index);
-            object_place.push(Some((output_index, offset)));
+            output.size = offset + live.kept_size(objects, atom);
+            place[object_index][section_index] = Some((output_index, offset));
         }
-        place.push(object_place);
     }
     Ok((out, place, segment_order))
 }
@@ -173,6 +167,7 @@ fn copy_contents(
 ) {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
+            let atom = AtomId::from_indices(object_index, section_index);
             let Some((output_index, offset)) = place[object_index][section_index] else {
                 continue;
             };
@@ -181,7 +176,7 @@ fn copy_contents(
             }
             let bytes = object.section_bytes(section);
             let destination = offset as usize;
-            let Some(removed) = live.carved_records.get(&(object_index, section_index)) else {
+            let Some(removed) = live.carved_records.get(&atom) else {
                 out[output_index].bytes[destination..destination + bytes.len()]
                     .copy_from_slice(bytes);
                 continue;

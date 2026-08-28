@@ -237,7 +237,7 @@ fn relax_layout<'link>(
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
-    let mut prev_total = usize::MAX;
+    let mut prev_total = None;
     for _ in 0..16 {
         let layout = build(
             diagnostics,
@@ -256,10 +256,10 @@ fn relax_layout<'link>(
         }
         // Guard against a pathological oscillation (should never happen —
         // deletions grow monotonically).
-        if total == prev_total && total == dels.deletion_count() {
+        if prev_total == Some(total) && total == dels.deletion_count() {
             return Ok(layout);
         }
-        prev_total = total;
+        prev_total = Some(total);
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.

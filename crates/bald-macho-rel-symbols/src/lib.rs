@@ -2,31 +2,55 @@
 
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
+use std::num::NonZeroU32;
 
 use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
+use bald_macho_atoms::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
-use bald_macho_table::ObjectTable;
+use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;
 
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OutputSymbolId(NonZeroU32);
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<OutputSymbolId>>()];
+
+impl OutputSymbolId {
+    #[inline]
+    fn from_index(index: usize) -> Self {
+        let index = u32::try_from(index).expect("too many Mach-O output symbols");
+        let encoded = index
+            .checked_add(1)
+            .and_then(NonZeroU32::new)
+            .expect("Mach-O output symbol index overflow");
+        Self(encoded)
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0.get() - 1
+    }
+}
+
 struct Global {
     name: Vec<u8>,
-    def: Option<(usize, usize)>,
+    def: Option<InputSymbolId>,
     def_weak: bool,
     common: Option<(u64, u32)>,
     weak_ref: bool,
-    out_index: u32,
 }
 
 pub struct MergedGlobals<'a> {
     globals: Vec<Global>,
     global_of: FxHashMap<&'a [u8], usize>,
-    demoted: Vec<(usize, usize)>,
+    demoted: Vec<InputSymbolId>,
 }
 
 impl MergedGlobals<'_> {
-    pub fn demoted(&self) -> &[(usize, usize)] {
+    pub fn demoted(&self) -> &[InputSymbolId] {
         &self.demoted
     }
 }
@@ -38,7 +62,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
     // Weak definitions that LOST the merge — every reference now goes to the
     // winner, so nothing names their bodies. Which atoms those bodies are is
     // decided below; most are then left out of the output entirely.
-    let mut demoted: Vec<(usize, usize)> = Vec::new();
+    let mut demoted: Vec<InputSymbolId> = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() {
@@ -57,7 +81,6 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
                         def_weak: false,
                         common: None,
                         weak_ref: true,
-                        out_index: 0,
                     });
                     global_of.insert(name, globals.len() - 1);
                     globals.len() - 1
@@ -77,26 +100,27 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
             } else {
                 // A definition: N_SECT, N_ABS or N_INDR.
                 let weak = sym.is_weak_def();
+                let definition = InputSymbolId::from_indices(oi, si);
                 match g.def {
                     None => {
-                        g.def = Some((oi, si));
+                        g.def = Some(definition);
                         g.def_weak = weak;
                     }
-                    Some((pi, prev)) => match (g.def_weak, weak) {
+                    Some(previous) => match (g.def_weak, weak) {
                         // A strong definition replaces the weak one already
                         // held, which becomes the loser.
                         (true, false) => {
-                            demoted.push((pi, prev));
-                            g.def = Some((oi, si));
+                            demoted.push(previous);
+                            g.def = Some(definition);
                             g.def_weak = false;
                         }
                         // Any weak definition arriving second loses, whether
                         // what it met was weak or strong.
-                        (_, true) => demoted.push((oi, si)),
+                        (_, true) => demoted.push(definition),
                         (false, false) => bail!(
                             "duplicate symbol '{}' in {} and {}",
                             String::from_utf8_lossy(name),
-                            objects[pi].name,
+                            objects[previous.object().index()].name,
                             obj.name,
                         ),
                     },
@@ -114,17 +138,17 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
 
 pub struct SymbolInputs<'a, 'names> {
     pub objects: &'a [MachoObject<'a>],
-    pub merged: &'a mut MergedGlobals<'names>,
-    pub place: &'a [Vec<Option<(usize, u64)>>],
+    pub merged: &'a MergedGlobals<'names>,
+    pub place: &'a RaggedTable<Option<(usize, u64)>>,
     pub out: &'a [OutSect],
     pub out_number: &'a [u32],
-    pub carve: &'a FxHashMap<(usize, usize), Vec<bool>>,
+    pub carve: &'a FxHashMap<AtomId, Vec<bool>>,
 }
 
 pub struct SymbolPlan {
     pub strtab: Strtab,
     pub syms: Vec<Nlist64>,
-    pub sym_map: ObjectTable<u32>,
+    pub sym_map: RaggedTable<Option<OutputSymbolId>>,
 }
 
 pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
@@ -136,11 +160,11 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
         out_number,
         carve,
     } = inputs;
-    let globals = &mut merged.globals;
+    let globals = &merged.globals;
     let global_of = &merged.global_of;
     let demoted = &merged.demoted;
     let carved_off = |oi: usize, si: usize, off: u64| -> Option<u64> {
-        let Some(rm) = carve.get(&(oi, si)) else {
+        let Some(rm) = carve.get(&AtomId::from_indices(oi, si)) else {
             return Some(off);
         };
         let rec = (off / CU_RECORD) as usize;
@@ -158,9 +182,8 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
     // indirect in an object to describe — but the grouping costs nothing.)
     let mut strtab = Strtab::new();
     let mut syms: Vec<Nlist64> = Vec::new();
-    // sym_map[obj][sym] = output index, or u32::MAX for a dropped symbol.
-    let mut sym_map =
-        ObjectTable::filled(objects.iter().map(|object| object.symbols.len()), u32::MAX);
+    // Each surviving input symbol maps to its output symbol identity.
+    let mut sym_map = RaggedTable::filled(objects.iter().map(|object| object.symbols.len()), None);
 
     // Where a defined symbol lands: its output section number and value.
     let located = |oi: usize, si: usize, sym: &Nlist64| -> Option<(u8, u64)> {
@@ -200,7 +223,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 // (N_INDR without N_EXT) has no meaning to a later link.
                 _ => continue,
             }
-            sym_map[oi][si] = syms.len() as u32;
+            sym_map[oi][si] = Some(OutputSymbolId::from_index(syms.len()));
             syms.push(n);
         }
     }
@@ -215,7 +238,9 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
     // winner, which is what makes these bodies dead in the first place.
     // `located` returns None for the ones that were left out, which is how
     // they are skipped here.
-    for &(oi, si) in demoted {
+    for &symbol_id in demoted {
+        let oi = symbol_id.object().index();
+        let si = symbol_id.symbol().index();
         let sym = &objects[oi].symbols[si];
         let Some((sect, value)) = located(oi, si, sym) else {
             continue;
@@ -231,11 +256,13 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
         });
     }
 
-    for g in globals.iter_mut() {
-        g.out_index = syms.len() as u32;
+    let first_global = syms.len();
+    for g in globals.iter() {
         let strx = strtab.intern(&g.name);
         let n = match g.def {
-            Some((oi, si)) => {
+            Some(symbol_id) => {
+                let oi = symbol_id.object().index();
+                let si = symbol_id.symbol().index();
                 let sym = &objects[oi].symbols[si];
                 let mut n = *sym;
                 n.n_strx = strx;
@@ -289,8 +316,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
         };
         syms.push(n);
     }
-    // Now that every global has an output index, point each object's external
-    // symbols at the merged entry.
+    // Point each object's external symbols at the merged global entry.
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() {
@@ -301,7 +327,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 continue;
             }
             if let Some(&gi) = global_of.get(name) {
-                sym_map[oi][si] = globals[gi].out_index;
+                sym_map[oi][si] = Some(OutputSymbolId::from_index(first_global + gi));
             }
         }
     }

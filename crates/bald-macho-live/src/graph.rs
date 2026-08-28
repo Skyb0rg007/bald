@@ -1,14 +1,15 @@
 use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
+use bald_macho_atoms::{AtomId, ObjectId, SectionId};
 use bald_macho_input::MachoObject;
-use bald_macho_table::ObjectTable;
+use bald_ragged_table::RaggedTable;
 use rustc_hash::FxHashMap;
 
-use crate::{Atom, unwind};
+use crate::unwind;
 
-pub type Definitions<'a> = FxHashMap<&'a [u8], Vec<Atom>>;
-type Edges = ObjectTable<Vec<Atom>>;
+pub type Definitions<'a> = FxHashMap<&'a [u8], Vec<AtomId>>;
+type Edges = RaggedTable<Vec<AtomId>>;
 
 pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
     let mut definitions = FxHashMap::default();
@@ -22,7 +23,7 @@ pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
                 definitions
                     .entry(object.sym_name(symbol))
                     .or_insert_with(Vec::new)
-                    .push((object_index, section));
+                    .push(AtomId::from_indices(object_index, section));
             }
         }
     }
@@ -30,7 +31,7 @@ pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
 }
 
 pub fn build(objects: &[MachoObject], definitions: &Definitions<'_>) -> Edges {
-    let mut edges = ObjectTable::from_fn(
+    let mut edges = RaggedTable::from_fn(
         objects.iter().map(|object| object.sections.len()),
         |_, _| Vec::new(),
     );
@@ -62,7 +63,7 @@ fn add_eh_frame_dependencies(
     object: &MachoObject,
     definitions: &Definitions<'_>,
     section: &bald_macho_input::MachoSection,
-    dependencies: &mut Vec<Atom>,
+    dependencies: &mut Vec<AtomId>,
 ) {
     let subtractor = subtractor_type(object);
     let mut index = 0;
@@ -81,7 +82,7 @@ fn add_compact_unwind_dependencies(
     object: &MachoObject,
     definitions: &Definitions<'_>,
     section: &bald_macho_input::MachoSection,
-    dependencies: &mut Vec<Atom>,
+    dependencies: &mut Vec<AtomId>,
 ) {
     for reloc in &section.relocs {
         if !(reloc.r_address as u64).is_multiple_of(32) {
@@ -95,8 +96,9 @@ fn add_section_dependencies(
     object_index: usize,
     definitions: &Definitions<'_>,
     relocations: &[RelocationInfo],
-    dependencies: &mut Vec<Atom>,
+    dependencies: &mut Vec<AtomId>,
 ) {
+    let object_id = ObjectId::from_usize(object_index);
     for reloc in relocations {
         if reloc.is_extern() {
             let Some(symbol) = object.symbols.get(reloc.symbolnum() as usize) else {
@@ -106,7 +108,10 @@ fn add_section_dependencies(
                 && let Some(&section) = object.sym_sect.get(reloc.symbolnum() as usize)
                 && (section as usize) < object.sections.len()
             {
-                dependencies.push((object_index, section as usize));
+                dependencies.push(AtomId::new(
+                    object_id,
+                    SectionId::from_usize(section as usize),
+                ));
             }
             if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
                 dependencies.extend(atoms.iter().copied());
@@ -114,7 +119,7 @@ fn add_section_dependencies(
         } else if let Some(section) = (reloc.symbolnum() as usize).checked_sub(1)
             && section < object.sections.len()
         {
-            dependencies.push((object_index, section));
+            dependencies.push(AtomId::new(object_id, SectionId::from_usize(section)));
         }
     }
 }
@@ -123,7 +128,7 @@ fn add_named_target(
     object: &MachoObject,
     definitions: &Definitions<'_>,
     reloc: &RelocationInfo,
-    dependencies: &mut Vec<Atom>,
+    dependencies: &mut Vec<AtomId>,
 ) {
     if !reloc.is_extern() {
         return;

@@ -1,0 +1,128 @@
+//! Flat storage for tables whose rows have different lengths.
+
+use std::ops::{Index, IndexMut};
+
+/// A rectangular-in-ownership, ragged-in-shape table.
+///
+/// All entries share one allocation. `starts` preserves each row's natural
+/// length, while indexing remains `table[row][column]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RaggedTable<T> {
+    starts: Box<[usize]>,
+    entries: Vec<T>,
+}
+
+impl<T> RaggedTable<T> {
+    pub fn from_fn(
+        lengths: impl IntoIterator<Item = usize>,
+        mut create: impl FnMut(usize, usize) -> T,
+    ) -> Self {
+        let lengths: Vec<usize> = lengths.into_iter().collect();
+        let total = lengths.iter().sum();
+        let mut starts = Vec::with_capacity(lengths.len() + 1);
+        let mut entries = Vec::with_capacity(total);
+        for (row, length) in lengths.into_iter().enumerate() {
+            starts.push(entries.len());
+            entries.extend((0..length).map(|column| create(row, column)));
+        }
+        starts.push(entries.len());
+        Self {
+            starts: starts.into_boxed_slice(),
+            entries,
+        }
+    }
+
+    #[inline]
+    pub fn row_count(&self) -> usize {
+        self.starts.len().saturating_sub(1)
+    }
+
+    #[inline]
+    pub fn get(&self, row: usize) -> Option<&[T]> {
+        (row < self.row_count()).then(|| self.row(row))
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, row: usize) -> Option<&mut [T]> {
+        (row < self.row_count()).then(|| self.row_mut(row))
+    }
+
+    #[inline]
+    pub fn row(&self, row: usize) -> &[T] {
+        &self.entries[self.starts[row]..self.starts[row + 1]]
+    }
+
+    #[inline]
+    pub fn row_mut(&mut self, row: usize) -> &mut [T] {
+        let range = self.starts[row]..self.starts[row + 1];
+        &mut self.entries[range]
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &[T]> {
+        (0..self.row_count()).map(|row| self.row(row))
+    }
+
+    #[inline]
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut [T]> {
+        self.starts
+            .windows(2)
+            .map(|range| range[1] - range[0])
+            .scan(self.entries.as_mut_slice(), |remaining, length| {
+                let slice = std::mem::take(remaining);
+                let (row, rest) = slice.split_at_mut(length);
+                *remaining = rest;
+                Some(row)
+            })
+    }
+}
+
+impl<T: Clone> RaggedTable<T> {
+    pub fn filled(lengths: impl IntoIterator<Item = usize>, value: T) -> Self {
+        Self::from_fn(lengths, |_, _| value.clone())
+    }
+}
+
+impl<T> Index<usize> for RaggedTable<T> {
+    type Output = [T];
+
+    #[inline]
+    fn index(&self, row: usize) -> &Self::Output {
+        self.row(row)
+    }
+}
+
+impl<T> IndexMut<usize> for RaggedTable<T> {
+    #[inline]
+    fn index_mut(&mut self, row: usize) -> &mut Self::Output {
+        self.row_mut(row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_ragged_shape_in_one_allocation() {
+        let mut table = RaggedTable::from_fn([2, 0, 3], |row, column| row * 10 + column);
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(&table[0], &[0, 1]);
+        assert!(table[1].is_empty());
+        assert_eq!(&table[2], &[20, 21, 22]);
+        table[2][1] = 99;
+        assert_eq!(
+            table.iter().collect::<Vec<_>>(),
+            vec![&[0, 1][..], &[][..], &[20, 99, 22][..]]
+        );
+    }
+
+    #[test]
+    fn mutable_iteration_keeps_rows_disjoint() {
+        let mut table = RaggedTable::filled([2, 1], false);
+        for row in table.iter_mut() {
+            row.fill(true);
+        }
+        assert_eq!(table, RaggedTable::filled([2, 1], true));
+    }
+}

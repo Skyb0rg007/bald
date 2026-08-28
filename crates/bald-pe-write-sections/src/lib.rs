@@ -203,9 +203,9 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // and shift every later contribution. Also retain the descriptor and IAT
     // ranges for the PE data directories written below.
     let traditional_import = if let Some(&idata_out) = out_index.get(b".idata".as_slice()) {
-        let mut dir_start = u64::MAX;
+        let mut dir_start: Option<u64> = None;
         let mut descriptors_end = 0u64;
-        let mut null_start = u64::MAX;
+        let mut null_start: Option<u64> = None;
         let mut null_end = 0u64;
         for (oi, object) in objects.iter().enumerate() {
             for (si, section) in object.sections.iter().enumerate() {
@@ -223,7 +223,8 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                             size
                         );
                     }
-                    dir_start = dir_start.min(placement.off);
+                    dir_start =
+                        Some(dir_start.map_or(placement.off, |start| start.min(placement.off)));
                     descriptors_end = descriptors_end.max(placement.off + size);
                 } else if name == b".idata$3" && size > 0 {
                     if object.section_data(section).iter().any(|&byte| byte != 0) {
@@ -232,16 +233,15 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                             object.name
                         );
                     }
-                    null_start = null_start.min(placement.off);
+                    null_start =
+                        Some(null_start.map_or(placement.off, |start| start.min(placement.off)));
                     null_end = null_end.max(placement.off + size);
                 }
             }
         }
 
-        if dir_start == u64::MAX {
-            None
-        } else {
-            if null_start == u64::MAX {
+        if let Some(dir_start) = dir_start {
+            if null_start.is_none() {
                 for (oi, object) in objects.iter().enumerate() {
                     for (si, section) in object.sections.iter().enumerate() {
                         let placement = &mut placements[oi][si];
@@ -261,11 +261,13 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                     .size
                     .checked_add(20)
                     .context("traditional import layout exceeds 64 bits")?;
-            } else if null_start < descriptors_end || null_end - null_start < 20 {
+            } else if null_start
+                .is_some_and(|start| start < descriptors_end || null_end - start < 20)
+            {
                 bail!("traditional import table has an invalid null-descriptor contribution");
             }
 
-            let mut iat_start = u64::MAX;
+            let mut iat_start: Option<u64> = None;
             let mut iat_end = 0u64;
             for (oi, object) in objects.iter().enumerate() {
                 for (si, section) in object.sections.iter().enumerate() {
@@ -276,14 +278,14 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                         && object.section_name(section) == b".idata$5"
                         && size > 0
                     {
-                        iat_start = iat_start.min(placement.off);
+                        iat_start =
+                            Some(iat_start.map_or(placement.off, |start| start.min(placement.off)));
                         iat_end = iat_end.max(placement.off + size);
                     }
                 }
             }
-            if iat_start == u64::MAX {
-                bail!("traditional import table has descriptors but no IAT contributions");
-            }
+            let iat_start = iat_start
+                .context("traditional import table has descriptors but no IAT contributions")?;
             Some(TraditionalImportPlan {
                 out: idata_out,
                 dir_off: dir_start,
@@ -294,6 +296,8 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 iat_off: iat_start,
                 iat_size: iat_end - iat_start,
             })
+        } else {
+            None
         }
     } else {
         None
