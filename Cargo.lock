@@ -223,6 +223,7 @@ name = "bald-coff"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-coff-archive",
  "bytemuck",
 ]

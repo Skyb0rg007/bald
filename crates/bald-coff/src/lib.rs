@@ -145,13 +145,12 @@ pub struct Symbol {
 }
 
 impl Symbol {
-    fn from_bytes(b: &[u8]) -> Symbol {
-        let g32 = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    fn from_bytes(b: &[u8; SYMBOL_SIZE]) -> Symbol {
         Symbol {
             name_raw: b[0..8].try_into().unwrap(),
-            value: g32(8),
-            section_number: i16::from_le_bytes([b[12], b[13]]),
-            sym_type: u16::from_le_bytes([b[14], b[15]]),
+            value: bald_binary_read::read_u32_le(b, 8).unwrap(),
+            section_number: bald_binary_read::read_i16_le(b, 12).unwrap(),
+            sym_type: bald_binary_read::read_u16_le(b, 14).unwrap(),
             storage_class: b[16],
             aux_count: b[17],
         }
@@ -195,7 +194,8 @@ impl<'a> CoffObject<'a> {
         // slice is aligned for the type, and this one need not be — a COFF
         // object inside an archive starts at whatever offset the member header
         // left it at, not a 4-byte boundary.
-        let header: FileHeader = bytemuck::pod_read_unaligned(&data[..20]);
+        let header: FileHeader = bald_binary_read::pod(data, 0)
+            .with_context(|| format!("{name}: too small for a COFF header"))?;
         if !matches!(
             header.machine,
             IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
@@ -208,17 +208,15 @@ impl<'a> CoffObject<'a> {
             .checked_add(header.size_of_optional_header as usize)
             .context("COFF section-header offset overflow")?;
         let nsec = header.number_of_sections as usize;
-        let section_headers_end = nsec
-            .checked_mul(40)
-            .and_then(|size| sec_off.checked_add(size))
-            .context("COFF section-header size overflow")?;
-        if section_headers_end > data.len() {
+        let Some(section_headers_end) =
+            bald_binary_read::array_end(data, sec_off, nsec, std::mem::size_of::<SectionHeader>())
+        else {
             bail!(
                 "{name}: {} section headers at {sec_off:#x} exceed the {:#x}-byte object",
                 nsec,
                 data.len()
             );
-        }
+        };
         let mut sections = Vec::with_capacity(nsec);
         for i in 0..nsec {
             let o = sec_off + i * 40;
@@ -226,10 +224,8 @@ impl<'a> CoffObject<'a> {
             // size_of_optional_header, so `o` lands wherever that field says —
             // an odd value made `from_bytes` panic on alignment rather than
             // report a bad object.
-            let sh: SectionHeader = bytemuck::pod_read_unaligned(
-                data.get(o..o + 40)
-                    .with_context(|| format!("{name}: truncated section header {i}"))?,
-            );
+            let sh: SectionHeader = bald_binary_read::pod(data, o)
+                .with_context(|| format!("{name}: truncated section header {i}"))?;
             // A section that claims raw data must actually have it in the file.
             // `section_data` already fails soft (an out-of-range slice yields
             // &[]), but LAYOUT reserves size_of_raw_data whether the bytes
@@ -247,10 +243,13 @@ impl<'a> CoffObject<'a> {
                         sh.size_of_raw_data
                     );
                 }
-                let end = (sh.pointer_to_raw_data as usize)
-                    .checked_add(sh.size_of_raw_data as usize)
-                    .context("COFF section raw-data size overflow")?;
-                if end > data.len() {
+                if bald_binary_read::range_end(
+                    data,
+                    sh.pointer_to_raw_data as usize,
+                    sh.size_of_raw_data as usize,
+                )
+                .is_none()
+                {
                     bail!(
                         "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
                         sh.size_of_raw_data,
@@ -275,13 +274,10 @@ impl<'a> CoffObject<'a> {
                 }
                 let table_entries = if extended_relocations {
                     let first_start = sh.pointer_to_relocations as usize;
-                    let first_end = first_start
-                        .checked_add(RELOC_SIZE)
-                        .context("COFF extended relocation-count offset overflow")?;
-                    let first = data.get(first_start..first_end).with_context(|| {
-                        format!("{name}: section {i} has a truncated extended relocation count")
-                    })?;
-                    let count = u32::from_le_bytes(first[..4].try_into().unwrap()) as usize;
+                    let count =
+                        bald_binary_read::read_u32_le(data, first_start).with_context(|| {
+                            format!("{name}: section {i} has a truncated extended relocation count")
+                        })? as usize;
                     // The stored count includes the synthetic first entry;
                     // therefore 0x10000 means exactly 0xffff real relocations.
                     if count <= u16::MAX as usize {
@@ -293,19 +289,18 @@ impl<'a> CoffObject<'a> {
                 } else {
                     sh.number_of_relocations as usize
                 };
-                let reloc_end = (sh.pointer_to_relocations as usize)
-                    .checked_add(
-                        table_entries
-                            .checked_mul(RELOC_SIZE)
-                            .context("COFF relocation-table size overflow")?,
-                    )
-                    .context("COFF relocation-table size overflow")?;
-                if reloc_end > data.len() {
+                let Some(reloc_end) = bald_binary_read::array_end(
+                    data,
+                    sh.pointer_to_relocations as usize,
+                    table_entries,
+                    RELOC_SIZE,
+                ) else {
                     bail!(
-                        "{name}: section {i} relocation table ends at {reloc_end:#x}, past the {:#x}-byte object",
+                        "{name}: section {i} relocation table is out of bounds in the {:#x}-byte object",
                         data.len()
                     );
-                }
+                };
+                debug_assert!(reloc_end <= data.len());
             }
             sections.push(sh);
         }
@@ -315,37 +310,30 @@ impl<'a> CoffObject<'a> {
         if nsym != 0 && (symtab == 0 || symtab < section_headers_end) {
             bail!("{name}: invalid COFF symbol-table offset {symtab:#x}");
         }
-        let string_table_off = nsym
-            .checked_mul(SYMBOL_SIZE)
-            .and_then(|size| symtab.checked_add(size))
-            .context("COFF symbol-table size overflow")?;
-        if nsym != 0 && string_table_off > data.len() {
+        let string_table_off = if nsym == 0 {
+            symtab
+        } else if let Some(end) = bald_binary_read::array_end(data, symtab, nsym, SYMBOL_SIZE) {
+            end
+        } else {
             bail!(
-                "{name}: symbol table ends at {string_table_off:#x}, past the {:#x}-byte object",
+                "{name}: symbol table is out of bounds in the {:#x}-byte object",
                 data.len()
             );
-        }
+        };
         let has_long_section_name = sections.iter().any(|section| section.name[0] == b'/');
         let string_table_end = if nsym != 0 || symtab != 0 || has_long_section_name {
-            let header_end = string_table_off
-                .checked_add(4)
-                .context("COFF string-table header offset overflow")?;
-            let size_bytes = data
-                .get(string_table_off..header_end)
-                .with_context(|| format!("{name}: missing COFF string-table header"))?;
-            let size = u32::from_le_bytes(size_bytes.try_into().unwrap()) as usize;
+            let size = bald_binary_read::read_u32_le(data, string_table_off)
+                .with_context(|| format!("{name}: missing COFF string-table header"))?
+                as usize;
             if size < 4 {
                 bail!("{name}: invalid COFF string-table size {size}");
             }
-            let end = string_table_off
-                .checked_add(size)
-                .context("COFF string-table size overflow")?;
-            if end > data.len() {
+            let Some(end) = bald_binary_read::range_end(data, string_table_off, size) else {
                 bail!(
-                    "{name}: string table ends at {end:#x}, past the {:#x}-byte object",
+                    "{name}: string table is out of bounds in the {:#x}-byte object",
                     data.len()
                 );
-            }
+            };
             end
         } else {
             string_table_off
@@ -358,10 +346,9 @@ impl<'a> CoffObject<'a> {
         let mut i = 0;
         while i < nsym {
             let o = symtab + i * SYMBOL_SIZE;
-            let raw = data
-                .get(o..o + SYMBOL_SIZE)
+            let raw: [u8; SYMBOL_SIZE] = bald_binary_read::pod(data, o)
                 .with_context(|| format!("{name}: truncated symbol {i}"))?;
-            let sym = Symbol::from_bytes(raw);
+            let sym = Symbol::from_bytes(&raw);
             let naux = sym.aux_count as usize;
             let next = i
                 .checked_add(1 + naux)
@@ -373,7 +360,7 @@ impl<'a> CoffObject<'a> {
                 );
             }
             if sym.name_raw[..4] == [0, 0, 0, 0] {
-                let offset = u32::from_le_bytes(sym.name_raw[4..].try_into().unwrap()) as usize;
+                let offset = bald_binary_read::read_u32_le(&sym.name_raw, 4).unwrap() as usize;
                 validate_string_offset(
                     &name,
                     data,
@@ -388,11 +375,8 @@ impl<'a> CoffObject<'a> {
             let mut first_aux = None;
             for a in 0..naux {
                 let ao = symtab + (i + 1 + a) * SYMBOL_SIZE;
-                let ar: [u8; SYMBOL_SIZE] = data
-                    .get(ao..ao + SYMBOL_SIZE)
-                    .with_context(|| format!("{name}: truncated aux record for symbol {i}"))?
-                    .try_into()
-                    .unwrap();
+                let ar: [u8; SYMBOL_SIZE] = bald_binary_read::pod(data, ao)
+                    .with_context(|| format!("{name}: truncated aux record for symbol {i}"))?;
                 if a == 0 {
                     first_aux = Some(ar);
                 }
@@ -447,7 +431,7 @@ impl<'a> CoffObject<'a> {
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
         if raw[0] == 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0 {
-            let off = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
+            let off = bald_binary_read::read_u32_le(raw, 4).unwrap() as usize;
             self.string_at(self.string_table_off + off)
         } else {
             let end = raw.iter().position(|&c| c == 0).unwrap_or(8);
@@ -465,7 +449,7 @@ impl<'a> CoffObject<'a> {
             return None;
         }
         let aux = self.aux.get(index)?.as_ref()?;
-        Some(u32::from_le_bytes(aux[..4].try_into().unwrap()))
+        bald_binary_read::read_u32_le(aux, 0)
     }
 
     /// A section's name (same encoding: inline, or `/<decimal>` string offset).
@@ -498,9 +482,7 @@ impl<'a> CoffObject<'a> {
         }
         let o = sh.pointer_to_raw_data as usize;
         let n = sh.size_of_raw_data as usize;
-        o.checked_add(n)
-            .and_then(|end| self.data.get(o..end))
-            .unwrap_or(&[])
+        bald_binary_read::slice(self.data, o, n).unwrap_or(&[])
     }
 
     /// MSVC linker options embedded in `.drectve` sections, in input order.
@@ -579,15 +561,13 @@ impl<'a> CoffObject<'a> {
         let count = if sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0 {
             // `parse` validated the sentinel and the complete table. Its count
             // includes itself, but callers must see only real relocations.
-            let Some(end) = base.checked_add(RELOC_SIZE) else {
+            let Some(end) = bald_binary_read::range_end(self.data, base, RELOC_SIZE) else {
                 return Vec::new();
             };
-            let Some(first) = self.data.get(base..end) else {
-                return Vec::new();
-            };
+            let first = &self.data[base..end];
             base = end;
             let Some(count) =
-                (u32::from_le_bytes(first[..4].try_into().unwrap()) as usize).checked_sub(1)
+                (bald_binary_read::read_u32_le(first, 0).unwrap() as usize).checked_sub(1)
             else {
                 return Vec::new();
             };
@@ -595,24 +575,15 @@ impl<'a> CoffObject<'a> {
         } else {
             sh.number_of_relocations as usize
         };
+        let Some(end) = bald_binary_read::array_end(self.data, base, count, RELOC_SIZE) else {
+            return Vec::new();
+        };
         let mut v = Vec::with_capacity(count);
-        for i in 0..count {
-            let Some(o) = i
-                .checked_mul(RELOC_SIZE)
-                .and_then(|offset| base.checked_add(offset))
-            else {
-                break;
-            };
-            let Some(end) = o.checked_add(RELOC_SIZE) else {
-                break;
-            };
-            let Some(b) = self.data.get(o..end) else {
-                break;
-            };
+        for b in self.data[base..end].chunks_exact(RELOC_SIZE) {
             v.push(Reloc {
-                virtual_address: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-                symbol_index: u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
-                rtype: u16::from_le_bytes([b[8], b[9]]),
+                virtual_address: bald_binary_read::read_u32_le(b, 0).unwrap(),
+                symbol_index: bald_binary_read::read_u32_le(b, 4).unwrap(),
+                rtype: bald_binary_read::read_u16_le(b, 8).unwrap(),
             });
         }
         v
@@ -735,8 +706,8 @@ fn validate_string_offset(
 pub fn is_coff(data: &[u8]) -> bool {
     data.len() >= 20
         && matches!(
-            u16::from_le_bytes([data[0], data[1]]),
-            IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+            bald_binary_read::read_u16_le(data, 0),
+            Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64)
         )
 }
 
