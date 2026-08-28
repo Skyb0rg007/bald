@@ -251,15 +251,54 @@ fn format_cpu_list(cpus: &[usize]) -> String {
 /// Early dispatch used when lto-wrapper invokes `MAKE`. It must run before
 /// argument parsing or pool creation: in wrapper mode Bald edits GCC's
 /// generated temporary makefile and immediately execs the real make.
-pub fn maybe_run_gcc_make_wrapper() {
+pub fn maybe_run_gcc_make_wrapper() -> Result<(), GccMakeWrapperError> {
     #[cfg(target_os = "linux")]
     if let Some(config) = bald_env::gcc_make_wrapper() {
-        run_gcc_make_wrapper(config);
+        return run_gcc_make_wrapper(config);
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub enum GccMakeWrapperError {
+    MissingRealMake,
+    Exec {
+        executable: std::ffi::OsString,
+        source: std::io::Error,
+    },
+}
+
+impl GccMakeWrapperError {
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Self::MissingRealMake => 126,
+            Self::Exec { .. } => 127,
+        }
+    }
+}
+
+impl std::fmt::Display for GccMakeWrapperError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingRealMake => formatter.write_str("missing internal make path"),
+            Self::Exec { executable, source } => {
+                write!(formatter, "cannot exec make {executable:?}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for GccMakeWrapperError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::MissingRealMake => None,
+            Self::Exec { source, .. } => Some(source),
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
-fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> ! {
+fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> Result<(), GccMakeWrapperError> {
     use std::os::unix::process::CommandExt;
 
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -282,11 +321,8 @@ fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> ! {
             );
         }
     }
-    let Some(real) = config.real() else {
-        eprintln!("bald: missing internal make path");
-        std::process::exit(126);
-    };
-    let err = std::process::Command::new(real)
+    let real = config.real().ok_or(GccMakeWrapperError::MissingRealMake)?;
+    let source = std::process::Command::new(real)
         .args(argv)
         .env("MAKE", real)
         .env_remove(GCC_MAKE_WRAPPER)
@@ -294,8 +330,10 @@ fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> ! {
         .env_remove(GCC_MAKE_CRITICAL_CPUS)
         .env_remove(GCC_MAKE_OTHER_CPUS)
         .exec();
-    eprintln!("bald: cannot exec make {real:?}: {err}");
-    std::process::exit(127);
+    Err(GccMakeWrapperError::Exec {
+        executable: real.to_owned(),
+        source,
+    })
 }
 
 /// A long LTRANS tail is not enough to justify taking a complete LLC away

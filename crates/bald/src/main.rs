@@ -14,7 +14,10 @@ static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
 use anyhow::Result;
 fn main() {
-    bald_gcc_lto_route::maybe_run_gcc_make_wrapper();
+    if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
+        eprintln!("bald: {error}");
+        std::process::exit(error.exit_code());
+    }
     let timing_start = std::time::Instant::now();
     // glibc serves every allocation past 128KB with a fresh mmap and
     // munmaps it on free — each table the link builds is faulted in page by
