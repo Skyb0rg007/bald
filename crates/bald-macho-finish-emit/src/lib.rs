@@ -1,11 +1,11 @@
 //! Emit Mach-O symbol/linkedit tables, load commands, UUID, signature, and file.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_macho::INDIRECT_SYMBOL_LOCAL;
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
-use bald_macho_core::{Arch, Def, MachoOpts, MachoPlacements, OutSec, SegOut, align_u32, align_up};
+use bald_macho_core::{Arch, Def, MachoOpts, MachoPlacements, OutSec, SegOut, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest, write_executable};
@@ -193,7 +193,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         stubs_section,
         got_section,
         tlvp_section,
-    });
+    })?;
     assign_indirect_starts(
         &mut sections,
         stubs_section,
@@ -201,7 +201,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         tlvp_section,
         stub_names.len(),
         got_names.len() + local_got_names.len(),
-    );
+    )?;
 
     let symbol_bytes: &[u8] = bytemuck::cast_slice(&nlists);
     let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
@@ -215,9 +215,25 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         indirect: indirect_bytes,
         strtab: &strtab,
     };
-    let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output);
-    image.resize(layout.file_end as usize, 0);
-    layout.write(&mut image, &payload);
+    let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output)?;
+    let file_end = usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
+    image.resize(file_end, 0);
+    layout.write(&mut image, &payload)?;
+
+    let rebase_size = u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
+    let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
+    let export_size = u32::try_from(export.len()).context("Mach-O exports exceed 4 GiB")?;
+    let chained_size =
+        u32::try_from(chained_fixups.len()).context("Mach-O chained fixups exceed 4 GiB")?;
+    let function_starts_size =
+        u32::try_from(function_starts.len()).context("Mach-O function starts exceed 4 GiB")?;
+    let symbol_count = u32::try_from(nlists.len()).context("Mach-O symbol count exceeds u32")?;
+    let undefined_count =
+        u32::try_from(import_symbols.len()).context("Mach-O undefined-symbol count exceeds u32")?;
+    let indirect_count =
+        u32::try_from(indirect.len()).context("Mach-O indirect-symbol count exceeds u32")?;
+    let string_table_size =
+        u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
 
     let linkedit_vmaddr = data_vmaddr + data_vmsize;
     let commands = CommandInputs {
@@ -260,24 +276,24 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         },
         linkedit: CommandLinkedit {
             rebase_off: layout.rebase,
-            rebase_size: rebase.len() as u32,
+            rebase_size,
             bind_off: layout.bind,
-            bind_size: bind.len() as u32,
+            bind_size,
             export_off: layout.export,
-            export_size: export.len() as u32,
+            export_size,
             chained_off: layout.chained,
-            chained_size: chained_fixups.len() as u32,
+            chained_size,
             func_starts_off: layout.function_starts,
-            func_starts_size: function_starts.len() as u32,
+            func_starts_size: function_starts_size,
             symoff: layout.symtab,
-            nsyms: nlists.len() as u32,
+            nsyms: symbol_count,
             nlocal,
             ndef,
-            nundef: import_symbols.len() as u32,
+            nundef: undefined_count,
             indirect_off: layout.indirect,
-            nindirect: indirect.len() as u32,
+            nindirect: indirect_count,
             stroff: layout.strtab,
-            strsize: strtab.len() as u32,
+            strsize: string_table_size,
             code_sig_off: layout.code_signature,
             code_sig_size: layout.code_signature_size,
         },
@@ -289,18 +305,36 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         &text_sections,
         &data_sections,
     );
-    write_uuid(&mut image, layout.code_signature);
+    let code_signature = usize::try_from(layout.code_signature)
+        .context("Mach-O code-signature offset exceeds usize")?;
+    write_uuid(&mut image, code_signature)?;
     phase("macho-commands");
 
     let signature = bald_macho_sign::build(
         &layout.signature_identifier,
-        &image[..layout.code_signature as usize],
-        layout.code_signature as u64,
+        image
+            .get(..code_signature)
+            .context("Mach-O code-signature offset exceeds the image")?,
+        u64::from(layout.code_signature),
         0,
         text_filesize,
         !dylib,
     );
-    image[layout.code_signature as usize..][..signature.len()].copy_from_slice(&signature);
+    let planned_signature_size = usize::try_from(layout.code_signature_size)
+        .context("Mach-O code-signature size exceeds usize")?;
+    if signature.len() != planned_signature_size {
+        anyhow::bail!(
+            "Mach-O code-signature plan reserved {planned_signature_size} bytes, but the signer produced {}",
+            signature.len()
+        );
+    }
+    let signature_end = code_signature
+        .checked_add(signature.len())
+        .context("Mach-O code-signature range overflows usize")?;
+    image
+        .get_mut(code_signature..signature_end)
+        .context("Mach-O code signature exceeds the image")?
+        .copy_from_slice(&signature);
     phase("macho-sign");
     write_executable(output, &image)?;
     phase("macho-write");
@@ -319,7 +353,7 @@ struct IndirectInputs<'a> {
     tlvp_section: Option<usize>,
 }
 
-fn build_indirect_symbols(input: IndirectInputs<'_>) -> Vec<u32> {
+fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
     let IndirectInputs {
         import_index,
         stub_names,
@@ -333,10 +367,22 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Vec<u32> {
     } = input;
     let mut indirect = Vec::new();
     if stubs_section.is_some() {
-        indirect.extend(stub_names.iter().map(|name| import_index[name]));
+        for name in stub_names {
+            indirect.push(
+                *import_index
+                    .get(name)
+                    .context("Mach-O stub has no symbol-table import index")?,
+            );
+        }
     }
     if got_section.is_some() {
-        indirect.extend(got_names.iter().map(|name| import_index[name]));
+        for name in got_names {
+            indirect.push(
+                *import_index
+                    .get(name)
+                    .context("Mach-O GOT entry has no symbol-table import index")?,
+            );
+        }
         indirect.extend(std::iter::repeat_n(
             INDIRECT_SYMBOL_LOCAL,
             local_got_names.len(),
@@ -354,7 +400,7 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Vec<u32> {
             }
         }
     }
-    indirect
+    Ok(indirect)
 }
 
 fn assign_indirect_starts(
@@ -364,19 +410,33 @@ fn assign_indirect_starts(
     tlvp: Option<usize>,
     stub_count: usize,
     got_count: usize,
-) {
+) -> Result<()> {
     let mut cursor = 0u32;
     if let Some(section) = stubs {
-        sections[section].reserved1 = cursor;
-        cursor += stub_count as u32;
+        sections
+            .get_mut(section)
+            .context("Mach-O stubs reference a missing output section")?
+            .reserved1 = cursor;
+        cursor = cursor
+            .checked_add(u32::try_from(stub_count).context("too many Mach-O stubs")?)
+            .context("Mach-O indirect-symbol index overflows u32")?;
     }
     if let Some(section) = got {
-        sections[section].reserved1 = cursor;
-        cursor += got_count as u32;
+        sections
+            .get_mut(section)
+            .context("Mach-O GOT references a missing output section")?
+            .reserved1 = cursor;
+        cursor = cursor
+            .checked_add(u32::try_from(got_count).context("too many Mach-O GOT entries")?)
+            .context("Mach-O indirect-symbol index overflows u32")?;
     }
     if let Some(section) = tlvp {
-        sections[section].reserved1 = cursor;
+        sections
+            .get_mut(section)
+            .context("Mach-O TLVP table references a missing output section")?
+            .reserved1 = cursor;
     }
+    Ok(())
 }
 
 struct LinkeditLayout {
@@ -407,7 +467,7 @@ struct LinkeditPayload<'a> {
 }
 
 impl LinkeditLayout {
-    fn new(fileoff: u64, payload: &LinkeditPayload<'_>, output: &Path) -> Self {
+    fn new(fileoff: u64, payload: &LinkeditPayload<'_>, output: &Path) -> Result<Self> {
         let LinkeditPayload {
             rebase,
             bind,
@@ -418,25 +478,44 @@ impl LinkeditLayout {
             indirect,
             strtab,
         } = payload;
-        let rebase_offset = fileoff as u32;
-        let bind_offset = rebase_offset + rebase.len() as u32;
-        let chained_offset = bind_offset + bind.len() as u32;
-        let export_offset = chained_offset + chained.len() as u32;
-        let function_starts_offset = export_offset + export.len() as u32;
-        let symtab_offset = function_starts_offset + function_starts.len() as u32;
-        let indirect_offset = symtab_offset + symtab.len() as u32;
-        let strtab_offset = indirect_offset + indirect.len() as u32;
+        let add_payload = |offset: u32, bytes: &[u8], name: &str| -> Result<u32> {
+            offset
+                .checked_add(
+                    u32::try_from(bytes.len())
+                        .with_context(|| format!("Mach-O {name} payload exceeds 4 GiB"))?,
+                )
+                .with_context(|| format!("Mach-O {name} offset exceeds u32"))
+        };
+        let rebase_offset =
+            u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
+        let bind_offset = add_payload(rebase_offset, rebase, "rebase")?;
+        let chained_offset = add_payload(bind_offset, bind, "bind")?;
+        let export_offset = add_payload(chained_offset, chained, "chained-fixup")?;
+        let function_starts_offset = add_payload(export_offset, export, "export")?;
+        let symtab_offset =
+            add_payload(function_starts_offset, function_starts, "function-starts")?;
+        let indirect_offset = add_payload(symtab_offset, symtab, "symbol-table")?;
+        let strtab_offset = add_payload(indirect_offset, indirect, "indirect-symbol")?;
         let signature_identifier = output
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("a.out")
             .to_string();
-        let code_signature = align_u32(strtab_offset + strtab.len() as u32, 16);
-        let slots = bald_macho_sign::n_code_slots(code_signature as u64);
-        let code_signature_size =
-            bald_macho_sign::signature_size(&signature_identifier, slots) as u32;
-        let file_end = code_signature as u64 + code_signature_size as u64;
-        Self {
+        let string_end = add_payload(strtab_offset, strtab, "string-table")?;
+        let code_signature = string_end
+            .checked_add(15)
+            .map(|offset| offset & !15)
+            .context("Mach-O code-signature offset exceeds u32")?;
+        let slots = bald_macho_sign::n_code_slots(u64::from(code_signature));
+        let code_signature_size = u32::try_from(bald_macho_sign::signature_size(
+            &signature_identifier,
+            slots,
+        ))
+        .context("Mach-O code signature exceeds 4 GiB")?;
+        let file_end = u64::from(code_signature)
+            .checked_add(u64::from(code_signature_size))
+            .context("Mach-O file size overflows u64")?;
+        Ok(Self {
             rebase: rebase_offset,
             bind: bind_offset,
             chained: chained_offset,
@@ -447,13 +526,15 @@ impl LinkeditLayout {
             strtab: strtab_offset,
             code_signature,
             code_signature_size,
-            linkedit_size: file_end - fileoff,
+            linkedit_size: file_end
+                .checked_sub(fileoff)
+                .context("Mach-O __LINKEDIT end precedes its start")?,
             file_end,
             signature_identifier,
-        }
+        })
     }
 
-    fn write(&self, output: &mut [u8], payload: &LinkeditPayload<'_>) {
+    fn write(&self, output: &mut [u8], payload: &LinkeditPayload<'_>) -> Result<()> {
         let LinkeditPayload {
             rebase,
             bind,
@@ -474,19 +555,111 @@ impl LinkeditLayout {
             (self.indirect, indirect),
             (self.strtab, strtab),
         ] {
-            output[offset as usize..][..bytes.len()].copy_from_slice(bytes);
+            let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
+            let end = start
+                .checked_add(bytes.len())
+                .context("Mach-O linkedit range overflows usize")?;
+            output
+                .get_mut(start..end)
+                .context("Mach-O linkedit payload exceeds the image")?
+                .copy_from_slice(bytes);
         }
+        Ok(())
     }
 }
 
-fn write_uuid(output: &mut [u8], code_signature: u32) {
+fn write_uuid(output: &mut [u8], code_signature: usize) -> Result<()> {
     let Some(offset) = find_uuid_field(output) else {
-        return;
+        return Ok(());
     };
-    let digest = image_digest(&output[..code_signature as usize]);
+    let digest = image_digest(
+        output
+            .get(..code_signature)
+            .context("Mach-O code-signature offset exceeds the image")?,
+    );
     let mut uuid = [0u8; 16];
     uuid.copy_from_slice(&digest[..16]);
     uuid[6] = (uuid[6] & 0x0f) | 0x40;
     uuid[8] = (uuid[8] & 0x3f) | 0x80;
-    output[offset..offset + 16].copy_from_slice(&uuid);
+    let end = offset
+        .checked_add(16)
+        .context("Mach-O UUID range overflows usize")?;
+    output
+        .get_mut(offset..end)
+        .context("Mach-O UUID field exceeds the image")?
+        .copy_from_slice(&uuid);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload<'a>(bytes: &'a [u8]) -> LinkeditPayload<'a> {
+        LinkeditPayload {
+            rebase: bytes,
+            bind: &[],
+            chained: &[],
+            export: &[],
+            function_starts: &[],
+            symtab: &[],
+            indirect: &[],
+            strtab: &[],
+        }
+    }
+
+    #[test]
+    fn linkedit_layout_rejects_unencodable_offsets() {
+        let error = LinkeditLayout::new(u64::from(u32::MAX) + 1, &payload(&[]), Path::new("a.out"))
+            .err()
+            .expect("oversized __LINKEDIT offset should fail");
+        assert!(error.to_string().contains("offset exceeds u32"), "{error}");
+
+        let error = LinkeditLayout::new(u64::from(u32::MAX), &payload(&[0]), Path::new("a.out"))
+            .err()
+            .expect("overflowing __LINKEDIT payload should fail");
+        assert!(
+            error.to_string().contains("rebase offset exceeds u32"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn linkedit_writer_checks_the_output_range() {
+        let data = [1, 2, 3, 4];
+        let layout = LinkeditLayout::new(0, &payload(&data), Path::new("a.out")).unwrap();
+        let error = layout.write(&mut [0; 2], &payload(&data)).unwrap_err();
+        assert!(error.to_string().contains("exceeds the image"), "{error}");
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn indirect_symbol_starts_reject_u32_overflow() {
+        let mut sections = [OutSec {
+            segname: "__TEXT".to_string(),
+            sectname: "__stubs".to_string(),
+            flags: 0,
+            align_pow2: 0,
+            size: 0,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        }];
+        let error = assign_indirect_starts(
+            &mut sections,
+            Some(0),
+            None,
+            None,
+            usize::try_from(u64::from(u32::MAX) + 1).unwrap(),
+            0,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("too many Mach-O stubs"),
+            "{error}"
+        );
+    }
 }
