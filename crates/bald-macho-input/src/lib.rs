@@ -9,13 +9,19 @@ use anyhow::{Context, Result, bail};
 use std::path::Path;
 
 use bald_macho::{
-    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, DyldInfoCommand, DylibCommand, LC_DYLD_INFO,
-    LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64,
-    LC_SYMTAB, LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR,
-    LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
-    LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_MAGIC_64, MH_OBJECT,
-    MachHeader64, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL,
-    S_ZEROFILL, SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, name16,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
+    ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
+    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
+    CPU_TYPE_ARM64, DyldInfoCommand, DylibCommand, LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB,
+    LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, LOH_ARM64_ADRP_ADD,
+    LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR,
+    LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR,
+    LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, Nlist64,
+    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL, SECTION_TYPE,
+    Section64, SegmentCommand64, SymtabCommand, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
+    X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
+    X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
 use bald_macho_fat::{fat_slice, is_fat};
 
@@ -34,6 +40,87 @@ fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
 fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) -> Result<usize> {
     bald_binary_read::array_end(data, off, count, size)
         .with_context(|| format!("{what}: array out of range in Mach-O object"))
+}
+
+fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
+    let declared = u64::try_from(relocation.field_width()).expect("Mach-O field width fits u64");
+    let required = if is_arm64 {
+        match relocation.r_type() {
+            ARM64_RELOC_ADDEND => return Ok(0),
+            ARM64_RELOC_AUTHENTICATED_POINTER => 8,
+            ARM64_RELOC_BRANCH26
+            | ARM64_RELOC_PAGE21
+            | ARM64_RELOC_PAGEOFF12
+            | ARM64_RELOC_GOT_LOAD_PAGE21
+            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+            | ARM64_RELOC_TLVP_LOAD_PAGE21
+            | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => 4,
+            ARM64_RELOC_POINTER_TO_GOT => {
+                if relocation.pcrel() {
+                    4
+                } else {
+                    8
+                }
+            }
+            ARM64_RELOC_SUBTRACTOR if matches!(declared, 4 | 8) => declared,
+            ARM64_RELOC_SUBTRACTOR => bail!("ARM64 SUBTRACTOR width {declared} is unsupported"),
+            _ => declared,
+        }
+    } else {
+        match relocation.r_type() {
+            X86_64_RELOC_BRANCH
+            | X86_64_RELOC_SIGNED
+            | X86_64_RELOC_SIGNED_1
+            | X86_64_RELOC_SIGNED_2
+            | X86_64_RELOC_SIGNED_4
+            | X86_64_RELOC_GOT
+            | X86_64_RELOC_GOT_LOAD
+            | X86_64_RELOC_TLV => 4,
+            _ => declared,
+        }
+    };
+    if declared != required {
+        bail!(
+            "relocation type {} declares a {declared}-byte field but requires {required} bytes",
+            relocation.r_type()
+        );
+    }
+    Ok(required)
+}
+
+fn validate_relocation_pair(
+    name: &str,
+    is_arm64: bool,
+    relocs: &[RelocationInfo],
+    index: usize,
+) -> Result<()> {
+    let relocation = relocs[index];
+    let addend = is_arm64 && relocation.r_type() == ARM64_RELOC_ADDEND;
+    let subtractor = if is_arm64 {
+        relocation.r_type() == ARM64_RELOC_SUBTRACTOR
+    } else {
+        relocation.r_type() == bald_macho::X86_64_RELOC_SUBTRACTOR
+    };
+    if !addend && !subtractor {
+        return Ok(());
+    }
+    let Some(next) = relocs.get(index + 1) else {
+        bail!("{name}: paired relocation at index {index} has no following relocation");
+    };
+    let valid_type = if addend {
+        next.r_type() != ARM64_RELOC_ADDEND
+    } else if is_arm64 {
+        next.r_type() == ARM64_RELOC_UNSIGNED
+    } else {
+        next.r_type() == bald_macho::X86_64_RELOC_UNSIGNED
+    };
+    if !valid_type
+        || next.r_address != relocation.r_address
+        || (subtractor && next.field_width() != relocation.field_width())
+    {
+        bail!("{name}: invalid paired relocation at index {index}");
+    }
+    Ok(())
 }
 
 pub struct MachoSection {
@@ -152,7 +239,8 @@ impl MachoObject<'_> {
             return &[];
         }
         let start = sec.offset as usize;
-        &self.data[start..start + sec.size as usize]
+        let size = usize::try_from(sec.size).expect("validated Mach-O section size fits in memory");
+        &self.data[start..start + size]
     }
 }
 
@@ -359,8 +447,15 @@ fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
         }
         *budget -= 1;
         let mut pos = node;
-        let term_size = read_uleb(blob, &mut pos) as usize;
-        let after_term = pos + term_size;
+        let Ok(term_size) = usize::try_from(read_uleb(blob, &mut pos)) else {
+            return;
+        };
+        let Some(after_term) = pos
+            .checked_add(term_size)
+            .filter(|&after_term| after_term <= blob.len())
+        else {
+            return;
+        };
         if term_size > 0 {
             // A full name ends here (skip re-exports for now, which carry a
             // different flags encoding; a plain export is enough for imports).
@@ -378,9 +473,14 @@ fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
             while p < blob.len() && blob[p] != 0 {
                 p += 1;
             }
+            if p == blob.len() {
+                return;
+            }
             let edge = &blob[start..p];
             p += 1; // skip NUL
-            let child = read_uleb(blob, &mut p) as usize;
+            let Ok(child) = usize::try_from(read_uleb(blob, &mut p)) else {
+                return;
+            };
             let mut np = prefix.to_vec();
             np.extend_from_slice(edge);
             walk(blob, child, &np, out, depth + 1, budget);
@@ -449,13 +549,9 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL
                     );
                     if !zerofill && sc.size != 0 {
-                        array_bounds(
-                            data,
-                            sc.offset as usize,
-                            sc.size as usize,
-                            1,
-                            "section data",
-                        )?;
+                        let size = usize::try_from(sc.size)
+                            .with_context(|| format!("{name}: section size exceeds memory"))?;
+                        array_bounds(data, sc.offset as usize, size, 1, "section data")?;
                     }
                     let segname = name16(&sc.segname)
                         .with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
@@ -550,7 +646,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                     if count > 64 {
                         bail!("too many arguments in linker optimization hint");
                     }
-                    let count = count as usize;
+                    let count = usize::try_from(count).expect("LOH argument count is at most 64");
                     let mut args = [0u64; 3];
                     for index in 0..count {
                         let value = read_uleb(&mut pos)?;
@@ -601,8 +697,8 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     // relocation's symbolnum indexes `symbols`, a non-extern one names a
     // 1-based section. The relocation-application fast paths index these
     // without bounds checks, so a malformed object must be rejected now.
-    let nsyms = symbols.len() as u32;
-    let nsects = sections.len() as u32;
+    let nsyms = u32::try_from(symbols.len()).context("too many Mach-O symbols")?;
+    let nsects = u32::try_from(sections.len()).context("too many Mach-O sections")?;
     // A symbol defined in a section names it via n_sect (1-based); the layout
     // indexes `sections`/`placements` by n_sect-1, so it must be in range.
     for sym in &symbols {
@@ -612,13 +708,28 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     }
     let is_arm64 = hdr.cputype == CPU_TYPE_ARM64;
     for sec in &sections {
-        for r in &sec.relocs {
-            // r_address is the patch site's offset within this section; keeping
-            // it in range bounds the output write offset (out_base + r_address)
-            // the apply pass computes.
-            if (r.r_address as u64) >= sec.size {
+        if sec.is_zerofill() && !sec.relocs.is_empty() {
+            bail!("{name}: zerofill section cannot contain relocations");
+        }
+        for (index, r) in sec.relocs.iter().enumerate() {
+            validate_relocation_pair(&name, is_arm64, &sec.relocs, index)?;
+            // Prove the complete field here. Relocation application can then
+            // use direct fixed-width loads and stores without repeating a
+            // bounds branch in the hot loop.
+            let Some(field_start) = u64::try_from(r.r_address).ok() else {
                 bail!(
                     "{name}: relocation address {:#x} outside its section",
+                    r.r_address
+                );
+            };
+            let width = relocation_write_width(is_arm64, *r)
+                .with_context(|| format!("{name}: invalid relocation at {:#x}", r.r_address))?;
+            if field_start
+                .checked_add(width)
+                .is_none_or(|field_end| field_end > sec.size)
+            {
+                bail!(
+                    "{name}: relocation field at {:#x} exceeds its section",
                     r.r_address
                 );
             }
@@ -653,7 +764,8 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 return 0;
             }
             let rest = &data[base..strtab_end];
-            memchr::memchr(0, rest).unwrap_or(rest.len()) as u32
+            u32::try_from(memchr::memchr(0, rest).unwrap_or(rest.len()))
+                .expect("Mach-O string table length is a u32")
         })
         .collect();
 

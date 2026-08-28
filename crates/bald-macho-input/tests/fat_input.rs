@@ -17,8 +17,16 @@ fn an_odd_universal_slice_reaches_the_object_reader() {
     file.extend_from_slice(&1u32.to_be_bytes());
     file.extend_from_slice(&CPU_TYPE_ARM64.to_be_bytes());
     file.extend_from_slice(&CPU_SUBTYPE_ARM64_ALL.to_be_bytes());
-    file.extend_from_slice(&(AT as u32).to_be_bytes());
-    file.extend_from_slice(&(hdr.len() as u32).to_be_bytes());
+    file.extend_from_slice(
+        &u32::try_from(AT)
+            .expect("test slice offset fits u32")
+            .to_be_bytes(),
+    );
+    file.extend_from_slice(
+        &u32::try_from(hdr.len())
+            .expect("test header length fits u32")
+            .to_be_bytes(),
+    );
     file.extend_from_slice(&0u32.to_be_bytes());
     file.resize(AT, 0);
     file.extend_from_slice(&hdr);

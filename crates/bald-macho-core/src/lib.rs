@@ -470,14 +470,19 @@ pub fn read_field(out: &[u8], off: usize, width: usize) -> u64 {
     match width {
         8 => u64::from_le_bytes(out[off..off + 8].try_into().unwrap()),
         4 => read32(out, off) as u64,
-        _ => 0,
+        2 => u16::from_le_bytes(out[off..off + 2].try_into().unwrap()) as u64,
+        1 => u64::from(out[off]),
+        _ => unreachable!("invalid Mach-O relocation field width"),
     }
 }
 pub fn write_field(out: &mut [u8], off: usize, width: usize, v: u64) {
+    let bytes = v.to_le_bytes();
     match width {
-        8 => out[off..off + 8].copy_from_slice(&v.to_le_bytes()),
-        4 => write32(out, off, v as u32),
-        _ => {}
+        8 => out[off..off + 8].copy_from_slice(&bytes),
+        4 => out[off..off + 4].copy_from_slice(&bytes[..4]),
+        2 => out[off..off + 2].copy_from_slice(&bytes[..2]),
+        1 => out[off] = bytes[0],
+        _ => unreachable!("invalid Mach-O relocation field width"),
     }
 }
 
