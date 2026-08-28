@@ -4,9 +4,9 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::{
-    Arch, SHF_LINK_ORDER, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_FINI_ARRAY, SHT_GNU_HASH,
-    SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY,
-    SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
+    Arch, SHF_LINK_ORDER, SHN_LORESERVE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_FINI_ARRAY,
+    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_INIT_ARRAY,
+    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
 };
 use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
@@ -454,6 +454,16 @@ pub fn write_tail(
             sh_addralign: 1,
             sh_entsize: 0,
         });
+        let section_count = shdrs.len();
+        let section_name_index = section_count - 1;
+        if section_count >= usize::from(SHN_LORESERVE) {
+            shdrs[0].sh_size =
+                u64::try_from(section_count).context("ELF section-header count exceeds u64")?;
+        }
+        if section_name_index >= usize::from(SHN_LORESERVE) {
+            shdrs[0].sh_link = u32::try_from(section_name_index)
+                .context("section-name table index exceeds u32")?;
+        }
         let narrowed: Vec<Shdr32>;
         let shdr_bytes: &[u8] = if layout.arch.is_32bit() {
             narrowed = shdrs

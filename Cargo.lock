@@ -2290,9 +2290,22 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-output-patch-validate",
  "bytemuck",
  "memmap2",
  "rayon",
+]
+
+[[package]]
+name = "bald-output-patch-validate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-input-cache-patch",
+ "bald-layout-types",
+ "bytemuck",
 ]
 
 [[package]]

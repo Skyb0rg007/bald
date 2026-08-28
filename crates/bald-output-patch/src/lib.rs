@@ -6,11 +6,12 @@ use rayon::prelude::*;
 use bald_elf::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_EXEC, EV_CURRENT, PF_R,
     PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_STACK,
-    PT_INTERP, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, SHF_EXECINSTR, SHT_NOBITS,
+    PT_INTERP, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
 };
-use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32, Shdr};
+use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{EHDR_SIZE, Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
+use bald_layout_types::{Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
+use bald_output_patch_validate::{patched_exec_ranges, validate_patch_plan};
 
 #[derive(Clone, Copy)]
 pub struct DynamicHeaderSections {
@@ -59,6 +60,11 @@ pub fn write_elf_headers(
     // is decided.
     let arch = layout.arch;
     let (ehdr_len, phdr_len) = (ehdr_size(arch), phdr_size(arch));
+    let phnum = u16::try_from(layout.phnum).context("too many ELF program headers")?;
+    let (header_shnum, header_shstrndx) = encoded_section_counts(shnum)?;
+    if (shnum == 0) != (shoff == 0) {
+        anyhow::bail!("internal error: section-header offset and count disagree");
+    }
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
     ident[4] = ELFCLASS64;
@@ -75,51 +81,61 @@ pub fn write_elf_headers(
         e_machine: layout.arch.e_machine(),
         e_version: 1,
         e_entry: layout.entry_addr,
-        e_phoff: ehdr_len,
+        e_phoff: if phnum == 0 { 0 } else { ehdr_len },
         e_shoff: shoff,
         e_flags: layout.e_flags,
-        e_ehsize: ehdr_len as u16,
-        e_phentsize: phdr_len as u16,
-        e_phnum: layout.phnum as u16,
+        e_ehsize: u16::try_from(ehdr_len).context("ELF header size exceeds u16")?,
+        e_phentsize: if phnum == 0 {
+            0
+        } else {
+            u16::try_from(phdr_len).context("program-header size exceeds u16")?
+        },
+        e_phnum: phnum,
         // With no section header table there is nothing to describe: the
         // entry size and the name-table index are zero too, as ld leaves
         // them under -z nosectionheader.
         e_shentsize: if shnum == 0 {
             0
         } else {
-            shdr_size(arch) as u16
+            u16::try_from(shdr_size(arch)).context("section-header size exceeds u16")?
         },
-        e_shnum: shnum as u16,
-        e_shstrndx: shnum.saturating_sub(1) as u16,
+        e_shnum: header_shnum,
+        e_shstrndx: header_shstrndx,
     };
-    if arch.is_32bit() {
-        let narrow = Ehdr32::try_from(&ehdr)?;
-        out[..ehdr_len as usize].copy_from_slice(bytemuck::bytes_of(&narrow));
-    } else {
-        out[..ehdr_len as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
-    }
 
     // A script's PHDRS command replaces the whole table: it named the
     // segments, their types, their order and what goes in them.
     if let Some(script) = layout.script_phdrs {
-        write_phdrs(out, arch, script)?;
-        return Ok(());
+        return write_headers(out, arch, &ehdr, layout.phnum, script);
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
-    let mut phdrs: Vec<Phdr> = Vec::with_capacity(layout.phnum as usize);
+    let mut phdrs: Vec<Phdr> = Vec::with_capacity(
+        usize::try_from(layout.phnum).context("program-header count exceeds address space")?,
+    );
     if let Some(dynamic) = layout.dynamic {
+        let table_size = layout
+            .phnum
+            .checked_mul(phdr_len)
+            .context("program-header table size overflows")?;
+        let table_addr = layout
+            .base
+            .checked_add(ehdr_len)
+            .context("program-header address overflows")?;
         phdrs.push(Phdr {
             p_type: PT_PHDR,
             p_flags: PF_R,
             p_offset: ehdr_len,
-            p_vaddr: layout.base + ehdr_len,
-            p_paddr: layout.base + ehdr_len,
-            p_filesz: layout.phnum * phdr_len,
-            p_memsz: layout.phnum * phdr_len,
+            p_vaddr: table_addr,
+            p_paddr: table_addr,
+            p_filesz: table_size,
+            p_memsz: table_size,
             p_align: arch.word_size(),
         });
         if let Some(is) = dynamic.interp {
-            let interp = &layout.outsecs[is.index()];
+            let interp = layout
+                .outsecs
+                .get(is.index())
+                .context("internal error: missing interpreter output section")?;
             phdrs.push(Phdr {
                 p_type: PT_INTERP,
                 p_flags: PF_R,
@@ -159,7 +175,10 @@ pub fn write_elf_headers(
         });
     }
     if let Some(dynamic) = layout.dynamic {
-        let dynsec = &layout.outsecs[dynamic.dynamic.index()];
+        let dynsec = layout
+            .outsecs
+            .get(dynamic.dynamic.index())
+            .context("internal error: missing dynamic output section")?;
         phdrs.push(Phdr {
             p_type: PT_DYNAMIC,
             p_flags: PF_R | PF_W,
@@ -172,7 +191,10 @@ pub fn write_elf_headers(
         });
     }
     if let Some(gp) = layout.gnu_property_sec {
-        let note = &layout.outsecs[gp.index()];
+        let note = layout
+            .outsecs
+            .get(gp.index())
+            .context("internal error: missing GNU property output section")?;
         phdrs.push(Phdr {
             p_type: PT_GNU_PROPERTY,
             p_flags: PF_R,
@@ -197,7 +219,10 @@ pub fn write_elf_headers(
         });
     }
     if let Some(hdr_sec) = layout.eh_hdr_sec {
-        let hdr = &layout.outsecs[hdr_sec.index()];
+        let hdr = layout
+            .outsecs
+            .get(hdr_sec.index())
+            .context("internal error: missing EH-frame header output section")?;
         phdrs.push(Phdr {
             p_type: PT_GNU_EH_FRAME,
             p_flags: PF_R,
@@ -233,81 +258,72 @@ pub fn write_elf_headers(
         p_memsz: layout.stack_size,
         p_align: 0,
     });
-    write_phdrs(out, arch, &phdrs)?;
-    Ok(())
+    write_headers(out, arch, &ehdr, layout.phnum, &phdrs)
 }
 
-/// Put the program header table right behind the ELF header, at the width
-/// the class calls for.
-fn write_phdrs(out: &mut [u8], arch: bald_elf::Arch, phdrs: &[Phdr]) -> Result<()> {
-    let at = ehdr_size(arch) as usize;
-    if arch.is_32bit() {
-        let narrowed: Vec<Phdr32> = phdrs
+fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {
+    if shnum == 0 {
+        return Ok((0, 0));
+    }
+    let shstrndx = shnum - 1;
+    u32::try_from(shnum).context("too many ELF section headers")?;
+    let header_shnum = if shnum >= u64::from(SHN_LORESERVE) {
+        0
+    } else {
+        u16::try_from(shnum).context("ELF section count exceeds u16")?
+    };
+    let header_shstrndx = if shstrndx >= u64::from(SHN_LORESERVE) {
+        SHN_XINDEX
+    } else {
+        u16::try_from(shstrndx).context("section-name table index exceeds u16")?
+    };
+    Ok((header_shnum, header_shstrndx))
+}
+
+/// Narrow both header tables and validate their one contiguous output range
+/// before mutating the output image.
+fn write_headers(
+    out: &mut [u8],
+    arch: Arch,
+    ehdr: &Ehdr,
+    expected_phnum: u64,
+    phdrs: &[Phdr],
+) -> Result<()> {
+    if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != expected_phnum {
+        anyhow::bail!("internal error: planned and emitted program-header counts differ");
+    }
+    let narrowed_ehdr: Ehdr32;
+    let ehdr_bytes: &[u8] = if arch.is_32bit() {
+        narrowed_ehdr = Ehdr32::try_from(ehdr)?;
+        bytemuck::bytes_of(&narrowed_ehdr)
+    } else {
+        bytemuck::bytes_of(ehdr)
+    };
+    let narrowed_phdrs: Vec<Phdr32>;
+    let phdr_bytes: &[u8] = if arch.is_32bit() {
+        narrowed_phdrs = phdrs
             .iter()
             .map(Phdr32::try_from)
             .collect::<std::result::Result<_, _>>()?;
-        let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-        out[at..at + bytes.len()].copy_from_slice(bytes);
+        bytemuck::cast_slice(&narrowed_phdrs)
     } else {
-        let bytes: &[u8] = bytemuck::cast_slice(phdrs);
-        out[at..at + bytes.len()].copy_from_slice(bytes);
+        bytemuck::cast_slice(phdrs)
+    };
+    let header_len =
+        usize::try_from(ehdr_size(arch)).context("ELF header exceeds address space")?;
+    if ehdr_bytes.len() != header_len {
+        anyhow::bail!("internal error: ELF header width does not match its class");
     }
+    let end = header_len
+        .checked_add(phdr_bytes.len())
+        .context("ELF header-table range overflows")?;
+    let destination = out
+        .get_mut(..end)
+        .context("ELF header tables exceed the output image")?;
+    let (ehdr_out, phdr_out) = destination.split_at_mut(header_len);
+    ehdr_out.copy_from_slice(ehdr_bytes);
+    phdr_out.copy_from_slice(phdr_bytes);
     Ok(())
-}
-
-/// The executable file ranges of an already-written output, and the machine
-/// it is for: what a patch needs to fill slack the way the writer did.
-fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
-    let header_bytes = map
-        .get(..EHDR_SIZE as usize)
-        .context("patched output has a truncated ELF header")?;
-    let ehdr: Ehdr = bytemuck::try_pod_read_unaligned(header_bytes)
-        .map_err(|_| anyhow::anyhow!("patched output has an invalid ELF header"))?;
-    if ehdr.e_ident[..4] != ELF_MAGIC
-        || ehdr.e_ident[4] != ELFCLASS64
-        || ehdr.e_ident[5] != ELFDATA2LSB
-        || ehdr.e_ident[6] != EV_CURRENT
-    {
-        anyhow::bail!("patched output is not a supported 64-bit ELF file");
-    }
-    let arch = Arch::from_machine(ehdr.e_machine)
-        .context("patched output has an unsupported ELF machine")?;
-    if arch.is_32bit() {
-        anyhow::bail!("32-bit incremental output patching is unsupported");
-    }
-    let entry_size = std::mem::size_of::<Shdr>();
-    if ehdr.e_shoff == 0 || ehdr.e_shnum == 0 || ehdr.e_shentsize as usize != entry_size {
-        anyhow::bail!("patched output has no valid section-header table");
-    }
-    let start = usize::try_from(ehdr.e_shoff)
-        .context("patched output section-header offset does not fit in memory")?;
-    let table_size = (ehdr.e_shnum as usize)
-        .checked_mul(entry_size)
-        .context("patched output section-header table is too large")?;
-    let end = start
-        .checked_add(table_size)
-        .context("patched output section-header table overflows")?;
-    let table = map
-        .get(start..end)
-        .context("patched output has a truncated section-header table")?;
-
-    let mut ranges = Vec::new();
-    for bytes in table.chunks_exact(entry_size) {
-        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
-        if section.sh_flags & SHF_EXECINSTR == 0 || section.sh_type == SHT_NOBITS {
-            continue;
-        }
-        let range_start = usize::try_from(section.sh_offset)
-            .context("patched output section offset does not fit in memory")?;
-        let range_end = section
-            .sh_offset
-            .checked_add(section.sh_size)
-            .and_then(|end| usize::try_from(end).ok())
-            .filter(|&end| end <= map.len())
-            .context("patched output has an invalid executable section range")?;
-        ranges.push((range_start, range_end));
-    }
-    Ok((arch, ranges))
 }
 
 /// Incremental stage 2: apply a shape-preserving patch to the existing
@@ -329,13 +345,13 @@ pub fn patch_output(
         .open(path)
         .with_context(|| format!("cannot reopen output file {} to patch it", path.display()))?;
     let mut map = unsafe { memmap2::MmapMut::map_mut(&file)? };
-    let out_len = map.len();
     // Slack left behind by a section that shrank is filled the way a
     // from-scratch link fills it — no-ops inside executable sections, zero
     // elsewhere — or a patched output would stop matching the link it is
     // supposed to be identical to. The output's own section headers say
     // which ranges are executable.
     let (arch, exec_ranges) = patched_exec_ranges(&map)?;
+    let build_id_range = validate_patch_plan(&map, plan)?;
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;
@@ -351,20 +367,14 @@ pub fn patch_output(
         for sec in &pf.secs {
             match &sec.mode {
                 PatchMode::Window { windows, zero_to } => {
-                    let Some(off) = sec.out_off.map(|offset| offset as usize) else {
+                    let Some(off) = sec
+                        .out_off
+                        .map(|offset| usize::try_from(offset).expect("prevalidated patch offset"))
+                    else {
                         continue; // drift in a section the output does not contain
                     };
-                    let size = sec.size as usize;
-                    let zero_to = *zero_to as usize;
-                    if off.checked_add(size).is_none_or(|e| e > out_len)
-                        || sec
-                            .src_off
-                            .checked_add(size)
-                            .is_none_or(|e| e > pf.data.len())
-                        || (zero_to > size && off.checked_add(zero_to).is_none_or(|e| e > out_len))
-                    {
-                        anyhow::bail!("patch plan out of bounds");
-                    }
+                    let size = usize::try_from(sec.size).expect("prevalidated patch size");
+                    let zero_to = usize::try_from(*zero_to).expect("prevalidated patch slot size");
                     let saved: Vec<(usize, Vec<u8>)> = windows
                         .iter()
                         .map(|&(lo, hi)| (lo, map[off + lo..off + hi].to_vec()))
@@ -379,10 +389,8 @@ pub fn patch_output(
                 }
                 PatchMode::FieldWrites { writes } => {
                     for &(off, val, width) in writes {
-                        let (o, w) = (off as usize, width as usize);
-                        if w > 8 || o.checked_add(w).is_none_or(|e| e > out_len) {
-                            anyhow::bail!("field repair out of bounds");
-                        }
+                        let o = usize::try_from(off).expect("prevalidated field-repair offset");
+                        let w = usize::from(width);
                         map[o..o + w].copy_from_slice(&val.to_le_bytes()[..w]);
                     }
                 }
@@ -392,21 +400,14 @@ pub fn patch_output(
                     transplants,
                     ..
                 } => {
-                    let Some(off) = sec.out_off.map(|offset| offset as usize) else {
+                    let Some(off) = sec
+                        .out_off
+                        .map(|offset| usize::try_from(offset).expect("prevalidated patch offset"))
+                    else {
                         continue; // drift in a section the output does not contain
                     };
-                    let (old_size, new_size, slot) =
-                        (sec.size as usize, *new_size as usize, *slot as usize);
-                    if off.checked_add(slot).is_none_or(|e| e > out_len)
-                        || sec
-                            .src_off
-                            .checked_add(new_size)
-                            .is_none_or(|e| e > pf.data.len())
-                        || new_size > slot
-                        || old_size > slot
-                    {
-                        anyhow::bail!("patch plan out of bounds");
-                    }
+                    let new_size = usize::try_from(*new_size).expect("prevalidated new patch size");
+                    let slot = usize::try_from(*slot).expect("prevalidated patch slot size");
                     // Recover every relocation's applied value from its OLD
                     // output position BEFORE overwriting, then place it at
                     // the new position: PC-relative stored values shift by
@@ -420,74 +421,74 @@ pub fn patch_output(
                     use bald_input_cache_patch::PatchReloc;
                     let mut writes: Vec<(usize, u64, u32)> = Vec::with_capacity(transplants.len());
                     for &(old_off, new_off, kind) in transplants {
-                        let delta = old_off as i64 - new_off as i64;
+                        let delta = i64::from(old_off) - i64::from(new_off);
+                        let old_offset =
+                            usize::try_from(old_off).expect("prevalidated old transplant offset");
+                        let new_offset =
+                            usize::try_from(new_off).expect("prevalidated new transplant offset");
                         let (v, width): (u64, u32) = match kind {
                             PatchReloc::Pc(2) => {
                                 let old = i16::from_le_bytes(
-                                    map[off + old_off as usize..off + old_off as usize + 2]
+                                    map[off + old_offset..off + old_offset + 2]
                                         .try_into()
-                                        .unwrap(),
-                                ) as i64;
+                                        .expect("prevalidated PC16 transplant"),
+                                );
+                                let old = i64::from(old);
                                 let adj = old + delta;
-                                if adj < i16::MIN as i64 || adj > i16::MAX as i64 {
-                                    anyhow::bail!("transplanted PC16 out of range");
-                                }
-                                (adj as u16 as u64, 2)
+                                let adj = i16::try_from(adj)
+                                    .expect("prevalidated transplanted PC16 value");
+                                (u64::from(adj.cast_unsigned()), 2)
                             }
                             PatchReloc::Pc(4) => {
                                 let old = i32::from_le_bytes(
-                                    map[off + old_off as usize..off + old_off as usize + 4]
+                                    map[off + old_offset..off + old_offset + 4]
                                         .try_into()
-                                        .unwrap(),
-                                ) as i64;
+                                        .expect("prevalidated PC32 transplant"),
+                                );
+                                let old = i64::from(old);
                                 let adj = old + delta;
-                                if adj < i32::MIN as i64 || adj > i32::MAX as i64 {
-                                    anyhow::bail!("transplanted PC32 out of range");
-                                }
-                                (adj as u32 as u64, 4)
+                                let adj = i32::try_from(adj)
+                                    .expect("prevalidated transplanted PC32 value");
+                                (u64::from(adj.cast_unsigned()), 4)
                             }
                             PatchReloc::Pc(8) => {
                                 let old = i64::from_le_bytes(
-                                    map[off + old_off as usize..off + old_off as usize + 8]
+                                    map[off + old_offset..off + old_offset + 8]
                                         .try_into()
-                                        .unwrap(),
+                                        .expect("prevalidated PC64 transplant"),
                                 );
-                                (old.wrapping_add(delta) as u64, 8)
+                                (old.wrapping_add(delta).cast_unsigned(), 8)
                             }
                             PatchReloc::Abs(width @ (2 | 4 | 8)) => {
-                                let width = width as usize;
+                                let width_usize = usize::from(width);
                                 let mut bytes = [0u8; 8];
-                                let start = off + old_off as usize;
-                                bytes[..width].copy_from_slice(
-                                    map.get(start..start + width).ok_or_else(|| {
-                                        anyhow::anyhow!("absolute transplant out of bounds")
-                                    })?,
+                                let start = off + old_offset;
+                                bytes[..width_usize].copy_from_slice(
+                                    map.get(start..start + width_usize)
+                                        .expect("prevalidated absolute transplant"),
                                 );
-                                (u64::from_le_bytes(bytes), width as u32)
+                                (u64::from_le_bytes(bytes), u32::from(width))
                             }
-                            _ => anyhow::bail!("invalid relocation transplant width"),
+                            _ => unreachable!("prevalidated relocation transplant width"),
                         };
-                        writes.push((off + new_off as usize, v, width));
+                        writes.push((off + new_offset, v, width));
                     }
                     map[off..off + new_size]
                         .copy_from_slice(&pf.data[sec.src_off..sec.src_off + new_size]);
                     refill(&mut map, off + new_size, off + slot);
                     for (pos, v, width) in writes {
-                        map[pos..pos + width as usize]
-                            .copy_from_slice(&v.to_le_bytes()[..width as usize]);
+                        let width = usize::try_from(width).expect("prevalidated transplant width");
+                        map[pos..pos + width].copy_from_slice(&v.to_le_bytes()[..width]);
                     }
                 }
             }
         }
     }
-    if let Some((desc_off, desc_len)) = plan.build_id {
-        let (o, n) = (desc_off as usize, desc_len as usize);
-        if o.checked_add(n).is_none_or(|e| e > out_len) {
-            anyhow::bail!("build-id descriptor out of bounds");
-        }
-        map[o..o + n].fill(0);
+    if let Some(range) = build_id_range {
+        map[range.clone()].fill(0);
         let digest = build_id_digest(&map);
-        map[o..o + n].copy_from_slice(&digest[..n]);
+        let len = range.len();
+        map[range].copy_from_slice(&digest[..len]);
     }
     // No flush: the page cache is coherent for any subsequent reader and
     // the kernel writes dirty pages back on its own — the same policy as
@@ -540,10 +541,10 @@ fn digest_seeds(ci: usize) -> DigestPartial {
     let x = (ci as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     std::array::from_fn(|lane| {
         let a = 0x243f_6a88_85a3_08d3u64
-            ^ x.rotate_left((lane * 7) as u32)
+            ^ x.rotate_left(u32::try_from(lane * 7).expect("digest lane rotation fits u32"))
             ^ (lane as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         let b = 0x1319_8a2e_0370_7344u64
-            ^ x.rotate_right((lane * 9) as u32)
+            ^ x.rotate_right(u32::try_from(lane * 9).expect("digest lane rotation fits u32"))
             ^ (lane as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
         let mut out = [0u8; 16];
         out[..8].copy_from_slice(&a.to_le_bytes());
@@ -697,7 +698,9 @@ pub fn digest_finish(
     }
     let all = h[0] ^ h[1].rotate_left(21) ^ h[2].rotate_left(43) ^ len as u64;
     for (lane, v) in h.iter_mut().enumerate() {
-        *v = digest_avalanche(*v ^ all.rotate_left((lane * 19) as u32));
+        *v = digest_avalanche(
+            *v ^ all.rotate_left(u32::try_from(lane * 19).expect("digest lane rotation fits u32")),
+        );
     }
     let mut bytes = [0u8; 24];
     for (lane, v) in h.iter().enumerate() {
@@ -716,6 +719,9 @@ pub fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
 #[cfg(test)]
 mod patched_exec_range_tests {
     use super::*;
+    use bald_elf::SHF_EXECINSTR;
+    use bald_elf_abi::Shdr;
+    use bald_layout_types::EHDR_SIZE;
     use bytemuck::Zeroable;
 
     fn output_with_section(section: Shdr) -> Vec<u8> {
@@ -728,14 +734,15 @@ mod patched_exec_range_tests {
             e_ident: ident,
             e_machine: Arch::X86_64.e_machine(),
             e_shoff: EHDR_SIZE,
-            e_ehsize: EHDR_SIZE as u16,
-            e_shentsize: std::mem::size_of::<Shdr>() as u16,
+            e_ehsize: u16::try_from(EHDR_SIZE).expect("ELF header size fits u16"),
+            e_shentsize: u16::try_from(std::mem::size_of::<Shdr>())
+                .expect("section-header size fits u16"),
             e_shnum: 1,
             ..Ehdr::zeroed()
         };
         let mut output = vec![0u8; 512];
-        output[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&header));
-        let section_start = EHDR_SIZE as usize;
+        let section_start = usize::try_from(EHDR_SIZE).expect("ELF header size fits usize");
+        output[..section_start].copy_from_slice(bytemuck::bytes_of(&header));
         output[section_start..section_start + std::mem::size_of::<Shdr>()]
             .copy_from_slice(bytemuck::bytes_of(&section));
         output
@@ -751,6 +758,33 @@ mod patched_exec_range_tests {
         };
         let (arch, ranges) = patched_exec_ranges(&output_with_section(section)).unwrap();
         assert_eq!(arch, Arch::X86_64);
+        assert_eq!(ranges, [(256, 288)]);
+    }
+
+    #[test]
+    fn reads_extended_section_count_from_section_zero() {
+        let section = Shdr {
+            sh_flags: SHF_EXECINSTR,
+            sh_offset: 256,
+            sh_size: 32,
+            ..Shdr::zeroed()
+        };
+        let mut output = output_with_section(section);
+        let section_start = usize::try_from(EHDR_SIZE).unwrap();
+        let mut header: Ehdr = bytemuck::pod_read_unaligned(&output[..section_start]);
+        header.e_shnum = 0;
+        output[..section_start].copy_from_slice(bytemuck::bytes_of(&header));
+        let zero = Shdr {
+            sh_size: 2,
+            ..Shdr::zeroed()
+        };
+        let section_size = std::mem::size_of::<Shdr>();
+        output[section_start..section_start + section_size]
+            .copy_from_slice(bytemuck::bytes_of(&zero));
+        output[section_start + section_size..section_start + section_size * 2]
+            .copy_from_slice(bytemuck::bytes_of(&section));
+
+        let (_, ranges) = patched_exec_ranges(&output).unwrap();
         assert_eq!(ranges, [(256, 288)]);
     }
 

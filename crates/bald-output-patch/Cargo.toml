@@ -13,3 +13,4 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-output-patch-validate = { path = "../bald-output-patch-validate" }

@@ -937,6 +937,22 @@ fn more_than_64k_sections_links_and_runs() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let bytes = std::fs::read(&exe).unwrap();
+    let shoff = usize::try_from(u64::from_le_bytes(bytes[0x28..0x30].try_into().unwrap())).unwrap();
+    assert_eq!(
+        u16::from_le_bytes(bytes[0x3c..0x3e].try_into().unwrap()),
+        0,
+        "extended section count must be stored in section zero"
+    );
+    assert_eq!(
+        u16::from_le_bytes(bytes[0x3e..0x40].try_into().unwrap()),
+        0xffff,
+        "extended section-name index must use SHN_XINDEX"
+    );
+    let section_count = u64::from_le_bytes(bytes[shoff + 32..shoff + 40].try_into().unwrap());
+    let section_names = u32::from_le_bytes(bytes[shoff + 40..shoff + 44].try_into().unwrap());
+    assert!(section_count >= 0xff00);
+    assert_eq!(u64::from(section_names), section_count - 1);
     assert_eq!(run(&exe).status.code(), Some(7));
 }
 
