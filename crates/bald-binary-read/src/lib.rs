@@ -1,0 +1,96 @@
+//! Allocation-free checked reads from untrusted binary input.
+//!
+//! Format parsers attach their own diagnostics; this crate owns the common
+//! overflow, bounds, unaligned-Pod, and endian-decoding contracts. All helpers
+//! are inline so using them at hot input boundaries has the same shape as the
+//! hand-written checks they replace.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// Return the exclusive end of a byte range when it fits in `bytes`.
+#[inline]
+pub fn range_end(bytes: &[u8], offset: usize, size: usize) -> Option<usize> {
+    offset.checked_add(size).filter(|&end| end <= bytes.len())
+}
+
+/// Return the exclusive end of a fixed-width array when it fits in `bytes`.
+#[inline]
+pub fn array_end(bytes: &[u8], offset: usize, count: usize, element_size: usize) -> Option<usize> {
+    let size = count.checked_mul(element_size)?;
+    range_end(bytes, offset, size)
+}
+
+/// Borrow a checked byte range.
+#[inline]
+pub fn slice(bytes: &[u8], offset: usize, size: usize) -> Option<&[u8]> {
+    let end = range_end(bytes, offset, size)?;
+    Some(&bytes[offset..end])
+}
+
+/// Read an unaligned fixed-layout record.
+#[inline]
+pub fn pod<T: bytemuck::Pod>(bytes: &[u8], offset: usize) -> Option<T> {
+    Some(bytemuck::pod_read_unaligned(slice(
+        bytes,
+        offset,
+        core::mem::size_of::<T>(),
+    )?))
+}
+
+macro_rules! endian_readers {
+    ($($name:ident, $ty:ty, $order:ident);+ $(;)?) => {
+        $(
+            #[inline]
+            pub fn $name(bytes: &[u8], offset: usize) -> Option<$ty> {
+                Some(<$ty>::$order(pod(bytes, offset)?))
+            }
+        )+
+    };
+}
+
+endian_readers! {
+    read_u16_le, u16, from_le_bytes;
+    read_i16_le, i16, from_le_bytes;
+    read_u32_le, u32, from_le_bytes;
+    read_i32_le, i32, from_le_bytes;
+    read_u64_le, u64, from_le_bytes;
+    read_i64_le, i64, from_le_bytes;
+    read_u16_be, u16, from_be_bytes;
+    read_i16_be, i16, from_be_bytes;
+    read_u32_be, u32, from_be_bytes;
+    read_i32_be, i32, from_be_bytes;
+    read_u64_be, u64, from_be_bytes;
+    read_i64_be, i64, from_be_bytes;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges_reject_truncation_and_arithmetic_overflow() {
+        let bytes = [0; 8];
+        assert_eq!(range_end(&bytes, 3, 5), Some(8));
+        assert_eq!(range_end(&bytes, 4, 5), None);
+        assert_eq!(range_end(&bytes, usize::MAX, 1), None);
+        assert_eq!(array_end(&bytes, 0, 2, 4), Some(8));
+        assert_eq!(array_end(&bytes, 0, usize::MAX, 2), None);
+    }
+
+    #[test]
+    fn pod_reads_are_unaligned_and_checked() {
+        let bytes = [0xff, 1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(pod::<[u8; 4]>(&bytes, 1), Some([1, 2, 3, 4]));
+        assert_eq!(pod::<[u8; 4]>(&bytes, 6), None);
+    }
+
+    #[test]
+    fn integer_reads_obey_endianness() {
+        let bytes = [1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(read_u16_le(&bytes, 0), Some(0x0201));
+        assert_eq!(read_u32_be(&bytes, 0), Some(0x0102_0304));
+        assert_eq!(read_u64_le(&bytes, 0), Some(0x0807_0605_0403_0201));
+        assert_eq!(read_u64_be(&bytes, 1), None);
+    }
+}

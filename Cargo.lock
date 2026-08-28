@@ -204,6 +204,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-binary-read"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-bumpalloc"
 version = "0.1.0"
 dependencies = [
@@ -1638,8 +1645,8 @@ name = "bald-macho-fat"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-macho",
- "bytemuck",
 ]
 
 [[package]]
@@ -1721,6 +1728,7 @@ name = "bald-macho-input"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-macho",
  "bald-macho-fat",
  "bytemuck",

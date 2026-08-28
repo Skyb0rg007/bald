@@ -5,37 +5,19 @@ use bald_macho::{CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, 
 #[cfg(test)]
 use bald_macho::{MH_MAGIC_64, MH_OBJECT};
 
-fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
-    let end = off
-        .checked_add(std::mem::size_of::<T>())
-        .with_context(|| format!("{what} offset overflow"))?;
-    let bytes = data
-        .get(off..end)
-        .with_context(|| format!("truncated {what} at {off:#x}"))?;
-    Ok(bytemuck::pod_read_unaligned(bytes))
-}
-
-fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) -> Result<usize> {
-    let end = count
-        .checked_mul(size)
-        .and_then(|bytes| off.checked_add(bytes))
-        .with_context(|| format!("{what} size overflow"))?;
-    (end <= data.len())
-        .then_some(end)
-        .with_context(|| format!("truncated {what}"))
-}
-
 pub const FAT_MAGIC: u32 = 0xcafe_babe;
 pub const FAT_MAGIC_64: u32 = 0xcafe_babf;
 /// Capability bits (pointer auth, etc.) — not part of a subtype's identity.
 const CPU_SUBTYPE_MASK: i32 = 0xff00_0000u32 as i32;
 
 fn be32(data: &[u8], off: usize) -> Result<u32> {
-    Ok(u32::from_be_bytes(read_at(data, off, "universal header")?))
+    bald_binary_read::read_u32_be(data, off)
+        .with_context(|| format!("truncated universal header at {off:#x}"))
 }
 
 fn be64(data: &[u8], off: usize) -> Result<u64> {
-    Ok(u64::from_be_bytes(read_at(data, off, "universal header")?))
+    bald_binary_read::read_u64_be(data, off)
+        .with_context(|| format!("truncated universal header at {off:#x}"))
 }
 
 /// Does this begin with a universal-file magic?
@@ -47,8 +29,8 @@ fn be64(data: &[u8], off: usize) -> Result<u64> {
 pub fn is_fat(data: &[u8]) -> bool {
     data.len() >= 8
         && matches!(
-            u32::from_be_bytes([data[0], data[1], data[2], data[3]]),
-            FAT_MAGIC | FAT_MAGIC_64
+            bald_binary_read::read_u32_be(data, 0),
+            Some(FAT_MAGIC | FAT_MAGIC_64)
         )
 }
 
@@ -96,7 +78,8 @@ pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8
         if ct != cputype {
             continue;
         }
-        let end = array_bounds(data, off, size, 1, "universal slice")?;
+        let end = bald_binary_read::array_end(data, off, size, 1)
+            .with_context(|| "truncated universal slice")?;
         let slice = &data[off..end];
         if sub & !CPU_SUBTYPE_MASK == want_sub {
             return Ok(slice);

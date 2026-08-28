@@ -24,23 +24,15 @@ use bald_macho_fat::{fat_slice, is_fat};
 /// file goes through here rather than a raw `data[off..off+N]` slice (which
 /// would panic on out-of-range input instead of erroring).
 fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
-    let end = off
-        .checked_add(std::mem::size_of::<T>())
-        .filter(|&e| e <= data.len())
-        .with_context(|| format!("{what}: read past end of Mach-O object"))?;
-    // pod_read_unaligned (not from_bytes): a malformed object can place a
-    // structure at any offset, and from_bytes panics on a misaligned slice.
-    Ok(bytemuck::pod_read_unaligned(&data[off..end]))
+    bald_binary_read::pod(data, off)
+        .with_context(|| format!("{what}: read past end of Mach-O object"))
 }
 
 /// Validate that `count` records of `size` bytes starting at `off` fit in the
 /// file, returning the exclusive end offset. Guards both out-of-range reads and
 /// the `Vec::with_capacity` that would otherwise abort on a huge count.
 fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) -> Result<usize> {
-    count
-        .checked_mul(size)
-        .and_then(|n| off.checked_add(n))
-        .filter(|&e| e <= data.len())
+    bald_binary_read::array_end(data, off, count, size)
         .with_context(|| format!("{what}: array out of range in Mach-O object"))
 }
 
@@ -166,7 +158,7 @@ impl MachoObject<'_> {
 
 /// Detect whether a byte slice begins with a 64-bit Mach-O magic.
 pub fn is_macho(data: &[u8]) -> bool {
-    data.len() >= 4 && u32::from_le_bytes([data[0], data[1], data[2], data[3]]) == MH_MAGIC_64
+    bald_binary_read::read_u32_le(data, 0) == Some(MH_MAGIC_64)
 }
 
 // --- universal ("fat") files ------------------------------------------------
