@@ -1561,6 +1561,7 @@ dependencies = [
 name = "bald-macho-commands"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-macho",
  "bald-macho-core",
  "bytemuck",

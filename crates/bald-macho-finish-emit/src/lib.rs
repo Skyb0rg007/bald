@@ -304,7 +304,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         &sections,
         &text_sections,
         &data_sections,
-    );
+    )?;
     let code_signature = usize::try_from(layout.code_signature)
         .context("Mach-O code-signature offset exceeds usize")?;
     write_uuid(&mut image, code_signature)?;
