@@ -2426,6 +2426,7 @@ dependencies = [
 name = "bald-pe-implib"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-coff",
  "bald-coff-archive",
  "bald-pe-write-types",

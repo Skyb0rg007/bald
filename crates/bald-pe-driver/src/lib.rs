@@ -612,7 +612,7 @@ pub fn link(request: LinkRequest<'_, '_>) -> Result<()> {
     if let Some(path) = &pe_args.out_implib {
         std::fs::write(
             path,
-            import_library(opts.machine, &opts.dll_name, &linked.exports),
+            import_library(opts.machine, &opts.dll_name, &linked.exports)?,
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;
     }
