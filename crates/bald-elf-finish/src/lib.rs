@@ -135,7 +135,34 @@ pub fn finish_link_expanded<'link>(
         input_context,
         diagnostics,
         resolution::ResolutionRequest {
-            args,
+            resolve: resolution::ResolveOptions {
+                shared: args.common.shared || args.common.relocatable,
+                relocatable: args.common.relocatable,
+                allow_multiple_definitions: args.common.allow_multiple_def,
+                defsyms: &args.defsyms,
+                defsym_aliases: &args.defsym_aliases,
+                no_undefined: args.no_undefined,
+                unresolved: args.unresolved,
+                undef_action: args.undef_action,
+                ignore_unresolved: &args.ignore_unresolved,
+                just_symbols: &args.just_symbols,
+                script: args.script_sections.as_deref(),
+            },
+            gc: resolution::GcOptions {
+                enabled: args.gc_sections && !args.common.relocatable,
+                entry: &args.common.entry,
+                keep_exported: args.common.shared || args.gc_keep_exported,
+                print_collected_sections: args.print_gc_sections
+                    && args.gc_sections
+                    && !args.common.relocatable,
+                script: args.script_sections.as_deref(),
+            },
+            pre_layout: resolution::PreLayoutOptions {
+                enabled: !args.common.relocatable,
+                strip_debug: args.common.strip_debug || args.common.strip_all,
+                prescan_merges: args.gc_sections || args.common.icf != IcfArg::None,
+                script: args.script_sections.as_deref(),
+            },
             timer,
             files: &files,
             dsos: &dsos,

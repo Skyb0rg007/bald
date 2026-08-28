@@ -441,6 +441,7 @@ dependencies = [
  "bald-resolve-comdat",
  "bald-resolve-run",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-timing",
  "rayon",
  "rustc-hash",
