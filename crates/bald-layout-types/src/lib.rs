@@ -11,7 +11,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_input_types::{
-    DynamicSymbolId, FileId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
+    DynamicSymbolId, FileId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId,
+    SymbolId, SymbolValue,
 };
 
 pub const BASE_ADDR: u64 = 0x40_0000;
@@ -853,7 +854,7 @@ pub struct Layout<'link> {
     pub file_data_end: u64,
     pub phnum: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
-    pub values: Vec<&'link [u64]>,
+    pub values: Vec<&'link [SymbolValue]>,
     /// Static output symbols fused into the final value-assignment scans.
     pub symtab: SymtabPlan<'link>,
     /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
@@ -924,10 +925,6 @@ pub struct Layout<'link> {
     /// veneer address the CALL26/JUMP26 should target instead of the symbol.
     pub veneer_route: FxHashMap<u64, u64>,
 }
-
-/// Sentinel for Definition::DeferredUndef symbol values: any relocation that
-/// actually consumes this value (i.e. wasn't relaxed away) is an error.
-pub const DEFERRED_VALUE: u64 = u64::MAX;
 
 /// Length of the build-id descriptor in bytes (160-bit, like GNU ld's sha1).
 pub const BUILD_ID_LEN: usize = 20;

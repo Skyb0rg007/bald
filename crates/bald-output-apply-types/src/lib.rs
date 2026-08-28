@@ -1,7 +1,7 @@
 //! Shared output-copy and relocation-application job descriptions.
 
 use bald_elf::Arch;
-use bald_input_types::{GlobalId, InputSectionId};
+use bald_input_types::{GlobalId, InputSectionId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, GlobalSet, GotTable, Layout, PLT_ENTRY_SIZE, Placement};
 use rustc_hash::FxHashMap;
@@ -72,7 +72,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
     pub merge: &'a [FragMap<'link>],
-    pub values: &'a [&'link [u64]],
+    pub values: &'a [&'link [SymbolValue]],
     pub merge_sym: &'a [&'link [bool]],
     pub many_merge_frags: bool,
     pub got: &'a GotTable,

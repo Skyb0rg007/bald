@@ -2,7 +2,9 @@ use anyhow::{Context, Result};
 
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, InputSymbolId, SectionRelocationId};
+use bald_input_types::{
+    DynamicSymbolId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolValue,
+};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
     DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
@@ -22,7 +24,7 @@ pub(super) struct RelocationLayout<'view, 'link> {
     pub abs64_sites: &'view [Vec<SectionRelocationId>],
     pub global_flags: &'view [u8],
     pub merge: &'view [FragMap<'link>],
-    pub values: &'view [&'link [u64]],
+    pub values: &'view [&'link [SymbolValue]],
     pub tls_base: u64,
     pub pie: bool,
     pub shared: bool,
@@ -207,10 +209,12 @@ fn dynamic_symbol(
     loader_bound.then(|| dynsym_map.index(global_index))
 }
 
-fn target_value(target: GotTarget, resolution: &Resolution, values: &[&[u64]]) -> u64 {
+fn target_value(target: GotTarget, resolution: &Resolution, values: &[&[SymbolValue]]) -> u64 {
     match target {
-        GotTarget::Global(global_index) => resolution.globals[global_index.index()].value,
-        GotTarget::Local(file, symbol) => values[file.index()][symbol.index()],
+        GotTarget::Global(global_index) => resolution.globals[global_index.index()]
+            .value
+            .resolved_value(),
+        GotTarget::Local(file, symbol) => values[file.index()][symbol.index()].resolved_value(),
     }
 }
 
@@ -382,6 +386,7 @@ fn write_pie_relative(
                         .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
                 } else {
                     layout.values[file_index][relocation.sym() as usize]
+                        .resolved_value()
                         .wrapping_add(relocation.r_addend as u64)
                 };
                 if !relr_active {
@@ -417,14 +422,16 @@ fn write_pie_relative(
                 {
                     continue;
                 }
-                resolution.globals[global_index.index()].value
+                resolution.globals[global_index.index()]
+                    .value
+                    .resolved_value()
             }
             GotTarget::Local(file, symbol) => {
                 let input_symbol = &files[file.index()].symbols[symbol.index()];
                 if input_symbol.is_abs() || input_symbol.is_undef() {
                     continue;
                 }
-                layout.values[file.index()][symbol.index()]
+                layout.values[file.index()][symbol.index()].resolved_value()
             }
         };
         if !relr_active {

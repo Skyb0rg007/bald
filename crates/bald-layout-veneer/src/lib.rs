@@ -23,10 +23,10 @@
 use std::collections::BTreeMap;
 
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{DEFERRED_VALUE, DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
@@ -50,7 +50,7 @@ pub struct OutOfRange {
 pub struct VeneerLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
-    pub values: &'view [&'link [u64]],
+    pub values: &'view [&'link [SymbolValue]],
 }
 
 /// Find every CALL26/JUMP26 whose resolved target is beyond `range` of the
@@ -81,11 +81,11 @@ pub fn scan(
                     continue;
                 }
                 let sym = rela.sym() as usize;
-                if sym >= values.len() || values[sym] == DEFERRED_VALUE {
+                let Some(value) = values.get(sym).and_then(|value| value.get()) else {
                     continue;
-                }
+                };
                 let site = sec_addr + rela.r_offset;
-                let target = (values[sym] as i64 + rela.r_addend) as u64;
+                let target = (value as i64 + rela.r_addend) as u64;
                 let d = target as i64 - site as i64;
                 if d < -range || d >= range {
                     oor.push(OutOfRange { site, target });

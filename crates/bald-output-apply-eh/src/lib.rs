@@ -9,7 +9,7 @@ use bald_elf::{
     R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, rtype_name,
 };
 use bald_input_cache_state as cache;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::EhFrames;
 use bald_output_apply_util::{check_i32, write32, write64};
@@ -102,7 +102,7 @@ pub struct EhLayout<'a, 'link> {
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
     pub eh: &'a EhFrames,
-    pub values: &'a [&'link [u64]],
+    pub values: &'a [&'link [SymbolValue]],
 }
 
 pub fn write_eh_frame<'link>(
@@ -162,7 +162,9 @@ pub fn write_eh_frame<'link>(
                 _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
             };
             let field = dst_off + rel;
-            let s = values[rela.sym() as usize] as i64;
+            let s = values[rela.sym() as usize].get().with_context(|| {
+                format!("{}: undefined symbol in .eh_frame relocation", obj.name)
+            })? as i64;
             let a = rela.r_addend;
             let p = (frag_addr + rel as u64) as i64;
             let checked32 = |v: i64| -> Result<u32> {

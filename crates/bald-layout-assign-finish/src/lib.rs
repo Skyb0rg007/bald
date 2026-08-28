@@ -1,10 +1,10 @@
 //! Final layout assembly after sections and symbol tables are assigned.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Sym;
-use bald_input_types::{FileRef, InputSymbolId, SectionFold};
+use bald_input_types::{FileRef, InputSymbolId, SectionFold, SymbolValue};
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
     PreparedSynthetic,
@@ -28,7 +28,7 @@ pub struct FinishInputs<'a, 'opts, 'link> {
     pub local_idxs: Vec<&'link [u32]>,
     pub global_origins: Vec<Option<InputSymbolId>>,
     pub emit_relocs: Vec<OutputRelocationSection>,
-    pub values: Vec<&'link [u64]>,
+    pub values: Vec<&'link [SymbolValue]>,
     pub merge_sym: Vec<&'link [bool]>,
     pub gp_addr: Option<u64>,
 }
@@ -151,7 +151,10 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         .collect::<Result<_>>()?;
 
     let entry_addr = match resolution.lookup(entry.as_bytes()) {
-        Some(g) => g.value,
+        Some(g) => g
+            .value
+            .get()
+            .with_context(|| format!("entry symbol {entry} is not defined"))?,
         // A shared library has no entry point; an executable requires one.
         None if shared => 0,
         None => bail!("entry symbol {entry} is not defined"),

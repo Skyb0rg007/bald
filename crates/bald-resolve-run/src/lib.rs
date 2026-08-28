@@ -10,7 +10,7 @@ use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
 };
-use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolValue};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ, PositionalHistory,
@@ -328,7 +328,7 @@ pub fn resolve_mid<'link>(
                             globals.push(Global {
                                 name,
                                 def: Definition::WeakUndef,
-                                value: 0,
+                                value: SymbolValue::ZERO,
                                 rank: RANK_UNDEF,
                                 strong_ref: None,
                                 undef_type: STT_NOTYPE,
@@ -645,7 +645,7 @@ fn inject_explicit_definitions<'link>(
         let index = intern_extra(shards, globals, name_hash_keys, name);
         let global = &mut globals[index.index()];
         global.def = Definition::Absolute(*value);
-        global.value = *value;
+        global.value = SymbolValue::resolved(*value);
         global.rank = RANK_STRONG;
     }
     // --just-symbols is a reference rather than an override: keep definitions
@@ -656,7 +656,7 @@ fn inject_explicit_definitions<'link>(
         let global = &mut globals[index.index()];
         if global.rank == RANK_UNDEF {
             global.def = Definition::Absolute(*value);
-            global.value = *value;
+            global.value = SymbolValue::resolved(*value);
             global.rank = RANK_STRONG;
         }
     }

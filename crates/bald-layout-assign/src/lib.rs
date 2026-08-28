@@ -8,7 +8,9 @@ use bald_elf::{
 };
 use bald_elf_abi::Sym;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionFold, SymbolId};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSymbolId, SectionFold, SymbolId, SymbolValue,
+};
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::prepare;
@@ -21,8 +23,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_options::Options;
 use bald_layout_types::{
-    DEFERRED_VALUE, DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, Layout,
-    MERGE_SEC, SymChunk,
+    DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, Layout, MERGE_SEC, SymChunk,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -40,7 +41,7 @@ pub struct AssignInputs<'a, 'opts, 'link> {
 type GlobalOut<'link> = (Sym, &'link [u8], Option<InputSymbolId>);
 type FastGlobalOut<'link> = (Sym, &'link [u8]);
 type FileSymbols<'link> = (
-    &'link [u64],
+    &'link [SymbolValue],
     &'link [bool],
     &'link [(Sym, &'link [u8])],
     &'link [u32],
@@ -166,10 +167,10 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 // Globals whose defining section was garbage-collected are
                 // unreferenced by construction; give them address 0.
                 if placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED) {
-                    global.value = 0;
+                    global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                global.value =
+                global.value = SymbolValue::resolved(
                     section_sym_value(object, reference, placed, outsecs, merge, self.deletions)
                         .with_context(|| {
                             format!(
@@ -177,7 +178,8 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                                 String::from_utf8_lossy(global.name),
                                 object.name
                             )
-                        })?;
+                        })?,
+                );
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
@@ -185,7 +187,9 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                         .slots
                         .get(&GotTarget::global(GlobalId::from_usize(global_index)))
                 {
-                    global.value = self.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                    global.value = SymbolValue::resolved(
+                        self.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE,
+                    );
                 }
                 if !self.prep.emit_symtab {
                     None
@@ -216,9 +220,9 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                             st_other: global.visibility(),
                             st_shndx: shndx,
                             st_value: if symbol.sym_type() == STT_TLS {
-                                global.value - self.prep.tls_vaddr
+                                global.value.resolved_value() - self.prep.tls_vaddr
                             } else {
-                                global.value
+                                global.value.resolved_value()
                             },
                             st_size: symbol.st_size,
                         },
@@ -233,14 +237,14 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                     st_info: (STB_GLOBAL << 4) | STT_OBJECT,
                     st_other: global.visibility(),
                     st_shndx: self.prep.bss_shndx,
-                    st_value: global.value,
+                    st_value: global.value.resolved_value(),
                     st_size: size,
                 },
                 global.name,
                 None,
             )),
             Definition::Absolute(value) => {
-                global.value = value;
+                global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then_some((
                     Sym {
                         st_name: 0,
@@ -255,7 +259,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 ))
             }
             Definition::WeakUndef => {
-                global.value = 0;
+                global.value = SymbolValue::ZERO;
                 // A kept relocation against it needs a name.
                 (self.prep.emit_symtab && self.opts.emit_relocs).then_some((
                     Sym {
@@ -271,21 +275,21 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 ))
             }
             Definition::DeferredUndef => {
-                global.value = DEFERRED_VALUE;
+                global.value = SymbolValue::deferred_undefined();
                 None
             }
             Definition::Dynamic { sym_type, weak, .. } => {
                 // Canonical PLT entry for functions, .bss copy for data with
                 // direct references, 0 (GLOB_DAT slot) otherwise.
-                global.value = 0;
+                global.value = SymbolValue::ZERO;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize(global_index);
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
-                        global.value = address;
+                        global.value = SymbolValue::resolved(address);
                     } else if let Some(&(_, addr)) =
                         dynamic.copies.iter().find(|(index, _)| *index == global_id)
                     {
-                        global.value = addr;
+                        global.value = SymbolValue::resolved(addr);
                     }
                 }
                 // An import is not in the static symbol table of an ordinary
@@ -308,7 +312,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
             Definition::LinkerDefined => {
                 // A script assignment outranks the built-in meaning of a
                 // name: a script that says `_end = 0x8000;` means it.
-                global.value = if let Some(&value) = self.symbols.script_syms.get(global.name) {
+                let value = if let Some(&value) = self.symbols.script_syms.get(global.name) {
                     value
                 } else {
                     match global.name {
@@ -339,6 +343,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                         _ => unreachable!(),
                     }
                 };
+                global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then(|| {
                     (
                         Sym {
@@ -351,9 +356,9 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                             st_shndx: if self.absolute_syms.contains(global.name) {
                                 SHN_ABS
                             } else {
-                                self.section_of_value(global.value).unwrap_or(SHN_ABS)
+                                self.section_of_value(value).unwrap_or(SHN_ABS)
                             },
-                            st_value: global.value,
+                            st_value: value,
                             st_size: 0,
                         },
                         global.name,
@@ -381,9 +386,10 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                     self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec.output_section().is_some()
             {
-                global.value = self.layout.sections.outsecs[placement.out_sec.output_index()].addr
+                let value = self.layout.sections.outsecs[placement.out_sec.output_index()].addr
                     + placement.offset
                     + symbol.st_value;
+                global.value = SymbolValue::resolved(value);
                 return Ok(Some((
                     Sym {
                         st_name: 0,
@@ -391,9 +397,9 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                         st_other: global.visibility(),
                         st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
                         st_value: if symbol.sym_type() == STT_TLS {
-                            global.value - self.prep.tls_vaddr
+                            value - self.prep.tls_vaddr
                         } else {
-                            global.value
+                            value
                         },
                         st_size: symbol.st_size,
                     },
@@ -463,7 +469,7 @@ fn build_file_symbols<'link>(
         .map(|(file_index, object)| {
             // Arena-backed: these tables live for the rest of the link, so a
             // malloc/free pair per file is pure overhead.
-            let values = arena_slice_zeroed::<u64>(context.storage, object.symbols.len());
+            let values = arena_slice_zeroed::<SymbolValue>(context.storage, object.symbols.len());
             let merge_flags = arena_slice_uninit::<bool>(context.storage, object.symbols.len());
             let local_capacity = object.first_global.min(object.symbols.len());
             let local_symbols = if context.prep.emit_symtab && !context.opts.discard_locals {
@@ -495,23 +501,26 @@ fn build_file_symbols<'link>(
                     placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
                 });
                 if !undefined && !dropped {
-                    values[index] = section_sym_value(
-                        object,
-                        InputSymbolId::from_usize(file_index, index),
-                        placed,
-                        outsecs,
-                        merge,
-                        context.deletions,
-                    )
-                    .unwrap_or(0);
+                    values[index] = SymbolValue::resolved(
+                        section_sym_value(
+                            object,
+                            InputSymbolId::from_usize(file_index, index),
+                            placed,
+                            outsecs,
+                            merge,
+                            context.deletions,
+                        )
+                        .unwrap_or(0),
+                    );
                     if symbol_type == STT_GNU_IFUNC
                         && let Some(&slot) = iplt.slots.get(&GotTarget::local(
                             FileId::from_usize(file_index),
                             SymbolId::from_usize(index),
                         ))
                     {
-                        values[index] =
-                            context.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        values[index] = SymbolValue::resolved(
+                            context.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE,
+                        );
                     }
                 }
                 if !context.prep.emit_symtab
@@ -552,9 +561,9 @@ fn build_file_symbols<'link>(
                         st_other: 0,
                         st_shndx: shndx,
                         st_value: if symbol_type == STT_TLS {
-                            values[index] - context.prep.tls_vaddr
+                            values[index].resolved_value() - context.prep.tls_vaddr
                         } else {
-                            values[index]
+                            values[index].resolved_value()
                         },
                         st_size: symbol.st_size,
                     },

@@ -171,7 +171,7 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     // 6. FOLDING `R_X86_64_NONE` INTO THE MATCH to drop the pre-test (also
     //    0.62%). The match's fallback bails on unknown types, so NONE needs
     //    an explicit arm — but reaching it means first running the symbol
-    //    bounds check and the `DEFERRED_VALUE` test, so a NONE relocation
+    //    bounds check and the deferred-undefined test, so a NONE relocation
     //    naming a deferred symbol would start failing links that link today.
     //    The early `continue` is what makes NONE cost nothing but the test.
     //

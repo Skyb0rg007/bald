@@ -45,7 +45,7 @@ pub fn render_map(
                 Definition::Section(_) | Definition::Common { .. } | Definition::Absolute(_)
             )
         })
-        .map(|g| (g.value, g.name))
+        .map(|g| (g.value.resolved_value(), g.name))
         .collect();
     symbols.sort_unstable();
     let _ = writeln!(out, "\n{:>18}  SYMBOL", "VMA");

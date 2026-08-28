@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
 use bald_input_name::NameHashKeys;
-use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId};
+use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 
 /// Number of interning shards. Global symbol resolution partitions names into
 /// this many independent shards by deterministic name route, so shards
@@ -102,7 +102,7 @@ pub struct Global<'link> {
     pub name: &'link [u8],
     pub def: Definition,
     /// Absolute address, filled in after layout.
-    pub value: u64,
+    pub value: SymbolValue,
     pub rank: u8,
     /// Origin of a non-weak undefined reference, if one was seen.
     pub strong_ref: Option<StrongReference>,
@@ -258,7 +258,7 @@ pub fn intern_extra<'link>(
     globals.push(Global {
         name,
         def: Definition::WeakUndef,
-        value: 0,
+        value: SymbolValue::ZERO,
         rank: RANK_UNDEF,
         strong_ref: None,
         undef_type: STT_NOTYPE,

@@ -1,7 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
-use bald_input_types::GlobalId;
+use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, TlsInfo};
@@ -120,7 +120,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
             _ => 0,
         };
         for (gidx, offset) in common_offsets {
-            resolution.globals[gidx.index()].value = base_addr + shift + offset;
+            resolution.globals[gidx.index()].value =
+                SymbolValue::resolved(base_addr + shift + offset);
         }
     }
     // Output section index (in the section header table) per outsec. Static

@@ -25,7 +25,7 @@ use bald_elf::{
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::{DEFERRED_VALUE, GotEntry};
+use bald_layout_types::GotEntry;
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
@@ -184,14 +184,14 @@ pub fn apply_section<'link>(
         if i >= obj.symbols.len() {
             bail!("{}: relocation references bad symbol index {i}", obj.name);
         }
-        if values[i] == DEFERRED_VALUE {
+        let Some(value) = values[i].get() else {
             bail!(
                 "{}: undefined symbol {}",
                 obj.name,
                 String::from_utf8_lossy(obj.sym_name(&obj.symbols[i]))
             );
-        }
-        Ok(values[i] as i64)
+        };
+        Ok(value as i64)
     };
 
     // A call target's effective address. In a shared library a call to a

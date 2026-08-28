@@ -38,9 +38,9 @@ use bald_elf::{
     R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::{FileRef, InputSectionId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DEFERRED_VALUE, DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use rustc_hash::FxHashMap;
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
@@ -59,12 +59,12 @@ pub const TP_REG: u8 = 4;
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
 /// block does not move when text shrinks.
-fn tp_reachable(values: &[u64], tp_addr: u64, sym: u32, addend: i64) -> bool {
+fn tp_reachable(values: &[SymbolValue], tp_addr: u64, sym: u32, addend: i64) -> bool {
     let i = sym as usize;
-    if i >= values.len() || values[i] == DEFERRED_VALUE {
+    let Some(value) = values.get(i).and_then(|value| value.get()) else {
         return false;
-    }
-    let tprel = values[i] as i64 + addend - tp_addr as i64;
+    };
+    let tprel = value as i64 + addend - tp_addr as i64;
     (-2048..2048).contains(&tprel)
 }
 
@@ -80,13 +80,12 @@ struct GpWindow {
 impl GpWindow {
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
-    fn reaches(&self, obj: &FileRef, values: &[u64], sym: u32, addend: i64) -> bool {
+    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], sym: u32, addend: i64) -> bool {
         let Some(gp) = self.gp else { return false };
         let i = sym as usize;
-        if i >= values.len() || values[i] == DEFERRED_VALUE {
+        let Some(addr) = values.get(i).and_then(|value| value.get()) else {
             return false;
-        }
-        let addr = values[i];
+        };
         let Some(&(_, _, margin)) = self
             .secs
             .iter()
@@ -106,7 +105,7 @@ impl GpWindow {
 pub struct RelaxLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
-    pub values: &'a [&'link [u64]],
+    pub values: &'a [&'link [SymbolValue]],
     pub gp_addr: Option<u64>,
     pub tp_addr: u64,
 }
@@ -250,11 +249,11 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
                 match rela.rtype() {
                     R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
                         let sym = rela.sym() as usize;
-                        if sym >= values.len() || values[sym] == DEFERRED_VALUE {
+                        let Some(value) = values.get(sym).and_then(|value| value.get()) else {
                             continue;
-                        }
+                        };
                         let pc = base + off - deleted;
-                        let target = (values[sym] as i64 + rela.r_addend) as u64;
+                        let target = (value as i64 + rela.r_addend) as u64;
                         let d = target as i64 - pc as i64;
                         // `jal` reaches ±1 MB and needs an even target.
                         if d & 1 == 0 && (-(1 << 20)..(1 << 20)).contains(&d) {

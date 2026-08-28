@@ -77,6 +77,48 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolTableId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
 
+/// A symbol's link-time value. Deferred undefined symbols deliberately
+/// survive resolution so relocation application can report only references
+/// that remain after relaxation; keeping that state behind this transparent
+/// type prevents the marker from being used as an address accidentally.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::Zeroable)]
+pub struct SymbolValue(u64);
+
+impl SymbolValue {
+    const DEFERRED_UNDEFINED: u64 = u64::MAX;
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn resolved(value: u64) -> Self {
+        debug_assert!(value != Self::DEFERRED_UNDEFINED);
+        Self(value)
+    }
+
+    #[inline]
+    pub const fn deferred_undefined() -> Self {
+        Self(Self::DEFERRED_UNDEFINED)
+    }
+
+    #[inline]
+    pub const fn get(self) -> Option<u64> {
+        if self.0 == Self::DEFERRED_UNDEFINED {
+            None
+        } else {
+            Some(self.0)
+        }
+    }
+
+    /// Extract a value whose definition or earlier check proves it resolved.
+    #[inline]
+    pub const fn resolved_value(self) -> u64 {
+        debug_assert!(self.0 != Self::DEFERRED_UNDEFINED);
+        self.0
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<SymbolValue>()];
+
 /// Per-file mapping from an input symbol to an output symbol-table entry.
 ///
 /// The output ID is generic because `.symtab` and `.dynsym` have distinct

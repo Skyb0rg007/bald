@@ -103,7 +103,7 @@ pub fn write_symbols<'link>(
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
                     None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
-                        (SHN_UNDEF, g.value, 0)
+                        (SHN_UNDEF, g.value.resolved_value(), 0)
                     }
                     None => (SHN_UNDEF, 0, 0),
                 };
@@ -128,9 +128,9 @@ pub fn write_symbols<'link>(
                     }
                 };
                 let value = if sym.sym_type() == STT_TLS {
-                    g.value - layout.tls_vaddr
+                    g.value.resolved_value() - layout.tls_vaddr
                 } else {
-                    g.value
+                    g.value.resolved_value()
                 };
                 (
                     plain_binding(sym.st_info, layout.gnu_unique),
@@ -139,12 +139,18 @@ pub fn write_symbols<'link>(
                     value,
                 )
             }
-            bald_resolve_types::Definition::Common { size, .. } => {
-                ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
-            }
-            bald_resolve_types::Definition::LinkerDefined => {
-                ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value)
-            }
+            bald_resolve_types::Definition::Common { size, .. } => (
+                (STB_GLOBAL << 4) | STT_OBJECT,
+                bss_shndx,
+                size,
+                g.value.resolved_value(),
+            ),
+            bald_resolve_types::Definition::LinkerDefined => (
+                (STB_GLOBAL << 4) | STT_NOTYPE,
+                SHN_ABS,
+                0,
+                g.value.resolved_value(),
+            ),
             bald_resolve_types::Definition::Absolute(v) => {
                 ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
             }
