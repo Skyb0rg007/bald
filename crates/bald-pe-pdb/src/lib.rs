@@ -44,7 +44,7 @@ pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
 }
 
 pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec<u8>> {
-    if modules.len() > u16::MAX as usize - 6 {
+    if modules.len() > usize::from(u16::MAX) - 6 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
@@ -128,7 +128,7 @@ fn build_module_symbols(module: &Module) -> Result<Vec<u8>> {
 }
 
 fn push_symbol_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
-    if body.len() > u16::MAX as usize - 6 {
+    if body.len() > usize::from(u16::MAX) - 6 {
         bail!("CodeView symbol record is too large");
     }
     let start = out.len();
@@ -138,7 +138,8 @@ fn push_symbol_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
     while !(out.len() - start).is_multiple_of(4) {
         out.push(0);
     }
-    let len = (out.len() - start - 2) as u16;
+    let len = u16::try_from(out.len() - start - 2)
+        .context("CodeView symbol record length exceeds u16")?;
     out[start..start + 2].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }
@@ -153,7 +154,12 @@ fn dbi_stream(
     for (i, module) in modules.iter().enumerate() {
         let start = modi.len();
         modi.resize(start + 64, 0);
-        put16(&mut modi, start + 34, 7 + i as u16); // module stream
+        let stream = u16::try_from(
+            i.checked_add(7)
+                .context("PDB module stream index overflows usize")?,
+        )
+        .context("PDB module stream index exceeds u16")?;
+        put16(&mut modi, start + 34, stream); // module stream
         put32(&mut modi, start + 36, sym_sizes[i]);
         put32(&mut modi, start + 44, c13_sizes[i]);
         put16(
@@ -202,28 +208,57 @@ fn dbi_stream(
 }
 
 fn build_file_info(modules: &[Module]) -> Result<Vec<u8>> {
-    let total: usize = modules.iter().map(|m| m.sources.len()).sum();
-    if total > u16::MAX as usize {
+    let total = modules.iter().try_fold(0usize, |total, module| {
+        total
+            .checked_add(module.sources.len())
+            .context("PDB source-file count overflows usize")
+    })?;
+    if total > usize::from(u16::MAX) {
         bail!("too many source files for a PDB DBI file table");
     }
     let mut out = Vec::new();
-    push16(&mut out, modules.len() as u16);
-    push16(&mut out, total as u16);
+    push16(
+        &mut out,
+        u16::try_from(modules.len()).context("PDB module count exceeds u16")?,
+    );
+    push16(
+        &mut out,
+        u16::try_from(total).context("PDB source-file count exceeds u16")?,
+    );
     let mut first = 0usize;
     for module in modules {
-        push16(&mut out, first as u16);
-        first += module.sources.len();
+        push16(
+            &mut out,
+            u16::try_from(first).context("PDB source-file index exceeds u16")?,
+        );
+        first = first
+            .checked_add(module.sources.len())
+            .context("PDB source-file index overflows usize")?;
     }
     for module in modules {
-        push16(&mut out, module.sources.len() as u16);
+        push16(
+            &mut out,
+            u16::try_from(module.sources.len())
+                .context("PDB module source-file count exceeds u16")?,
+        );
     }
     let offsets_at = out.len();
-    out.resize(offsets_at + total * 4, 0);
+    let offsets_size = total
+        .checked_mul(4)
+        .context("PDB source-file offset table overflows usize")?;
+    let offsets_end = offsets_at
+        .checked_add(offsets_size)
+        .context("PDB source-file offset table overflows usize")?;
+    out.resize(offsets_end, 0);
     let mut name_bytes = Vec::new();
     let mut index = 0usize;
     for module in modules {
         for source in &module.sources {
-            put32(&mut out, offsets_at + index * 4, name_bytes.len() as u32);
+            put32(
+                &mut out,
+                offsets_at + index * 4,
+                u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?,
+            );
             name_bytes.extend_from_slice(source.as_bytes());
             name_bytes.push(0);
             index += 1;
@@ -251,7 +286,9 @@ fn build_names(modules: &[Module]) -> Result<(Vec<u8>, FxHashMap<&str, u32>)> {
     let capacity = (ids.len().saturating_mul(2)).next_power_of_two().max(1);
     let mut buckets = vec![0u32; capacity];
     for (&name, &id) in &ids {
-        let mut i = hash_string_v1(name.as_bytes()) as usize & (capacity - 1);
+        let mut i = usize::try_from(hash_string_v1(name.as_bytes()))
+            .context("PDB name hash exceeds usize")?
+            & (capacity - 1);
         while buckets[i] != 0 {
             i = (i + 1) & (capacity - 1);
         }
@@ -265,11 +302,22 @@ fn build_names(modules: &[Module]) -> Result<(Vec<u8>, FxHashMap<&str, u32>)> {
         u32::try_from(buffer.len()).context("PDB name buffer exceeds 4 GiB")?,
     );
     out.extend_from_slice(&buffer);
-    push32(&mut out, capacity as u32);
+    push32(
+        &mut out,
+        u32::try_from(capacity).context("PDB name-bucket count exceeds u32")?,
+    );
     for bucket in buckets {
         push32(&mut out, bucket);
     }
-    push32(&mut out, ids.len() as u32 + 1); // include the empty string
+    push32(
+        &mut out,
+        u32::try_from(
+            ids.len()
+                .checked_add(1)
+                .context("PDB name count overflows usize")?,
+        )
+        .context("PDB name count exceeds u32")?,
+    ); // include the empty string
     Ok((out, ids))
 }
 
@@ -292,34 +340,71 @@ fn hash_string_v1(mut bytes: &[u8]) -> u32 {
 }
 
 fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let stream_count = u32::try_from(streams.len()).context("PDB stream count exceeds u32")?;
+    let stream_sizes: Vec<u32> = streams
+        .iter()
+        .map(|stream| u32::try_from(stream.len()).context("PDB stream exceeds 4 GiB"))
+        .collect::<Result<_>>()?;
     let mut next_block = 4u32; // superblock, two FPM blocks, directory map
     let mut stream_blocks = Vec::with_capacity(streams.len());
     for stream in streams {
         let count = stream.len().div_ceil(BLOCK);
-        let blocks: Vec<u32> = (next_block..next_block + count as u32).collect();
-        next_block += count as u32;
+        let count = u32::try_from(count).context("PDB stream block count exceeds u32")?;
+        let end = next_block
+            .checked_add(count)
+            .context("PDB block count overflows u32")?;
+        let blocks: Vec<u32> = (next_block..end).collect();
+        next_block = end;
         stream_blocks.push(blocks);
     }
 
-    let directory_size =
-        4 + streams.len() * 4 + stream_blocks.iter().map(Vec::len).sum::<usize>() * 4;
+    let stream_size_bytes = streams
+        .len()
+        .checked_mul(4)
+        .context("PDB stream-size directory overflows usize")?;
+    let block_entries = stream_blocks.iter().try_fold(0usize, |count, blocks| {
+        count
+            .checked_add(blocks.len())
+            .context("PDB block directory overflows usize")
+    })?;
+    let block_bytes = block_entries
+        .checked_mul(4)
+        .context("PDB block directory overflows usize")?;
+    let directory_size = 4usize
+        .checked_add(stream_size_bytes)
+        .and_then(|size| size.checked_add(block_bytes))
+        .context("PDB stream directory overflows usize")?;
+    let encoded_directory_size =
+        u32::try_from(directory_size).context("PDB stream directory exceeds 4 GiB")?;
     let directory_count = directory_size.div_ceil(BLOCK);
     if directory_count > BLOCK / 4 {
         bail!("PDB stream directory is too large for one block map");
     }
-    let directory_blocks: Vec<u32> = (next_block..next_block + directory_count as u32).collect();
-    next_block += directory_count as u32;
-    let block_count = next_block as usize;
+    let directory_count =
+        u32::try_from(directory_count).context("PDB directory block count exceeds u32")?;
+    let end = next_block
+        .checked_add(directory_count)
+        .context("PDB block count overflows u32")?;
+    let directory_blocks: Vec<u32> = (next_block..end).collect();
+    next_block = end;
+    let block_count = usize::try_from(next_block).context("PDB block count exceeds usize")?;
     if block_count > BLOCK * 8 {
         bail!("PDB exceeds the single free-page-map capacity");
     }
 
-    let mut out = vec![0u8; block_count * BLOCK];
+    let output_size = block_count
+        .checked_mul(BLOCK)
+        .context("PDB output size overflows usize")?;
+    let mut out = vec![0u8; output_size];
     out[..32].copy_from_slice(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
-    put32(&mut out, 32, BLOCK as u32);
+    put32(
+        &mut out,
+        32,
+        u32::try_from(BLOCK).expect("PDB block size fits u32"),
+    );
     put32(&mut out, 36, 2); // active free-block map
-    put32(&mut out, 40, block_count as u32);
-    put32(&mut out, 44, directory_size as u32);
+    put32(&mut out, 40, next_block);
+    put32(&mut out, 44, encoded_directory_size);
     put32(&mut out, 52, 3); // directory block-map block
 
     for fpm_block in [1usize, 2] {
@@ -333,15 +418,15 @@ fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
     }
     for (stream, blocks) in streams.iter().zip(&stream_blocks) {
         for (chunk, &block) in stream.chunks(BLOCK).zip(blocks) {
-            let at = block as usize * BLOCK;
+            let at = usize::try_from(block).expect("PDB block index fits usize") * BLOCK;
             out[at..at + chunk.len()].copy_from_slice(chunk);
         }
     }
 
     let mut directory = Vec::with_capacity(directory_size);
-    push32(&mut directory, streams.len() as u32);
-    for stream in streams {
-        push32(&mut directory, stream.len() as u32);
+    push32(&mut directory, stream_count);
+    for &stream_size in &stream_sizes {
+        push32(&mut directory, stream_size);
     }
     for blocks in &stream_blocks {
         for &block in blocks {
@@ -349,7 +434,7 @@ fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
         }
     }
     for (chunk, &block) in directory.chunks(BLOCK).zip(&directory_blocks) {
-        let at = block as usize * BLOCK;
+        let at = usize::try_from(block).expect("PDB directory block index fits usize") * BLOCK;
         out[at..at + chunk.len()].copy_from_slice(chunk);
     }
     Ok(out)
@@ -375,4 +460,57 @@ fn put16(out: &mut [u8], at: usize, value: u16) {
 
 fn put32(out: &mut [u8], at: usize, value: u32) {
     out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_pdb_is_a_block_aligned_msf_file() {
+        let pdb = minimal_pdb([0x5a; 16], 0x8664);
+        assert!(pdb.starts_with(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"));
+        assert!(pdb.len().is_multiple_of(BLOCK));
+        assert_eq!(
+            u32::from_le_bytes(pdb[32..36].try_into().unwrap()),
+            u32::try_from(BLOCK).unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_oversized_codeview_symbol_records() {
+        let module = Module {
+            name: "object.o".to_string(),
+            symbols: vec![PublicSymbol {
+                name: "x".repeat(usize::from(u16::MAX)),
+                section: 1,
+                offset: 0,
+                function: true,
+            }],
+            c13: Vec::new(),
+            checksum_names: Vec::new(),
+            sources: Vec::new(),
+        };
+        let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
+        assert!(
+            error.to_string().contains("symbol record is too large"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_checksum_patches_outside_the_module_stream() {
+        let module = Module {
+            name: "object.o".to_string(),
+            symbols: Vec::new(),
+            c13: vec![0; 3],
+            checksum_names: vec![(1, "source.c".to_string())],
+            sources: vec!["source.c".to_string()],
+        };
+        let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
+        assert!(
+            error.to_string().contains("bad checksum-name patch"),
+            "{error}"
+        );
+    }
 }
