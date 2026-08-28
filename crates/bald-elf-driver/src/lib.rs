@@ -663,7 +663,7 @@ fn prepare_large_raw_archive<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     cache: input_cache::CacheRef<'link>,
     output_transaction: &OutputTransaction,
-    args: &LinkArgs<'_, '_>,
+    options: ArchivePreparationOptions<'_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput<'link>>,
     lto: Option<bald_lto::LtoPlugin<'link>>,
@@ -677,18 +677,8 @@ fn prepare_large_raw_archive<'link>(
             _ => None,
         })
         .sum();
-    let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(raw.len()));
-    let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
-        bald_layout_bin_merge_scan::MergePipeline::new(
-            raw.len(),
-            args.common.strip_debug || args.common.strip_all,
-        )
-    });
-    let gc_pipeline = (pre.is_some()
-        && args.gc_sections
-        && !args.common.relocatable
-        && rayon::current_num_threads() >= 8)
-        .then(|| bald_gc_pre::GcPipeline::new(raw.len()));
+    let (pre, merge_pipeline, gc_pipeline) =
+        parse_pipelines(raw.len(), lazy_bytes, options.pipelines);
     let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(storage, cache, idx, obj);
@@ -698,7 +688,8 @@ fn prepare_large_raw_archive<'link>(
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
-    let mut why = args
+    let mut why = options
+        .reports
         .why_extract
         .is_some()
         .then_some(&mut why_records as &mut Vec<resolve::WhyExtract>);
@@ -706,8 +697,8 @@ fn prepare_large_raw_archive<'link>(
     // itself: the pipelines beside it are borrowed by the same closure and a
     // `move` would swallow them too.
     let undefined = expand_undefined_globs(
-        &args.undefined,
-        &args.undefined_glob,
+        options.roots.undefined,
+        options.roots.undefined_glob,
         raw.iter().filter_map(|u| match u {
             input_types::RawInput::Member(m) => Some(m.syms),
             input_types::RawInput::Lto(u) => u.syms,
@@ -719,7 +710,7 @@ fn prepare_large_raw_archive<'link>(
             storage,
             &raw,
             &undefined,
-            &args.wrap,
+            options.roots.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some()).then_some(
                 &analyze as &(dyn Fn(usize, &'link input_types::ObjectFile<'link>) + Sync),
@@ -745,11 +736,7 @@ fn prepare_large_raw_archive<'link>(
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of = |i: u32| raw_unit_name(&raw[i as usize]);
         write_extraction_reports(
-            ExtractionReports {
-                why_extract: args.why_extract.as_deref(),
-                archive_stats: args.print_archive_stats.as_deref(),
-                count_symbols: args.print_symbol_counts.is_some(),
-            },
+            options.reports,
             output_transaction,
             &live,
             &why_records,
@@ -781,6 +768,44 @@ fn prepare_large_raw_archive<'link>(
         route_record,
         layout_prepopulate,
     })
+}
+
+#[derive(Clone, Copy)]
+struct ParsePipelineOptions {
+    merge: bool,
+    strip_debug: bool,
+    gc: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ExtractionRoots<'a> {
+    undefined: &'a [String],
+    undefined_glob: &'a [String],
+    wrap: &'a [String],
+}
+
+#[derive(Clone, Copy)]
+struct ArchivePreparationOptions<'a> {
+    pipelines: ParsePipelineOptions,
+    roots: ExtractionRoots<'a>,
+    reports: ExtractionReports<'a>,
+}
+
+fn parse_pipelines<'link>(
+    units: usize,
+    lazy_bytes: usize,
+    options: ParsePipelineOptions,
+) -> (
+    Option<input_materialize::PreParsed<'link>>,
+    Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
+    Option<bald_gc_pre::GcPipeline<'link>>,
+) {
+    let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(units));
+    let merge = (pre.is_some() && options.merge)
+        .then(|| bald_layout_bin_merge_scan::MergePipeline::new(units, options.strip_debug));
+    let gc = (pre.is_some() && options.gc && rayon::current_num_threads() >= 8)
+        .then(|| bald_gc_pre::GcPipeline::new(units));
+    (pre, merge, gc)
 }
 
 struct PrepareLinkPlan<'a> {
@@ -903,6 +928,23 @@ fn prepare_link_expanded<'link>(
         timer.exclude(|| record.observe_post_lto(&raw));
     }
     timer.phase("lto");
+    let archive_options = ArchivePreparationOptions {
+        pipelines: ParsePipelineOptions {
+            merge: !args.common.relocatable,
+            strip_debug: args.common.strip_debug || args.common.strip_all,
+            gc: args.gc_sections && !args.common.relocatable,
+        },
+        roots: ExtractionRoots {
+            undefined: &args.undefined,
+            undefined_glob: &args.undefined_glob,
+            wrap: &args.wrap,
+        },
+        reports: ExtractionReports {
+            why_extract: args.why_extract.as_deref(),
+            archive_stats: args.print_archive_stats.as_deref(),
+            count_symbols: args.print_symbol_counts.is_some(),
+        },
+    };
     // A huge sparse archive otherwise pays a serial wide-enum repack for
     // every member before the resolver discards almost all of them. RawInput
     // already implements the exact same extraction view, so keep the compact
@@ -924,7 +966,7 @@ fn prepare_link_expanded<'link>(
             input_context.storage(),
             input_context.cache(),
             output_transaction,
-            args,
+            archive_options,
             timer,
             raw,
             lto,
@@ -952,18 +994,8 @@ fn prepare_link_expanded<'link>(
             _ => None,
         })
         .sum();
-    let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(loaded.len()));
-    let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
-        bald_layout_bin_merge_scan::MergePipeline::new(
-            loaded.len(),
-            args.common.strip_debug || args.common.strip_all,
-        )
-    });
-    let gc_pipeline = (pre.is_some()
-        && args.gc_sections
-        && !args.common.relocatable
-        && rayon::current_num_threads() >= 8)
-        .then(|| bald_gc_pre::GcPipeline::new(loaded.len()));
+    let (pre, merge_pipeline, gc_pipeline) =
+        parse_pipelines(loaded.len(), lazy_bytes, archive_options.pipelines);
     let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(input_context.storage(), input_context.cache(), idx, obj);
@@ -973,7 +1005,8 @@ fn prepare_link_expanded<'link>(
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
-    let mut why = args
+    let mut why = archive_options
+        .reports
         .why_extract
         .is_some()
         .then_some(&mut why_records as &mut Vec<resolve::WhyExtract>);
@@ -981,8 +1014,8 @@ fn prepare_link_expanded<'link>(
     // itself: the pipelines beside it are borrowed by the same closure and a
     // `move` would swallow them too.
     let undefined = expand_undefined_globs(
-        &args.undefined,
-        &args.undefined_glob,
+        archive_options.roots.undefined,
+        archive_options.roots.undefined_glob,
         loaded.iter().filter_map(|f| match f {
             input_types::LoadedFile::Lazy { syms, .. } => Some(*syms),
             _ => None,
@@ -993,7 +1026,7 @@ fn prepare_link_expanded<'link>(
             input_context.storage(),
             &loaded,
             &undefined,
-            &args.wrap,
+            archive_options.roots.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some()).then_some(
                 &analyze as &(dyn Fn(usize, &'link input_types::ObjectFile<'link>) + Sync),
@@ -1022,11 +1055,7 @@ fn prepare_link_expanded<'link>(
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of = |i: u32| loaded_unit_name(&loaded[i as usize]);
         write_extraction_reports(
-            ExtractionReports {
-                why_extract: args.why_extract.as_deref(),
-                archive_stats: args.print_archive_stats.as_deref(),
-                count_symbols: args.print_symbol_counts.is_some(),
-            },
+            archive_options.reports,
             output_transaction,
             &live,
             &why_records,
