@@ -2234,6 +2234,7 @@ dependencies = [
 name = "bald-output-dyn-meta"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",

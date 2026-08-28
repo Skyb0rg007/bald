@@ -1,5 +1,6 @@
 //! ELF dynamic hash and symbol-version table emission.
 
+use anyhow::{Context, Result, bail};
 use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
 use bald_elf_abi::Sym;
 use bald_input_types::DynamicSymbolId;
@@ -19,39 +20,66 @@ pub struct HashLayout<'a> {
     pub gnu_hash_nexports: u32,
 }
 
-pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]) {
-    let sec = |section: OutputSectionId| &layout.outsecs[section.index()];
+pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]) -> Result<()> {
     let class32 = layout.arch.is_32bit();
-    let word = layout.arch.word_size();
+    let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
     // loader must find them to bind DSO-internal writes to the copies).
-    let nsym = dynsyms.len() as u32;
+    let nsym = u32::try_from(dynsyms.len()).context("ELF dynamic-symbol count exceeds u32")?;
     let nbucket = nsym.max(1);
-    let dynstr_name = |off: u32| -> &[u8] {
-        let rest = &layout.dynstr[off as usize..];
-        let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-        &rest[..end]
+    let dynstr_name = |off: u32| -> Result<&[u8]> {
+        let off = usize::try_from(off).context("dynamic-string offset exceeds usize")?;
+        let rest = layout
+            .dynstr
+            .get(off..)
+            .context("dynamic-string offset is outside .dynstr")?;
+        let end = rest
+            .iter()
+            .position(|&b| b == 0)
+            .context("unterminated dynamic-string name")?;
+        Ok(&rest[..end])
     };
-    debug_assert!(
-        layout.dynsym_hashes.is_empty() || layout.dynsym_hashes.len() + 1 == dynsyms.len()
-    );
+    if !layout.dynsym_hashes.is_empty()
+        && layout.dynsym_hashes.len().checked_add(1) != Some(dynsyms.len())
+    {
+        bail!("dynamic-symbol hash count does not match .dynsym");
+    }
     if let Some(hash_sec) = layout.hash_sec {
-        let hash = sec(hash_sec);
-        let h0 = hash.offset as usize;
+        let required = 8usize
+            .checked_add(
+                usize::try_from(nbucket)
+                    .context("ELF hash bucket count exceeds usize")?
+                    .checked_mul(4)
+                    .context("ELF hash bucket table overflows usize")?,
+            )
+            .and_then(|size| {
+                dynsyms
+                    .len()
+                    .checked_mul(4)
+                    .and_then(|n| size.checked_add(n))
+            })
+            .context("ELF hash-table size overflows usize")?;
+        let h0 = section_start(out, layout.outsecs, hash_sec, required, ".hash")?;
         write32(out, h0, nbucket);
         write32(out, h0 + 4, nsym);
         let buckets = h0 + 8;
-        let chains = buckets + nbucket as usize * 4;
+        let chains = buckets + usize::try_from(nbucket).expect("validated bucket count") * 4;
         for (i, sym) in dynsyms.iter().enumerate().skip(1) {
             let elf_h = if layout.dynsym_hashes.is_empty() {
-                elf_hash(dynstr_name(sym.st_name))
+                elf_hash(dynstr_name(sym.st_name)?)
             } else {
                 layout.dynsym_hashes[i - 1].0
             };
-            let b = buckets + (elf_h % nbucket) as usize * 4;
+            let bucket =
+                usize::try_from(elf_h % nbucket).context("ELF hash bucket index exceeds usize")?;
+            let b = buckets + bucket * 4;
             let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
             write32(out, chains + i * 4, head);
-            write32(out, b, i as u32);
+            write32(
+                out,
+                b,
+                u32::try_from(i).context("ELF dynamic-symbol index exceeds u32")?,
+            );
         }
     }
 
@@ -60,9 +88,26 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
     // so no dynsym sort is needed; the bloom filter still lets the loader
     // reject absent names in O(1).
     if let Some(gh_sec) = layout.gnu_hash_sec {
-        let g0 = sec(gh_sec).offset as usize;
         let symoffset = layout.gnu_hash_symoffset.get();
+        let symoffset_usize =
+            usize::try_from(symoffset).context("GNU hash dynamic-symbol offset exceeds usize")?;
         let nexp = layout.gnu_hash_nexports;
+        let nexp_usize = usize::try_from(nexp).context("GNU hash export count exceeds usize")?;
+        let export_end = symoffset_usize
+            .checked_add(nexp_usize)
+            .context("GNU hash export range overflows usize")?;
+        if export_end > dynsyms.len() {
+            bail!("GNU hash export range exceeds .dynsym");
+        }
+        if !layout.dynsym_hashes.is_empty() && nexp != 0 && symoffset == 0 {
+            bail!("GNU hash exports cannot include the null dynamic symbol");
+        }
+        let required = 16usize
+            .checked_add(word)
+            .and_then(|size| size.checked_add(4))
+            .and_then(|size| nexp_usize.checked_mul(4).and_then(|n| size.checked_add(n)))
+            .context("GNU hash-table size overflows usize")?;
+        let g0 = section_start(out, layout.outsecs, gh_sec, required, ".gnu.hash")?;
         const BLOOM_SHIFT: u32 = 6;
         write32(out, g0, 1); // nbuckets
         write32(out, g0 + 4, symoffset); // symbol offset
@@ -73,29 +118,64 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         let bloom_off = g0 + 16;
         // One bloom WORD: eight bytes at 64 bits, four at 32, which is the
         // width the loader reads and the width the header just declared.
-        let bucket_off = bloom_off + word as usize;
+        let bucket_off = bloom_off + word;
         let chain_off = bucket_off + 4;
         let mut bloom: u64 = 0;
-        for k in 0..nexp {
+        let bits = u64::try_from(word.checked_mul(8).context("ELF bloom width overflows")?)
+            .context("ELF bloom width exceeds u64")?;
+        let shift = if class32 { 5 } else { BLOOM_SHIFT };
+        for k in 0..nexp_usize {
             let h = if layout.dynsym_hashes.is_empty() {
-                let sym = &dynsyms[(symoffset + k) as usize];
-                gnu_hash(dynstr_name(sym.st_name))
+                let sym = &dynsyms[symoffset_usize + k];
+                gnu_hash(dynstr_name(sym.st_name)?)
             } else {
-                layout.dynsym_hashes[(symoffset + k - 1) as usize].1
+                let hash_index = symoffset_usize
+                    .checked_add(k)
+                    .and_then(|index| index.checked_sub(1))
+                    .context("GNU hash index precedes the first dynamic symbol")?;
+                layout
+                    .dynsym_hashes
+                    .get(hash_index)
+                    .context("GNU hash export range exceeds precomputed hashes")?
+                    .1
             };
-            let bits = word * 8;
-            let shift = if class32 { 5 } else { BLOOM_SHIFT };
-            bloom |= 1u64 << (h as u64 % bits);
-            bloom |= 1u64 << ((h >> shift) as u64 % bits);
+            bloom |= 1u64 << (u64::from(h) % bits);
+            bloom |= 1u64 << (u64::from(h >> shift) % bits);
             // chain[k]: hash with low bit as the end-of-chain marker.
-            let last = k + 1 == nexp;
-            write32(out, chain_off + k as usize * 4, (h & !1) | last as u32);
+            let last = k + 1 == nexp_usize;
+            write32(out, chain_off + k * 4, (h & !1) | u32::from(last));
         }
-        out[bloom_off..bloom_off + word as usize]
-            .copy_from_slice(&bloom.to_le_bytes()[..word as usize]);
+        out[bloom_off..bloom_off + word].copy_from_slice(&bloom.to_le_bytes()[..word]);
         // bucket[0] points at the first exported symbol (0 if none).
         write32(out, bucket_off, if nexp > 0 { symoffset } else { 0 });
     }
+    Ok(())
+}
+
+fn section_start(
+    out: &[u8],
+    outsecs: &[OutputSection],
+    section: OutputSectionId,
+    required: usize,
+    name: &str,
+) -> Result<usize> {
+    let section = outsecs
+        .get(section.index())
+        .with_context(|| format!("{name} output-section index is out of range"))?;
+    let declared = usize::try_from(section.size)
+        .with_context(|| format!("{name} section size exceeds usize"))?;
+    if required > declared {
+        bail!("{name} reserved {declared} bytes, but emission needs {required}");
+    }
+    let start = usize::try_from(section.offset)
+        .with_context(|| format!("{name} section offset exceeds usize"))?;
+    let end = start
+        .checked_add(required)
+        .with_context(|| format!("{name} output range overflows usize"))?;
+    if end > out.len() {
+        bail!("{name} output range exceeds the image");
+    }
+    Ok(start)
 }
 
 #[derive(Clone, Copy)]
@@ -109,30 +189,49 @@ pub struct VersionLayout<'a> {
     pub verdefs: &'a [VerDef],
 }
 
-pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) {
-    let sec = |section: OutputSectionId| &layout.outsecs[section.index()];
+pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result<()> {
     // .gnu.version: one u16 per .dynsym entry (parallel to `dynsyms`).
     if let Some(vs) = layout.gnu_version_sec {
-        let off = sec(vs).offset as usize;
+        let required = layout
+            .versym
+            .len()
+            .checked_mul(2)
+            .context(".gnu.version size overflows usize")?;
+        let off = section_start(out, layout.outsecs, vs, required, ".gnu.version")?;
         for (i, &v) in layout.versym.iter().enumerate() {
             out[off + i * 2..off + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
         }
     }
     // .gnu.version_r: Verneed + Vernaux chains, one Verneed per DSO.
     if let Some(vr) = layout.gnu_version_r_sec {
-        let base = sec(vr).offset as usize;
+        let required = layout.verneeds.iter().try_fold(0usize, |total, need| {
+            u16::try_from(need.auxes.len()).context("ELF version-need aux count exceeds u16")?;
+            let record = need
+                .auxes
+                .len()
+                .checked_mul(16)
+                .and_then(|size| size.checked_add(16))
+                .context("ELF version-need record size overflows usize")?;
+            u32::try_from(record).context("ELF version-need record size exceeds u32")?;
+            total
+                .checked_add(record)
+                .context("ELF version-need table size overflows usize")
+        })?;
+        let base = section_start(out, layout.outsecs, vr, required, ".gnu.version_r")?;
         let mut off = base;
         for (vi, vn) in layout.verneeds.iter().enumerate() {
             let last = vi + 1 == layout.verneeds.len();
             let vn_rec = Verneed {
                 vn_version: 1,
-                vn_cnt: vn.auxes.len() as u16,
+                vn_cnt: u16::try_from(vn.auxes.len())
+                    .context("ELF version-need aux count exceeds u16")?,
                 vn_file: vn.soname_off,
                 vn_aux: 16, // Vernaux immediately follows this Verneed
                 vn_next: if last {
                     0
                 } else {
-                    (16 + vn.auxes.len() * 16) as u32
+                    u32::try_from(16 + vn.auxes.len() * 16)
+                        .context("ELF version-need record size exceeds u32")?
                 },
             };
             out[off..off + 16].copy_from_slice(bytemuck::bytes_of(&vn_rec));
@@ -155,12 +254,25 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) {
 
     // .gnu.version_d: Verdef + Verdaux chains, one Verdef per defined version.
     if let Some(vd) = layout.gnu_version_d_sec {
-        let base = sec(vd).offset as usize;
+        let required = layout.verdefs.iter().try_fold(0usize, |total, ver| {
+            total
+                .checked_add(if ver.parent_name_off.is_some() {
+                    36
+                } else {
+                    28
+                })
+                .context("ELF version-definition table size overflows usize")
+        })?;
+        let base = section_start(out, layout.outsecs, vd, required, ".gnu.version_d")?;
         let mut off = base;
         for (vi, ver) in layout.verdefs.iter().enumerate() {
             let last = vi + 1 == layout.verdefs.len();
-            let n_aux = 1 + ver.parent_name_off.is_some() as u16;
-            let rec_len = 20 + n_aux as usize * 8;
+            let n_aux = if ver.parent_name_off.is_some() {
+                2u16
+            } else {
+                1
+            };
+            let rec_len = 20 + usize::from(n_aux) * 8;
             let vd_rec = Verdef {
                 vd_version: 1,
                 vd_flags: ver.flags,
@@ -168,7 +280,12 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) {
                 vd_cnt: n_aux,
                 vd_hash: ver.hash,
                 vd_aux: 20, // first Verdaux immediately follows the Verdef
-                vd_next: if last { 0 } else { rec_len as u32 },
+                vd_next: if last {
+                    0
+                } else {
+                    u32::try_from(rec_len)
+                        .context("ELF version-definition record size exceeds u32")?
+                },
             };
             out[off..off + 20].copy_from_slice(bytemuck::bytes_of(&vd_rec));
             // Aux 0: this version's own name. Aux 1: the parent version, if any.
@@ -186,5 +303,106 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) {
             }
             off += rec_len;
         }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn section(offset: u64, size: u64) -> OutputSection {
+        OutputSection {
+            name: Box::default(),
+            flags: 0,
+            sh_type: 0,
+            align: 1,
+            size,
+            entsize: 0,
+            addr: 0,
+            lma: 0,
+            offset,
+            rank: 0,
+        }
+    }
+
+    fn symbol(name: u32) -> Sym {
+        Sym {
+            st_name: name,
+            st_info: 0,
+            st_other: 0,
+            st_shndx: 0,
+            st_value: 0,
+            st_size: 0,
+        }
+    }
+
+    #[test]
+    fn writes_checked_sysv_and_gnu_hash_tables() {
+        let sections = [section(0, 24), section(24, 32)];
+        let symbols = [symbol(0), symbol(1)];
+        let mut out = vec![0; 56];
+        write_hash_tables(
+            &mut out,
+            HashLayout {
+                arch: Arch::X86_64,
+                outsecs: &sections,
+                dynstr: b"\0foo\0",
+                dynsym_hashes: &[],
+                hash_sec: Some(OutputSectionId::from_u32(0)),
+                gnu_hash_sec: Some(OutputSectionId::from_u32(1)),
+                gnu_hash_symoffset: DynamicSymbolId::from_u32(1),
+                gnu_hash_nexports: 1,
+            },
+            &symbols,
+        )
+        .unwrap();
+        assert_eq!(&out[..8], &[2, 0, 0, 0, 2, 0, 0, 0]);
+        assert_eq!(&out[24..32], &[1, 0, 0, 0, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn rejects_bad_hash_ranges_and_names() {
+        let symbols = [symbol(0), symbol(2)];
+        let sections = [section(0, 8)];
+        let mut out = vec![0; 8];
+        let layout = HashLayout {
+            arch: Arch::X86_64,
+            outsecs: &sections,
+            dynstr: b"\0x",
+            dynsym_hashes: &[],
+            hash_sec: Some(OutputSectionId::from_u32(0)),
+            gnu_hash_sec: None,
+            gnu_hash_symoffset: DynamicSymbolId::from_u32(0),
+            gnu_hash_nexports: 0,
+        };
+        assert!(write_hash_tables(&mut out, layout, &symbols).is_err());
+
+        let sections = [section(0, 24)];
+        let layout = HashLayout {
+            outsecs: &sections,
+            ..layout
+        };
+        assert!(write_hash_tables(&mut [0; 24], layout, &symbols).is_err());
+    }
+
+    #[test]
+    fn writes_checked_version_symbol_table() {
+        let sections = [section(0, 4)];
+        let mut out = vec![0; 4];
+        write_version_tables(
+            &mut out,
+            VersionLayout {
+                outsecs: &sections,
+                gnu_version_sec: Some(OutputSectionId::from_u32(0)),
+                gnu_version_r_sec: None,
+                gnu_version_d_sec: None,
+                versym: &[0, 2],
+                verneeds: &[],
+                verdefs: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(out, [0, 0, 2, 0]);
     }
 }

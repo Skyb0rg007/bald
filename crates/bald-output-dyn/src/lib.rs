@@ -94,7 +94,7 @@ pub fn write_dynamic<'link>(
             gnu_hash_nexports: dynamic.gnu_hash_nexports,
         },
         &dynamic_symbols,
-    );
+    )?;
     plt::write(
         out,
         layout.arch,
@@ -148,7 +148,7 @@ pub fn write_dynamic<'link>(
             verneeds: &dynamic.verneeds,
             verdefs: &dynamic.verdefs,
         },
-    );
+    )?;
     table::write(
         out,
         resolution,
