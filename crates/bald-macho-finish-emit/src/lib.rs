@@ -163,7 +163,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         exported: options.exported_symbols,
         unexported: options.unexported_symbols,
         aliases: options.aliases,
-    });
+    })?;
 
     if let Some(path) = options.map_file {
         let map = render_map(&MapInputs {

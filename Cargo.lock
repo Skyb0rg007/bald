@@ -1988,6 +1988,7 @@ dependencies = [
 name = "bald-macho-write"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-macho",
  "bald-macho-commands",
  "bald-macho-core",
