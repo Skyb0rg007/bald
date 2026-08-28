@@ -468,7 +468,7 @@ fn mergescan_encode_into(secs: &[MergeScanSec], buf: &mut [u8]) {
 /// cache never changes output"; this pins "corrupted cache never panics"
 /// at the decoder level, under coverage guidance.
 #[doc(hidden)]
-pub fn fuzz_decoders(data: &'static [u8]) {
+pub fn fuzz_decoders(data: &[u8]) {
     let _ = decode_patch_blob(data);
     let _ = eh_records(data);
     let _ = GcPreParts::decode(data, data.len() % 97, data.len() % 13);

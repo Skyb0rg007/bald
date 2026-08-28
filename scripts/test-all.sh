@@ -37,6 +37,14 @@ python3 scripts/test-route-production-sweep.py || exit 1
 python3 scripts/test-route-prevalence.py || exit 1
 echo
 
+echo "== native fuzz harness check =="
+# The cargo-fuzz package is intentionally outside the workspace, so ordinary
+# workspace checks cannot notice when parser ownership or crate boundaries
+# change underneath it. Compilation is cheap and requires neither nightly nor
+# the cargo-fuzz command itself.
+cargo check --manifest-path fuzz/Cargo.toml --all-targets || exit 1
+echo
+
 echo "== test suite =="
 # NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
 # failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is

@@ -4,15 +4,25 @@
 name = "bald-fuzz"
 version = "0.0.0"
 publish = false
-edition = "2021"
+edition = "2024"
 
 [package.metadata]
 cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-bald-input = { path = "../crates/bald-input" }
 bald-dynamic = { path = "../crates/bald-dynamic" }
+bald-input-archive = { path = "../crates/bald-input-archive" }
+bald-input-cache-store = { path = "../crates/bald-input-cache-store" }
+bald-input-load = { path = "../crates/bald-input-load" }
+bald-input-parse = { path = "../crates/bald-input-parse" }
+bald-input-scan = { path = "../crates/bald-input-scan" }
+bald-input-storage = { path = "../crates/bald-input-storage" }
+
+# This is a separate cargo-fuzz workspace, so it does not inherit the root
+# workspace's performance patch automatically.
+[patch.crates-io]
+rayon-core = { path = "../third-party/rayon-core" }
 
 [[bin]]
 name = "parse_object"
