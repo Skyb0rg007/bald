@@ -143,7 +143,11 @@ pub fn link<'arg: 'link, 'link>(
                 runtime,
                 layout_tuning,
                 input_estimate: estimate,
-                compact_wide_arena: compact_wide_arena(args, estimate, plan.bootstrap_workers),
+                compact_wide_arena: compact_wide_arena(
+                    args.common.inputs.len(),
+                    estimate,
+                    plan.bootstrap_workers,
+                ),
                 plan,
                 fast_relink_check,
             },
@@ -200,7 +204,7 @@ pub fn link<'arg: 'link, 'link>(
                 layout_tuning,
                 input_estimate,
                 compact_wide_arena: compact_wide_arena(
-                    args,
+                    args.common.inputs.len(),
                     input_estimate,
                     plan.bootstrap_workers,
                 ),
@@ -218,8 +222,11 @@ pub fn link<'arg: 'link, 'link>(
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,
         )?;
-        let compact_wide_arena =
-            compact_wide_arena(args, input_estimate, executor.current_num_threads());
+        let compact_wide_arena = compact_wide_arena(
+            args.common.inputs.len(),
+            input_estimate,
+            executor.current_num_threads(),
+        );
         return pool::install_one_shot(executor, || {
             link_full_scoped(
                 input_context,
@@ -236,7 +243,11 @@ pub fn link<'arg: 'link, 'link>(
             )
         });
     }
-    let compact_wide_arena = compact_wide_arena(args, input_estimate, rayon::current_num_threads());
+    let compact_wide_arena = compact_wide_arena(
+        args.common.inputs.len(),
+        input_estimate,
+        rayon::current_num_threads(),
+    );
 
     link_full_scoped(
         input_context,
@@ -308,7 +319,13 @@ fn link_full<'arg: 'link, 'link>(
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
     let workers = rayon::current_num_threads();
-    let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(args, workers)?;
+    let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(
+        &args.common.inputs,
+        &args.common.output,
+        args.common.relocatable,
+        args.gc_sections,
+        workers,
+    )?;
     input_context.set_random_mmap_input(random_mmap_input);
     let expanded = if input_estimate.prefer_known_len {
         input::expand_inputs_known_lengths_with_stats(
@@ -504,8 +521,13 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         }
         timer.phase("fast-relink");
     }
-    let (layout_prepopulate, random_mmap_input) =
-        start_layout_prepopulate(args, plan.post_workers)?;
+    let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(
+        &args.common.inputs,
+        &args.common.output,
+        args.common.relocatable,
+        args.gc_sections,
+        plan.post_workers,
+    )?;
     input_context.set_random_mmap_input(random_mmap_input);
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {
         let compact_arena = compact_wide_arena

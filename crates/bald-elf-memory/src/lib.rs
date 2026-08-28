@@ -1,6 +1,5 @@
 use anyhow::Result;
-use bald_args_common::InputKind;
-use bald_args_elf::LinkArgs;
+use bald_args_common::{Input, InputKind};
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_types::FileRef;
 use bald_output_io::LayoutPrepopulate;
@@ -9,28 +8,34 @@ use rayon::prelude::*;
 
 #[inline]
 pub fn compact_wide_arena(
-    args: &LinkArgs<'_, '_>,
+    input_count: usize,
     estimate: InputEstimate,
     expansion_workers: usize,
 ) -> bool {
     expansion_workers > 32
-        && args.common.inputs.len() <= 64
+        && input_count <= 64
         && estimate
             .bytes
             .is_some_and(|bytes| bytes < pool::SMALL_LINK_BYTES)
 }
 
 pub fn start_layout_prepopulate(
-    args: &LinkArgs<'_, '_>,
+    inputs: &[Input<'_>],
+    output: &std::path::Path,
+    relocatable: bool,
+    gc_sections: bool,
     link_workers: usize,
 ) -> Result<(Option<LayoutPrepopulate>, bool)> {
-    if !cfg!(target_os = "linux") || args.common.relocatable {
+    if !cfg!(target_os = "linux") || relocatable {
         return Ok((None, false));
     }
-    let mib = if let Some(mib) = compact_layout_prepopulate_mib(args) {
+    let mib = if let Some(mib) = compact_layout_prepopulate_mib(inputs, gc_sections) {
         mib
-    } else if args.common.inputs.len() < 200 {
-        let Some(mib) = moderate_gc_prepopulate_mib(args) else {
+    } else if inputs.len() < 200 {
+        let Some(mib) = gc_sections
+            .then(|| moderate_gc_prepopulate_mib(inputs))
+            .flatten()
+        else {
             return Ok((None, false));
         };
         mib
@@ -43,22 +48,19 @@ pub fn start_layout_prepopulate(
         // enough output work far better than the old first-64 sample.
         // Only a positive endpoint gate pays to price the middle.
         let mut head_input_bytes = 0u64;
-        if let Some(total_input_bytes) =
-            layout_prepopulate_input_bytes(args.common.inputs.len(), |index| {
-                let bytes = input_size_estimate(&args.common.inputs[index]);
-                if index < 64 {
-                    head_input_bytes = head_input_bytes.saturating_add(bytes);
-                }
-                bytes
-            })
-        {
-            layout_prepopulate_mib_for_shape(
-                args.common.inputs.len(),
-                total_input_bytes,
-                head_input_bytes,
-            )
+        if let Some(total_input_bytes) = layout_prepopulate_input_bytes(inputs.len(), |index| {
+            let bytes = input_size_estimate(&inputs[index]);
+            if index < 64 {
+                head_input_bytes = head_input_bytes.saturating_add(bytes);
+            }
+            bytes
+        }) {
+            layout_prepopulate_mib_for_shape(inputs.len(), total_input_bytes, head_input_bytes)
         } else {
-            let Some(mib) = moderate_gc_prepopulate_mib(args) else {
+            let Some(mib) = gc_sections
+                .then(|| moderate_gc_prepopulate_mib(inputs))
+                .flatten()
+            else {
                 return Ok((None, false));
             };
             mib
@@ -80,7 +82,7 @@ pub fn start_layout_prepopulate(
     } else {
         link_workers.min(8)
     };
-    let prepared = LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
+    let prepared = LayoutPrepopulate::start(output, mib << 20, prepopulate_workers)?;
     let random_mmap_input = streaming_write && prepared.is_some();
     Ok((prepared, random_mmap_input))
 }
@@ -91,23 +93,23 @@ pub fn start_layout_prepopulate(
 const COMPACT_GC_MAX_INPUTS: usize = 176;
 const COMPACT_ARCHIVE_MAX_INPUTS: usize = 100;
 
-pub fn compact_layout_prepopulate_mib(args: &LinkArgs<'_, '_>) -> Option<usize> {
+pub fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Option<usize> {
     const GENERAL_MIN_INPUTS: usize = 200;
-    if args.common.inputs.len() >= GENERAL_MIN_INPUTS {
+    if inputs.len() >= GENERAL_MIN_INPUTS {
         return None;
     }
 
-    if args.gc_sections {
-        if args.common.inputs.len() > COMPACT_GC_MAX_INPUTS {
+    if gc_sections {
+        if inputs.len() > COMPACT_GC_MAX_INPUTS {
             return None;
         }
-        let total_bytes = args.common.inputs.iter().fold(0u64, |bytes, input| {
+        let total_bytes = inputs.iter().fold(0u64, |bytes, input| {
             bytes.saturating_add(input_size_estimate(input))
         });
-        return compact_gc_prepopulate_mib(args.common.inputs.len(), total_bytes);
+        return compact_gc_prepopulate_mib(inputs.len(), total_bytes);
     }
 
-    if args.common.inputs.len() > COMPACT_ARCHIVE_MAX_INPUTS {
+    if inputs.len() > COMPACT_ARCHIVE_MAX_INPUTS {
         return None;
     }
 
@@ -115,7 +117,7 @@ pub fn compact_layout_prepopulate_mib(args: &LinkArgs<'_, '_>) -> Option<usize> 
     // input but emits only 15 MiB. Restrict this route to explicit large
     // archives, the common shape shared by Doxygen, Cppcheck and Aria2. Path
     // checks are free of metadata traffic; only `.a` inputs are stat'd.
-    let archive_bytes = args.common.inputs.iter().fold(0u64, |bytes, input| {
+    let archive_bytes = inputs.iter().fold(0u64, |bytes, input| {
         let InputKind::File(path) = &input.kind else {
             return bytes;
         };
@@ -157,40 +159,26 @@ pub fn compact_gc_prepopulate_mib(inputs: usize, total_input_bytes: u64) -> Opti
 /// tightly, and their extraction/layout work is long enough to hide a bounded
 /// reservation. Keep this as a fallback after both established routes decline
 /// so it cannot resize an already-covered population.
-pub fn moderate_gc_prepopulate_mib(args: &LinkArgs<'_, '_>) -> Option<usize> {
-    if !args.gc_sections {
-        return None;
-    }
-    let inputs = args.common.inputs.len();
-    let (mut total_input_bytes, head_input_bytes) = if (177..200).contains(&inputs) {
+pub fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
+    let input_count = inputs.len();
+    let (mut total_input_bytes, head_input_bytes) = if (177..200).contains(&input_count) {
         // The four compact misses have dense direct objects at the front;
         // nearby Delta/Kondo-sized links fail this endpoint without pricing
         // their remaining inputs.
-        let head = args
-            .common
-            .inputs
-            .iter()
-            .take(64)
-            .fold(0u64, |total, input| {
-                total.saturating_add(input_size_estimate(input))
-            });
+        let head = inputs.iter().take(64).fold(0u64, |total, input| {
+            total.saturating_add(input_size_estimate(input))
+        });
         if head < 96 << 20 {
             return None;
         }
         (head, head)
-    } else if (300..=512).contains(&inputs) {
+    } else if (300..=512).contains(&input_count) {
         // The established giant route already accepts tails of 128 MiB or
         // more. Fnm sits immediately below it; a 112-MiB lower bound keeps
         // this fallback away from sparse-runtime commands.
-        let tail = args
-            .common
-            .inputs
-            .iter()
-            .rev()
-            .take(96)
-            .fold(0u64, |total, input| {
-                total.saturating_add(input_size_estimate(input))
-            });
+        let tail = inputs.iter().rev().take(96).fold(0u64, |total, input| {
+            total.saturating_add(input_size_estimate(input))
+        });
         if !(112 << 20..128 << 20).contains(&tail) {
             return None;
         }
@@ -198,15 +186,15 @@ pub fn moderate_gc_prepopulate_mib(args: &LinkArgs<'_, '_>) -> Option<usize> {
     } else {
         return None;
     };
-    for (index, input) in args.common.inputs.iter().enumerate() {
-        if (177..200).contains(&inputs) && index < 64
-            || (300..=512).contains(&inputs) && index >= inputs - 96
+    for (index, input) in inputs.iter().enumerate() {
+        if (177..200).contains(&input_count) && index < 64
+            || (300..=512).contains(&input_count) && index >= input_count - 96
         {
             continue;
         }
         total_input_bytes = total_input_bytes.saturating_add(input_size_estimate(input));
     }
-    moderate_gc_prepopulate_mib_for_shape(inputs, total_input_bytes, head_input_bytes)
+    moderate_gc_prepopulate_mib_for_shape(input_count, total_input_bytes, head_input_bytes)
 }
 
 pub fn moderate_gc_prepopulate_mib_for_shape(
