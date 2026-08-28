@@ -1,5 +1,6 @@
 //! Copy-job construction and debug-section compression.
 
+use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
@@ -54,7 +55,7 @@ pub fn compress_sections<'link>(
     layout: &mut Layout<'link>,
     debug: bald_args_elf::DebugCompress,
     rules: &[(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
-) -> Vec<(u32, Vec<u8>)> {
+) -> Result<Vec<(u32, Vec<u8>)>> {
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
     // including with `none`, which is how a build compresses everything but
@@ -72,7 +73,7 @@ pub fn compress_sections<'link>(
         }
         scheme
     };
-    let (all_jobs, spans) = build_jobs(
+    let Ok((all_jobs, spans)) = build_jobs(
         storage,
         None,
         files,
@@ -84,7 +85,9 @@ pub fn compress_sections<'link>(
         },
         false,
         false,
-    );
+    ) else {
+        return Ok(Vec::new());
+    };
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
     for &span in &spans {
@@ -115,25 +118,65 @@ pub fn compress_sections<'link>(
             ELFCOMPRESS_ZLIB
         };
         let (jstart, jlen) = span_of[idx];
-        let jobs = &all_jobs[jstart as usize..(jstart + jlen) as usize];
+        let Ok(job_start) = usize::try_from(jstart) else {
+            continue;
+        };
+        let Ok(job_len) = usize::try_from(jlen) else {
+            continue;
+        };
+        let Some(job_end) = job_start.checked_add(job_len) else {
+            continue;
+        };
+        let Some(jobs) = all_jobs.get(job_start..job_end) else {
+            continue;
+        };
         let output_section = OutputSectionId::from_usize(idx);
         let is_merge = merge_targets.contains(&output_section);
         if jobs.is_empty() && !is_merge {
             continue; // no content
         }
-        let mut scratch = vec![0u8; osec.size as usize];
+        let Ok(scratch_len) = usize::try_from(osec.size) else {
+            continue;
+        };
+        let mut scratch = Vec::new();
+        if scratch.try_reserve_exact(scratch_len).is_err() {
+            continue;
+        }
+        scratch.resize(scratch_len, 0);
         let mut ok = true;
         // Job-assembled sections (.debug_info, .debug_line, …): copy + relocate.
         for job in jobs {
-            let rel = (job.out_off - osec.offset) as usize;
-            let obj = &files[job.section.file().index()];
+            let Some(relative) = job.out_off.checked_sub(osec.offset) else {
+                ok = false;
+                break;
+            };
+            let (Ok(rel), Ok(size)) = (usize::try_from(relative), usize::try_from(job.size)) else {
+                ok = false;
+                break;
+            };
+            let Some(end) = rel.checked_add(size) else {
+                ok = false;
+                break;
+            };
+            let Some(obj) = files.get(job.section.file().index()) else {
+                ok = false;
+                break;
+            };
             let shndx = job.section.section().index();
             let Ok(src) = obj.section_bytes(shndx) else {
                 ok = false;
                 break;
             };
-            let dst = &mut scratch[rel..rel + job.size as usize];
-            copy_bytes(dst, &layout.deletions.relaxed(job.section, src));
+            let relaxed = layout.deletions.relaxed(job.section, src);
+            let Some(dst) = scratch.get_mut(rel..end) else {
+                ok = false;
+                break;
+            };
+            if dst.len() != relaxed.len() {
+                ok = false;
+                break;
+            }
+            copy_bytes(dst, &relaxed);
             if apply_relocations(job, dst, obj, resolution, &relocation_layout, src).is_err() {
                 ok = false;
                 break;
@@ -144,13 +187,21 @@ pub fn compress_sections<'link>(
         // strings carry no relocations), mirroring the writer's merge loop —
         // so the assembled buffer matches what `write` would have emitted.
         if ok && is_merge {
+            if layout.merge_inputs.len() != layout.merge.len() {
+                ok = false;
+            }
             for (&section, fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
+                if !ok {
+                    break;
+                }
                 if fm.outsec != output_section || !fm.owns_fragments() {
                     continue;
                 }
-                let Ok(data) =
-                    files[section.file().index()].section_bytes(section.section().index())
-                else {
+                let Some(object) = files.get(section.file().index()) else {
+                    ok = false;
+                    break;
+                };
+                let Ok(data) = object.section_bytes(section.section().index()) else {
                     ok = false;
                     break;
                 };
@@ -158,9 +209,31 @@ pub fn compress_sections<'link>(
                     if !f.owned {
                         continue;
                     }
-                    let d = f.out_off as usize;
-                    scratch[d..d + f.len as usize]
-                        .copy_from_slice(&data[f.in_off as usize..(f.in_off + f.len) as usize]);
+                    let (Ok(destination_start), Ok(input_start), Ok(len)) = (
+                        usize::try_from(f.out_off),
+                        usize::try_from(f.in_off),
+                        usize::try_from(f.len),
+                    ) else {
+                        ok = false;
+                        break;
+                    };
+                    let (Some(destination_end), Some(input_end)) = (
+                        destination_start.checked_add(len),
+                        input_start.checked_add(len),
+                    ) else {
+                        ok = false;
+                        break;
+                    };
+                    let Some(source) = data.get(input_start..input_end) else {
+                        ok = false;
+                        break;
+                    };
+                    let Some(destination) = scratch.get_mut(destination_start..destination_end)
+                    else {
+                        ok = false;
+                        break;
+                    };
+                    destination.copy_from_slice(source);
                 }
             }
         }
@@ -188,18 +261,25 @@ pub fn compress_sections<'link>(
         blob.extend_from_slice(&stream);
         // GNU ld's rule: keep it only if it shrank. A section that would grow
         // stays raw (no flag), so its normal copy jobs still run in `write`.
-        if (blob.len() as u64) < osec.size {
-            blobs.push((idx as u32, blob));
+        if u64::try_from(blob.len()).expect("buffer length fits u64") < osec.size {
+            blobs.push((
+                u32::try_from(idx).expect("prevalidated output-section index"),
+                blob,
+            ));
         }
     }
     if blobs.is_empty() {
-        return blobs;
+        return Ok(blobs);
     }
     // Phase 2: rewrite the compressed sections' geometry.
     for (idx, blob) in &blobs {
-        let osec = &mut layout.outsecs[*idx as usize];
+        let index = usize::try_from(*idx).context("output-section index exceeds address space")?;
+        let osec = layout
+            .outsecs
+            .get_mut(index)
+            .context("internal error: compressed blob references missing output section")?;
         osec.flags |= SHF_COMPRESSED;
-        osec.size = blob.len() as u64;
+        osec.size = u64::try_from(blob.len()).expect("buffer length fits u64");
     }
     // Phase 3: re-flow the non-alloc file-offset suffix, mirroring the layout
     // pass. The first non-alloc section's offset is unchanged (nothing before
@@ -218,14 +298,24 @@ pub fn compress_sections<'link>(
             continue;
         }
         let c = cursor.unwrap_or(osec.offset);
-        let o = align_up(c, osec.align.max(1));
+        let align = osec.align.max(1);
+        if !align.is_power_of_two() {
+            bail!("internal error: output-section alignment is not a power of two");
+        }
+        let o = c
+            .checked_add(align - 1)
+            .map(|value| value & !(align - 1))
+            .context("compressed output-section alignment overflows")?;
         osec.offset = o;
-        cursor = Some(o + osec.size);
+        cursor = Some(
+            o.checked_add(osec.size)
+                .context("compressed output-section range overflows")?,
+        );
     }
     if let Some(c) = cursor {
         layout.file_data_end = c;
     }
-    blobs
+    Ok(blobs)
 }
 
 /// Build the copy jobs, grouped by output section, ascending in file order
@@ -260,8 +350,9 @@ pub fn build_jobs<'link>(
     layout: JobLayout<'_, 'link>,
     record: bool,
     in_place_cursors: bool,
-) -> (Vec<Job>, Vec<JobSpan>) {
+) -> Result<(Vec<Job>, Vec<JobSpan>)> {
     let nsec = layout.outsecs.len();
+    let starts_len = validate_job_inputs(files, layout)?;
     let record = record && cache_session.is_some();
     #[repr(transparent)]
     #[derive(Clone, Copy)]
@@ -280,7 +371,7 @@ pub fn build_jobs<'link>(
             if self.0 == Self::RECOMPUTE.0 {
                 recompute()
             } else {
-                self.0 as u64
+                u64::from(self.0)
             }
         }
     }
@@ -339,7 +430,7 @@ pub fn build_jobs<'link>(
                         .deletions
                         .total(InputSectionId::from_usize(file_idx, shndx));
                 out[n].write(StagedJob {
-                    shndx: shndx as u32,
+                    shndx: u32::try_from(shndx).expect("prevalidated input-section index"),
                     // The routed outputs are below 4 GiB. Preserve the
                     // general ELF case with a recompute sentinel instead of
                     // widening every one of a million ordinary records.
@@ -391,11 +482,11 @@ pub fn build_jobs<'link>(
         });
         cursor += totals[section.index()];
     }
-    let total_jobs = cursor as usize;
+    let total_jobs = usize::try_from(cursor).expect("prevalidated copy-job count");
     // starts[file * nsec + outsec]: where this file's run for that section
     // begins. Files are walked in command-line order so the runs concatenate
     // in file order, matching the serial build.
-    let mut starts = vec![0u32; files.len() * nsec];
+    let mut starts = vec![0u32; starts_len];
     for (f, (_, counts)) in per_file.iter().enumerate() {
         let row = f * nsec;
         for (s, &c) in counts.iter().enumerate() {
@@ -422,24 +513,37 @@ pub fn build_jobs<'link>(
                 cur[sec.index()] += 1;
                 let osec = &layout.outsecs[sec.index()];
                 let out_off = staged.out_off.resolve(|| {
-                    let placement = &layout.placements[f][staged.shndx as usize];
+                    let section_index =
+                        usize::try_from(staged.shndx).expect("prevalidated input-section index");
+                    let placement = &layout.placements[f][section_index];
                     osec.offset + placement.offset
                 });
                 let size = staged.size.resolve(|| {
-                    files[f].section_geometry(staged.shndx as usize).0
-                        - layout
-                            .deletions
-                            .total(InputSectionId::from_u32(f as u32, staged.shndx))
+                    let section_index =
+                        usize::try_from(staged.shndx).expect("prevalidated input-section index");
+                    files[f].section_geometry(section_index).0
+                        - layout.deletions.total(InputSectionId::from_u32(
+                            u32::try_from(f).expect("prevalidated input-file index"),
+                            staged.shndx,
+                        ))
                 });
                 let job = Job {
-                    section: InputSectionId::from_u32(f as u32, staged.shndx),
+                    section: InputSectionId::from_u32(
+                        u32::try_from(f).expect("prevalidated input-file index"),
+                        staged.shndx,
+                    ),
                     out_off,
                     size,
-                    addr: osec.addr + out_off - osec.offset,
+                    addr: osec.addr + (out_off - osec.offset),
                 };
                 // SAFETY: `slot` is this file's next reserved slot for `sec`,
                 // inside the section's span and inside the allocation.
-                unsafe { job_out.write(slot as usize, job) };
+                unsafe {
+                    job_out.write(
+                        usize::try_from(slot).expect("prevalidated copy-job slot"),
+                        job,
+                    )
+                };
             }
         });
     } else {
@@ -451,31 +555,122 @@ pub fn build_jobs<'link>(
                 cur[sec.index()] += 1;
                 let osec = &layout.outsecs[sec.index()];
                 let out_off = staged.out_off.resolve(|| {
-                    let placement = &layout.placements[f][staged.shndx as usize];
+                    let section_index =
+                        usize::try_from(staged.shndx).expect("prevalidated input-section index");
+                    let placement = &layout.placements[f][section_index];
                     osec.offset + placement.offset
                 });
                 let size = staged.size.resolve(|| {
-                    files[f].section_geometry(staged.shndx as usize).0
-                        - layout
-                            .deletions
-                            .total(InputSectionId::from_u32(f as u32, staged.shndx))
+                    let section_index =
+                        usize::try_from(staged.shndx).expect("prevalidated input-section index");
+                    files[f].section_geometry(section_index).0
+                        - layout.deletions.total(InputSectionId::from_u32(
+                            u32::try_from(f).expect("prevalidated input-file index"),
+                            staged.shndx,
+                        ))
                 });
                 let job = Job {
-                    section: InputSectionId::from_u32(f as u32, staged.shndx),
+                    section: InputSectionId::from_u32(
+                        u32::try_from(f).expect("prevalidated input-file index"),
+                        staged.shndx,
+                    ),
                     out_off,
                     size,
-                    addr: osec.addr + out_off - osec.offset,
+                    addr: osec.addr + (out_off - osec.offset),
                 };
                 // SAFETY: `slot` is this file's next reserved slot for `sec`,
                 // inside the section's span and inside the allocation.
-                unsafe { job_out.write(slot as usize, job) };
+                unsafe {
+                    job_out.write(
+                        usize::try_from(slot).expect("prevalidated copy-job slot"),
+                        job,
+                    )
+                };
             }
         });
     }
     // SAFETY: the section/file prefix sums partition every slot below
     // `total_jobs`, and each staged job advances exactly one cursor.
     let jobs = unsafe { jobs.assume_init() };
-    (jobs, spans)
+    Ok((jobs, spans))
+}
+
+fn validate_job_inputs(files: &[FileRef<'_>], layout: JobLayout<'_, '_>) -> Result<usize> {
+    if files.len() > usize::try_from(u32::MAX).expect("u32 fits usize") {
+        bail!("too many input files for copy jobs");
+    }
+    if layout.outsecs.len() > usize::try_from(u32::MAX).expect("u32 fits usize") {
+        bail!("too many output sections for copy jobs");
+    }
+    if layout.placements.len() != files.len() {
+        bail!("internal error: input files and placement tables differ in length");
+    }
+    let mut total_sections = 0usize;
+    for (file_index, object) in files.iter().enumerate() {
+        let placements = &*layout.placements[file_index];
+        if placements.len() != object.sections.len() {
+            bail!("internal error: input sections and placements differ in length");
+        }
+        total_sections = total_sections
+            .checked_add(object.sections.len())
+            .context("input-section count overflows address space")?;
+    }
+    if total_sections > usize::try_from(u32::MAX).expect("u32 fits usize") {
+        bail!("too many input sections for copy jobs");
+    }
+    files
+        .par_iter()
+        .enumerate()
+        .try_for_each(|(file_index, object)| -> Result<()> {
+            let placements = &*layout.placements[file_index];
+            for (section_index, (section, placement)) in
+                object.sections.iter().zip(placements).enumerate()
+            {
+                let Some(output_id) = placement.out_sec.output_section() else {
+                    continue;
+                };
+                let output = layout.outsecs.get(output_id.index()).context(
+                    "internal error: copy-job placement references missing output section",
+                )?;
+                if section.sh_type == SHT_NOBITS
+                    || section.sh_size == 0
+                    || output.is_nobits()
+                    || output.flags & SHF_COMPRESSED != 0
+                    || (!layout.icf_folded.is_empty()
+                        && layout
+                            .icf_folded
+                            .contains(&InputSectionId::from_usize(file_index, section_index)))
+                {
+                    continue;
+                }
+                let section_id = InputSectionId::from_usize(file_index, section_index);
+                let size = object
+                    .section_geometry(section_index)
+                    .0
+                    .checked_sub(layout.deletions.total(section_id))
+                    .context("internal error: relaxed bytes exceed input section size")?;
+                let relative_end = placement
+                    .offset
+                    .checked_add(size)
+                    .context("internal error: copy-job placement range overflows")?;
+                if relative_end > output.size {
+                    bail!("internal error: copy job extends outside its output section");
+                }
+                output
+                    .offset
+                    .checked_add(relative_end)
+                    .context("internal error: copy-job output range overflows")?;
+                output
+                    .addr
+                    .checked_add(placement.offset)
+                    .context("internal error: copy-job address overflows")?;
+            }
+            Ok(())
+        })?;
+    files
+        .len()
+        .checked_mul(layout.outsecs.len())
+        .context("copy-job prefix table size overflows address space")
 }
 
 pub fn align_up(v: u64, align: u64) -> u64 {

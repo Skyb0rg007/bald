@@ -742,7 +742,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         spans,
         job_gaps,
         upfront,
-    } = open_plan;
+    } = open_plan?;
     let bald_output_prepare::OpenedOutput {
         file,
         reused,

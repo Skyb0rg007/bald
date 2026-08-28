@@ -199,7 +199,7 @@ pub fn check_and_compress<'link>(
                 layout,
                 opts.compress_debug,
                 &opts.compress_sections,
-            )
+            )?
         };
 
     if args.common.map_file.is_some() || args.print_map {

@@ -1,6 +1,6 @@
 //! Output-file opening, copy planning, mapping, and page preparation.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use memmap2::MmapMut;
 use rayon::prelude::*;
 #[cfg(target_os = "linux")]
@@ -54,7 +54,7 @@ pub struct OpenedOutput {
     pub prepared_map: Option<MmapMut>,
 }
 
-pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
+pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     let OpenPlanRequest {
         deferred_unlinks,
         storage,
@@ -92,13 +92,19 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
             job_layout,
             true,
             streaming_write && !giant_write,
-        )
+        )?
     } else {
         (Vec::new(), Vec::new())
     };
     let mut job_gaps = Vec::with_capacity(jobs.len());
     for &span in &spans {
-        let section_jobs = &mut jobs[span.start as usize..(span.start + span.len) as usize];
+        let start = usize::try_from(span.start).context("copy-job span exceeds address space")?;
+        let end = start
+            .checked_add(usize::try_from(span.len).context("copy-job span exceeds address space")?)
+            .context("copy-job span overflows")?;
+        let section_jobs = jobs
+            .get_mut(start..end)
+            .context("internal error: copy-job span exceeds the job table")?;
         if section_jobs
             .windows(2)
             .any(|pair| pair[0].out_off > pair[1].out_off)
@@ -109,14 +115,31 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
             let output = &job_layout.outsecs[span.output_section.index()];
             let mut previous_end = output.offset;
             for job in section_jobs.iter() {
+                let leading = job
+                    .out_off
+                    .checked_sub(previous_end)
+                    .context("internal error: reused copy jobs overlap")?;
                 job_gaps.push(JobGap {
-                    leading: (job.out_off - previous_end) as u32,
+                    leading: u32::try_from(leading)
+                        .context("reused output gap exceeds the supported 4 GiB limit")?,
                     trailing: 0,
                 });
-                previous_end = job.out_off + job.size;
+                previous_end = job
+                    .out_off
+                    .checked_add(job.size)
+                    .context("internal error: copy-job range overflows")?;
             }
             if let Some(last) = job_gaps.last_mut() {
-                last.trailing = (output.offset + output.size - previous_end) as u32;
+                let output_end = output
+                    .offset
+                    .checked_add(output.size)
+                    .context("internal error: output-section range overflows")?;
+                last.trailing = u32::try_from(
+                    output_end
+                        .checked_sub(previous_end)
+                        .context("internal error: copy job exceeds its output section")?,
+                )
+                .context("reused output gap exceeds the supported 4 GiB limit")?;
             }
         }
     }
@@ -124,23 +147,31 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> OpenPlan {
     if reused {
         let mut cursor = 0;
         for span in &spans {
-            let output = &job_layout.outsecs[span.output_section.index()];
+            let output = job_layout
+                .outsecs
+                .get(span.output_section.index())
+                .context("internal error: copy span references missing output section")?;
             if output.offset > cursor {
                 upfront.push((cursor, output.offset));
             }
-            cursor = cursor.max(output.offset + output.size);
+            cursor = cursor.max(
+                output
+                    .offset
+                    .checked_add(output.size)
+                    .context("internal error: output-section range overflows")?,
+            );
         }
         if file_data_end > cursor {
             upfront.push((cursor, file_data_end));
         }
     }
-    OpenPlan {
+    Ok(OpenPlan {
         output,
         jobs,
         spans,
         job_gaps,
         upfront,
-    }
+    })
 }
 
 pub struct MapRequest<'a> {
@@ -188,15 +219,25 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         streaming_write,
         upfront,
     } = request;
+    let mapped_len = usize::try_from(total_size).context("output file exceeds address space")?;
+    let content_len = usize::try_from(symtab_off).context("symbol table exceeds address space")?;
+    if content_len > mapped_len {
+        bail!("internal error: symbol table starts past the output file");
+    }
+    let upfront_ranges = reused
+        .then(|| validate_upfront_ranges(upfront, mapped_len))
+        .transpose()?;
     let prepared_covers_output = prepared_map
         .as_ref()
-        .is_some_and(|map| map.len() >= total_size as usize);
+        .is_some_and(|map| map.len() >= mapped_len);
 
     #[cfg(target_os = "linux")]
     const LATE_FALLOCATE_MIN_BYTES: u64 = 128 << 20;
     #[cfg(target_os = "linux")]
     if !reused && !prepared_covers_output && total_size >= LATE_FALLOCATE_MIN_BYTES {
-        unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
+        let allocation_len = libc::off_t::try_from(total_size)
+            .context("output file exceeds the platform file-offset limit")?;
+        unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, allocation_len) };
     }
 
     let mut map = match prepared_map {
@@ -209,6 +250,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         None => unsafe { MmapMut::map_mut(file) }
             .with_context(|| format!("cannot mmap output file {}", path.display()))?,
     };
+    if map.len() < mapped_len {
+        bail!("internal error: output mapping is shorter than the requested output size");
+    }
     #[cfg(target_os = "linux")]
     if streaming_write {
         unsafe {
@@ -229,8 +273,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     let populate = POPULATE_AVAILABLE && !streaming_write;
     let handle = populate.then(|| {
         let base = map.as_mut_ptr() as usize;
-        let len = total_size as usize;
-        let content_len = symtab_off as usize;
+        let len = mapped_len;
         let stop = stop.clone();
         std::thread::spawn(move || {
             const POP_CHUNK: usize = 2 << 20;
@@ -254,20 +297,21 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     });
 
     if reused {
-        const ZERO_CHUNK: u64 = 2 << 20;
-        let pieces: Vec<(u64, u64)> = upfront
-            .iter()
-            .flat_map(|&(start, end)| {
+        const ZERO_CHUNK: usize = 2 << 20;
+        let pieces: Vec<(usize, usize)> = upfront_ranges
+            .expect("reused output ranges were prevalidated")
+            .into_iter()
+            .flat_map(|(start, end)| {
                 (start..end)
-                    .step_by(ZERO_CHUNK as usize)
-                    .map(move |offset| (offset, (offset + ZERO_CHUNK).min(end)))
+                    .step_by(ZERO_CHUNK)
+                    .map(move |offset| (offset, offset.saturating_add(ZERO_CHUNK).min(end)))
             })
             .collect();
         let output = bald_parallel_write::SharedMut::new(&mut map);
         pieces.par_iter().for_each(|&(start, end)| {
             // SAFETY: `pieces` partitions the selected upfront ranges into
             // disjoint, in-bounds chunks.
-            unsafe { output.range(start as usize..end as usize).fill(0) };
+            unsafe { output.range(start..end).fill(0) };
         });
     }
 
@@ -276,6 +320,24 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         prepared_covers_output,
         population: Population { stop, handle },
     })
+}
+
+fn validate_upfront_ranges(
+    ranges: &[(u64, u64)],
+    output_len: usize,
+) -> Result<Vec<(usize, usize)>> {
+    let mut checked = Vec::with_capacity(ranges.len());
+    let mut previous_end = 0usize;
+    for &(start, end) in ranges {
+        let start = usize::try_from(start).context("output clear range exceeds address space")?;
+        let end = usize::try_from(end).context("output clear range exceeds address space")?;
+        if start < previous_end || end < start || end > output_len {
+            bail!("internal error: output clear ranges overlap or exceed the output image");
+        }
+        checked.push((start, end));
+        previous_end = end;
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]
