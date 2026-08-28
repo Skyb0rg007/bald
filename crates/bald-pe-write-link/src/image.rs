@@ -1,3 +1,4 @@
+use anyhow::{Context, Result};
 use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE};
 use bald_pe_import as import;
 use bald_pe_write_plan::{PeOptions, align_up};
@@ -85,7 +86,11 @@ fn write_debug_directory(file: &mut [u8], _opts: &PeOptions, prepared: &Prepared
     file[record + 24..record + 24 + path.len()].copy_from_slice(path.as_bytes());
 }
 
-pub fn write_imports(file: &mut [u8], prepared: &Prepared<'_>, addresses: &ImportAddresses) {
+pub fn write_imports(
+    file: &mut [u8],
+    prepared: &Prepared<'_>,
+    addresses: &ImportAddresses,
+) -> Result<()> {
     if let Some(text) = prepared.text_idx {
         for (index, name) in prepared.thunk_syms.iter().enumerate() {
             let offset = prepared.thunk_base + index as u64 * prepared.thunk_size;
@@ -101,19 +106,32 @@ pub fn write_imports(file: &mut [u8], prepared: &Prepared<'_>, addresses: &Impor
     }
     if let Some(idata_section) = prepared.idata_section {
         let idata = idata_section.index();
-        let at = prepared.outsecs[idata].file_off as usize;
+        let at = usize::try_from(prepared.outsecs[idata].file_off)
+            .context("PE import-table file offset exceeds usize")?;
         if matches!(idata_section, IdataSection::Mixed(_)) {
-            let end = at + prepared.outsecs[idata].size as usize;
-            import::write_into(
-                &prepared.idata_plan,
-                addresses.idata_rva,
-                &mut file[at..end],
-            );
+            let size = usize::try_from(prepared.outsecs[idata].size)
+                .context("PE import-table size exceeds usize")?;
+            let end = at
+                .checked_add(size)
+                .context("PE import-table output range overflows usize")?;
+            let output = file
+                .get_mut(at..end)
+                .context("PE import-table output range exceeds the image")?;
+            import::write_into(&prepared.idata_plan, addresses.idata_rva, output)
+                .map_err(anyhow::Error::msg)?;
         } else {
-            let bytes = import::write(&prepared.idata_plan, addresses.idata_rva);
-            file[at..at + bytes.len()].copy_from_slice(&bytes);
+            let bytes = import::write(&prepared.idata_plan, addresses.idata_rva)
+                .map_err(anyhow::Error::msg)?;
+            let end = at
+                .checked_add(bytes.len())
+                .context("PE import-table output range overflows usize")?;
+            let output = file
+                .get_mut(at..end)
+                .context("PE import-table output range exceeds the image")?;
+            output.copy_from_slice(&bytes);
         }
     }
+    Ok(())
 }
 
 fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u64) {

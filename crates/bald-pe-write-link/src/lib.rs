@@ -50,7 +50,7 @@ fn link_output<'a>(
         &import_addresses,
         &section_numbers,
     )?;
-    image::write_imports(&mut file, &prepared, &import_addresses);
+    image::write_imports(&mut file, &prepared, &import_addresses)?;
     let export_directory = metadata::write_exports(&mut file, &prepared, &symbols)?;
     let reloc_layout = layout::append_base_relocations(
         &mut file,
