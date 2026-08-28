@@ -315,7 +315,35 @@ pub fn finish_link_expanded<'link>(
             storage: input_context.storage(),
             diagnostics,
             output_transaction,
-            args,
+            post_layout: bald_elf_diagnostics::PostLayoutOptions {
+                symbol_uses: bald_elf_diagnostics::SymbolUseOptions {
+                    trace: &args.trace_symbols,
+                    cross_reference: args.cref,
+                },
+                print_memory_usage: args.print_memory_usage,
+                exec_stack: bald_elf_diagnostics::ExecStackOptions {
+                    requested: args.execstack,
+                    warn: args.warn_execstack,
+                    error: args.error_execstack,
+                },
+                rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
+                    warn: args.warn_rwx_segments,
+                    error: args.error_rwx_segments,
+                    output: &args.common.output,
+                },
+                shared_objects: bald_elf_diagnostics::SharedObjectOptions {
+                    check_undefined: !args.allow_shlib_undefined
+                        && !args.common.shared
+                        && !args.common.relocatable,
+                    dynamic_linker: &args.dynamic_linker,
+                    library_paths: &args.common.lib_dirs,
+                },
+                no_cross_refs: &args.no_cross_refs,
+                map: bald_elf_diagnostics::MapOptions {
+                    path: args.common.map_file.as_deref(),
+                    print: args.print_map,
+                },
+            },
             files: &files,
             discarded: &discarded,
             dsos: &dsos,

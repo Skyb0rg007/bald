@@ -1,21 +1,65 @@
 use anyhow::{Context, Result};
-use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{render_map, report_symbol_uses};
 use bald_output_build::compress_sections;
 use rayon::prelude::*;
+use std::path::{Path, PathBuf};
 
-pub struct PostLayoutChecks<'a, 'args, 'link> {
+#[derive(Clone, Copy)]
+pub struct SymbolUseOptions<'a> {
+    pub trace: &'a [String],
+    pub cross_reference: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct ExecStackOptions {
+    pub requested: Option<bool>,
+    pub warn: bool,
+    pub error: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct RwxSegmentOptions<'a> {
+    pub warn: bool,
+    pub error: bool,
+    pub output: &'a Path,
+}
+
+#[derive(Clone, Copy)]
+pub struct SharedObjectOptions<'a> {
+    pub check_undefined: bool,
+    pub dynamic_linker: &'a str,
+    pub library_paths: &'a [PathBuf],
+}
+
+#[derive(Clone, Copy)]
+pub struct MapOptions<'a> {
+    pub path: Option<&'a Path>,
+    pub print: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct PostLayoutOptions<'a> {
+    pub symbol_uses: SymbolUseOptions<'a>,
+    pub print_memory_usage: bool,
+    pub exec_stack: ExecStackOptions,
+    pub rwx_segments: RwxSegmentOptions<'a>,
+    pub shared_objects: SharedObjectOptions<'a>,
+    pub no_cross_refs: &'a [(bool, Vec<Vec<u8>>)],
+    pub map: MapOptions<'a>,
+}
+
+pub struct PostLayoutChecks<'a, 'opts, 'link> {
     pub storage: &'link bald_input_storage::LinkStorage,
     pub input_context: &'a bald_input_load::InputContext<'link>,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub output_transaction: &'a bald_output_io::OutputTransaction,
-    pub args: &'a LinkArgs<'args, 'args>,
+    pub post_layout: PostLayoutOptions<'a>,
     pub files: &'a [bald_input_types::FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
-    pub options: &'a bald_layout_options::Options<'args>,
+    pub options: &'a bald_layout_options::Options<'opts>,
 }
 
 pub fn check_and_compress<'link>(
@@ -27,7 +71,7 @@ pub fn check_and_compress<'link>(
         storage,
         diagnostics,
         output_transaction,
-        args,
+        post_layout,
         files,
         discarded,
         dsos,
@@ -37,13 +81,17 @@ pub fn check_and_compress<'link>(
     // -y/--trace-symbol and --cref: who defines a name and who reaches for
     // it. Both are one walk over the input symbol tables, taken only when
     // asked for, so a link that wants neither pays nothing.
-    if !args.trace_symbols.is_empty() || args.cref {
-        report_symbol_uses(files, &args.trace_symbols, args.cref);
+    if !post_layout.symbol_uses.trace.is_empty() || post_layout.symbol_uses.cross_reference {
+        report_symbol_uses(
+            files,
+            post_layout.symbol_uses.trace,
+            post_layout.symbol_uses.cross_reference,
+        );
     }
 
     // --print-memory-usage: what the script's MEMORY regions hold, in the
     // table ld prints, so a firmware build can watch its flash fill up.
-    if args.print_memory_usage && !layout.script_regions.is_empty() {
+    if post_layout.print_memory_usage && !layout.script_regions.is_empty() {
         println!("Memory region         Used Size  Region Size  %age Used");
         for (name, _, length, used) in &layout.script_regions {
             let human = |n: u64| -> String {
@@ -74,7 +122,10 @@ pub fn check_and_compress<'link>(
     // An executable stack and an RWX segment are both things a build wants
     // to hear about — ld warns about them by default and so does this, with
     // the error forms failing the link.
-    if layout.stack_exec && args.warn_execstack && args.execstack != Some(true) {
+    if layout.stack_exec
+        && post_layout.exec_stack.warn
+        && post_layout.exec_stack.requested != Some(true)
+    {
         let culprits: Vec<&str> = files
             .iter()
             .filter(|obj| {
@@ -93,22 +144,22 @@ pub fn check_and_compress<'link>(
         let what = format!(
             "{who}: requires executable stack (because the .note.GNU-stack section is executable)"
         );
-        if args.error_execstack {
+        if post_layout.exec_stack.error {
             anyhow::bail!("{what}");
         }
         diagnostics.warn(format_args!("{what}"));
     }
-    if args.warn_rwx_segments {
+    if post_layout.rwx_segments.warn {
         for seg in &layout.segments {
             if seg.flags & (bald_elf::PF_W | bald_elf::PF_X) != bald_elf::PF_W | bald_elf::PF_X {
                 continue;
             }
             let what = format!(
                 "{}: LOAD segment at {:#x} has RWX permissions",
-                args.common.output.display(),
+                post_layout.rwx_segments.output.display(),
                 seg.vaddr
             );
-            if args.error_rwx_segments {
+            if post_layout.rwx_segments.error {
                 anyhow::bail!("{what}");
             }
             diagnostics.warn(format_args!("{what}"));
@@ -144,11 +195,7 @@ pub fn check_and_compress<'link>(
     // --no-allow-shlib-undefined (the default for an executable): a library
     // on the line that needs a symbol nobody defines would fail to bind at
     // load time, so it fails here instead.
-    if !args.allow_shlib_undefined
-        && !args.common.shared
-        && !args.common.relocatable
-        && !dsos.is_empty()
-    {
+    if post_layout.shared_objects.check_undefined && !dsos.is_empty() {
         let retained: rustc_hash::FxHashSet<&[u8]> = layout
             .dynamic
             .iter()
@@ -166,8 +213,8 @@ pub fn check_and_compress<'link>(
         check_shlib_undefined(
             input_context,
             diagnostics,
-            &args.dynamic_linker,
-            &args.common.lib_dirs,
+            post_layout.shared_objects.dynamic_linker,
+            post_layout.shared_objects.library_paths,
             dsos,
             resolution,
             &retained,
@@ -177,14 +224,14 @@ pub fn check_and_compress<'link>(
     // A script's NOCROSSREFS: check it now that every section has an output
     // section, and before a byte is written. Only a script that asked for
     // the check pays for it.
-    if !args.no_cross_refs.is_empty() {
+    if !post_layout.no_cross_refs.is_empty() {
         let outsecs = &layout.outsecs;
         bald_reloc::check_no_cross_refs(
             files,
             resolution,
             &layout.placements,
             &|osec: u32| &outsecs[osec as usize].name,
-            &args.no_cross_refs,
+            post_layout.no_cross_refs,
         )?;
     }
 
@@ -192,7 +239,7 @@ pub fn check_and_compress<'link>(
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.
     let debug_blobs =
-        if opts.compress_debug == DebugCompress::None && opts.compress_sections.is_empty() {
+        if opts.compress_debug == Default::default() && opts.compress_sections.is_empty() {
             Vec::new()
         } else {
             compress_sections(
@@ -205,13 +252,13 @@ pub fn check_and_compress<'link>(
             )?
         };
 
-    if args.common.map_file.is_some() || args.print_map {
+    if post_layout.map.path.is_some() || post_layout.map.print {
         let map = render_map(files, resolution, layout);
-        if let Some(path) = &args.common.map_file {
+        if let Some(path) = post_layout.map.path {
             bald_output_io::write_artifact(path, map.as_bytes(), output_transaction)
                 .with_context(|| format!("cannot write map file {}", path.display()))?;
         }
-        if args.print_map {
+        if post_layout.map.print {
             print!("{map}");
         }
     }

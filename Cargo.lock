@@ -289,7 +289,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-driver-inputs",
