@@ -29,7 +29,11 @@ pub(super) fn plan(
             forwarder: request.forwarder.then(|| request.target.clone()),
         })
         .collect::<Vec<_>>();
-    let edata = (!entries.is_empty()).then(|| export::plan(&entries, &opts.dll_name));
+    let edata = if entries.is_empty() {
+        None
+    } else {
+        Some(export::plan(&entries, &opts.dll_name).map_err(anyhow::Error::msg)?)
+    };
     Ok(ExportPlan { requests, edata })
 }
 
