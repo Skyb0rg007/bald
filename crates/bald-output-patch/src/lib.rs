@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use bald_elf::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_EXEC, EV_CURRENT, PF_R,
     PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_STACK,
-    PT_INTERP, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
+    PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -34,6 +34,7 @@ pub struct ElfHeaderLayout<'a> {
     pub entry_addr: u64,
     pub e_flags: u32,
     pub phnum: u64,
+    pub spare_program_headers: u64,
     pub script_phdrs: Option<&'a [Phdr]>,
     pub dynamic: Option<DynamicHeaderSections>,
     pub base: u64,
@@ -258,6 +259,25 @@ pub fn write_elf_headers(
         p_memsz: layout.stack_size,
         p_align: 0,
     });
+    let real_phnum = layout
+        .phnum
+        .checked_sub(layout.spare_program_headers)
+        .context("spare program-header count exceeds total count")?;
+    if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != real_phnum {
+        anyhow::bail!("internal error: planned and emitted real program-header counts differ");
+    }
+    for _ in 0..layout.spare_program_headers {
+        phdrs.push(Phdr {
+            p_type: PT_NULL,
+            p_flags: 0,
+            p_offset: 0,
+            p_vaddr: 0,
+            p_paddr: 0,
+            p_filesz: 0,
+            p_memsz: 0,
+            p_align: 0,
+        });
+    }
     write_headers(out, arch, &ehdr, layout.phnum, &phdrs)
 }
 

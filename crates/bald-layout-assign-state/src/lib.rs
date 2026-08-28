@@ -73,6 +73,7 @@ pub struct PreparedImage {
     pub note_groups: Vec<(usize, usize)>,
     pub one_segment: bool,
     pub phnum: u64,
+    pub spare_program_headers: u64,
     pub segments: Vec<Segment>,
     pub file_data_end: u64,
     pub relro_addr: u64,

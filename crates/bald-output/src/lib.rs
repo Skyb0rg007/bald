@@ -47,6 +47,7 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
         entry_addr: layout.entry_addr,
         e_flags: layout.e_flags,
         phnum: layout.phnum,
+        spare_program_headers: layout.spare_program_headers,
         script_phdrs: layout.script_phdrs.as_deref(),
         dynamic: layout
             .dynamic

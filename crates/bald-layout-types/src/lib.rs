@@ -853,6 +853,8 @@ pub struct Layout<'link> {
     /// End of segment data in the file (section header table goes after).
     pub file_data_end: u64,
     pub phnum: u64,
+    /// Unused PT_NULL entries reserved at the end of the program-header table.
+    pub spare_program_headers: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
     pub values: Vec<&'link [SymbolValue]>,
     /// Static output symbols fused into the final value-assignment scans.

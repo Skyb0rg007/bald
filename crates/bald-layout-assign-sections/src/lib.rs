@@ -806,6 +806,13 @@ pub fn prepare<'link>(
         Some(p) => p.phnum,
         None => segments.len() as u64 + extra_phdrs,
     };
+    // A PHDRS script owns the complete table. The ordinary synthesized table
+    // reserves requested PT_NULL slots after its real entries.
+    let spare_program_headers = if script_plan.is_some() {
+        0
+    } else {
+        opts.spare_program_headers
+    };
     validate_elf_program_header_count(phnum)?;
 
     // --- Assign addresses. The ELF and program headers live at the start of
@@ -930,6 +937,7 @@ pub fn prepare<'link>(
                 note_groups,
                 one_segment,
                 phnum,
+                spare_program_headers,
                 segments,
                 file_data_end,
                 relro_addr,

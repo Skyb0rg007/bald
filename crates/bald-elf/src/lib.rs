@@ -448,6 +448,7 @@ pub const DF_1_NODUMP: u64 = 0x0000_1000;
 pub const DF_ORIGIN: u64 = 0x0000_0001;
 
 // Program header types
+pub const PT_NULL: u32 = 0;
 pub const PT_LOAD: u32 = 1;
 pub const PT_DYNAMIC: u32 = 2;
 pub const PT_INTERP: u32 = 3;
