@@ -307,12 +307,8 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             };
             let field_at = |at: usize, w: usize| -> Option<u64> {
                 match w {
-                    8 => holder
-                        .get(at..at + 8)
-                        .map(|f| u64::from_le_bytes(f.try_into().unwrap())),
-                    4 => holder
-                        .get(at..at + 4)
-                        .map(|f| u32::from_le_bytes(f.try_into().unwrap()) as u64),
+                    8 => bald_binary_read::read_u64_le(holder, at),
+                    4 => bald_binary_read::read_u32_le(holder, at).map(u64::from),
                     _ => None,
                 }
             };

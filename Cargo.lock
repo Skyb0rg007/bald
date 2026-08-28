@@ -614,6 +614,7 @@ name = "bald-gcc-lto-route"
 version = "0.1.0"
 dependencies = [
  "bald-args-elf",
+ "bald-binary-read",
  "bald-env",
  "libc",
  "memmap2",
@@ -638,6 +639,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-binary-read",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
@@ -1067,6 +1069,7 @@ name = "bald-layout-bin-attrs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-input-types",
 ]
@@ -1174,6 +1177,7 @@ name = "bald-layout-bin-merge-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-cache-state",
@@ -1203,6 +1207,7 @@ name = "bald-layout-bin-order"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -1539,6 +1544,7 @@ dependencies = [
 name = "bald-macho-atoms"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-macho",
  "bald-macho-input",
  "rustc-hash",
@@ -1577,6 +1583,7 @@ dependencies = [
 name = "bald-macho-debug"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-macho-input",
 ]
 
@@ -1634,6 +1641,7 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-common",
  "bald-args-macho",
+ "bald-binary-read",
  "bald-input-archive",
  "bald-input-cache-state",
  "bald-input-load",
@@ -1803,6 +1811,7 @@ name = "bald-macho-link-util"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-macho",
  "bald-macho-chained",
  "bald-macho-core",
@@ -1964,6 +1973,7 @@ name = "bald-macho-unwind-write"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",
@@ -2189,6 +2199,7 @@ name = "bald-output-debug-split"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-layout-types",
 ]
@@ -2248,6 +2259,7 @@ name = "bald-output-gdb-index"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "rustc-hash",
 ]
 
@@ -2436,6 +2448,7 @@ name = "bald-pe-write-debug"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-coff",
  "bald-pe-pdb",
  "bald-pe-write-plan",

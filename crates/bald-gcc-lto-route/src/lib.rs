@@ -346,15 +346,8 @@ pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
         if data.len() < 64 || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
             return None;
         }
-        let read_u16 = |offset: usize| {
-            data.get(offset..offset + 2)
-                .map(|bytes| u16::from_le_bytes(bytes.try_into().unwrap()))
-        };
-        let read_u64 = |bytes: &[u8], offset: usize| {
-            bytes
-                .get(offset..offset + 8)
-                .map(|value| u64::from_le_bytes(value.try_into().unwrap()))
-        };
+        let read_u16 = |offset: usize| bald_binary_read::read_u16_le(data, offset);
+        let read_u64 = bald_binary_read::read_u64_le;
         let shoff = usize::try_from(read_u64(data, 0x28)?).ok()?;
         let shentsize = read_u16(0x3a)? as usize;
         let shnum = read_u16(0x3c)? as usize;
@@ -381,7 +374,7 @@ pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
         let mut large_payloads = 0usize;
         for index in 1..shnum {
             let header = section(index);
-            let name_offset = u32::from_le_bytes(header[0..4].try_into().unwrap()) as usize;
+            let name_offset = bald_binary_read::read_u32_le(header, 0)? as usize;
             let name_tail = strings.get(name_offset..)?;
             let name_end = name_tail.iter().position(|&byte| byte == 0)?;
             let name = &name_tail[..name_end];

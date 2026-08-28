@@ -14,7 +14,8 @@
 //! The stripped file is the reverse, plus the `.gnu_debuglink` section naming
 //! its partner and carrying its CRC.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use bald_binary_read::{array_end, read_u16_le, read_u32_le, read_u64_le, slice_u64};
 use bald_elf::{SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_RELA, SHT_STRTAB};
 use bald_layout_types::{
     EHDR_SIZE as EHDR_SIZE_U64, PHDR_SIZE as PHDR_SIZE_U64, SHDR_SIZE as SHDR_SIZE_U64,
@@ -42,17 +43,6 @@ fn is_debug_name(name: &[u8]) -> bool {
         || name.starts_with(b".stab")
 }
 
-/// Read one native-endian value out of the image.
-fn u16_at(data: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes(data[off..off + 2].try_into().unwrap())
-}
-fn u32_at(data: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(data[off..off + 4].try_into().unwrap())
-}
-fn u64_at(data: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes(data[off..off + 8].try_into().unwrap())
-}
-
 struct Shdr {
     name: Vec<u8>,
     sh_type: u32,
@@ -78,64 +68,82 @@ struct Image {
 }
 
 fn parse(data: &[u8]) -> Result<Image> {
-    if data.len() < EHDR_SIZE || &data[..4] != b"\x7fELF" || data[4] != 2 {
-        bail!("--separate-debug-file: the output is not a 64-bit ELF image");
+    if data.len() < EHDR_SIZE || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
+        bail!("--separate-debug-file: the output is not a little-endian 64-bit ELF image");
     }
-    let e_phoff = u64_at(data, 32) as usize;
-    let e_shoff = u64_at(data, 40) as usize;
-    let e_phentsize = u16_at(data, 54) as usize;
-    let e_phnum = u16_at(data, 56) as usize;
-    let e_shentsize = u16_at(data, 58) as usize;
-    let e_shnum = u16_at(data, 60) as usize;
-    let e_shstrndx = u16_at(data, 62) as usize;
+    let e_phoff = usize::try_from(read_u64_le(data, 32).context("truncated ELF header")?)
+        .context("program-header offset does not fit this host")?;
+    let e_shoff = usize::try_from(read_u64_le(data, 40).context("truncated ELF header")?)
+        .context("section-header offset does not fit this host")?;
+    let e_phentsize = read_u16_le(data, 54).context("truncated ELF header")? as usize;
+    let e_phnum = read_u16_le(data, 56).context("truncated ELF header")? as usize;
+    let e_shentsize = read_u16_le(data, 58).context("truncated ELF header")? as usize;
+    let e_shnum = read_u16_le(data, 60).context("truncated ELF header")? as usize;
+    let e_shstrndx = read_u16_le(data, 62).context("truncated ELF header")? as usize;
     if e_shnum == 0 || e_shoff == 0 {
         bail!("--separate-debug-file: the output has no section headers");
     }
     if e_shentsize != SHDR_SIZE || (e_phnum != 0 && e_phentsize != PHDR_SIZE) {
         bail!("--separate-debug-file: unexpected header sizes in the output");
     }
+    array_end(data, e_phoff, e_phnum, PHDR_SIZE)
+        .context("--separate-debug-file: truncated program-header table")?;
+    array_end(data, e_shoff, e_shnum, SHDR_SIZE)
+        .context("--separate-debug-file: truncated section-header table")?;
+    if e_shstrndx >= e_shnum {
+        bail!("--separate-debug-file: invalid section-name table index");
+    }
     let phdrs = (0..e_phnum)
         .map(|i| {
             let o = e_phoff + i * PHDR_SIZE;
-            Phdr {
-                p_offset: u64_at(data, o + 8),
-                p_filesz: u64_at(data, o + 32),
-            }
+            Ok(Phdr {
+                p_offset: read_u64_le(data, o + 8).context("truncated program header")?,
+                p_filesz: read_u64_le(data, o + 32).context("truncated program header")?,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     // Section names come out of the image's own .shstrtab; the rewriter
     // builds a fresh one, because both files drop sections and one of them
     // adds a name.
     let strtab = {
         let o = e_shoff + e_shstrndx * SHDR_SIZE;
-        let off = u64_at(data, o + 24) as usize;
-        let size = u64_at(data, o + 32) as usize;
-        &data[off..off + size]
+        let off = read_u64_le(data, o + 24).context("truncated section-name header")?;
+        let size = read_u64_le(data, o + 32).context("truncated section-name header")?;
+        slice_u64(data, off, size).context("section-name table is outside the image")?
     };
-    let name_at = |idx: usize| -> Vec<u8> {
-        let end = strtab[idx..]
+    let name_at = |idx: usize| -> Result<Vec<u8>> {
+        let tail = strtab
+            .get(idx..)
+            .context("section name offset is outside the string table")?;
+        let length = tail
             .iter()
             .position(|&b| b == 0)
-            .map_or(strtab.len(), |n| idx + n);
-        strtab[idx..end].to_vec()
+            .context("unterminated section name")?;
+        Ok(tail[..length].to_vec())
     };
     let shdrs = (0..e_shnum)
         .map(|i| {
             let o = e_shoff + i * SHDR_SIZE;
-            Shdr {
-                name: name_at(u32_at(data, o) as usize),
-                sh_type: u32_at(data, o + 4),
-                sh_flags: u64_at(data, o + 8),
-                sh_addr: u64_at(data, o + 16),
-                sh_offset: u64_at(data, o + 24),
-                sh_size: u64_at(data, o + 32),
-                sh_link: u32_at(data, o + 40),
-                sh_info: u32_at(data, o + 44),
-                sh_addralign: u64_at(data, o + 48),
-                sh_entsize: u64_at(data, o + 56),
-            }
+            Ok(Shdr {
+                name: name_at(read_u32_le(data, o).context("truncated section header")? as usize)?,
+                sh_type: read_u32_le(data, o + 4).context("truncated section header")?,
+                sh_flags: read_u64_le(data, o + 8).context("truncated section header")?,
+                sh_addr: read_u64_le(data, o + 16).context("truncated section header")?,
+                sh_offset: read_u64_le(data, o + 24).context("truncated section header")?,
+                sh_size: read_u64_le(data, o + 32).context("truncated section header")?,
+                sh_link: read_u32_le(data, o + 40).context("truncated section header")?,
+                sh_info: read_u32_le(data, o + 44).context("truncated section header")?,
+                sh_addralign: read_u64_le(data, o + 48).context("truncated section header")?,
+                sh_entsize: read_u64_le(data, o + 56).context("truncated section header")?,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
+    for shdr in &shdrs {
+        if shdr.sh_type != SHT_NOBITS {
+            slice_u64(data, shdr.sh_offset, shdr.sh_size)
+                .context("section contents are outside the image")?;
+        }
+    }
     Ok(Image {
         ehdr: data[..EHDR_SIZE].to_vec(),
         phdrs,
@@ -531,5 +539,15 @@ mod tests {
         assert_eq!(body.len(), 16);
         assert_eq!(&body[..9], b"prog.dbg\0");
         assert_eq!(&body[12..], &0x1234_5678u32.to_le_bytes());
+    }
+
+    #[test]
+    fn malformed_tables_are_errors_not_panics() {
+        let mut elf = vec![0u8; EHDR_SIZE];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
+        elf[58..60].copy_from_slice(&(SHDR_SIZE as u16).to_le_bytes());
+        elf[60..62].copy_from_slice(&1u16.to_le_bytes());
+        assert!(parse(&elf).is_err());
     }
 }

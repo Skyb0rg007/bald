@@ -1,6 +1,7 @@
 //! Mach-O compact-unwind output emission.
 
 use anyhow::Result;
+use bald_binary_read::{read_u32_le, read_u64_le};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
@@ -43,8 +44,7 @@ impl CuResolver<'_> {
         } else {
             // Non-extern: the field holds the in-object address; rebase it into the
             // referenced section's output location.
-            let field_val =
-                u64::from_le_bytes(self.bytes[field_off..field_off + 8].try_into().ok()?);
+            let field_val = read_u64_le(self.bytes, field_off)?;
             let sect = (r.symbolnum() as usize).saturating_sub(1);
             let in_sec = obj.sections.get(sect)?;
             let out = section_out_addr(self.out_secs, self.placements, self.object_index, sect)?;
@@ -125,9 +125,12 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                 let Some(func_off) = resolver.resolve(bebase) else {
                     continue;
                 };
-                let length = u32::from_le_bytes(cu[bebase + 8..bebase + 12].try_into().unwrap());
-                let mut encoding =
-                    u32::from_le_bytes(cu[bebase + 12..bebase + 16].try_into().unwrap());
+                let Some(length) = read_u32_le(cu, bebase + 8) else {
+                    anyhow::bail!("truncated __compact_unwind record");
+                };
+                let Some(mut encoding) = read_u32_le(cu, bebase + 12) else {
+                    anyhow::bail!("truncated __compact_unwind record");
+                };
                 // Clear any linker-owned bits the compiler left; we set them.
                 encoding &=
                     !(UNWIND_IS_NOT_FUNCTION_START | UNWIND_HAS_LSDA | UNWIND_PERSONALITY_MASK);

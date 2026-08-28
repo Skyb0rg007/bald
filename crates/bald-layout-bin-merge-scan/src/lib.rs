@@ -174,10 +174,9 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
     if blob.len() < 8 {
         return None;
     }
-    let rd = |o: usize| -> Option<usize> {
-        Some(u32::from_le_bytes(blob.get(o..o + 4)?.try_into().ok()?) as usize)
-    };
-    let nsecs = u32::from_le_bytes(blob[0..4].try_into().ok()?) as usize;
+    let rd =
+        |offset: usize| bald_binary_read::read_u32_le(blob, offset).map(|value| value as usize);
+    let nsecs = rd(0)?;
     // One bald binary can select either monomorphized shard width based on
     // the whole link's merge-byte volume. A cache recorded before an input
     // change may therefore carry the other width; reject it instead of

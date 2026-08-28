@@ -32,47 +32,42 @@ pub struct DebugSections<'a> {
 }
 
 struct Reader<'a> {
-    d: &'a [u8],
-    p: usize,
+    bytes: bald_binary_read::Cursor<'a>,
 }
 
 impl<'a> Reader<'a> {
     #[cfg(test)]
     fn new(d: &'a [u8]) -> Self {
-        Reader { d, p: 0 }
+        Reader {
+            bytes: bald_binary_read::Cursor::new(d),
+        }
     }
 
-    fn at(d: &'a [u8], p: usize) -> Self {
-        Reader { d, p }
+    fn at(d: &'a [u8], p: usize) -> Result<Self> {
+        Ok(Reader {
+            bytes: bald_binary_read::Cursor::at(d, p).ok_or_else(short)?,
+        })
     }
     fn done(&self) -> bool {
-        self.p >= self.d.len()
+        self.bytes.is_done()
     }
     fn left(&self) -> usize {
-        self.d.len().saturating_sub(self.p)
+        self.bytes.remaining_len()
     }
     fn u8(&mut self) -> Result<u8> {
-        let v = *self.d.get(self.p).ok_or_else(short)?;
-        self.p += 1;
-        Ok(v)
+        self.bytes.read_u8().ok_or_else(short)
     }
     fn u16(&mut self) -> Result<u16> {
-        let b = self.bytes(2)?;
-        Ok(u16::from_le_bytes(b.try_into().unwrap()))
+        self.bytes.read_u16_le().ok_or_else(short)
     }
     fn u32(&mut self) -> Result<u32> {
-        let b = self.bytes(4)?;
-        Ok(u32::from_le_bytes(b.try_into().unwrap()))
+        self.bytes.read_u32_le().ok_or_else(short)
     }
     fn u64(&mut self) -> Result<u64> {
-        let b = self.bytes(8)?;
-        Ok(u64::from_le_bytes(b.try_into().unwrap()))
+        self.bytes.read_u64_le().ok_or_else(short)
     }
     fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.p.checked_add(n).ok_or_else(short)?;
-        let b = self.d.get(self.p..end).ok_or_else(short)?;
-        self.p = end;
-        Ok(b)
+        self.bytes.take(n).ok_or_else(short)
     }
     fn uleb(&mut self) -> Result<u64> {
         let mut value = 0u64;
@@ -108,12 +103,10 @@ impl<'a> Reader<'a> {
         }
     }
     fn cstr(&mut self) -> Result<&'a [u8]> {
-        let end = self.d[self.p..]
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or_else(short)?;
-        let s = &self.d[self.p..self.p + end];
-        self.p += end + 1;
+        let remaining = self.bytes.remaining();
+        let end = remaining.iter().position(|&b| b == 0).ok_or_else(short)?;
+        let s = &remaining[..end];
+        self.bytes.skip(end + 1).ok_or_else(short)?;
         Ok(s)
     }
 }
@@ -136,7 +129,7 @@ struct Abbrevs {
 }
 
 fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
-    let mut r = Reader::at(section, offset as usize);
+    let mut r = Reader::at(section, offset as usize)?;
     let mut decls = rustc_hash::FxHashMap::default();
     loop {
         if r.done() {
@@ -346,7 +339,7 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
     let mut p = 0usize;
     while p + 4 <= section.len() {
         let start = p;
-        let mut r = Reader::at(section, p);
+        let mut r = Reader::at(section, p)?;
         let mut offset_size = 4u8;
         let mut unit_length = r.u32()? as u64;
         if unit_length == 0xffff_ffff {
@@ -403,7 +396,7 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             abbrev_offset,
             type_signature,
             type_offset,
-            die_offset: r.p,
+            die_offset: r.bytes.position(),
         });
         p = start + unit_length as usize + if offset_size == 8 { 12 } else { 4 };
     }
@@ -417,7 +410,7 @@ fn unit_ranges(
     unit: &Unit,
 ) -> Result<Vec<(u64, u64)>> {
     let abbrevs = parse_abbrevs(sections.abbrev, unit.abbrev_offset)?;
-    let mut r = Reader::at(section, unit.die_offset);
+    let mut r = Reader::at(section, unit.die_offset)?;
     let code = r.uleb()?;
     if code == 0 {
         return Ok(Vec::new());
@@ -467,11 +460,13 @@ fn unit_ranges(
     }
     // .debug_addr lookups, now that addr_base is known.
     let addrx = |index: u64| -> Option<u64> {
-        let at = addr_base as usize + index as usize * usize::from(unit.addr_size);
-        let bytes = sections.addr.get(at..at + usize::from(unit.addr_size))?;
-        Some(match unit.addr_size {
-            8 => u64::from_le_bytes(bytes.try_into().ok()?),
-            4 => u32::from_le_bytes(bytes.try_into().ok()?) as u64,
+        let width = usize::from(unit.addr_size);
+        let at = usize::try_from(addr_base)
+            .ok()?
+            .checked_add(usize::try_from(index).ok()?.checked_mul(width)?)?;
+        Some(match width {
+            8 => bald_binary_read::read_u64_le(sections.addr, at)?,
+            4 => u64::from(bald_binary_read::read_u32_le(sections.addr, at)?),
             _ => return None,
         })
     };
@@ -487,17 +482,22 @@ fn unit_ranges(
         let offset = if index_form {
             // DW_FORM_rnglistx: the offset table sits right after the header
             // that rnglists_base points past.
-            let at = rnglists_base as usize + value as usize * usize::from(unit.offset_size);
-            let bytes = sections
-                .rnglists
-                .get(at..at + usize::from(unit.offset_size))
+            let width = usize::from(unit.offset_size);
+            let at = usize::try_from(rnglists_base)
+                .ok()
+                .and_then(|base| {
+                    usize::try_from(value)
+                        .ok()?
+                        .checked_mul(width)
+                        .and_then(|delta| base.checked_add(delta))
+                })
                 .ok_or_else(short)?;
-            rnglists_base
-                + if unit.offset_size == 8 {
-                    u64::from_le_bytes(bytes.try_into().unwrap())
-                } else {
-                    u32::from_le_bytes(bytes.try_into().unwrap()) as u64
-                }
+            let relative = if width == 8 {
+                bald_binary_read::read_u64_le(sections.rnglists, at).ok_or_else(short)?
+            } else {
+                u64::from(bald_binary_read::read_u32_le(sections.rnglists, at).ok_or_else(short)?)
+            };
+            rnglists_base.checked_add(relative).ok_or_else(short)?
         } else {
             value
         };
@@ -537,7 +537,7 @@ fn read_ranges(
     addr_size: u8,
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
-    let mut r = Reader::at(section, offset as usize);
+    let mut r = Reader::at(section, offset as usize)?;
     let all_ones = if addr_size == 8 {
         u64::MAX
     } else {
@@ -581,7 +581,7 @@ fn read_rnglists(
     addrx: impl Fn(u64) -> Option<u64>,
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
-    let mut r = Reader::at(sections.rnglists, offset as usize);
+    let mut r = Reader::at(sections.rnglists, offset as usize)?;
     let addr = |r: &mut Reader<'_>| -> Result<u64> {
         Ok(match addr_size {
             8 => r.u64()?,
@@ -653,7 +653,7 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
     let mut p = 0usize;
     while p + 14 <= section.len() {
         let start = p;
-        let mut r = Reader::at(section, p);
+        let mut r = Reader::at(section, p)?;
         let mut offset_size = 4usize;
         let mut unit_length = r.u32()? as u64;
         if unit_length == 0xffff_ffff {
@@ -663,7 +663,11 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         if unit_length == 0 {
             break;
         }
-        let end = r.p + unit_length as usize;
+        let end = r
+            .bytes
+            .position()
+            .checked_add(unit_length as usize)
+            .ok_or_else(short)?;
         let _version = r.u16()?;
         let unit_offset = if offset_size == 8 {
             r.u64()?
@@ -675,7 +679,7 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         } else {
             r.u32()? as u64
         };
-        while r.p < end.min(section.len()) {
+        while r.bytes.position() < end.min(section.len()) {
             let die = if offset_size == 8 {
                 r.u64()?
             } else {

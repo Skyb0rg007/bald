@@ -823,8 +823,9 @@ fn detect_kind(data: &[u8]) -> Kind {
     if is_bitcode(data) {
         return Kind::Bitcode;
     }
-    if data.len() >= 18 && data[..4] == ELF_MAGIC {
-        let e_type = u16::from_le_bytes([data[16], data[17]]);
+    if data.starts_with(&ELF_MAGIC)
+        && let Some(e_type) = bald_binary_read::read_u16_le(data, 16)
+    {
         return match e_type {
             ET_REL => Kind::Object,
             ET_DYN => Kind::SharedObject,

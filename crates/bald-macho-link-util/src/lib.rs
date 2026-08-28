@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_binary_read::read_u32_le;
 use bald_macho::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
 };
@@ -32,18 +33,18 @@ pub fn image_digest(data: &[u8]) -> [u8; 32] {
 /// set varies with output kind, chained-vs-classic fixups and dylib count, and
 /// a stale offset here would silently stamp the UUID over something else.
 pub fn find_uuid_field(out: &[u8]) -> Option<usize> {
-    let ncmds = u32::from_le_bytes(out.get(16..20)?.try_into().ok()?) as usize;
+    let ncmds = read_u32_le(out, 16)? as usize;
     let mut off = 32usize;
     for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(out.get(off..off + 4)?.try_into().ok()?);
-        let size = u32::from_le_bytes(out.get(off + 4..off + 8)?.try_into().ok()?) as usize;
+        let cmd = read_u32_le(out, off)?;
+        let size = read_u32_le(out, off.checked_add(4)?)? as usize;
         if size < 8 {
             return None;
         }
-        if cmd == LC_UUID && off + 24 <= out.len() {
-            return Some(off + 8);
+        if cmd == LC_UUID && off.checked_add(24)? <= out.len() {
+            return off.checked_add(8);
         }
-        off += size;
+        off = off.checked_add(size)?;
     }
     None
 }

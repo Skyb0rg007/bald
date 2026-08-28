@@ -10,6 +10,7 @@ rustc-hash.workspace = true
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-macho = { path = "../bald-args-macho" }
+bald-binary-read = { path = "../bald-binary-read" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }

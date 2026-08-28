@@ -175,8 +175,10 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module) -> Result<()> {
         let header = debug
             .get(at..at + 8)
             .context("truncated CodeView debug subsection header")?;
-        let kind = u32::from_le_bytes(header[..4].try_into().unwrap());
-        let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        let kind = bald_binary_read::read_u32_le(header, 0)
+            .context("truncated CodeView debug subsection header")?;
+        let len = bald_binary_read::read_u32_le(header, 4)
+            .context("truncated CodeView debug subsection header")? as usize;
         let end = at
             .checked_add(8)
             .and_then(|value| value.checked_add(len))
@@ -213,7 +215,9 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module) -> Result<()> {
             let head = data
                 .get(entry..entry + 6)
                 .context("truncated CodeView file checksum")?;
-            let name_offset = u32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
+            let name_offset = bald_binary_read::read_u32_le(head, 0)
+                .context("truncated CodeView file checksum")?
+                as usize;
             let checksum_size = head[4] as usize;
             let entry_size = (6usize
                 .checked_add(checksum_size)

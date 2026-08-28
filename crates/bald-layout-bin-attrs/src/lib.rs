@@ -27,10 +27,8 @@ struct ParsedRiscvAttributes {
 }
 
 fn read_attr_u32(data: &[u8], off: usize) -> Result<u32> {
-    let bytes = data
-        .get(off..off + 4)
-        .ok_or_else(|| anyhow::anyhow!("truncated 32-bit attribute length"))?;
-    Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
+    bald_binary_read::read_u32_le(data, off)
+        .ok_or_else(|| anyhow::anyhow!("truncated 32-bit attribute length"))
 }
 
 fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
@@ -437,10 +435,7 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
 /// Malformed or unusual notes contribute nothing — dropping a property is
 /// always safe (it only disables an optional hardening/ISA annotation).
 pub fn parse_gnu_properties(data: &[u8]) -> Vec<(u32, u32)> {
-    let u32le = |off: usize| -> Option<u32> {
-        data.get(off..off + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-    };
+    let u32le = |off: usize| bald_binary_read::read_u32_le(data, off);
     let mut props = Vec::new();
     let (Some(namesz), Some(descsz), Some(ntype)) = (u32le(0), u32le(4), u32le(8)) else {
         return props;

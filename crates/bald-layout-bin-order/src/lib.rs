@@ -159,8 +159,9 @@ pub fn collect_call_graph(
                 while i + 1 < entries {
                     let read = |k: usize| -> (u64, u32) {
                         let at = k * 16;
-                        let offset = u64::from_le_bytes(raw[at..at + 8].try_into().unwrap());
-                        let info = u64::from_le_bytes(raw[at + 8..at + 16].try_into().unwrap());
+                        // `entries` proves both reads are inside `raw`.
+                        let offset = bald_binary_read::read_u64_le(raw, at).unwrap();
+                        let info = bald_binary_read::read_u64_le(raw, at + 8).unwrap();
                         (offset, (info >> 32) as u32)
                     };
                     let (offset, from_sym) = read(i);
@@ -170,7 +171,7 @@ pub fn collect_call_graph(
                     let Some(bytes) = counts.get(at..at + 8) else {
                         continue;
                     };
-                    let weight = u64::from_le_bytes(bytes.try_into().unwrap());
+                    let weight = bald_binary_read::read_u64_le(bytes, 0).unwrap();
                     let (Some(from), Some(to)) = (
                         section_of_sym(fi, from_sym as usize),
                         section_of_sym(fi, to_sym as usize),

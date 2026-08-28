@@ -160,9 +160,14 @@ fn macho_target_cputype(
         // to the header's 4 bytes, and this buffer is a 1-aligned stack
         // array. Everywhere else it is handed a page-aligned mapping.
         // cputype is at 4, filetype at 12 (mach_header_64).
-        let le32 = |o: usize| u32::from_le_bytes([hdr[o], hdr[o + 1], hdr[o + 2], hdr[o + 3]]);
-        if macho_input::is_macho(&hdr) && le32(12) == macho::MH_OBJECT {
-            let ct = le32(4) as i32;
+        let Some(file_type) = bald_binary_read::read_u32_le(&hdr, 12) else {
+            continue;
+        };
+        let Some(cputype) = bald_binary_read::read_u32_le(&hdr, 4) else {
+            continue;
+        };
+        if macho_input::is_macho(&hdr) && file_type == macho::MH_OBJECT {
+            let ct = cputype as i32;
             if Arch::from_cputype(ct).is_some() {
                 return ct;
             }

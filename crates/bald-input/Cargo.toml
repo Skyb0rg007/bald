@@ -12,6 +12,7 @@ rustc-hash.workspace = true
 miniz_oxide.workspace = true
 ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-args-common = { path = "../bald-args-common" }
 bald-script = { path = "../bald-script" }

@@ -126,7 +126,7 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
         let _reserved = h.u16()?;
         let base = 8usize;
         let at = base.checked_add((index as usize).checked_mul(4)?)?;
-        let off = u32::from_le_bytes(offs.get(at..at + 4)?.try_into().ok()?) as usize;
+        let off = bald_binary_read::read_u32_le(offs, at)? as usize;
         cstr_at(sect("__debug_str")?, off)
     };
 
@@ -271,32 +271,26 @@ fn skip_form(p: &mut Cur, form: u64, _version: u16) -> Option<()> {
 /// A bounds-checked cursor. Every read returns None past the end rather than
 /// panicking: this is parsing attacker-shaped input in the general case.
 struct Cur<'a> {
-    d: &'a [u8],
-    at: usize,
+    bytes: bald_binary_read::Cursor<'a>,
 }
 
 impl<'a> Cur<'a> {
     fn new(d: &'a [u8]) -> Self {
-        Cur { d, at: 0 }
+        Cur {
+            bytes: bald_binary_read::Cursor::new(d),
+        }
     }
     fn skip(&mut self, n: usize) -> Option<()> {
-        self.at = self.at.checked_add(n)?;
-        (self.at <= self.d.len()).then_some(())
+        self.bytes.skip(n)
     }
     fn u8(&mut self) -> Option<u8> {
-        let v = *self.d.get(self.at)?;
-        self.at += 1;
-        Some(v)
+        self.bytes.read_u8()
     }
     fn u16(&mut self) -> Option<u16> {
-        let b = self.d.get(self.at..self.at + 2)?;
-        self.at += 2;
-        Some(u16::from_le_bytes(b.try_into().ok()?))
+        self.bytes.read_u16_le()
     }
     fn u32(&mut self) -> Option<u32> {
-        let b = self.d.get(self.at..self.at + 4)?;
-        self.at += 4;
-        Some(u32::from_le_bytes(b.try_into().ok()?))
+        self.bytes.read_u32_le()
     }
     fn uleb(&mut self) -> Option<u64> {
         let (mut v, mut shift) = (0u64, 0u32);
@@ -330,9 +324,9 @@ impl<'a> Cur<'a> {
         }
     }
     fn cstr(&mut self) -> Option<&'a str> {
-        let rest = self.d.get(self.at..)?;
+        let rest = self.bytes.remaining();
         let end = rest.iter().position(|&b| b == 0)?;
-        self.at += end + 1;
+        self.bytes.skip(end + 1)?;
         std::str::from_utf8(&rest[..end]).ok()
     }
 }
