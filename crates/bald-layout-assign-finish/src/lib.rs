@@ -236,7 +236,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         no_section_headers: opts.no_section_headers,
         stack_size: opts.stack_size.unwrap_or(0),
         build_id_sec,
-        build_id: opts.build_id.clone(),
+        build_id: opts.build_id.cloned(),
         package_note_sec,
         memtag_note_sec,
         // mode | heap<<2 | stack<<3, the descriptor Android's loader reads.
@@ -245,7 +245,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
         memtag_bits: opts.memtag_mode.map_or(0, |m| {
             m.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3
         }),
-        package_metadata: opts.package_metadata.clone(),
+        package_metadata: opts.package_metadata.map(str::to_owned),
         gnu_property_sec,
         gnu_properties,
         riscv_attributes_sec,

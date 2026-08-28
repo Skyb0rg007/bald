@@ -39,11 +39,11 @@ pub struct Options<'a> {
     pub interp: &'a str,
     pub pie: bool,
     pub execstack: Option<bool>,
-    pub build_id: Option<bald_args_elf::BuildId>,
+    pub build_id: Option<&'a bald_args_elf::BuildId>,
     /// --package-metadata=JSON: the .note.package payload.
-    pub package_metadata: Option<String>,
+    pub package_metadata: Option<&'a str>,
     /// --retain-symbols-file: the only names `.symtab` keeps.
-    pub retain_symbols: Option<Vec<Vec<u8>>>,
+    pub retain_symbols: Option<&'a [Vec<u8>]>,
     /// -z nosectionheader: emit no section header table.
     pub no_section_headers: bool,
     /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
@@ -62,7 +62,7 @@ pub struct Options<'a> {
     pub unique: Option<bald_version_script::Pattern>,
     /// `--symbol-ordering-file`: sections defining these symbols go first in
     /// their output section, in this order.
-    pub symbol_order: Vec<Vec<u8>>,
+    pub symbol_order: &'a [Vec<u8>],
     pub warn_symbol_ordering: bool,
     /// `--call-graph-profile-sort` and `--call-graph-ordering-file`.
     /// `--android-memtag-*`: the note's descriptor, or None for no note.
@@ -76,9 +76,9 @@ pub struct Options<'a> {
     /// `--execute-only`: the text segment is not readable.
     pub execute_only: bool,
     pub call_graph_profile_sort: bool,
-    pub call_graph_order: Vec<(String, String, u64)>,
+    pub call_graph_order: &'a [(String, String, u64)],
     /// `--print-symbol-order`: where to write the order that came out.
-    pub print_symbol_order: Option<std::path::PathBuf>,
+    pub print_symbol_order: Option<&'a std::path::Path>,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: bald_args_elf::OrphanHandling,
     /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.

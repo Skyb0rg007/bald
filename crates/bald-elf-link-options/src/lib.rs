@@ -118,9 +118,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         interp: &args.dynamic_linker,
         pie: args.pie,
         execstack: args.execstack,
-        build_id: args.build_id.clone(),
-        package_metadata: args.package_metadata.clone(),
-        retain_symbols: args.retain_symbols.clone(),
+        build_id: args.build_id.as_ref(),
+        package_metadata: args.package_metadata.as_deref(),
+        retain_symbols: args.retain_symbols.as_deref(),
         no_section_headers: args.no_section_headers,
         // The tags carry a colon-separated list, which is how the loader
         // reads several audit libraries out of one entry.
@@ -133,7 +133,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .unique
             .as_deref()
             .map(bald_version_script::Pattern::parse),
-        symbol_order: args.symbol_order.clone(),
+        symbol_order: &args.symbol_order,
         warn_symbol_ordering: args.warn_symbol_ordering,
         memtag_mode: args.memtag_mode,
         memtag_heap: args.memtag_heap,
@@ -142,8 +142,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         gnu_unique: args.gnu_unique,
         execute_only: args.execute_only,
         call_graph_profile_sort: args.call_graph_profile_sort,
-        call_graph_order: args.call_graph_order.clone(),
-        print_symbol_order: args.print_symbol_order.clone(),
+        call_graph_order: &args.call_graph_order,
+        print_symbol_order: args.print_symbol_order.as_deref(),
         magic: args.magic,
         rosegment: args.rosegment,
         spare_program_headers: args.spare_program_headers,

@@ -705,7 +705,6 @@ pub fn assign_addresses<'link>(
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = opts
         .retain_symbols
-        .as_ref()
         .map(|names| names.iter().map(Vec::as_slice).collect());
     if let Some(retain) = &retain_set {
         // A global that a kept relocation names stays whichever way the file

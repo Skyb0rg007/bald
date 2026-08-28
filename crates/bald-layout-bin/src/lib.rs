@@ -108,7 +108,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     } = core;
     let relocatable = opts.relocatable;
     let scripted = opts.script.is_some();
-    let build_id = opts.build_id.clone();
+    let build_id = opts.build_id;
     ordering::sort_init_priority(
         files,
         relocatable,
@@ -124,7 +124,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         resolution,
         relocatable,
         scripted,
-        &opts.symbol_order,
+        opts.symbol_order,
         opts.warn_symbol_ordering,
         deletions,
         &mut outsecs,
@@ -137,8 +137,8 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         relocatable,
         scripted,
         opts.call_graph_profile_sort,
-        &opts.call_graph_order,
-        opts.print_symbol_order.as_deref(),
+        opts.call_graph_order,
+        opts.print_symbol_order,
         deletions,
         &mut outsecs,
         &mut placements,
@@ -345,7 +345,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
 
     // --- Package metadata: the distribution's JSON, verbatim, in the note
     // a crash handler reads out of the core dump.
-    let package_note_sec = opts.package_metadata.as_ref().map(|json| {
+    let package_note_sec = opts.package_metadata.map(|json| {
         let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs[s.index()];
         osec.align = 4;
