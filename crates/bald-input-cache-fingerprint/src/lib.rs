@@ -1,11 +1,11 @@
 use bald_elf::Arch;
 
-use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_binary_read::{read_u16_le as rd_u16, read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolSlot, SymbolTableId};
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
-    let rd = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
+    let rd = |w: &[u8]| rd_u64(w, 0).unwrap();
     let mut h: [u64; 3] = [
         0x243F_6A88_85A3_08D3,
         0x1319_8A2E_0370_7344,
@@ -28,7 +28,7 @@ pub fn probe_hash(bytes: &[u8]) -> u64 {
     if off < rem.len() {
         let mut buf = [0u8; 8];
         buf[..rem.len() - off].copy_from_slice(&rem[off..]);
-        h[lane] = (h[lane] ^ u64::from_le_bytes(buf)).wrapping_mul(PRIME);
+        h[lane] = (h[lane] ^ rd_u64(&buf, 0).unwrap()).wrapping_mul(PRIME);
     }
     let mut acc = bytes.len() as u64;
     for lane in h {
@@ -180,8 +180,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     if data.len() < 0x40 || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
         return None;
     }
-    let e_type = u16::from_le_bytes([data[16], data[17]]);
-    let e_machine = u16::from_le_bytes([data[18], data[19]]);
+    let e_type = rd_u16(data, 16)?;
+    let e_machine = rd_u16(data, 18)?;
     let arch = Arch::from_machine(e_machine)?;
     // Not ET_REL, or an architecture the in-place patch path does not
     // handle: riscv relaxation deletes bytes, and i386 arrives here widened
@@ -190,37 +190,33 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     if e_type != 1 || matches!(arch, Arch::Riscv64 | Arch::X86) {
         return None;
     }
-    if u16::from_le_bytes([data[0x3a], data[0x3b]]) as usize
-        != std::mem::size_of::<bald_elf_abi::Shdr>()
-    {
+    if rd_u16(data, 0x3a)? as usize != std::mem::size_of::<bald_elf_abi::Shdr>() {
         return None;
     }
     let shoff = usize::try_from(rd_u64(data, 0x28)?).ok()?;
-    let shnum = u16::from_le_bytes([data[0x3c], data[0x3d]]) as usize;
-    let shstrndx = u16::from_le_bytes([data[0x3e], data[0x3f]]) as usize;
-    let sh_bytes = shnum.checked_mul(64).and_then(|n| shoff.checked_add(n))?;
-    if sh_bytes > data.len() || shstrndx >= shnum {
+    let shnum = rd_u16(data, 0x3c)? as usize;
+    let shstrndx = rd_u16(data, 0x3e)? as usize;
+    bald_binary_read::array_end(data, shoff, shnum, 64)?;
+    if shstrndx >= shnum {
         return None;
     }
     let shdr = |i: usize| -> &[u8] { &data[shoff + i * 64..shoff + i * 64 + 64] };
     let sec_range = |i: usize| -> Option<(u32, u64, usize, usize)> {
         let sh = shdr(i);
-        let sh_type = u32::from_le_bytes(sh[4..8].try_into().unwrap());
+        let sh_type = rd_u32(sh, 4)?;
         let sh_flags = rd_u64(sh, 8)?;
         let off = usize::try_from(rd_u64(sh, 24)?).ok()?;
         let size = usize::try_from(rd_u64(sh, 32)?).ok()?;
         if sh_type == SHT_NOBITS_ {
             return Some((sh_type, sh_flags, 0, 0));
         }
-        if off.checked_add(size)? > data.len() {
-            return None;
-        }
+        bald_binary_read::range_end(data, off, size)?;
         Some((sh_type, sh_flags, off, size))
     };
     let (_, _, str_off, str_size) = sec_range(shstrndx)?;
     let shstrtab = &data[str_off..str_off + str_size];
     let sec_name = |sh: &[u8]| -> &[u8] {
-        let name_off = u32::from_le_bytes(sh[0..4].try_into().unwrap()) as usize;
+        let name_off = rd_u32(sh, 0).unwrap() as usize;
         let rest = shstrtab.get(name_off..).unwrap_or(b"");
         &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())]
     };
@@ -232,9 +228,9 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut sym_sizes: Vec<u32> = Vec::new();
     for i in 0..shnum {
         let sh = shdr(i);
-        if u32::from_le_bytes(sh[4..8].try_into().unwrap()) == 2 {
+        if rd_u32(sh, 4) == Some(2) {
             symtab_idx = SectionId::from_usize(i);
-            let link = u32::from_le_bytes(sh[40..44].try_into().unwrap()) as usize;
+            let link = rd_u32(sh, 40)? as usize;
             if link < shnum {
                 let (_, _, o, n) = sec_range(link)?;
                 strtab_hash = probe_hash(&data[o..o + n]);
@@ -256,8 +252,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut rela_target: Vec<u32> = vec![u32::MAX; shnum];
     for (i, target) in rela_target.iter_mut().enumerate() {
         let sh = shdr(i);
-        if u32::from_le_bytes(sh[4..8].try_into().unwrap()) == SHT_RELA_ {
-            let info = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
+        if rd_u32(sh, 4) == Some(SHT_RELA_) {
+            let info = rd_u32(sh, 44)? as usize;
             if info < shnum {
                 rela_for[info] = i as u32;
                 *target = info as u32;
@@ -574,12 +570,12 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         return None;
     }
     let nsec = rd_u32(blob, 0)? as usize;
-    let flags = blob.get(80..80usize.checked_add(nsec)?)?;
+    let flags = bald_binary_read::slice(blob, 80, nsec)?;
     // Every read below must be inside the blob BEFORE it happens: this
     // decoder runs on an on-disk file where torn writes are a fact of
     // life, and a bad length field must read as "no cache", never panic
     // (the coverage-guided fuzzer found exactly that panic here).
-    let fits = |o: usize, n: usize| (o.checked_add(n)? <= blob.len()).then_some(());
+    let fits = |o: usize, n: usize| bald_binary_read::range_end(blob, o, n).map(|_| ());
     let mut off = 80usize.checked_add(nsec.checked_next_multiple_of(8)?)?;
     let u32_table_len = nsec.checked_mul(4)?;
     fits(off, u32_table_len)?;
@@ -688,7 +684,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         strtab_hash: rd_u64(blob, 16)?,
         incremental: blob[24] != 0,
         has_dynsym: blob[25] & 1 != 0,
-        symtab_idx: SectionId::from_u32(u16::from_le_bytes([blob[26], blob[27]]) as u32),
+        symtab_idx: SectionId::from_u32(rd_u16(blob, 26)? as u32),
         masked_symtab_hash: rd_u64(blob, 48)?,
         out_symtab_off: rd_u64(blob, 36)?,
         out_dynsym_off: rd_u64(blob, 72)?,
