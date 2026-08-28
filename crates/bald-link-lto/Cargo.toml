@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }

@@ -816,7 +816,41 @@ fn prepare_link_expanded<'link>(
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_expanded(&raw));
     }
-    let (raw, lto, excluded_lto_symbols) = lto::run(input_context, raw, args)?;
+    let lto_output_kind = if args.common.relocatable {
+        lto::OutputKind::Relocatable
+    } else if args.common.shared {
+        lto::OutputKind::Shared
+    } else if args.pie {
+        lto::OutputKind::Pie
+    } else {
+        lto::OutputKind::Executable
+    };
+    let (raw, lto, excluded_lto_symbols) = lto::run(
+        input_context,
+        raw,
+        lto::RunOptions {
+            plugin: lto::PluginOptions {
+                path: args.plugin.as_deref(),
+                arguments: &args.plugin_opts,
+                output: &args.common.output,
+                kind: lto_output_kind,
+                save_temps: args.save_temps,
+            },
+            symbols: lto::SymbolOptions {
+                entry: &args.common.entry,
+                undefined: &args.undefined,
+                wrap: &args.wrap,
+                defsym_aliases: &args.defsym_aliases,
+                exclude_libs: &args.exclude_libs,
+                exports_all: args.common.shared || args.export_dynamic || args.common.relocatable,
+                dynamic_list: args.dynamic_list.as_ref(),
+            },
+            libraries: lto::LibraryOptions {
+                directories: &args.common.lib_dirs,
+                link_static: args.static_mode,
+            },
+        },
+    )?;
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.

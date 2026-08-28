@@ -12,7 +12,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 
 use bald_args_common::{Input, InputKind};
-use bald_args_elf::LinkArgs;
 #[cfg(test)]
 use bald_gcc_lto_route::{
     GCC_LTO_ROUTE_GLIBC_TUNABLES, GCC_LTRANS_CACHE_PRESSURE_SECTION_BYTES,
@@ -106,12 +105,73 @@ fn default_plugin() -> Option<String> {
 /// identifiable is what keeps it working across LTO.
 pub type ExcludedLtoSymbols = rustc_hash::FxHashSet<Vec<u8>>;
 
+#[derive(Clone, Copy)]
+pub enum OutputKind {
+    Executable,
+    Pie,
+    Shared,
+    Relocatable,
+}
+
+impl OutputKind {
+    fn plugin_type(self) -> c_int {
+        match self {
+            Self::Executable => LDPO_EXEC,
+            Self::Pie => LDPO_PIE,
+            Self::Shared => LDPO_DYN,
+            Self::Relocatable => LDPO_REL,
+        }
+    }
+
+    fn is_relocatable(self) -> bool {
+        matches!(self, Self::Relocatable)
+    }
+
+    fn is_final_executable(self) -> bool {
+        matches!(self, Self::Executable | Self::Pie)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PluginOptions<'a> {
+    pub path: Option<&'a str>,
+    pub arguments: &'a [String],
+    pub output: &'a std::path::Path,
+    pub kind: OutputKind,
+    pub save_temps: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct SymbolOptions<'a> {
+    pub entry: &'a str,
+    pub undefined: &'a [String],
+    pub wrap: &'a [String],
+    pub defsym_aliases: &'a [(String, String)],
+    pub exclude_libs: &'a [String],
+    pub exports_all: bool,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
+}
+
+#[derive(Clone, Copy)]
+pub struct LibraryOptions<'a> {
+    pub directories: &'a [std::path::PathBuf],
+    pub link_static: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct RunOptions<'a> {
+    pub plugin: PluginOptions<'a>,
+    pub symbols: SymbolOptions<'a>,
+    pub libraries: LibraryOptions<'a>,
+}
+
 /// Drop only unreachable lazy IR archive members before the plugin handshake.
 /// Regular lazy members stay available for references introduced by codegen.
 fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
-    args: &LinkArgs<'_, '_>,
+    undefined: &[String],
+    wrap: &[String],
 ) -> (Vec<RawInput<'link>>, Option<Vec<bool>>) {
     if !raw
         .iter()
@@ -119,9 +179,7 @@ fn select_archive_ir<'link>(
     {
         return (raw, None);
     }
-    let Some(live) =
-        bald_resolve_extract::select_live_raw(storage, &raw, &args.undefined, &args.wrap)
-    else {
+    let Some(live) = bald_resolve_extract::select_live_raw(storage, &raw, undefined, wrap) else {
         return (raw, None);
     };
     let mut kept = Vec::with_capacity(raw.len());
@@ -146,28 +204,19 @@ struct PluginSetup<'link> {
 /// environment that compiler drivers normally supply on our behalf.
 fn load_plugin<'link>(
     raw: &[RawInput<'link>],
-    args: &LinkArgs<'_, '_>,
+    config: PluginOptions<'_>,
 ) -> Result<PluginSetup<'link>> {
-    let Some(plugin_path) = args.plugin.clone().or_else(default_plugin) else {
+    let Some(plugin_path) = config.path.map(str::to_owned).or_else(default_plugin) else {
         bail!(
             "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
              or recompile without -flto / with -ffat-lto-objects)"
         );
     };
-    let output_type = if args.common.relocatable {
-        LDPO_REL
-    } else if args.common.shared {
-        LDPO_DYN
-    } else if args.pie {
-        LDPO_PIE
-    } else {
-        LDPO_EXEC
-    };
     let gcc = std::path::Path::new(&plugin_path)
         .file_name()
         .and_then(|file| file.to_str())
         .is_some_and(|file| file.contains("lto_plugin"));
-    let mut options = args.plugin_opts.clone();
+    let mut options = config.arguments.to_vec();
     let mut resolution_file = None;
     let mut gcc_environment = None;
     if gcc {
@@ -214,7 +263,7 @@ fn load_plugin<'link>(
         let has_regular = raw
             .iter()
             .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
-        if args.common.relocatable
+        if config.kind.is_relocatable()
             && let Ok(current) = std::env::var("COLLECT_GCC_OPTIONS")
             && let Some(routed) = route_gcc_relocatable_options(&current, has_regular)
         {
@@ -236,11 +285,11 @@ fn load_plugin<'link>(
     let mut plugin = LtoPlugin::load(
         &plugin_path,
         &options,
-        &args.common.output.display().to_string(),
-        output_type,
+        &config.output.display().to_string(),
+        config.kind.plugin_type(),
         fd_policy,
     )?;
-    if args.save_temps {
+    if config.save_temps {
         plugin.preserve_temporaries_on_drop();
     }
     Ok(PluginSetup {
@@ -259,14 +308,15 @@ fn integrate_generated<'link>(
     objects: Vec<std::path::PathBuf>,
     libraries: Vec<String>,
     extra_paths: Vec<std::path::PathBuf>,
-    args: &LinkArgs<'_, '_>,
+    output_kind: OutputKind,
+    library_options: LibraryOptions<'_>,
 ) -> Result<Vec<RawInput<'link>>> {
     let storage = input_context.storage();
     let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput<'link>> {
         let data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
         let name = storage.retain(path.display().to_string()).as_str();
-        Ok(RawInput::Object(if args.common.relocatable {
+        Ok(RawInput::Object(if output_kind.is_relocatable() {
             parse_relocatable_lto_object(storage, name, data)?
         } else {
             parse_object(storage, name, data)?
@@ -283,8 +333,8 @@ fn integrate_generated<'link>(
     kept.extend(generated);
     // A relocatable link produces an object, not a program; plugin
     // pass-through libraries have nothing valid to contribute under -r.
-    if !libraries.is_empty() && !args.common.relocatable {
-        let mut library_dirs = args.common.lib_dirs.clone();
+    if !libraries.is_empty() && !output_kind.is_relocatable() {
+        let mut library_dirs = library_options.directories.to_vec();
         library_dirs.extend(extra_paths);
         let inputs = libraries
             .iter()
@@ -303,7 +353,7 @@ fn integrate_generated<'link>(
             input_context,
             &inputs,
             &library_dirs,
-            args.static_mode,
+            library_options.link_static,
         )?);
     }
     Ok(kept)
@@ -331,7 +381,8 @@ fn build_resolutions(
     regular_definitions: &FxHashSet<&[u8]>,
     dynamic_definitions: &FxHashSet<&[u8]>,
     regular_references: &FxHashSet<&[u8]>,
-    args: &LinkArgs<'_, '_>,
+    exports_all: bool,
+    dynamic_list: Option<&bald_version_script::DynamicList>,
 ) -> Vec<(usize, Vec<c_int>)> {
     // First strong IR definition in command-line order, otherwise first weak.
     let mut prevailing: FxHashMap<&[u8], (usize, usize)> = Default::default();
@@ -357,8 +408,8 @@ fn build_resolutions(
         regular_definitions,
         dynamic_definitions,
         regular_references,
-        exports_all: args.common.shared || args.export_dynamic || args.common.relocatable,
-        dynamic_list: args.dynamic_list.as_ref(),
+        exports_all,
+        dynamic_list,
     };
     claimed
         .iter()
@@ -385,7 +436,7 @@ struct BackendShape {
 fn finish_plugin(
     plugin: &mut LtoPlugin<'_>,
     resolutions: Vec<(usize, Vec<c_int>)>,
-    args: &LinkArgs<'_, '_>,
+    final_executable: bool,
     shape: BackendShape,
 ) -> Result<PluginOutput> {
     let BackendShape {
@@ -395,8 +446,7 @@ fn finish_plugin(
     } = shape;
     let mut options_routed = false;
     if gcc
-        && !args.common.shared
-        && !args.common.relocatable
+        && final_executable
         && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
     {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
@@ -418,7 +468,7 @@ fn finish_plugin(
     let ltrans_route = install_gcc_ltrans_route(
         gcc,
         options_routed,
-        !args.common.shared && !args.common.relocatable,
+        final_executable,
         claimed_units,
         claimed_bytes,
     );
@@ -435,7 +485,7 @@ fn claim_inputs<'link: 'names, 'names>(
     archive_live: Option<&[bool]>,
     plugin: &mut LtoPlugin<'link>,
     gcc: bool,
-    args: &'names LinkArgs<'_, '_>,
+    symbol_options: SymbolOptions<'names>,
     lto_count: usize,
 ) -> Result<ClaimedInputs<'link, 'names>> {
     let temporary_directory_path =
@@ -473,19 +523,19 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut regular_definitions: FxHashSet<&'names [u8]> = Default::default();
     let mut dynamic_definitions: FxHashSet<&'names [u8]> = Default::default();
     let mut regular_references: FxHashSet<&'names [u8]> = Default::default();
-    regular_references.insert(args.common.entry.as_bytes());
-    for undefined in &args.undefined {
+    regular_references.insert(symbol_options.entry.as_bytes());
+    for undefined in symbol_options.undefined {
         regular_references.insert(undefined.as_bytes());
     }
     // These names are rewritten or consumed after plugin resolution; keep
     // their IR definitions externally visible even without an ordinary ref.
-    for wrapped in &args.wrap {
+    for wrapped in symbol_options.wrap {
         regular_references.insert(wrapped.as_bytes());
         for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
             regular_references.insert(storage.retain(name.into_bytes()).as_slice());
         }
     }
-    for (_, target) in &args.defsym_aliases {
+    for (_, target) in symbol_options.defsym_aliases {
         regular_references.insert(target.as_bytes());
     }
     let mut record_regular = |symbol: LazySym<'link>| match symbol {
@@ -508,7 +558,7 @@ fn claim_inputs<'link: 'names, 'names>(
                 };
                 if let Some(handle) = handle {
                     let symbols = plugin.take_symbols(handle);
-                    if archive_member_is_excluded(unit.name, &args.exclude_libs) {
+                    if archive_member_is_excluded(unit.name, symbol_options.exclude_libs) {
                         for symbol in &symbols {
                             if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
                                 excluded_symbols.insert(symbol.name.clone());
@@ -552,10 +602,10 @@ fn claim_inputs<'link: 'names, 'names>(
     })
 }
 
-pub fn run<'link>(
+pub fn run<'link: 'options, 'options>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
-    args: &LinkArgs<'_, '_>,
+    options: RunOptions<'options>,
 ) -> Result<(
     Vec<RawInput<'link>>,
     Option<LtoPlugin<'link>>,
@@ -573,14 +623,19 @@ pub fn run<'link>(
     // such summary, and the selector returns None so this optional
     // optimization fails closed.
     let storage = input_context.storage();
-    let (raw, archive_live) = select_archive_ir(storage, raw, args);
+    let (raw, archive_live) = select_archive_ir(
+        storage,
+        raw,
+        options.symbols.undefined,
+        options.symbols.wrap,
+    );
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
         return Ok((raw, None, ExcludedLtoSymbols::default()));
     }
-    let setup = load_plugin(&raw, args)?;
+    let setup = load_plugin(&raw, options.plugin)?;
     // Declare the scoped resources before the plugin so error-path drop order
     // tears the plugin down while its compiler environment and resolution file
     // are still available. Successful finish drops them explicitly below.
@@ -604,7 +659,7 @@ pub fn run<'link>(
         archive_live.as_deref(),
         &mut plugin,
         is_gcc_plugin,
-        args,
+        options.symbols,
         lto_count,
     )?;
     if claimed.is_empty() {
@@ -614,12 +669,18 @@ pub fn run<'link>(
         return Ok((kept, None, ExcludedLtoSymbols::default()));
     }
 
-    let resolutions =
-        build_resolutions(&claimed, &regular_defs, &dynamic_defs, &regular_refs, args);
+    let resolutions = build_resolutions(
+        &claimed,
+        &regular_defs,
+        &dynamic_defs,
+        &regular_refs,
+        options.symbols.exports_all,
+        options.symbols.dynamic_list,
+    );
     let (objs, libs, extra_paths) = finish_plugin(
         &mut plugin,
         resolutions,
-        args,
+        options.plugin.kind.is_final_executable(),
         BackendShape {
             gcc: is_gcc_plugin,
             claimed_units: claimed.len(),
@@ -628,7 +689,15 @@ pub fn run<'link>(
     )?;
     drop(gcc_environment);
     drop(resolution_file);
-    let out = integrate_generated(input_context, kept, objs, libs, extra_paths, args)?;
+    let out = integrate_generated(
+        input_context,
+        kept,
+        objs,
+        libs,
+        extra_paths,
+        options.plugin.kind,
+        options.libraries,
+    )?;
     // The plugin has finished reading the IR, and every generated object has
     // now been mapped. Under -save-temps GCC can place a generated
     // `.debug.temp.o` beside an extracted archive member, so deleting this
