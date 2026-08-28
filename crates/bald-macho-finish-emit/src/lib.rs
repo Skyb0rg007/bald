@@ -319,7 +319,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
         0,
         text_filesize,
         !dylib,
-    );
+    )?;
     let planned_signature_size = usize::try_from(layout.code_signature_size)
         .context("Mach-O code-signature size exceeds usize")?;
     if signature.len() != planned_signature_size {
@@ -506,11 +506,11 @@ impl LinkeditLayout {
             .checked_add(15)
             .map(|offset| offset & !15)
             .context("Mach-O code-signature offset exceeds u32")?;
-        let slots = bald_macho_sign::n_code_slots(u64::from(code_signature));
+        let slots = bald_macho_sign::n_code_slots(u64::from(code_signature))?;
         let code_signature_size = u32::try_from(bald_macho_sign::signature_size(
             &signature_identifier,
             slots,
-        ))
+        )?)
         .context("Mach-O code signature exceeds 4 GiB")?;
         let file_end = u64::from(code_signature)
             .checked_add(u64::from(code_signature_size))

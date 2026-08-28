@@ -1955,6 +1955,7 @@ dependencies = [
 name = "bald-macho-sign"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-macho",
  "bald-sha256",
  "rayon",
