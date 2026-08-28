@@ -96,7 +96,7 @@ pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
 #[cfg(test)]
 mod tests {
     use super::reloc_width;
-    use bald_elf::*;
+    use bald_elf::{R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_PC64, R_X86_64_TPOFF64};
 
     #[test]
     fn reloc_width_matches_8byte_writers() {

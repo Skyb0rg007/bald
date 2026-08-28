@@ -33,12 +33,11 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use bald_script_expr::*;
+    use bald_script_expr::{Env, Expr, eval};
     use bald_script_parse_expr::ExprParser;
     use bald_script_parse_state::{Parser, State};
-    use bald_script_sections::*;
-    use bald_script_types::ScriptInput;
+    use bald_script_sections::{Command, Place, SecCommand, SortKind};
+    use bald_script_types::{Script, ScriptInput};
 
     struct TestEnv {
         dot: u64,
