@@ -1,9 +1,9 @@
+use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf::{
     Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
     R_AARCH64_PREL32, R_AARCH64_PREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
-use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
 use bald_input_cache_fingerprint::{
     Fingerprint, PatchBlobView, decode_patch_blob, fingerprint, sorted_rela_offsets, win_range,
 };

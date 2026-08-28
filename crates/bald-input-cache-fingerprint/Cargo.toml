@@ -7,5 +7,5 @@ edition.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-cache-bytes = { path = "../bald-input-cache-bytes" }
+bald-binary-read = { path = "../bald-binary-read" }
 bald-input-types = { path = "../bald-input-types" }

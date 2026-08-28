@@ -1,4 +1,4 @@
-use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
+use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 use bald_input_name::{NH_KEY_WORDS, NameHashKeys, metadata_identity};

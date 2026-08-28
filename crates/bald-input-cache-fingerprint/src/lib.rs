@@ -1,6 +1,6 @@
 use bald_elf::Arch;
 
-use bald_input_cache_bytes::{read_u32 as rd_u32, read_u64 as rd_u64};
+use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolSlot, SymbolTableId};
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {

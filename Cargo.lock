@@ -669,16 +669,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-input-cache-bytes"
-version = "0.1.0"
-
-[[package]]
 name = "bald-input-cache-fingerprint"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
- "bald-input-cache-bytes",
  "bald-input-types",
  "rustc-hash",
 ]
@@ -687,7 +683,7 @@ dependencies = [
 name = "bald-input-cache-format"
 version = "0.1.0"
 dependencies = [
- "bald-input-cache-bytes",
+ "bald-binary-read",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -708,8 +704,8 @@ dependencies = [
 name = "bald-input-cache-patch"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-elf",
- "bald-input-cache-bytes",
  "bald-input-cache-fingerprint",
  "bald-input-types",
 ]
