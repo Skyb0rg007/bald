@@ -151,7 +151,21 @@ pub fn finish_link_expanded<'link>(
     let icf_folds = post_resolution::apply(
         diagnostics,
         post_resolution::PostResolutionRequest {
-            args,
+            options: post_resolution::PostResolutionOptions {
+                no_define_common: args.no_define_common,
+                why_live: post_resolution::WhyLiveOptions {
+                    symbols: &args.why_live,
+                    gc_sections: args.gc_sections,
+                    entry: &args.common.entry,
+                },
+                symbol_counts: args.print_symbol_counts.as_deref(),
+                icf: post_resolution::IcfOptions {
+                    mode: args.common.icf,
+                    relocatable: args.common.relocatable,
+                    keep_unique: &args.keep_unique,
+                    print_sections: args.print_icf_sections,
+                },
+            },
             timer,
             output_transaction,
             files: &files,
