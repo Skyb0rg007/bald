@@ -16,7 +16,7 @@
 //! that asked for an index gets told so rather than a file with an empty
 //! table in it.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 /// Everything the builder reads out of the image.
 #[derive(Default)]
@@ -74,7 +74,7 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let b = self.u8()?;
-            value |= ((b & 0x7f) as u64) << shift;
+            value |= u64::from(b & 0x7f) << shift;
             if b & 0x80 == 0 {
                 return Ok(value);
             }
@@ -89,7 +89,7 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let b = self.u8()?;
-            value |= ((b & 0x7f) as i64) << shift;
+            value |= i64::from(b & 0x7f) << shift;
             shift += 7;
             if b & 0x80 == 0 {
                 if shift < 64 && b & 0x40 != 0 {
@@ -129,7 +129,8 @@ struct Abbrevs {
 }
 
 fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
-    let mut r = Reader::at(section, offset as usize)?;
+    let offset = usize::try_from(offset).context("DWARF abbreviation offset exceeds usize")?;
+    let mut r = Reader::at(section, offset)?;
     let mut decls = rustc_hash::FxHashMap::default();
     loop {
         if r.done() {
@@ -238,51 +239,53 @@ fn read_form(
         Ok(if offset_size == 8 {
             r.u64()?
         } else {
-            r.u32()? as u64
+            u64::from(r.u32()?)
         })
     };
     Ok(match form {
         DW_FORM_ADDR => Value::Addr(match addr_size {
             8 => r.u64()?,
-            4 => r.u32()? as u64,
-            2 => r.u16()? as u64,
+            4 => u64::from(r.u32()?),
+            2 => u64::from(r.u16()?),
             n => bail!("unsupported DWARF address size {n}"),
         }),
         DW_FORM_BLOCK1 => {
-            let n = r.u8()? as usize;
+            let n = usize::from(r.u8()?);
             r.bytes(n)?;
             Value::Other
         }
         DW_FORM_BLOCK2 => {
-            let n = r.u16()? as usize;
+            let n = usize::from(r.u16()?);
             r.bytes(n)?;
             Value::Other
         }
         DW_FORM_BLOCK4 => {
-            let n = r.u32()? as usize;
+            let n = usize::try_from(r.u32()?).context("DWARF block length exceeds usize")?;
             r.bytes(n)?;
             Value::Other
         }
         DW_FORM_BLOCK | DW_FORM_EXPRLOC => {
-            let n = r.uleb()? as usize;
+            let n = usize::try_from(r.uleb()?).context("DWARF block length exceeds usize")?;
             r.bytes(n)?;
             Value::Other
         }
-        DW_FORM_DATA1 | DW_FORM_REF1 | DW_FORM_FLAG | DW_FORM_STRX1 => Value::Num(r.u8()? as u64),
-        DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(r.u16()? as u64),
+        DW_FORM_DATA1 | DW_FORM_REF1 | DW_FORM_FLAG | DW_FORM_STRX1 => {
+            Value::Num(u64::from(r.u8()?))
+        }
+        DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(u64::from(r.u16()?)),
         DW_FORM_STRX3 => {
             let b = r.bytes(3)?;
-            Value::Num(u32::from_le_bytes([b[0], b[1], b[2], 0]) as u64)
+            Value::Num(u64::from(u32::from_le_bytes([b[0], b[1], b[2], 0])))
         }
         DW_FORM_DATA4 | DW_FORM_REF4 | DW_FORM_REF_SUP4 | DW_FORM_STRX4 => {
-            Value::Num(r.u32()? as u64)
+            Value::Num(u64::from(r.u32()?))
         }
         DW_FORM_DATA8 | DW_FORM_REF8 | DW_FORM_REF_SIG8 | DW_FORM_REF_SUP8 => Value::Num(r.u64()?),
         DW_FORM_DATA16 => {
             r.bytes(16)?;
             Value::Other
         }
-        DW_FORM_SDATA => Value::Num(r.sleb()? as u64),
+        DW_FORM_SDATA => Value::Num(u64::from_ne_bytes(r.sleb()?.to_ne_bytes())),
         DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX => {
             Value::Num(r.uleb()?)
         }
@@ -290,13 +293,13 @@ fn read_form(
         // unit's addr_base is known, which may come later in this same DIE,
         // so it travels as a number and is resolved by the caller.
         DW_FORM_ADDRX => Value::Num(r.uleb()?),
-        DW_FORM_ADDRX1 => Value::Num(r.u8()? as u64),
-        DW_FORM_ADDRX2 => Value::Num(r.u16()? as u64),
+        DW_FORM_ADDRX1 => Value::Num(u64::from(r.u8()?)),
+        DW_FORM_ADDRX2 => Value::Num(u64::from(r.u16()?)),
         DW_FORM_ADDRX3 => {
             let b = r.bytes(3)?;
-            Value::Num(u32::from_le_bytes([b[0], b[1], b[2], 0]) as u64)
+            Value::Num(u64::from(u32::from_le_bytes([b[0], b[1], b[2], 0])))
         }
-        DW_FORM_ADDRX4 => Value::Num(r.u32()? as u64),
+        DW_FORM_ADDRX4 => Value::Num(u64::from(r.u32()?)),
         DW_FORM_RNGLISTX => Value::Num(r.uleb()?),
         DW_FORM_STRING => {
             r.cstr()?;
@@ -305,7 +308,7 @@ fn read_form(
         DW_FORM_STRP | DW_FORM_LINE_STRP | DW_FORM_SEC_OFFSET | DW_FORM_REF_ADDR
         | DW_FORM_STRP_SUP => Value::Num(offset(r)?),
         DW_FORM_FLAG_PRESENT => Value::Num(1),
-        DW_FORM_IMPLICIT_CONST => Value::Num(implicit_const as u64),
+        DW_FORM_IMPLICIT_CONST => Value::Num(u64::from_ne_bytes(implicit_const.to_ne_bytes())),
         DW_FORM_INDIRECT => {
             let inner = r.uleb()?;
             read_form(r, inner, 0, addr_size, offset_size)?
@@ -341,7 +344,7 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
         let start = p;
         let mut r = Reader::at(section, p)?;
         let mut offset_size = 4u8;
-        let mut unit_length = r.u32()? as u64;
+        let mut unit_length = u64::from(r.u32()?);
         if unit_length == 0xffff_ffff {
             offset_size = 8;
             unit_length = r.u64()?;
@@ -361,21 +364,21 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             abbrev_offset = if offset_size == 8 {
                 r.u64()?
             } else {
-                r.u32()? as u64
+                u64::from(r.u32()?)
             };
             if unit_type == DW_UT_TYPE || unit_type == DW_UT_SPLIT_TYPE {
                 type_signature = Some(r.u64()?);
                 type_offset = if offset_size == 8 {
                     r.u64()?
                 } else {
-                    r.u32()? as u64
+                    u64::from(r.u32()?)
                 };
             }
         } else {
             abbrev_offset = if offset_size == 8 {
                 r.u64()?
             } else {
-                r.u32()? as u64
+                u64::from(r.u32()?)
             };
             addr_size = r.u8()?;
             if dwarf4_types {
@@ -383,13 +386,28 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
                 type_offset = if offset_size == 8 {
                     r.u64()?
                 } else {
-                    r.u32()? as u64
+                    u64::from(r.u32()?)
                 };
             }
         }
+        let length_field_size = if offset_size == 8 { 12usize } else { 4 };
+        let unit_length_usize =
+            usize::try_from(unit_length).context("DWARF unit length exceeds usize")?;
+        let total_length = length_field_size
+            .checked_add(unit_length_usize)
+            .context("DWARF unit length overflows usize")?;
+        let end = start
+            .checked_add(total_length)
+            .context("DWARF unit range overflows usize")?;
+        if end > section.len() {
+            bail!("malformed DWARF: unit extends past the end of its section");
+        }
+        if r.bytes.position() > end {
+            bail!("malformed DWARF: unit header exceeds its declared length");
+        }
         out.push(Unit {
-            offset: start as u64,
-            length: unit_length + u64::from(offset_size) + if offset_size == 8 { 4 } else { 0 },
+            offset: u64::try_from(start).context("DWARF unit offset exceeds u64")?,
+            length: u64::try_from(total_length).context("DWARF unit length exceeds u64")?,
             version,
             addr_size,
             offset_size,
@@ -398,7 +416,7 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             type_offset,
             die_offset: r.bytes.position(),
         });
-        p = start + unit_length as usize + if offset_size == 8 { 12 } else { 4 };
+        p = end;
     }
     Ok(out)
 }
@@ -519,7 +537,9 @@ fn unit_ranges(
     // has to know about.
     let high = match high {
         Value::Addr(a) => a,
-        Value::Num(n) => low.wrapping_add(n),
+        Value::Num(n) => low
+            .checked_add(n)
+            .context("DWARF high_pc overflows the address space")?,
         Value::Other => return Ok(Vec::new()),
     };
     if high <= low {
@@ -537,17 +557,18 @@ fn read_ranges(
     addr_size: u8,
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
-    let mut r = Reader::at(section, offset as usize)?;
+    let offset = usize::try_from(offset).context("DWARF ranges offset exceeds usize")?;
+    let mut r = Reader::at(section, offset)?;
     let all_ones = if addr_size == 8 {
         u64::MAX
     } else {
-        u32::MAX as u64
+        u64::from(u32::MAX)
     };
     while r.left() >= usize::from(addr_size) * 2 {
         let (start, end) = if addr_size == 8 {
             (r.u64()?, r.u64()?)
         } else {
-            (r.u32()? as u64, r.u32()? as u64)
+            (u64::from(r.u32()?), u64::from(r.u32()?))
         };
         if start == 0 && end == 0 {
             break;
@@ -557,7 +578,13 @@ fn read_ranges(
             continue;
         }
         if end > start {
-            out.push((base + start, base + end));
+            let low = base
+                .checked_add(start)
+                .context("DWARF range start overflows u64")?;
+            let high = base
+                .checked_add(end)
+                .context("DWARF range end overflows u64")?;
+            out.push((low, high));
         }
     }
     Ok(out)
@@ -581,11 +608,12 @@ fn read_rnglists(
     addrx: impl Fn(u64) -> Option<u64>,
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
-    let mut r = Reader::at(sections.rnglists, offset as usize)?;
+    let offset = usize::try_from(offset).context("DWARF rnglists offset exceeds usize")?;
+    let mut r = Reader::at(sections.rnglists, offset)?;
     let addr = |r: &mut Reader<'_>| -> Result<u64> {
         Ok(match addr_size {
             8 => r.u64()?,
-            4 => r.u32()? as u64,
+            4 => u64::from(r.u32()?),
             n => bail!("unsupported DWARF address size {n}"),
         })
     };
@@ -609,13 +637,22 @@ fn read_rnglists(
                 if let Some(s) = addrx(s)
                     && len > 0
                 {
-                    out.push((s, s + len));
+                    out.push((
+                        s,
+                        s.checked_add(len)
+                            .context("DWARF indexed range end overflows u64")?,
+                    ));
                 }
             }
             DW_RLE_OFFSET_PAIR => {
                 let (s, e) = (r.uleb()?, r.uleb()?);
                 if e > s {
-                    out.push((base + s, base + e));
+                    out.push((
+                        base.checked_add(s)
+                            .context("DWARF range-list start overflows u64")?,
+                        base.checked_add(e)
+                            .context("DWARF range-list end overflows u64")?,
+                    ));
                 }
             }
             DW_RLE_BASE_ADDRESS => base = addr(&mut r)?,
@@ -629,7 +666,11 @@ fn read_rnglists(
                 let s = addr(&mut r)?;
                 let len = r.uleb()?;
                 if len > 0 {
-                    out.push((s, s + len));
+                    out.push((
+                        s,
+                        s.checked_add(len)
+                            .context("DWARF range-list end overflows u64")?,
+                    ));
                 }
             }
             other => bail!("unsupported .debug_rnglists entry {other:#x}"),
@@ -655,7 +696,7 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         let start = p;
         let mut r = Reader::at(section, p)?;
         let mut offset_size = 4usize;
-        let mut unit_length = r.u32()? as u64;
+        let mut unit_length = u64::from(r.u32()?);
         if unit_length == 0xffff_ffff {
             offset_size = 8;
             unit_length = r.u64()?;
@@ -663,27 +704,35 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         if unit_length == 0 {
             break;
         }
+        let unit_length =
+            usize::try_from(unit_length).context("DWARF pubnames unit length exceeds usize")?;
         let end = r
             .bytes
             .position()
-            .checked_add(unit_length as usize)
+            .checked_add(unit_length)
             .ok_or_else(short)?;
+        if end > section.len() {
+            bail!("malformed DWARF: pubnames unit extends past the end of its section");
+        }
         let _version = r.u16()?;
         let unit_offset = if offset_size == 8 {
             r.u64()?
         } else {
-            r.u32()? as u64
+            u64::from(r.u32()?)
         };
         let _unit_size = if offset_size == 8 {
             r.u64()?
         } else {
-            r.u32()? as u64
+            u64::from(r.u32()?)
         };
+        if r.bytes.position() > end {
+            bail!("malformed DWARF: pubnames header exceeds its declared length");
+        }
         while r.bytes.position() < end.min(section.len()) {
             let die = if offset_size == 8 {
                 r.u64()?
             } else {
-                r.u32()? as u64
+                u64::from(r.u32()?)
             };
             if die == 0 {
                 break;
@@ -712,7 +761,7 @@ fn symbol_hash(name: &[u8]) -> u32 {
     for &c in name {
         r = r
             .wrapping_mul(67)
-            .wrapping_add(c.to_ascii_lowercase() as u32)
+            .wrapping_add(u32::from(c.to_ascii_lowercase()))
             .wrapping_sub(113);
     }
     r
@@ -767,8 +816,9 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
                 _ => merged.push((low, high)),
             }
         }
+        let cu = u32::try_from(i).context(".gdb_index compilation-unit index exceeds u32")?;
         for (low, high) in merged {
-            addresses.push((low, high, i as u32));
+            addresses.push((low, high, cu));
         }
     }
 
@@ -777,14 +827,28 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     let unit_index: rustc_hash::FxHashMap<u64, u32> = cus
         .iter()
         .enumerate()
-        .map(|(i, u)| (u.offset, i as u32))
-        .collect();
+        .map(|(i, u)| {
+            Ok((
+                u.offset,
+                u32::try_from(i).context(".gdb_index compilation-unit index exceeds u32")?,
+            ))
+        })
+        .collect::<Result<_>>()?;
     let type_index: rustc_hash::FxHashMap<u64, u32> = tus
         .iter()
         .enumerate()
         .filter(|(_, (_, from_types))| !from_types)
-        .map(|(i, (u, _))| (u.offset, (cus.len() + i) as u32))
-        .collect();
+        .map(|(i, (u, _))| {
+            let index = cus
+                .len()
+                .checked_add(i)
+                .context(".gdb_index type-unit index overflows usize")?;
+            Ok((
+                u.offset,
+                u32::try_from(index).context(".gdb_index type-unit index exceeds u32")?,
+            ))
+        })
+        .collect::<Result<_>>()?;
     let mut symbols: Vec<(&[u8], Vec<u32>)> = Vec::new();
     let mut by_name: rustc_hash::FxHashMap<&[u8], usize> = Default::default();
     let mut pubs = read_pubs(sections.pubnames)?;
@@ -798,7 +862,10 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             // image: a stale section, or one whose unit was discarded.
             continue;
         };
-        let value = ((entry.flags as u32) << 24) | cu;
+        if cu > 0x00ff_ffff {
+            bail!(".gdb_index unit index exceeds its 24-bit symbol-table field");
+        }
+        let value = (u32::from(entry.flags) << 24) | cu;
         let slot = *by_name.entry(entry.name).or_insert_with(|| {
             symbols.push((entry.name, Vec::new()));
             symbols.len() - 1
@@ -811,19 +878,31 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     // gdb's open-addressed table, sized as lld sizes it so the two produce
     // the same slots for the same symbols.
     let mut table_size = 1024usize;
-    while table_size * 3 < symbols.len() * 4 {
-        table_size *= 2;
+    let required_load = symbols
+        .len()
+        .checked_mul(4)
+        .context(".gdb_index symbol-table load factor overflows usize")?;
+    while table_size
+        .checked_mul(3)
+        .context(".gdb_index hash-table size overflows usize")?
+        < required_load
+    {
+        table_size = table_size
+            .checked_mul(2)
+            .context(".gdb_index hash-table size overflows usize")?;
     }
+    let table_size_u32 =
+        u32::try_from(table_size).context(".gdb_index hash table exceeds u32 slots")?;
     let mut slots: Vec<Option<usize>> = vec![None; table_size];
     for (i, (name, _)) in symbols.iter().enumerate() {
         let hash = symbol_hash(name);
-        let mask = table_size as u32 - 1;
+        let mask = table_size_u32 - 1;
         let mut index = hash & mask;
         let step = ((hash.wrapping_mul(17)) & mask) | 1;
-        while slots[index as usize].is_some() {
-            index = (index + step) & mask;
+        while slots[usize::try_from(index).context(".gdb_index slot exceeds usize")?].is_some() {
+            index = index.wrapping_add(step) & mask;
         }
-        slots[index as usize] = Some(i);
+        slots[usize::try_from(index).context(".gdb_index slot exceeds usize")?] = Some(i);
     }
 
     // The constant pool holds the CU vectors first and then the names, which
@@ -836,10 +915,14 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             vector_offset[i] = at;
             continue;
         }
-        let at = pool.len() as u32;
+        let at = u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
         vector_offset[i] = at;
         seen_vectors.insert(vector.as_slice(), at);
-        pool.extend_from_slice(&(vector.len() as u32).to_le_bytes());
+        pool.extend_from_slice(
+            &u32::try_from(vector.len())
+                .context(".gdb_index CU vector exceeds u32 entries")?
+                .to_le_bytes(),
+        );
         for value in vector {
             pool.extend_from_slice(&value.to_le_bytes());
         }
@@ -851,28 +934,41 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             name_offset[i] = at;
             continue;
         }
-        let at = pool.len() as u32;
+        let at = u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
         name_offset[i] = at;
         seen_names.insert(name, at);
         pool.extend_from_slice(name);
         pool.push(0);
     }
+    u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
 
     const HEADER: usize = 6 * 4;
     let cu_offset = HEADER;
-    let tu_offset = cu_offset + cus.len() * 16;
-    let addr_offset = tu_offset + tus.len() * 24;
-    let sym_offset = addr_offset + addresses.len() * 20;
-    let pool_offset = sym_offset + table_size * 8;
+    let table_end = |start: usize, count: usize, stride: usize, what: &str| -> Result<usize> {
+        count
+            .checked_mul(stride)
+            .and_then(|size| start.checked_add(size))
+            .with_context(|| format!(".gdb_index {what} range overflows usize"))
+    };
+    let tu_offset = table_end(cu_offset, cus.len(), 16, "compilation-unit table")?;
+    let addr_offset = table_end(tu_offset, tus.len(), 24, "type-unit table")?;
+    let sym_offset = table_end(addr_offset, addresses.len(), 20, "address table")?;
+    let pool_offset = table_end(sym_offset, table_size, 8, "symbol table")?;
+    let total_size = pool_offset
+        .checked_add(pool.len())
+        .context(".gdb_index size overflows usize")?;
+    let offset_u32 = |offset, what| {
+        u32::try_from(offset).with_context(|| format!(".gdb_index {what} offset exceeds u32"))
+    };
 
-    let mut out = Vec::with_capacity(pool_offset + pool.len());
+    let mut out = Vec::with_capacity(total_size);
     for value in [
         7u32,
-        cu_offset as u32,
-        tu_offset as u32,
-        addr_offset as u32,
-        sym_offset as u32,
-        pool_offset as u32,
+        offset_u32(cu_offset, "compilation-unit table")?,
+        offset_u32(tu_offset, "type-unit table")?,
+        offset_u32(addr_offset, "address table")?,
+        offset_u32(sym_offset, "symbol table")?,
+        offset_u32(pool_offset, "constant pool")?,
     ] {
         out.extend_from_slice(&value.to_le_bytes());
     }
@@ -900,6 +996,12 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         }
     }
     out.extend_from_slice(&pool);
+    if out.len() != total_size {
+        bail!(
+            ".gdb_index plan reserved {total_size} bytes, but serialization produced {}",
+            out.len()
+        );
+    }
     Ok(Some(out))
 }
 
@@ -933,5 +1035,42 @@ mod tests {
         assert_eq!(r.uleb().unwrap(), 624485);
         assert_eq!(r.sleb().unwrap(), -1);
         assert_eq!(r.uleb().unwrap(), 128);
+    }
+
+    #[test]
+    fn rejects_unit_ranges_outside_the_section() {
+        let mut truncated = Vec::new();
+        truncated.extend_from_slice(&20u32.to_le_bytes());
+        truncated.extend_from_slice(&[0; 8]);
+        assert!(
+            units(&truncated, false)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("extends past")
+        );
+
+        // A declared length that is smaller than the DWARF 4 unit header must
+        // not let header reads bleed into the following unit.
+        let mut short_header = Vec::new();
+        short_header.extend_from_slice(&2u32.to_le_bytes());
+        short_header.extend_from_slice(&4u16.to_le_bytes());
+        short_header.extend_from_slice(&0u32.to_le_bytes());
+        short_header.push(8);
+        assert!(
+            units(&short_header, false)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("header exceeds")
+        );
+    }
+
+    #[test]
+    fn rejects_overflowing_range_addresses() {
+        let mut ranges = Vec::new();
+        ranges.extend_from_slice(&1u64.to_le_bytes());
+        ranges.extend_from_slice(&2u64.to_le_bytes());
+        assert!(read_ranges(&ranges, 0, u64::MAX, 8).is_err());
     }
 }
