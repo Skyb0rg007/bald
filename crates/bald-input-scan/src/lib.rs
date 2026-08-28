@@ -149,8 +149,8 @@ pub fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
         && data[4] == ELFCLASS64
         && data[5] == ELFDATA2LSB
     {
-        let shoff = u64::from_le_bytes(data[0x28..0x30].try_into().unwrap());
-        let shentsize = u16::from_le_bytes(data[0x3a..0x3c].try_into().unwrap());
+        let shoff = bald_binary_read::read_u64_le(data, 0x28).unwrap();
+        let shentsize = bald_binary_read::read_u16_le(data, 0x3a).unwrap();
         if !valid_section_header_entsize(shoff, shentsize) {
             bail!(
                 "{name}: invalid ELF64 section header entry size {shentsize} (expected {})",
@@ -177,19 +177,17 @@ fn scan_member_impl<'link>(
         data
     };
     let rd_u16 = |off: usize| -> Result<u16> {
-        data.get(off..off + 2)
-            .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
-            .with_context(|| format!("{name}: truncated"))
+        bald_binary_read::read_u16_le(data, off).with_context(|| format!("{name}: truncated"))
     };
     // `let ... else` rather than `with_context`: the receiver is an Option, so
     // there is no source error to preserve, and anyhow's Context conversion
     // carries success-path code that this closure pays several times per
     // archive member. The message is unchanged.
     let rd_u64 = |off: usize| -> Result<u64> {
-        let Some(b) = data.get(off..off + 8) else {
+        let Some(value) = bald_binary_read::read_u64_le(data, off) else {
             bail!("{name}: truncated");
         };
-        Ok(u64::from_le_bytes(b.try_into().unwrap()))
+        Ok(value)
     };
 
     if is_bitcode(data) {
@@ -225,18 +223,14 @@ fn scan_member_impl<'link>(
     // Bound the section-header table once so each 64-byte header can be read
     // as a fixed-size array without per-field bounds checks (see the symbol
     // loop below for the same idea).
-    let Some(sh_bytes) = shnum
-        .checked_mul(64)
-        .and_then(|n| shoff.checked_add(n))
-        .and_then(|end| data.get(shoff..end))
-    else {
+    let Some(sh_end) = bald_binary_read::array_end(data, shoff, shnum, 64) else {
         bail!("{name}: section headers out of bounds");
     };
+    let sh_bytes = &data[shoff..sh_end];
     let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
     if shstrndx == SHN_XINDEX as usize {
-        shstrndx = sh_bytes
-            .get(40..44)
-            .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
+        shstrndx = bald_binary_read::read_u32_le(sh_bytes, 40)
+            .map(|index| index as usize)
             .unwrap_or(0);
     }
 
@@ -244,11 +238,9 @@ fn scan_member_impl<'link>(
     // missing or broken table just means "not LTO", as in `is_lto_bytes`.
     let shstr: &[u8] = if shstrndx < shnum {
         let ssh = shdr(shstrndx);
-        let off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
-        let size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
-        off.checked_add(size)
-            .and_then(|end| data.get(off..end))
-            .unwrap_or(&[])
+        let off = bald_binary_read::read_u64_le(ssh, 24).unwrap() as usize;
+        let size = bald_binary_read::read_u64_le(ssh, 32).unwrap() as usize;
+        bald_binary_read::slice(data, off, size).unwrap_or(&[])
     } else {
         &[]
     };
@@ -262,7 +254,7 @@ fn scan_member_impl<'link>(
     let mut symtab_shndx = None;
     for i in 0..shnum {
         let sh = shdr(i);
-        let name_off = u32::from_le_bytes([sh[0], sh[1], sh[2], sh[3]]) as usize;
+        let name_off = bald_binary_read::read_u32_le(sh, 0).unwrap() as usize;
         if let Some(rest) = shstr.get(name_off..) {
             if !lto && rest.starts_with(b".gnu.lto_") {
                 lto = true;
@@ -272,13 +264,12 @@ fn scan_member_impl<'link>(
                 && (rest.starts_with(b".gnu.lto_.symtab\0")
                     || rest.starts_with(b".gnu.lto_.symtab."))
             {
-                let off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
-                let size = u64::from_le_bytes(sh[32..40].try_into().unwrap()) as usize;
-                lto_symtab = off.checked_add(size).and_then(|end| data.get(off..end));
+                let off = bald_binary_read::read_u64_le(sh, 24).unwrap() as usize;
+                let size = bald_binary_read::read_u64_le(sh, 32).unwrap() as usize;
+                lto_symtab = bald_binary_read::slice(data, off, size);
             }
         }
-        if symtab_shndx.is_none() && u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) == SHT_SYMTAB
-        {
+        if symtab_shndx.is_none() && bald_binary_read::read_u32_le(sh, 4) == Some(SHT_SYMTAB) {
             symtab_shndx = Some(i);
         }
     }
@@ -295,11 +286,11 @@ fn scan_member_impl<'link>(
     let mut meta: &'link [GsymMeta] = &[];
     if let Some(i) = symtab_shndx {
         let sh = shdr(i);
-        let sym_off = usize::try_from(u64::from_le_bytes(sh[24..32].try_into().unwrap()))
+        let sym_off = usize::try_from(bald_binary_read::read_u64_le(sh, 24).unwrap())
             .with_context(|| format!("{name}: symbol table offset is too large"))?;
-        let sym_size = usize::try_from(u64::from_le_bytes(sh[32..40].try_into().unwrap()))
+        let sym_size = usize::try_from(bald_binary_read::read_u64_le(sh, 32).unwrap())
             .with_context(|| format!("{name}: symbol table size is too large"))?;
-        let sym_entsize = u64::from_le_bytes(sh[56..64].try_into().unwrap());
+        let sym_entsize = bald_binary_read::read_u64_le(sh, 56).unwrap();
         if sym_entsize != std::mem::size_of::<Sym>() as u64 {
             bail!(
                 "{name}: invalid symbol table entry size {sym_entsize} (expected {})",
@@ -310,30 +301,24 @@ fn scan_member_impl<'link>(
             bail!("{name}: symbol table is not a whole number of entries");
         }
         let sym_count = sym_size / std::mem::size_of::<Sym>();
-        let first_global = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
+        let first_global = bald_binary_read::read_u32_le(sh, 44).unwrap() as usize;
         if first_global > sym_count {
             bail!("{name}: symbol table first-global index out of range");
         }
         // The whole symbol table must fit in the member, or a malformed
         // sh_size would drive `reserve` (below) into a multi-terabyte
         // allocation that aborts the process instead of erroring.
-        if sym_count
-            .checked_mul(24)
-            .and_then(|n| sym_off.checked_add(n))
-            .is_none_or(|end| end > data.len())
-        {
+        let Some(sym_end) = bald_binary_read::array_end(data, sym_off, sym_count, 24) else {
             bail!("{name}: symbol table out of bounds");
-        }
-        let strtab_idx = u32::from_le_bytes([sh[40], sh[41], sh[42], sh[43]]) as usize;
+        };
+        let strtab_idx = bald_binary_read::read_u32_le(sh, 40).unwrap() as usize;
         if strtab_idx >= shnum {
             bail!("{name}: symbol table string-table index out of range");
         }
         let ssh = shdr(strtab_idx);
-        let str_off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
-        let str_size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
-        let strtab = str_off
-            .checked_add(str_size)
-            .and_then(|end| data.get(str_off..end))
+        let str_off = bald_binary_read::read_u64_le(ssh, 24).unwrap() as usize;
+        let str_size = bald_binary_read::read_u64_le(ssh, 32).unwrap() as usize;
+        let strtab = bald_binary_read::slice(data, str_off, str_size)
             .with_context(|| format!("{name}: bad strtab"))?;
 
         // The symbol table is now known to lie within `data`, so slice it once
@@ -342,15 +327,15 @@ fn scan_member_impl<'link>(
         // below into a compile-time-checked array index, eliding the per-field
         // slice bounds checks the byte-at-offset reads incurred. This loop runs
         // over the globals of every archive member, so the saving compounds.
-        let symtab = &data[sym_off..sym_off + sym_count * 24];
+        let symtab = &data[sym_off..sym_end];
         let nglobals = sym_count - first_global;
         let sym_slots = arena_slice_uninit::<LazySym<'link>>(storage, nglobals);
         let globals = arena_slice_zeroed::<GsymMeta>(storage, nglobals);
         for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
             let e: &[u8; 24] = e.try_into().unwrap();
-            let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
+            let st_name = bald_binary_read::read_u32_le(e, 0).unwrap();
             let st_info = e[4];
-            let st_shndx = u16::from_le_bytes([e[6], e[7]]);
+            let st_shndx = bald_binary_read::read_u16_le(e, 6).unwrap();
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);

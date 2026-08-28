@@ -832,6 +832,7 @@ name = "bald-input-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-elf32",
