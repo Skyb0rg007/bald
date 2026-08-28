@@ -11,7 +11,7 @@ use bald_macho_core::{MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
 use bald_macho_link as macho_layout;
-use bald_output_io::{OutputMode, OutputTransaction, write_file};
+use bald_output_io::{OutputMode, OutputTransaction, write_artifact, write_file};
 use bald_timing::Timer;
 
 pub struct LinkRequest<'view, 'arg> {
@@ -172,7 +172,7 @@ pub fn link(
         headerpad_max: macho_args.headerpad_max,
         strip_debug: strip_debug || strip_all,
         init,
-        map_file,
+        emit_map: map_file.is_some(),
         discard_locals: discard_locals || strip_all,
         icf: match icf {
             IcfArg::None => bald_macho_atoms::IcfMode::None,
@@ -181,10 +181,10 @@ pub fn link(
         },
     };
 
-    write_dependency_info(macho_args, &paths, output)?;
+    write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, weak, _)| *weak).collect();
-    let image = macho_layout::link(
+    let linked = macho_layout::link(
         output,
         &options,
         objects,
@@ -192,7 +192,16 @@ pub fn link(
         &weak_dylibs,
         &mut |phase| timer.phase(phase),
     )?;
-    write_file(output, &image, output_transaction, OutputMode::Executable)?;
+    if let (Some(path), Some(map)) = (map_file, linked.map) {
+        write_artifact(path, map.as_bytes(), output_transaction)
+            .with_context(|| format!("cannot write map file {}", path.display()))?;
+    }
+    write_file(
+        output,
+        &linked.image,
+        output_transaction,
+        OutputMode::Executable,
+    )?;
     timer.phase("macho-write");
     Ok(())
 }
@@ -236,6 +245,7 @@ fn write_dependency_info(
     options: &MachoArgs,
     inputs: &[std::path::PathBuf],
     output: &std::path::Path,
+    output_transaction: &OutputTransaction,
 ) -> Result<()> {
     let Some(path) = &options.dependency_info else {
         return Ok(());
@@ -252,7 +262,6 @@ fn write_dependency_info(
         record(0x10, &absolute.display().to_string());
     }
     record(0x40, &output.display().to_string());
-    std::fs::write(path, bytes).map_err(|error| {
-        anyhow::anyhow!("cannot write -dependency_info {}: {error}", path.display())
-    })
+    write_artifact(path, &bytes, output_transaction)
+        .with_context(|| format!("cannot write -dependency_info {}", path.display()))
 }

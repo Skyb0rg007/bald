@@ -340,6 +340,7 @@ fn link_full<'arg: 'link, 'link>(
         let result = pool.install(|| {
             let mut prepared = prepare_link_expanded(
                 input_context,
+                output_transaction,
                 args,
                 timer,
                 raw,
@@ -370,6 +371,7 @@ fn link_full<'arg: 'link, 'link>(
     } else {
         let prepared = prepare_link_expanded(
             input_context,
+            output_transaction,
             args,
             timer,
             raw,
@@ -579,6 +581,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let result = post_pool.install(|| {
         let mut prepared = prepare_link_expanded(
             input_context,
+            output_transaction,
             args,
             timer,
             raw,
@@ -617,6 +620,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 fn prepare_large_raw_archive<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     cache: input_cache::CacheRef<'link>,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput<'link>>,
@@ -697,7 +701,14 @@ fn prepare_large_raw_archive<'link>(
     }
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of = |i: u32| raw_unit_name(&raw[i as usize]);
-        write_extraction_reports(args, &live, &why_records, raw.len(), &name_of)
+        write_extraction_reports(
+            args,
+            output_transaction,
+            &live,
+            &why_records,
+            raw.len(),
+            &name_of,
+        )
     })?;
     timer.phase("extract");
     let input_materialize::MaterializedInputs {
@@ -736,6 +747,7 @@ struct PrepareLinkPlan<'a> {
 
 fn prepare_link_expanded<'link>(
     input_context: &InputContext<'link>,
+    output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, '_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput<'link>>,
@@ -797,6 +809,7 @@ fn prepare_link_expanded<'link>(
         return prepare_large_raw_archive(
             input_context.storage(),
             input_context.cache(),
+            output_transaction,
             args,
             timer,
             raw,
@@ -893,7 +906,14 @@ fn prepare_link_expanded<'link>(
     }
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         let name_of = |i: u32| loaded_unit_name(&loaded[i as usize]);
-        write_extraction_reports(args, &live, &why_records, loaded.len(), &name_of)
+        write_extraction_reports(
+            args,
+            output_transaction,
+            &live,
+            &why_records,
+            loaded.len(),
+            &name_of,
+        )
     })?;
     timer.phase("extract");
     let input_materialize::MaterializedInputs {

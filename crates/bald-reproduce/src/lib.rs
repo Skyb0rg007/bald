@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 /// Write a tar holding every file the link read and a response file that
 /// re-runs it. The layout matches lld because tooling and bug-report habits
 /// already assume that shape.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reproducer needs these independent inputs and streams dependencies without collecting them"
+)]
 pub fn write(
     path: &Path,
     output: &Path,
@@ -13,6 +17,7 @@ pub fn write(
     dependencies: impl IntoIterator<Item = PathBuf>,
     argv: &[&str],
     version: &str,
+    output_transaction: &bald_output_io::OutputTransaction,
     mut warn_unreadable: impl FnMut(&Path, &std::io::Error),
 ) -> Result<()> {
     let stem = path
@@ -158,7 +163,7 @@ pub fn write(
     }
     // Two zero blocks end a tar archive.
     tar.extend_from_slice(&[0u8; 1024]);
-    std::fs::write(path, &tar)
+    bald_output_io::write_artifact(path, &tar, output_transaction)
         .with_context(|| format!("cannot write --reproduce {}", path.display()))?;
     Ok(())
 }

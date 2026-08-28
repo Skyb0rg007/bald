@@ -301,6 +301,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-types",
  "bald-output-build",
+ "bald-output-io",
  "bald-reloc",
  "bald-resolve-types",
  "rayon",
@@ -370,6 +371,7 @@ dependencies = [
  "bald-input",
  "bald-input-load",
  "bald-input-types",
+ "bald-output-io",
  "bald-resolve-types",
  "bald-version-script",
  "bytemuck",
@@ -484,6 +486,7 @@ dependencies = [
  "bald-input-storage",
  "bald-output-debug-split",
  "bald-output-gdb-index",
+ "bald-output-io",
 ]
 
 [[package]]
@@ -500,6 +503,7 @@ dependencies = [
  "bald-elf",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-io",
  "bald-resolve-extract",
  "bald-resolve-types",
  "rustc-hash",
@@ -910,6 +914,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-types",
  "bald-layout-veneer",
+ "bald-output-io",
  "bald-reloc",
  "bald-resolve-types",
  "rayon",
@@ -1057,6 +1062,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-output-io",
  "bald-resolve-types",
  "bald-script-sections",
  "bytemuck",
@@ -1213,6 +1219,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-output-io",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -2625,6 +2632,7 @@ name = "bald-reproduce"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-output-io",
  "rustc-hash",
 ]
 
@@ -2808,6 +2816,7 @@ name = "bald-timing"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-output-io",
  "libc",
  "windows-sys",
 ]

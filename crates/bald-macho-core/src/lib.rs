@@ -162,8 +162,8 @@ pub struct MachoOpts<'a> {
     /// `-init`: a symbol to run when the image is loaded, in addition to any
     /// initialisers the inputs already carry.
     pub init: Option<&'a str>,
-    /// `-map`: write a link map here, in ld64's format.
-    pub map_file: Option<&'a std::path::Path>,
+    /// Whether the finished image should also render an ld64-format link map.
+    pub emit_map: bool,
 }
 
 /// One output segment: a named, page-aligned span holding some of the output

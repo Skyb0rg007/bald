@@ -12,4 +12,5 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-output-io = { path = "../bald-output-io" }
 rustc-hash.workspace = true

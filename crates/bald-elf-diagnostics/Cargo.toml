@@ -19,6 +19,7 @@ bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-build = { path = "../bald-output-build" }
+bald-output-io = { path = "../bald-output-io" }
 bald-reloc = { path = "../bald-reloc" }
 rayon.workspace = true
 rustc-hash.workspace = true

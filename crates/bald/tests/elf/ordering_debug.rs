@@ -909,6 +909,49 @@ fn time_trace_writes_phase_spans_inside_the_link() {
     );
 }
 
+/// Required output artifacts are one transaction: if a report written after
+/// the link fails, earlier reports and reports emitted during layout return to
+/// their previous contents, and the unusable executable disappears.
+#[test]
+fn side_artifacts_roll_back_together() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "transaction.c",
+        "int f1(void){return 1;}\n\
+         int f2(void){return 2;}\n\
+         int main(void){return f1()+f2()-3;}\n",
+        &["-ffunction-sections"],
+    );
+    let graph = t.path("transaction.cg");
+    std::fs::write(&graph, "f1 f2 10\n").expect("write call graph");
+    let order = t.path("transaction.order");
+    let trace = t.path("transaction.trace");
+    std::fs::write(&order, "previous order\n").expect("seed symbol order");
+    std::fs::write(&trace, "previous trace\n").expect("seed time trace");
+    let missing_reproducer = t.path("missing/reproducer.tar");
+
+    let (exe, result) = t.link(&[
+        "-e",
+        "main",
+        &format!("--call-graph-ordering-file={}", graph.display()),
+        &format!("--print-symbol-order={}", order.display()),
+        &format!("--time-trace={}", trace.display()),
+        &format!("--reproduce={}", missing_reproducer.display()),
+    ]);
+    assert!(
+        !result.status.success(),
+        "missing report parent should fail"
+    );
+    assert!(!exe.exists(), "failed transaction left an executable");
+    assert_eq!(std::fs::read(&order).unwrap(), b"previous order\n");
+    assert_eq!(std::fs::read(&trace).unwrap(), b"previous trace\n");
+    assert!(!missing_reproducer.exists());
+}
+
 /// `--reproduce` has one test that matters: unpack the tar somewhere else,
 /// run the response file, and get the same bytes.
 #[test]

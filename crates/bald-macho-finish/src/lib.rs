@@ -5,7 +5,9 @@ use bald_macho_core::{Arch, Def, Imports, MachoOpts, MachoPlacements, OutSec, Se
 use bald_macho_finish_dyld::{
     DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, build as build_dyld,
 };
-use bald_macho_finish_emit::{EmitConfig, EmitContext, EmitImage, EmitInput, EmitSymbols, emit};
+use bald_macho_finish_emit::{
+    EmitConfig, EmitContext, EmitImage, EmitInput, EmitOutput, EmitSymbols, emit,
+};
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -85,7 +87,7 @@ pub struct FinishImage {
     pub linkedit_fileoff: u64,
 }
 
-pub fn finish(input: FinishInput<'_>) -> Result<Vec<u8>> {
+pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     let FinishInput {
         context,
         config,

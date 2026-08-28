@@ -214,6 +214,7 @@ pub fn collect_call_graph(
 /// answer.
 pub fn write_symbol_order(
     path: &std::path::Path,
+    output_transaction: &bald_output_io::OutputTransaction,
     order: &[InputSectionId],
     files: &[FileRef],
     resolution: &bald_resolve_types::Resolution,
@@ -230,9 +231,11 @@ pub fn write_symbol_order(
                 .push(global.name);
         }
     }
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| {
-        anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display())
-    })?);
+    let mut out = std::io::BufWriter::new(
+        bald_output_io::create_artifact(path, output_transaction).map_err(|e| {
+            anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display())
+        })?,
+    );
     for sec in order {
         let Some(names) = by_section.get(sec) else {
             continue;

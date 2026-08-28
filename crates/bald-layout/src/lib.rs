@@ -33,6 +33,7 @@ fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, '
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
+    pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
@@ -294,6 +295,7 @@ fn build<'link>(
 ) -> Result<Layout<'link>> {
     let LayoutInputs {
         storage,
+        output_transaction,
         files,
         dsos,
         discarded,
@@ -303,6 +305,7 @@ fn build<'link>(
     } = *inputs;
     let bin_inputs = bald_layout_bin::BinInputs {
         storage,
+        output_transaction,
         diagnostics,
         cache,
         files,

@@ -604,17 +604,22 @@ pub fn link(request: LinkRequest<'_, '_>) -> Result<()> {
     }
     let linked = link_with_pdb(&objects, &imports, &opts)?;
     if let (Some(path), Some(pdb)) = (&pe_args.pdb, linked.pdb) {
-        std::fs::write(path, pdb)
+        bald_output_io::write_artifact(path, &pdb, output_transaction)
             .with_context(|| format!("cannot create PDB file {}", path.display()))?;
     }
     if let Some(path) = &pe_args.output_def {
-        std::fs::write(path, definition_file(&opts.dll_name, &linked.exports))
-            .with_context(|| format!("cannot create definition file {}", path.display()))?;
+        bald_output_io::write_artifact(
+            path,
+            &definition_file(&opts.dll_name, &linked.exports),
+            output_transaction,
+        )
+        .with_context(|| format!("cannot create definition file {}", path.display()))?;
     }
     if let Some(path) = &pe_args.out_implib {
-        std::fs::write(
+        bald_output_io::write_artifact(
             path,
-            import_library(opts.machine, &opts.dll_name, &linked.exports)?,
+            &import_library(opts.machine, &opts.dll_name, &linked.exports)?,
+            output_transaction,
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;
     }

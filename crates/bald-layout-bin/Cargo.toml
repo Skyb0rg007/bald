@@ -30,5 +30,6 @@ bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-options = { path = "../bald-layout-options" }
+bald-output-io = { path = "../bald-output-io" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }

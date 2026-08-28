@@ -27,6 +27,7 @@ bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc = { path = "../bald-reloc" }
 bald-layout-options = { path = "../bald-layout-options" }
+bald-output-io = { path = "../bald-output-io" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-veneer = { path = "../bald-layout-veneer" }

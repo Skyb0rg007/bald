@@ -381,9 +381,14 @@ fn main() {
     match link_result {
         Ok(()) => {
             let dependencies = input_context.dependencies();
-            if let Err(e) =
-                write_side_reports(&diagnostics, &parsed, &argv, &dependencies, timer.samples())
-            {
+            if let Err(e) = write_side_reports(
+                &diagnostics,
+                &output_transaction,
+                &parsed,
+                &argv,
+                &dependencies,
+                timer.samples(),
+            ) {
                 eprintln!("bald: {e:#}");
                 rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
@@ -396,6 +401,7 @@ fn main() {
                     path,
                     &parsed.common.output,
                     &dependencies,
+                    &output_transaction,
                 )
             {
                 eprintln!("bald: {e:#}");
@@ -448,10 +454,22 @@ fn main() {
             // elsewhere, so the tar and the trace are written before the
             // error takes the process down.
             let dependencies = input_context.dependencies();
-            if let Err(side) =
-                write_side_reports(&diagnostics, &parsed, &argv, &dependencies, timer.samples())
-            {
+            let report_transaction = OutputTransaction::default();
+            if let Err(side) = write_side_reports(
+                &diagnostics,
+                &report_transaction,
+                &parsed,
+                &argv,
+                &dependencies,
+                timer.samples(),
+            ) {
                 eprintln!("bald: {side:#}");
+                rollback_output_reporting(&report_transaction);
+            } else {
+                report_transaction.commit();
+                for path in report_transaction.take_superseded() {
+                    remove_file_after_success(&path);
+                }
             }
             std::process::exit(1);
         }
@@ -578,13 +596,19 @@ fn link<'arg: 'link, 'link>(
 /// ended.
 fn write_side_reports(
     diagnostics: &Diagnostics,
+    output_transaction: &OutputTransaction,
     args: &Args<'_>,
     argv: &[&str],
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
 ) -> Result<()> {
     if let Some(path) = &args.common.time_trace {
-        bald_timing::write_time_trace(path, args.common.time_trace_granularity, phases)?;
+        bald_timing::write_time_trace(
+            path,
+            args.common.time_trace_granularity,
+            phases,
+            output_transaction,
+        )?;
     }
     if let Some(path) = &args.common.reproduce {
         bald_reproduce::write(
@@ -594,6 +618,7 @@ fn write_side_reports(
             dependencies.iter().cloned(),
             argv,
             env!("CARGO_PKG_VERSION"),
+            output_transaction,
             |file, error| {
                 diagnostics.warn(format_args!(
                     "--reproduce: cannot read {}: {error}",

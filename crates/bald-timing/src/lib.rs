@@ -271,6 +271,7 @@ pub fn write_time_trace(
     path: &std::path::Path,
     granularity_us: u64,
     samples: &[PhaseSample],
+    output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<()> {
     use std::io::Write as _;
     let pid = std::process::id();
@@ -279,7 +280,7 @@ pub fn write_time_trace(
         .map(|d| d.as_micros() as u64)
         .unwrap_or(0);
     let mut out = std::io::BufWriter::new(
-        std::fs::File::create(path)
+        bald_output_io::create_artifact(path, output_transaction)
             .with_context(|| format!("cannot write --time-trace {}", path.display()))?,
     );
     write!(out, "{{\"traceEvents\":[")?;

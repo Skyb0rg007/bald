@@ -44,6 +44,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct BinInputs<'a, 'opts, 'link> {
     pub storage: &'link LinkStorage,
+    pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRef<'link>,
     pub files: &'a [FileRef<'link>],
@@ -83,6 +84,7 @@ pub fn bin_finish<'link>(
 fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     let BinInputs {
         storage,
+        output_transaction,
         diagnostics,
         cache,
         files,
@@ -129,6 +131,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
     );
     ordering::apply_call_graph_order(
+        output_transaction,
         files,
         resolution,
         relocatable,

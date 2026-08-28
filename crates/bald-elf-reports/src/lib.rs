@@ -85,6 +85,7 @@ pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> &'a str {
 /// belongs to no archive, so it is correctly left out.
 pub fn write_extraction_reports<'a>(
     args: &LinkArgs<'_, '_>,
+    output_transaction: &bald_output_io::OutputTransaction,
     live: &[bool],
     why: &[WhyExtract],
     units: usize,
@@ -93,7 +94,7 @@ pub fn write_extraction_reports<'a>(
     use std::io::Write as _;
     if let Some(path) = &args.why_extract {
         let mut out = std::io::BufWriter::new(
-            std::fs::File::create(path)
+            bald_output_io::create_artifact(path, output_transaction)
                 .with_context(|| format!("cannot write --why-extract {}", path.display()))?,
         );
         writeln!(out, "reference\textracted\tsymbol")?;
@@ -114,10 +115,11 @@ pub fn write_extraction_reports<'a>(
     if args.print_archive_stats.is_some() || args.print_symbol_counts.is_some() {
         let counts = archive_extraction_counts(live, units, name_of);
         if let Some(path) = &args.print_archive_stats {
-            let mut out =
-                std::io::BufWriter::new(std::fs::File::create(path).with_context(|| {
+            let mut out = std::io::BufWriter::new(
+                bald_output_io::create_artifact(path, output_transaction).with_context(|| {
                     format!("cannot write --print-archive-stats {}", path.display())
-                })?);
+                })?,
+            );
             writeln!(out, "members\textracted\tarchive")?;
             for (archive, members, extracted) in &counts {
                 writeln!(out, "{members}\t{extracted}\t{archive}")?;
@@ -175,6 +177,7 @@ pub fn archive_extraction_counts<'a>(
 /// asked for.
 pub fn write_symbol_counts(
     path: &std::path::Path,
+    output_transaction: &bald_output_io::OutputTransaction,
     files: &[input::FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
@@ -199,7 +202,7 @@ pub fn write_symbol_counts(
         }
     }
     let mut out = std::io::BufWriter::new(
-        std::fs::File::create(path)
+        bald_output_io::create_artifact(path, output_transaction)
             .with_context(|| format!("cannot write --print-symbol-counts {}", path.display()))?,
     );
     for (fi, obj) in files.iter().enumerate() {

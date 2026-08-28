@@ -26,6 +26,11 @@ use addresses::AddressRequest;
 use bald_macho_link_synthetics::SyntheticRequest;
 use image::{BuiltImage, ImageRequest};
 
+pub struct LinkedImage {
+    pub image: Vec<u8>,
+    pub map: Option<String>,
+}
+
 pub fn link(
     output: &Path,
     opts: &MachoOpts,
@@ -33,7 +38,7 @@ pub fn link(
     dylibs: Vec<MachoDylib>,
     weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
-) -> Result<Vec<u8>> {
+) -> Result<LinkedImage> {
     let Prepared {
         arch,
         page,
@@ -183,7 +188,7 @@ pub fn link(
         addresses,
     })?;
     phase("macho-layout");
-    finish(FinishInput {
+    let emitted = finish(FinishInput {
         context: FinishContext {
             output,
             opts,
@@ -249,5 +254,9 @@ pub fn link(
             data_segs,
             linkedit_fileoff,
         },
+    })?;
+    Ok(LinkedImage {
+        image: emitted.image,
+        map: emitted.map,
     })
 }

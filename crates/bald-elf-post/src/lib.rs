@@ -38,6 +38,7 @@ fn build_gdb_index(
 pub fn post_process_debug(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_, '_>,
+    output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<()> {
     let output = &args.common.output;
     let mut image = std::fs::read(output)
@@ -65,7 +66,7 @@ pub fn post_process_debug(
                 .map(|n| n.as_encoded_bytes().to_vec())
                 .unwrap_or_default();
             let (debug_bytes, program) = debug_split::split(&image, &name)?;
-            std::fs::write(debug, &debug_bytes)
+            bald_output_io::write_artifact(debug, &debug_bytes, output_transaction)
                 .with_context(|| format!("cannot write {}", debug.display()))?;
             std::fs::write(output, &program)
                 .with_context(|| format!("cannot rewrite {}", output.display()))?;

@@ -153,6 +153,7 @@ pub fn finish_link_expanded<'link>(
         post_resolution::PostResolutionRequest {
             args,
             timer,
+            output_transaction,
             files: &files,
             dsos: &dsos,
             archive_counts: &archive_counts,
@@ -177,6 +178,7 @@ pub fn finish_link_expanded<'link>(
         let bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
                 storage: input_context.storage(),
+                output_transaction,
                 diagnostics,
                 cache: input_context.cache(),
                 files: &files,
@@ -203,7 +205,7 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("write");
         if args.gdb_index || args.separate_debug_file.is_some() {
-            post_process_debug(diagnostics, args)?;
+            post_process_debug(diagnostics, args, output_transaction)?;
             timer.phase("debug-split");
         }
         if let Some(plugin) = &mut lto {
@@ -247,6 +249,7 @@ pub fn finish_link_expanded<'link>(
         input_context.cache(),
         layout::LayoutInputs {
             storage: input_context.storage(),
+            output_transaction,
             files: &files,
             dsos: &dsos,
             discarded: &discarded,
@@ -264,6 +267,7 @@ pub fn finish_link_expanded<'link>(
             input_context,
             storage: input_context.storage(),
             diagnostics,
+            output_transaction,
             args,
             files: &files,
             discarded: &discarded,
@@ -316,7 +320,7 @@ pub fn finish_link_expanded<'link>(
     }
     timer.phase("write");
     if args.gdb_index || args.separate_debug_file.is_some() {
-        post_process_debug(diagnostics, args)?;
+        post_process_debug(diagnostics, args, output_transaction)?;
         timer.phase("debug-split");
     }
 

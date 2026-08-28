@@ -74,7 +74,12 @@ pub struct EmitInput<'a> {
     pub config: EmitConfig,
 }
 
-pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<Vec<u8>> {
+pub struct EmitOutput {
+    pub image: Vec<u8>,
+    pub map: Option<String>,
+}
+
+pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOutput> {
     let EmitInput {
         context:
             EmitContext {
@@ -165,8 +170,8 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<Vec<u8>
         aliases: options.aliases,
     })?;
 
-    if let Some(path) = options.map_file {
-        let map = render_map(&MapInputs {
+    let map = options.emit_map.then(|| {
+        render_map(&MapInputs {
             output,
             arch,
             objects,
@@ -176,11 +181,8 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<Vec<u8>
             placements,
             names,
             common_syms: common,
-        });
-        std::fs::write(path, map).map_err(|error| {
-            anyhow::anyhow!("cannot write map file {}: {error}", path.display())
-        })?;
-    }
+        })
+    });
     phase("macho-symtab");
 
     let indirect = build_indirect_symbols(IndirectInputs {
@@ -336,7 +338,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<Vec<u8>
         .context("Mach-O code signature exceeds the image")?
         .copy_from_slice(&signature);
     phase("macho-sign");
-    Ok(image)
+    Ok(EmitOutput { image, map })
 }
 
 struct IndirectInputs<'a> {

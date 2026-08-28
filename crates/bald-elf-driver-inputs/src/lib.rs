@@ -99,6 +99,7 @@ pub fn write_dependency_file(
     path: &std::path::Path,
     output: &std::path::Path,
     dependencies: &[std::path::PathBuf],
+    output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<()> {
     use std::fmt::Write as _;
     use std::path::Path;
@@ -120,7 +121,7 @@ pub fn write_dependency_file(
     for dep in dependencies {
         let _ = write!(text, "\n{}:\n", escape(dep));
     }
-    std::fs::write(path, text)
+    bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
         .with_context(|| format!("writing --dependency-file {}", path.display()))
 }
 

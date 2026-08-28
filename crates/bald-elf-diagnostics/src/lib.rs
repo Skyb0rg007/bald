@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{render_map, report_symbol_uses};
@@ -9,6 +9,7 @@ pub struct PostLayoutChecks<'a, 'args, 'link> {
     pub storage: &'link bald_input_storage::LinkStorage,
     pub input_context: &'a bald_input_load::InputContext<'link>,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
+    pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub args: &'a LinkArgs<'args, 'args>,
     pub files: &'a [bald_input_types::FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
@@ -25,6 +26,7 @@ pub fn check_and_compress<'link>(
         input_context,
         storage,
         diagnostics,
+        output_transaction,
         args,
         files,
         discarded,
@@ -205,8 +207,8 @@ pub fn check_and_compress<'link>(
     if args.common.map_file.is_some() || args.print_map {
         let map = render_map(files, resolution, layout);
         if let Some(path) = &args.common.map_file {
-            std::fs::write(path, &map)
-                .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
+            bald_output_io::write_artifact(path, map.as_bytes(), output_transaction)
+                .with_context(|| format!("cannot write map file {}", path.display()))?;
         }
         if args.print_map {
             print!("{map}");
