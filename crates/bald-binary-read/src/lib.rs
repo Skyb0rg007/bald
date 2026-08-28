@@ -28,6 +28,16 @@ pub fn slice(bytes: &[u8], offset: usize, size: usize) -> Option<&[u8]> {
     Some(&bytes[offset..end])
 }
 
+/// Borrow a range whose offset and size came from a 64-bit file format.
+#[inline]
+pub fn slice_u64(bytes: &[u8], offset: u64, size: u64) -> Option<&[u8]> {
+    slice(
+        bytes,
+        usize::try_from(offset).ok()?,
+        usize::try_from(size).ok()?,
+    )
+}
+
 /// Read an unaligned fixed-layout record.
 #[inline]
 pub fn pod<T: bytemuck::Pod>(bytes: &[u8], offset: usize) -> Option<T> {
@@ -76,6 +86,8 @@ mod tests {
         assert_eq!(range_end(&bytes, usize::MAX, 1), None);
         assert_eq!(array_end(&bytes, 0, 2, 4), Some(8));
         assert_eq!(array_end(&bytes, 0, usize::MAX, 2), None);
+        assert_eq!(slice_u64(&bytes, 2, 6), Some(&bytes[2..]));
+        assert_eq!(slice_u64(&bytes, u64::MAX, 1), None);
     }
 
     #[test]

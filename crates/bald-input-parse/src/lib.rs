@@ -29,15 +29,14 @@ fn aligned_slice<'link, T: bytemuck::Pod>(
     count: usize,
     what: &str,
 ) -> Result<&'link [T]> {
-    let offset = offset as usize;
-    let len = count.checked_mul(size_of::<T>()).context("size overflow")?;
-    let end = offset.checked_add(len).context("offset overflow")?;
-    if end > data.len() {
+    let offset = usize::try_from(offset).context("file offset is too large")?;
+    let Some(end) = bald_binary_read::array_end(data, offset, count, size_of::<T>()) else {
         bail!(
-            "{what} out of bounds (offset {offset}, len {len}, file size {})",
+            "{what} out of bounds (offset {offset}, count {count}, entry size {}, file size {})",
+            size_of::<T>(),
             data.len()
         );
-    }
+    };
     let bytes = &data[offset..end];
     match bytemuck::try_cast_slice(bytes) {
         Ok(s) => Ok(s),
@@ -260,9 +259,8 @@ fn scan_sections<'link>(
         // image (panicking in the write-phase slice split). NOBITS
         // occupies no file bytes, so its sh_size is a memory size and is
         // left unchecked above.
-        let fits = (shdr.sh_offset as usize)
-            .checked_add(shdr.sh_size as usize)
-            .is_some_and(|end| end <= headers.data.len());
+        let fits =
+            bald_binary_read::slice_u64(headers.data, shdr.sh_offset, shdr.sh_size).is_some();
         if !fits {
             let (off, size) = (shdr.sh_offset, shdr.sh_size);
             bail!(
@@ -793,16 +791,16 @@ fn decompress_section<'link>(
         if raw.len() < 24 {
             bail!("truncated compression header");
         }
-        let ch_type = u32::from_le_bytes(raw[0..4].try_into().unwrap());
-        let ch_size = u64::from_le_bytes(raw[8..16].try_into().unwrap());
-        let ch_addralign = u64::from_le_bytes(raw[16..24].try_into().unwrap());
+        let ch_type = bald_binary_read::read_u32_le(raw, 0).unwrap();
+        let ch_size = bald_binary_read::read_u64_le(raw, 8).unwrap();
+        let ch_addralign = bald_binary_read::read_u64_le(raw, 16).unwrap();
         (ch_type, ch_size, ch_addralign, &raw[24..])
     } else {
         debug_assert!(legacy_zdebug);
         if raw.len() < 12 || &raw[0..4] != b"ZLIB" {
             bail!("legacy .zdebug section without ZLIB header");
         }
-        let size = u64::from_be_bytes(raw[4..12].try_into().unwrap());
+        let size = bald_binary_read::read_u64_be(raw, 4).unwrap();
         (ELFCOMPRESS_ZLIB, size, shdr.sh_addralign, &raw[12..])
     };
     if size > 1 << 32 {
@@ -850,12 +848,9 @@ fn section_data<'link>(
     if shdr.sh_type == SHT_NOBITS {
         return Ok(&[]);
     }
-    let start = shdr.sh_offset as usize;
-    let end = start
-        .checked_add(shdr.sh_size as usize)
-        .filter(|&e| e <= data.len())
+    let section = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
         .with_context(|| format!("{name}: section {idx} data out of bounds"))?;
-    Ok(&data[start..end])
+    Ok(section)
 }
 
 #[inline]
