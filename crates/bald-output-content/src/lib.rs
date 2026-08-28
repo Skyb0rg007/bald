@@ -158,7 +158,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
         },
         || -> Result<()> {
             let overlapped_merge = copy::run(&copy, &copy_error, output_view)?;
-            got::write(output, copy.inputs.resolution, copy.inputs.layout.got());
+            got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
                 merge::write_discovered(
                     output_view,
