@@ -4,9 +4,7 @@ mod sections;
 mod symbols;
 
 use anyhow::Result;
-use bald_macho_core::{
-    Arch, Def, MachoOpts, OutSec, OutputKind, Placement, TEXT_BASE, validate_architecture,
-};
+use bald_macho_core::{Arch, Def, MachoOpts, OutSec, OutputKind, TEXT_BASE, validate_architecture};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -28,9 +26,9 @@ pub struct Prepared<'link> {
     pub objects: Vec<MachoObject<'link>>,
     pub dylibs: Vec<MachoDylib>,
     pub folds: bald_macho_atoms::Folds,
-    pub live: Option<Vec<Vec<bool>>>,
+    pub live: Option<bald_macho_live::LiveSections>,
     pub out_secs: Vec<OutSec>,
-    pub placements: Vec<Vec<Option<Placement>>>,
+    pub placements: bald_macho_core::MachoPlacements,
     pub globals: FxHashMap<NameId, Def>,
     pub commons: FxHashMap<NameId, (u64, u32)>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
@@ -82,7 +80,7 @@ pub fn prepare<'link>(
     let sections::Plan {
         output: out_secs,
         placements,
-    } = sections::merge(opts, &objects, &folds, live.as_deref());
+    } = sections::merge(opts, &objects, &folds, live.as_ref());
     phase("macho-merge");
     let symbols::Plan {
         globals,

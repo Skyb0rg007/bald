@@ -2,14 +2,14 @@
 
 use anyhow::{Result, bail};
 use bald_macho::RelocationInfo;
-use bald_macho_core::{Def, OutSec, Placement};
+use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use rustc_hash::FxHashMap;
 
 pub fn final_addr(
     out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     objects: &[MachoObject],
     def: Def,
 ) -> u64 {
@@ -33,7 +33,7 @@ pub fn final_addr(
 
 pub fn section_out_addr(
     out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     obj: usize,
     sect: usize,
 ) -> Option<u64> {
@@ -43,7 +43,7 @@ pub fn section_out_addr(
 
 pub fn addr_in_object(
     out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     objects: &[MachoObject],
     oi: usize,
     value: u64,
@@ -68,7 +68,7 @@ pub fn section_in_addr(objects: &[MachoObject], oi: usize, r: RelocationInfo) ->
 
 pub fn reloc_target(
     out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     objects: &[MachoObject],
     object_names: &ObjectNames,
     globals: &FxHashMap<NameId, Def>,

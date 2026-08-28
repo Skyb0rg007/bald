@@ -5,9 +5,10 @@ mod roots;
 mod unwind;
 
 use bald_macho_input::MachoObject;
+use bald_macho_table::ObjectTable;
 
 pub type Atom = (usize, usize);
-pub type LiveSections = Vec<Vec<bool>>;
+pub type LiveSections = ObjectTable<bool>;
 
 pub fn compute(
     objects: &[MachoObject],
@@ -20,11 +21,8 @@ pub fn compute(
     reachable(&edges, roots)
 }
 
-fn reachable(edges: &[Vec<Vec<Atom>>], roots: Vec<Atom>) -> LiveSections {
-    let mut live: LiveSections = edges
-        .iter()
-        .map(|sections| vec![false; sections.len()])
-        .collect();
+fn reachable(edges: &ObjectTable<Vec<Atom>>, roots: Vec<Atom>) -> LiveSections {
+    let mut live = ObjectTable::from_fn(edges.iter().map(|sections| sections.len()), |_, _| false);
     let mut work = Vec::new();
     for root in roots {
         mark(&mut live, &mut work, root);

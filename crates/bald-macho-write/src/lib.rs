@@ -9,7 +9,7 @@ use bald_macho::{
     S_ATTR_PURE_INSTRUCTIONS,
 };
 use bald_macho_commands::out_sec_number;
-use bald_macho_core::{Def, OutSec, Placement, matches_symbol_pattern};
+use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 
@@ -62,7 +62,7 @@ fn intern_hashed(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8], h
 pub struct SymtabInputs<'a> {
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [usize],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,

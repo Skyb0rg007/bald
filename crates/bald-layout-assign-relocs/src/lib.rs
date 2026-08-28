@@ -8,7 +8,7 @@ use bald_elf::{
     R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, SHF_ALLOC, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
 use bald_elf_abi::{Rela, Sym};
-use bald_input_storage::{LinkStorage, aligned_copy, par_collect_ok};
+use bald_input_storage::{LinkStorage, aligned_copy};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
@@ -118,9 +118,14 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         .enumerate()
         .map(|(slot, plan)| (plan.target, slot))
         .collect();
-    let per_file: Vec<Vec<Vec<Rela>>> =
-        par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
-            let mut buckets: Vec<Vec<Rela>> = vec![Vec::new(); emit_reloc_secs.len()];
+    let slots_per_file = emit_reloc_secs.len();
+    let mut per_file: Vec<Vec<Rela>> = (0..files.len() * slots_per_file)
+        .map(|_| Vec::new())
+        .collect();
+    per_file
+        .par_chunks_mut(slots_per_file)
+        .zip(files.par_iter().enumerate())
+        .try_for_each(|(buckets, (fi, obj))| -> Result<()> {
             for (shndx, p) in placements[fi].iter().enumerate() {
                 let Some(output_section) = p.out_sec.output_section() else {
                     continue;
@@ -217,16 +222,16 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     });
                 }
             }
-            Ok(buckets)
-        }))?;
+            Ok(())
+        })?;
 
     // Concatenate each bucket in command-line order, which is the order ld
     // emits them in.
     let mut emit_relocs = Vec::with_capacity(emit_reloc_secs.len());
     for (slot, plan) in emit_reloc_secs.iter().enumerate() {
         let mut entries: Vec<Rela> = Vec::with_capacity(plan.count);
-        for file in &per_file {
-            entries.extend_from_slice(&file[slot]);
+        for file in 0..files.len() {
+            entries.extend_from_slice(&per_file[file * slots_per_file + slot]);
         }
         emit_relocs.push(OutputRelocationSection {
             section: plan.section,

@@ -6,6 +6,7 @@ use rustc_hash::FxHashMap;
 use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
+use bald_macho_table::ObjectTable;
 
 const CU_RECORD: u64 = 32;
 
@@ -123,7 +124,7 @@ pub struct SymbolInputs<'a, 'names> {
 pub struct SymbolPlan {
     pub strtab: Strtab,
     pub syms: Vec<Nlist64>,
-    pub sym_map: Vec<Vec<u32>>,
+    pub sym_map: ObjectTable<u32>,
 }
 
 pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
@@ -158,7 +159,8 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
     let mut strtab = Strtab::new();
     let mut syms: Vec<Nlist64> = Vec::new();
     // sym_map[obj][sym] = output index, or u32::MAX for a dropped symbol.
-    let mut sym_map: Vec<Vec<u32>> = Vec::with_capacity(objects.len());
+    let mut sym_map =
+        ObjectTable::filled(objects.iter().map(|object| object.symbols.len()), u32::MAX);
 
     // Where a defined symbol lands: its output section number and value.
     let located = |oi: usize, si: usize, sym: &Nlist64| -> Option<(u8, u64)> {
@@ -174,7 +176,6 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
     append_debug_map(objects, &mut strtab, &mut syms, located);
 
     for (oi, obj) in objects.iter().enumerate() {
-        let mut map = vec![u32::MAX; obj.symbols.len()];
         for (si, sym) in obj.symbols.iter().enumerate() {
             // Stabs describe a debug map into files this object was built
             // from; their values are addresses that partial linking moves and
@@ -199,10 +200,9 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 // (N_INDR without N_EXT) has no meaning to a later link.
                 _ => continue,
             }
-            map[si] = syms.len() as u32;
+            sym_map[oi][si] = syms.len() as u32;
             syms.push(n);
         }
-        sym_map.push(map);
     }
     // Losers whose atom SURVIVED — because something still pointed at it, or
     // because its section could not be cut (no MH_SUBSECTIONS_VIA_SYMBOLS, or

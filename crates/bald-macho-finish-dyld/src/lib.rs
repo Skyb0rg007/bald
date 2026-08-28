@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
-use bald_macho_core::{Def, Imports, OutSec, Placement, SegOut, matches_symbol_pattern};
+use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{DirectBindInputs, RebaseInputs, collect_direct_binds, collect_rebases};
@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct DyldContext<'a> {
     pub objects: &'a [MachoObject<'a>],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
@@ -285,7 +285,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
 
 fn build_function_starts(
     objects: &[MachoObject],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     sections: &[OutSec],
     base: u64,
 ) -> Vec<u8> {
@@ -320,7 +320,7 @@ fn build_function_starts(
 
 struct ExportInputs<'a> {
     objects: &'a [MachoObject<'a>],
-    placements: &'a [Vec<Option<Placement>>],
+    placements: &'a MachoPlacements,
     sections: &'a [OutSec],
     globals: &'a FxHashMap<NameId, Def>,
     common_symbols: &'a [(NameId, u64, u8)],

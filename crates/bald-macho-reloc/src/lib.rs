@@ -16,8 +16,8 @@ use bald_macho::{
     X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
 };
 use bald_macho_core::{
-    Arch, Def, Imports, OutSec, Placement, check_i32, is_tlvp_reloc, read_field, read32,
-    write_field, write32,
+    Arch, Def, Imports, MachoPlacements, OutSec, Placement, check_i32, is_tlvp_reloc, read_field,
+    read32, write_field, write32,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
@@ -27,7 +27,7 @@ use bald_macho_reloc_target::{addr_in_object, reloc_target, section_in_addr};
 #[derive(Clone, Copy)]
 pub struct RelocContext<'a> {
     pub out_secs: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
@@ -63,7 +63,7 @@ pub fn import_ord(
 fn loh_location(
     out_len: usize,
     out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     objects: &[MachoObject],
     oi: usize,
     address: u64,
@@ -397,7 +397,7 @@ fn relax_adrp_ldr_got(
 pub fn apply_optimization_hints_arm64(
     out: &mut [u8],
     out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
+    placements: &MachoPlacements,
     objects: &[MachoObject],
 ) -> usize {
     let mut applied = 0usize;

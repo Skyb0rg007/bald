@@ -1,4 +1,4 @@
-use bald_macho_core::{Arch, OutSec, Placement};
+use bald_macho_core::{Arch, MachoPlacements, OutSec};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable};
 use std::path::Path;
@@ -10,7 +10,7 @@ pub struct MapInputs<'a> {
     pub dylibs: &'a [MachoDylib],
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [usize],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub common_syms: &'a [(NameId, u64, u8)],
 }

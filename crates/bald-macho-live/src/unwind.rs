@@ -1,14 +1,15 @@
 use bald_macho::RelocationInfo;
 use bald_macho_input::{MachoObject, MachoSection};
+use bald_macho_table::ObjectTable;
 
 use crate::{Atom, graph::subtractor_type};
 
-pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut [Vec<Vec<Atom>>]) {
+pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec<Atom>>) {
     add_compact_unwind_edges(objects, edges);
     add_eh_frame_edges(objects, edges);
 }
 
-fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut [Vec<Vec<Atom>>]) {
+fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec<Atom>>) {
     for (object_index, object) in objects.iter().enumerate() {
         for section in object
             .sections
@@ -28,7 +29,7 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut [Vec<Vec<Atom>>
     }
 }
 
-fn add_eh_frame_edges(objects: &[MachoObject], edges: &mut [Vec<Vec<Atom>>]) {
+fn add_eh_frame_edges(objects: &[MachoObject], edges: &mut ObjectTable<Vec<Atom>>) {
     for (object_index, object) in objects.iter().enumerate() {
         for section in object
             .sections
@@ -44,7 +45,7 @@ fn index_eh_frame(
     object: &MachoObject,
     object_index: usize,
     section: &MachoSection,
-    edges: &mut [Vec<Vec<Atom>>],
+    edges: &mut ObjectTable<Vec<Atom>>,
 ) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);

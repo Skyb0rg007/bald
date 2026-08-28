@@ -7,3 +7,4 @@ edition.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-table = { path = "../bald-macho-table" }

@@ -217,6 +217,9 @@ pub struct Placement {
     pub offset: u64,
 }
 
+/// Flat per-object placement table for one Mach-O link.
+pub type MachoPlacements = bald_macho_table::ObjectTable<Option<Placement>>;
+
 /// A resolved global definition.
 #[derive(Clone, Copy)]
 pub enum Def {

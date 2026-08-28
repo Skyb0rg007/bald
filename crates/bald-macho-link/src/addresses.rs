@@ -1,6 +1,5 @@
 use super::{
-    Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Placement, Result, final_addr,
-    out_sec_number,
+    Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Result, final_addr, out_sec_number,
 };
 
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
@@ -10,7 +9,7 @@ pub(super) struct AddressRequest<'a> {
     pub opts: &'a MachoOpts<'a>,
     pub dylib: bool,
     pub out_secs: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a bald_macho_core::MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub text_out: &'a [usize],
     pub data_out: &'a [usize],

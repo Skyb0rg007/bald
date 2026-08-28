@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bald_macho::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
 };
-use bald_macho_core::{OutSec, Placement, SegOut};
+use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
@@ -96,7 +96,7 @@ pub fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
 /// Inputs used to find in-image pointers that dyld must slide.
 pub struct RebaseInputs<'a> {
     pub out_sections: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
     pub imports: &'a FxHashMap<NameId, i64>,
@@ -213,7 +213,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
 /// dyld binds the pointer in place. Returns one Bind per such location.
 pub struct DirectBindInputs<'a> {
     pub out_sections: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
     pub imports: &'a FxHashMap<NameId, i64>,

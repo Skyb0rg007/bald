@@ -4,6 +4,7 @@ use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
 use bald_macho_core::Arch;
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
+use bald_macho_table::ObjectTable;
 
 use crate::{layout::Placements, reachability::Reachability};
 
@@ -14,7 +15,7 @@ pub(super) fn rewrite(
     place: &Placements,
     out: &mut [OutSect],
     out_number: &[u32],
-    symbol_map: &[Vec<u32>],
+    symbol_map: &ObjectTable<u32>,
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
@@ -87,7 +88,7 @@ fn rewrite_external(
     section: &MachoSection,
     relocation: &RelocationInfo,
     r_address: i32,
-    symbol_map: &[Vec<u32>],
+    symbol_map: &ObjectTable<u32>,
     output: &mut OutSect,
 ) -> Result<()> {
     let symbol = relocation.symbolnum() as usize;

@@ -1,7 +1,7 @@
 //! Final Mach-O image orchestration.
 
 use anyhow::Result;
-use bald_macho_core::{Arch, Def, Imports, MachoOpts, OutSec, Placement, SegOut};
+use bald_macho_core::{Arch, Def, Imports, MachoOpts, MachoPlacements, OutSec, SegOut};
 use bald_macho_finish_dyld::{
     DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, build as build_dyld,
 };
@@ -25,7 +25,7 @@ pub struct FinishContext<'a> {
     pub phase: &'a mut dyn FnMut(&str),
     pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub folds: &'a bald_macho_atoms::Folds,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,

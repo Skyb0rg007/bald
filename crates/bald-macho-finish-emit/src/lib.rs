@@ -5,7 +5,7 @@ use bald_macho::INDIRECT_SYMBOL_LOCAL;
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
-use bald_macho_core::{Arch, Def, MachoOpts, OutSec, Placement, SegOut, align_u32, align_up};
+use bald_macho_core::{Arch, Def, MachoOpts, MachoPlacements, OutSec, SegOut, align_u32, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest, write_executable};
@@ -20,7 +20,7 @@ pub struct EmitContext<'a> {
     pub options: &'a MachoOpts<'a>,
     pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,

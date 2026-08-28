@@ -11,7 +11,7 @@ pub struct DiscoveryInputs<'a> {
     pub arch: Arch,
     pub has_dyld: bool,
     pub objects: &'a [MachoObject<'a>],
-    pub live: Option<&'a [Vec<bool>]>,
+    pub live: Option<&'a bald_macho_live::LiveSections>,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,

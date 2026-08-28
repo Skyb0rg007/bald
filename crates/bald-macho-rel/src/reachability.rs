@@ -3,11 +3,12 @@ use rustc_hash::FxHashMap;
 use bald_macho::{ARM64_RELOC_ADDEND, S_ATTR_NO_DEAD_STRIP};
 use bald_macho_core::Arch;
 use bald_macho_input::MachoObject;
+use bald_macho_table::ObjectTable;
 
 const CU_RECORD: u64 = 32;
 
 pub(super) struct Reachability {
-    pub dropped: Vec<Vec<bool>>,
+    pub dropped: ObjectTable<bool>,
     pub carved_records: FxHashMap<(usize, usize), Vec<bool>>,
 }
 
@@ -55,13 +56,11 @@ pub(super) fn plan(
     }
 }
 
-fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> Vec<Vec<bool>> {
+fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> ObjectTable<bool> {
     // An atom is removable only when every definition on it lost the global
     // merge. One surviving alias keeps the shared atom.
-    let mut definitions: Vec<Vec<u32>> = objects
-        .iter()
-        .map(|object| vec![0; object.sections.len()])
-        .collect();
+    let mut definitions =
+        ObjectTable::filled(objects.iter().map(|object| object.sections.len()), 0u32);
     let mut lost = definitions.clone();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
@@ -86,23 +85,19 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[(usize, usize)]) -> Vec<V
             *count += 1;
         }
     }
-    definitions
-        .iter()
-        .zip(lost)
-        .map(|(definitions, lost)| {
-            definitions
-                .iter()
-                .zip(lost)
-                .map(|(&definitions, lost)| definitions > 0 && definitions == lost)
-                .collect()
-        })
-        .collect()
+    ObjectTable::from_fn(
+        objects.iter().map(|object| object.sections.len()),
+        |object, section| {
+            let definitions = definitions[object][section];
+            definitions > 0 && definitions == lost[object][section]
+        },
+    )
 }
 
 fn carve_unwind_records(
     objects: &[MachoObject],
     arch: Arch,
-    dropped: &[Vec<bool>],
+    dropped: &ObjectTable<bool>,
 ) -> FxHashMap<(usize, usize), Vec<bool>> {
     let mut carved = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
@@ -139,7 +134,7 @@ fn carve_unwind_records(
 fn restore_referenced_atoms(
     objects: &[MachoObject],
     arch: Arch,
-    dropped: &mut [Vec<bool>],
+    dropped: &mut ObjectTable<bool>,
     carved: &FxHashMap<(usize, usize), Vec<bool>>,
 ) -> bool {
     let mut changed = false;
@@ -175,13 +170,11 @@ fn restore_referenced_atoms(
 fn drop_unreferenced_lsdas(
     objects: &[MachoObject],
     arch: Arch,
-    dropped: &mut [Vec<bool>],
+    dropped: &mut ObjectTable<bool>,
     carved: &FxHashMap<(usize, usize), Vec<bool>>,
 ) {
-    let mut referenced: Vec<Vec<bool>> = objects
-        .iter()
-        .map(|object| vec![false; object.sections.len()])
-        .collect();
+    let mut referenced =
+        ObjectTable::filled(objects.iter().map(|object| object.sections.len()), false);
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             if dropped[object_index][section_index] {

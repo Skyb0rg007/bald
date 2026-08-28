@@ -1,26 +1,25 @@
 use bald_macho_atoms::Folds;
-use bald_macho_core::{MachoOpts, OutSec, Placement, align_up};
+use bald_macho_core::{MachoOpts, MachoPlacements, OutSec, Placement, align_up};
 use bald_macho_input::MachoObject;
+use bald_macho_live::LiveSections;
 use rustc_hash::FxHashMap;
 
 pub struct Plan {
     pub output: Vec<OutSec>,
-    pub placements: Vec<Vec<Option<Placement>>>,
+    pub placements: MachoPlacements,
 }
 
 pub fn merge(
     opts: &MachoOpts<'_>,
     objects: &[MachoObject],
     folds: &Folds,
-    live: Option<&[Vec<bool>]>,
+    live: Option<&LiveSections>,
 ) -> Plan {
     let visit = visit_order(opts, objects);
     let mut output = Vec::new();
     let mut output_index = FxHashMap::default();
-    let mut placements = objects
-        .iter()
-        .map(|object| vec![None; object.sections.len()])
-        .collect::<Vec<_>>();
+    let mut placements =
+        MachoPlacements::filled(objects.iter().map(|object| object.sections.len()), None);
     for (object_index, section_index) in visit {
         let section = &objects[object_index].sections[section_index];
         if should_skip(section, folds, live, object_index, section_index) {
@@ -65,7 +64,7 @@ pub fn merge(
 fn should_skip(
     section: &bald_macho_input::MachoSection,
     folds: &Folds,
-    live: Option<&[Vec<bool>]>,
+    live: Option<&LiveSections>,
     object: usize,
     index: usize,
 ) -> bool {

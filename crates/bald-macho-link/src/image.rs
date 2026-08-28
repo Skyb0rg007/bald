@@ -1,10 +1,11 @@
 use super::{
-    Arch, Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Placement, Result, align_up,
-    final_addr, write_objc_stub, write_stub, write32,
+    Arch, Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Result, align_up, final_addr,
+    write_objc_stub, write_stub, write32,
 };
 use anyhow::bail;
 
 use crate::addresses::ResolvedAddresses;
+use bald_macho_core::MachoPlacements;
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
@@ -14,7 +15,7 @@ pub(super) struct ImageRequest<'a> {
     pub base: u64,
     pub opts: &'a MachoOpts<'a>,
     pub objects: &'a [MachoObject<'a>],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub import_ordinal: &'a FxHashMap<NameId, i64>,
@@ -48,7 +49,7 @@ pub(super) struct BuiltImage {
 struct LinkView<'a> {
     names: &'a NameTable,
     globals: &'a FxHashMap<NameId, Def>,
-    placements: &'a [Vec<Option<Placement>>],
+    placements: &'a MachoPlacements,
     objects: &'a [MachoObject<'a>],
     out_secs: &'a [OutSec],
 }

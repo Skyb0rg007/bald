@@ -14,3 +14,4 @@ bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-rel-support = { path = "../bald-macho-rel-support" }
 bald-macho-rel-symbols = { path = "../bald-macho-rel-symbols" }
+bald-macho-table = { path = "../bald-macho-table" }

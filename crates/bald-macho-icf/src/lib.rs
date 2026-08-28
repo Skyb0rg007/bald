@@ -277,7 +277,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
 /// CIEs are always kept. There are two of them in a 60 KB section, so
 /// deciding which are still referenced is not worth the risk of getting it
 /// wrong.
-pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
+pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_macho_table::ObjectTable<bool>) {
     for (oi, obj) in objects.iter_mut().enumerate() {
         let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
             continue;

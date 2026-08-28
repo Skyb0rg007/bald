@@ -7,14 +7,14 @@ use bald_macho::{
     RelocationInfo, UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START,
     UNWIND_MODE_DWARF, UNWIND_MODE_MASK, UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT,
 };
-use bald_macho_core::{Def, Imports, OutSec, Placement};
+use bald_macho_core::{Def, Imports, MachoPlacements, OutSec};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
 
 struct CuResolver<'a> {
     out_secs: &'a [OutSec],
-    placements: &'a [Vec<Option<Placement>>],
+    placements: &'a MachoPlacements,
     objects: &'a [MachoObject<'a>],
     object_index: usize,
     bytes: &'a [u8],
@@ -58,7 +58,7 @@ impl CuResolver<'_> {
 pub struct UnwindInfoInputs<'a> {
     pub unwind_sec: usize,
     pub out_secs: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,

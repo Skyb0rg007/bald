@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use bald_macho::{
     S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
 };
-use bald_macho_core::{Arch, Def, Imports, OutSec, Placement};
+use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{
@@ -15,7 +15,7 @@ use rustc_hash::FxHashMap;
 pub struct RelocateInput<'a> {
     pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub folds: &'a bald_macho_atoms::Folds,
     pub object_names: &'a ObjectNames,
@@ -162,7 +162,7 @@ fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Res
 pub struct UnwindInput<'a> {
     pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
-    pub placements: &'a [Vec<Option<Placement>>],
+    pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,

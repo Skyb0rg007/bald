@@ -4,7 +4,7 @@ use bald_macho_input::MachoObject;
 
 pub struct Plan {
     pub folds: Folds,
-    pub live: Option<Vec<Vec<bool>>>,
+    pub live: Option<bald_macho_live::LiveSections>,
 }
 
 pub fn plan(opts: &MachoOpts<'_>, objects: &mut [MachoObject], dylib: bool) -> Plan {

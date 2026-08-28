@@ -2,12 +2,13 @@ use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
 use bald_macho_input::MachoObject;
+use bald_macho_table::ObjectTable;
 use rustc_hash::FxHashMap;
 
 use crate::{Atom, unwind};
 
 pub type Definitions<'a> = FxHashMap<&'a [u8], Vec<Atom>>;
-type Edges = Vec<Vec<Vec<Atom>>>;
+type Edges = ObjectTable<Vec<Atom>>;
 
 pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
     let mut definitions = FxHashMap::default();
@@ -29,10 +30,10 @@ pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
 }
 
 pub fn build(objects: &[MachoObject], definitions: &Definitions<'_>) -> Edges {
-    let mut edges: Edges = objects
-        .iter()
-        .map(|object| vec![Vec::new(); object.sections.len()])
-        .collect();
+    let mut edges = ObjectTable::from_fn(
+        objects.iter().map(|object| object.sections.len()),
+        |_, _| Vec::new(),
+    );
     unwind::add_lsda_edges(objects, &mut edges);
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {

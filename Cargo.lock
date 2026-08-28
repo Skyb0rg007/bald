@@ -1559,6 +1559,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-names",
+ "bald-macho-table",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1577,6 +1578,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-live",
  "bald-macho-names",
  "rustc-hash",
 ]
@@ -1728,6 +1730,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-input",
+ "bald-macho-table",
  "rustc-hash",
 ]
 
@@ -1809,6 +1812,7 @@ version = "0.1.0"
 dependencies = [
  "bald-macho",
  "bald-macho-input",
+ "bald-macho-table",
  "rustc-hash",
 ]
 
@@ -1868,6 +1872,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-rel-support",
  "bald-macho-rel-symbols",
+ "bald-macho-table",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1893,6 +1898,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-input",
  "bald-macho-rel-support",
+ "bald-macho-table",
  "rustc-hash",
 ]
 
@@ -1930,6 +1936,10 @@ dependencies = [
  "bald-sha256",
  "rayon",
 ]
+
+[[package]]
+name = "bald-macho-table"
+version = "0.1.0"
 
 [[package]]
 name = "bald-macho-unwind"
