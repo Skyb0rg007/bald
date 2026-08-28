@@ -145,11 +145,21 @@ struct AddedInputs {
     extra_library_paths: Vec<PathBuf>,
 }
 
+type ClaimFileHook = unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int;
+type AllSymbolsReadHook = unsafe extern "C" fn() -> c_int;
+type CleanupHook = unsafe extern "C" fn() -> c_int;
+
 #[derive(Default)]
 struct Hooks {
-    claim_file: usize,
-    all_symbols_read: usize,
-    cleanup: usize,
+    claim_file: Option<ClaimFileHook>,
+    all_symbols_read: Option<AllSymbolsReadHook>,
+    cleanup: Option<CleanupHook>,
+}
+
+struct CallbackContext {
+    claims: *mut Claims,
+    added_inputs: *mut AddedInputs,
+    hooks: *mut Hooks,
 }
 
 thread_local! {
@@ -157,78 +167,59 @@ thread_local! {
     /// Plugins invoke them synchronously on the linker thread, so publish only
     /// the current call's borrowed values and restore the previous pointers on
     /// return. The state itself remains owned by `LtoPlugin`.
-    static ACTIVE_CLAIMS: Cell<*mut Claims> = const { Cell::new(ptr::null_mut()) };
-    static ACTIVE_ADDED_INPUTS: Cell<*mut AddedInputs> = const { Cell::new(ptr::null_mut()) };
-    static ACTIVE_HOOKS: Cell<*mut Hooks> = const { Cell::new(ptr::null_mut()) };
+    static ACTIVE_CONTEXT: Cell<*mut CallbackContext> = const { Cell::new(ptr::null_mut()) };
 }
 
 struct RestoreCallbackContext {
-    claims: *mut Claims,
-    added_inputs: *mut AddedInputs,
-    hooks: *mut Hooks,
+    context: *mut CallbackContext,
 }
 
 impl Drop for RestoreCallbackContext {
     fn drop(&mut self) {
-        ACTIVE_CLAIMS.with(|slot| slot.set(self.claims));
-        ACTIVE_ADDED_INPUTS.with(|slot| slot.set(self.added_inputs));
-        ACTIVE_HOOKS.with(|slot| slot.set(self.hooks));
+        ACTIVE_CONTEXT.with(|slot| slot.set(self.context));
     }
 }
 
-fn with_callback_context<R>(
-    claims: *mut Claims,
-    added_inputs: *mut AddedInputs,
-    hooks: *mut Hooks,
-    invoke: impl FnOnce() -> R,
-) -> R {
-    let previous_claims = ACTIVE_CLAIMS.with(|slot| slot.replace(claims));
-    let previous_added_inputs = ACTIVE_ADDED_INPUTS.with(|slot| slot.replace(added_inputs));
-    let previous_hooks = ACTIVE_HOOKS.with(|slot| slot.replace(hooks));
-    let _restore = RestoreCallbackContext {
-        claims: previous_claims,
-        added_inputs: previous_added_inputs,
-        hooks: previous_hooks,
-    };
+fn with_callback_context<R>(context: &mut CallbackContext, invoke: impl FnOnce() -> R) -> R {
+    let previous = ACTIVE_CONTEXT.with(|slot| slot.replace(ptr::from_mut(context)));
+    let _restore = RestoreCallbackContext { context: previous };
     invoke()
 }
 
-fn with_active_claims<R>(f: impl FnOnce(&mut Claims) -> R) -> Option<R> {
-    ACTIVE_CLAIMS.with(|slot| {
-        let claims = slot.get();
-        if claims.is_null() {
+fn with_active_context<R>(f: impl FnOnce(&mut CallbackContext) -> R) -> Option<R> {
+    ACTIVE_CONTEXT.with(|slot| {
+        let context = slot.get();
+        if context.is_null() {
             None
         } else {
-            // SAFETY: with_callback_context installs a live claims pointer only
-            // for the synchronous foreign call that can reach this callback.
-            Some(unsafe { f(&mut *claims) })
+            // SAFETY: `with_callback_context` installs a live stack context
+            // only for the synchronous foreign call that can reach callbacks.
+            Some(unsafe { f(&mut *context) })
         }
+    })
+}
+
+fn with_active_claims<R>(f: impl FnOnce(&mut Claims) -> R) -> Option<R> {
+    with_active_context(|context| {
+        // SAFETY: the context contains the live `LtoPlugin::claims` borrow
+        // installed for this call, and callbacks run serially on this thread.
+        unsafe { f(&mut *context.claims) }
     })
 }
 
 fn with_active_added_inputs<R>(f: impl FnOnce(&mut AddedInputs) -> R) -> Option<R> {
-    ACTIVE_ADDED_INPUTS.with(|slot| {
-        let added_inputs = slot.get();
-        if added_inputs.is_null() {
-            None
-        } else {
-            // SAFETY: with_callback_context installs a live output pointer only
-            // for the synchronous foreign call that can reach this callback.
-            Some(unsafe { f(&mut *added_inputs) })
-        }
+    with_active_context(|context| {
+        // SAFETY: the context contains the live `LtoPlugin::added_inputs`
+        // borrow installed for this call; see `with_active_claims`.
+        unsafe { f(&mut *context.added_inputs) }
     })
 }
 
 fn with_active_hooks<R>(f: impl FnOnce(&mut Hooks) -> R) -> Option<R> {
-    ACTIVE_HOOKS.with(|slot| {
-        let hooks = slot.get();
-        if hooks.is_null() {
-            None
-        } else {
-            // SAFETY: with_callback_context installs a live hooks pointer only
-            // for the synchronous foreign call that can reach this callback.
-            Some(unsafe { f(&mut *hooks) })
-        }
+    with_active_context(|context| {
+        // SAFETY: the context contains the live `LtoPlugin::hooks` borrow
+        // installed for this call; see `with_active_claims`.
+        unsafe { f(&mut *context.hooks) }
     })
 }
 
@@ -243,23 +234,23 @@ fn ldpv_to_stv(v: c_int) -> u8 {
 
 // --- callbacks the plugin invokes ---------------------------------------------
 
-unsafe extern "C" fn cb_register_claim_file(handler: *mut c_void) -> c_int {
+unsafe extern "C" fn cb_register_claim_file(handler: ClaimFileHook) -> c_int {
     with_active_hooks(|hooks| {
-        hooks.claim_file = handler as usize;
+        hooks.claim_file = Some(handler);
         LDPS_OK
     })
     .unwrap_or(LDPS_ERR)
 }
-unsafe extern "C" fn cb_register_all_symbols_read(handler: *mut c_void) -> c_int {
+unsafe extern "C" fn cb_register_all_symbols_read(handler: AllSymbolsReadHook) -> c_int {
     with_active_hooks(|hooks| {
-        hooks.all_symbols_read = handler as usize;
+        hooks.all_symbols_read = Some(handler);
         LDPS_OK
     })
     .unwrap_or(LDPS_ERR)
 }
-unsafe extern "C" fn cb_register_cleanup(handler: *mut c_void) -> c_int {
+unsafe extern "C" fn cb_register_cleanup(handler: CleanupHook) -> c_int {
     with_active_hooks(|hooks| {
-        hooks.cleanup = handler as usize;
+        hooks.cleanup = Some(handler);
         LDPS_OK
     })
     .unwrap_or(LDPS_ERR)
@@ -400,6 +391,8 @@ unsafe extern "C" fn cb_get_input_file(
             ) else {
                 return LDPS_ERR;
             };
+            // SAFETY: `fd` is a retained descriptor recorded by `claim`; no
+            // Rust object borrows its seek position.
             if fd < 0 || unsafe { libc::lseek(fd, 0, libc::SEEK_SET) } < 0 {
                 return LDPS_ERR;
             }
@@ -448,6 +441,8 @@ unsafe extern "C" fn cb_message(_level: c_int, fmt: *const c_char) -> c_int {
     if !fmt.is_null() {
         eprintln!(
             "bald: lto plugin: {}",
+            // SAFETY: plugin-api.h requires the non-null format argument to
+            // be a NUL-terminated C string for the duration of the callback.
             unsafe { CStr::from_ptr(fmt) }.to_string_lossy()
         );
     }
@@ -467,10 +462,13 @@ unsafe extern "C" fn cb_message(_level: c_int, fmt: *const c_char) -> c_int {
 #[cfg(target_os = "linux")]
 fn anon_fd() -> Result<OwnedFd> {
     let cname = CString::new("bald-lto-input")?;
+    // SAFETY: `cname` is a valid NUL-terminated name, and the returned raw fd
+    // is immediately checked and transferred to one `OwnedFd`.
     let raw = unsafe { libc::memfd_create(cname.as_ptr(), libc::MFD_CLOEXEC) };
     if raw < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: `raw` is a newly created, successful descriptor with no owner.
     Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) })
 }
 
@@ -494,6 +492,8 @@ fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     let fd = anon_fd()?;
     let mut written = 0usize;
     while written < data.len() {
+        // SAFETY: `fd` is live, and the remaining slice is a valid readable
+        // pointer/length pair for this synchronous write.
         let n = unsafe {
             libc::write(
                 fd.as_raw_fd(),
@@ -504,9 +504,12 @@ fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
         if n <= 0 {
             bail!("writing LTO input to memfd failed");
         }
-        written += n as usize;
+        written += usize::try_from(n).expect("positive write count fits usize");
     }
-    unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) };
+    // SAFETY: `fd` is live and exclusively staged by this function.
+    if unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) } < 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
     Ok(fd)
 }
 
@@ -560,12 +563,12 @@ pub struct LtoPlugin<'link> {
 
 impl<'link> LtoPlugin<'link> {
     fn invoke<R>(&mut self, invoke: impl FnOnce() -> R) -> R {
-        with_callback_context(
-            ptr::from_mut(&mut self.claims),
-            ptr::from_mut(&mut self.added_inputs),
-            ptr::from_mut(&mut self.hooks),
-            invoke,
-        )
+        let mut context = CallbackContext {
+            claims: ptr::from_mut(&mut self.claims),
+            added_inputs: ptr::from_mut(&mut self.added_inputs),
+            hooks: ptr::from_mut(&mut self.hooks),
+        };
+        with_callback_context(&mut context, invoke)
     }
 
     /// dlopen the plugin and run its onload with the transfer vector.
@@ -578,6 +581,8 @@ impl<'link> LtoPlugin<'link> {
         input_fd_policy: InputFdPolicy,
     ) -> Result<LtoPlugin<'link>> {
         let cpath = CString::new(path)?;
+        // SAFETY: `cpath` is a live NUL-terminated path; the successful handle
+        // is immediately installed in `LtoPlugin` for teardown on every path.
         let dl = unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW) };
         if dl.is_null() {
             bail!("cannot dlopen LTO plugin {path}");
@@ -596,6 +601,7 @@ impl<'link> LtoPlugin<'link> {
             _input_lifetime: std::marker::PhantomData,
         };
         let onload_name = CString::new("onload")?;
+        // SAFETY: `dl` is live and `onload_name` is NUL-terminated.
         let onload = unsafe { libc::dlsym(dl, onload_name.as_ptr()) };
         if onload.is_null() {
             bail!("{path}: no onload entry point");
@@ -691,14 +697,20 @@ impl<'link> LtoPlugin<'link> {
             value: 0,
         });
 
+        // SAFETY: plugin-api.h defines the exported `onload` symbol with this
+        // exact C signature. The null case was rejected above.
         let onload: unsafe extern "C" fn(*const LdPluginTv) -> c_int =
             unsafe { std::mem::transmute(onload) };
-        let rc = plugin.invoke(|| unsafe { onload(tv.as_ptr()) });
+        let rc = plugin.invoke(|| {
+            // SAFETY: the transfer vector is terminated by LDPT_NULL and its
+            // strings and callbacks remain live throughout the synchronous call.
+            unsafe { onload(tv.as_ptr()) }
+        });
         if rc != LDPS_OK {
             bail!("{path}: onload failed ({rc})");
         }
         plugin.onload_complete = true;
-        if plugin.hooks.claim_file == 0 {
+        if plugin.hooks.claim_file.is_none() {
             bail!("{path}: plugin registered no claim-file hook");
         }
         Ok(plugin)
@@ -726,6 +738,8 @@ impl<'link> LtoPlugin<'link> {
         // Normal inputs already have exact standalone backing files. Reuse
         // them instead of copying every IR object into a memfd; the fallback
         // still supports non-file callers of this crate.
+        let file_size = i64::try_from(data.len())
+            .map_err(|_| anyhow::anyhow!("{name}: LTO input is too large for the plugin ABI"))?;
         let fd = claim_fd(name, data)?;
         let cfile_name = CString::new(name)?;
         let idx = self.claims.syms.len();
@@ -736,20 +750,25 @@ impl<'link> LtoPlugin<'link> {
         // call from inside claim_file — so publish it before invoking the hook.
         self.claims.input_names.push(cfile_name);
         self.claims.input_fds.push(fd.as_raw_fd());
-        self.claims.input_sizes.push(data.len() as i64);
+        self.claims.input_sizes.push(file_size);
 
         let file = LdPluginInputFile {
             name: self.claims.input_names[idx].as_ptr(),
             fd: fd.as_raw_fd(),
             offset: 0,
-            filesize: data.len() as i64,
+            filesize: file_size,
             handle: idx as *mut c_void,
         };
-        let hook = self.hooks.claim_file;
-        let claim: unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int =
-            unsafe { std::mem::transmute(hook) };
+        let claim = self
+            .hooks
+            .claim_file
+            .ok_or_else(|| anyhow::anyhow!("LTO plugin registered no claim-file hook"))?;
         let mut claimed: c_int = 0;
-        let rc = self.invoke(|| unsafe { claim(&file, &mut claimed) });
+        let rc = self.invoke(|| {
+            // SAFETY: the typed hook was registered by this live plugin; both
+            // ABI records remain writable/live for the synchronous callback.
+            unsafe { claim(&file, &mut claimed) }
+        });
         self.claims.claiming = None;
         if rc != LDPS_OK {
             self.claims.input_fds[idx] = -1;
@@ -807,12 +826,15 @@ impl<'link> LtoPlugin<'link> {
             *slot = resolution;
         }
         self.claims.resolutions = by_handle;
-        let hook = self.hooks.all_symbols_read;
-        if hook == 0 {
-            bail!("LTO plugin registered no all-symbols-read hook");
-        }
-        let all_read: unsafe extern "C" fn() -> c_int = unsafe { std::mem::transmute(hook) };
-        let rc = self.invoke(|| unsafe { all_read() });
+        let all_read = self
+            .hooks
+            .all_symbols_read
+            .ok_or_else(|| anyhow::anyhow!("LTO plugin registered no all-symbols-read hook"))?;
+        let rc = self.invoke(|| {
+            // SAFETY: this typed hook was registered by the live plugin and
+            // the scoped callback context is installed by `invoke`.
+            unsafe { all_read() }
+        });
         if rc != LDPS_OK {
             bail!("LTO plugin compilation failed ({rc})");
         }
@@ -851,16 +873,23 @@ impl<'link> LtoPlugin<'link> {
             return Ok(());
         }
 
-        let cleanup_rc = if run_cleanup && self.onload_complete && self.hooks.cleanup != 0 {
-            let cleanup: unsafe extern "C" fn() -> c_int =
-                unsafe { std::mem::transmute(self.hooks.cleanup) };
-            Some(self.invoke(|| unsafe { cleanup() }))
+        let cleanup = if run_cleanup && self.onload_complete {
+            self.hooks.cleanup
         } else {
             None
         };
+        let cleanup_rc = cleanup.map(|cleanup| {
+            self.invoke(|| {
+                // SAFETY: the typed hook belongs to the still-loaded plugin;
+                // `invoke` installs the callback context it may use.
+                unsafe { cleanup() }
+            })
+        });
         self.onload_complete = false;
 
         let dl = std::mem::replace(&mut self.dl, ptr::null_mut());
+        // SAFETY: `dl` is the non-null handle uniquely owned by this plugin;
+        // it was replaced before closing to make teardown idempotent.
         let close_rc = unsafe { libc::dlclose(dl) };
         self._fds.clear();
 
@@ -984,7 +1013,32 @@ pub fn synthetic_object(syms: &[PluginSym]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    unsafe extern "C" fn registered_hook() {}
+    unsafe extern "C" fn registered_claim_hook(
+        _file: *const LdPluginInputFile,
+        _claimed: *mut c_int,
+    ) -> c_int {
+        LDPS_OK
+    }
+
+    unsafe extern "C" fn registered_cleanup_hook() -> c_int {
+        LDPS_OK
+    }
+
+    fn add_input_file(name: &CStr) -> c_int {
+        // SAFETY: `name` supplies the live NUL-terminated pointer required by
+        // the callback; callback context is independently validated inside it.
+        unsafe { cb_add_input_file(name.as_ptr()) }
+    }
+
+    fn register_claim_file() -> c_int {
+        // SAFETY: the test hook has exactly the typed registration signature.
+        unsafe { cb_register_claim_file(registered_claim_hook) }
+    }
+
+    fn register_cleanup() -> c_int {
+        // SAFETY: the test hook has exactly the typed registration signature.
+        unsafe { cb_register_cleanup(registered_cleanup_hook) }
+    }
 
     #[test]
     fn callbacks_use_only_the_scoped_plugin_state() {
@@ -996,45 +1050,51 @@ mod tests {
         let mut second_hooks = Hooks::default();
         let first_file = CString::new("first.o").unwrap();
         let second_file = CString::new("second.o").unwrap();
-        let hook = registered_hook as *const () as *mut c_void;
+        let mut first_context = CallbackContext {
+            claims: ptr::from_mut(&mut first_claims),
+            added_inputs: ptr::from_mut(&mut first_added_inputs),
+            hooks: ptr::from_mut(&mut first_hooks),
+        };
+        let mut second_context = CallbackContext {
+            claims: ptr::from_mut(&mut second_claims),
+            added_inputs: ptr::from_mut(&mut second_added_inputs),
+            hooks: ptr::from_mut(&mut second_hooks),
+        };
 
-        assert_eq!(unsafe { cb_add_input_file(first_file.as_ptr()) }, LDPS_ERR);
-        with_callback_context(
-            ptr::from_mut(&mut first_claims),
-            ptr::from_mut(&mut first_added_inputs),
-            ptr::from_mut(&mut first_hooks),
-            || {
-                assert_eq!(unsafe { cb_register_claim_file(hook) }, LDPS_OK);
-                assert_eq!(unsafe { cb_add_input_file(first_file.as_ptr()) }, LDPS_OK);
-                with_callback_context(
-                    ptr::from_mut(&mut second_claims),
-                    ptr::from_mut(&mut second_added_inputs),
-                    ptr::from_mut(&mut second_hooks),
-                    || {
-                        assert_eq!(unsafe { cb_register_cleanup(hook) }, LDPS_OK);
-                        assert_eq!(unsafe { cb_add_input_file(second_file.as_ptr()) }, LDPS_OK);
-                    },
-                );
-                assert_eq!(unsafe { cb_add_input_file(first_file.as_ptr()) }, LDPS_OK);
-            },
+        assert_eq!(add_input_file(&first_file), LDPS_ERR);
+        with_callback_context(&mut first_context, || {
+            assert_eq!(register_claim_file(), LDPS_OK);
+            assert_eq!(add_input_file(&first_file), LDPS_OK);
+            with_callback_context(&mut second_context, || {
+                assert_eq!(register_cleanup(), LDPS_OK);
+                assert_eq!(add_input_file(&second_file), LDPS_OK);
+            });
+            assert_eq!(add_input_file(&first_file), LDPS_OK);
+        });
+
+        assert_eq!(
+            first_hooks.claim_file.map(|hook| hook as usize),
+            Some(registered_claim_hook as *const () as usize)
         );
-
-        assert_eq!(first_hooks.claim_file, hook as usize);
-        assert_eq!(first_hooks.cleanup, 0);
-        assert_eq!(second_hooks.claim_file, 0);
-        assert_eq!(second_hooks.cleanup, hook as usize);
+        assert!(first_hooks.cleanup.is_none());
+        assert!(second_hooks.claim_file.is_none());
+        assert_eq!(
+            second_hooks.cleanup.map(|hook| hook as usize),
+            Some(registered_cleanup_hook as *const () as usize)
+        );
         assert_eq!(
             first_added_inputs.files,
             [PathBuf::from("first.o"), PathBuf::from("first.o")]
         );
         assert_eq!(second_added_inputs.files, [PathBuf::from("second.o")]);
-        assert_eq!(unsafe { cb_add_input_file(first_file.as_ptr()) }, LDPS_ERR);
+        assert_eq!(add_input_file(&first_file), LDPS_ERR);
     }
 
     #[test]
     #[cfg(unix)]
     fn staging_descriptor_is_close_on_exec() {
         let fd = anon_fd().expect("create LTO staging descriptor");
+        // SAFETY: `fd` is a live descriptor and F_GETFD has no pointer args.
         let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
         assert!(
             flags >= 0,
