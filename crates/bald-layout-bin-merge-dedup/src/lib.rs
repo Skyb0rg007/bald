@@ -69,7 +69,7 @@ pub fn prescan_merge<'link>(
         }
     }
     let scanned = scan_merge_sections_dispatch(storage, cache_session, files, &merge_inputs)?;
-    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned);
+    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned)?;
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -102,7 +102,7 @@ pub fn prescan_merge_pipelined<'link>(
         loaded_indices,
         pipeline,
     )?;
-    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned);
+    let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned)?;
     Ok(Prescanned {
         merge_inputs,
         dedup,
@@ -149,25 +149,25 @@ pub fn record_and_dedup<'link>(
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scanned: ScannedSectionsAny<'link>,
-) -> PreDedup<'link> {
+) -> Result<PreDedup<'link>> {
     match scanned {
         ScannedSectionsAny::Small(scanned) => {
             let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
-            PreDedup::Small(dedup_frags::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
-                storage,
-                files,
-                merge_inputs,
-                scans,
-            ))
+            Ok(PreDedup::Small(dedup_frags::<
+                SMALL_MERGE_SHARDS,
+                SMALL_MERGE_OFFSETS,
+            >(
+                storage, files, merge_inputs, scans
+            )?))
         }
         ScannedSectionsAny::Large(scanned) => {
             let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
-            PreDedup::Large(dedup_frags::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
-                storage,
-                files,
-                merge_inputs,
-                scans,
-            ))
+            Ok(PreDedup::Large(dedup_frags::<
+                LARGE_MERGE_SHARDS,
+                LARGE_MERGE_OFFSETS,
+            >(
+                storage, files, merge_inputs, scans
+            )?))
         }
     }
 }
@@ -193,9 +193,13 @@ pub struct PreDedupN<'link, const OFFSETS: usize> {
     /// Name index per merge input.
     pub sec_ni: Vec<MergeNameId>,
     pub representatives: Vec<u32>,
-    /// Only whole-section representatives own a fragment table. Exact
-    /// duplicates share that table after it has been rebased.
-    pub frag_tables: Vec<Option<&'link mut [MergeFrag]>>,
+    /// Dense fragment tables owned by whole-section representatives.
+    pub frag_tables: Vec<&'link mut [MergeFrag]>,
+    /// Fragment-table identity for every merge input; aliases name their
+    /// representative's table directly.
+    pub frag_table_of: Vec<FragTableId>,
+    /// Representative input section owning each dense fragment table.
+    pub frag_table_sections: Vec<u32>,
     pub shards: Vec<ShardDedup>,
     pub many_merge_frags: bool,
     /// Use the two-level u16/u32 fragment radix for the giant duplicate-heavy
@@ -203,6 +207,32 @@ pub struct PreDedupN<'link, const OFFSETS: usize> {
     /// flat u32 representation.
     pub compact_merge_radix: bool,
 }
+
+impl<const OFFSETS: usize> PreDedupN<'_, OFFSETS> {
+    #[inline]
+    pub fn fragments(&self, input: usize) -> &[MergeFrag] {
+        self.frag_tables[self.frag_table_of[input].index()]
+    }
+
+    #[inline]
+    pub fn fragments_mut(&mut self, input: usize) -> &mut [MergeFrag] {
+        let table = self.frag_table_of[input].index();
+        self.frag_tables[table]
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FragTableId(u32);
+
+impl FragTableId {
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<FragTableId>()];
 
 pub struct ShardDedup {
     /// Deduped bytes per canonical output name.
@@ -230,7 +260,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scans: DedupScans<'link, OFFSETS>,
-) -> PreDedupN<'link, OFFSETS> {
+) -> Result<PreDedupN<'link, OFFSETS>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let DedupScans {
         sections: scanned,
@@ -270,34 +300,35 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // The fragment tables don't depend on interning order — allocate them in
     // parallel; content shards fill them below. The old zero-fill of ~1MB of
     // MergeFrag slots was most of the old serial phase's time.
-    let mut frag_tables: Vec<Option<&'link mut [std::mem::MaybeUninit<MergeFrag>]>> = (0..nsec)
-        .into_par_iter()
-        .map(|si| {
-            if representatives[si] as usize != si {
-                return None;
-            }
+    let mut frag_table_of = Vec::with_capacity(nsec);
+    let mut frag_table_sections = Vec::new();
+    for (si, &representative) in representatives.iter().enumerate() {
+        let table = if representative as usize == si {
+            let table = FragTableId(frag_table_sections.len() as u32);
+            frag_table_sections.push(si as u32);
+            table
+        } else {
+            frag_table_of[representative as usize]
+        };
+        frag_table_of.push(table);
+    }
+    let mut frag_tables: Vec<&'link mut [std::mem::MaybeUninit<MergeFrag>]> = frag_table_sections
+        .par_iter()
+        .map(|&si| {
+            let si = si as usize;
             // The shard writers below scatter by content hash. Prefault the
             // destination sequentially without filling values that every
             // fragment write will replace.
-            Some(arena_slice_sparse_prefault::<MergeFrag>(
-                storage,
-                scanned[si].0.len(),
-            ))
+            arena_slice_sparse_prefault::<MergeFrag>(storage, scanned[si].0.len())
         })
         .collect();
     let nnames = names.len();
     // Each shard writes only its own fragments' `MergeFrag` slots, disjoint by
-    // construction. Non-representative rows are never visited and carry an
-    // empty capability to keep this lookup branch-free.
-    let mut empty = [];
-    let empty_writer = SharedInit::new(&mut empty);
+    // construction. Input sections carry a compact ID into this dense table;
+    // the hot shard loop visits representatives only.
     let table_writers: Vec<SharedInit<'_, MergeFrag>> = frag_tables
         .iter_mut()
-        .map(|table| {
-            table
-                .as_mut()
-                .map_or(empty_writer, |slots| SharedInit::new(slots))
-        })
+        .map(|slots| SharedInit::new(slots))
         .collect();
     let mut representative_frags_by_name = vec![0usize; nnames];
     for (si, scan) in scanned.iter().enumerate() {
@@ -353,12 +384,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // input and the mappings live for the whole link.
     let merge_data: Vec<&'link [u8]> = merge_inputs
         .iter()
-        .map(|&section| {
-            files[section.file().index()]
-                .section_bytes(section.section().index())
-                .expect("validated in phase 1")
-        })
-        .collect();
+        .map(|&section| files[section.file().index()].section_bytes(section.section().index()))
+        .collect::<Result<_>>()?;
     let shards: Vec<ShardDedup> = (0..SHARDS)
         .into_par_iter()
         .map(|sh| {
@@ -384,7 +411,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 if own.is_empty() {
                     continue;
                 }
-                let fragments = table_writers[si];
+                let fragments = table_writers[frag_table_of[si].index()];
                 let ni = sec_ni[si];
                 let align = sec_align[si];
                 let data = merge_data[si];
@@ -413,18 +440,16 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         })
         .collect();
-    let frag_tables: Vec<Option<&'link mut [MergeFrag]>> = frag_tables
+    let frag_tables: Vec<&'link mut [MergeFrag]> = frag_tables
         .into_iter()
         .map(|table| {
-            table.map(|table| {
-                // SAFETY: each representative scan contains every fragment
-                // index exactly once, the shard ranges partition that scan,
-                // and the completed parallel collect above is a write barrier.
-                unsafe { assume_init_mut(table) }
-            })
+            // SAFETY: each representative scan contains every fragment index
+            // exactly once, the shard ranges partition that scan, and the
+            // completed parallel collect above is a write barrier.
+            unsafe { assume_init_mut(table) }
         })
         .collect();
-    PreDedupN {
+    Ok(PreDedupN {
         scanned,
         names,
         name_meta,
@@ -432,8 +457,10 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         sec_ni,
         representatives,
         frag_tables,
+        frag_table_of,
+        frag_table_sections,
         shards,
         many_merge_frags,
         compact_merge_radix,
-    }
+    })
 }

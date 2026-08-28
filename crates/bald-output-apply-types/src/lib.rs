@@ -54,9 +54,10 @@ pub struct DynamicLayout<'a> {
 
 impl DynamicLayout<'_> {
     #[inline]
-    pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> u64 {
-        let section = &outsecs[self.plt_sec.expect("PLT target has no PLT section").index()];
-        section.addr + self.arch.plt0_size() + self.plt_map[&global] as u64 * PLT_ENTRY_SIZE
+    pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
+        let section = &outsecs[self.plt_sec?.index()];
+        let entry = *self.plt_map.get(&global)? as u64;
+        Some(section.addr + self.arch.plt0_size() + entry * PLT_ENTRY_SIZE)
     }
 }
 
@@ -110,7 +111,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 shared: dynamic.shared,
                 preemptible: &dynamic.preemptible,
                 plt_map: &dynamic.plt_map,
-                plt_sec: dynamic.plt_sec,
+                plt_sec: dynamic.plt.map(|plt| plt.code),
             }),
             deletions: &layout.deletions,
             gp_addr: layout.gp_addr,

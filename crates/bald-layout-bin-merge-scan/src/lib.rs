@@ -526,6 +526,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     struct WholeEntry {
         h: u64,
         si: u32,
+        scan: u32,
     }
 
     // Most compiler-generated merge sections are exact whole-section
@@ -564,7 +565,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         });
     }
 
-    let (representatives, unique) = {
+    let (representatives, scan_indices, unique) = {
         let keys: Vec<WholeKey<'link>> = par_collect_ok(merge_inputs.par_iter().map(
             |&section| -> Result<WholeKey<'link>> {
                 let obj = &files[section.file().index()];
@@ -584,9 +585,10 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         ))?;
         let mut whole: HashTable<WholeEntry> = HashTable::new();
         let mut representatives = Vec::with_capacity(keys.len());
+        let mut scan_indices = Vec::with_capacity(keys.len());
         let mut unique = Vec::new();
         for (si, key) in keys.iter().enumerate() {
-            let rep = match whole.entry(
+            let (rep, scan) = match whole.entry(
                 key.h,
                 |e| {
                     let old = &keys[e.si as usize];
@@ -604,17 +606,19 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 },
                 |e| e.h,
             ) {
-                hashbrown::hash_table::Entry::Occupied(e) => e.get().si,
+                hashbrown::hash_table::Entry::Occupied(e) => (e.get().si, e.get().scan),
                 hashbrown::hash_table::Entry::Vacant(e) => {
                     let si = si as u32;
-                    e.insert(WholeEntry { h: key.h, si });
+                    let scan = unique.len() as u32;
+                    e.insert(WholeEntry { h: key.h, si, scan });
                     unique.push(si);
-                    si
+                    (si, scan)
                 }
             };
             representatives.push(rep);
+            scan_indices.push(scan);
         }
-        (representatives, unique)
+        (representatives, scan_indices, unique)
     };
     let unique_scans: Vec<(ScanSec<'link, OFFSETS>, bool)> =
         par_collect_ok(unique.par_iter().map(|&si| {
@@ -626,15 +630,11 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 section.section(),
             )
         }))?;
-    let mut rep_scans: Vec<Option<(ScanSec<'link, OFFSETS>, bool)>> =
-        vec![None; merge_inputs.len()];
-    for (&si, scan) in unique.iter().zip(unique_scans) {
-        rep_scans[si as usize] = Some(scan);
-    }
     let sections = representatives
         .iter()
+        .zip(scan_indices)
         .enumerate()
-        .map(|(si, &rep)| {
+        .map(|(si, (&rep, scan))| {
             if si != rep as usize {
                 let section = merge_inputs[si];
                 if let Some(sec) = cached_merge_scan::<OFFSETS>(
@@ -645,7 +645,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                     return (sec, true);
                 }
             }
-            rep_scans[rep as usize].expect("representative scan")
+            unique_scans[scan as usize]
         })
         .collect();
     Ok(ScannedSections {

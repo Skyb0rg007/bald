@@ -203,7 +203,7 @@ pub(super) fn bin<'link>(
         // Dedup here too: bin_core runs inside resolve's window on
         // non-gc links, so the whole content half of the merge phase
         // stays off layout's critical path.
-        prescanned = Some(record_and_dedup(storage, cache, files, &merge_inputs, r?));
+        prescanned = Some(record_and_dedup(storage, cache, files, &merge_inputs, r?)?);
     }
 
     // Pass C: final placements per file (parallel scatter).

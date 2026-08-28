@@ -862,7 +862,7 @@ pub fn prepare<'link>(
     let got_base = if arch == Arch::X86 {
         dyn_info
             .as_ref()
-            .and_then(|d| d.got_plt_sec)
+            .and_then(|d| d.plt.map(|plt| plt.got))
             .map(|section| outsecs[section.index()].addr)
             .unwrap_or(got_addr)
     } else {

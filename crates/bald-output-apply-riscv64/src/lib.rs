@@ -204,8 +204,10 @@ pub fn apply_section<'link>(
             if dynamic.shared && i >= obj.first_global {
                 let gidx =
                     resolution.file_globals[job.section.file().index()][i - obj.first_global];
-                if dynamic.preemptible.contains(&gidx) && dynamic.plt_map.contains_key(&gidx) {
-                    return Ok(dynamic.plt_addr(layout.outsecs, gidx) as i64);
+                if dynamic.preemptible.contains(&gidx)
+                    && let Some(address) = dynamic.plt_addr(layout.outsecs, gidx)
+                {
+                    return Ok(address as i64);
                 }
             }
         }

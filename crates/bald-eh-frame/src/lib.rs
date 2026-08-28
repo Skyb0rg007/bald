@@ -143,12 +143,15 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
 struct Rec {
     in_off: u32,
     len: u32,
-    /// Input offset of this record's CIE; equal to `in_off` for a CIE.
-    cie_off: u32,
+    /// Index into the sparse CIE-key array for a CIE; input offset of the
+    /// referenced CIE for an FDE.
+    payload: u32,
     /// FDE pointer encoding from the CIE; unused for a CIE.
     pc_enc: u8,
     is_cie: bool,
 }
+
+const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
 
 /// Parse and lay out all input .eh_frame sections.
 ///
@@ -184,19 +187,21 @@ pub fn collect<'link>(
     let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
     for (&section, parsed) in sections.iter().zip(parsed) {
         let (recs, keys) = parsed?;
+        let mut keys: Vec<Option<CieKey<'link>>> = keys.into_iter().map(Some).collect();
         local_cies.clear();
-        // CIE records and their keys are in the same order.
-        let mut keys = keys.into_iter();
         for rec in recs {
             let Rec {
                 in_off,
                 len,
-                cie_off,
+                payload,
                 pc_enc,
                 is_cie,
             } = rec;
             if is_cie {
-                let key = keys.next().expect("one key per CIE record");
+                let key = keys
+                    .get_mut(payload as usize)
+                    .and_then(Option::take)
+                    .context("CIE record has no deduplication key")?;
                 let frag_idx = match cie_dedup.entry(key) {
                     std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                     std::collections::hash_map::Entry::Vacant(e) => {
@@ -216,7 +221,7 @@ pub fn collect<'link>(
                 local_cies.insert(in_off, frag_idx);
             } else {
                 let &cie = local_cies
-                    .get(&cie_off)
+                    .get(&payload)
                     .with_context(|| format!("FDE at {in_off}: CIE not found"))?;
                 eh.frags.push(Frag {
                     section,
@@ -278,12 +283,13 @@ fn parse_section<'link>(
                 let target = resolve_target(section.file(), obj, resolution, r.sym())?;
                 relocs.push(((r.r_offset - pos as u64) as u32, target, r.r_addend));
             }
+            let key_index = u32::try_from(keys.len()).context("too many CIE records")?;
             let key = CieKey { bytes, relocs };
             keys.push(key);
             out.push(Rec {
                 in_off,
                 len: record_len,
-                cie_off: in_off,
+                payload: key_index,
                 pc_enc: 0,
                 is_cie: true,
             });
@@ -323,7 +329,7 @@ fn parse_section<'link>(
             out.push(Rec {
                 in_off,
                 len: record_len,
-                cie_off: cie_off as u32,
+                payload: cie_off as u32,
                 pc_enc,
                 is_cie: false,
             });

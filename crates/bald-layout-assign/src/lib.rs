@@ -193,8 +193,12 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                     let shndx = if symbol.is_abs() {
                         SHN_ABS
                     } else {
-                        let (_, placement) =
-                            placed.expect("resolved section definition has a section");
+                        let (_, placement) = placed.with_context(|| {
+                            format!(
+                                "resolved symbol {} has no input section",
+                                String::from_utf8_lossy(global.name)
+                            )
+                        })?;
                         if placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC {
                             return Ok(None);
                         }
@@ -276,8 +280,8 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 global.value = 0;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize(global_index);
-                    if dynamic.plt_map.contains_key(&global_id) {
-                        global.value = dynamic.plt_addr(outsecs, global_id);
+                    if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
+                        global.value = address;
                     } else if let Some(&(_, addr)) =
                         dynamic.copies.iter().find(|(index, _)| *index == global_id)
                     {

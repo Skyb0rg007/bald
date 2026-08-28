@@ -437,6 +437,16 @@ impl IpltTable {
 pub const IPLT_ENTRY_SIZE: u64 = 16;
 pub const PLT_ENTRY_SIZE: u64 = 16;
 
+/// The output sections that make a regular PLT usable. Keeping them in one
+/// value prevents layout from publishing PLT code without its loader slots
+/// or relocation records.
+#[derive(Clone, Copy, Debug)]
+pub struct PltSections {
+    pub code: OutputSectionId,
+    pub got: OutputSectionId,
+    pub relocations: OutputSectionId,
+}
+
 /// How a relocation references an imported symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImportKind {
@@ -542,9 +552,10 @@ pub struct DynInfo {
     pub gnu_hash_nexports: u32,
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub relr_dyn_sec: Option<OutputSectionId>,
+    /// `.rel[a].plt`, including the ifunc-only case where no regular PLT is
+    /// emitted.
     pub rela_plt_sec: Option<OutputSectionId>,
-    pub plt_sec: Option<OutputSectionId>,
-    pub got_plt_sec: Option<OutputSectionId>,
+    pub plt: Option<PltSections>,
     pub dynamic_sec: OutputSectionId,
     /// Init/fini sections for DT_INIT/DT_FINI/DT_INIT_ARRAY/DT_FINI_ARRAY.
     pub init_sec: Option<OutputSectionId>,
@@ -695,13 +706,11 @@ pub struct VerNeed {
 
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
-    pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> u64 {
-        let sec = &outsecs[self.plt_sec.unwrap().index()];
-        sec.addr + self.arch.plt0_size() + self.plt_map[&gidx] as u64 * PLT_ENTRY_SIZE
-    }
-    /// .got.plt slot address for PLT entry i (3 reserved slots first).
-    pub fn got_plt_slot(&self, outsecs: &[OutputSection], i: u64) -> u64 {
-        outsecs[self.got_plt_sec.unwrap().index()].addr + (3 + i) * 8
+    pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
+        let sections = self.plt?;
+        let entry = *self.plt_map.get(&gidx)? as u64;
+        let sec = &outsecs[sections.code.index()];
+        Some(sec.addr + self.arch.plt0_size() + entry * PLT_ENTRY_SIZE)
     }
 }
 

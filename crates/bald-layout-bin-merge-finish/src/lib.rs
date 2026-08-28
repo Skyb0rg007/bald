@@ -146,10 +146,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 continue;
             }
             let si = si.index();
-            let rep = pd.representatives[si] as usize;
-            let frags = pd.frag_tables[rep]
-                .as_deref()
-                .expect("merge representative has fragments");
+            let frags = pd.fragments(si);
             mark_merge_fragment(frags, &mut live[si], sym.st_value);
         }
     }
@@ -170,10 +167,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if wholly_live_names[pd.sec_ni[si].index()] {
             return Ok(());
         }
-        let rep = pd.representatives[si] as usize;
-        let frags = pd.frag_tables[rep]
-            .as_deref()
-            .expect("merge representative has fragments");
+        let frags = pd.fragments(si);
         if !mark_merge_fragment(frags, &mut live[si], in_off as u64) {
             let target_obj = files[target.file().index()];
             bail!(
@@ -272,10 +266,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if wholly_live_names[pd.sec_ni[si].index()] {
             continue;
         }
-        let rep = pd.representatives[si] as usize;
-        let frags = pd.frag_tables[rep]
-            .as_deref()
-            .expect("merge representative has fragments");
+        let frags = pd.fragments(si);
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 if live[si][e.fi as usize] {
@@ -299,9 +290,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if wholly_live_names[name.index()] {
             continue;
         }
-        let frags = pd.frag_tables[si]
-            .as_deref()
-            .expect("merge representative has fragments");
+        let frags = pd.fragments(si);
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 let f = frags[e.fi as usize];
@@ -343,9 +332,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         let align = files[section.file().index()].sections[section.section().index()]
             .sh_addralign
             .max(1);
-        let frags = pd.frag_tables[si]
-            .as_deref()
-            .expect("merge representative has fragments");
+        let frags = pd.fragments(si);
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 let f = frags[e.fi as usize];
@@ -372,9 +359,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         if wholly_live_names[name.index()] {
             continue;
         }
-        let frags = pd.frag_tables[si]
-            .as_deref_mut()
-            .expect("merge representative has fragments");
+        let table = pd.frag_table_of[si].index();
+        let frags = &mut pd.frag_tables[table];
         for sh in 0..SHARDS {
             for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                 let f = &mut frags[e.fi as usize];
@@ -477,6 +463,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         sec_ni,
         representatives,
         mut frag_tables,
+        frag_table_of,
+        frag_table_sections,
         shards,
         many_merge_frags,
         compact_merge_radix,
@@ -548,11 +536,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // maps. Fresh and cached scans both prove `fi` is a permutation.
     frag_tables
         .par_iter_mut()
-        .enumerate()
-        .for_each(|(si, frags)| {
-            let Some(frags) = frags.as_mut() else {
-                return;
-            };
+        .zip(&frag_table_sections)
+        .for_each(|(frags, &si)| {
+            let si = si as usize;
             let osec = sec_out[si].index();
             let (scan, offsets) = scanned[si];
             for sh in 0..SHARDS {
@@ -584,9 +570,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                     if representatives[si] as usize != si || sec_ni[si].index() != ni {
                         continue;
                     }
-                    let Some(frags) = frag_tables[si].as_deref() else {
-                        continue;
-                    };
+                    let frags = &frag_tables[frag_table_of[si].index()];
                     let (scan, offsets) = scanned[si];
                     let data =
                         files[section.file().index()].section_bytes(section.section().index())?;
@@ -615,14 +599,12 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
     }
-    let frag_tables: Vec<Option<&'link [MergeFrag]>> = frag_tables
-        .into_iter()
-        .map(|frags| frags.map(|frags| &*frags))
-        .collect();
+    let frag_tables: Vec<&'link [MergeFrag]> =
+        frag_tables.into_iter().map(|frags| &*frags).collect();
     for (si, &rep) in representatives.iter().enumerate() {
         let section = merge_inputs[si];
         placements[section.file().index()][section.section().index()].offset = merge.len() as u64;
-        let frags = frag_tables[rep as usize].expect("representative fragment table");
+        let frags = frag_tables[frag_table_of[si].index()];
         merge.push(if rep as usize == si {
             FragMap::new(storage, sec_out[si], frags, compact_merge_radix)
         } else {

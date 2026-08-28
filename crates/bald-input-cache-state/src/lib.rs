@@ -47,8 +47,7 @@ pub struct CacheSession<'link> {
     output_path: PathBuf,
     name_hash_keys: &'link bald_input_name::NameHashKeys,
     loaded: Option<Loaded<'link>>,
-    records: Mutex<Vec<Record<'link>>>,
-    record_idx: Mutex<rustc_hash::FxHashMap<&'link str, usize>>,
+    pending_records: Mutex<PendingRecords<'link>>,
     notes: Mutex<Vec<Note<'link>>>,
     /// Library-search probes that found nothing. A file appearing at one of
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
@@ -68,6 +67,12 @@ pub struct CacheSession<'link> {
     dynsym_offset: AtomicU64,
 }
 
+#[derive(Default)]
+struct PendingRecords<'link> {
+    entries: Vec<Record<'link>>,
+    by_path: rustc_hash::FxHashMap<&'link str, usize>,
+}
+
 impl<'link> CacheSession<'link> {
     fn new(
         cache_path: PathBuf,
@@ -82,8 +87,7 @@ impl<'link> CacheSession<'link> {
             output_path,
             name_hash_keys,
             loaded,
-            records: Mutex::new(Vec::new()),
-            record_idx: Mutex::new(rustc_hash::FxHashMap::default()),
+            pending_records: Mutex::new(PendingRecords::default()),
             notes: Mutex::new(Vec::new()),
             misses: Mutex::new(Vec::new()),
             args_hash: AtomicU64::new(args_hash),
@@ -123,38 +127,16 @@ impl<'link> CacheSession<'link> {
         path: &str,
         update: impl FnOnce(&mut Record<'link>) -> T,
     ) -> Option<T> {
-        let index = self
-            .record_idx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(path)
-            .copied()?;
-        let mut records = self
-            .records
+        let mut pending = self
+            .pending_records
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        records.get_mut(index).map(update)
+        let index = *pending.by_path.get(path)?;
+        pending.entries.get_mut(index).map(update)
     }
 
     fn update_record(&self, path: &str, update: impl FnOnce(&mut Record<'link>)) {
-        let Some(index) = self
-            .record_idx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(path)
-            .copied()
-        else {
-            return;
-        };
-        let mut records = self
-            .records
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        update(
-            records
-                .get_mut(index)
-                .expect("cache record index must name a pending record"),
-        );
+        let _ = self.with_record_mut(path, update);
     }
 }
 
@@ -402,21 +384,17 @@ pub fn append_record_merge_scans<'link, 'a>(
     let Some(session) = cache else {
         return false;
     };
-    let index = session
-        .record_idx
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut records = session
-        .records
+    let mut pending = session
+        .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut any_miss = false;
     for (path, section, hit) in entries {
-        let Some(&record_index) = index.get(path) else {
+        let Some(&record_index) = pending.by_path.get(path) else {
             continue;
         };
         any_miss |= !hit;
-        records[record_index].mergescan.push(section);
+        pending.entries[record_index].mergescan.push(section);
     }
     any_miss
 }
@@ -425,18 +403,13 @@ pub fn append_record_merge_scans<'link, 'a>(
 pub fn push_record<'link>(cache: CacheRef<'link>, record: Record<'link>) {
     let Some(session) = cache else { return };
     let path = record.path;
-    let mut records = session
-        .records
+    let mut pending = session
+        .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    records.push(record);
-    let index = records.len() - 1;
-    drop(records);
-    session
-        .record_idx
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(path, index);
+    let index = pending.entries.len();
+    pending.entries.push(record);
+    pending.by_path.insert(path, index);
 }
 
 pub fn direct_inputs<'link>(cache: CacheRef<'link>) -> Vec<&'link str> {
@@ -465,17 +438,13 @@ pub fn take_pending_cache_data<'link>(cache: CacheRef<'link>) -> PendingCacheDat
             misses: Vec::new(),
         };
     };
-    let records = std::mem::take(
-        &mut *session
-            .records
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
-    session
-        .record_idx
+    let mut pending = session
+        .pending_records
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let records = std::mem::take(&mut pending.entries);
+    pending.by_path.clear();
+    drop(pending);
     let notes = std::mem::take(
         &mut *session
             .notes

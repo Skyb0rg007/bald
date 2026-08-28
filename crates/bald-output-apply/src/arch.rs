@@ -96,8 +96,10 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
     {
         let global =
             resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
-        if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
-            branch_symbol = dynamic.plt_addr(layout.outsecs, global) as i64;
+        if dynamic.preemptible.contains(&global)
+            && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+        {
+            branch_symbol = address as i64;
             branch_addend = 0;
         }
     }

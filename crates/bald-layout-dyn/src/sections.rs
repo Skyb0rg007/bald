@@ -9,7 +9,7 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{
     DynInfo, GlobalSet, GotEntry, GotTable, GotTarget, IPLT_ENTRY_SIZE, IfuncSections, IpltTable,
-    PLT_ENTRY_SIZE, sym_size,
+    PLT_ENTRY_SIZE, PltSections, sym_size,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -138,8 +138,9 @@ fn configure_interpreter(
     interp: &str,
 ) {
     if !shared && has_dsos && !interp.is_empty() {
-        info.interp_sec = Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
-        outsecs[info.interp_sec.unwrap().index()].size = interp.len() as u64 + 1;
+        let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
+        outsecs[section.index()].size = interp.len() as u64 + 1;
+        info.interp_sec = Some(section);
     }
 }
 
@@ -303,13 +304,15 @@ fn configure_plt_relocations(
     let section = &mut outsecs[plt.index()];
     section.align = 16;
     section.size = arch.plt0_size() + plt_count * PLT_ENTRY_SIZE;
-    info.plt_sec = Some(plt);
-
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs[got_plt.index()];
     section.align = word;
     section.size = (arch.got_plt_reserved() + plt_count) * word;
-    info.got_plt_sec = Some(got_plt);
+    info.plt = Some(PltSections {
+        code: plt,
+        got: got_plt,
+        relocations: rela_plt,
+    });
 }
 
 fn configure_init_fini(
@@ -406,7 +409,7 @@ fn configure_dynamic_table(
         + if dynamic_reloc_count > 0 { 3 } else { 0 }
         + u64::from(info.relacount > 0)
         + if use_relr { 3 } else { 0 }
-        + if info.plt_sec.is_some() { 4 } else { 0 }
+        + if info.plt.is_some() { 4 } else { 0 }
         + u64::from(info.gnu_version_sec.is_some())
         + if info.gnu_version_r_sec.is_some() {
             2

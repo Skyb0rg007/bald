@@ -71,11 +71,12 @@ fn preemptible_plt_target(
     else {
         return symbol;
     };
-    if dynamic.preemptible.contains(&global) && dynamic.plt_map.contains_key(&global) {
-        dynamic.plt_addr(outsecs, global) as i64
-    } else {
-        symbol
-    }
+    dynamic
+        .preemptible
+        .contains(&global)
+        .then(|| dynamic.plt_addr(outsecs, global))
+        .flatten()
+        .map_or(symbol, |address| address as i64)
 }
 
 #[derive(Clone, Copy)]

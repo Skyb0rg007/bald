@@ -176,7 +176,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
             Some(pd) => pd,
             None => {
                 let scanned = scan_merge_sections_dispatch(storage, cache, files, &merge_inputs)?;
-                record_and_dedup(storage, cache, files, &merge_inputs, scanned)
+                record_and_dedup(storage, cache, files, &merge_inputs, scanned)?
             }
         };
         let context = MergeDedupContext {
