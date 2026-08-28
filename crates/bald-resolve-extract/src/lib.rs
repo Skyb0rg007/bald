@@ -3,7 +3,7 @@
 mod engine;
 
 use bald_input_materialize::PreParsed;
-use bald_input_types::{GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
+use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 
 /// Archive member extraction as a reachability fixpoint (mold's model).
 ///
@@ -85,14 +85,18 @@ impl<'link> ExtractionInput<'link> for RawInput<'link> {
 /// Why one archive member joined the link: the symbol that pulled it in and
 /// the input whose reference did it.
 pub struct WhyExtract<'link> {
-    pub member: u32,
-    /// Index into the same file list, or `WHY_COMMAND_LINE`.
-    pub referrer: u32,
+    pub member: FileId,
+    pub referrer: WhyReferrer,
     pub symbol: &'link [u8],
 }
 
-/// A `-u NAME` on the command line references a symbol no input does.
-pub const WHY_COMMAND_LINE: u32 = u32::MAX;
+/// The origin of the undefined reference that extracted an archive member.
+#[derive(Clone, Copy)]
+pub enum WhyReferrer {
+    /// A `-u NAME` option references a symbol no input does.
+    CommandLine,
+    File(FileId),
+}
 
 /// Select archive members before the linker plugin is loaded. Raw LLVM
 /// bitcode without a symbol summary retains the conservative fallback.

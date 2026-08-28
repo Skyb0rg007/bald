@@ -19,7 +19,7 @@ use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::{is_bitcode, validate_elf64_section_table};
 use bald_input_storage::{LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_zeroed};
 use bald_input_types::{
-    COMDAT_OFFSETS_ZERO, ComdatGroup, GsymMeta, NAME_SHARDS, ObjectFile, SEC_NAME_LAZY,
+    COMDAT_OFFSETS_ZERO, ComdatGroup, GsymMeta, NAME_SHARDS, ObjectFile, SectionNameLength,
 };
 
 fn aligned_slice<'link, T: bytemuck::Pod>(
@@ -122,7 +122,11 @@ struct SymbolTables<'link> {
     first_global: usize,
 }
 
-type CachedTables<'link> = (&'link [GsymMeta], &'link [GsymMeta], &'link [u32]);
+type CachedTables<'link> = (
+    &'link [GsymMeta],
+    &'link [GsymMeta],
+    &'link [SectionNameLength],
+);
 
 #[derive(Clone, Copy)]
 struct CacheLookup<'link> {
@@ -335,13 +339,17 @@ fn parse_symbol_tables<'link>(
                     && (s.st_shndx as usize) >= headers.sections.len()
             }
         }) {
+            let st_shndx = bad.st_shndx;
+            let section_index = if st_shndx == SHN_XINDEX {
+                shndx_ext
+                    .get(i)
+                    .map(u32::to_string)
+                    .unwrap_or_else(|| "<missing extended index>".to_owned())
+            } else {
+                st_shndx.to_string()
+            };
             bail!(
-                "{name}: symbol {i} section index {} exceeds {} sections",
-                if bad.st_shndx == SHN_XINDEX {
-                    shndx_ext.get(i).copied().unwrap_or(u32::MAX)
-                } else {
-                    bad.st_shndx as u32
-                },
+                "{name}: symbol {i} section index {section_index} exceeds {} sections",
                 headers.sections.len()
             );
         }
@@ -660,18 +668,18 @@ fn section_name_lengths<'link>(
     storage: &'link LinkStorage,
     headers: Headers<'link>,
     lookup: CacheLookup<'link>,
-) -> &'link [u32] {
+) -> &'link [SectionNameLength] {
     match lookup.tables {
         // The cached lengths derive from shstrtab + sh_name, both
         // pinned by the probe; the count check is defensive.
         Some((_, _, lengths)) if lengths.len() == headers.sections.len() => lengths,
         _ => {
-            let lengths = arena_slice_zeroed::<u32>(storage, headers.sections.len());
+            let lengths = arena_slice_zeroed::<SectionNameLength>(storage, headers.sections.len());
             for (i, shdr) in headers.sections.iter().enumerate() {
                 lengths[i] = if section_name_is_lazy(shdr.sh_type) {
-                    SEC_NAME_LAZY
+                    SectionNameLength::LAZY
                 } else {
-                    c_str_link(headers.shstrtab, shdr.sh_name).len() as u32
+                    SectionNameLength::known(c_str_link(headers.shstrtab, shdr.sh_name).len())
                 };
             }
             lengths

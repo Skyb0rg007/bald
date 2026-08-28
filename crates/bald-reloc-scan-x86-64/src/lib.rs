@@ -122,7 +122,20 @@ struct Demands {
     ifuncs: Vec<GotTarget>,
     imports: Vec<(GlobalId, ImportKind)>,
     absolute: Vec<SectionRelocationId>,
-    import_filter: [u64; 128],
+    import_filter: [ImportCacheKey; 128],
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ImportCacheKey(u64);
+
+impl ImportCacheKey {
+    const EMPTY: Self = Self(u64::MAX);
+
+    #[inline(always)]
+    fn matches(self, key: u64) -> bool {
+        self.0 == key
+    }
 }
 
 impl Demands {
@@ -132,7 +145,7 @@ impl Demands {
             ifuncs: Vec::new(),
             imports: Vec::new(),
             absolute: Vec::new(),
-            import_filter: [u64::MAX; 128],
+            import_filter: [ImportCacheKey::EMPTY; 128],
         }
     }
 
@@ -142,8 +155,8 @@ impl Demands {
         // correctness-owning deduplication pass.
         let key = ((global.get() as u64) << 3) | kind as u64;
         let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
-        if self.import_filter[slot] != key {
-            self.import_filter[slot] = key;
+        if !self.import_filter[slot].matches(key) {
+            self.import_filter[slot] = ImportCacheKey(key);
             self.imports.push((global, kind));
         }
     }

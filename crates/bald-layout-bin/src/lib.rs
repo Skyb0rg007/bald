@@ -278,18 +278,26 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
     // input object supplies them; OR-class (ISA needed/used) accumulate.
     let gnu_properties: Vec<(u32, u32)> = {
         // (value, distinct-file count, last file counted) per AND property.
-        let mut and_props: FxHashMap<u32, (u32, usize, u32)> = FxHashMap::default();
+        let mut and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
+            FxHashMap::default();
         let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
         for &section in &property_inputs {
-            let fi = section.file().get();
+            let fi = std::num::NonZeroU32::new(
+                section
+                    .file()
+                    .get()
+                    .checked_add(1)
+                    .expect("too many input files"),
+            )
+            .expect("encoded file index is non-zero");
             let data = files[section.file().index()].section_bytes(section.section().index())?;
             for (pr_type, value) in parse_gnu_properties(data) {
                 if is_and_property(pr_type) {
-                    let e = and_props.entry(pr_type).or_insert((u32::MAX, 0, u32::MAX));
+                    let e = and_props.entry(pr_type).or_insert((u32::MAX, 0, None));
                     e.0 &= value;
-                    if e.2 != fi {
+                    if e.2 != Some(fi) {
                         e.1 += 1;
-                        e.2 = fi;
+                        e.2 = Some(fi);
                     }
                 } else if is_or_property(pr_type) {
                     *or_props.entry(pr_type).or_insert(0) |= value;

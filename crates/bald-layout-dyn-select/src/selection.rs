@@ -29,6 +29,14 @@ enum RegularEvent<'link> {
     CommonDefinition(&'link [u8]),
 }
 
+/// A real command-line position or the boundary after every input. Keeping
+/// `End` distinct matters because `usize::MAX` itself is a valid position.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum InputBoundary {
+    At(usize),
+    End,
+}
+
 #[derive(Default)]
 struct DemandState<'link> {
     used_dsos: FxHashSet<DsoId>,
@@ -115,9 +123,11 @@ fn collect_initial_demands<'link>(
     for &global_index in import_order {
         let global = &resolution.globals[global_index.index()];
         if let Definition::Dynamic {
-            dso, weak: false, ..
+            source,
+            weak: false,
+            ..
         } = global.def
-            && dso != bald_resolve_types::NO_DSO
+            && source.dso().is_some()
         {
             if order.positional {
                 let position = match global.strong_reference() {
@@ -144,10 +154,10 @@ fn collect_initial_demands<'link>(
     }
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
-        let Definition::Dynamic { dso, .. } = global.def else {
+        let Definition::Dynamic { source, .. } = global.def else {
             continue;
         };
-        if dso == bald_resolve_types::NO_DSO {
+        if source.dso().is_none() {
             continue;
         }
         if order.positional {
@@ -358,7 +368,7 @@ fn walk_occurrences<'link>(
             .dso_positions
             .get(index)
             .copied()
-            .unwrap_or(usize::MAX);
+            .map_or(InputBoundary::End, InputBoundary::At);
         if order.positional {
             apply_regular_before(position, dsos, state, schedule);
             apply_definitions_before(position, dsos, resolution, state, schedule);
@@ -380,12 +390,14 @@ fn walk_occurrences<'link>(
 }
 
 fn apply_regular_before<'link>(
-    before: usize,
+    before: InputBoundary,
     dsos: &[bald_dynamic::SharedObject],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    while schedule.next < schedule.events.len() && schedule.events[schedule.next].0 < before {
+    while schedule.next < schedule.events.len()
+        && InputBoundary::At(schedule.events[schedule.next].0) < before
+    {
         apply_regular_event(schedule.events[schedule.next].1, dsos, state);
         schedule.next += 1;
     }
@@ -437,7 +449,7 @@ fn apply_regular_event<'link>(
 }
 
 fn apply_definitions_before<'link>(
-    before: usize,
+    before: InputBoundary,
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution<'link>,
     state: &mut DemandState<'link>,
@@ -446,7 +458,7 @@ fn apply_definitions_before<'link>(
     while schedule
         .definitions
         .peek()
-        .is_some_and(|Reverse((position, _))| *position < before)
+        .is_some_and(|Reverse((position, _))| InputBoundary::At(*position) < before)
     {
         let Reverse((_, global_index)) = schedule.definitions.pop().unwrap();
         let global = &resolution.globals[global_index.index()];
@@ -501,7 +513,7 @@ fn retain_direct_dso(
 
 fn record_strong_references<'link>(
     dso_index: usize,
-    dso_position: usize,
+    dso_position: InputBoundary,
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
@@ -539,7 +551,7 @@ fn record_strong_references<'link>(
 
 fn regular_definition_available<'link>(
     name: &[u8],
-    dso_position: usize,
+    dso_position: InputBoundary,
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
     state: &mut DemandState<'link>,
@@ -570,7 +582,7 @@ fn regular_definition_available<'link>(
                 .get(definition.file.index())
                 .copied()
                 .unwrap_or(0);
-            if position < dso_position {
+            if InputBoundary::At(position) < dso_position {
                 state.available_regular_defs.insert(global.name);
                 true
             } else {
@@ -592,14 +604,8 @@ fn finish_regular_events<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    apply_regular_before(usize::MAX, dsos, state, schedule);
-    // An event at usize::MAX is still a real event, whereas the positional
-    // walk intentionally applies only events strictly before each DSO.
-    while schedule.next < schedule.events.len() {
-        apply_regular_event(schedule.events[schedule.next].1, dsos, state);
-        schedule.next += 1;
-    }
-    apply_definitions_before(usize::MAX, dsos, resolution, state, schedule);
+    apply_regular_before(InputBoundary::End, dsos, state, schedule);
+    apply_definitions_before(InputBoundary::End, dsos, resolution, state, schedule);
 }
 
 fn forgive_naked_dso_demands(

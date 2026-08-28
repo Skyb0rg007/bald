@@ -1,29 +1,55 @@
 use rayon::prelude::*;
+use std::num::NonZeroU32;
 
 use bald_elf::STB_WEAK;
 use bald_elf_abi::Sym;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
-use bald_input_types::{GsymMeta, LazySym, ObjectFile};
+use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 
-use crate::{ExtractionInput, ExtractionView, WHY_COMMAND_LINE, WhyExtract};
+use crate::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 
 const NO_DEF: u8 = 0;
 const WEAK_DEF: u8 = 1;
 const COMMON_DEF: u8 = 2;
 const REAL_DEF: u8 = 3;
-const NO_MEMBER: u32 = u32::MAX;
 const BLOOM_WORDS: usize = 1 << 13;
 
 type QueueEntry = (u64, u64, u32, bool);
-type Cause<'link> = (&'link [u8], u32);
+type Cause<'link> = (&'link [u8], WhyReferrer);
+
+/// A compact optional file index for the extraction table. Encoding
+/// `index + 1` lets `Option<MemberIndex>` remain four bytes without reserving
+/// a valid raw index as a magic value.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct MemberIndex(NonZeroU32);
+
+impl MemberIndex {
+    #[inline]
+    fn from_usize(index: usize) -> Self {
+        let encoded = u32::try_from(index)
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .and_then(NonZeroU32::new)
+            .expect("too many linker inputs");
+        Self(encoded)
+    }
+
+    #[inline]
+    fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<MemberIndex>>()];
 
 struct LazyEntry {
     confirm: u64,
     name_len: u32,
-    any_member: u32,
-    real_member: u32,
+    any_member: MemberIndex,
+    real_member: Option<MemberIndex>,
     state: u8,
 }
 
@@ -47,7 +73,12 @@ impl LazyTable {
     }
 
     #[inline]
-    fn find(&self, hash: u64, confirm: u64, name_len: usize) -> Option<(u32, u32)> {
+    fn find(
+        &self,
+        hash: u64,
+        confirm: u64,
+        name_len: usize,
+    ) -> Option<(MemberIndex, Option<MemberIndex>)> {
         if !self.may_contain(confirm) {
             return None;
         }
@@ -64,7 +95,7 @@ impl LazyTable {
         hash: u64,
         confirm: u64,
         name_len: usize,
-    ) -> Option<(u8, u32, u32)> {
+    ) -> Option<(u8, MemberIndex, Option<MemberIndex>)> {
         // Drain work is hit-heavy; a Bloom check only adds a load here.
         self.shards[(hash as usize) & self.shard_mask]
             .find(confirm, |entry| {
@@ -262,16 +293,16 @@ fn build_lazy_table<'link, T: ExtractionInput<'link>>(
                     ) {
                         hashbrown::hash_table::Entry::Occupied(mut occupied) => {
                             let entry = occupied.get_mut();
-                            if real && entry.real_member == NO_MEMBER {
-                                entry.real_member = file_index as u32;
+                            if real && entry.real_member.is_none() {
+                                entry.real_member = Some(MemberIndex::from_usize(file_index));
                             }
                         }
                         hashbrown::hash_table::Entry::Vacant(vacant) => {
                             vacant.insert(LazyEntry {
                                 confirm: meta.c,
                                 name_len: meta.len,
-                                any_member: file_index as u32,
-                                real_member: if real { file_index as u32 } else { NO_MEMBER },
+                                any_member: MemberIndex::from_usize(file_index),
+                                real_member: real.then(|| MemberIndex::from_usize(file_index)),
                                 state: NO_DEF,
                             });
                         }
@@ -305,7 +336,7 @@ fn seed_command_line<'link>(
             false,
         ));
         if want_why {
-            worklist.causes.push((name, WHY_COMMAND_LINE));
+            worklist.causes.push((name, WhyReferrer::CommandLine));
         }
     }
 }
@@ -567,9 +598,10 @@ fn merge_file_seeds<'link>(
             if keep {
                 worklist.queue.push((hash, confirm, name_len, upgrade));
                 if want_why {
-                    worklist
-                        .causes
-                        .push((file.names[symbol_index], file_index as u32));
+                    worklist.causes.push((
+                        file.names[symbol_index],
+                        WhyReferrer::File(FileId::from_usize(file_index)),
+                    ));
                 }
             }
         }
@@ -582,7 +614,7 @@ fn scan_member<'link, R>(
     metadata: &[GsymMeta],
     rename: &R,
     want_why: bool,
-    referrer: u32,
+    referrer: WhyReferrer,
     worklist: &mut Worklist<'link>,
 ) where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
@@ -733,17 +765,20 @@ fn drain<'link, T, R, S>(
             if state != NO_DEF {
                 continue;
             }
-            any_member
+            Some(any_member)
         };
-        if member == NO_MEMBER || worklist.live[member as usize] {
+        let Some(member) = member else {
+            continue;
+        };
+        let member_index = member.index();
+        if worklist.live[member_index] {
             continue;
         }
-        let member_index = member as usize;
         worklist.live[member_index] = true;
         if let Some(records) = why.as_deref_mut() {
             let (symbol, referrer) = worklist.causes[queue_head - 1];
             records.push(WhyExtract {
-                member,
+                member: FileId::from_usize(member_index),
                 referrer,
                 symbol,
             });
@@ -762,7 +797,7 @@ fn drain<'link, T, R, S>(
                 lazy_metadata[member_index].0,
                 rename,
                 want_why,
-                member,
+                WhyReferrer::File(FileId::from_usize(member_index)),
                 worklist,
             );
             spawn(member_index, name, data);

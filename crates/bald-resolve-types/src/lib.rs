@@ -81,11 +81,11 @@ pub enum Definition {
     DeferredUndef,
     /// Defined by a shared object; bound at runtime. The link-time value is
     /// the canonical PLT entry (functions) or the .bss copy (data with
-    /// direct references), assigned during layout. `dso == NO_DSO` marks a
-    /// symbol left undefined in a shared library (resolved at load from
-    /// wherever): an import with no source DSO, no version, never copied.
+    /// direct references), assigned during layout. A source without a DSO is
+    /// a symbol left undefined in a shared library (resolved at load from
+    /// wherever): an import with no provider, no version, never copied.
     Dynamic {
-        dso: DsoId,
+        source: DynamicSource,
         sym_type: u8,
         size: u64,
         /// The symbol was only ever weakly referenced: its .dynsym entry is
@@ -95,8 +95,36 @@ pub enum Definition {
     },
 }
 
-/// Sentinel `dso` for an undefined import in a shared library (no source DSO).
-pub const NO_DSO: DsoId = DsoId::from_u32(u32::MAX);
+// Resolution stores one definition per global symbol, so keep the typed
+// dynamic-provider state from growing this hot table.
+const _: [(); 24] = [(); std::mem::size_of::<Definition>()];
+
+/// Compact provider state for a dynamic definition. Zero means an unresolved
+/// shared-library import; actual DSO IDs are encoded as `id + 1`, keeping the
+/// field four bytes without exposing a fake `DsoId`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DynamicSource(u32);
+
+impl DynamicSource {
+    pub const UNRESOLVED: Self = Self(0);
+
+    #[inline]
+    pub fn provider(dso: DsoId) -> Self {
+        Self(dso.get().checked_add(1).expect("too many shared objects"))
+    }
+
+    #[inline]
+    pub const fn dso(self) -> Option<DsoId> {
+        if self.0 == 0 {
+            None
+        } else {
+            Some(DsoId::from_u32(self.0 - 1))
+        }
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<DynamicSource>()];
 
 pub struct Global<'link> {
     pub name: &'link [u8],
@@ -347,13 +375,45 @@ pub struct Occ {
     pub sym: u32,
     /// Name byte length; the slice itself is rebuilt from the symbol's
     /// strtab offset in phase 2 (16-byte entries instead of 40 — these
-    /// tables are fresh arena pages, and pages are faults). u32::MAX marks
-    /// a --wrap-renamed occurrence whose name lives in the side list.
-    pub len: u32,
+    /// tables are fresh arena pages, and pages are faults). `None` marks a
+    /// --wrap-renamed occurrence whose name lives in the side list. The
+    /// stored non-zero value is `length + 1`, preserving the 16-byte record.
+    encoded_name_len: Option<std::num::NonZeroU32>,
     pub confirm: u64,
 }
 
-pub const OCC_WRAPPED: u32 = u32::MAX;
+impl Occ {
+    #[inline]
+    pub fn original(sym: u32, name_len: u32, confirm: u64) -> Self {
+        let encoded_name_len = name_len
+            .checked_add(1)
+            .and_then(std::num::NonZeroU32::new)
+            .expect("symbol name is too long");
+        Self {
+            sym,
+            encoded_name_len: Some(encoded_name_len),
+            confirm,
+        }
+    }
+
+    #[inline]
+    pub const fn wrapped(sym: u32, confirm: u64) -> Self {
+        Self {
+            sym,
+            encoded_name_len: None,
+            confirm,
+        }
+    }
+
+    /// `None` means the occurrence uses its entry in `WrappedOccurrence`.
+    #[inline]
+    pub fn original_name_len(self) -> Option<usize> {
+        self.encoded_name_len
+            .map(|encoded| (encoded.get() - 1) as usize)
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<Occ>()];
 
 pub type FileOccurrences<'link> = (&'link [Occ], &'link [u32; NSHARDS + 1]);
 pub type WrappedOccurrence<'link> = (u32, &'link [u8], u64, u64);

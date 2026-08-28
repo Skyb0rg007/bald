@@ -220,9 +220,11 @@ pub fn scan_prepare(
             exports.reserve(classified.len());
             export_node.reserve(classified.len().min(64));
             explicit_ver.reserve(classified.len().min(64));
-            for (gidx, node, symver) in classified {
+            for (gidx, version, symver) in classified {
                 exports.push(gidx);
-                export_node.insert(gidx, node);
+                if let bald_version_script::ExportVersion::Node(node) = version {
+                    export_node.insert(gidx, node);
+                }
                 if let Some(symver) = symver {
                     explicit_ver.insert(gidx, symver);
                 }

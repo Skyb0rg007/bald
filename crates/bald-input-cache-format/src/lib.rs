@@ -2,7 +2,7 @@ use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 use bald_input_name::{NH_KEY_WORDS, NameHashKeys, metadata_identity};
-use bald_input_types::{GsymMeta, SectionId};
+use bald_input_types::{GsymMeta, SectionId, SectionNameLength};
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
@@ -683,7 +683,7 @@ pub struct EntryView<'link> {
     pub symtab_hash: u64,
     pub meta: &'link [GsymMeta],
     pub sig: &'link [GsymMeta],
-    pub seclens: &'link [u32],
+    pub seclens: &'link [SectionNameLength],
     pub gcpre: &'link [u8],
     pub mergescan: &'link [u8],
     /// Patch-support blob (see `encode_patch_blob`); empty when absent.
@@ -822,7 +822,7 @@ pub fn load<'link>(
             || meta_off.checked_add(meta_len)? > data.len()
             || !sig_off.is_multiple_of(align_of::<GsymMeta>())
             || sig_off.checked_add(sig_len)? > data.len()
-            || !sl_off.is_multiple_of(align_of::<u32>())
+            || !sl_off.is_multiple_of(align_of::<SectionNameLength>())
             || sl_off.checked_add(sl_len)? > data.len()
             || !gp_off.is_multiple_of(8)
             || gp_off.checked_add(gp_len)? > data.len()
@@ -835,7 +835,8 @@ pub fn load<'link>(
         }
         let meta: &'link [GsymMeta] = bytemuck::cast_slice(&data[meta_off..meta_off + meta_len]);
         let sig: &'link [GsymMeta] = bytemuck::cast_slice(&data[sig_off..sig_off + sig_len]);
-        let seclens: &'link [u32] = bytemuck::cast_slice(&data[sl_off..sl_off + sl_len]);
+        let seclens: &'link [SectionNameLength] =
+            bytemuck::cast_slice(&data[sl_off..sl_off + sl_len]);
         let gcpre: &'link [u8] = &data[gp_off..gp_off + gp_len];
         let mergescan: &'link [u8] = &data[ms_off..ms_off + ms_len];
         let patch: &'link [u8] = &data[pb_off..pb_off + pb_len];

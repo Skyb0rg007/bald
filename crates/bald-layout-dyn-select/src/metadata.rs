@@ -37,17 +37,17 @@ pub(super) fn effective_dynamic(
 fn original_metadata(global: &bald_resolve_types::Global) -> EffectiveDynamic {
     match global.def {
         Definition::Dynamic {
-            dso,
+            source,
             sym_type,
             size,
             ..
         } => EffectiveDynamic {
-            dso,
+            source,
             sym_type,
             size,
         },
         Definition::WeakUndef | Definition::DeferredUndef => EffectiveDynamic {
-            dso: bald_resolve_types::NO_DSO,
+            source: bald_resolve_types::DynamicSource::UNRESOLVED,
             sym_type: global.unresolved_type(),
             size: 0,
         },
@@ -68,7 +68,7 @@ fn selected_metadata(
     });
     if let Some((dso, symbol)) = definition {
         return EffectiveDynamic {
-            dso,
+            source: bald_resolve_types::DynamicSource::provider(dso),
             sym_type: symbol.import_type(),
             size: symbol.size,
         };
@@ -85,7 +85,7 @@ fn selected_metadata(
         })
         .unwrap_or_else(|| global.unresolved_type());
     EffectiveDynamic {
-        dso: bald_resolve_types::NO_DSO,
+        source: bald_resolve_types::DynamicSource::UNRESOLVED,
         sym_type,
         size: 0,
     }

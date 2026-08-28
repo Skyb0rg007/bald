@@ -13,7 +13,7 @@ use bald_input_storage::{
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolValue};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
-    Definition, FileOccurrences, Global, NO_DSO, NSHARDS, OCC_WRAPPED, Occ, PositionalHistory,
+    Definition, DynamicSource, FileOccurrences, Global, NSHARDS, Occ, PositionalHistory,
     RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, StrongReference,
     WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined, lookup_gidx,
     merge_visibility, name_confirm, name_hash, same_name, shard_of_hash, start_stop_target,
@@ -74,11 +74,7 @@ pub fn resolve_phase1<'link>(
                 for (i, m) in metas.iter().enumerate() {
                     let p = cursor[shard_of_hash(m.h)] as usize;
                     cursor[shard_of_hash(m.h)] += 1;
-                    sorted[p].write(Occ {
-                        sym: (fg + i) as u32,
-                        len: m.len,
-                        confirm: m.c,
-                    });
+                    sorted[p].write(Occ::original((fg + i) as u32, m.len, m.c));
                 }
                 // SAFETY: the per-shard counts partition `0..n`, and the
                 // second metadata walk advances one matching cursor per row.
@@ -128,16 +124,16 @@ pub fn resolve_phase1<'link>(
             let mut next_wrapped = wrapped.iter().peekable();
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
-                let (len, hash, confirm) = match next_wrapped.peek() {
+                let (occ, hash) = match next_wrapped.peek() {
                     Some((wsym, _, _, _)) if *wsym == sym => {
                         let (_, _, hash, confirm) = next_wrapped.next().unwrap();
-                        (OCC_WRAPPED, *hash, *confirm)
+                        (Occ::wrapped(sym, *confirm), *hash)
                     }
-                    _ => (m.len, m.h, m.c),
+                    _ => (Occ::original(sym, m.len, m.c), m.h),
                 };
                 let p = cursor[shard_of_hash(hash)] as usize;
                 cursor[shard_of_hash(hash)] += 1;
-                sorted[p].write(Occ { sym, len, confirm });
+                sorted[p].write(occ);
             }
             // SAFETY: the per-shard counts partition `0..n`, and every
             // metadata row advances exactly one matching cursor.
@@ -288,27 +284,29 @@ pub fn resolve_mid<'link>(
                     let sym = &obj.symbols[sym_idx];
                     // Rebuild the name slice from the strtab (phase 1 stored
                     // only its length); --wrap renames live in the side list.
-                    let name: &'link [u8] = if occ.len == OCC_WRAPPED {
-                        let w = &wrapped[file_idx];
-                        w[w.binary_search_by_key(&occ.sym, |e| e.0)
-                            .expect("wrapped occ")]
-                        .1
-                    } else if occ.len == 0 {
-                        b""
-                    } else {
-                        // SAFETY: this non-zero `occ.len` was copied from the
-                        // parse-time `GsymMeta` row, which is only non-zero
-                        // when `c_str_hash2` found `st_name` inside `strtab`
-                        // and bounded its NUL scan by the remainder — hence
-                        // `st_name + occ.len <= strtab.len()`. The string
-                        // table is immutable after parse, so that proof still
-                        // holds here; the zero case took the branch above.
-                        // Reuse it instead of checking both slice bounds
-                        // again for every occurrence.
-                        unsafe {
-                            obj.strtab.get_unchecked(
-                                sym.st_name as usize..sym.st_name as usize + occ.len as usize,
-                            )
+                    let name: &'link [u8] = match occ.original_name_len() {
+                        None => {
+                            let w = &wrapped[file_idx];
+                            w[w.binary_search_by_key(&occ.sym, |e| e.0)
+                                .expect("wrapped occurrence missing from side table")]
+                            .1
+                        }
+                        Some(0) => b"",
+                        Some(name_len) => {
+                            // SAFETY: this non-zero `occ.len` was copied from the
+                            // parse-time `GsymMeta` row, which is only non-zero
+                            // when `c_str_hash2` found `st_name` inside `strtab`
+                            // and bounded its NUL scan by the remainder — hence
+                            // `st_name + occ.len <= strtab.len()`. The string
+                            // table is immutable after parse, so that proof still
+                            // holds here; the zero case took the branch above.
+                            // Reuse it instead of checking both slice bounds
+                            // again for every occurrence.
+                            unsafe {
+                                obj.strtab.get_unchecked(
+                                    sym.st_name as usize..sym.st_name as usize + name_len,
+                                )
+                            }
                         }
                     };
 
@@ -708,7 +706,7 @@ fn classify_undefined<'link>(
         for (index, dso) in inputs.dsos.iter().enumerate() {
             if let Some(definition) = dso.defs.get(name) {
                 return Some(Definition::Dynamic {
-                    dso: DsoId::from_usize(index),
+                    source: DynamicSource::provider(DsoId::from_usize(index)),
                     sym_type: definition.import_type(),
                     size: definition.size,
                     weak,
@@ -770,7 +768,7 @@ fn classify_undefined<'link>(
             )
         {
             global.def = Definition::Dynamic {
-                dso: NO_DSO,
+                source: DynamicSource::UNRESOLVED,
                 sym_type: global.undef_type,
                 size: 0,
                 weak: weak_ref,

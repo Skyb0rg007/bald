@@ -1,6 +1,8 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
-use bald_input_types::{DynamicSymbolId, GsymMeta, SectionId, SymbolSlot, SymbolTableId};
+use bald_input_types::{
+    DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolSlot, SymbolTableId,
+};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -20,7 +22,7 @@ pub struct Record<'link> {
     pub symtab_hash: u64,
     pub meta: &'link [GsymMeta],
     pub sig: &'link [GsymMeta],
-    pub seclens: &'link [u32],
+    pub seclens: &'link [SectionNameLength],
     pub gcpre: Option<GcPreParts<'link>>,
     pub mergescan: Vec<MergeScanSec<'link>>,
     /// The file's mapped bytes, for the teardown child's fingerprinting.

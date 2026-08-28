@@ -54,8 +54,10 @@ pub fn place_first(
         // Named sections first in the requested order, then everything else
         // exactly as it was.
         list.sort_by_key(|&(off, section)| {
+            let requested = rank.get(&section).copied();
             (
-                rank.get(&section).copied().unwrap_or(usize::MAX),
+                requested.is_none(),
+                requested.unwrap_or_default(),
                 off,
                 section,
             )

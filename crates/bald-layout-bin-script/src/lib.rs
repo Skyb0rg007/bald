@@ -58,16 +58,24 @@ impl ContribRank {
     }
 }
 
+#[repr(transparent)]
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct InitPriority(u32);
+
+impl InitPriority {
+    const DEFAULT: Self = Self(u32::MAX);
+}
+
 /// The constructor priority in a name like `.init_array.00101` — the sort
 /// key `SORT_BY_INIT_PRIORITY` asks for. An unsuffixed name has the default
 /// priority, which runs last.
-fn init_priority_of(name: &[u8]) -> u32 {
+fn init_priority_of(name: &[u8]) -> InitPriority {
     match name.iter().rposition(|&b| b == b'.') {
         Some(dot) => std::str::from_utf8(&name[dot + 1..])
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(u32::MAX),
-        None => u32::MAX,
+            .map_or(InitPriority::DEFAULT, InitPriority),
+        None => InitPriority::DEFAULT,
     }
 }
 
@@ -451,18 +459,15 @@ fn order_link_order_items(
         let mut moved: Vec<ScriptItem> = slots.iter().map(|&ii| plan.items[ii].clone()).collect();
         moved.sort_by_key(|item| {
             let ScriptItem::Input { section, .. } = item else {
-                return (
-                    (usize::MAX, usize::MAX),
-                    InputSectionId::from_u32(u32::MAX, u32::MAX),
-                );
+                unreachable!("link-order slots contain only input sections");
             };
             let obj = &files[section.file().index()];
             let link = obj.sections[section.section().index()].sh_link;
             let target = InputSectionId::from_u32(section.file().get(), link);
+            let target_position = pos.get(&target).copied();
             (
-                pos.get(&target)
-                    .copied()
-                    .unwrap_or((usize::MAX, usize::MAX)),
+                target_position.is_none(),
+                target_position.unwrap_or_default(),
                 *section,
             )
         });

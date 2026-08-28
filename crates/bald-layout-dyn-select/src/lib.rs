@@ -19,10 +19,12 @@ pub struct RefFlags {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct EffectiveDynamic {
-    pub dso: DsoId,
+    pub source: bald_resolve_types::DynamicSource,
     pub sym_type: u8,
     pub size: u64,
 }
+
+const _: [(); 16] = [(); std::mem::size_of::<EffectiveDynamic>()];
 
 pub struct DynamicSelection {
     pub used_dsos: FxHashSet<DsoId>,

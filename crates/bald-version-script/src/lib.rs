@@ -178,6 +178,15 @@ pub struct VersionScript {
     has_cpp: bool,
 }
 
+/// An exported symbol either belongs to a specific script node or keeps the
+/// ELF base/global version. Hidden symbols are represented by `None` from
+/// [`VersionScript::classify`], so no numeric value has two meanings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportVersion {
+    Base,
+    Node(usize),
+}
+
 impl VersionScript {
     /// Every EXACT (non-glob) `global:` name in the script, for
     /// --no-undefined-version enforcement. Glob patterns are exempt by
@@ -230,18 +239,19 @@ impl VersionScript {
         self.nodes.iter().any(|n| n.name.is_some())
     }
 
-    /// Resolve a defined global's fate: `Some(node_index)` if the symbol is
-    /// exported (bound to that node's version), `None` if it is local/hidden.
+    /// Resolve a defined global's fate: `Some` if the symbol is exported,
+    /// distinguishing the base version from a named script node; `None` if it
+    /// is local/hidden.
     /// Precedence follows ld: an exact `global:` match wins over any wildcard;
     /// then exact `local:`; then non-catch-all global wildcards, non-catch-all
     /// local wildcards, `global: *`, and finally `local: *`. For matching
     /// non-catch-all global wildcards, the last node wins; wildcard textual
     /// specificity is not considered.
-    pub fn classify(&self, name: &[u8]) -> Option<usize> {
+    pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
         // Exact matches first, across all nodes, global beating local. Answered
         // by the precomputed indexes (was a scan over every node's patterns).
         if let Some(&i) = self.exact_global.get(name) {
-            return Some(i);
+            return Some(ExportVersion::Node(i));
         }
         let demangled = self
             .has_cpp
@@ -258,7 +268,7 @@ impl VersionScript {
                     .iter()
                     .any(|p| !p.is_wildcard() && p.matches(demangled.as_bytes()))
                 {
-                    return Some(i);
+                    return Some(ExportVersion::Node(i));
                 }
             }
         }
@@ -323,14 +333,14 @@ impl VersionScript {
             }
         }
         if let Some(i) = global.or(star_global.filter(|_| !local)) {
-            return Some(i);
+            return Some(ExportVersion::Node(i));
         }
         if local || star_local {
             return None;
         }
         // Matched nothing: default is to export (ld keeps unmatched globals
         // visible unless a `local: *` says otherwise).
-        Some(usize::MAX) // exported, but no specific node → base version
+        Some(ExportVersion::Base)
     }
 }
 
@@ -626,13 +636,17 @@ impl Parser<'_> {
 mod tests {
     use super::*;
 
+    fn node(index: usize) -> Option<ExportVersion> {
+        Some(ExportVersion::Node(index))
+    }
+
     #[test]
     fn hide_internals() {
         let vs =
             VersionScript::parse("LIBV_1.0 { global: public_api; foo_*; local: *; };").unwrap();
         assert!(vs.has_named_version());
-        assert_eq!(vs.classify(b"public_api"), Some(0));
-        assert_eq!(vs.classify(b"foo_bar"), Some(0)); // glob global
+        assert_eq!(vs.classify(b"public_api"), node(0));
+        assert_eq!(vs.classify(b"foo_bar"), node(0)); // glob global
         assert_eq!(vs.classify(b"internal_helper"), None); // local: *
     }
 
@@ -640,29 +654,35 @@ mod tests {
     fn anonymous_node() {
         let vs = VersionScript::parse("{ global: a; b; local: *; };").unwrap();
         assert!(!vs.has_named_version());
-        assert_eq!(vs.classify(b"a"), Some(0));
+        assert_eq!(vs.classify(b"a"), node(0));
         assert_eq!(vs.classify(b"zzz"), None);
+    }
+
+    #[test]
+    fn unmatched_symbol_uses_explicit_base_version() {
+        let vs = VersionScript::parse("V { global: named; };").unwrap();
+        assert_eq!(vs.classify(b"other"), Some(ExportVersion::Base));
     }
 
     #[test]
     fn exact_beats_local_wildcard() {
         let vs = VersionScript::parse("V { global: keep; local: *; };").unwrap();
-        assert_eq!(vs.classify(b"keep"), Some(0));
+        assert_eq!(vs.classify(b"keep"), node(0));
         assert_eq!(vs.classify(b"drop"), None);
     }
 
     #[test]
     fn equally_specific_global_wildcard_beats_local_wildcard() {
         let vs = VersionScript::parse("V { global: helper_???; local: *; helper_*; };").unwrap();
-        assert_eq!(vs.classify(b"helper_one"), Some(0));
-        assert_eq!(vs.classify(b"helper_two"), Some(0));
+        assert_eq!(vs.classify(b"helper_one"), node(0));
+        assert_eq!(vs.classify(b"helper_two"), node(0));
     }
 
     #[test]
     fn global_wildcard_beats_more_specific_local_wildcard() {
         let vs = VersionScript::parse("V { global: api_*; local: api_a*; *; };").unwrap();
-        assert_eq!(vs.classify(b"api_alpha"), Some(0));
-        assert_eq!(vs.classify(b"api_beta"), Some(0));
+        assert_eq!(vs.classify(b"api_alpha"), node(0));
+        assert_eq!(vs.classify(b"api_beta"), node(0));
     }
 
     #[test]
@@ -670,8 +690,8 @@ mod tests {
         let vs =
             VersionScript::parse("V1 { global: api_a*; }; V2 { global: api_*; local: *; } V1;")
                 .unwrap();
-        assert_eq!(vs.classify(b"api_alpha"), Some(1));
-        assert_eq!(vs.classify(b"api_beta"), Some(1));
+        assert_eq!(vs.classify(b"api_alpha"), node(1));
+        assert_eq!(vs.classify(b"api_beta"), node(1));
     }
 
     #[test]
@@ -680,7 +700,7 @@ mod tests {
             "V1 { global: *; }; V2 { global: helper_one; local: [ahp]*; } V1;",
         )
         .unwrap();
-        assert_eq!(vs.classify(b"helper_one"), Some(1));
+        assert_eq!(vs.classify(b"helper_one"), node(1));
         assert_eq!(vs.classify(b"helper_two"), None);
         assert_eq!(vs.classify(b"private_hidden"), None);
     }
@@ -690,9 +710,9 @@ mod tests {
         let vs =
             VersionScript::parse("V1 { global: api_*; }; V2 { global: api_a*; local: *; } V1;")
                 .unwrap();
-        assert_eq!(vs.classify(b"api_alpha"), Some(1));
-        assert_eq!(vs.classify(b"api_beta"), Some(0));
-        assert_eq!(vs.classify(b"api_gamma"), Some(0));
+        assert_eq!(vs.classify(b"api_alpha"), node(1));
+        assert_eq!(vs.classify(b"api_beta"), node(0));
+        assert_eq!(vs.classify(b"api_gamma"), node(0));
     }
 
     #[test]
@@ -709,8 +729,8 @@ mod tests {
     #[test]
     fn quoted_patterns_are_literal() {
         let vs = VersionScript::parse(r#"V { global: "api_alpha"; "api_*"; local: *; };"#).unwrap();
-        assert_eq!(vs.classify(b"api_alpha"), Some(0));
-        assert_eq!(vs.classify(b"api_*"), Some(0));
+        assert_eq!(vs.classify(b"api_alpha"), node(0));
+        assert_eq!(vs.classify(b"api_*"), node(0));
         assert_eq!(vs.classify(b"api_beta"), None);
     }
 
@@ -719,8 +739,8 @@ mod tests {
         let vs =
             VersionScript::parse("V1 { global: a; local: *; }; V2 { global: b; } V1;").unwrap();
         assert_eq!(vs.nodes.len(), 2);
-        assert_eq!(vs.classify(b"a"), Some(0));
-        assert_eq!(vs.classify(b"b"), Some(1));
+        assert_eq!(vs.classify(b"a"), node(0));
+        assert_eq!(vs.classify(b"b"), node(1));
         assert_eq!(vs.nodes[1].parent.as_deref(), Some("V1"));
     }
 
@@ -733,8 +753,8 @@ mod tests {
             };"#,
         )
         .unwrap();
-        assert_eq!(vs.classify(b"_ZN2ns3apiEi"), Some(0));
-        assert_eq!(vs.classify(b"_ZN2ns5exactEi"), Some(0));
+        assert_eq!(vs.classify(b"_ZN2ns3apiEi"), node(0));
+        assert_eq!(vs.classify(b"_ZN2ns5exactEi"), node(0));
         assert_eq!(vs.classify(b"_ZN2ns6hiddenEi"), None);
         assert_eq!(vs.classify(b"plain_c_name"), None);
     }
@@ -743,7 +763,7 @@ mod tests {
     fn extern_c_patterns_still_match_raw_names() {
         let vs =
             VersionScript::parse(r#"V { global: extern "C" { api_*; }; local: *; };"#).unwrap();
-        assert_eq!(vs.classify(b"api_one"), Some(0));
+        assert_eq!(vs.classify(b"api_one"), node(0));
         assert_eq!(vs.classify(b"_Z7api_onev"), None);
     }
 }

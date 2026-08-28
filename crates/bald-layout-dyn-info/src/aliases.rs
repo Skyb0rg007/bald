@@ -25,10 +25,10 @@ pub(super) fn build_copy_aliases<'link>(
         let Some(metadata) = dynamic_metadata(global_index.get(), resolution, effective) else {
             continue;
         };
-        if metadata.dso == bald_resolve_types::NO_DSO {
+        let Some(dso) = metadata.source.dso() else {
             continue;
-        }
-        let source = &dsos[metadata.dso.index()];
+        };
+        let source = &dsos[dso.index()];
         let Some(original) = source.defs.get(global.name) else {
             continue;
         };
@@ -53,7 +53,7 @@ pub(super) fn build_copy_aliases<'link>(
             info.dynstr.push(0);
             info.copy_aliases
                 .push((offset, copy_index as u32, symbol.sym_type, symbol.size));
-            versions.push(symbol.version.map(|version| (metadata.dso, version)));
+            versions.push(symbol.version.map(|version| (dso, version)));
         }
     }
     versions

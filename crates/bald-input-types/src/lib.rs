@@ -383,7 +383,38 @@ pub struct ComdatGroup<'link> {
 
 const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup<'static>>()];
 
-pub const SEC_NAME_LAZY: u32 = u32::MAX;
+/// Cached section-name length. Zero means the name was deliberately left for
+/// the cold bounded scanner; known lengths are stored as `length + 1`. This
+/// keeps the table four bytes per section without borrowing a valid length as
+/// a magic marker.
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct SectionNameLength(u32);
+
+impl SectionNameLength {
+    pub const LAZY: Self = Self(0);
+
+    #[inline]
+    pub fn known(length: usize) -> Self {
+        Self(
+            u32::try_from(length)
+                .ok()
+                .and_then(|length| length.checked_add(1))
+                .expect("section name is too long"),
+        )
+    }
+
+    #[inline]
+    pub const fn get(self) -> Option<usize> {
+        if self.0 == 0 {
+            None
+        } else {
+            Some((self.0 - 1) as usize)
+        }
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<SectionNameLength>()];
 
 /// Global-symbol facts needed by the extraction fixpoint, produced by a
 /// cheap unaligned scan without fully parsing (or realigning) the member.
@@ -483,7 +514,7 @@ pub struct ObjectFile<'link> {
     /// pointers: a mold-scale link has ~300k sections, and 4 bytes per
     /// entry instead of 16 is ~3.6MB fewer fresh arena pages (each 4KB of
     /// which is a page fault on THP-less machines).
-    pub sec_name_lens: &'link [u32],
+    pub sec_name_lens: &'link [SectionNameLength],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -574,15 +605,15 @@ impl<'link> ObjectFile<'link> {
         let idx = off / std::mem::size_of::<Shdr>();
         if off.is_multiple_of(std::mem::size_of::<Shdr>()) && idx < self.sec_name_lens.len() {
             let start = shdr.sh_name as usize;
-            let len = self.sec_name_lens[idx];
+            let len = self.sec_name_lens[idx].get();
             // In bounds by construction for an eagerly measured length. A
             // lazy entry deliberately takes the cold bounded fallback below.
-            if len != SEC_NAME_LAZY
+            if let Some(len) = len
                 && start
-                    .checked_add(len as usize)
+                    .checked_add(len)
                     .is_some_and(|end| end <= self.shstrtab.len())
             {
-                return &self.shstrtab[start..start + len as usize];
+                return &self.shstrtab[start..start + len];
             }
         }
         c_str_link(self.shstrtab, shdr.sh_name)

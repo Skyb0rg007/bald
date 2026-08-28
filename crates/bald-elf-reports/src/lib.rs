@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
 use bald_input_types as input;
 use bald_layout_types as layout;
-use bald_resolve_extract::{WHY_COMMAND_LINE, WhyExtract};
+use bald_resolve_extract::{WhyExtract, WhyReferrer};
 use bald_resolve_types::{Definition, Resolution};
 
 pub fn render_map(
@@ -98,15 +98,14 @@ pub fn write_extraction_reports<'a>(
         );
         writeln!(out, "reference\textracted\tsymbol")?;
         for record in why {
-            let reference = if record.referrer == WHY_COMMAND_LINE {
-                "<internal>"
-            } else {
-                name_of(record.referrer)
+            let reference = match record.referrer {
+                WhyReferrer::CommandLine => "<internal>",
+                WhyReferrer::File(file) => name_of(file.get()),
             };
             writeln!(
                 out,
                 "{reference}\t{}\t{}",
-                name_of(record.member),
+                name_of(record.member.get()),
                 String::from_utf8_lossy(record.symbol)
             )?;
         }
@@ -191,8 +190,8 @@ pub fn write_symbol_counts(
                     *slot += 1;
                 }
             }
-            Definition::Dynamic { dso, .. } => {
-                if let Some(slot) = won_by_dso.get_mut(dso.index()) {
+            Definition::Dynamic { source, .. } => {
+                if let Some(slot) = source.dso().and_then(|dso| won_by_dso.get_mut(dso.index())) {
                     *slot += 1;
                 }
             }

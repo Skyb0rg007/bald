@@ -54,7 +54,11 @@ pub fn lookup<'link>(
     first_global: u32,
     strtab_len: u64,
     symtab_hash: u64,
-) -> Option<(&'link [GsymMeta], &'link [GsymMeta], &'link [u32])> {
+) -> Option<(
+    &'link [GsymMeta],
+    &'link [GsymMeta],
+    &'link [bald_input_types::SectionNameLength],
+)> {
     let loaded = loaded_cache(cache)?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
@@ -142,7 +146,7 @@ pub struct ParsedFileRecord<'link> {
     pub symtab_hash: u64,
     pub meta: &'link [GsymMeta],
     pub sig: &'link [GsymMeta],
-    pub seclens: &'link [u32],
+    pub seclens: &'link [bald_input_types::SectionNameLength],
     pub hit: bool,
 }
 

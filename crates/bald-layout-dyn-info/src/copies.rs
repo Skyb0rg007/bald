@@ -26,13 +26,16 @@ pub(super) fn allocate(
         let global_index = info.copies[index].0;
         let metadata = dynamic_metadata(global_index.get(), resolution, effective)
             .expect("COPY relocation without a dynamic provider");
-        debug_assert_ne!(metadata.dso, bald_resolve_types::NO_DSO);
-        let source_value = dsos[metadata.dso.index()]
+        let dso = metadata
+            .source
+            .dso()
+            .expect("COPY relocation without a source DSO");
+        let source_value = dsos[dso.index()]
             .defs
             .get(resolution.globals[global_index.index()].name)
             .map(|symbol| symbol.value)
             .unwrap_or(0);
-        if let Some(&shared_offset) = by_source.get(&(metadata.dso, source_value)) {
+        if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
             info.copies[index].1 = shared_offset;
             continue;
         }
@@ -42,6 +45,6 @@ pub(super) fn allocate(
         section.size = align_up(section.size, alignment);
         info.copies[index].1 = section.size;
         section.size += metadata.size;
-        by_source.insert((metadata.dso, source_value), info.copies[index].1);
+        by_source.insert((dso, source_value), info.copies[index].1);
     }
 }

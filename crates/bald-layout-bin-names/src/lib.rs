@@ -218,10 +218,26 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     name
 }
 
+/// Sort key for an init/fini section priority. The default priority is kept
+/// behind the type so callers cannot confuse its compact representation with
+/// a priority parsed from a section name.
+#[repr(transparent)]
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub struct InitPriority(u32);
+
+impl InitPriority {
+    const DEFAULT: Self = Self(u32::MAX);
+
+    #[inline]
+    const fn numbered(value: u32) -> Self {
+        Self(value)
+    }
+}
+
 /// The init/fini priority encoded in an input section name: `.init_array.101`
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
-/// priority, which runs after everything numbered — u32::MAX sorts it last.
-pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> u32 {
+/// priority, which runs after everything numbered.
+pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> InitPriority {
     // `.ctors.NNNNN` counts the other way: the number is 65535 minus the
     // priority, because the old list ran backwards. ld's
     // SORT_BY_INIT_PRIORITY knows the same exception.
@@ -232,15 +248,17 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> u32 {
         return std::str::from_utf8(rest)
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
-            .map_or(u32::MAX, |n| 65535u32.saturating_sub(n));
+            .map_or(InitPriority::DEFAULT, |n| {
+                InitPriority::numbered(65535u32.saturating_sub(n))
+            });
     }
     if in_name.len() > out_name.len() + 1 && in_name[out_name.len()] == b'.' {
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(u32::MAX)
+            .map_or(InitPriority::DEFAULT, InitPriority::numbered)
     } else {
-        u32::MAX
+        InitPriority::DEFAULT
     }
 }
 
