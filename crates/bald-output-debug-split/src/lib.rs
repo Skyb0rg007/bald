@@ -17,13 +17,10 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{array_end, read_u16_le, read_u32_le, read_u64_le, slice_u64};
 use bald_elf::{SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_RELA, SHT_STRTAB};
-use bald_layout_types::{
-    EHDR_SIZE as EHDR_SIZE_U64, PHDR_SIZE as PHDR_SIZE_U64, SHDR_SIZE as SHDR_SIZE_U64,
-};
 
-const EHDR_SIZE: usize = EHDR_SIZE_U64 as usize;
-const PHDR_SIZE: usize = PHDR_SIZE_U64 as usize;
-const SHDR_SIZE: usize = SHDR_SIZE_U64 as usize;
+const EHDR_SIZE: usize = 64;
+const PHDR_SIZE: usize = 56;
+const SHDR_SIZE: usize = 64;
 
 /// What the rewriter does with one input section.
 #[derive(Clone, Copy, PartialEq)]
@@ -75,11 +72,11 @@ fn parse(data: &[u8]) -> Result<Image> {
         .context("program-header offset does not fit this host")?;
     let e_shoff = usize::try_from(read_u64_le(data, 40).context("truncated ELF header")?)
         .context("section-header offset does not fit this host")?;
-    let e_phentsize = read_u16_le(data, 54).context("truncated ELF header")? as usize;
-    let e_phnum = read_u16_le(data, 56).context("truncated ELF header")? as usize;
-    let e_shentsize = read_u16_le(data, 58).context("truncated ELF header")? as usize;
-    let e_shnum = read_u16_le(data, 60).context("truncated ELF header")? as usize;
-    let e_shstrndx = read_u16_le(data, 62).context("truncated ELF header")? as usize;
+    let e_phentsize = usize::from(read_u16_le(data, 54).context("truncated ELF header")?);
+    let e_phnum = usize::from(read_u16_le(data, 56).context("truncated ELF header")?);
+    let e_shentsize = usize::from(read_u16_le(data, 58).context("truncated ELF header")?);
+    let e_shnum = usize::from(read_u16_le(data, 60).context("truncated ELF header")?);
+    let e_shstrndx = usize::from(read_u16_le(data, 62).context("truncated ELF header")?);
     if e_shnum == 0 || e_shoff == 0 {
         bail!("--separate-debug-file: the output has no section headers");
     }
@@ -124,8 +121,11 @@ fn parse(data: &[u8]) -> Result<Image> {
     let shdrs = (0..e_shnum)
         .map(|i| {
             let o = e_shoff + i * SHDR_SIZE;
+            let name_index =
+                usize::try_from(read_u32_le(data, o).context("truncated section header")?)
+                    .context("section-name offset does not fit this host")?;
             Ok(Shdr {
-                name: name_at(read_u32_le(data, o).context("truncated section header")? as usize)?,
+                name: name_at(name_index)?,
                 sh_type: read_u32_le(data, o + 4).context("truncated section header")?,
                 sh_flags: read_u64_le(data, o + 8).context("truncated section header")?,
                 sh_addr: read_u64_le(data, o + 16).context("truncated section header")?,
@@ -139,6 +139,26 @@ fn parse(data: &[u8]) -> Result<Image> {
         })
         .collect::<Result<Vec<_>>>()?;
     for shdr in &shdrs {
+        if shdr.sh_addralign != 0 && !shdr.sh_addralign.is_power_of_two() {
+            bail!("--separate-debug-file: section alignment is not a power of two");
+        }
+        if shdr.sh_link != 0
+            && usize::try_from(shdr.sh_link)
+                .ok()
+                .filter(|&index| index < shdrs.len())
+                .is_none()
+        {
+            bail!("--separate-debug-file: invalid linked-section index");
+        }
+        if matches!(shdr.sh_type, SHT_RELA | 9 /* SHT_REL */)
+            && shdr.sh_info != 0
+            && usize::try_from(shdr.sh_info)
+                .ok()
+                .filter(|&index| index < shdrs.len())
+                .is_none()
+        {
+            bail!("--separate-debug-file: invalid relocation target-section index");
+        }
         if shdr.sh_type != SHT_NOBITS {
             slice_u64(data, shdr.sh_offset, shdr.sh_size)
                 .context("section contents are outside the image")?;
@@ -162,7 +182,10 @@ fn rewrite(
     image: &Image,
     verdict: impl Fn(usize, &Shdr) -> Verdict,
     extra: Option<(&[u8], &[u8])>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
+    if extra.is_some_and(|(name, _)| name.contains(&0)) {
+        bail!("ELF extra-section name contains a NUL byte");
+    }
     let verdicts: Vec<Verdict> = image
         .shdrs
         .iter()
@@ -174,11 +197,21 @@ fn rewrite(
     let mut kept: Vec<usize> = Vec::with_capacity(image.shdrs.len());
     for (i, v) in verdicts.iter().enumerate() {
         if i == 0 || *v != Verdict::Drop {
-            new_index[i] = kept.len() as u32;
+            new_index[i] =
+                u32::try_from(kept.len()).context("rewritten ELF section index exceeds u32")?;
             kept.push(i);
         }
     }
-    let shstrndx = kept.len() as u32 + u32::from(extra.is_some());
+    let shstrndx = kept
+        .len()
+        .checked_add(usize::from(extra.is_some()))
+        .context("rewritten ELF section count overflows usize")?;
+    let shnum = shstrndx
+        .checked_add(1)
+        .context("rewritten ELF section count overflows usize")?;
+    let shstrndx_u16 =
+        u16::try_from(shstrndx).context("rewritten ELF section-name table index exceeds u16")?;
+    let shnum_u16 = u16::try_from(shnum).context("rewritten ELF section count exceeds u16")?;
 
     // Fresh .shstrtab: the kept names, the new section's name, and the
     // string table's own name.
@@ -188,19 +221,25 @@ fn rewrite(
         if i == 0 {
             continue;
         }
-        name_off[i] = shstrtab.len() as u32;
+        name_off[i] =
+            u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
         shstrtab.extend_from_slice(&image.shdrs[i].name);
         shstrtab.push(0);
     }
-    let extra_name_off = extra.map(|(name, _)| {
-        let off = shstrtab.len() as u32;
-        shstrtab.extend_from_slice(name);
-        shstrtab.push(0);
-        off
-    });
-    let shstrtab_name_off = shstrtab.len() as u32;
+    let extra_name_off = extra
+        .map(|(name, _)| -> Result<_> {
+            let off =
+                u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
+            shstrtab.extend_from_slice(name);
+            shstrtab.push(0);
+            Ok(off)
+        })
+        .transpose()?;
+    let shstrtab_name_off =
+        u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
     shstrtab.extend_from_slice(b".shstrtab");
     shstrtab.push(0);
+    u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
 
     // Everything ALLOCATED that survives keeps the file offset it already
     // has. That is what makes the program headers copyable verbatim — a
@@ -208,26 +247,47 @@ fn rewrite(
     // this rewriter never has to reason about page congruence or about which
     // section a PT_LOAD happens to cover. Only the non-allocated sections
     // move, and no segment maps those.
-    let header_end = image.ehdr.len() + image.phdrs.len() * PHDR_SIZE;
-    let mut prefix_end = header_end as u64;
+    let header_end = image
+        .phdrs
+        .len()
+        .checked_mul(PHDR_SIZE)
+        .and_then(|size| image.ehdr.len().checked_add(size))
+        .context("ELF header range overflows usize")?;
+    let mut prefix_end = u64::try_from(header_end).context("ELF header range exceeds u64")?;
     for &i in &kept {
         let sh = &image.shdrs[i];
         if verdicts[i] == Verdict::Content
             && sh.sh_type != SHT_NOBITS
             && sh.sh_flags & SHF_ALLOC != 0
         {
-            prefix_end = prefix_end.max(sh.sh_offset + sh.sh_size);
+            let end = sh
+                .sh_offset
+                .checked_add(sh.sh_size)
+                .context("allocated ELF section range overflows u64")?;
+            prefix_end = prefix_end.max(end);
         }
     }
-    let prefix_end = (prefix_end as usize).min(data.len());
+    let prefix_end = usize::try_from(prefix_end).context("ELF content prefix exceeds usize")?;
+    if prefix_end > data.len() {
+        bail!("allocated ELF content prefix exceeds the image");
+    }
 
-    let mut out: Vec<u8> = Vec::with_capacity(prefix_end + data.len() / 4 + 4096);
+    let capacity = prefix_end
+        .checked_add(data.len() / 4)
+        .and_then(|size| size.checked_add(4096))
+        .context("rewritten ELF capacity overflows usize")?;
+    let mut out: Vec<u8> = Vec::with_capacity(capacity);
     out.extend_from_slice(&data[..prefix_end]);
 
-    let align_to = |out: &mut Vec<u8>, align: u64| {
-        let align = align.max(1);
-        let pad = (align - (out.len() as u64 % align)) % align;
-        out.resize(out.len() + pad as usize, 0);
+    let align_to = |out: &mut Vec<u8>, align: u64| -> Result<()> {
+        let align = usize::try_from(align.max(1)).context("ELF alignment exceeds usize")?;
+        let pad = (align - out.len() % align) % align;
+        let end = out
+            .len()
+            .checked_add(pad)
+            .context("aligned ELF offset overflows usize")?;
+        out.resize(end, 0);
+        Ok(())
     };
 
     // The non-allocated survivors, repacked in their original order. This is
@@ -243,22 +303,25 @@ fn rewrite(
             new_offset[i] = sh.sh_offset;
             continue;
         }
-        align_to(&mut out, sh.sh_addralign);
-        new_offset[i] = out.len() as u64;
-        let start = sh.sh_offset as usize;
-        let end = (start + sh.sh_size as usize).min(data.len());
-        out.extend_from_slice(&data[start..end]);
+        align_to(&mut out, sh.sh_addralign)?;
+        new_offset[i] = u64::try_from(out.len()).context("rewritten ELF offset exceeds u64")?;
+        let content = slice_u64(data, sh.sh_offset, sh.sh_size)
+            .context("ELF section contents are outside the image")?;
+        out.extend_from_slice(content);
     }
-    let extra_offset = extra.map(|(_, body)| {
-        align_to(&mut out, 4);
-        let off = out.len() as u64;
-        out.extend_from_slice(body);
-        off
-    });
-    let shstrtab_offset = out.len() as u64;
+    let extra_offset = extra
+        .map(|(_, body)| -> Result<_> {
+            align_to(&mut out, 4)?;
+            let off = u64::try_from(out.len()).context("ELF extra-section offset exceeds u64")?;
+            out.extend_from_slice(body);
+            Ok(off)
+        })
+        .transpose()?;
+    let shstrtab_offset =
+        u64::try_from(out.len()).context("ELF section-name table offset exceeds u64")?;
     out.extend_from_slice(&shstrtab);
-    align_to(&mut out, 8);
-    let shoff = out.len() as u64;
+    align_to(&mut out, 8)?;
+    let shoff = u64::try_from(out.len()).context("ELF section-header offset exceeds u64")?;
 
     let write_shdr = |out: &mut Vec<u8>,
                       name: u32,
@@ -282,6 +345,14 @@ fn rewrite(
         out.extend_from_slice(&align.to_le_bytes());
         out.extend_from_slice(&entsize.to_le_bytes());
     };
+    let section_header_bytes = shnum
+        .checked_mul(SHDR_SIZE)
+        .context("rewritten ELF section-header table size overflows usize")?;
+    out.len()
+        .checked_add(section_header_bytes)
+        .context("rewritten ELF size overflows usize")?;
+    out.try_reserve(section_header_bytes)
+        .context("cannot reserve rewritten ELF section-header table")?;
     for &i in &kept {
         let sh = &image.shdrs[i];
         if i == 0 {
@@ -303,13 +374,15 @@ fn rewrite(
             new_offset[i]
         };
         let link = if sh.sh_link != 0 {
-            new_index[sh.sh_link as usize]
+            new_index
+                [usize::try_from(sh.sh_link).context("ELF linked-section index exceeds usize")?]
         } else {
             0
         };
         // sh_info is a section index only for the relocation section types.
         let info = if matches!(sh.sh_type, SHT_RELA | 9 /* SHT_REL */) && sh.sh_info != 0 {
-            new_index[sh.sh_info as usize]
+            new_index[usize::try_from(sh.sh_info)
+                .context("ELF relocation target-section index exceeds usize")?]
         } else {
             sh.sh_info
         };
@@ -335,7 +408,7 @@ fn rewrite(
             0,
             0,
             offset,
-            body.len() as u64,
+            u64::try_from(body.len()).context("ELF extra-section size exceeds u64")?,
             0,
             0,
             4,
@@ -349,7 +422,7 @@ fn rewrite(
         0,
         0,
         shstrtab_offset,
-        shstrtab.len() as u64,
+        u64::try_from(shstrtab.len()).context("ELF section-name table size exceeds u64")?,
         0,
         0,
         1,
@@ -362,8 +435,13 @@ fn rewrite(
     // file's whole point. What survives in a segment is the headers (if it
     // starts at zero) plus the allocated sections still carrying content.
     for (pi, ph) in image.phdrs.iter().enumerate() {
-        let mut end = if ph.p_offset == 0 && ph.p_filesz >= header_end as u64 {
-            header_end as u64
+        let header_end_u64 = u64::try_from(header_end).context("ELF header range exceeds u64")?;
+        let segment_limit = ph
+            .p_offset
+            .checked_add(ph.p_filesz)
+            .context("ELF program-header file range overflows u64")?;
+        let mut end = if ph.p_offset == 0 && ph.p_filesz >= header_end_u64 {
+            header_end_u64
         } else {
             ph.p_offset
         };
@@ -376,35 +454,61 @@ fn rewrite(
             {
                 continue;
             }
-            if sh.sh_offset >= ph.p_offset && sh.sh_offset + sh.sh_size <= ph.p_offset + ph.p_filesz
-            {
-                end = end.max(sh.sh_offset + sh.sh_size);
+            let section_end = sh
+                .sh_offset
+                .checked_add(sh.sh_size)
+                .context("allocated ELF section range overflows u64")?;
+            if sh.sh_offset >= ph.p_offset && section_end <= segment_limit {
+                end = end.max(section_end);
             }
         }
         let p_filesz = end.saturating_sub(ph.p_offset);
-        let o = header_end - image.phdrs.len() * PHDR_SIZE + pi * PHDR_SIZE;
-        out[o + 32..o + 40].copy_from_slice(&p_filesz.to_le_bytes());
+        let o = image
+            .ehdr
+            .len()
+            .checked_add(
+                pi.checked_mul(PHDR_SIZE)
+                    .context("ELF program-header offset overflows usize")?,
+            )
+            .context("ELF program-header offset overflows usize")?;
+        let field_start = o
+            .checked_add(32)
+            .context("ELF p_filesz offset overflows usize")?;
+        let field_end = field_start
+            .checked_add(8)
+            .context("ELF p_filesz range overflows usize")?;
+        out.get_mut(field_start..field_end)
+            .context("ELF p_filesz field is outside the rewritten image")?
+            .copy_from_slice(&p_filesz.to_le_bytes());
     }
 
     // Finally the ELF header's own pointers. Only the section header table
     // moved.
-    out[40..48].copy_from_slice(&shoff.to_le_bytes());
-    let shnum = shstrndx + 1;
-    out[60..62].copy_from_slice(&(shnum as u16).to_le_bytes());
-    out[62..64].copy_from_slice(&(shstrndx as u16).to_le_bytes());
-    out
+    out.get_mut(40..48)
+        .context("rewritten ELF header is truncated")?
+        .copy_from_slice(&shoff.to_le_bytes());
+    out.get_mut(60..62)
+        .context("rewritten ELF header is truncated")?
+        .copy_from_slice(&shnum_u16.to_le_bytes());
+    out.get_mut(62..64)
+        .context("rewritten ELF header is truncated")?
+        .copy_from_slice(&shstrndx_u16.to_le_bytes());
+    Ok(out)
 }
 
 /// The `.gnu_debuglink` payload: the debug file's name, NUL-terminated and
 /// padded to a four-byte boundary, then the CRC of its contents.
-fn debuglink_body(name: &[u8], crc: u32) -> Vec<u8> {
+fn debuglink_body(name: &[u8], crc: u32) -> Result<Vec<u8>> {
+    if name.contains(&0) {
+        bail!("debuglink file name contains a NUL byte");
+    }
     let mut body = name.to_vec();
     body.push(0);
     while !body.len().is_multiple_of(4) {
         body.push(0);
     }
     body.extend_from_slice(&crc.to_le_bytes());
-    body
+    Ok(body)
 }
 
 /// The CRC-32 gdb checks a debug file against: the zlib/gzip polynomial,
@@ -413,7 +517,7 @@ pub fn crc32(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
     let mut i = 0;
     while i < 256 {
-        let mut c = i as u32;
+        let mut c = u32::try_from(i).expect("CRC table index fits u32");
         let mut k = 0;
         while k < 8 {
             c = if c & 1 != 0 {
@@ -428,7 +532,9 @@ pub fn crc32(data: &[u8]) -> u32 {
     }
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {
-        crc = table[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+        crc = table
+            [usize::try_from((crc ^ u32::from(b)) & 0xff).expect("CRC table index fits usize")]
+            ^ (crc >> 8);
     }
     crc ^ 0xFFFF_FFFF
 }
@@ -436,13 +542,15 @@ pub fn crc32(data: &[u8]) -> u32 {
 /// One section's bytes in a written image, by name.
 pub fn section<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<&'a [u8]>> {
     let image = parse(data)?;
-    Ok(image.shdrs.iter().find_map(|sh| {
-        (sh.name == name && sh.sh_type != SHT_NOBITS).then(|| {
-            let start = sh.sh_offset as usize;
-            let end = (start + sh.sh_size as usize).min(data.len());
-            &data[start..end]
-        })
-    }))
+    for sh in &image.shdrs {
+        if sh.name == name && sh.sh_type != SHT_NOBITS {
+            return Ok(Some(
+                slice_u64(data, sh.sh_offset, sh.sh_size)
+                    .context("section contents are outside the image")?,
+            ));
+        }
+    }
+    Ok(None)
 }
 
 /// Rewrite an image with one non-allocated section added and, optionally,
@@ -450,7 +558,7 @@ pub fn section<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<&'a [u8]>> {
 /// finished DWARF back into the file it read.
 pub fn add_section(data: &[u8], drop_names: &[&[u8]], name: &[u8], body: &[u8]) -> Result<Vec<u8>> {
     let image = parse(data)?;
-    Ok(rewrite(
+    rewrite(
         data,
         &image,
         |_, sh| {
@@ -461,7 +569,7 @@ pub fn add_section(data: &[u8], drop_names: &[&[u8]], name: &[u8], body: &[u8]) 
             }
         },
         Some((name, body)),
-    ))
+    )
 }
 
 /// Split a written image. Returns the debug file's bytes and the stripped
@@ -484,7 +592,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
             }
         },
         None,
-    );
+    )?;
     let crc = crc32(&debug);
     // A relocation section for a dropped section goes with it. Leaving it
     // behind produces exactly what a partial link with `--separate-debug-file`
@@ -499,12 +607,15 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     for i in 0..image.shdrs.len() {
         let sh = &image.shdrs[i];
         if matches!(sh.sh_type, SHT_RELA | 9 /* SHT_REL */)
-            && dropped.get(sh.sh_info as usize) == Some(&true)
+            && dropped.get(
+                usize::try_from(sh.sh_info)
+                    .context("ELF relocation target-section index exceeds usize")?,
+            ) == Some(&true)
         {
             dropped[i] = true;
         }
     }
-    let debuglink = debuglink_body(debug_name, crc);
+    let debuglink = debuglink_body(debug_name, crc)?;
     let program = rewrite(
         data,
         &image,
@@ -516,7 +627,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
             }
         },
         Some((b".gnu_debuglink", &debuglink)),
-    );
+    )?;
     Ok((debug, program))
 }
 
@@ -535,10 +646,11 @@ mod tests {
 
     #[test]
     fn debuglink_body_is_padded_then_crc() {
-        let body = debuglink_body(b"prog.dbg", 0x1234_5678);
+        let body = debuglink_body(b"prog.dbg", 0x1234_5678).unwrap();
         assert_eq!(body.len(), 16);
         assert_eq!(&body[..9], b"prog.dbg\0");
         assert_eq!(&body[12..], &0x1234_5678u32.to_le_bytes());
+        assert!(debuglink_body(b"bad\0name", 0).is_err());
     }
 
     #[test]
@@ -546,8 +658,45 @@ mod tests {
         let mut elf = vec![0u8; EHDR_SIZE];
         elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
         elf[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
-        elf[58..60].copy_from_slice(&(SHDR_SIZE as u16).to_le_bytes());
+        elf[58..60].copy_from_slice(&u16::try_from(SHDR_SIZE).unwrap().to_le_bytes());
         elf[60..62].copy_from_slice(&1u16.to_le_bytes());
         assert!(parse(&elf).is_err());
+    }
+
+    fn minimal_elf(section_alignment: u64, section_link: u32) -> Vec<u8> {
+        let shoff = EHDR_SIZE;
+        let shstrtab = shoff + SHDR_SIZE * 2;
+        let mut elf = vec![0u8; shstrtab + 11];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[40..48].copy_from_slice(&u64::try_from(shoff).unwrap().to_le_bytes());
+        elf[58..60].copy_from_slice(&u16::try_from(SHDR_SIZE).unwrap().to_le_bytes());
+        elf[60..62].copy_from_slice(&2u16.to_le_bytes());
+        elf[62..64].copy_from_slice(&1u16.to_le_bytes());
+
+        let sh = shoff + SHDR_SIZE;
+        elf[sh..sh + 4].copy_from_slice(&1u32.to_le_bytes());
+        elf[sh + 4..sh + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        elf[sh + 24..sh + 32].copy_from_slice(&u64::try_from(shstrtab).unwrap().to_le_bytes());
+        elf[sh + 32..sh + 40].copy_from_slice(&11u64.to_le_bytes());
+        elf[sh + 40..sh + 44].copy_from_slice(&section_link.to_le_bytes());
+        elf[sh + 48..sh + 56].copy_from_slice(&section_alignment.to_le_bytes());
+        elf[shstrtab..].copy_from_slice(b"\0.shstrtab\0");
+        elf
+    }
+
+    #[test]
+    fn rejects_invalid_section_metadata() {
+        assert!(parse(&minimal_elf(3, 0)).is_err());
+        assert!(parse(&minimal_elf(1, 2)).is_err());
+    }
+
+    #[test]
+    fn minimal_image_round_trips_through_rewriter() {
+        let elf = minimal_elf(1, 0);
+        let rewritten = add_section(&elf, &[], b".extra", b"payload").unwrap();
+        assert_eq!(
+            section(&rewritten, b".extra").unwrap(),
+            Some(&b"payload"[..])
+        );
     }
 }

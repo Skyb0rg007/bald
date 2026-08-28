@@ -2206,7 +2206,6 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-elf",
- "bald-layout-types",
 ]
 
 [[package]]
