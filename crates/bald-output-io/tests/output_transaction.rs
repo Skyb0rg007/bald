@@ -1,4 +1,6 @@
-use bald_output_io::{OutputMode, OutputTransaction, open_regular_output, write_file};
+use bald_output_io::{
+    OutputMode, OutputTransaction, open_regular_output, write_artifact, write_file,
+};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -78,6 +80,37 @@ fn commit_keeps_the_finished_output() {
     transaction.commit();
     assert!(transaction.take_superseded().is_empty());
     assert_eq!(std::fs::read(output).unwrap(), b"finished");
+}
+
+#[test]
+fn artifact_rollback_restores_an_existing_regular_file() {
+    let directory = TestDirectory::new();
+    let artifact = directory.path("report");
+    std::fs::write(&artifact, b"previous report").unwrap();
+    let transaction = OutputTransaction::default();
+    write_artifact(&artifact, b"new report", &transaction).unwrap();
+
+    transaction.rollback().unwrap();
+    assert_eq!(std::fs::read(artifact).unwrap(), b"previous report");
+}
+
+#[test]
+fn one_transaction_rejects_duplicate_artifact_paths_before_mutation() {
+    let directory = TestDirectory::new();
+    let artifact = directory.path("report");
+    std::fs::write(&artifact, b"previous report").unwrap();
+    let transaction = OutputTransaction::default();
+    write_artifact(&artifact, b"first report", &transaction).unwrap();
+
+    let alias = directory.path(".").join("report");
+    let error = write_artifact(&alias, b"second report", &transaction)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("used more than once"), "{error}");
+    assert_eq!(std::fs::read(&artifact).unwrap(), b"first report");
+
+    transaction.rollback().unwrap();
+    assert_eq!(std::fs::read(artifact).unwrap(), b"previous report");
 }
 
 #[cfg(unix)]

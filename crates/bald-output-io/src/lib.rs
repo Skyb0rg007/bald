@@ -73,6 +73,7 @@ struct FileIdentity(u64, u64);
 
 struct TrackedOutput {
     path: std::path::PathBuf,
+    key: std::path::PathBuf,
     identity: FileIdentity,
 }
 
@@ -123,6 +124,18 @@ impl OutputTransaction {
         });
     }
 
+    fn ensure_path_untracked(&self, path: &Path) -> Result<()> {
+        let key = path_key(path)?;
+        let state = self.state();
+        if state.touched.iter().any(|output| output.key == key) {
+            bail!(
+                "output artifact path {} is used more than once",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+
     /// Record the exact inode before any output bytes are changed.
     pub fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
         let metadata = file
@@ -130,11 +143,12 @@ impl OutputTransaction {
             .with_context(|| format!("cannot inspect opened output file {}", path.display()))?;
         let identity = file_identity(file, &metadata)
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
+        let key = path_key(path)?;
         let mut state = self.state();
         if state.status != TransactionStatus::Open {
             bail!("internal error: output opened after its transaction ended");
         }
-        if let Some(existing) = state.touched.iter().find(|output| output.path == path) {
+        if let Some(existing) = state.touched.iter().find(|output| output.key == key) {
             if existing.identity != identity {
                 bail!("internal error: output path was reopened as a different file");
             }
@@ -142,6 +156,7 @@ impl OutputTransaction {
         }
         state.touched.push(TrackedOutput {
             path: path.to_owned(),
+            key,
             identity,
         });
         Ok(())
@@ -279,7 +294,7 @@ pub fn write_file(
     transaction: &OutputTransaction,
     mode: OutputMode,
 ) -> Result<()> {
-    let (mut file, _) = open_output_mode(path, transaction, mode)?;
+    let (mut file, _) = open_output_mode(path, transaction, mode, true)?;
     file.set_len(0)
         .with_context(|| format!("cannot truncate output file {}", path.display()))?;
     file.write_all(bytes)
@@ -291,6 +306,40 @@ pub fn write_file(
             .with_context(|| format!("cannot set permissions on {}", path.display()))?;
     }
     Ok(())
+}
+
+/// Create a side artifact on a fresh inode owned by this transaction.
+///
+/// Side outputs are not on the ordinary link's hot path, so preserving their
+/// predecessor on failure is more valuable than reusing its page cache.
+pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<std::fs::File> {
+    let (file, _) = open_output_mode(path, transaction, OutputMode::Regular, false)?;
+    Ok(file)
+}
+
+/// Write a fully assembled side artifact while preserving any predecessor
+/// until the whole link commits.
+pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction) -> Result<()> {
+    let mut file = create_artifact(path, transaction)?;
+    file.write_all(bytes)
+        .with_context(|| format!("cannot write output artifact {}", path.display()))
+}
+
+fn path_key(path: &Path) -> Result<std::path::PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir()
+            .context("cannot resolve output artifact path from the current directory")?
+            .join(path)
+    };
+    let Some(parent) = absolute.parent() else {
+        return Ok(absolute);
+    };
+    let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned());
+    Ok(absolute
+        .file_name()
+        .map_or(parent.clone(), |name| parent.join(name)))
 }
 
 /// Reserve and fault an estimated fresh output while the link computes its
@@ -475,14 +524,14 @@ fn remove_if_same_file(path: &Path, identity: FileIdentity) {
 /// is deleted after the parent process has been released. See the caller's
 /// join: this runs concurrently with symbol collection.
 pub fn open_output(path: &Path, transaction: &OutputTransaction) -> Result<(std::fs::File, bool)> {
-    open_output_mode(path, transaction, OutputMode::Executable)
+    open_output_mode(path, transaction, OutputMode::Executable, true)
 }
 
 pub fn open_regular_output(
     path: &Path,
     transaction: &OutputTransaction,
 ) -> Result<(std::fs::File, bool)> {
-    open_output_mode(path, transaction, OutputMode::Regular)
+    open_output_mode(path, transaction, OutputMode::Regular, true)
 }
 
 fn displaced_path(path: &Path) -> std::path::PathBuf {
@@ -508,6 +557,7 @@ fn open_output_mode(
     path: &Path,
     transaction: &OutputTransaction,
     mode: OutputMode,
+    reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
     // Relink fast path: REUSE the existing output inode. Its page cache is
     // already allocated, so the mapping faults in without page allocation
@@ -521,7 +571,8 @@ fn open_output_mode(
     // odd modes all fall back to the rename-aside + fresh-inode path.
     use std::os::unix::fs::MetadataExt;
     if let Ok(m) = std::fs::symlink_metadata(path) {
-        if m.is_file()
+        if reuse
+            && m.is_file()
             && (mode == OutputMode::Regular || m.mode() & 0o7777 == 0o755)
             && m.nlink() == 1
             && let Ok(f) = OpenOptions::new().read(true).write(true).open(path)
@@ -529,12 +580,15 @@ fn open_output_mode(
             transaction.track_opened(path, &f)?;
             return Ok((f, true));
         }
+        transaction.ensure_path_untracked(path)?;
         if !m.is_dir() {
             let tmp = displaced_path(path);
             std::fs::rename(path, &tmp)
                 .with_context(|| format!("cannot replace output file {}", path.display()))?;
             transaction.record_displaced(path, tmp);
         }
+    } else {
+        transaction.ensure_path_untracked(path)?;
     }
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(true);
@@ -555,12 +609,14 @@ fn open_output_mode(
     path: &Path,
     transaction: &OutputTransaction,
     _mode: OutputMode,
+    reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
-        if metadata.is_file()
+        if reuse
+            && metadata.is_file()
             && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
             && windows_single_link(&file)
@@ -568,12 +624,15 @@ fn open_output_mode(
             transaction.track_opened(path, &file)?;
             return Ok((file, true));
         }
+        transaction.ensure_path_untracked(path)?;
         if !metadata.is_dir() {
             let temporary = displaced_path(path);
             std::fs::rename(path, &temporary)
                 .with_context(|| format!("cannot replace output file {}", path.display()))?;
             transaction.record_displaced(path, temporary);
         }
+    } else {
+        transaction.ensure_path_untracked(path)?;
     }
     let file = OpenOptions::new()
         .read(true)
