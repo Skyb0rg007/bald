@@ -1,0 +1,176 @@
+//! Per-link Mach-O symbol-name interning.
+
+use hashbrown::HashTable;
+use rustc_hash::FxHasher;
+use std::hash::Hasher;
+use std::ops::Index;
+
+/// Identity of one symbol name within a Mach-O link.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NameId(u32);
+
+impl NameId {
+    #[inline]
+    pub fn from_usize(value: usize) -> Self {
+        debug_assert!(u32::try_from(value).is_ok());
+        Self(value as u32)
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<NameId>()];
+
+/// Owns each distinct Mach-O symbol name exactly once for the duration of a link.
+///
+/// The hash table stores compact IDs rather than another owned copy of each key.
+/// Resolving an ID is a direct vector index and interning does not allocate for an
+/// already-seen name.
+#[derive(Default)]
+pub struct NameTable {
+    names: Vec<Box<[u8]>>,
+    ids: HashTable<NameId>,
+}
+
+/// Flat object-symbol matrix used to resolve input symbol names without hashing.
+///
+/// `starts` has one entry per object plus a final end offset; all symbol IDs are
+/// contiguous. This replaces both repeated symbol-name hashing and one allocation
+/// per object's inner vector.
+#[derive(Default)]
+pub struct ObjectNames {
+    starts: Vec<usize>,
+    names: Vec<NameId>,
+}
+
+impl ObjectNames {
+    pub fn with_capacity(objects: usize, symbols: usize) -> Self {
+        Self {
+            starts: Vec::with_capacity(objects + 1),
+            names: Vec::with_capacity(symbols),
+        }
+    }
+
+    #[inline]
+    pub fn start_object(&mut self) {
+        self.starts.push(self.names.len());
+    }
+
+    #[inline]
+    pub fn push(&mut self, name: NameId) {
+        self.names.push(name);
+    }
+
+    #[inline]
+    pub fn finish(&mut self) {
+        self.starts.push(self.names.len());
+    }
+
+    #[inline]
+    pub fn get(&self, object: usize, symbol: usize) -> NameId {
+        debug_assert!(symbol < self.starts[object + 1] - self.starts[object]);
+        self.names[self.starts[object] + symbol]
+    }
+
+    #[inline]
+    pub fn object(&self, object: usize) -> &[NameId] {
+        &self.names[self.starts[object]..self.starts[object + 1]]
+    }
+}
+
+impl NameTable {
+    #[inline]
+    pub fn intern(&mut self, name: &[u8]) -> NameId {
+        let hash = name_hash(name);
+        if let Some(id) = self
+            .ids
+            .find(hash, |id| self.names[id.index()].as_ref() == name)
+        {
+            return *id;
+        }
+        let id = NameId::from_usize(self.names.len());
+        self.names.push(name.into());
+        let names = &self.names;
+        self.ids
+            .insert_unique(hash, id, |id| name_hash(&names[id.index()]));
+        id
+    }
+
+    #[inline]
+    pub fn find(&self, name: &[u8]) -> Option<NameId> {
+        self.ids
+            .find(name_hash(name), |id| {
+                self.names[id.index()].as_ref() == name
+            })
+            .copied()
+    }
+
+    #[inline]
+    pub fn get(&self, id: NameId) -> &[u8] {
+        &self.names[id.index()]
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
+impl Index<NameId> for NameTable {
+    type Output = [u8];
+
+    #[inline]
+    fn index(&self, id: NameId) -> &Self::Output {
+        self.get(id)
+    }
+}
+
+#[inline]
+fn name_hash(name: &[u8]) -> u64 {
+    let mut hasher = FxHasher::default();
+    hasher.write(name);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interns_each_name_once() {
+        let mut names = NameTable::default();
+        let foo = names.intern(b"_foo");
+        let bar = names.intern(b"_bar");
+        assert_eq!(foo, names.intern(b"_foo"));
+        assert_ne!(foo, bar);
+        assert_eq!(names.len(), 2);
+        assert_eq!(&names[bar], b"_bar");
+        assert_eq!(names.find(b"_foo"), Some(foo));
+        assert_eq!(names.find(b"_missing"), None);
+    }
+
+    #[test]
+    fn object_names_are_flat_and_directly_indexable() {
+        let mut object_names = ObjectNames::with_capacity(2, 3);
+        object_names.start_object();
+        object_names.push(NameId::from_usize(4));
+        object_names.push(NameId::from_usize(7));
+        object_names.start_object();
+        object_names.push(NameId::from_usize(9));
+        object_names.finish();
+        assert_eq!(
+            object_names.object(0),
+            &[NameId::from_usize(4), NameId::from_usize(7)]
+        );
+        assert_eq!(object_names.get(1, 0), NameId::from_usize(9));
+    }
+}

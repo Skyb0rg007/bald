@@ -5,46 +5,52 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_macho::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
 use bald_macho_core::{Arch, Def, ImportRef, import_ref_kind, is_tlvp_reloc};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, NameTable, ObjectNames};
 
-pub struct DiscoveryInputs<'a, 'names> {
+pub struct DiscoveryInputs<'a> {
     pub arch: Arch,
     pub has_dyld: bool,
     pub objects: &'a [MachoObject<'a>],
     pub live: Option<&'a [Vec<bool>]>,
-    pub globals: &'a FxHashMap<&'names [u8], Def>,
-    pub commons: &'a FxHashMap<&'names [u8], (u64, u32)>,
-    pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
+    pub names: &'a NameTable,
+    pub object_names: &'a ObjectNames,
+    pub globals: &'a FxHashMap<NameId, Def>,
+    pub commons: &'a FxHashMap<NameId, (u64, u32)>,
+    pub import_ordinal: &'a FxHashMap<NameId, i64>,
     pub flat_ok: bool,
 }
 
 pub struct Discovery {
-    pub stub_names: Vec<Vec<u8>>,
-    pub objc_stub_names: Vec<Vec<u8>>,
-    pub got_names: Vec<Vec<u8>>,
-    pub import_all: FxHashSet<Vec<u8>>,
-    pub local_got_names: Vec<Vec<u8>>,
+    pub stub_names: Vec<NameId>,
+    pub objc_stub_names: Vec<NameId>,
+    pub got_names: Vec<NameId>,
+    pub import_all: FxHashSet<NameId>,
+    pub local_got_names: Vec<NameId>,
     pub local_got_def: Vec<Option<Def>>,
-    pub pers_names: Vec<Vec<u8>>,
-    pub pers_idx: FxHashMap<Vec<u8>, usize>,
+    pub pers_names: Vec<NameId>,
+    pub pers_idx: FxHashMap<NameId, usize>,
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
-    pub tlvp_names: Vec<Vec<u8>>,
+    pub tlvp_names: Vec<NameId>,
     pub tlvp_local: Vec<Option<Def>>,
 }
 
-pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
+pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let DiscoveryInputs {
         arch,
         has_dyld,
         objects,
         live,
+        names,
+        object_names,
         globals,
         commons,
         import_ordinal,
         flat_ok,
     } = inputs;
-    let import_ord_of = |name: &[u8]| -> Option<i64> {
-        import_ordinal.get(name).copied().or(if flat_ok {
+    let name_id = |name: &[u8]| names.find(name).expect("Mach-O names were interned");
+    let import_ord_of = |name: NameId| -> Option<i64> {
+        import_ordinal.get(&name).copied().or(if flat_ok {
             Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)
         } else {
             None
@@ -56,23 +62,23 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
     // stub (which indirects through a GOT slot), a GOT_LOAD needs a GOT slot,
     // and a bare 64-bit pointer is bound in place. Each stub target also gets
     // a GOT slot (that is what the stub loads).
-    let mut stub_names: Vec<Vec<u8>> = Vec::new();
-    let mut stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
-    let mut objc_stub_names: Vec<Vec<u8>> = Vec::new();
-    let mut objc_stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
-    let mut got_names: Vec<Vec<u8>> = Vec::new();
-    let mut got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut stub_names: Vec<NameId> = Vec::new();
+    let mut stub_idx: FxHashMap<NameId, usize> = FxHashMap::default();
+    let mut objc_stub_names: Vec<NameId> = Vec::new();
+    let mut objc_stub_idx: FxHashMap<NameId, usize> = FxHashMap::default();
+    let mut got_names: Vec<NameId> = Vec::new();
+    let mut got_idx: FxHashMap<NameId, usize> = FxHashMap::default();
     // Every referenced import (any ref kind), for the apply pass to recognize.
-    let mut import_all: rustc_hash::FxHashSet<Vec<u8>> = rustc_hash::FxHashSet::default();
+    let mut import_all: rustc_hash::FxHashSet<NameId> = rustc_hash::FxHashSet::default();
     let add_got =
-        |name: &[u8], got_names: &mut Vec<Vec<u8>>, got_idx: &mut FxHashMap<Vec<u8>, usize>| {
-            if !got_idx.contains_key(name) {
-                got_idx.insert(name.to_vec(), got_names.len());
-                got_names.push(name.to_vec());
+        |name: NameId, got_names: &mut Vec<NameId>, got_idx: &mut FxHashMap<NameId, usize>| {
+            if let std::collections::hash_map::Entry::Vacant(slot) = got_idx.entry(name) {
+                slot.insert(got_names.len());
+                got_names.push(name);
             }
         };
     if has_dyld {
-        for obj in objects {
+        for (object_index, obj) in objects.iter().enumerate() {
             for sec in &obj.sections {
                 for r in &sec.relocs {
                     if !r.is_extern() {
@@ -82,8 +88,8 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                     if sym.is_defined_sect() {
                         continue;
                     }
-                    let name = obj.sym_name(sym);
-                    if commons.contains_key(name) {
+                    let name = object_names.get(object_index, r.symbolnum() as usize);
+                    if commons.contains_key(&name) {
                         continue; // a common is defined in __common, not imported
                     }
                     // Undefined HERE is not undefined in the link: another
@@ -97,31 +103,36 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                     // twice, N_SECT and N_UNDF, and dyld was asked to bind a
                     // name the image itself defines — which is why rustc could
                     // not load a bald-linked proc-macro dylib.
-                    if globals.contains_key(name) {
+                    if globals.contains_key(&name) {
                         continue;
                     }
                     if arch == Arch::Arm64
                         && r.r_type() == ARM64_RELOC_BRANCH26
-                        && name.starts_with(b"_objc_msgSend$")
-                        && import_ord_of(b"_objc_msgSend").is_some()
+                        && names[name].starts_with(b"_objc_msgSend$")
+                        && import_ord_of(name_id(b"_objc_msgSend")).is_some()
                     {
-                        if !objc_stub_idx.contains_key(name) {
-                            objc_stub_idx.insert(name.to_vec(), objc_stub_names.len());
-                            objc_stub_names.push(name.to_vec());
+                        if let std::collections::hash_map::Entry::Vacant(slot) =
+                            objc_stub_idx.entry(name)
+                        {
+                            slot.insert(objc_stub_names.len());
+                            objc_stub_names.push(name);
                         }
-                        import_all.insert(b"_objc_msgSend".to_vec());
-                        add_got(b"_objc_msgSend", &mut got_names, &mut got_idx);
+                        let msg_send = name_id(b"_objc_msgSend");
+                        import_all.insert(msg_send);
+                        add_got(msg_send, &mut got_names, &mut got_idx);
                         continue;
                     }
                     if import_ord_of(name).is_none() {
                         continue;
                     }
-                    import_all.insert(name.to_vec());
+                    import_all.insert(name);
                     match import_ref_kind(arch, r.r_type()) {
                         Some(ImportRef::Call) => {
-                            if !stub_idx.contains_key(name) {
-                                stub_idx.insert(name.to_vec(), stub_names.len());
-                                stub_names.push(name.to_vec());
+                            if let std::collections::hash_map::Entry::Vacant(slot) =
+                                stub_idx.entry(name)
+                            {
+                                slot.insert(stub_names.len());
+                                stub_names.push(name);
                             }
                             add_got(name, &mut got_names, &mut got_idx);
                         }
@@ -151,7 +162,7 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
     //
     // These slots hold an in-image address, so they are rebased, not bound,
     // and they carry INDIRECT_SYMBOL_LOCAL in the indirect symbol table.
-    let mut local_got_names: Vec<Vec<u8>> = Vec::new();
+    let mut local_got_names: Vec<NameId> = Vec::new();
     // The defining object for a slot whose symbol is not global — the same
     // problem the TLVP table has, and the same remedy. An "external"
     // relocation only means r_symbolnum indexes the symbol table; the symbol
@@ -160,7 +171,7 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
     // those at zero, which is a null pointer in a table whose whole purpose
     // is to be dereferenced.
     let mut local_got_def: Vec<Option<Def>> = Vec::new();
-    let mut local_got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut local_got_idx: FxHashMap<NameId, usize> = FxHashMap::default();
     for (oi, obj) in objects.iter().enumerate() {
         for sec in &obj.sections {
             for r in &sec.relocs {
@@ -187,9 +198,9 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                     continue;
                 }
                 let sym = &obj.symbols[r.symbolnum() as usize];
-                let name = obj.sym_name(sym);
+                let name = object_names.get(oi, r.symbolnum() as usize);
                 // Anything that is (or will be) an import keeps the import GOT.
-                if import_all.contains(name) {
+                if import_all.contains(&name) {
                     continue;
                 }
                 // Defined here — in one of this object's sections, resolved to
@@ -210,8 +221,8 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                 // assigned yet; the slot is filled later from `globals`, which
                 // has the allocated address by then.
                 if !sym.is_defined_sect()
-                    && !commons.contains_key(name)
-                    && !globals.contains_key(name)
+                    && !commons.contains_key(&name)
+                    && !globals.contains_key(&name)
                 {
                     continue;
                 }
@@ -220,13 +231,13 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                     sect: obj.sym_sect[r.symbolnum() as usize] as usize,
                     value: sym.n_value,
                 });
-                match local_got_idx.get(name) {
+                match local_got_idx.get(&name) {
                     // Seen only as undefined so far; take the definition.
                     Some(&n) if local_got_def[n].is_none() => local_got_def[n] = def,
                     Some(_) => {}
                     None => {
-                        local_got_idx.insert(name.to_vec(), local_got_names.len());
-                        local_got_names.push(name.to_vec());
+                        local_got_idx.insert(name, local_got_names.len());
+                        local_got_names.push(name);
                         local_got_def.push(def);
                     }
                 }
@@ -237,8 +248,8 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
     // Compact-unwind personalities (e.g. ___gxx_personality_v0) are referenced
     // through the GOT; discover them and assign a 1-based index. LSDAs are
     // local sections, resolved later.
-    let mut pers_names: Vec<Vec<u8>> = Vec::new();
-    let mut pers_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut pers_names: Vec<NameId> = Vec::new();
+    let mut pers_idx: FxHashMap<NameId, usize> = FxHashMap::default();
     let mut cu_entry_count = 0usize;
     let mut cu_lsda_count = 0usize;
     for (oi, obj) in objects.iter().enumerate() {
@@ -300,15 +311,15 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                     // personality field: a personality function referenced
                     // through the GOT (imported, or flat for a dylib).
                     let sym = &obj.symbols[r.symbolnum() as usize];
-                    let name = obj.sym_name(sym);
-                    if !has_dyld || pers_idx.contains_key(name) {
+                    let name = object_names.get(oi, r.symbolnum() as usize);
+                    if !has_dyld || pers_idx.contains_key(&name) {
                         continue;
                     }
                     if import_ord_of(name).is_some() {
-                        pers_idx.insert(name.to_vec(), pers_names.len());
-                        pers_names.push(name.to_vec());
+                        pers_idx.insert(name, pers_names.len());
+                        pers_names.push(name);
                         add_got(name, &mut got_names, &mut got_idx);
-                    } else if sym.is_defined_sect() || globals.contains_key(name) {
+                    } else if sym.is_defined_sect() || globals.contains_key(&name) {
                         // Defined in this image rather than imported, which is
                         // where every Rust link lands: _rust_eh_personality
                         // comes out of libstd, not a dylib. Requiring an import
@@ -318,11 +329,13 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
                         // fails phase 1 outright ("failed to initiate panic,
                         // error 3"). The array holds image offsets of pointer
                         // slots, so a local definition still needs one.
-                        pers_idx.insert(name.to_vec(), pers_names.len());
-                        pers_names.push(name.to_vec());
-                        if !local_got_idx.contains_key(name) {
-                            local_got_idx.insert(name.to_vec(), local_got_names.len());
-                            local_got_names.push(name.to_vec());
+                        pers_idx.insert(name, pers_names.len());
+                        pers_names.push(name);
+                        if let std::collections::hash_map::Entry::Vacant(slot) =
+                            local_got_idx.entry(name)
+                        {
+                            slot.insert(local_got_names.len());
+                            local_got_names.push(name);
                             local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
                                 obj: oi,
                                 sect: obj.sym_sect[r.symbolnum() as usize] as usize,
@@ -347,28 +360,28 @@ pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
     // alongside the name: here is the last point at which a local symbol's
     // identity is unambiguous. A local is only ever referenced from the object
     // that defines it, so the referencing object is the defining one.
-    let mut tlvp_names: Vec<Vec<u8>> = Vec::new();
+    let mut tlvp_names: Vec<NameId> = Vec::new();
     let mut tlvp_local: Vec<Option<Def>> = Vec::new();
-    let mut tlvp_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut tlvp_idx: FxHashMap<NameId, usize> = FxHashMap::default();
     if has_dyld {
         for (oi, obj) in objects.iter().enumerate() {
             for sec in &obj.sections {
                 for r in &sec.relocs {
                     if r.is_extern() && is_tlvp_reloc(arch, r.r_type()) {
                         let sym = &obj.symbols[r.symbolnum() as usize];
-                        let name = obj.sym_name(sym);
+                        let name = object_names.get(oi, r.symbolnum() as usize);
                         let def = sym.is_defined_sect().then(|| Def::Section {
                             obj: oi,
                             sect: obj.sym_sect[r.symbolnum() as usize] as usize,
                             value: sym.n_value,
                         });
-                        match tlvp_idx.get(name) {
+                        match tlvp_idx.get(&name) {
                             // Seen only as undefined so far; take the definition.
                             Some(&n) if tlvp_local[n].is_none() => tlvp_local[n] = def,
                             Some(_) => {}
                             None => {
-                                tlvp_idx.insert(name.to_vec(), tlvp_names.len());
-                                tlvp_names.push(name.to_vec());
+                                tlvp_idx.insert(name, tlvp_names.len());
+                                tlvp_names.push(name);
                                 tlvp_local.push(def);
                             }
                         }

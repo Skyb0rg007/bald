@@ -45,6 +45,8 @@ pub fn link(
         base,
         has_dyld,
         weak_dylib,
+        names,
+        object_names,
         import_ordinal,
         flat_ok,
         objects,
@@ -53,23 +55,12 @@ pub fn link(
         live,
         mut out_secs,
         placements,
-        globals: owned_globals,
-        commons: owned_commons,
-        alias_common_targets: owned_alias_common_targets,
+        globals,
+        commons,
+        alias_common_targets,
         weak_imports,
     } = prepare(opts, objects, dylibs, weak_dylibs, phase)?;
-    let mut globals: FxHashMap<&[u8], Def> = owned_globals
-        .iter()
-        .map(|(name, &definition)| (name.as_slice(), definition))
-        .collect();
-    let commons: FxHashMap<&[u8], (u64, u32)> = owned_commons
-        .iter()
-        .map(|(name, &shape)| (name.as_slice(), shape))
-        .collect();
-    let alias_common_targets: FxHashMap<&[u8], &[u8]> = owned_alias_common_targets
-        .iter()
-        .map(|(alias, target)| (alias.as_slice(), target.as_slice()))
-        .collect();
+    let mut globals = globals;
     let Discovery {
         stub_names,
         objc_stub_names,
@@ -88,6 +79,8 @@ pub fn link(
         has_dyld,
         objects: &objects,
         live: live.as_deref(),
+        names: &names,
+        object_names: &object_names,
         globals: &globals,
         commons: &commons,
         import_ordinal: &import_ordinal,
@@ -96,6 +89,7 @@ pub fn link(
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         opts,
         out_secs: &mut out_secs,
+        names: &names,
         tlvp_names: &tlvp_names,
         objc_stub_names: &objc_stub_names,
         stub_names: &stub_names,
@@ -144,6 +138,7 @@ pub fn link(
         text_out: &text_out,
         data_out: &data_out,
         synthetic: &synthetic,
+        names: &names,
         stub_names: &stub_names,
         objc_stub_names: &objc_stub_names,
         got_names: &got_names,
@@ -171,6 +166,7 @@ pub fn link(
         opts,
         objects: &objects,
         placements: &placements,
+        names: &names,
         globals: &globals,
         import_ordinal: &import_ordinal,
         flat_ok,
@@ -193,6 +189,8 @@ pub fn link(
             output,
             opts,
             phase,
+            names: &names,
+            object_names: &object_names,
             objects: &objects,
             dylibs: &dylibs,
             placements: &placements,

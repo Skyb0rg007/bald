@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use bald_macho::RelocationInfo;
 use bald_macho_core::{Def, OutSec, Placement};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, ObjectNames};
 use rustc_hash::FxHashMap;
 
 pub fn final_addr(
@@ -69,7 +70,8 @@ pub fn reloc_target(
     out_secs: &[OutSec],
     placements: &[Vec<Option<Placement>>],
     objects: &[MachoObject],
-    globals: &FxHashMap<&[u8], Def>,
+    object_names: &ObjectNames,
+    globals: &FxHashMap<NameId, Def>,
     obj: &MachoObject,
     r: RelocationInfo,
 ) -> Result<u64> {
@@ -79,7 +81,7 @@ pub fn reloc_target(
         if sym.is_defined_sect() {
             if sym.is_weak_def()
                 && sym.is_ext()
-                && let Some(&def) = globals.get(obj.sym_name(sym))
+                && let Some(&def) = globals.get(&object_names.get(oi, r.symbolnum() as usize))
             {
                 return Ok(final_addr(out_secs, placements, objects, def));
             }
@@ -90,13 +92,13 @@ pub fn reloc_target(
             };
             return Ok(final_addr(out_secs, placements, objects, def));
         }
-        let name = obj.sym_name(sym);
-        match globals.get(name) {
+        let name = object_names.get(oi, r.symbolnum() as usize);
+        match globals.get(&name) {
             Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
             None => bail!(
                 "{}: undefined symbol {}",
                 obj.name,
-                String::from_utf8_lossy(name)
+                String::from_utf8_lossy(obj.sym_name(sym))
             ),
         }
     } else {

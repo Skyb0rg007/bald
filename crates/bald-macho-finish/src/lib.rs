@@ -8,17 +8,18 @@ use bald_macho_finish_dyld::{
 use bald_macho_finish_emit::{EmitConfig, EmitContext, EmitImage, EmitInput, EmitSymbols, emit};
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
 use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
-pub struct FinishInput<'a, 'names> {
-    pub context: FinishContext<'a, 'names>,
+pub struct FinishInput<'a> {
+    pub context: FinishContext<'a>,
     pub config: FinishConfig,
     pub fixups: FinishFixups,
     pub image: FinishImage,
 }
 
-pub struct FinishContext<'a, 'names> {
+pub struct FinishContext<'a> {
     pub output: &'a Path,
     pub opts: &'a MachoOpts<'a>,
     pub phase: &'a mut dyn FnMut(&str),
@@ -26,14 +27,16 @@ pub struct FinishContext<'a, 'names> {
     pub dylibs: &'a [MachoDylib],
     pub placements: &'a [Vec<Option<Placement>>],
     pub folds: &'a bald_macho_atoms::Folds,
-    pub globals: &'a FxHashMap<&'names [u8], Def>,
-    pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
-    pub weak_imports: &'a FxHashSet<Vec<u8>>,
-    pub local_got_names: &'a [Vec<u8>],
-    pub tlvp_names: &'a [Vec<u8>],
-    pub pers_idx: &'a FxHashMap<Vec<u8>, usize>,
-    pub stub_names: &'a [Vec<u8>],
-    pub got_names: &'a [Vec<u8>],
+    pub names: &'a NameTable,
+    pub object_names: &'a ObjectNames,
+    pub globals: &'a FxHashMap<NameId, Def>,
+    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub weak_imports: &'a FxHashSet<NameId>,
+    pub local_got_names: &'a [NameId],
+    pub tlvp_names: &'a [NameId],
+    pub pers_idx: &'a FxHashMap<NameId, usize>,
+    pub stub_names: &'a [NameId],
+    pub got_names: &'a [NameId],
 }
 
 pub struct FinishConfig {
@@ -54,10 +57,10 @@ pub struct FinishConfig {
 
 pub struct FinishFixups {
     pub imports: Imports,
-    pub common_syms: Vec<(Vec<u8>, u64, u8)>,
+    pub common_syms: Vec<(NameId, u64, u8)>,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
-    pub tlvp_imports: Vec<(usize, Vec<u8>)>,
+    pub tlvp_imports: Vec<(usize, NameId)>,
     pub tlvp_sec: Option<usize>,
     pub unwind_sec: Option<usize>,
     pub stubs_sec: Option<usize>,
@@ -82,7 +85,7 @@ pub struct FinishImage {
     pub linkedit_fileoff: u64,
 }
 
-pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
+pub fn finish(input: FinishInput<'_>) -> Result<()> {
     let FinishInput {
         context,
         config,
@@ -96,6 +99,7 @@ pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
         placements: context.placements,
         objects: context.objects,
         folds: context.folds,
+        object_names: context.object_names,
         globals: context.globals,
         imports: &fixups.imports,
         arch: config.arch,
@@ -109,6 +113,7 @@ pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
         placements: context.placements,
         objects: context.objects,
         imports: &fixups.imports,
+        object_names: context.object_names,
         personality_indices: context.pers_idx,
         unwind_section: fixups.unwind_sec,
         base: config.base,
@@ -119,6 +124,8 @@ pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
         context: DyldContext {
             objects: context.objects,
             placements: context.placements,
+            names: context.names,
+            object_names: context.object_names,
             globals: context.globals,
             import_ordinals: context.import_ordinal,
             weak_imports: context.weak_imports,
@@ -165,6 +172,8 @@ pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
                 objects: context.objects,
                 dylibs: context.dylibs,
                 placements: context.placements,
+                names: context.names,
+                object_names: context.object_names,
                 globals: context.globals,
             },
             symbols: EmitSymbols {

@@ -6,30 +6,33 @@ use bald_macho::{
 };
 use bald_macho_core::{Arch, Def, Imports, OutSec, Placement};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{
     RelocContext, apply_optimization_hints_arm64, apply_relocs_arm64, apply_relocs_x86_64,
 };
 use rustc_hash::FxHashMap;
 
-pub struct RelocateInput<'a, 'names> {
+pub struct RelocateInput<'a> {
     pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
     pub objects: &'a [MachoObject<'a>],
     pub folds: &'a bald_macho_atoms::Folds,
-    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub object_names: &'a ObjectNames,
+    pub globals: &'a FxHashMap<NameId, Def>,
     pub imports: &'a Imports,
     pub arch: Arch,
     pub optimize_hints: bool,
 }
 
-pub fn relocate(input: RelocateInput<'_, '_>) -> Result<()> {
+pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
     let RelocateInput {
         output,
         sections,
         placements,
         objects,
         folds,
+        object_names,
         globals,
         imports,
         arch,
@@ -63,6 +66,7 @@ pub fn relocate(input: RelocateInput<'_, '_>) -> Result<()> {
             out_secs: sections,
             placements,
             objects,
+            object_names,
             globals,
             imports,
         };
@@ -161,7 +165,8 @@ pub struct UnwindInput<'a> {
     pub placements: &'a [Vec<Option<Placement>>],
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
-    pub personality_indices: &'a FxHashMap<Vec<u8>, usize>,
+    pub object_names: &'a ObjectNames,
+    pub personality_indices: &'a FxHashMap<NameId, usize>,
     pub unwind_section: Option<usize>,
     pub base: u64,
 }
@@ -173,6 +178,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
         placements,
         objects,
         imports,
+        object_names,
         personality_indices,
         unwind_section,
         base,
@@ -201,6 +207,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
             placements,
             objects,
             imports,
+            object_names,
             personality_indices,
             fde_offsets: &fde_offsets,
             base,

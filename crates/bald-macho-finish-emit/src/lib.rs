@@ -10,27 +10,30 @@ use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest, write_executable};
 use bald_macho_map::{MapInputs, render_map};
+use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
-pub struct EmitContext<'a, 'names> {
+pub struct EmitContext<'a> {
     pub output: &'a Path,
     pub options: &'a MachoOpts<'a>,
     pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub names: &'a NameTable,
+    pub object_names: &'a ObjectNames,
+    pub globals: &'a FxHashMap<NameId, Def>,
 }
 
 pub struct EmitSymbols<'a> {
     pub dyld: DyldBlobs,
-    pub common: &'a [(Vec<u8>, u64, u8)],
-    pub local_got_names: &'a [Vec<u8>],
-    pub tlvp_names: &'a [Vec<u8>],
-    pub tlvp_imports: &'a [(usize, Vec<u8>)],
-    pub stub_names: &'a [Vec<u8>],
-    pub got_names: &'a [Vec<u8>],
+    pub common: &'a [(NameId, u64, u8)],
+    pub local_got_names: &'a [NameId],
+    pub tlvp_names: &'a [NameId],
+    pub tlvp_imports: &'a [(usize, NameId)],
+    pub stub_names: &'a [NameId],
+    pub got_names: &'a [NameId],
     pub tlvp_section: Option<usize>,
     pub stubs_section: Option<usize>,
     pub got_section: Option<usize>,
@@ -64,14 +67,14 @@ pub struct EmitConfig {
     pub weak_dylibs: Vec<bool>,
 }
 
-pub struct EmitInput<'a, 'names> {
-    pub context: EmitContext<'a, 'names>,
+pub struct EmitInput<'a> {
+    pub context: EmitContext<'a>,
     pub symbols: EmitSymbols<'a>,
     pub image: EmitImage,
     pub config: EmitConfig,
 }
 
-pub fn emit(input: EmitInput<'_, '_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
+pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<()> {
     let EmitInput {
         context:
             EmitContext {
@@ -80,6 +83,8 @@ pub fn emit(input: EmitInput<'_, '_>, phase: &mut dyn FnMut(&str)) -> Result<()>
                 objects,
                 dylibs,
                 placements,
+                names,
+                object_names,
                 globals,
             },
         symbols:
@@ -145,6 +150,8 @@ pub fn emit(input: EmitInput<'_, '_>, phase: &mut dyn FnMut(&str)) -> Result<()>
         sec_order: &section_order,
         placements,
         objects,
+        names,
+        object_names,
         common_syms: common,
         import_syms: &import_symbols,
         import_ordinal: &import_ordinals,
@@ -167,6 +174,7 @@ pub fn emit(input: EmitInput<'_, '_>, phase: &mut dyn FnMut(&str)) -> Result<()>
             out_secs: &sections,
             sec_order: &section_order,
             placements,
+            names,
             common_syms: common,
         });
         std::fs::write(path, map).map_err(|error| {
@@ -300,12 +308,12 @@ pub fn emit(input: EmitInput<'_, '_>, phase: &mut dyn FnMut(&str)) -> Result<()>
 }
 
 struct IndirectInputs<'a> {
-    import_index: &'a FxHashMap<Vec<u8>, u32>,
-    stub_names: &'a [Vec<u8>],
-    got_names: &'a [Vec<u8>],
-    local_got_names: &'a [Vec<u8>],
-    tlvp_names: &'a [Vec<u8>],
-    tlvp_imports: &'a [(usize, Vec<u8>)],
+    import_index: &'a FxHashMap<NameId, u32>,
+    stub_names: &'a [NameId],
+    got_names: &'a [NameId],
+    local_got_names: &'a [NameId],
+    tlvp_names: &'a [NameId],
+    tlvp_imports: &'a [(usize, NameId)],
     stubs_section: Option<usize>,
     got_section: Option<usize>,
     tlvp_section: Option<usize>,
@@ -335,15 +343,12 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Vec<u32> {
         ));
     }
     if tlvp_section.is_some() {
-        let imported: FxHashMap<usize, &Vec<u8>> = tlvp_imports
+        let imported: FxHashMap<usize, NameId> = tlvp_imports
             .iter()
-            .map(|(index, name)| (*index, name))
+            .map(|(index, name)| (*index, *name))
             .collect();
         for index in 0..tlvp_names.len() {
-            match imported
-                .get(&index)
-                .and_then(|name| import_index.get(*name))
-            {
+            match imported.get(&index).and_then(|name| import_index.get(name)) {
                 Some(&symbol) => indirect.push(symbol),
                 None => indirect.push(INDIRECT_SYMBOL_LOCAL),
             }

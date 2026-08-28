@@ -11,6 +11,7 @@ use bald_macho::{
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, OutSec, Placement, matches_symbol_pattern};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, NameTable, ObjectNames};
 
 /// One offset per distinct name in the string table.
 #[derive(Default)]
@@ -58,15 +59,17 @@ fn intern_hashed(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8], h
     offset
 }
 
-pub struct SymtabInputs<'a, 'names> {
+pub struct SymtabInputs<'a> {
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [usize],
     pub placements: &'a [Vec<Option<Placement>>],
     pub objects: &'a [MachoObject<'a>],
-    pub common_syms: &'a [(Vec<u8>, u64, u8)],
-    pub import_syms: &'a [Vec<u8>],
-    pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
-    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub names: &'a NameTable,
+    pub object_names: &'a ObjectNames,
+    pub common_syms: &'a [(NameId, u64, u8)],
+    pub import_syms: &'a [NameId],
+    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub globals: &'a FxHashMap<NameId, Def>,
     pub dylib: bool,
     pub base: u64,
     pub discard_locals: bool,
@@ -85,12 +88,12 @@ pub struct SymtabInputs<'a, 'names> {
 pub struct BuiltSymtab {
     pub nlists: Vec<Nlist64>,
     pub strtab: Vec<u8>,
-    pub import_index: FxHashMap<Vec<u8>, u32>,
+    pub import_index: FxHashMap<NameId, u32>,
     pub nlocal: u32,
     pub ndef: u32,
 }
 
-pub fn build_symtab(input: &SymtabInputs<'_, '_>) -> BuiltSymtab {
+pub fn build_symtab(input: &SymtabInputs<'_>) -> BuiltSymtab {
     let mut builder = SymtabBuilder::new();
     let header_name: &[u8] = if input.dylib {
         b"__mh_dylib_header"
@@ -119,7 +122,7 @@ pub fn build_symtab(input: &SymtabInputs<'_, '_>) -> BuiltSymtab {
     }
     builder.write_aliases(input.aliases);
     let ndef = builder.nlists.len() as u32 - nlocal;
-    let import_index = builder.write_imports(input.import_syms, input.import_ordinal);
+    let import_index = builder.write_imports(input.import_syms, input.import_ordinal, input.names);
 
     BuiltSymtab {
         nlists: builder.nlists,
@@ -158,7 +161,7 @@ impl<'data> SymtabBuilder<'data> {
         });
     }
 
-    fn write_debug_map<'names>(&mut self, input: &SymtabInputs<'data, 'names>) {
+    fn write_debug_map(&mut self, input: &SymtabInputs<'data>) {
         if !input.debug_map || input.discard_locals {
             return;
         }
@@ -176,9 +179,9 @@ impl<'data> SymtabBuilder<'data> {
         }
     }
 
-    fn forward_debug_map<'names>(
+    fn forward_debug_map(
         &mut self,
-        input: &SymtabInputs<'data, 'names>,
+        input: &SymtabInputs<'data>,
         object_index: usize,
         object: &'data MachoObject,
     ) {
@@ -203,9 +206,9 @@ impl<'data> SymtabBuilder<'data> {
         }
     }
 
-    fn write_debug_object<'names>(
+    fn write_debug_object(
         &mut self,
-        input: &SymtabInputs<'data, 'names>,
+        input: &SymtabInputs<'data>,
         object_index: usize,
         object: &'data MachoObject,
         object_cwd: Option<&std::path::Path>,
@@ -253,9 +256,9 @@ impl<'data> SymtabBuilder<'data> {
         self.push_symbol(b"", N_SO, 1, 0);
     }
 
-    fn write_debug_section<'names>(
+    fn write_debug_section(
         &mut self,
-        input: &SymtabInputs<'data, 'names>,
+        input: &SymtabInputs<'data>,
         object_index: usize,
         object: &'data MachoObject,
         section_index: usize,
@@ -293,7 +296,7 @@ impl<'data> SymtabBuilder<'data> {
         }
     }
 
-    fn write_local_symbols<'names>(&mut self, input: &SymtabInputs<'data, 'names>) {
+    fn write_local_symbols(&mut self, input: &SymtabInputs<'data>) {
         if input.discard_locals {
             return;
         }
@@ -328,7 +331,7 @@ impl<'data> SymtabBuilder<'data> {
         }
     }
 
-    fn write_defined_symbols<'names>(&mut self, input: &SymtabInputs<'data, 'names>) {
+    fn write_defined_symbols(&mut self, input: &SymtabInputs<'data>) {
         for (object_index, object) in input.objects.iter().enumerate() {
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
@@ -337,7 +340,9 @@ impl<'data> SymtabBuilder<'data> {
                 let section_index = object.sym_sect[symbol_index] as usize;
                 if symbol.is_weak_def()
                     && !matches!(
-                        input.globals.get(object.sym_name(symbol)),
+                        input
+                            .globals
+                            .get(&input.object_names.get(object_index, symbol_index)),
                         Some(&Def::Section { obj, sect, value })
                             if obj == object_index
                                 && sect == section_index
@@ -367,11 +372,11 @@ impl<'data> SymtabBuilder<'data> {
         }
     }
 
-    fn write_common_symbols<'names>(&mut self, input: &SymtabInputs<'data, 'names>) {
+    fn write_common_symbols(&mut self, input: &SymtabInputs<'data>) {
         for (name, address, section) in input.common_syms {
-            self.defined_at
-                .insert(name.as_slice(), (*section, *address));
-            self.push_symbol(name, N_SECT | N_EXT, *section, *address);
+            let bytes = &input.names[*name];
+            self.defined_at.insert(bytes, (*section, *address));
+            self.push_symbol(bytes, N_SECT | N_EXT, *section, *address);
         }
     }
 
@@ -411,19 +416,21 @@ impl<'data> SymtabBuilder<'data> {
 
     fn write_imports(
         &mut self,
-        imports: &[Vec<u8>],
-        import_ordinals: &FxHashMap<Vec<u8>, i64>,
-    ) -> FxHashMap<Vec<u8>, u32> {
+        imports: &[NameId],
+        import_ordinals: &FxHashMap<NameId, i64>,
+        names: &NameTable,
+    ) -> FxHashMap<NameId, u32> {
         let mut import_index = FxHashMap::default();
-        for name in imports {
+        for &name in imports {
+            let bytes = &names[name];
             let n_strx = self.strtab.len() as u32;
-            self.strtab.extend_from_slice(name);
+            self.strtab.extend_from_slice(bytes);
             self.strtab.push(0);
-            let ordinal = match import_ordinals.get(name).copied().unwrap_or(0) {
+            let ordinal = match import_ordinals.get(&name).copied().unwrap_or(0) {
                 value if value >= 1 => value as u16,
                 _ => 0xfe,
             };
-            import_index.insert(name.clone(), self.nlists.len() as u32);
+            import_index.insert(name, self.nlists.len() as u32);
             self.nlists.push(Nlist64 {
                 n_strx,
                 n_type: N_UNDF | N_EXT,
@@ -436,7 +443,7 @@ impl<'data> SymtabBuilder<'data> {
     }
 }
 
-fn output_section_number(input: &SymtabInputs<'_, '_>, output_section: usize) -> u8 {
+fn output_section_number(input: &SymtabInputs<'_>, output_section: usize) -> u8 {
     out_sec_number(input.sec_order, output_section) as u8
 }
 
@@ -444,7 +451,7 @@ fn is_temporary_name(name: &[u8]) -> bool {
     name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l")
 }
 
-fn is_exported(input: &SymtabInputs<'_, '_>, name: &[u8]) -> bool {
+fn is_exported(input: &SymtabInputs<'_>, name: &[u8]) -> bool {
     if input
         .unexported
         .is_some_and(|patterns| matches_symbol_pattern(name, patterns))
@@ -457,7 +464,7 @@ fn is_exported(input: &SymtabInputs<'_, '_>, name: &[u8]) -> bool {
 }
 
 fn translate_input_address(
-    input: &SymtabInputs<'_, '_>,
+    input: &SymtabInputs<'_>,
     object_index: usize,
     value: u64,
 ) -> Option<(u8, u64)> {

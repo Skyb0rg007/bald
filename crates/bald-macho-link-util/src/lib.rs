@@ -5,6 +5,7 @@ use bald_macho::{
 use bald_macho_core::{OutSec, Placement, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
@@ -97,7 +98,8 @@ pub struct RebaseInputs<'a> {
     pub out_sections: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
     pub objects: &'a [MachoObject<'a>],
-    pub imports: &'a FxHashMap<Vec<u8>, i64>,
+    pub object_names: &'a ObjectNames,
+    pub imports: &'a FxHashMap<NameId, i64>,
     pub text_segment_index: u8,
     pub data_segments: &'a [SegOut],
     pub image_base: u64,
@@ -109,6 +111,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
         out_sections,
         placements,
         objects,
+        object_names,
         imports,
         text_segment_index,
         data_segments,
@@ -171,7 +174,8 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         .unwrap_or(0);
                     bald_macho_chained::decode_auth(f).0
                 });
-                if reloc_is_import(obj, *r, imports) {
+                let name = object_names.get(oi, r.symbolnum() as usize);
+                if reloc_is_import(obj, *r, name, imports) {
                     continue; // bound, not rebased
                 }
                 let field_addr = out_addr + r.r_address as u64;
@@ -207,15 +211,28 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
 
 /// Collect direct 64-bit pointer imports (a UNSIGNED reloc to a dylib symbol):
 /// dyld binds the pointer in place. Returns one Bind per such location.
-pub fn collect_direct_binds(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    imports: &FxHashMap<Vec<u8>, i64>,
-    text_seg_idx: u8,
-    data_segs: &[SegOut],
-    weak: &FxHashSet<Vec<u8>>,
-) -> Result<Vec<Bind>> {
+pub struct DirectBindInputs<'a> {
+    pub out_sections: &'a [OutSec],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub objects: &'a [MachoObject<'a>],
+    pub object_names: &'a ObjectNames,
+    pub imports: &'a FxHashMap<NameId, i64>,
+    pub text_segment_index: u8,
+    pub data_segments: &'a [SegOut],
+    pub weak_imports: &'a FxHashSet<NameId>,
+}
+
+pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
+    let &DirectBindInputs {
+        out_sections: out_secs,
+        placements,
+        objects,
+        object_names,
+        imports,
+        text_segment_index: text_seg_idx,
+        data_segments: data_segs,
+        weak_imports: weak,
+    } = input;
     let mut binds = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
@@ -251,7 +268,8 @@ pub fn collect_direct_binds(
                         .unwrap_or(0);
                     bald_macho_chained::decode_auth(f)
                 });
-                let Some(ord) = import_ord(obj, *r, imports) else {
+                let name = object_names.get(oi, r.symbolnum() as usize);
+                let Some(ord) = import_ord(obj, *r, name, imports) else {
                     continue;
                 };
                 // Mach-O UNSIGNED relocations carry their addend IMPLICITLY, in
@@ -295,7 +313,7 @@ pub fn collect_direct_binds(
                     dylib_ordinal: ord,
                     name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
                     addend,
-                    weak: weak.contains(obj.sym_name(&obj.symbols[r.symbolnum() as usize])),
+                    weak: weak.contains(&name),
                     auth: auth_and_addend.map(|(auth, _)| auth),
                 });
             }

@@ -6,25 +6,27 @@ use bald_macho::{
     S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
 use bald_macho_core::{MachoOpts, OutSec, align_up};
+use bald_macho_names::{NameId, NameTable};
 
 pub const OBJC_STUB_SIZE: usize = 32;
 
-pub struct SyntheticRequest<'a, 'names> {
+pub struct SyntheticRequest<'a> {
     pub opts: &'a MachoOpts<'a>,
     pub out_secs: &'a mut Vec<OutSec>,
-    pub tlvp_names: &'a [Vec<u8>],
-    pub objc_stub_names: &'a [Vec<u8>],
-    pub stub_names: &'a [Vec<u8>],
-    pub got_names: &'a [Vec<u8>],
-    pub local_got_names: &'a [Vec<u8>],
-    pub commons: &'a FxHashMap<&'names [u8], (u64, u32)>,
+    pub names: &'a NameTable,
+    pub tlvp_names: &'a [NameId],
+    pub objc_stub_names: &'a [NameId],
+    pub stub_names: &'a [NameId],
+    pub got_names: &'a [NameId],
+    pub local_got_names: &'a [NameId],
+    pub commons: &'a FxHashMap<NameId, (u64, u32)>,
     pub stub_size: usize,
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
     pub personality_count: usize,
 }
 
-pub struct SyntheticSections<'names> {
+pub struct SyntheticSections {
     pub tlvp: Option<usize>,
     pub sectcreate: Vec<usize>,
     pub init: Option<usize>,
@@ -38,13 +40,14 @@ pub struct SyntheticSections<'names> {
     pub stubs: Option<usize>,
     pub got: Option<usize>,
     pub common: Option<usize>,
-    pub common_layout: Vec<(&'names [u8], u64)>,
+    pub common_layout: Vec<(NameId, u64)>,
 }
 
-pub fn add<'names>(request: SyntheticRequest<'_, 'names>) -> SyntheticSections<'names> {
+pub fn add(request: SyntheticRequest<'_>) -> SyntheticSections {
     let SyntheticRequest {
         opts,
         out_secs,
+        names,
         tlvp_names,
         objc_stub_names,
         stub_names,
@@ -131,7 +134,7 @@ pub fn add<'names>(request: SyntheticRequest<'_, 'names>) -> SyntheticSections<'
     );
     let objc_methname_size = objc_stub_names
         .iter()
-        .map(|name| name.len() - b"_objc_msgSend$".len() + 1)
+        .map(|&name| names[name].len() - b"_objc_msgSend$".len() + 1)
         .sum::<usize>();
     let (
         (objc_methname, objc_methname_base),
@@ -202,7 +205,7 @@ pub fn add<'names>(request: SyntheticRequest<'_, 'names>) -> SyntheticSections<'
             parts: Vec::new(),
         },
     );
-    let (common, common_layout) = add_common(out_secs, commons);
+    let (common, common_layout) = add_common(out_secs, commons, names);
     SyntheticSections {
         tlvp,
         sectcreate,
@@ -262,20 +265,21 @@ fn append_objc(
     (Some(out_secs.len() - 1), 0)
 }
 
-fn add_common<'names>(
+fn add_common(
     out_secs: &mut Vec<OutSec>,
-    commons: &FxHashMap<&'names [u8], (u64, u32)>,
-) -> (Option<usize>, Vec<(&'names [u8], u64)>) {
+    commons: &FxHashMap<NameId, (u64, u32)>,
+    names: &NameTable,
+) -> (Option<usize>, Vec<(NameId, u64)>) {
     if commons.is_empty() {
         return (None, Vec::new());
     }
-    let mut names: Vec<&[u8]> = commons.keys().copied().collect();
-    names.sort();
+    let mut ids: Vec<NameId> = commons.keys().copied().collect();
+    ids.sort_by(|&left, &right| names[left].cmp(&names[right]));
     let mut size = 0u64;
     let mut max_align = 3u32;
-    let mut layout = Vec::with_capacity(names.len());
-    for name in names {
-        let (symbol_size, align_pow2) = commons[name];
+    let mut layout = Vec::with_capacity(ids.len());
+    for name in ids {
+        let (symbol_size, align_pow2) = commons[&name];
         max_align = max_align.max(align_pow2);
         size = align_up(size, 1u64 << align_pow2);
         layout.push((name, size));

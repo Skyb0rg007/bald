@@ -1,5 +1,6 @@
 use bald_macho_core::{Arch, OutSec, Placement};
 use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_names::{NameId, NameTable};
 use std::path::Path;
 
 pub struct MapInputs<'a> {
@@ -10,7 +11,8 @@ pub struct MapInputs<'a> {
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [usize],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub common_syms: &'a [(Vec<u8>, u64, u8)],
+    pub names: &'a NameTable,
+    pub common_syms: &'a [(NameId, u64, u8)],
 }
 
 /// Render a link map in ld64's format: which inputs took part, where each
@@ -28,6 +30,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
         out_secs,
         sec_order,
         placements,
+        names,
         common_syms,
     } = inputs;
     use std::fmt::Write;
@@ -92,7 +95,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
     }
     for (name, addr, _) in common_syms {
         if let Some(si) = out_secs.iter().position(|s| s.sectname == "__common") {
-            syms.push((*addr, si, 0, name));
+            syms.push((*addr, si, 0, &names[*name]));
         }
     }
     syms.sort_unstable();

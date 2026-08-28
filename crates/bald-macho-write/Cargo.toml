@@ -10,3 +10,4 @@ bald-macho-commands = { path = "../bald-macho-commands" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }

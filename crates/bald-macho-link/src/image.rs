@@ -6,24 +6,26 @@ use anyhow::bail;
 
 use crate::addresses::ResolvedAddresses;
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
+use bald_macho_names::{NameId, NameTable};
 
-pub(super) struct ImageRequest<'a, 'names> {
+pub(super) struct ImageRequest<'a> {
     pub arch: Arch,
     pub page: u64,
     pub base: u64,
     pub opts: &'a MachoOpts<'a>,
     pub objects: &'a [MachoObject<'a>],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub globals: &'a FxHashMap<&'names [u8], Def>,
-    pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
+    pub names: &'a NameTable,
+    pub globals: &'a FxHashMap<NameId, Def>,
+    pub import_ordinal: &'a FxHashMap<NameId, i64>,
     pub flat_ok: bool,
-    pub synthetic: &'a SyntheticSections<'names>,
-    pub stub_names: &'a [Vec<u8>],
-    pub objc_stub_names: &'a [Vec<u8>],
-    pub got_names: &'a [Vec<u8>],
-    pub local_got_names: &'a [Vec<u8>],
+    pub synthetic: &'a SyntheticSections,
+    pub stub_names: &'a [NameId],
+    pub objc_stub_names: &'a [NameId],
+    pub got_names: &'a [NameId],
+    pub local_got_names: &'a [NameId],
     pub local_got_def: &'a [Option<Def>],
-    pub tlvp_names: &'a [Vec<u8>],
+    pub tlvp_names: &'a [NameId],
     pub tlvp_local: &'a [Option<Def>],
     pub stub_size: usize,
     pub linkedit_fileoff: u64,
@@ -35,28 +37,29 @@ pub(super) struct BuiltImage {
     pub output: Vec<u8>,
     pub out_secs: Vec<OutSec>,
     pub imports: Imports,
-    pub common_symbols: Vec<(Vec<u8>, u64, u8)>,
+    pub common_symbols: Vec<(NameId, u64, u8)>,
     pub section_order: Vec<usize>,
     pub entry: u64,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
-    pub tlvp_imports: Vec<(usize, Vec<u8>)>,
+    pub tlvp_imports: Vec<(usize, NameId)>,
 }
 
-struct LinkView<'a, 'names> {
-    globals: &'a FxHashMap<&'names [u8], Def>,
+struct LinkView<'a> {
+    names: &'a NameTable,
+    globals: &'a FxHashMap<NameId, Def>,
     placements: &'a [Vec<Option<Placement>>],
     objects: &'a [MachoObject<'a>],
     out_secs: &'a [OutSec],
 }
 
-impl LinkView<'_, '_> {
+impl LinkView<'_> {
     fn address(&self, definition: Def) -> u64 {
         final_addr(self.out_secs, self.placements, self.objects, definition)
     }
 }
 
-pub(super) fn build(request: ImageRequest<'_, '_>) -> Result<BuiltImage> {
+pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     let ImageRequest {
         arch,
         page,
@@ -64,6 +67,7 @@ pub(super) fn build(request: ImageRequest<'_, '_>) -> Result<BuiltImage> {
         opts,
         objects,
         placements,
+        names,
         globals,
         import_ordinal,
         flat_ok,
@@ -90,6 +94,7 @@ pub(super) fn build(request: ImageRequest<'_, '_>) -> Result<BuiltImage> {
         output[offset..offset + data.len()].copy_from_slice(data);
     }
     let linked = LinkView {
+        names,
         globals,
         placements,
         objects,
@@ -109,6 +114,7 @@ pub(super) fn build(request: ImageRequest<'_, '_>) -> Result<BuiltImage> {
         &mut output,
         synthetic,
         objc_stub_names,
+        names,
         addresses.objc_stubs,
         &addresses.imports,
         &out_secs,
@@ -163,12 +169,16 @@ fn write_init(
     init_name: Option<&str>,
     section: Option<usize>,
     base: u64,
-    linked: &LinkView<'_, '_>,
+    linked: &LinkView<'_>,
 ) -> Result<()> {
     let (Some(section), Some(name)) = (section, init_name) else {
         return Ok(());
     };
-    let address = match linked.globals.get(name.as_bytes()) {
+    let address = match linked
+        .names
+        .find(name.as_bytes())
+        .and_then(|name| linked.globals.get(&name))
+    {
         Some(&Def::Section { obj, sect, value }) => linked.placements[obj][sect].map(|placement| {
             linked.out_secs[placement.out_sec].addr
                 + placement.offset
@@ -193,7 +203,7 @@ fn write_stubs(
     arch: Arch,
     section_and_address: (Option<usize>, u64),
     stub_size: usize,
-    names: &[Vec<u8>],
+    names: &[NameId],
     imports: &Imports,
     out_secs: &[OutSec],
 ) {
@@ -212,8 +222,9 @@ fn write_stubs(
 
 fn write_objc(
     output: &mut [u8],
-    synthetic: &SyntheticSections<'_>,
-    names: &[Vec<u8>],
+    synthetic: &SyntheticSections,
+    names: &[NameId],
+    name_table: &NameTable,
     stubs_address: u64,
     imports: &Imports,
     out_secs: &[OutSec],
@@ -227,8 +238,8 @@ fn write_objc(
     };
     let mut rebases = Vec::with_capacity(names.len());
     let mut meth_offset = 0usize;
-    for (index, name) in names.iter().enumerate() {
-        let selector = &name[b"_objc_msgSend$".len()..];
+    for (index, &name) in names.iter().enumerate() {
+        let selector = &name_table[name][b"_objc_msgSend$".len()..];
         let meth_field = out_secs[methname].offset as usize
             + synthetic.objc_methname_base as usize
             + meth_offset;
@@ -250,21 +261,23 @@ fn write_objc(
             stub_field,
             stub_address,
             selref_address,
-            imports.got[b"_objc_msgSend".as_slice()],
+            imports.got[&name_table
+                .find(b"_objc_msgSend")
+                .expect("message-send name was interned")],
         );
         meth_offset += selector.len() + 1;
     }
     rebases
 }
 
-type LocalGotNames<'a> = (&'a [Vec<u8>], &'a [Vec<u8>], &'a [Option<Def>]);
+type LocalGotNames<'a> = (&'a [NameId], &'a [NameId], &'a [Option<Def>]);
 
 fn write_local_got(
     output: &mut [u8],
     section: Option<usize>,
     names_and_definitions: LocalGotNames<'_>,
     local_base: u64,
-    linked: &LinkView<'_, '_>,
+    linked: &LinkView<'_>,
     rebases: &mut Vec<u64>,
 ) {
     let (import_names, local_names, local_definitions) = names_and_definitions;
@@ -275,7 +288,7 @@ fn write_local_got(
     for (index, name) in local_names.iter().enumerate() {
         let Some(definition) = linked
             .globals
-            .get(name.as_slice())
+            .get(name)
             .copied()
             .or(local_definitions[index])
         else {
@@ -290,15 +303,15 @@ fn write_local_got(
 
 struct TlvpFixups {
     rebases: Vec<(u64, u64)>,
-    imports: Vec<(usize, Vec<u8>)>,
+    imports: Vec<(usize, NameId)>,
 }
 
 fn write_tlvp(
     output: &mut [u8],
     section_and_address: (Option<usize>, u64),
-    names_and_definitions: (&[Vec<u8>], &[Option<Def>]),
-    imports_and_mode: (&FxHashMap<Vec<u8>, i64>, bool),
-    linked: &LinkView<'_, '_>,
+    names_and_definitions: (&[NameId], &[Option<Def>]),
+    imports_and_mode: (&FxHashMap<NameId, i64>, bool),
+    linked: &LinkView<'_>,
 ) -> TlvpFixups {
     let (section, section_address) = section_and_address;
     let (names, local_definitions) = names_and_definitions;
@@ -316,7 +329,7 @@ fn write_tlvp(
         let field = (base_offset + (index * 8) as u64) as usize;
         if let Some(definition) = linked
             .globals
-            .get(name.as_slice())
+            .get(name)
             .copied()
             .or(local_definitions[index])
         {
@@ -324,7 +337,7 @@ fn write_tlvp(
             output[field..field + 8].copy_from_slice(&address.to_le_bytes());
             rebases.push((field as u64, section_address + (index * 8) as u64));
         } else if import_ordinal.get(name).is_some() || flat_ok {
-            imports.push((index, name.clone()));
+            imports.push((index, *name));
         }
     }
     TlvpFixups { rebases, imports }

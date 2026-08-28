@@ -9,6 +9,7 @@ use bald_macho::{
 };
 use bald_macho_core::{Def, Imports, OutSec, Placement};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
 
 struct CuResolver<'a> {
@@ -60,7 +61,8 @@ pub struct UnwindInfoInputs<'a> {
     pub placements: &'a [Vec<Option<Placement>>],
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
-    pub personality_indices: &'a FxHashMap<Vec<u8>, usize>,
+    pub object_names: &'a ObjectNames,
+    pub personality_indices: &'a FxHashMap<NameId, usize>,
     pub fde_offsets: &'a FxHashMap<u64, u32>,
     pub base: u64,
 }
@@ -74,6 +76,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
         placements,
         objects,
         imports,
+        object_names,
         personality_indices: pers_idx,
         fde_offsets: fde_at,
         base,
@@ -133,8 +136,8 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                     .get(&((bebase + 16) as i64))
                     .filter(|r| r.is_extern())
                 {
-                    let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
-                    if let Some(&pi) = pers_idx.get(name) {
+                    let name = object_names.get(oi, r.symbolnum() as usize);
+                    if let Some(&pi) = pers_idx.get(&name) {
                         encoding |= ((pi as u32) + 1) << UNWIND_PERSONALITY_SHIFT;
                     }
                 }

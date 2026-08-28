@@ -247,13 +247,13 @@ pub fn seg_rank(seg: &str) -> u32 {
 
 #[derive(Default)]
 pub struct Imports {
-    pub stub: FxHashMap<Vec<u8>, u64>,
+    pub stub: FxHashMap<bald_macho_names::NameId, u64>,
     /// arm64 Objective-C selector stub name → synthetic stub address.
-    pub objc_stub: FxHashMap<Vec<u8>, u64>,
-    pub got: FxHashMap<Vec<u8>, u64>,
-    pub names: rustc_hash::FxHashSet<Vec<u8>>,
+    pub objc_stub: FxHashMap<bald_macho_names::NameId, u64>,
+    pub got: FxHashMap<bald_macho_names::NameId, u64>,
+    pub names: rustc_hash::FxHashSet<bald_macho_names::NameId>,
     /// TLV descriptor name → its __thread_ptrs slot address.
-    pub tlv: FxHashMap<Vec<u8>, u64>,
+    pub tlv: FxHashMap<bald_macho_names::NameId, u64>,
     /// A GOT slot for a symbol DEFINED in this image, keyed by name.
     ///
     /// GOT slots are usually an import mechanism, but a relocation can ask for
@@ -262,7 +262,7 @@ pub struct Imports {
     /// `indirect|pcrel|sdata4` encoding requires a slot to indirect through.
     /// Such a slot holds the symbol's linked address and is rebased rather
     /// than bound.
-    pub local_got: FxHashMap<Vec<u8>, u64>,
+    pub local_got: FxHashMap<bald_macho_names::NameId, u64>,
 }
 
 /// How an import is referenced: a call needs a stub, a GOT load needs a slot.

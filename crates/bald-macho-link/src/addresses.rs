@@ -4,8 +4,9 @@ use super::{
 };
 
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
+use bald_macho_names::{NameId, NameTable};
 
-pub(super) struct AddressRequest<'a, 'names> {
+pub(super) struct AddressRequest<'a> {
     pub opts: &'a MachoOpts<'a>,
     pub dylib: bool,
     pub out_secs: &'a [OutSec],
@@ -13,21 +14,22 @@ pub(super) struct AddressRequest<'a, 'names> {
     pub objects: &'a [MachoObject<'a>],
     pub text_out: &'a [usize],
     pub data_out: &'a [usize],
-    pub synthetic: &'a SyntheticSections<'names>,
-    pub stub_names: &'a [Vec<u8>],
-    pub objc_stub_names: &'a [Vec<u8>],
-    pub got_names: &'a [Vec<u8>],
-    pub local_got_names: &'a [Vec<u8>],
-    pub tlvp_names: &'a [Vec<u8>],
+    pub synthetic: &'a SyntheticSections,
+    pub names: &'a NameTable,
+    pub stub_names: &'a [NameId],
+    pub objc_stub_names: &'a [NameId],
+    pub got_names: &'a [NameId],
+    pub local_got_names: &'a [NameId],
+    pub tlvp_names: &'a [NameId],
     pub stub_size: usize,
-    pub import_all: rustc_hash::FxHashSet<Vec<u8>>,
-    pub alias_common_targets: FxHashMap<&'names [u8], &'names [u8]>,
-    pub globals: &'a mut FxHashMap<&'names [u8], Def>,
+    pub import_all: rustc_hash::FxHashSet<NameId>,
+    pub alias_common_targets: FxHashMap<NameId, NameId>,
+    pub globals: &'a mut FxHashMap<NameId, Def>,
 }
 
 pub(super) struct ResolvedAddresses {
     pub imports: Imports,
-    pub common_symbols: Vec<(Vec<u8>, u64, u8)>,
+    pub common_symbols: Vec<(NameId, u64, u8)>,
     pub section_order: Vec<usize>,
     pub entry: u64,
     pub stubs: u64,
@@ -36,7 +38,7 @@ pub(super) struct ResolvedAddresses {
     pub tlvp: u64,
 }
 
-pub(super) fn resolve(request: AddressRequest<'_, '_>) -> Result<ResolvedAddresses> {
+pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let AddressRequest {
         opts,
         dylib,
@@ -46,6 +48,7 @@ pub(super) fn resolve(request: AddressRequest<'_, '_>) -> Result<ResolvedAddress
         text_out,
         data_out,
         synthetic,
+        names,
         stub_names,
         objc_stub_names,
         got_names,
@@ -69,28 +72,28 @@ pub(super) fn resolve(request: AddressRequest<'_, '_>) -> Result<ResolvedAddress
     for (index, name) in stub_names.iter().enumerate() {
         imports
             .stub
-            .insert(name.clone(), stubs + (index * stub_size) as u64);
+            .insert(*name, stubs + (index * stub_size) as u64);
     }
     for (index, name) in objc_stub_names.iter().enumerate() {
         imports
             .objc_stub
-            .insert(name.clone(), objc_stubs + (index * OBJC_STUB_SIZE) as u64);
+            .insert(*name, objc_stubs + (index * OBJC_STUB_SIZE) as u64);
     }
     for (index, name) in got_names.iter().enumerate() {
-        imports.got.insert(name.clone(), got + (index * 8) as u64);
+        imports.got.insert(*name, got + (index * 8) as u64);
     }
     let local_got = got + (got_names.len() * 8) as u64;
     for (index, name) in local_got_names.iter().enumerate() {
         imports
             .local_got
-            .insert(name.clone(), local_got + (index * 8) as u64);
+            .insert(*name, local_got + (index * 8) as u64);
     }
     let tlvp = synthetic
         .tlvp
         .map(|index| out_secs[index].addr)
         .unwrap_or(0);
     for (index, name) in tlvp_names.iter().enumerate() {
-        imports.tlv.insert(name.clone(), tlvp + (index * 8) as u64);
+        imports.tlv.insert(*name, tlvp + (index * 8) as u64);
     }
     imports.names = import_all;
     let section_order = text_out.iter().chain(data_out).copied().collect::<Vec<_>>();
@@ -101,7 +104,7 @@ pub(super) fn resolve(request: AddressRequest<'_, '_>) -> Result<ResolvedAddress
         for &(name, offset) in &synthetic.common_layout {
             let address = base + offset;
             globals.insert(name, Def::Common { addr: address });
-            common_symbols.push((name.to_vec(), address, section_number));
+            common_symbols.push((name, address, section_number));
         }
     }
     for (alias, target) in alias_common_targets {
@@ -121,7 +124,11 @@ pub(super) fn resolve(request: AddressRequest<'_, '_>) -> Result<ResolvedAddress
         ];
         let definition = candidates
             .iter()
-            .find_map(|candidate| globals.get(candidate.as_bytes()))
+            .find_map(|candidate| {
+                names
+                    .find(candidate.as_bytes())
+                    .and_then(|name| globals.get(&name))
+            })
             .copied()
             .ok_or_else(|| anyhow::anyhow!("entry symbol `{}` (or _main) not found", opts.entry))?;
         final_addr(out_secs, placements, objects, definition)

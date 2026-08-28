@@ -1558,6 +1558,7 @@ dependencies = [
  "anyhow",
  "bald-macho",
  "bald-macho-atoms",
+ "bald-macho-names",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1576,6 +1577,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-names",
  "rustc-hash",
 ]
 
@@ -1662,6 +1664,7 @@ dependencies = [
  "bald-macho-finish-emit",
  "bald-macho-finish-relocate",
  "bald-macho-input",
+ "bald-macho-names",
  "rustc-hash",
 ]
 
@@ -1676,6 +1679,7 @@ dependencies = [
  "bald-macho-dyld",
  "bald-macho-input",
  "bald-macho-link-util",
+ "bald-macho-names",
  "bald-macho-reloc-target",
  "rustc-hash",
 ]
@@ -1692,6 +1696,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-util",
  "bald-macho-map",
+ "bald-macho-names",
  "bald-macho-sign",
  "bald-macho-write",
  "bytemuck",
@@ -1707,6 +1712,7 @@ dependencies = [
  "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
@@ -1761,6 +1767,7 @@ dependencies = [
  "bald-macho-layout",
  "bald-macho-link-synthetics",
  "bald-macho-link-util",
+ "bald-macho-names",
  "bald-macho-prepare",
  "bald-macho-reloc-target",
  "bald-macho-unwind",
@@ -1773,6 +1780,7 @@ version = "0.1.0"
 dependencies = [
  "bald-macho",
  "bald-macho-core",
+ "bald-macho-names",
  "bald-macho-unwind",
  "rustc-hash",
 ]
@@ -1787,6 +1795,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-input",
+ "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-write",
  "bald-sha256",
@@ -1817,7 +1826,16 @@ version = "0.1.0"
 dependencies = [
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-names",
  "bald-macho-write",
+]
+
+[[package]]
+name = "bald-macho-names"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1832,6 +1850,7 @@ dependencies = [
  "bald-macho-icf",
  "bald-macho-input",
  "bald-macho-live",
+ "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-unwind",
  "rustc-hash",
@@ -1886,6 +1905,7 @@ dependencies = [
  "bald-macho-chained",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-names",
  "bald-macho-reloc-target",
  "rustc-hash",
 ]
@@ -1898,6 +1918,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-names",
  "rustc-hash",
 ]
 
@@ -1926,6 +1947,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-names",
  "bald-macho-reloc-target",
  "bald-macho-unwind",
  "rustc-hash",
@@ -1940,6 +1962,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-debug",
  "bald-macho-input",
+ "bald-macho-names",
  "rustc-hash",
 ]
 

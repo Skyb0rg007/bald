@@ -15,6 +15,7 @@ bald-macho-finish = { path = "../bald-macho-finish" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-layout = { path = "../bald-macho-layout" }
+bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-prepare = { path = "../bald-macho-prepare" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }

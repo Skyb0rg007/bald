@@ -6,4 +6,5 @@ edition.workspace = true
 [dependencies]
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-write = { path = "../bald-macho-write" }

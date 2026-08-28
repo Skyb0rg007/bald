@@ -9,3 +9,4 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-names = { path = "../bald-macho-names" }

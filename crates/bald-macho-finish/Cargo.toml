@@ -12,3 +12,4 @@ bald-macho-finish-dyld = { path = "../bald-macho-finish-dyld" }
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-finish-relocate = { path = "../bald-macho-finish-relocate" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
