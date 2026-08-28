@@ -800,10 +800,43 @@ fn prepare_link_expanded<'link>(
     } = plan;
     let mut route_record = if timer.captures() {
         timer.exclude(|| {
+            let mut command = route::CommandShape::default();
+            for input in &args.common.inputs {
+                let kind = match input.kind {
+                    bald_args_common::InputKind::File(_) => route::CommandInputKind::File,
+                    bald_args_common::InputKind::Lib(_) => route::CommandInputKind::Library,
+                    bald_args_common::InputKind::Framework(_) => route::CommandInputKind::Framework,
+                };
+                command.observe(kind, input.whole_archive);
+            }
             route::WorkloadRecord::new(
                 runtime.route,
                 runtime.workers,
-                args,
+                route::RecordOptions {
+                    requested_threads: args.common.threads,
+                    command,
+                    semantics: route::SemanticShape {
+                        gc_sections: args.gc_sections,
+                        icf: match args.common.icf {
+                            IcfArg::None => route::IcfMode::None,
+                            IcfArg::Safe => route::IcfMode::Safe,
+                            IcfArg::All => route::IcfMode::All,
+                        },
+                        static_mode: args.static_mode,
+                        pie: args.pie,
+                        shared: args.common.shared,
+                        relocatable: args.common.relocatable,
+                        incremental: args.incremental,
+                        strip_all: args.common.strip_all,
+                        strip_debug: args.common.strip_debug,
+                        compress_debug: match args.compress_debug {
+                            bald_args_elf::DebugCompress::None => route::DebugCompression::None,
+                            bald_args_elf::DebugCompress::Zlib => route::DebugCompression::Zlib,
+                            bald_args_elf::DebugCompress::Zstd => route::DebugCompression::Zstd,
+                        },
+                        build_id: args.build_id.is_some(),
+                    },
+                },
                 input_estimate.bytes,
                 pool_lifecycle,
                 bootstrap_workers,

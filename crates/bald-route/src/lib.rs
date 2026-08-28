@@ -6,8 +6,6 @@
 //! hidden hot-path telemetry. The normal automatic router shares the lifecycle
 //! vocabulary below but never enables recording.
 
-use bald_args_common::{IcfArg, InputKind};
-use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHT_NOBITS, SHT_RELA};
 use bald_input_types::{FileRef, LoadedFile, RawInput};
 use bald_timing::PhaseSample;
@@ -41,6 +39,89 @@ impl PoolLifecycle {
 
 pub struct Config {
     environment: bald_env::RouteConfig,
+}
+
+#[derive(Clone, Copy)]
+pub enum CommandInputKind {
+    File,
+    Library,
+    Framework,
+}
+
+#[derive(Default)]
+pub struct CommandShape {
+    inputs: u64,
+    direct_files: u64,
+    libraries: u64,
+    frameworks: u64,
+    whole_archive_inputs: u64,
+}
+
+impl CommandShape {
+    pub fn observe(&mut self, kind: CommandInputKind, whole_archive: bool) {
+        self.inputs += 1;
+        match kind {
+            CommandInputKind::File => self.direct_files += 1,
+            CommandInputKind::Library => self.libraries += 1,
+            CommandInputKind::Framework => self.frameworks += 1,
+        }
+        self.whole_archive_inputs += u64::from(whole_archive);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum IcfMode {
+    None,
+    Safe,
+    All,
+}
+
+impl IcfMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Safe => "safe",
+            Self::All => "all",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum DebugCompression {
+    None,
+    Zlib,
+    Zstd,
+}
+
+impl DebugCompression {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Zlib => "zlib",
+            Self::Zstd => "zstd",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SemanticShape {
+    pub gc_sections: bool,
+    pub icf: IcfMode,
+    pub static_mode: bool,
+    pub pie: bool,
+    pub shared: bool,
+    pub relocatable: bool,
+    pub incremental: bool,
+    pub strip_all: bool,
+    pub strip_debug: bool,
+    pub compress_debug: DebugCompression,
+    pub build_id: bool,
+}
+
+pub struct RecordOptions {
+    pub requested_threads: Option<usize>,
+    pub command: CommandShape,
+    pub semantics: SemanticShape,
 }
 
 impl Config {
@@ -149,26 +230,19 @@ impl WorkloadRecord {
     pub fn new(
         config: &Config,
         worker_environment: bald_env::WorkerConfig,
-        args: &LinkArgs<'_, '_>,
+        options: RecordOptions,
         estimated_input_bytes: Option<u64>,
         pool_lifecycle: PoolLifecycle,
         bootstrap_workers: usize,
         workers: usize,
     ) -> Option<Self> {
         let dir = config.environment.directory()?.to_owned();
-        let mut direct_files = 0;
-        let mut libraries = 0;
-        let mut frameworks = 0;
-        let mut whole_archive_inputs = 0;
-        for input in &args.common.inputs {
-            match input.kind {
-                InputKind::File(_) => direct_files += 1,
-                InputKind::Lib(_) => libraries += 1,
-                InputKind::Framework(_) => frameworks += 1,
-            }
-            whole_archive_inputs += u64::from(input.whole_archive);
-        }
-        let (thread_source, requested_threads) = if let Some(n) = args.common.threads {
+        let RecordOptions {
+            requested_threads,
+            command,
+            semantics,
+        } = options;
+        let (thread_source, requested_threads) = if let Some(n) = requested_threads {
             ("argument", Some(n as u64))
         } else if let Some(n) = worker_environment.threads() {
             ("rayon_env", Some(n as u64))
@@ -190,30 +264,22 @@ impl WorkloadRecord {
             performance_cores: performance_cores.map(|n| n as u64),
             requested_threads,
             thread_source,
-            command_inputs: args.common.inputs.len() as u64,
-            direct_files,
-            libraries,
-            frameworks,
-            whole_archive_inputs,
-            gc_sections: args.gc_sections,
-            icf: match args.common.icf {
-                IcfArg::None => "none",
-                IcfArg::Safe => "safe",
-                IcfArg::All => "all",
-            },
-            static_mode: args.static_mode,
-            pie: args.pie,
-            shared: args.common.shared,
-            relocatable: args.common.relocatable,
-            incremental: args.incremental,
-            strip_all: args.common.strip_all,
-            strip_debug: args.common.strip_debug,
-            compress_debug: match args.compress_debug {
-                DebugCompress::None => "none",
-                DebugCompress::Zlib => "zlib",
-                DebugCompress::Zstd => "zstd",
-            },
-            build_id: args.build_id.is_some(),
+            command_inputs: command.inputs,
+            direct_files: command.direct_files,
+            libraries: command.libraries,
+            frameworks: command.frameworks,
+            whole_archive_inputs: command.whole_archive_inputs,
+            gc_sections: semantics.gc_sections,
+            icf: semantics.icf.as_str(),
+            static_mode: semantics.static_mode,
+            pie: semantics.pie,
+            shared: semantics.shared,
+            relocatable: semantics.relocatable,
+            incremental: semantics.incremental,
+            strip_all: semantics.strip_all,
+            strip_debug: semantics.strip_debug,
+            compress_debug: semantics.compress_debug.as_str(),
+            build_id: semantics.build_id,
             expanded: UnitCounts::default(),
             post_lto: UnitCounts::default(),
             archive_members_selected: 0,
