@@ -38,7 +38,7 @@ use bald_timing::Timer;
 use rayon::prelude::*;
 
 fn two_stage_plan(
-    args: &LinkArgs<'_, '_>,
+    requested_threads: Option<usize>,
     runtime: LinkRuntime<'_>,
     forced_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
@@ -46,7 +46,7 @@ fn two_stage_plan(
     if let Some(bootstrap_workers) = forced_bootstrap_workers {
         return Ok(Some(TwoStagePlan {
             bootstrap_workers,
-            post_workers: pool::threads(runtime.workers, args.common.threads),
+            post_workers: pool::threads(runtime.workers, requested_threads),
             lifecycle: runtime.route.pool_lifecycle()?,
             late_post: None,
         }));
@@ -54,7 +54,7 @@ fn two_stage_plan(
     Ok(automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
         post_workers: plan.post_workers,
-        lifecycle: if pool::allows_automatic_route(runtime.workers, args.common.threads) {
+        lifecycle: if pool::allows_automatic_route(runtime.workers, requested_threads) {
             route::PoolLifecycle::Precreated
         } else {
             route::PoolLifecycle::Fresh
@@ -124,7 +124,12 @@ pub fn link<'arg: 'link, 'link>(
     // edit-and-relink work retains its established ordering. Missing caches,
     // first warm checks, and forced experiments also retain that ordering.
     if let Some(estimate) = input_estimate
-        && let Some(plan) = two_stage_plan(args, runtime, route_bootstrap_workers, automatic_route)?
+        && let Some(plan) = two_stage_plan(
+            args.common.threads,
+            runtime,
+            route_bootstrap_workers,
+            automatic_route,
+        )?
     {
         let defer_bootstrap = automatic_route.is_some()
             && route_bootstrap_workers.is_none()
@@ -194,7 +199,12 @@ pub fn link<'arg: 'link, 'link>(
     } else {
         automatic_route
     };
-    if let Some(plan) = two_stage_plan(args, runtime, route_bootstrap_workers, automatic_route)? {
+    if let Some(plan) = two_stage_plan(
+        args.common.threads,
+        runtime,
+        route_bootstrap_workers,
+        automatic_route,
+    )? {
         return link_full_two_stage(
             input_context,
             diagnostics,
