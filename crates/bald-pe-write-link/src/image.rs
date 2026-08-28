@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE};
 use bald_pe_import as import;
-use bald_pe_write_plan::{PeOptions, align_up};
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::write_u32;
 
@@ -10,47 +9,82 @@ use crate::symbols::ImportAddresses;
 
 pub fn build(
     objects: &[CoffObject<'_>],
-    opts: &PeOptions,
     prepared: &Prepared<'_>,
     layout: &ImageLayout,
-) -> Vec<u8> {
-    let mut file = vec![0; layout.next_file_offset as usize];
-    fill_code_padding(&mut file, prepared);
-    write_list_sentinels(&mut file, prepared);
-    copy_sections(&mut file, objects, prepared);
-    write_debug_directory(&mut file, opts, prepared);
-    file
+) -> Result<Vec<u8>> {
+    let file_size =
+        usize::try_from(layout.next_file_offset).context("PE file size exceeds usize")?;
+    let mut file = vec![0; file_size];
+    fill_code_padding(&mut file, prepared)?;
+    write_list_sentinels(&mut file, prepared)?;
+    copy_sections(&mut file, objects, prepared)?;
+    write_debug_directory(&mut file, prepared)?;
+    Ok(file)
 }
 
-fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) {
-    let file_len = file.len();
+fn output_range(
+    file_len: usize,
+    offset: u64,
+    width: usize,
+    field: &str,
+) -> Result<std::ops::Range<usize>> {
+    let start =
+        usize::try_from(offset).with_context(|| format!("PE {field} offset exceeds usize"))?;
+    let end = start
+        .checked_add(width)
+        .with_context(|| format!("PE {field} range overflows usize"))?;
+    if end > file_len {
+        anyhow::bail!("PE {field} range {start:#x}..{end:#x} exceeds the {file_len:#x}-byte image");
+    }
+    Ok(start..end)
+}
+
+fn aligned_size(value: u64, alignment: u64) -> Result<u64> {
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value / alignment * alignment)
+        .context("PE section size overflows while aligning")
+}
+
+fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     for section in &prepared.outsecs {
         if !section.has_raw || section.chars & IMAGE_SCN_CNT_CODE == 0 {
             continue;
         }
-        let start = section.file_off as usize;
-        let end = (start + align_up(section.size, prepared.file_align) as usize).min(file_len);
+        let width = usize::try_from(aligned_size(section.size, prepared.file_align)?)
+            .context("PE code-section size exceeds usize")?;
+        let range = output_range(file.len(), section.file_off, width, "code section")?;
         if prepared.arm64 {
-            for word in file[start..end].chunks_exact_mut(4) {
+            for word in file[range].chunks_exact_mut(4) {
                 word.copy_from_slice(&0xd420_0020u32.to_le_bytes());
             }
         } else {
-            file[start..end].fill(0xcc);
+            file[range].fill(0xcc);
         }
     }
+    Ok(())
 }
 
-fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) {
+fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     for out in [prepared.ctor_list_out, prepared.dtor_list_out]
         .into_iter()
         .flatten()
     {
-        let start = prepared.outsecs[out].file_off as usize;
-        file[start..start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        let section = prepared
+            .outsecs
+            .get(out)
+            .context("PE constructor list references a missing output section")?;
+        let range = output_range(file.len(), section.file_off, 8, "constructor-list sentinel")?;
+        file[range].copy_from_slice(&u64::MAX.to_le_bytes());
     }
+    Ok(())
 }
 
-fn copy_sections(file: &mut [u8], objects: &[CoffObject<'_>], prepared: &Prepared<'_>) {
+fn copy_sections(
+    file: &mut [u8],
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let placement = prepared.placements[object_index][section_index];
@@ -58,32 +92,64 @@ fn copy_sections(file: &mut [u8], objects: &[CoffObject<'_>], prepared: &Prepare
                 continue;
             }
             let data = object.section_data(section);
-            let start = (prepared.outsecs[placement.out].file_off + placement.off) as usize;
-            file[start..start + data.len()].copy_from_slice(data);
+            let offset = prepared.outsecs[placement.out]
+                .file_off
+                .checked_add(placement.off)
+                .context("PE input-section file offset overflows u64")?;
+            let range = output_range(file.len(), offset, data.len(), "input section")?;
+            file[range].copy_from_slice(data);
         }
     }
+    Ok(())
 }
 
-fn write_debug_directory(file: &mut [u8], _opts: &PeOptions, prepared: &Prepared<'_>) {
+fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     let Some(debug) = &prepared.debug_plan else {
-        return;
+        return Ok(());
     };
-    let section = &prepared.outsecs[debug.out];
-    let directory = (section.file_off + debug.directory_off) as usize;
-    let record = (section.file_off + debug.record_off) as usize;
+    let section = prepared
+        .outsecs
+        .get(debug.out)
+        .context("PE debug plan references a missing output section")?;
+    let directory_offset = section
+        .file_off
+        .checked_add(debug.directory_off)
+        .context("PE debug-directory file offset overflows u64")?;
+    let record_offset = section
+        .file_off
+        .checked_add(debug.record_off)
+        .context("PE CodeView-record file offset overflows u64")?;
+    let directory_range = output_range(file.len(), directory_offset, 28, "debug directory")?;
+    let directory = directory_range.start;
+    let record_size =
+        usize::try_from(debug.record_size).context("PE CodeView record exceeds usize")?;
+    let record_range = output_range(file.len(), record_offset, record_size, "CodeView record")?;
+    let record = record_range.start;
+    let required_record_size = 24usize
+        .checked_add(debug.pdb_path.len())
+        .and_then(|size| size.checked_add(1))
+        .context("PE CodeView record size overflows usize")?;
+    if required_record_size > record_size {
+        anyhow::bail!(
+            "PE CodeView record is {record_size} bytes, but its path requires {required_record_size}"
+        );
+    }
+    let record_rva = section
+        .rva
+        .checked_add(debug.record_off)
+        .context("PE CodeView-record RVA overflows u64")?;
+    let record_rva = u32::try_from(record_rva).context("PE CodeView-record RVA exceeds u32")?;
+    let record_pointer = u32::try_from(record).context("PE CodeView file offset exceeds u32")?;
     write_u32(file, directory + 12, 2);
     write_u32(file, directory + 16, debug.record_size);
-    write_u32(
-        file,
-        directory + 20,
-        (section.rva + debug.record_off) as u32,
-    );
-    write_u32(file, directory + 24, record as u32);
+    write_u32(file, directory + 20, record_rva);
+    write_u32(file, directory + 24, record_pointer);
     file[record..record + 4].copy_from_slice(b"RSDS");
     file[record + 4..record + 20].copy_from_slice(&debug.guid);
     write_u32(file, record + 20, 1);
     let path = &debug.pdb_path;
     file[record + 24..record + 24 + path.len()].copy_from_slice(path.as_bytes());
+    Ok(())
 }
 
 pub fn write_imports(
@@ -93,15 +159,31 @@ pub fn write_imports(
 ) -> Result<()> {
     if let Some(text) = prepared.text_idx {
         for (index, name) in prepared.thunk_syms.iter().enumerate() {
-            let offset = prepared.thunk_base + index as u64 * prepared.thunk_size;
-            let at = (prepared.outsecs[text].file_off + offset) as usize;
-            let thunk_rva = prepared.outsecs[text].rva + offset;
-            write_import_thunk(
-                &mut file[at..at + prepared.thunk_size as usize],
-                prepared.arm64,
-                thunk_rva,
-                addresses.slots[name],
-            );
+            let offset = u64::try_from(index)
+                .ok()
+                .and_then(|index| index.checked_mul(prepared.thunk_size))
+                .and_then(|offset| prepared.thunk_base.checked_add(offset))
+                .context("PE import-thunk offset overflows u64")?;
+            let text_section = prepared
+                .outsecs
+                .get(text)
+                .context("PE import thunks reference a missing text section")?;
+            let file_offset = text_section
+                .file_off
+                .checked_add(offset)
+                .context("PE import-thunk file offset overflows u64")?;
+            let thunk_size = usize::try_from(prepared.thunk_size)
+                .context("PE import-thunk size exceeds usize")?;
+            let range = output_range(file.len(), file_offset, thunk_size, "import thunk")?;
+            let thunk_rva = text_section
+                .rva
+                .checked_add(offset)
+                .context("PE import-thunk RVA overflows u64")?;
+            let slot_rva = addresses
+                .slots
+                .get(name)
+                .with_context(|| format!("PE import thunk `{name}` has no IAT slot"))?;
+            write_import_thunk(&mut file[range], prepared.arm64, thunk_rva, *slot_rva)?;
         }
     }
     if let Some(idata_section) = prepared.idata_section {
@@ -134,19 +216,76 @@ pub fn write_imports(
     Ok(())
 }
 
-fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u64) {
+fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u64) -> Result<()> {
     if arm64 {
-        let page = ((slot_rva >> 12) as i64 - (thunk_rva >> 12) as i64) & 0x1f_ffff;
-        let adrp =
-            0x9000_0010u32 | ((page as u32 & 0x3) << 29) | (((page as u32 >> 2) & 0x7ffff) << 5);
-        let ldr = 0xf940_0210u32 | ((((slot_rva & 0xfff) >> 3) as u32) << 10);
+        if file.len() < 12 {
+            anyhow::bail!("ARM64 PE import thunk is shorter than 12 bytes");
+        }
+        let slot_page = i64::try_from(slot_rva >> 12).context("PE IAT page exceeds i64")?;
+        let thunk_page = i64::try_from(thunk_rva >> 12).context("PE thunk page exceeds i64")?;
+        let page = slot_page
+            .checked_sub(thunk_page)
+            .context("PE ARM64 import-thunk page delta overflows i64")?;
+        if !(-(1 << 20)..(1 << 20)).contains(&page) {
+            anyhow::bail!("PE ARM64 import thunk cannot reach its IAT page");
+        }
+        let page_bits = page.cast_unsigned() & 0x1f_ffff;
+        let page_bits = u32::try_from(page_bits).expect("masked page delta fits u32");
+        let adrp = 0x9000_0010u32 | ((page_bits & 0x3) << 29) | (((page_bits >> 2) & 0x7ffff) << 5);
+        let page_offset = slot_rva & 0xfff;
+        if !page_offset.is_multiple_of(8) {
+            anyhow::bail!("PE ARM64 IAT slot is not eight-byte aligned");
+        }
+        let ldr_offset = u32::try_from(page_offset >> 3).expect("page offset fits u32");
+        let ldr = 0xf940_0210u32 | (ldr_offset << 10);
         write_u32(file, 0, adrp);
         write_u32(file, 4, ldr);
         write_u32(file, 8, 0xd61f_0200);
     } else {
-        let displacement = slot_rva as i64 - (thunk_rva as i64 + 6);
+        if file.len() < 6 {
+            anyhow::bail!("AMD64 PE import thunk is shorter than six bytes");
+        }
+        let next_instruction = thunk_rva
+            .checked_add(6)
+            .context("PE AMD64 import-thunk RVA overflows u64")?;
+        let displacement = i128::from(slot_rva) - i128::from(next_instruction);
+        let displacement = i32::try_from(displacement)
+            .context("PE AMD64 import thunk cannot reach its IAT slot")?;
         file[0] = 0xff;
         file[1] = 0x25;
-        file[2..6].copy_from_slice(&(displacement as i32).to_le_bytes());
+        file[2..6].copy_from_slice(&displacement.to_le_bytes());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amd64_import_thunk_checks_its_reach() {
+        let mut thunk = [0u8; 6];
+        write_import_thunk(&mut thunk, false, 0x1000, 0x2000).unwrap();
+        assert_eq!(&thunk[..2], &[0xff, 0x25]);
+        assert_eq!(i32::from_le_bytes(thunk[2..].try_into().unwrap()), 0xffa);
+
+        let error = write_import_thunk(&mut thunk, false, 0, u64::MAX).unwrap_err();
+        assert!(error.to_string().contains("cannot reach"), "{error}");
+    }
+
+    #[test]
+    fn arm64_import_thunk_requires_reachable_aligned_slots() {
+        let mut thunk = [0u8; 12];
+        write_import_thunk(&mut thunk, true, 0x1000, 0x2000).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(thunk[8..12].try_into().unwrap()),
+            0xd61f_0200
+        );
+
+        let error = write_import_thunk(&mut thunk, true, 0x1000, 0x2001).unwrap_err();
+        assert!(error.to_string().contains("eight-byte aligned"), "{error}");
+
+        let error = write_import_thunk(&mut thunk, true, 0, 1 << 33).unwrap_err();
+        assert!(error.to_string().contains("cannot reach"), "{error}");
     }
 }

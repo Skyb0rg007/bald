@@ -35,10 +35,10 @@ fn link_output<'a>(
     opts: &PeOptions,
 ) -> Result<LinkOutput> {
     let mut prepared = prepare(objects, imports, opts)?;
-    let image_layout = layout::place_sections(&mut prepared);
+    let image_layout = layout::place_sections(&mut prepared)?;
     let symbols = symbols::resolve(objects, opts, &prepared)?;
     let import_addresses = symbols::import_addresses(&prepared);
-    let mut file = image::build(objects, opts, &prepared, &image_layout);
+    let mut file = image::build(objects, &prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
 
     let base_relocations = relocations::apply(
