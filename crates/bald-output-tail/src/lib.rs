@@ -1,5 +1,6 @@
 use std::mem::size_of;
 
+use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::{
@@ -19,8 +20,8 @@ pub struct TailLayout<'a> {
     pub order: &'a [OutputSectionId],
     pub emit_relocs: &'a [OutputRelocationSection],
     pub link_order_targets: &'a [LinkOrderTarget],
-    pub verneed_count: u32,
-    pub verdef_count: u32,
+    pub verneed_count: usize,
+    pub verdef_count: usize,
 }
 
 pub struct TailRequest<'a, 'link> {
@@ -53,7 +54,7 @@ pub struct TailRequest<'a, 'link> {
 pub fn write_tail(
     request: TailRequest<'_, '_>,
     tail: &mut [u8],
-) -> Result<Option<Vec<DigestPartial>>, Elf32RangeError> {
+) -> Result<Option<Vec<DigestPartial>>> {
     let TailRequest {
         layout,
         local_chunks,
@@ -80,7 +81,7 @@ pub fn write_tail(
         streaming_write,
         giant_write,
     } = request;
-    let tail_off = symtab_off as usize;
+    let tail_off = usize::try_from(symtab_off).context("symbol-table offset exceeds usize")?;
     // --- Symbol table and string table.
     if !strip {
         // Assemble .symtab/.strtab in place: [null sym] + locals +
@@ -91,12 +92,76 @@ pub fn write_tail(
         // the scatter runs in PARALLEL — each unit writes a disjoint
         // range of both tables, and bytes land exactly where the serial
         // append put them (same file-then-global order).
-        let (sym_region, str_region) =
-            tail[..(shstrtab_off - symtab_off) as usize].split_at_mut(symtab_size as usize);
+        let symtab_end = symtab_off
+            .checked_add(symtab_size)
+            .context("symbol-table range overflows u64")?;
+        if symtab_end != strtab_off {
+            bail!("symbol table does not end at the string-table offset");
+        }
+        let strtab_end = strtab_off
+            .checked_add(strtab_size)
+            .context("string-table range overflows u64")?;
+        if strtab_end != shstrtab_off {
+            bail!("string table does not end at the section-name table offset");
+        }
+        let tables_size = usize::try_from(
+            shstrtab_off
+                .checked_sub(symtab_off)
+                .context("section-name table precedes the symbol table")?,
+        )
+        .context("symbol and string tables exceed usize")?;
+        let symtab_size =
+            usize::try_from(symtab_size).context("symbol-table size exceeds usize")?;
+        let table_region = tail
+            .get_mut(..tables_size)
+            .context("symbol and string tables exceed the tail buffer")?;
+        let (sym_region, str_region) = table_region.split_at_mut(symtab_size);
         // One entry's width in the FILE, which is the only place the two
         // ELF classes differ here: the table is built out of 64-bit
         // symbols either way and narrowed as each is stored.
-        let stride = sym_size(layout.arch) as usize;
+        let stride = usize::try_from(sym_size(layout.arch))
+            .context("ELF symbol-table stride exceeds usize")?;
+        if local_meta.len() != local_chunks.len() {
+            bail!("local symbol metadata count does not match the local chunks");
+        }
+        if gchunk == 0 && !global_syms.is_empty() {
+            bail!("global symbol chunk size is zero");
+        }
+        let global_chunk_count = if global_syms.is_empty() {
+            0
+        } else {
+            global_syms.len().div_ceil(gchunk)
+        };
+        if global_meta.len() != global_chunk_count {
+            bail!("global symbol metadata count does not match the global chunks");
+        }
+        let symbol_count = local_chunks
+            .iter()
+            .try_fold(1usize, |total, chunk| total.checked_add(chunk.len()))
+            .context("symbol count overflows usize")?
+            .checked_add(global_syms.len())
+            .context("symbol count overflows usize")?;
+        let expected_symtab = symbol_count
+            .checked_mul(stride)
+            .context("symbol-table size overflows usize")?;
+        if expected_symtab != sym_region.len() {
+            bail!(
+                "symbol table has {} bytes, but {} symbols require {expected_symtab}",
+                sym_region.len(),
+                symbol_count
+            );
+        }
+        let expected_strtab = local_meta
+            .iter()
+            .chain(global_meta)
+            .try_fold(1usize, |total, &size| total.checked_add(size))
+            .context("string-table size overflows usize")?;
+        if expected_strtab != str_region.len() {
+            bail!(
+                "string table has {} bytes, but symbol names require {expected_strtab}",
+                str_region.len()
+            );
+        }
         let class32 = layout.arch.is_32bit();
         // On a reused mapping nothing is pre-zeroed: the null symbol,
         // the strtab's leading NUL, and every terminator are written
@@ -125,8 +190,12 @@ pub fn write_tail(
                 symbol_index: si,
                 string_offset: so,
             });
-            si += chunk.len();
-            so += local_meta[i];
+            si = si
+                .checked_add(chunk.len())
+                .context("symbol index overflows usize")?;
+            so = so
+                .checked_add(local_meta[i])
+                .context("string offset overflows usize")?;
         }
         for (i, chunk) in global_syms.chunks(gchunk).enumerate() {
             units.push(SymtabUnit {
@@ -134,8 +203,12 @@ pub fn write_tail(
                 symbol_index: si,
                 string_offset: so,
             });
-            si += chunk.len();
-            so += global_meta[i];
+            si = si
+                .checked_add(chunk.len())
+                .context("symbol index overflows usize")?;
+            so = so
+                .checked_add(global_meta[i])
+                .context("string offset overflows usize")?;
         }
         units
             .par_iter()
@@ -144,7 +217,8 @@ pub fn write_tail(
                 let strp = view.1.as_mut_ptr();
                 let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
                 for &(mut sym, name) in unit.entries {
-                    sym.st_name = so as u32;
+                    sym.st_name = u32::try_from(so)
+                        .map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
                     let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
                     // SAFETY: unit ranges are disjoint by the prefix sums;
                     // each stays within the regions sized from the same
@@ -191,11 +265,48 @@ pub fn write_tail(
     // header table, and none of the name and symbol tables that only
     // a header table could have pointed at.
     if !no_shdrs {
-        tail[(shstrtab_off - symtab_off) as usize
-            ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
+        if name_offsets.len() != layout.order.len() {
+            bail!("section-name offset count does not match output-section order");
+        }
+        for &section in layout.order {
+            if layout.outsecs.get(section.index()).is_none() {
+                bail!("output-section order contains an out-of-range index");
+            }
+        }
+        let section_count = layout
+            .order
+            .len()
+            .checked_add(4)
+            .context("ELF section count overflows usize")?;
+        u32::try_from(section_count).context("ELF section count exceeds u32")?;
+        let verneed_count =
+            u32::try_from(layout.verneed_count).context("ELF version-need count exceeds u32")?;
+        let verdef_count = u32::try_from(layout.verdef_count)
+            .context("ELF version-definition count exceeds u32")?;
+        let shstr_start = usize::try_from(
+            shstrtab_off
+                .checked_sub(symtab_off)
+                .context("section-name table precedes the tail")?,
+        )
+        .context("section-name table offset exceeds usize")?;
+        let shstr_end = shstr_start
+            .checked_add(shstrtab.len())
+            .context("section-name table range overflows usize")?;
+        let shoff_relative = usize::try_from(
+            shoff
+                .checked_sub(symtab_off)
+                .context("section-header table precedes the tail")?,
+        )
+        .context("section-header table offset exceeds usize")?;
+        if shstr_end > shoff_relative {
+            bail!("section-name table overlaps the section-header table");
+        }
+        tail.get_mut(shstr_start..shstr_end)
+            .context("section-name table exceeds the tail buffer")?
             .copy_from_slice(shstrtab);
         // Alignment pad up to the section header table (<= 7 bytes).
-        tail[(shstrtab_off - symtab_off) as usize + shstrtab.len()..(shoff - symtab_off) as usize]
+        tail.get_mut(shstr_end..shoff_relative)
+            .context("section-header padding exceeds the tail buffer")?
             .fill(0);
 
         // Section metadata readers (readelf, gdb) expect: dynsym/rela link
@@ -205,7 +316,7 @@ pub fn write_tail(
                 .order
                 .iter()
                 .position(|section| layout.outsecs[section.index()].name.as_ref() == name)
-                .map(|p| (p + 1) as u32)
+                .map(|p| u32::try_from(p + 1).expect("validated ELF section count"))
                 .unwrap_or(0)
         };
         let dynsym_shndx = shdr_index(b".dynsym");
@@ -213,13 +324,14 @@ pub fn write_tail(
 
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
-        let symtab_shndx = layout.order.len() as u32 + 1;
+        let symtab_shndx =
+            u32::try_from(layout.order.len() + 1).expect("validated ELF section count");
         let shndx_of = |outsec: OutputSectionId| -> u32 {
             layout
                 .order
                 .iter()
                 .position(|&section| section == outsec)
-                .map(|p| (p + 1) as u32)
+                .map(|p| u32::try_from(p + 1).expect("validated ELF section count"))
                 .unwrap_or(0)
         };
         let emit_target: std::collections::BTreeMap<OutputSectionId, u32> = layout
@@ -272,9 +384,9 @@ pub fn write_tail(
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
                 SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
                 // sh_info = number of Verneed entries.
-                SHT_GNU_VERNEED => (dynstr_shndx, layout.verneed_count, 0),
+                SHT_GNU_VERNEED => (dynstr_shndx, verneed_count, 0),
                 // sh_info = number of Verdef entries.
-                SHT_GNU_VERDEF => (dynstr_shndx, layout.verdef_count, 0),
+                SHT_GNU_VERDEF => (dynstr_shndx, verdef_count, 0),
                 // The arrays are tables of pointers, and ld says so:
                 // an entry size of 8 is what a reader uses to walk one.
                 SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, 8),
@@ -304,7 +416,8 @@ pub fn write_tail(
                 sh_entsize,
             });
         }
-        let strtab_shndx = layout.order.len() as u32 + 2;
+        let strtab_shndx =
+            u32::try_from(layout.order.len() + 2).expect("validated ELF section count");
         shdrs.push(Shdr {
             sh_name: symtab_name,
             sh_type: SHT_SYMTAB,
@@ -335,7 +448,7 @@ pub fn write_tail(
             sh_flags: 0,
             sh_addr: 0,
             sh_offset: shstrtab_off,
-            sh_size: shstrtab.len() as u64,
+            sh_size: u64::try_from(shstrtab.len()).context("section-name table exceeds u64")?,
             sh_link: 0,
             sh_info: 0,
             sh_addralign: 1,
@@ -351,16 +464,35 @@ pub fn write_tail(
         } else {
             bytemuck::cast_slice(&shdrs)
         };
-        tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
+        let shdr_end = shoff_relative
+            .checked_add(shdr_bytes.len())
+            .context("section-header table range overflows usize")?;
+        tail.get_mut(shoff_relative..shdr_end)
+            .context("section-header table exceeds the tail buffer")?
             .copy_from_slice(shdr_bytes);
     }
-    Ok(hash_id.then(|| {
-        let tail_start = (tail_chunk * DIGEST_CHUNK - tail_off).min(tail.len());
+    let digest_start = if hash_id {
+        let digest_offset = tail_chunk
+            .checked_mul(DIGEST_CHUNK)
+            .context("tail digest offset overflows usize")?;
+        Some(
+            digest_offset
+                .checked_sub(tail_off)
+                .context("tail digest begins before the tail buffer")?
+                .min(tail.len()),
+        )
+    } else {
+        None
+    };
+    Ok(digest_start.map(|tail_start| {
         let r: Vec<DigestPartial> = tail[tail_start..]
             .par_chunks(DIGEST_CHUNK)
             .enumerate()
             .map(|(k, chunk)| {
-                let partial = digest_chunk_partial(tail_chunk + k, chunk);
+                let chunk_index = tail_chunk
+                    .checked_add(k)
+                    .expect("tail chunk count is bounded by the tail slice");
+                let partial = digest_chunk_partial(chunk_index, chunk);
                 #[cfg(target_os = "linux")]
                 if streaming_write && !giant_write {
                     let discard = chunk.len() & !4095;

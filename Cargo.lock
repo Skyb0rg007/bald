@@ -2377,6 +2377,7 @@ dependencies = [
 name = "bald-output-tail"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-elf",
  "bald-elf-abi",
  "bald-layout-merge-types",

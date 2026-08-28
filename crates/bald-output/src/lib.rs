@@ -443,11 +443,11 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     verneed_count: layout
                         .dynamic
                         .as_ref()
-                        .map_or(0, |dynamic| dynamic.verneeds.len() as u32),
+                        .map_or(0, |dynamic| dynamic.verneeds.len()),
                     verdef_count: layout
                         .dynamic
                         .as_ref()
-                        .map_or(0, |dynamic| dynamic.verdefs.len() as u32),
+                        .map_or(0, |dynamic| dynamic.verdefs.len()),
                 },
                 local_chunks: &layout.symtab.local_chunks,
                 global_syms: &layout.symtab.global_syms,
