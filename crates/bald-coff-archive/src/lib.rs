@@ -52,13 +52,10 @@ impl<'a> Archive<'a> {
         let mut off = ARCHIVE_MAGIC.len();
         let mut linker_member_seen = 0u32;
         while off < data.len() {
-            let header_end = off
-                .checked_add(60)
-                .context("archive member-header offset overflow")?;
-            if header_end > data.len() {
+            let Some(header_end) = bald_binary_read::range_end(data, off, 60) else {
                 bail!("truncated archive member header at {off:#x}");
-            }
-            let hdr = &data[off..off + 60];
+            };
+            let hdr = &data[off..header_end];
             if &hdr[58..60] != b"`\n" {
                 bail!("invalid archive member header at {off:#x}");
             }
@@ -67,18 +64,14 @@ impl<'a> Archive<'a> {
                 .trim_end();
             let size_text = std::str::from_utf8(&hdr[48..58])
                 .context("archive member size is not ASCII")?
-                .trim()
-                .to_string();
+                .trim();
             let size: usize = size_text.parse().with_context(|| {
                 format!("invalid archive member size `{size_text}` at {off:#x}")
             })?;
             let body_off = header_end;
-            let body_end = body_off
-                .checked_add(size)
-                .context("archive member size overflow")?;
-            let body = data
-                .get(body_off..body_end)
+            let body = bald_binary_read::slice(data, body_off, size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
+            let body_end = body_off + body.len();
             let member = if name == "/" || name.is_empty() {
                 if linker_member_seen == 0 {
                     parse_first_linker_member(body, &mut index)?;
@@ -87,9 +80,8 @@ impl<'a> Archive<'a> {
                 Member::Meta
             } else if name == "//" {
                 Member::Meta
-            } else if body.len() >= 4
-                && u16::from_le_bytes([body[0], body[1]]) == 0
-                && u16::from_le_bytes([body[2], body[3]]) == 0xFFFF
+            } else if bald_binary_read::read_u16_le(body, 0) == Some(0)
+                && bald_binary_read::read_u16_le(body, 2) == Some(0xFFFF)
             {
                 Member::Import(parse_short_import(body)?)
             } else {
@@ -116,25 +108,19 @@ impl<'a> Archive<'a> {
 }
 
 fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Result<()> {
-    if body.len() < 4 {
-        bail!("archive linker member is too small");
-    }
-    let n = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
+    let n = bald_binary_read::read_u32_be(body, 0).context("archive linker member is too small")?
+        as usize;
     let offsets_start = 4usize;
-    let names_start = n
-        .checked_mul(4)
-        .and_then(|size| offsets_start.checked_add(size))
-        .context("archive symbol-index size overflow")?;
-    if names_start > body.len() {
+    let Some(names_start) = bald_binary_read::array_end(body, offsets_start, n, 4) else {
         bail!("archive symbol index is truncated");
-    }
+    };
     let mut name_cur = names_start;
     for i in 0..n {
         if name_cur >= body.len() {
             bail!("archive symbol index has fewer than {n} names");
         }
         let o = offsets_start + i * 4;
-        let moff = u32::from_be_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]]) as u64;
+        let moff = bald_binary_read::read_u32_be(body, o).unwrap() as u64;
         let end = body[name_cur..]
             .iter()
             .position(|&c| c == 0)
@@ -151,22 +137,18 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
     if body.len() < 20 {
         bail!("short import member too small");
     }
-    let machine = u16::from_le_bytes([body[6], body[7]]);
+    let machine = bald_binary_read::read_u16_le(body, 6).unwrap();
     if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
         bail!("unsupported short-import machine {machine:#06x}");
     }
-    let size_of_data = u32::from_le_bytes([body[12], body[13], body[14], body[15]]) as usize;
-    let version = u16::from_le_bytes([body[4], body[5]]);
+    let size_of_data = bald_binary_read::read_u32_le(body, 12).unwrap() as usize;
+    let version = bald_binary_read::read_u16_le(body, 4).unwrap();
     if version != 0 {
         bail!("unsupported short-import version {version}");
     }
-    let ordinal_or_hint = u16::from_le_bytes([body[16], body[17]]);
-    let type_field = u16::from_le_bytes([body[18], body[19]]);
-    let data_end = 20usize
-        .checked_add(size_of_data)
-        .context("short-import data size overflow")?;
-    let rest = body
-        .get(20..data_end)
+    let ordinal_or_hint = bald_binary_read::read_u16_le(body, 16).unwrap();
+    let type_field = bald_binary_read::read_u16_le(body, 18).unwrap();
+    let rest = bald_binary_read::slice(body, 20, size_of_data)
         .context("short import member has truncated name data")?;
     if rest.last() != Some(&0) {
         bail!("short import member name data is not NUL-terminated");

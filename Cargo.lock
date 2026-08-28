@@ -233,6 +233,7 @@ name = "bald-coff-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
 ]
 
 [[package]]
