@@ -99,7 +99,7 @@ pub fn link(
         cu_entry_count,
         cu_lsda_count,
         personality_count: pers_names.len(),
-    });
+    })?;
     let ImageLayout {
         text_out,
         data_out,

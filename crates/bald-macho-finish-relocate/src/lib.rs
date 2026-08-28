@@ -1,6 +1,6 @@
 //! Final Mach-O relocation, TLS descriptor, and unwind emission.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bald_macho::{
     S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
 };
@@ -192,13 +192,22 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     let fde_offsets: FxHashMap<u64, u32> = sections
         .iter()
         .find(|section| section.sectname == "__eh_frame" && !section.zerofill)
-        .map(|section| {
-            let offset = section.offset as usize;
-            let size = section.size as usize;
-            bald_macho_unwind::fde_offsets(&output[offset..offset + size], section.addr)
+        .map(|section| -> Result<_> {
+            let offset = usize::try_from(section.offset)
+                .context("Mach-O __eh_frame offset exceeds usize")?;
+            let size =
+                usize::try_from(section.size).context("Mach-O __eh_frame size exceeds usize")?;
+            let end = offset
+                .checked_add(size)
+                .context("Mach-O __eh_frame range overflows usize")?;
+            let bytes = output
+                .get(offset..end)
+                .context("Mach-O __eh_frame range exceeds the image")?;
+            Ok(bald_macho_unwind::fde_offsets(bytes, section.addr)
                 .into_iter()
-                .collect()
+                .collect())
         })
+        .transpose()?
         .unwrap_or_default();
     bald_macho_unwind_write::write_unwind_info(
         output,

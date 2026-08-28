@@ -1800,6 +1800,7 @@ dependencies = [
 name = "bald-macho-link-synthetics"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-names",
@@ -1965,6 +1966,7 @@ dependencies = [
 name = "bald-macho-unwind"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-binary-read",
  "bald-eh-frame-read",
  "bald-macho",

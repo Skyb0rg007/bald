@@ -1,3 +1,4 @@
+use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
@@ -43,7 +44,7 @@ pub struct SyntheticSections {
     pub common_layout: Vec<(NameId, u64)>,
 }
 
-pub fn add(request: SyntheticRequest<'_>) -> SyntheticSections {
+pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let SyntheticRequest {
         opts,
         out_secs,
@@ -114,7 +115,7 @@ pub fn add(request: SyntheticRequest<'_>) -> SyntheticSections {
         },
     );
     let unwind_size =
-        bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count);
+        bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
     let unwind = add_section_if(
         out_secs,
         unwind_size > 0,
@@ -123,7 +124,7 @@ pub fn add(request: SyntheticRequest<'_>) -> SyntheticSections {
             sectname: "__unwind_info".into(),
             flags: S_REGULAR,
             align_pow2: 2,
-            size: unwind_size as u64,
+            size: u64::try_from(unwind_size).context("Mach-O unwind section exceeds u64")?,
             addr: 0,
             offset: 0,
             zerofill: false,
@@ -206,7 +207,7 @@ pub fn add(request: SyntheticRequest<'_>) -> SyntheticSections {
         },
     );
     let (common, common_layout) = add_common(out_secs, commons, names);
-    SyntheticSections {
+    Ok(SyntheticSections {
         tlvp,
         sectcreate,
         init,
@@ -221,7 +222,7 @@ pub fn add(request: SyntheticRequest<'_>) -> SyntheticSections {
         got,
         common,
         common_layout,
-    }
+    })
 }
 
 fn add_section_if(out_secs: &mut Vec<OutSec>, condition: bool, section: OutSec) -> Option<usize> {
