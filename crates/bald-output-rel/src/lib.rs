@@ -382,11 +382,14 @@ fn write_synthetic_sections(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     }
 }
 
-fn write_payload_tables(context: &EmitContext<'_, '_>, out: &mut [u8]) {
+fn write_payload_tables(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Result<()> {
     for (section_index, relocations) in context.plan.out_relas.iter().enumerate() {
         let offset = context.layout.relocations[section_index] as usize;
         if context.layout.class32 {
-            let narrowed = relocations.iter().map(Rel32::from).collect::<Vec<_>>();
+            let narrowed = relocations
+                .iter()
+                .map(Rel32::try_from)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
             let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
             out[offset..offset + bytes.len()].copy_from_slice(bytes);
         } else {
@@ -414,8 +417,8 @@ fn write_payload_tables(context: &EmitContext<'_, '_>, out: &mut [u8]) {
             .plan
             .syms
             .iter()
-            .map(Sym32::from)
-            .collect::<Vec<_>>();
+            .map(Sym32::try_from)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
         let offset = context.layout.tables.symbols as usize;
         out[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -436,9 +439,10 @@ fn write_payload_tables(context: &EmitContext<'_, '_>, out: &mut [u8]) {
             out[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
     }
+    Ok(())
 }
 
-fn write_elf_header(context: &EmitContext<'_, '_>, out: &mut [u8]) {
+fn write_elf_header(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Result<()> {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
     ident[4] = ELFCLASS64;
@@ -473,11 +477,12 @@ fn write_elf_header(context: &EmitContext<'_, '_>, out: &mut [u8]) {
         },
     };
     if context.layout.class32 {
-        let header = Ehdr32::from(&header);
+        let header = Ehdr32::try_from(&header)?;
         out[..ehdr_size(context.arch) as usize].copy_from_slice(bytemuck::bytes_of(&header));
     } else {
         out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&header));
     }
+    Ok(())
 }
 
 fn primary_section_headers(context: &EmitContext<'_, '_>) -> Vec<Shdr> {
@@ -618,7 +623,7 @@ fn append_table_headers(context: &EmitContext<'_, '_>, headers: &mut Vec<Shdr>) 
     }
 }
 
-fn write_section_headers(context: &EmitContext<'_, '_>, out: &mut [u8]) {
+fn write_section_headers(context: &EmitContext<'_, '_>, out: &mut [u8]) -> Result<()> {
     let mut headers = primary_section_headers(context);
     append_relocation_headers(context, &mut headers);
     append_table_headers(context, &mut headers);
@@ -637,13 +642,17 @@ fn write_section_headers(context: &EmitContext<'_, '_>, out: &mut [u8]) {
     );
     let offset = context.layout.tables.section_headers as usize;
     if context.layout.class32 {
-        let narrowed = headers.iter().map(Shdr32::from).collect::<Vec<_>>();
+        let narrowed = headers
+            .iter()
+            .map(Shdr32::try_from)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
         out[offset..offset + bytes.len()].copy_from_slice(bytes);
     } else {
         let bytes: &[u8] = bytemuck::cast_slice(&headers);
         out[offset..offset + bytes.len()].copy_from_slice(bytes);
     }
+    Ok(())
 }
 
 pub fn write<'link>(
@@ -669,8 +678,8 @@ pub fn write<'link>(
     copy_section_contents(&context, &mut output)?;
     write_i386_addends(&context, &mut output)?;
     write_synthetic_sections(&context, &mut output);
-    write_payload_tables(&context, &mut output);
-    write_elf_header(&context, &mut output);
-    write_section_headers(&context, &mut output);
+    write_payload_tables(&context, &mut output)?;
+    write_elf_header(&context, &mut output)?;
+    write_section_headers(&context, &mut output)?;
     Ok(())
 }

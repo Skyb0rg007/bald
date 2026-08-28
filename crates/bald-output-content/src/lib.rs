@@ -187,7 +187,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                     veneers: layout.veneers,
                 },
                 layout.notes,
-            );
+            )?;
             Ok(())
         },
     );

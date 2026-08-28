@@ -478,11 +478,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     };
     let ((content_res, dyn_eh_res, content_partials), tail_partials) = rayon::join(
         || {
-            let (content_res, dyn_eh_res) = rayon::join(content_side, dyn_eh_side);
+            let (mut content_res, dyn_eh_res) = rayon::join(content_side, dyn_eh_side);
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
-            if hash_id {
-                write_elf_headers(content, elf_header_layout(layout), shoff, shnum);
+            if hash_id
+                && let Err(error) =
+                    write_elf_headers(content, elf_header_layout(layout), shoff, shnum)
+            {
+                content_res = Err(error);
             }
             let partials = (hash_id && content_res.is_ok() && dyn_eh_res.is_ok()).then(|| {
                 if early_digest_discard {
@@ -520,6 +523,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     population.stop()?;
     content_res?;
     dyn_eh_res?;
+    let tail_partials = tail_partials?;
     Ok(ParallelWriteResult {
         content_partials,
         tail_partials,
@@ -535,13 +539,17 @@ fn write_auxiliary_content(
     outsecs: &[OutputSection],
     emit_relocs: &[OutputRelocationSection],
     script_writes: &[ScriptWrite],
-) {
+) -> Result<()> {
     for relocations in emit_relocs {
         let section = &outsecs[relocations.section.index()];
         let start = section.offset as usize;
         let narrowed: Vec<Rel32>;
         let bytes: &[u8] = if arch.is_32bit() {
-            narrowed = relocations.entries.iter().map(Rel32::from).collect();
+            narrowed = relocations
+                .entries
+                .iter()
+                .map(Rel32::try_from)
+                .collect::<std::result::Result<_, _>>()?;
             bytemuck::cast_slice(&narrowed)
         } else {
             bytemuck::cast_slice(&relocations.entries)
@@ -566,6 +574,7 @@ fn write_auxiliary_content(
             *byte = pattern[i % pattern.len()];
         }
     }
+    Ok(())
 }
 
 struct BuildIdRequest<'a, 'link> {
@@ -876,10 +885,10 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         &layout.outsecs,
         &layout.emit_relocs,
         &layout.script_writes,
-    );
+    )?;
 
     if !hash_id {
-        write_elf_headers(out, elf_header_layout(layout), shoff, shnum);
+        write_elf_headers(out, elf_header_layout(layout), shoff, shnum)?;
     }
 
     // The descriptor is the final write because hash IDs cover everything

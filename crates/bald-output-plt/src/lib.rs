@@ -1,7 +1,7 @@
 //! Architecture-specific PLT and dynamic relocation emission.
 
 use bald_elf::{Arch, SHF_ALLOC};
-use bald_elf_abi::{Rel32, Rela};
+use bald_elf_abi::{Elf32RangeError, Rel32, Rela};
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
@@ -33,7 +33,7 @@ pub fn write_plt_i386(
     rp: &OutputSection,
     outsecs: &[OutputSection],
     pic: bool,
-) {
+) -> Result<(), Elf32RangeError> {
     let p0 = plt.offset as usize;
     if pic {
         // ff b3 04 00 00 00   push 4(%ebx)
@@ -91,8 +91,9 @@ pub fn write_plt_i386(
             r_addend: 0,
         };
         let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, Arch::X86, outsecs, &mut at, r);
+        put_reloc(out, Arch::X86, outsecs, &mut at, r)?;
     }
+    Ok(())
 }
 
 /// Write the aarch64 PLT: a 32-byte PLT0 resolver trampoline plus a 16-byte
@@ -230,9 +231,15 @@ fn addr_to_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
 
 /// Write one dynamic relocation at the target's width, and — at 32 bits —
 /// put the addend where REL keeps it: in the slot itself.
-pub fn put_reloc(out: &mut [u8], arch: Arch, outsecs: &[OutputSection], off: &mut usize, r: Rela) {
+pub fn put_reloc(
+    out: &mut [u8],
+    arch: Arch,
+    outsecs: &[OutputSection],
+    off: &mut usize,
+    r: Rela,
+) -> Result<(), Elf32RangeError> {
     if arch.is_32bit() {
-        let rel = Rel32::from(&r);
+        let rel = Rel32::try_from(&r)?;
         out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
         *off += 8;
         if r.r_addend != 0
@@ -245,6 +252,7 @@ pub fn put_reloc(out: &mut [u8], arch: Arch, outsecs: &[OutputSection], off: &mu
         out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
         *off += 24;
     }
+    Ok(())
 }
 
 /// A pointer-sized store: what a GOT slot or a `.got.plt` reserved entry

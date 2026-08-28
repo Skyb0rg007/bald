@@ -7,7 +7,7 @@ use bald_elf::{
     SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY,
     SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
 };
-use bald_elf_abi::{REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
+use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_types::{OutputRelocationSection, SymChunk, sym_size};
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
@@ -50,7 +50,10 @@ pub struct TailRequest<'a, 'link> {
     pub giant_write: bool,
 }
 
-pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<DigestPartial>> {
+pub fn write_tail(
+    request: TailRequest<'_, '_>,
+    tail: &mut [u8],
+) -> Result<Option<Vec<DigestPartial>>, Elf32RangeError> {
     let TailRequest {
         layout,
         local_chunks,
@@ -100,6 +103,11 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
         // explicitly (free on a fresh mapping, required on reuse).
         sym_region[..stride].fill(0);
         str_region[0] = 0;
+        // `st_name` is u32 in both ELF classes. Validate the largest
+        // possible offset once so the parallel per-symbol loop stays
+        // branch-free on the normal ELF64 path.
+        u32::try_from(str_region.len().saturating_sub(1))
+            .map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
         struct SymtabUnit<'a, 'link> {
             entries: &'a [(Sym, &'link [u8])],
             symbol_index: usize,
@@ -129,51 +137,55 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             si += chunk.len();
             so += global_meta[i];
         }
-        units.par_iter().for_each(|unit| {
-            let symp = view.0.as_mut_ptr();
-            let strp = view.1.as_mut_ptr();
-            let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
-            for &(mut sym, name) in unit.entries {
-                sym.st_name = so as u32;
-                // SAFETY: unit ranges are disjoint by the prefix sums;
-                // each stays within the regions sized from the same
-                // sums. Names are copied with an inline word loop —
-                // the average symbol name is a few dozen bytes, and a
-                // memcpy call's fixed dispatch dominated at that size
-                // (~100k calls per large link).
-                unsafe {
-                    let n = name.len();
-                    let (s, d) = (name.as_ptr(), strp.add(so));
-                    let mut i = 0;
-                    if n >= 8 {
-                        while i + 8 <= n {
-                            d.add(i)
+        units
+            .par_iter()
+            .try_for_each(|unit| -> Result<(), Elf32RangeError> {
+                let symp = view.0.as_mut_ptr();
+                let strp = view.1.as_mut_ptr();
+                let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
+                for &(mut sym, name) in unit.entries {
+                    sym.st_name = so as u32;
+                    let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
+                    // SAFETY: unit ranges are disjoint by the prefix sums;
+                    // each stays within the regions sized from the same
+                    // sums. Names are copied with an inline word loop —
+                    // the average symbol name is a few dozen bytes, and a
+                    // memcpy call's fixed dispatch dominated at that size
+                    // (~100k calls per large link).
+                    unsafe {
+                        let n = name.len();
+                        let (s, d) = (name.as_ptr(), strp.add(so));
+                        let mut i = 0;
+                        if n >= 8 {
+                            while i + 8 <= n {
+                                d.add(i)
+                                    .cast::<u64>()
+                                    .write_unaligned(s.add(i).cast::<u64>().read_unaligned());
+                                i += 8;
+                            }
+                            // Overlapping tail word covers the remainder.
+                            d.add(n - 8)
                                 .cast::<u64>()
-                                .write_unaligned(s.add(i).cast::<u64>().read_unaligned());
-                            i += 8;
+                                .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
+                        } else {
+                            while i < n {
+                                *d.add(i) = *s.add(i);
+                                i += 1;
+                            }
                         }
-                        // Overlapping tail word covers the remainder.
-                        d.add(n - 8)
-                            .cast::<u64>()
-                            .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
-                    } else {
-                        while i < n {
-                            *d.add(i) = *s.add(i);
-                            i += 1;
+                        strp.add(so + n).write(0);
+                        let slot = symp.add(si * stride);
+                        if let Some(narrow) = narrow {
+                            slot.cast::<Sym32>().write_unaligned(narrow);
+                        } else {
+                            slot.cast::<Sym>().write_unaligned(sym);
                         }
                     }
-                    strp.add(so + n).write(0);
-                    let slot = symp.add(si * stride);
-                    if class32 {
-                        slot.cast::<Sym32>().write_unaligned(Sym32::from(&sym));
-                    } else {
-                        slot.cast::<Sym>().write_unaligned(sym);
-                    }
+                    so += name.len() + 1;
+                    si += 1;
                 }
-                so += name.len() + 1;
-                si += 1;
-            }
-        });
+                Ok(())
+            })?;
     }
     // -z nosectionheader: the file ends with the last section. No
     // header table, and none of the name and symbol tables that only
@@ -331,7 +343,10 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
         });
         let narrowed: Vec<Shdr32>;
         let shdr_bytes: &[u8] = if layout.arch.is_32bit() {
-            narrowed = shdrs.iter().map(Shdr32::from).collect();
+            narrowed = shdrs
+                .iter()
+                .map(Shdr32::try_from)
+                .collect::<Result<_, _>>()?;
             bytemuck::cast_slice(&narrowed)
         } else {
             bytemuck::cast_slice(&shdrs)
@@ -339,7 +354,7 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
         tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
             .copy_from_slice(shdr_bytes);
     }
-    hash_id.then(|| {
+    Ok(hash_id.then(|| {
         let tail_start = (tail_chunk * DIGEST_CHUNK - tail_off).min(tail.len());
         let r: Vec<DigestPartial> = tail[tail_start..]
             .par_chunks(DIGEST_CHUNK)
@@ -363,5 +378,5 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Option<Vec<D
             })
             .collect();
         r
-    })
+    }))
 }

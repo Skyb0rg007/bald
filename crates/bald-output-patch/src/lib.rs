@@ -48,7 +48,12 @@ pub struct ElfHeaderLayout<'a> {
     pub stack_size: u64,
 }
 
-pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64, shnum: u64) {
+pub fn write_elf_headers(
+    out: &mut [u8],
+    layout: ElfHeaderLayout<'_>,
+    shoff: u64,
+    shnum: u64,
+) -> Result<()> {
     // Everything below is built as 64-bit ELF and narrowed on the way out,
     // so there is one description of the image and one place where its class
     // is decided.
@@ -88,7 +93,7 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
         e_shstrndx: shnum.saturating_sub(1) as u16,
     };
     if arch.is_32bit() {
-        let narrow = Ehdr32::from(&ehdr);
+        let narrow = Ehdr32::try_from(&ehdr)?;
         out[..ehdr_len as usize].copy_from_slice(bytemuck::bytes_of(&narrow));
     } else {
         out[..ehdr_len as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
@@ -97,8 +102,8 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
     // A script's PHDRS command replaces the whole table: it named the
     // segments, their types, their order and what goes in them.
     if let Some(script) = layout.script_phdrs {
-        write_phdrs(out, arch, script);
-        return;
+        write_phdrs(out, arch, script)?;
+        return Ok(());
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(layout.phnum as usize);
@@ -228,21 +233,26 @@ pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64
         p_memsz: layout.stack_size,
         p_align: 0,
     });
-    write_phdrs(out, arch, &phdrs);
+    write_phdrs(out, arch, &phdrs)?;
+    Ok(())
 }
 
 /// Put the program header table right behind the ELF header, at the width
 /// the class calls for.
-fn write_phdrs(out: &mut [u8], arch: bald_elf::Arch, phdrs: &[Phdr]) {
+fn write_phdrs(out: &mut [u8], arch: bald_elf::Arch, phdrs: &[Phdr]) -> Result<()> {
     let at = ehdr_size(arch) as usize;
     if arch.is_32bit() {
-        let narrowed: Vec<Phdr32> = phdrs.iter().map(Phdr32::from).collect();
+        let narrowed: Vec<Phdr32> = phdrs
+            .iter()
+            .map(Phdr32::try_from)
+            .collect::<std::result::Result<_, _>>()?;
         let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
         out[at..at + bytes.len()].copy_from_slice(bytes);
     } else {
         let bytes: &[u8] = bytemuck::cast_slice(phdrs);
         out[at..at + bytes.len()].copy_from_slice(bytes);
     }
+    Ok(())
 }
 
 /// The executable file ranges of an already-written output, and the machine

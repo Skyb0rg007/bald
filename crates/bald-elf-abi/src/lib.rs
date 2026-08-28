@@ -192,12 +192,12 @@ pub struct Rela {
 impl Rela {
     #[inline]
     pub fn sym(&self) -> u32 {
-        (self.r_info >> 32) as u32
+        u32::try_from(self.r_info >> 32).expect("upper ELF64 r_info half fits u32")
     }
 
     #[inline]
     pub fn rtype(&self) -> u32 {
-        self.r_info as u32
+        u32::try_from(self.r_info & u64::from(u32::MAX)).expect("masked ELF64 r_info half fits u32")
     }
 }
 
@@ -221,106 +221,163 @@ pub struct Dyn {
     pub d_val: u64,
 }
 
-impl From<&Ehdr> for Ehdr32 {
-    fn from(e: &Ehdr) -> Ehdr32 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Elf32RangeError {
+    field: &'static str,
+}
+
+impl Elf32RangeError {
+    pub const fn new(field: &'static str) -> Self {
+        Self { field }
+    }
+}
+
+impl std::fmt::Display for Elf32RangeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} does not fit the ELF32 representation",
+            self.field
+        )
+    }
+}
+
+impl std::error::Error for Elf32RangeError {}
+
+fn elf32_u32(value: u64, field: &'static str) -> Result<u32, Elf32RangeError> {
+    u32::try_from(value).map_err(|_| Elf32RangeError::new(field))
+}
+
+fn elf32_i32(value: i64, field: &'static str) -> Result<i32, Elf32RangeError> {
+    i32::try_from(value).map_err(|_| Elf32RangeError::new(field))
+}
+
+impl TryFrom<&Ehdr> for Ehdr32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(e: &Ehdr) -> Result<Ehdr32, Self::Error> {
         let mut ident = e.e_ident;
         ident[4] = ELFCLASS32;
-        Ehdr32 {
+        Ok(Ehdr32 {
             e_ident: ident,
             e_type: e.e_type,
             e_machine: e.e_machine,
             e_version: e.e_version,
-            e_entry: e.e_entry as u32,
-            e_phoff: e.e_phoff as u32,
-            e_shoff: e.e_shoff as u32,
+            e_entry: elf32_u32(e.e_entry, "ELF entry address")?,
+            e_phoff: elf32_u32(e.e_phoff, "program-header offset")?,
+            e_shoff: elf32_u32(e.e_shoff, "section-header offset")?,
             e_flags: e.e_flags,
-            e_ehsize: EHDR32_SIZE as u16,
+            e_ehsize: u16::try_from(EHDR32_SIZE).expect("ELF32 header size fits u16"),
             e_phentsize: if e.e_phnum == 0 {
                 0
             } else {
-                PHDR32_SIZE as u16
+                u16::try_from(PHDR32_SIZE).expect("ELF32 program-header size fits u16")
             },
             e_phnum: e.e_phnum,
             e_shentsize: if e.e_shentsize == 0 {
                 0
             } else {
-                SHDR32_SIZE as u16
+                u16::try_from(SHDR32_SIZE).expect("ELF32 section-header size fits u16")
             },
             e_shnum: e.e_shnum,
             e_shstrndx: e.e_shstrndx,
-        }
+        })
     }
 }
 
-impl From<&Shdr> for Shdr32 {
-    fn from(s: &Shdr) -> Shdr32 {
-        Shdr32 {
+impl TryFrom<&Shdr> for Shdr32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(s: &Shdr) -> Result<Shdr32, Self::Error> {
+        Ok(Shdr32 {
             sh_name: s.sh_name,
             sh_type: s.sh_type,
-            sh_flags: s.sh_flags as u32,
-            sh_addr: s.sh_addr as u32,
-            sh_offset: s.sh_offset as u32,
-            sh_size: s.sh_size as u32,
+            sh_flags: elf32_u32(s.sh_flags, "section flags")?,
+            sh_addr: elf32_u32(s.sh_addr, "section address")?,
+            sh_offset: elf32_u32(s.sh_offset, "section offset")?,
+            sh_size: elf32_u32(s.sh_size, "section size")?,
             sh_link: s.sh_link,
             sh_info: s.sh_info,
-            sh_addralign: s.sh_addralign as u32,
-            sh_entsize: s.sh_entsize as u32,
-        }
+            sh_addralign: elf32_u32(s.sh_addralign, "section alignment")?,
+            sh_entsize: elf32_u32(s.sh_entsize, "section entry size")?,
+        })
     }
 }
 
-impl From<&Phdr> for Phdr32 {
-    fn from(p: &Phdr) -> Phdr32 {
-        Phdr32 {
+impl TryFrom<&Phdr> for Phdr32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(p: &Phdr) -> Result<Phdr32, Self::Error> {
+        Ok(Phdr32 {
             p_type: p.p_type,
-            p_offset: p.p_offset as u32,
-            p_vaddr: p.p_vaddr as u32,
-            p_paddr: p.p_paddr as u32,
-            p_filesz: p.p_filesz as u32,
-            p_memsz: p.p_memsz as u32,
+            p_offset: elf32_u32(p.p_offset, "segment offset")?,
+            p_vaddr: elf32_u32(p.p_vaddr, "segment virtual address")?,
+            p_paddr: elf32_u32(p.p_paddr, "segment physical address")?,
+            p_filesz: elf32_u32(p.p_filesz, "segment file size")?,
+            p_memsz: elf32_u32(p.p_memsz, "segment memory size")?,
             p_flags: p.p_flags,
-            p_align: p.p_align as u32,
-        }
+            p_align: elf32_u32(p.p_align, "segment alignment")?,
+        })
     }
 }
 
-impl From<&Sym> for Sym32 {
-    fn from(s: &Sym) -> Sym32 {
-        Sym32 {
+impl TryFrom<&Sym> for Sym32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(s: &Sym) -> Result<Sym32, Self::Error> {
+        Ok(Sym32 {
             st_name: s.st_name,
-            st_value: s.st_value as u32,
-            st_size: s.st_size as u32,
+            st_value: elf32_u32(s.st_value, "symbol value")?,
+            st_size: elf32_u32(s.st_size, "symbol size")?,
             st_info: s.st_info,
             st_other: s.st_other,
             st_shndx: s.st_shndx,
-        }
+        })
     }
 }
 
-impl From<&Dyn> for Dyn32 {
-    fn from(d: &Dyn) -> Dyn32 {
-        Dyn32 {
-            d_tag: d.d_tag as i32,
-            d_val: d.d_val as u32,
-        }
+impl TryFrom<&Dyn> for Dyn32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(d: &Dyn) -> Result<Dyn32, Self::Error> {
+        Ok(Dyn32 {
+            d_tag: elf32_i32(d.d_tag, "dynamic tag")?,
+            d_val: elf32_u32(d.d_val, "dynamic value")?,
+        })
     }
 }
 
-impl From<&Rela> for Rel32 {
-    fn from(r: &Rela) -> Rel32 {
-        Rel32 {
-            r_offset: r.r_offset as u32,
-            r_info: (r.sym() << 8) | (r.rtype() & 0xff),
+impl TryFrom<&Rela> for Rel32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(r: &Rela) -> Result<Rel32, Self::Error> {
+        let symbol = r.sym();
+        if symbol > 0x00ff_ffff {
+            return Err(Elf32RangeError::new("relocation symbol index"));
         }
+        let relocation_type = r.rtype();
+        if relocation_type > 0xff {
+            return Err(Elf32RangeError::new("relocation type"));
+        }
+        Ok(Rel32 {
+            r_offset: elf32_u32(r.r_offset, "relocation offset")?,
+            r_info: (symbol << 8) | relocation_type,
+        })
     }
 }
 
 impl Rel32 {
-    pub fn new(offset: u64, sym: u32, ty: u32) -> Rel32 {
-        Rel32 {
-            r_offset: offset as u32,
-            r_info: (sym << 8) | (ty & 0xff),
-        }
+    pub fn try_new(
+        offset: u64,
+        symbol: u32,
+        relocation_type: u32,
+    ) -> Result<Self, Elf32RangeError> {
+        let relocation = Rela {
+            r_offset: offset,
+            r_info: (u64::from(symbol) << 32) | u64::from(relocation_type),
+            r_addend: 0,
+        };
+        Self::try_from(&relocation)
     }
 
     pub fn sym(&self) -> u32 {
@@ -329,5 +386,74 @@ impl Rel32 {
 
     pub fn rel_type(&self) -> u32 {
         self.r_info & 0xff
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elf32_header_rejects_large_offsets() {
+        let mut header = Ehdr::zeroed();
+        header.e_phoff = u64::from(u32::MAX) + 1;
+        assert_eq!(
+            Ehdr32::try_from(&header).unwrap_err(),
+            Elf32RangeError::new("program-header offset")
+        );
+    }
+
+    #[test]
+    fn elf32_records_reject_large_values() {
+        let mut section = Shdr::zeroed();
+        section.sh_size = u64::from(u32::MAX) + 1;
+        assert_eq!(
+            Shdr32::try_from(&section).unwrap_err(),
+            Elf32RangeError::new("section size")
+        );
+
+        let mut segment = Phdr::zeroed();
+        segment.p_vaddr = u64::from(u32::MAX) + 1;
+        assert_eq!(
+            Phdr32::try_from(&segment).unwrap_err(),
+            Elf32RangeError::new("segment virtual address")
+        );
+
+        let mut symbol = Sym::zeroed();
+        symbol.st_value = u64::from(u32::MAX) + 1;
+        assert_eq!(
+            Sym32::try_from(&symbol).unwrap_err(),
+            Elf32RangeError::new("symbol value")
+        );
+
+        let dynamic = Dyn {
+            d_tag: i64::from(i32::MAX) + 1,
+            d_val: 0,
+        };
+        assert_eq!(
+            Dyn32::try_from(&dynamic).unwrap_err(),
+            Elf32RangeError::new("dynamic tag")
+        );
+    }
+
+    #[test]
+    fn elf32_relocation_preserves_valid_packed_fields() {
+        let relocation = Rel32::try_new(u64::from(u32::MAX), 0x00ff_ffff, 0xff).unwrap();
+        let offset = relocation.r_offset;
+        assert_eq!(offset, u32::MAX);
+        assert_eq!(relocation.sym(), 0x00ff_ffff);
+        assert_eq!(relocation.rel_type(), 0xff);
+    }
+
+    #[test]
+    fn elf32_relocation_rejects_packed_field_overflow() {
+        assert_eq!(
+            Rel32::try_new(0, 0x0100_0000, 1).unwrap_err(),
+            Elf32RangeError::new("relocation symbol index")
+        );
+        assert_eq!(
+            Rel32::try_new(0, 1, 0x100).unwrap_err(),
+            Elf32RangeError::new("relocation type")
+        );
     }
 }

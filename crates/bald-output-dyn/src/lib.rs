@@ -80,7 +80,7 @@ pub fn write_dynamic<'link>(
             dynsym_sec: dynamic.dynsym_sec,
         },
         interp_path,
-    );
+    )?;
     write_hash_tables(
         out,
         HashLayout {
@@ -106,7 +106,7 @@ pub fn write_dynamic<'link>(
             symbols: &dynamic.plt_syms,
             dynsym_map: &dynamic.dynsym_map,
         },
-    );
+    )?;
     let relocation_layout = relocs::RelocationLayout {
         arch: layout.arch,
         outsecs: layout.outsecs,
@@ -134,7 +134,7 @@ pub fn write_dynamic<'link>(
         preemptible: &dynamic.preemptible,
         dynsym_map: &dynamic.dynsym_map,
     };
-    relocs::write_iplt(out, relocation_layout, relocation_info);
+    relocs::write_iplt(out, relocation_layout, relocation_info)?;
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
     relocs::write_relr(out, files, resolution, relocation_layout, relocation_info)?;
     write_version_tables(

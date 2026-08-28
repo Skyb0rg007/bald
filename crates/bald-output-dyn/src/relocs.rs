@@ -47,17 +47,17 @@ pub(super) fn write_iplt(
     out: &mut [u8],
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
-) {
+) -> Result<()> {
     // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them
     // last and a resolver can call through an already-resolved PLT.
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
-        return;
+        return Ok(());
     };
     if layout.iplt_resolvers.is_empty() {
-        return;
+        return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
-        return;
+        return Ok(());
     };
     let rela_plt = &layout.outsecs[rela_plt_sec.index()];
     let word_size = layout.arch.word_size();
@@ -70,8 +70,9 @@ pub(super) fn write_iplt(
             r_info: layout.arch.r_irelative() as u64,
             r_addend: resolver as i64,
         };
-        put_reloc(out, layout.arch, layout.outsecs, &mut offset, relocation);
+        put_reloc(out, layout.arch, layout.outsecs, &mut offset, relocation)?;
     }
+    Ok(())
 }
 
 pub(super) fn write_dynamic(
@@ -91,7 +92,7 @@ pub(super) fn write_dynamic(
     let mut relative_offset = rela_dyn.offset as usize;
     let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
-    write_tls(out, resolution, layout, dynamic, &mut symbolic_offset);
+    write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     let symbolic = if layout.pie {
         write_pie_relative(
             out,
@@ -121,7 +122,7 @@ pub(super) fn write_dynamic(
             layout.outsecs,
             &mut symbolic_offset,
             relocation,
-        );
+        )?;
     }
     Ok(())
 }
@@ -152,7 +153,7 @@ fn write_imports_and_ifuncs(
                     | layout.arch.r_glob_dat() as u64,
                 r_addend: 0,
             },
-        );
+        )?;
     }
     for &(global_index, address) in dynamic.copies {
         put_reloc(
@@ -166,7 +167,7 @@ fn write_imports_and_ifuncs(
                     | layout.arch.r_copy() as u64,
                 r_addend: 0,
             },
-        );
+        )?;
     }
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
     // in `.rela.dyn`, where startup's own relocation loop finds them.
@@ -187,7 +188,7 @@ fn write_imports_and_ifuncs(
                     r_info: layout.arch.r_irelative() as u64,
                     r_addend: resolver as i64,
                 },
-            );
+            )?;
         }
     }
     Ok(())
@@ -224,7 +225,7 @@ fn write_tls(
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
-) {
+) -> Result<()> {
     let tls_base = layout.tls_base;
     for &(entry, got_offset) in &layout.got.entries {
         let address = layout.got_addr + got_offset;
@@ -244,7 +245,7 @@ fn write_tls(
                             r_info: ((symbol.get() as u64) << 32) | relocation_type,
                             r_addend: 0,
                         },
-                    );
+                    )?;
                 } else if layout.shared {
                     put_reloc(
                         out,
@@ -258,7 +259,7 @@ fn write_tls(
                                 .wrapping_sub(tls_base)
                                 as i64,
                         },
-                    );
+                    )?;
                 }
             }
             GotEntry::TlsIndex(target) => {
@@ -276,7 +277,7 @@ fn write_tls(
                             r_info: ((symbol.get() as u64) << 32) | dtpmod,
                             r_addend: 0,
                         },
-                    );
+                    )?;
                     put_reloc(
                         out,
                         layout.arch,
@@ -287,7 +288,7 @@ fn write_tls(
                             r_info: ((symbol.get() as u64) << 32) | layout.arch.r_dtpoff() as u64,
                             r_addend: 0,
                         },
-                    );
+                    )?;
                 } else {
                     // The offset half is a link-time constant; only the module
                     // id needs the loader.
@@ -301,7 +302,7 @@ fn write_tls(
                             r_info: dtpmod,
                             r_addend: 0,
                         },
-                    );
+                    )?;
                 }
             }
             GotEntry::TlsLdIndex => put_reloc(
@@ -314,7 +315,7 @@ fn write_tls(
                     r_info: layout.arch.r_dtpmod() as u64,
                     r_addend: 0,
                 },
-            ),
+            )?,
             GotEntry::TlsDesc(target) => {
                 let (symbol, addend) = match dynamic_symbol(
                     target,
@@ -339,11 +340,12 @@ fn write_tls(
                         r_info: symbol | layout.arch.r_tlsdesc() as u64,
                         r_addend: addend,
                     },
-                );
+                )?;
             }
             GotEntry::Addr(_) => {}
         }
     }
+    Ok(())
 }
 
 fn write_pie_relative(
@@ -400,7 +402,7 @@ fn write_pie_relative(
                             r_info: layout.arch.r_relative() as u64,
                             r_addend: value as i64,
                         },
-                    );
+                    )?;
                 }
             } else if let Some(global_index) =
                 bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
@@ -445,7 +447,7 @@ fn write_pie_relative(
                     r_info: layout.arch.r_relative() as u64,
                     r_addend: value as i64,
                 },
-            );
+            )?;
         }
     }
     Ok(symbolic)

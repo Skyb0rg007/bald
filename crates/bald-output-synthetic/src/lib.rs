@@ -4,7 +4,7 @@ use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
     NT_GNU_PROPERTY_TYPE_0,
 };
-use bald_elf_abi::{REL32_SIZE, Rel32, Rela};
+use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::IfuncSections;
 use bald_output_apply_util::write32;
@@ -44,13 +44,14 @@ pub fn write(
     iplt: Option<IpltLayout<'_>>,
     veneers: VeneerLayout<'_>,
     notes: NoteLayout<'_>,
-) {
+) -> Result<(), Elf32RangeError> {
     write_debug_blobs(out, outsecs, debug_blobs);
     if let Some(iplt) = iplt {
-        write_iplt(out, iplt);
+        write_iplt(out, iplt)?;
     }
     write_veneers(out, veneers);
     write_notes(out, notes);
+    Ok(())
 }
 
 fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[(u32, Vec<u8>)]) {
@@ -63,7 +64,7 @@ fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[(
     }
 }
 
-fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) {
+fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeError> {
     // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
     // contents. The IRELATIVE records go in .rela.iplt for a static link
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
@@ -151,7 +152,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) {
                 // REL: the resolver address is already in the
                 // slot above, which is where the startup code
                 // reads it from.
-                let rel = Rel32::from(&r);
+                let rel = Rel32::try_from(&r)?;
                 let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
                 out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
             } else {
@@ -160,6 +161,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) {
             }
         }
     }
+    Ok(())
 }
 
 fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {

@@ -3,7 +3,7 @@
 use bald_elf::{
     Arch, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
-use bald_elf_abi::{Sym, Sym32};
+use bald_elf_abi::{Elf32RangeError, Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SymbolSlot};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
@@ -46,7 +46,7 @@ pub fn write_symbols<'link>(
     layout: SymbolLayout<'_, 'link>,
     dynamic: DynamicSymbols<'_>,
     interp_path: &str,
-) -> Vec<Sym> {
+) -> Result<Vec<Sym>, Elf32RangeError> {
     let sec = |section: OutputSectionId| &layout.outsecs[section.index()];
 
     if let Some(is) = dynamic.interp_sec {
@@ -202,7 +202,10 @@ pub fn write_symbols<'link>(
     let dynsym = sec(dynamic.dynsym_sec);
     let narrowed_dynsyms: Vec<Sym32>;
     let bytes: &[u8] = if layout.arch.is_32bit() {
-        narrowed_dynsyms = dynsyms.iter().map(Sym32::from).collect();
+        narrowed_dynsyms = dynsyms
+            .iter()
+            .map(Sym32::try_from)
+            .collect::<std::result::Result<_, _>>()?;
         bytemuck::cast_slice(&narrowed_dynsyms)
     } else {
         bytemuck::cast_slice(&dynsyms)
@@ -216,5 +219,5 @@ pub fn write_symbols<'link>(
             }
         }
     }
-    dynsyms
+    Ok(dynsyms)
 }
