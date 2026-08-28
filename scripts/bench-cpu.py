@@ -48,9 +48,7 @@ OUTD = "/dev/shm/bcpu"
 LINKERS = {"bald": [BALD], "wild": [WILD], "mold": [MOLD]}
 
 
-def objs(d, pat):
-    import glob
-    return sorted(glob.glob(os.path.join(d, pat)))
+objs = bench_env.matching_files
 
 
 # Same definitions as bench-stand.py: (cwd, args, needs -e _start for non-bald)
@@ -99,12 +97,7 @@ def drain(cg, timeout=10.0):
     return False
 
 
-def controlled_env():
-    cache = os.environ.get("BALD_CACHE")
-    env = bench_env.controlled_environment()
-    if cache is not None:
-        env["BALD_CACHE"] = cache
-    return env
+controlled_env = bench_env.controlled_environment_with_cache
 
 
 def fork_exec(cmd, cwd, env, cg):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import os
 from collections.abc import Iterable
 
@@ -45,3 +46,12 @@ def controlled_environment(preserve: Iterable[str] = ()) -> dict[str, str]:
     environment.update(retained)
     environment.update(LANG="C", LC_ALL="C", TZ="UTC")
     return environment
+
+
+def controlled_environment_with_cache() -> dict[str, str]:
+    """Return the benchmark environment while honoring an explicit cache mode."""
+    return controlled_environment(preserve=("BALD_CACHE",))
+
+
+def matching_files(directory: str, pattern: str) -> list[str]:
+    return sorted(glob.glob(os.path.join(directory, pattern)))

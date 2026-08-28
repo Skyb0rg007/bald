@@ -25,18 +25,11 @@ from pathlib import Path
 from typing import Any
 
 import bench_env
+from script_support import sha256_file
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
 ROUTE_SCHEMA = "bald.workload-shape"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def arguments_without_output(arguments: list[str]) -> list[str]:

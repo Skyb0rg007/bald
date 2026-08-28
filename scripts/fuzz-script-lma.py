@@ -29,21 +29,18 @@ import sys
 import tempfile
 import time
 
+from fuzz_support import (
+    make_argument_parser,
+    make_runner,
+    make_success_checker,
+    randomized_bin_path_environment,
+    write_text as write,
+)
+
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
-
-
-def candidate_env():
-    """Bald's environment for a case, alternating the two binning paths.
-
-    Binning has a serial walk and a parallel classify/fold/scatter, and a
-    script goes through either depending on how many sections the link has.
-    Fuzz cases are small, so without this only the serial one would ever be
-    exercised; BALD_BIN_PATH forces the choice.
-    """
-    path = "parallel" if random.random() < 0.5 else "serial"
-    return dict(os.environ, BALD_CACHE="0", BALD_BIN_PATH=path)
 
 
 class HarnessError(Exception):
@@ -54,30 +51,13 @@ class Finding(Exception):
     pass
 
 
-def run(cmd, *, cwd, candidate=False, timeout=30):
-    try:
-        return subprocess.run(
-            [str(part) for part in cmd],
-            cwd=cwd,
-            env=candidate_env() if candidate else None,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        error = Finding if candidate else HarnessError
-        raise error(f"hang: {' '.join(str(part) for part in cmd)}") from exc
-
-
-def require_success(result, what, *, candidate=False):
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    stderr = result.stderr.decode("utf-8", "replace")[-2000:]
-    raise error(f"{what} failed ({result.returncode}):\n{stderr}")
-
-
-def write(path, contents):
-    Path(path).write_text(contents, encoding="utf-8")
+run = make_runner(
+    Finding,
+    HarnessError,
+    default_timeout=30,
+    candidate_environment=randomized_bin_path_environment,
+)
+require_success = make_success_checker(Finding, HarnessError)
 
 
 def generate(case, rng):
@@ -262,23 +242,7 @@ def fuzz_case(case, bald, rng):
     compare(case)
 
 
-def parse_args(argv):
-    budget, seed, bald, positional = 60.0, 0, DEFAULT_BALD, []
-    index = 1
-    while index < len(argv):
-        if argv[index] == "--bald":
-            index += 1
-            if index == len(argv):
-                raise SystemExit("--bald requires a path")
-            bald = Path(argv[index]).resolve()
-        else:
-            positional.append(argv[index])
-        index += 1
-    if positional:
-        budget = float(positional[0])
-    if len(positional) > 1:
-        seed = int(positional[1])
-    return budget, seed, bald
+parse_args = make_argument_parser(DEFAULT_BALD, __doc__, reject_extra=False)
 
 
 def main():

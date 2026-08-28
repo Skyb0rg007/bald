@@ -29,9 +29,7 @@ MUSL = "/usr/lib/x86_64-linux-musl"
 
 os.makedirs(OUTD, exist_ok=True)
 
-def objs(d, pat):
-    import glob
-    return sorted(glob.glob(os.path.join(d, pat)))
+objs = bench_env.matching_files
 
 W1 = objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"]
 W5 = [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o")

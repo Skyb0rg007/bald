@@ -77,9 +77,7 @@ PASSES = {
 }
 
 
-def objs(d, pat):
-    import glob
-    return sorted(glob.glob(os.path.join(d, pat)))
+objs = bench_env.matching_files
 
 
 WORKLOADS = {
@@ -101,12 +99,7 @@ def cgroups():
     return "/sys/fs/cgroup/" + rel, rel
 
 
-def controlled_env():
-    cache = os.environ.get("BALD_CACHE")
-    env = bench_env.controlled_environment()
-    if cache is not None:
-        env["BALD_CACHE"] = cache
-    return env
+controlled_env = bench_env.controlled_environment_with_cache
 
 
 def verify_output(out, expected, env):

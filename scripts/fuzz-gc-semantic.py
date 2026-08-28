@@ -17,10 +17,17 @@ from pathlib import Path
 import random
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
+
+from fuzz_support import (
+    make_argument_parser,
+    make_assembler,
+    make_runner,
+    make_success_checker,
+    write_text as write,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,36 +42,11 @@ class Finding(Exception):
     pass
 
 
-def run(cmd, *, cwd, candidate=False, timeout=10):
-    try:
-        return subprocess.run(
-            [str(x) for x in cmd],
-            cwd=cwd,
-            env=dict(os.environ, BALD_CACHE="0") if candidate else None,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        error = Finding if candidate else HarnessError
-        raise error(f"hang: {' '.join(str(x) for x in cmd)}") from exc
+run = make_runner(Finding, HarnessError, default_timeout=10)
+require_success = make_success_checker(Finding, HarnessError)
 
 
-def require_success(result, what, *, candidate=False):
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    stderr = result.stderr.decode("utf-8", "replace")[-2000:]
-    raise error(f"{what} failed ({result.returncode}):\n{stderr}")
-
-
-def write(path, text):
-    Path(path).write_text(text, encoding="utf-8")
-
-
-def assemble(case, stem, source):
-    write(case / f"{stem}.s", source)
-    result = run(["cc", "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
-    require_success(result, f"assembling {stem}")
+assemble = make_assembler(run, require_success)
 
 
 def node_source(index, edges, retain):
@@ -323,28 +305,7 @@ def fuzz_case(case, bald, rng):
         raise Finding(f"execution mismatch: GNU={gnu_exit}, bald={bald_exit}")
 
 
-def parse_args(argv):
-    budget = 60.0
-    seed = 0
-    bald = DEFAULT_BALD
-    positional = []
-    index = 1
-    while index < len(argv):
-        if argv[index] == "--bald":
-            index += 1
-            if index == len(argv):
-                raise SystemExit("--bald requires a path")
-            bald = Path(argv[index]).resolve()
-        else:
-            positional.append(argv[index])
-        index += 1
-    if positional:
-        budget = float(positional[0])
-    if len(positional) > 1:
-        seed = int(positional[1])
-    if len(positional) > 2:
-        raise SystemExit(__doc__)
-    return budget, seed, bald
+parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():

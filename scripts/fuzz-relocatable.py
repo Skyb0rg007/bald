@@ -30,6 +30,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from fuzz_support import write_text as write
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -71,10 +73,6 @@ def run_checked(
             f"{result.stderr[-2000:]}"
         )
     return result
-
-
-def write(path: Path, body: str) -> None:
-    path.write_text(body, encoding="utf-8")
 
 
 def compile_source(

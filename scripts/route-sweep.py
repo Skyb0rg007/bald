@@ -8,7 +8,6 @@ selected directory and are never copied into the repository by this script.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import random
@@ -20,13 +19,7 @@ import time
 from pathlib import Path
 
 import bench_env
-
-
-def positive_int(text: str) -> int:
-    value = int(text)
-    if value <= 0:
-        raise argparse.ArgumentTypeError("expected a positive integer")
-    return value
+from script_support import positive_int, sha256_file as sha256
 
 
 def widths(text: str) -> list[int | None]:
@@ -44,14 +37,6 @@ def widths(text: str) -> list[int | None]:
 
 def arm_name(width: int | None) -> str:
     return "default" if width is None else str(width)
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_record(record_dir: Path, before: set[Path], workload_id: str) -> dict:

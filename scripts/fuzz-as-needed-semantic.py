@@ -60,10 +60,16 @@ from pathlib import Path
 import random
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
+
+from fuzz_support import (
+    make_argument_parser,
+    make_runner,
+    make_success_checker,
+    write_text as write,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -83,35 +89,8 @@ class Finding(Exception):
     pass
 
 
-def run(cmd, *, cwd, candidate=False, timeout=30, env=None):
-    child = None
-    if candidate or env:
-        child = dict(os.environ, **(env or {}))
-        if candidate:
-            child["BALD_CACHE"] = "0"
-    try:
-        return subprocess.run(
-            [str(part) for part in cmd],
-            cwd=cwd,
-            env=child,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        error = Finding if candidate else HarnessError
-        raise error(f"hang: {' '.join(str(part) for part in cmd)}") from exc
-
-
-def require_success(result, what, *, candidate=False):
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    stderr = result.stderr.decode("utf-8", "replace")[-3000:]
-    raise error(f"{what} failed ({result.returncode}):\n{stderr}")
-
-
-def write(path, contents):
-    Path(path).write_text(contents, encoding="utf-8")
+run = make_runner(Finding, HarnessError, default_timeout=30)
+require_success = make_success_checker(Finding, HarnessError, stderr_limit=3000)
 
 
 def dso_source(dso):
@@ -1396,28 +1375,7 @@ def fuzz_case(case, bald, rng, loader):
     link_and_check(case, bald, plan, "bald", "bald", loader)
 
 
-def parse_args(argv):
-    budget = 60.0
-    seed = 0
-    bald = DEFAULT_BALD
-    positional = []
-    index = 1
-    while index < len(argv):
-        if argv[index] == "--bald":
-            index += 1
-            if index == len(argv):
-                raise SystemExit("--bald requires a path")
-            bald = Path(argv[index]).resolve()
-        else:
-            positional.append(argv[index])
-        index += 1
-    if positional:
-        budget = float(positional[0])
-    if len(positional) > 1:
-        seed = int(positional[1])
-    if len(positional) > 2:
-        raise SystemExit(__doc__)
-    return budget, seed, bald
+parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():

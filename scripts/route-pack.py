@@ -5,24 +5,17 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import json
 import os
 import sys
 import tempfile
 from pathlib import Path
 
+from script_support import sha256_file as sha256
+
 
 SCHEMA = "bald.workload-shape"
 VERSIONS = {1, 2, 3, 4, 5, 6, 7}
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def validate_route(record: dict, path: Path) -> None:

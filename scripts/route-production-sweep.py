@@ -18,7 +18,6 @@ precede the primary pair.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import random
@@ -30,13 +29,7 @@ import time
 from pathlib import Path
 
 import bench_env
-
-
-def positive_int(text: str) -> int:
-    value = int(text)
-    if value <= 0:
-        raise argparse.ArgumentTypeError("expected a positive integer")
-    return value
+from script_support import positive_int, sha256_file as sha256
 
 
 def worker_list(text: str) -> list[int]:
@@ -61,14 +54,6 @@ def route_action_name(lifecycle: str, workers: int) -> str:
     if lifecycle == "precreated":
         return f"route-{workers}"
     return f"{lifecycle}-{workers}"
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_record(record_dir: Path, before: set[Path], workload_id: str) -> dict:

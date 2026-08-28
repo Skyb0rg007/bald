@@ -29,10 +29,19 @@ import os
 from pathlib import Path
 import random
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
+
+from fuzz_support import (
+    linker_driver_directory as linker_dir,
+    make_argument_parser,
+    make_runner,
+    make_success_checker,
+    write_text as write,
+)
+
+
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,30 +57,8 @@ class Finding(Exception):
     pass
 
 
-def run(cmd, *, cwd, candidate=False, timeout=60):
-    try:
-        return subprocess.run(
-            [str(part) for part in cmd],
-            cwd=cwd,
-            env=dict(os.environ, BALD_CACHE="0") if candidate else None,
-            capture_output=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        error = Finding if candidate else HarnessError
-        raise error(f"hang: {' '.join(str(part) for part in cmd)}") from exc
-
-
-def require_success(result, what, *, candidate=False):
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    stderr = result.stderr.decode("utf-8", "replace")[-2000:]
-    raise error(f"{what} failed ({result.returncode}):\n{stderr}")
-
-
-def write(path, contents):
-    Path(path).write_text(contents, encoding="utf-8")
+run = make_runner(Finding, HarnessError, default_timeout=60)
+require_success = make_success_checker(Finding, HarnessError)
 
 
 def types_header():
@@ -185,16 +172,6 @@ def compile_units(case, stems):
         require_success(result, f"compiling {stem}")
 
 
-def linker_dir(case, linker, name):
-    directory = case / f"driver-{name}"
-    directory.mkdir(exist_ok=True)
-    link = directory / "ld"
-    if not link.exists():
-        target = Path(linker)
-        link.symlink_to(target if target.is_absolute() else shutil.which(linker))
-    return directory
-
-
 def link(case, linker, name, output, stems, options, *, candidate=False):
     directory = linker_dir(case, linker, name)
     objects = [f"{stem}.o" for stem in stems]
@@ -251,23 +228,7 @@ def fuzz_case(case, bald, rng):
         execute(case, f"{name}-rel", candidate=candidate)
 
 
-def parse_args(argv):
-    budget, seed, bald, positional = 60.0, 0, DEFAULT_BALD, []
-    index = 1
-    while index < len(argv):
-        if argv[index] == "--bald":
-            index += 1
-            if index == len(argv):
-                raise SystemExit("--bald requires a path")
-            bald = Path(argv[index]).resolve()
-        else:
-            positional.append(argv[index])
-        index += 1
-    if positional:
-        budget = float(positional[0])
-    if len(positional) > 1:
-        seed = int(positional[1])
-    return budget, seed, bald
+parse_args = make_argument_parser(DEFAULT_BALD, __doc__, reject_extra=False)
 
 
 def main():

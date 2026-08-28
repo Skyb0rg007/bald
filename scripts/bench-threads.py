@@ -27,9 +27,7 @@ MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bthr"
 
 
-def objs(d, pat):
-    import glob
-    return sorted(glob.glob(os.path.join(d, pat)))
+objs = bench_env.matching_files
 
 
 # (cwd, args, verify) — verify as in bench-stand.py
