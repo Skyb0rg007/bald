@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
