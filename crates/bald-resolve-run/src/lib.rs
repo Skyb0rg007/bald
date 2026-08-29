@@ -14,9 +14,9 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SectionI
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
     Definition, DynamicSource, FileOccurrences, Global, NSHARDS, Occ, PositionalHistory,
-    RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, StrongReference,
-    WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined, lookup_gidx,
-    merge_visibility, name_confirm, name_hash, same_name, shard_of_hash, start_stop_target,
+    RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, ShardEntry,
+    StrongReference, WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined,
+    lookup_gidx, merge_visibility, name_confirm, name_hash, shard_of_hash, start_stop_target,
     visibility_name,
 };
 
@@ -294,8 +294,11 @@ impl ResolveMid<'_> {
         let s = shard_of_hash(h);
         self.shard_out[s]
             .map
-            .find(c, |e| same_name(e.0, e.1 as usize, c, name.len()))
-            .map(|e| &self.shard_out[s].globals[ShardGlobalId::from_u32(e.2).index()].def)
+            .find(c, |entry| entry.matches(c, name.len()))
+            .map(|entry| {
+                &self.shard_out[s].globals[ShardGlobalId::from_u32(entry.global_index()).index()]
+                    .def
+            })
     }
 }
 
@@ -426,10 +429,10 @@ pub fn resolve_mid<'link>(
                     // the Entry machinery measured ~5 instructions more per
                     // occurrence, and the double lookup below only happens on
                     // the first occurrence of each name.)
-                    let gidx = match map.find(occ.confirm, |e| {
-                        same_name(e.0, e.1 as usize, occ.confirm, name.len())
-                    }) {
-                        Some(e) => ShardGlobalId::from_u32(e.2),
+                    let gidx = match map
+                        .find(occ.confirm, |entry| entry.matches(occ.confirm, name.len()))
+                    {
+                        Some(entry) => ShardGlobalId::from_u32(entry.global_index()),
                         None => {
                             let g = ShardGlobalId::from_usize_unchecked(globals.len());
                             globals.push(Global {
@@ -443,8 +446,8 @@ pub fn resolve_mid<'link>(
                             });
                             map.insert_unique(
                                 occ.confirm,
-                                (occ.confirm, name.len() as u32, g.get()),
-                                |e| e.0,
+                                ShardEntry::new(occ.confirm, name.len() as u32, g.get()),
+                                |entry| entry.table_hash(),
                             );
                             g
                         }
@@ -715,7 +718,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
             }
             let mut map = map;
             for entry in map.iter_mut() {
-                entry.2 += base;
+                entry.rebase(base);
             }
             let positional_history: Vec<PositionalHistory> = positional_history
                 .into_iter()

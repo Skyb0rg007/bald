@@ -27,13 +27,54 @@ use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 /// the S passes the workers make over the occurrence lists stay cheap.
 pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
 
-/// One interning-table entry: (keyed identity hash, name length, global
-/// index). The deterministic route has already selected this shard, so
-/// retaining all 64 route bits per entry would be redundant. No name pointer
-/// rides along: nothing ever reads bytes out of the table (`Global` carries
-/// the name), and 16-byte entries keep fresh arena pages and probe cache lines
-/// down.
-pub type Shard = hashbrown::HashTable<(u64, u32, u32), bald_input_storage::ArenaAlloc>;
+/// One compact interning-table entry. The deterministic route has already
+/// selected this shard, so retaining all 64 route bits per entry would be
+/// redundant. No name pointer rides along: nothing ever reads bytes out of
+/// the table (`Global` carries the name), and 16-byte entries keep fresh arena
+/// pages and probe cache lines down.
+#[repr(C)]
+pub struct ShardEntry {
+    confirm: u64,
+    name_len: u32,
+    /// Shard-local while resolution is parallel; rebased to an index in the
+    /// final `globals` table when the shards are concatenated.
+    global_index: u32,
+}
+
+impl ShardEntry {
+    #[inline(always)]
+    pub const fn new(confirm: u64, name_len: u32, global_index: u32) -> Self {
+        Self {
+            confirm,
+            name_len,
+            global_index,
+        }
+    }
+
+    #[inline(always)]
+    pub fn matches(&self, confirm: u64, name_len: usize) -> bool {
+        same_name(self.confirm, self.name_len as usize, confirm, name_len)
+    }
+
+    #[inline(always)]
+    pub const fn global_index(&self) -> u32 {
+        self.global_index
+    }
+
+    #[inline(always)]
+    pub const fn table_hash(&self) -> u64 {
+        self.confirm
+    }
+
+    #[inline(always)]
+    pub fn rebase(&mut self, base: u32) {
+        self.global_index += base;
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<ShardEntry>()];
+
+pub type Shard = hashbrown::HashTable<ShardEntry, bald_input_storage::ArenaAlloc>;
 
 /// Keyed confirmation for by-name entries (lookup, --defsym, drain names).
 #[inline]
@@ -263,8 +304,8 @@ pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option
     let h = name_hash(name);
     let c = name_confirm(keys, name);
     shards[shard_of_hash(h)]
-        .find(c, |e| same_name(e.0, e.1 as usize, c, name.len()))
-        .map(|e| GlobalId::from_u32(e.2))
+        .find(c, |entry| entry.matches(c, name.len()))
+        .map(|entry| GlobalId::from_u32(entry.global_index()))
 }
 
 /// Intern a linker-injected name (--defsym, -u, alias) into the sharded table,
@@ -279,8 +320,8 @@ pub fn intern_extra<'link>(
     let h = name_hash(name);
     let c = name_confirm(keys, name);
     let shard = &mut shards[shard_of_hash(h)];
-    if let Some(e) = shard.find(c, |e| same_name(e.0, e.1 as usize, c, name.len())) {
-        return GlobalId::from_u32(e.2);
+    if let Some(entry) = shard.find(c, |entry| entry.matches(c, name.len())) {
+        return GlobalId::from_u32(entry.global_index());
     }
     let g = globals.len() as u32;
     globals.push(Global {
@@ -292,7 +333,9 @@ pub fn intern_extra<'link>(
         undef_type: STT_NOTYPE,
         visibility: 0,
     });
-    shard.insert_unique(c, (c, name.len() as u32, g), |e| e.0);
+    shard.insert_unique(c, ShardEntry::new(c, name.len() as u32, g), |entry| {
+        entry.table_hash()
+    });
     GlobalId::from_u32(g)
 }
 
