@@ -86,15 +86,6 @@ pub fn link<'arg: 'link, 'link>(
         automatic_route,
     } = execution;
     let automatic_route_deferred = input_estimate.is_none();
-    // Warm-relink hash cache: load the previous link's parse-derived name
-    // hashes (validated per file — see bald_input::cache) so unchanged
-    // inputs skip the biggest single CPU block of the link. The refreshed
-    // cache is written by the teardown child after the parent is released.
-    input_cache::set_incremental(
-        input_context.cache_recorder(),
-        args.incremental && !args.common.relocatable && args.common.icf == IcfArg::None,
-    );
-
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
     if args.common.map_file.is_some()

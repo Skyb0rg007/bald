@@ -265,7 +265,11 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
     let out_stat = stat_path(output_path)
         .filter(|(metadata, _)| metadata.is_file())
         .map(|(_, identity)| identity);
-    let (args_hash, rename_args_hash) = args_identity(read);
+    let Some(arguments) = args_identity(read) else {
+        return Ok(());
+    };
+    let args_hash = arguments.args_hash();
+    let rename_args_hash = arguments.rename_args_hash();
     let eff_args = if null_allowed(read) && out_stat.is_some() {
         args_hash
     } else {
@@ -297,7 +301,10 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
     }
     let count = records.len();
     let incremental = incremental_enabled(read);
-    let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables(read);
+    let symbol_tables = output_symbol_tables(read);
+    let symtab_off = symbol_tables.symtab_offset().unwrap_or(0);
+    let has_dynsym = symbol_tables.dynsym_offset().is_some();
+    let dynsym_off = symbol_tables.dynsym_offset().unwrap_or(0);
     let paths_off = CacheHeader::data_offset(count)
         .ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
     let paths_len = records.iter().try_fold(0usize, |total, record| {
@@ -359,7 +366,10 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
     let total = layout.position();
     let mut buf = vec![0u8; total];
     let (osz, omt, oino, odev) = out_stat.unwrap_or((0, 0, 0, 0));
-    let (build_id_offset, build_id_len, build_id_kind) = build_id_record(read);
+    let build_id = build_id_record(read);
+    let build_id_offset = build_id.map_or(0, |record| record.descriptor_offset());
+    let build_id_len = build_id.map_or(0, |record| record.descriptor_len());
+    let build_id_kind = build_id.map_or(0, |record| record.wire_kind());
     CacheHeader {
         entry_count: count,
         args_hash: eff_args,

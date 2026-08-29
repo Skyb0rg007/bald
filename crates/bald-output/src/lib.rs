@@ -572,21 +572,28 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         boundary_chunk,
         tail_chunk,
     } = request;
-    let Some(descriptor) = descriptor else {
+    assert_eq!(
+        descriptor.is_some(),
+        build_id.is_some(),
+        "build-ID layout must pair its section with its descriptor"
+    );
+    let Some((descriptor, build_id)) = descriptor.zip(build_id) else {
         return;
     };
     let kind = match build_id {
-        Some(bald_args_elf::BuildId::Hash(_)) => 1,
-        Some(bald_args_elf::BuildId::Hex(_)) => 2,
-        None => 0,
+        bald_args_elf::BuildId::Hash(_) => cache::BuildIdKind::Hash,
+        bald_args_elf::BuildId::Hex(_) => cache::BuildIdKind::Hex,
     };
-    let len = build_id.map_or(0, |id| id.len().min(bald_layout_types::BUILD_ID_LEN));
-    cache::record_build_id(cache, descriptor as u64, len as u32, kind);
+    let len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
+    cache::record_build_id(
+        cache,
+        cache::BuildIdRecord::new(descriptor as u64, len as u32, kind),
+    );
     match build_id {
-        Some(bald_args_elf::BuildId::Hex(bytes)) => {
+        bald_args_elf::BuildId::Hex(bytes) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
         }
-        Some(bald_args_elf::BuildId::Hash(len)) => {
+        bald_args_elf::BuildId::Hash(len) => {
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
             let digest = match (content_partials, tail_partials) {
                 (Some(content), Some(tail)) => {
@@ -602,7 +609,6 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
             let len = (*len).min(bald_layout_types::BUILD_ID_LEN);
             out[descriptor..descriptor + len].copy_from_slice(&digest[..len]);
         }
-        None => {}
     }
 }
 
@@ -744,7 +750,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
     if cache::incremental_enabled(cache.read()) && !strip {
-        cache::record_symtab_base(cache, symtab_off, layout.dynamic.info.is_some());
+        cache::record_symtab_base(cache, symtab_off);
         let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {

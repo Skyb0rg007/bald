@@ -31,7 +31,11 @@ pub fn fast_relink<'arg>(
     let Some(output) = cache.output_path() else {
         return FastVerdict::Full(FastRelinkMiss::CacheDisabled);
     };
-    let (args_hash, rename_args_hash) = args_identity(cache);
+    let Some(arguments) = args_identity(cache) else {
+        return FastVerdict::Full(FastRelinkMiss::CacheDisabled);
+    };
+    let args_hash = arguments.args_hash();
+    let rename_args_hash = arguments.rename_args_hash();
     let strict_args_match = args_hash != 0 && loaded.args_hash == args_hash;
     let rename_args_match = !strict_args_match
         && args_hash != 0

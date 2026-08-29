@@ -718,50 +718,57 @@ fn incremental_shared_lib_exported_edit_patches() {
     // incremental link proves the dynsym entry (and the untouched hash
     // tables around it) came out exactly right.
     const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fPIC"];
-    let mut t = TestDir::new();
-    // Both bodies must land in the same quantized slot (96 covers sizes
-    // 22..=32 at need = size*1.5+48); a bare leaf at -O1 is 9 bytes and
-    // would cross a slot edge on any growth.
-    t.compile(
-        "lib.c",
-        "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n",
-        FLAGS,
-    );
-    let args = ["--no-fork", "--incremental", "-shared", "--stats"];
-    let (_so, out) = t.link(&args);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    for strip in [false, true] {
+        let mut t = TestDir::new();
+        // Both bodies must land in the same quantized slot (96 covers sizes
+        // 22..=32 at need = size*1.5+48); a bare leaf at -O1 is 9 bytes and
+        // would cross a slot edge on any growth.
+        t.compile(
+            "lib.c",
+            "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n",
+            FLAGS,
+        );
+        let mut args = vec!["--no-fork", "--incremental", "-shared", "--stats"];
+        if strip {
+            args.push("-s");
+        }
+        let (_so, out) = t.link(&args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
 
-    t.compile(
-        "lib.c",
-        "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n",
-        FLAGS,
-    );
-    t.objects.pop();
-    let (so, out) = t.link(&args);
-    assert!(out.status.success());
-    assert_eq!(
-        relink_verdict(&out),
-        "patch",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        t.compile(
+            "lib.c",
+            "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n",
+            FLAGS,
+        );
+        t.objects.pop();
+        let (so, out) = t.link(&args);
+        assert!(out.status.success());
+        assert_eq!(
+            relink_verdict(&out),
+            "patch",
+            "strip={strip}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
 
-    let scratch = t.path("scratch.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-shared", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(
-        std::fs::read(&so).unwrap(),
-        std::fs::read(&scratch).unwrap()
-    );
+        let scratch = t.path("scratch.so");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(&args)
+            .arg("-o")
+            .arg(&scratch)
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(
+            std::fs::read(&so).unwrap(),
+            std::fs::read(&scratch).unwrap(),
+            "strip={strip}"
+        );
+    }
 }
 
 #[test]

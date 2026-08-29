@@ -323,6 +323,10 @@ fn main() {
             &parsed.common.output,
             args_hash,
             rename_args_hash,
+            input_format == InputFormat::Elf
+                && parsed.incremental
+                && !parsed.common.relocatable
+                && parsed.common.icf == Default::default(),
         )
     } else {
         None

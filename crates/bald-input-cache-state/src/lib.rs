@@ -5,8 +5,8 @@ use bald_input_types::{
     SymbolSlot, SymbolTableId,
 };
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Immutable access to the cache loaded at link startup.
 #[repr(transparent)]
@@ -125,6 +125,76 @@ const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
 #[inline]
 fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ArgumentIdentity {
+    args_hash: u64,
+    rename_args_hash: u64,
+}
+
+impl ArgumentIdentity {
+    pub fn args_hash(self) -> u64 {
+        self.args_hash
+    }
+
+    pub fn rename_args_hash(self) -> u64 {
+        self.rename_args_hash
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BuildIdKind {
+    Hash,
+    Hex,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BuildIdRecord {
+    descriptor_offset: u64,
+    descriptor_len: u32,
+    kind: BuildIdKind,
+}
+
+impl BuildIdRecord {
+    pub fn new(descriptor_offset: u64, descriptor_len: u32, kind: BuildIdKind) -> Self {
+        Self {
+            descriptor_offset,
+            descriptor_len,
+            kind,
+        }
+    }
+
+    pub fn descriptor_offset(self) -> u64 {
+        self.descriptor_offset
+    }
+
+    pub fn descriptor_len(self) -> u32 {
+        self.descriptor_len
+    }
+
+    pub fn wire_kind(self) -> u8 {
+        match self.kind {
+            BuildIdKind::Hash => 1,
+            BuildIdKind::Hex => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OutputSymbolTables {
+    symtab_offset: Option<u64>,
+    dynsym_offset: Option<u64>,
+}
+
+impl OutputSymbolTables {
+    pub fn symtab_offset(self) -> Option<u64> {
+        self.symtab_offset
+    }
+
+    pub fn dynsym_offset(self) -> Option<u64> {
+        self.dynsym_offset
+    }
+}
+
 pub struct Record<'link> {
     pub path: &'link str,
     pub size: u64,
@@ -154,37 +224,97 @@ pub struct Record<'link> {
     pub dynsym_slots: Vec<SymbolSlot<DynamicSymbolId>>,
 }
 
-/// Immutable cache context installed atomically at the beginning of a link.
-/// Keeping paths and the loaded mapping in one value makes a partially
-/// initialized cache state unrepresentable.
-pub struct CacheSession<'link> {
+/// Configuration fixed before input expansion begins.
+struct CacheConfiguration<'link> {
     cache_path: PathBuf,
     output_path: PathBuf,
     name_hash_keys: &'link bald_input_name::NameHashKeys,
     loaded: Option<Loaded<'link>>,
+    arguments: ArgumentIdentity,
+    incremental: bool,
+}
+
+/// Parallel full-link recording, consumed once by the teardown child.
+struct CacheRecording<'link> {
     pending_records: Mutex<PendingRecords<'link>>,
     notes: Mutex<Vec<Note<'link>>>,
     /// Library-search probes that found nothing. A file appearing at one of
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
     misses: Mutex<Vec<String>>,
-    args_hash: AtomicU64,
-    rename_args_hash: AtomicU64,
-    direct_inputs: Mutex<Vec<&'link str>>,
+    direct_inputs: OnceLock<Vec<&'link str>>,
+    output: OutputMetadata,
+}
+
+/// Flags that really can change from multiple link workers.
+struct CacheStatus {
     null_allowed: AtomicBool,
-    lifecycle: AtomicU8,
-    cache_stale: AtomicBool,
-    build_id_offset: AtomicU64,
-    build_id_len: AtomicU32,
-    build_id_kind: AtomicU8,
-    incremental: AtomicBool,
-    symtab_offset: AtomicU64,
-    has_dynsym: AtomicBool,
-    dynsym_offset: AtomicU64,
+    fast_relink_committed: AtomicBool,
+    stale: AtomicBool,
+}
+
+/// Output facts published once by independent write tasks and read only after
+/// the write pool has joined.
+#[derive(Default)]
+struct OutputMetadata {
+    build_id: OnceLock<BuildIdRecord>,
+    symtab_offset: OnceLock<u64>,
+    dynsym_offset: OnceLock<u64>,
+}
+
+impl OutputMetadata {
+    fn record_build_id(&self, record: BuildIdRecord) {
+        assert!(
+            self.build_id.set(record).is_ok(),
+            "cache build-ID metadata was published twice"
+        );
+    }
+
+    fn record_symtab(&self, offset: u64) {
+        assert!(
+            self.symtab_offset.set(offset).is_ok(),
+            "cache symtab metadata was published twice"
+        );
+    }
+
+    fn record_dynsym(&self, offset: u64) {
+        assert!(
+            self.dynsym_offset.set(offset).is_ok(),
+            "cache dynsym metadata was published twice"
+        );
+    }
+
+    fn build_id(&self) -> Option<BuildIdRecord> {
+        self.build_id.get().copied()
+    }
+
+    fn symbol_tables(&self) -> OutputSymbolTables {
+        OutputSymbolTables {
+            symtab_offset: self.symtab_offset.get().copied(),
+            dynsym_offset: self.dynsym_offset.get().copied(),
+        }
+    }
+}
+
+/// Link-owned cache context. Its configuration is immutable, parallel
+/// recording is drained once, and only the three cross-worker flags remain
+/// atomic.
+pub struct CacheSession<'link> {
+    configuration: CacheConfiguration<'link>,
+    recording: CacheRecording<'link>,
+    status: CacheStatus,
 }
 
 #[derive(Default)]
 struct PendingRecords<'link> {
     entries: Vec<Record<'link>>,
+}
+
+impl<'link> PendingRecords<'link> {
+    fn record_mut(&mut self, record: CacheRecordId) -> &mut Record<'link> {
+        self.entries
+            .get_mut(record.index())
+            .unwrap_or_else(|| panic!("cache record ID {} was never registered", record.index()))
+    }
 }
 
 impl<'link> CacheSession<'link> {
@@ -195,69 +325,63 @@ impl<'link> CacheSession<'link> {
         loaded: Option<Loaded<'link>>,
         args_hash: u64,
         rename_args_hash: u64,
+        incremental: bool,
     ) -> Self {
         Self {
-            cache_path,
-            output_path,
-            name_hash_keys,
-            loaded,
-            pending_records: Mutex::new(PendingRecords::default()),
-            notes: Mutex::new(Vec::new()),
-            misses: Mutex::new(Vec::new()),
-            args_hash: AtomicU64::new(args_hash),
-            rename_args_hash: AtomicU64::new(rename_args_hash),
-            direct_inputs: Mutex::new(Vec::new()),
-            null_allowed: AtomicBool::new(true),
-            lifecycle: AtomicU8::new(CacheLifecycle::Recording as u8),
-            cache_stale: AtomicBool::new(false),
-            build_id_offset: AtomicU64::new(0),
-            build_id_len: AtomicU32::new(0),
-            build_id_kind: AtomicU8::new(0),
-            incremental: AtomicBool::new(false),
-            symtab_offset: AtomicU64::new(0),
-            has_dynsym: AtomicBool::new(false),
-            dynsym_offset: AtomicU64::new(0),
+            configuration: CacheConfiguration {
+                cache_path,
+                output_path,
+                name_hash_keys,
+                loaded,
+                arguments: ArgumentIdentity {
+                    args_hash,
+                    rename_args_hash,
+                },
+                incremental,
+            },
+            recording: CacheRecording {
+                pending_records: Mutex::new(PendingRecords::default()),
+                notes: Mutex::new(Vec::new()),
+                misses: Mutex::new(Vec::new()),
+                direct_inputs: OnceLock::new(),
+                output: OutputMetadata::default(),
+            },
+            status: CacheStatus {
+                null_allowed: AtomicBool::new(true),
+                fast_relink_committed: AtomicBool::new(false),
+                stale: AtomicBool::new(false),
+            },
         }
     }
 
     fn cache_path(&self) -> &std::path::Path {
-        &self.cache_path
+        &self.configuration.cache_path
     }
 
     fn output_path(&self) -> &std::path::Path {
-        &self.output_path
+        &self.configuration.output_path
     }
 
     fn name_hash_keys(&self) -> &bald_input_name::NameHashKeys {
-        self.name_hash_keys
+        self.configuration.name_hash_keys
     }
 
     fn loaded(&self) -> Option<&Loaded<'link>> {
-        self.loaded.as_ref()
+        self.configuration.loaded.as_ref()
     }
 
     fn with_record_mut<T>(
         &self,
         record: CacheRecordId,
         update: impl FnOnce(&mut Record<'link>) -> T,
-    ) -> Option<T> {
+    ) -> T {
         let mut pending = self
+            .recording
             .pending_records
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        pending.entries.get_mut(record.index()).map(update)
+        update(pending.record_mut(record))
     }
-
-    fn update_record(&self, record: CacheRecordId, update: impl FnOnce(&mut Record<'link>)) {
-        let _ = self.with_record_mut(record, update);
-    }
-}
-
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CacheLifecycle {
-    Recording,
-    FastRelinkCommitted,
 }
 
 /// Every file this link opened as input: path, size, mtime_ns, and the
@@ -283,6 +407,7 @@ pub fn note_input<'link>(
         // that first failure under a second one. Take the guard and let the
         // original error surface.
         session
+            .recording
             .notes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -298,6 +423,7 @@ pub fn note_input<'link>(
 pub fn note_miss(cache: CacheRecorder<'_>, path: &std::path::Path) {
     if let Some(session) = cache.0 {
         session
+            .recording
             .misses
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -307,10 +433,10 @@ pub fn note_miss(cache: CacheRecorder<'_>, path: &std::path::Path) {
 
 pub fn set_direct_inputs<'link>(cache: CacheCommit<'link>, inputs: Vec<&'link str>) {
     if let Some(session) = cache.0 {
-        *session
-            .direct_inputs
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = inputs;
+        assert!(
+            session.recording.direct_inputs.set(inputs).is_ok(),
+            "cache direct-input manifest was published twice"
+        );
     }
 }
 
@@ -325,13 +451,13 @@ pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
     if fast_relink_committed(cache.read()) {
         return false;
     }
-    let eff_args = if session.null_allowed.load(Ordering::Relaxed) {
-        session.args_hash.load(Ordering::Relaxed)
+    let eff_args = if session.status.null_allowed.load(Ordering::Relaxed) {
+        session.configuration.arguments.args_hash
     } else {
         0
     };
     let stored = session.loaded();
-    session.cache_stale.load(Ordering::Relaxed)
+    session.status.stale.load(Ordering::Relaxed)
         || stored.is_none_or(|loaded| {
             loaded.args_hash != eff_args || (loaded.notes.is_empty() && eff_args != 0)
         })
@@ -339,77 +465,59 @@ pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
 
 pub fn veto_null(cache: CacheRecorder<'_>) {
     if let Some(session) = cache.0 {
-        session.null_allowed.store(false, Ordering::Relaxed);
+        session.status.null_allowed.store(false, Ordering::Relaxed);
     }
 }
 
-pub fn args_identity(cache: CacheRead<'_>) -> (u64, u64) {
-    cache.0.map_or((0, 0), |session| {
-        (
-            session.args_hash.load(Ordering::Relaxed),
-            session.rename_args_hash.load(Ordering::Relaxed),
-        )
-    })
+pub fn args_identity(cache: CacheRead<'_>) -> Option<ArgumentIdentity> {
+    cache.0.map(|session| session.configuration.arguments)
 }
 
 pub fn null_allowed(cache: CacheRead<'_>) -> bool {
     cache
         .0
-        .is_some_and(|session| session.null_allowed.load(Ordering::Relaxed))
+        .is_some_and(|session| session.status.null_allowed.load(Ordering::Relaxed))
 }
 
 pub fn mark_fast_relink_committed(cache: CacheCommit<'_>) {
     if let Some(session) = cache.0 {
         session
-            .lifecycle
-            .store(CacheLifecycle::FastRelinkCommitted as u8, Ordering::Relaxed);
+            .status
+            .fast_relink_committed
+            .store(true, Ordering::Relaxed);
     }
 }
 
 pub fn fast_relink_committed(cache: CacheRead<'_>) -> bool {
-    cache.0.is_some_and(|session| {
-        session.lifecycle.load(Ordering::Relaxed) == CacheLifecycle::FastRelinkCommitted as u8
-    })
+    cache
+        .0
+        .is_some_and(|session| session.status.fast_relink_committed.load(Ordering::Relaxed))
 }
 
 pub fn mark_cache_stale(cache: CacheRecorder<'_>) {
     if let Some(session) = cache.0 {
-        session.cache_stale.store(true, Ordering::Relaxed);
+        session.status.stale.store(true, Ordering::Relaxed);
     }
 }
 
 pub fn cache_stale(cache: CacheRead<'_>) -> bool {
     cache
         .0
-        .is_some_and(|session| session.cache_stale.load(Ordering::Relaxed))
+        .is_some_and(|session| session.status.stale.load(Ordering::Relaxed))
 }
 
 /// The output's build-id descriptor placement, recorded by the write phase
 /// so a patch can recompute a content-hash id in place.
-/// The link laid out with --incremental slack; persisted so the patcher
-/// knows size drift can be sound, and so rela snapshots are recorded.
-pub fn set_incremental(cache: CacheRecorder<'_>, on: bool) {
+pub fn record_build_id(cache: CacheRecorder<'_>, record: BuildIdRecord) {
     if let Some(session) = cache.0 {
-        session.incremental.store(on, Ordering::Relaxed);
+        session.recording.output.record_build_id(record);
     }
 }
 
-pub fn record_build_id(cache: CacheRecorder<'_>, desc_off: u64, len: u32, kind: u8) {
-    if let Some(session) = cache.0 {
-        session.build_id_offset.store(desc_off, Ordering::Relaxed);
-        session.build_id_len.store(len, Ordering::Relaxed);
-        session.build_id_kind.store(kind, Ordering::Relaxed);
-    }
-}
-
-pub fn build_id_record(cache: CacheRead<'_>) -> (u64, u32, u8) {
-    cache.0.map_or((0, 0, 0), |session| {
-        (
-            session.build_id_offset.load(Ordering::Relaxed),
-            session.build_id_len.load(Ordering::Relaxed),
-            session.build_id_kind.load(Ordering::Relaxed),
-        )
-    })
+pub fn build_id_record(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
+    cache
+        .0
+        .and_then(|session| session.recording.output.build_id())
 }
 
 /// Output placements of one file's copied sections, recorded by the write
@@ -421,32 +529,26 @@ pub fn record_jobs(
     jobs: Vec<(SectionId, u64, u64)>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.update_record(record, |record| record.jobs = jobs);
+        session.with_record_mut(record, |record| record.jobs = jobs);
     }
 }
 
-/// The output symtab's file offset and whether a dynsym exists (st_size
-/// drift of an EXPORTED symbol must repair its dynsym entry too).
-pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64, has_dynsym: bool) {
+/// The output symtab's file offset for st_size drift repairs.
+pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) {
     if let Some(session) = cache.0 {
-        session.symtab_offset.store(off, Ordering::Relaxed);
-        session.has_dynsym.store(has_dynsym, Ordering::Relaxed);
+        session.recording.output.record_symtab(off);
     }
 }
 
 pub fn record_dynsym_base(cache: CacheRecorder<'_>, off: u64) {
     if let Some(session) = cache.0 {
-        session.dynsym_offset.store(off, Ordering::Relaxed);
+        session.recording.output.record_dynsym(off);
     }
 }
 
-pub fn output_symbol_tables(cache: CacheRead<'_>) -> (u64, bool, u64) {
-    cache.0.map_or((0, false, 0), |session| {
-        (
-            session.symtab_offset.load(Ordering::Relaxed),
-            session.has_dynsym.load(Ordering::Relaxed),
-            session.dynsym_offset.load(Ordering::Relaxed),
-        )
+pub fn output_symbol_tables(cache: CacheRead<'_>) -> OutputSymbolTables {
+    cache.0.map_or_else(OutputSymbolTables::default, |session| {
+        session.recording.output.symbol_tables()
     })
 }
 
@@ -460,7 +562,7 @@ pub fn record_dynsym_slots(
     slots: Vec<SymbolSlot<DynamicSymbolId>>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.update_record(record, |record| record.dynsym_slots = slots);
+        session.with_record_mut(record, |record| record.dynsym_slots = slots);
     }
 }
 
@@ -472,7 +574,7 @@ pub fn record_fde_slots(
     slots: Vec<FdeOutputSlot>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.update_record(record, |record| record.fde_slots = slots);
+        session.with_record_mut(record, |record| record.fde_slots = slots);
     }
 }
 
@@ -483,7 +585,7 @@ pub fn record_symtab_slots(
     slots: Vec<SymbolSlot<SymbolTableId>>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.update_record(record, |record| record.sym_slots = slots);
+        session.with_record_mut(record, |record| record.sym_slots = slots);
     }
 }
 
@@ -492,7 +594,7 @@ pub fn record_symtab_slots(
 pub fn incremental_enabled(cache: CacheRead<'_>) -> bool {
     cache
         .0
-        .is_some_and(|session| session.incremental.load(Ordering::Relaxed))
+        .is_some_and(|session| session.configuration.incremental)
 }
 
 /// Attach cached gc-precompute data to a pending input record.
@@ -502,13 +604,11 @@ pub fn set_record_gcpre<'link>(
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
 ) -> bool {
-    cache
-        .0
-        .zip(record)
-        .and_then(|(session, record)| {
-            session.with_record_mut(record, |record| record.gcpre = Some(parts))
-        })
-        .is_some()
+    let Some((session, record)) = cache.0.zip(record) else {
+        return false;
+    };
+    session.with_record_mut(record, |record| record.gcpre = Some(parts));
+    true
 }
 
 /// Attach one pass's merge scans while taking each pending-record lock once.
@@ -521,6 +621,7 @@ pub fn append_record_merge_scans<'link>(
         return false;
     };
     let mut pending = session
+        .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -529,9 +630,7 @@ pub fn append_record_merge_scans<'link>(
         let Some(record) = record else {
             continue;
         };
-        let Some(entry) = pending.entries.get_mut(record.index()) else {
-            continue;
-        };
+        let entry = pending.record_mut(record);
         any_miss |= !hit;
         entry.mergescan.push(section);
     }
@@ -545,12 +644,13 @@ pub fn push_record<'link>(
 ) -> Option<CacheRecordId> {
     let session = cache.0?;
     let mut pending = session
+        .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(id) = CacheRecordId::from_index(pending.entries.len()) else {
-        session.null_allowed.store(false, Ordering::Relaxed);
-        session.cache_stale.store(true, Ordering::Relaxed);
+        session.status.null_allowed.store(false, Ordering::Relaxed);
+        session.status.stale.store(true, Ordering::Relaxed);
         return None;
     };
     pending.entries.push(record);
@@ -560,10 +660,11 @@ pub fn push_record<'link>(
 pub fn direct_inputs<'link>(cache: CacheCommit<'link>) -> Vec<&'link str> {
     cache.0.map_or_else(Vec::new, |session| {
         session
+            .recording
             .direct_inputs
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+            .get()
+            .cloned()
+            .unwrap_or_default()
     })
 }
 
@@ -583,6 +684,7 @@ pub fn take_pending_cache_data<'link>(cache: CacheCommit<'link>) -> PendingCache
         };
     };
     let mut pending = session
+        .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -590,12 +692,14 @@ pub fn take_pending_cache_data<'link>(cache: CacheCommit<'link>) -> PendingCache
     drop(pending);
     let notes = std::mem::take(
         &mut *session
+            .recording
             .notes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     );
     let misses = std::mem::take(
         &mut *session
+            .recording
             .misses
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
@@ -616,6 +720,7 @@ pub fn open_for_output<'link>(
     output: &std::path::Path,
     args_hash: u64,
     rename_args_hash: u64,
+    incremental: bool,
 ) -> Option<CacheSession<'link>> {
     let path = match mode {
         bald_env::CacheMode::Disabled => return None,
@@ -644,6 +749,7 @@ pub fn open_for_output<'link>(
         loaded,
         args_hash,
         rename_args_hash,
+        incremental,
     ))
 }
 
@@ -674,5 +780,57 @@ pub fn sync_output_best_effort(cache: CacheCommit<'_>) {
         && let Ok(file) = std::fs::File::open(out)
     {
         ignore_best_effort_io(file.sync_data());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_symbol_tables_represent_each_table_independently() {
+        let output = OutputMetadata::default();
+        output.record_dynsym(0x2400);
+        assert_eq!(
+            output.symbol_tables(),
+            OutputSymbolTables {
+                symtab_offset: None,
+                dynsym_offset: Some(0x2400),
+            }
+        );
+
+        output.record_symtab(0x4800);
+        assert_eq!(
+            output.symbol_tables(),
+            OutputSymbolTables {
+                symtab_offset: Some(0x4800),
+                dynsym_offset: Some(0x2400),
+            }
+        );
+    }
+
+    #[test]
+    fn build_id_is_absent_until_published_as_one_record() {
+        let output = OutputMetadata::default();
+        assert_eq!(output.build_id(), None);
+        let record = BuildIdRecord::new(0x120, 20, BuildIdKind::Hash);
+        output.record_build_id(record);
+        assert_eq!(output.build_id(), Some(record));
+    }
+
+    #[test]
+    #[should_panic(expected = "cache build-ID metadata was published twice")]
+    fn output_metadata_rejects_a_second_publication() {
+        let output = OutputMetadata::default();
+        output.record_build_id(BuildIdRecord::new(0x120, 20, BuildIdKind::Hash));
+        output.record_build_id(BuildIdRecord::new(0x220, 16, BuildIdKind::Hex));
+    }
+
+    #[test]
+    #[should_panic(expected = "cache record ID 0 was never registered")]
+    fn pending_records_reject_an_unknown_typed_id() {
+        let mut pending = PendingRecords::default();
+        let record = CacheRecordId::from_index(0).unwrap();
+        let _ = pending.record_mut(record);
     }
 }
