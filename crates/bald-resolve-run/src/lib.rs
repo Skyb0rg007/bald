@@ -121,7 +121,12 @@ pub fn resolve_phase1<'link>(
                     if let Some(&renamed) = wrap_rename.get(name) {
                         hash = name_hash(renamed);
                         let confirm = name_confirm(name_hash_keys, renamed);
-                        wrapped.push((sym_idx as u32, renamed, hash, confirm));
+                        wrapped.push(WrappedOccurrence {
+                            sym: sym_idx as u32,
+                            name: renamed,
+                            hash,
+                            confirm,
+                        });
                     }
                 }
                 counts[shard_of_hash(hash)] += 1;
@@ -136,10 +141,10 @@ pub fn resolve_phase1<'link>(
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
                 let (occ, hash) = match next_wrapped.peek().copied() {
-                    Some(&(wsym, _, hash, confirm)) if wsym == sym => {
+                    Some(wrapped) if wrapped.sym == sym => {
                         // `peek` just proved that advancing yields this row.
                         let _ = next_wrapped.next();
-                        (Occ::wrapped(sym, confirm), hash)
+                        (Occ::wrapped(sym, wrapped.confirm), wrapped.hash)
                     }
                     _ => (Occ::original(sym, m.len, m.c), m.h),
                 };
@@ -390,9 +395,10 @@ pub fn resolve_mid<'link>(
                             // source row. Neither collection is mutated after
                             // phase 1, so the matching row remains present.
                             let index = unsafe {
-                                w.binary_search_by_key(&occ.sym, |e| e.0).unwrap_unchecked()
+                                w.binary_search_by_key(&occ.sym, |entry| entry.sym)
+                                    .unwrap_unchecked()
                             };
-                            w[index].1
+                            w[index].name
                         }
                         Some(0) => b"",
                         Some(name_len) => {

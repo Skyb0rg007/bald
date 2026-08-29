@@ -416,4 +416,20 @@ impl Occ {
 const _: [(); 16] = [(); std::mem::size_of::<Occ>()];
 
 pub type FileOccurrences<'link> = (&'link [Occ], &'link [u32; NSHARDS + 1]);
-pub type WrappedOccurrence<'link> = (u32, &'link [u8], u64, u64);
+
+/// The exceptional phase-1 metadata for a symbol renamed by `--wrap`.
+///
+/// Ordinary occurrences rebuild their name from the input string table and
+/// use its parse-time identity. Wrapped names live in retained storage, so
+/// they carry the replacement slice and its recomputed routing keys here.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WrappedOccurrence<'link> {
+    pub sym: u32,
+    pub name: &'link [u8],
+    pub hash: u64,
+    pub confirm: u64,
+}
+
+const _: [(); size_of::<WrappedOccurrence<'static>>()] =
+    [(); size_of::<(u32, &'static [u8], u64, u64)>()];
