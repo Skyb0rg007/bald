@@ -1,10 +1,20 @@
-use super::{Input, InputKind, ParseState, PathBuf, Result, bail, check_input_format};
+use super::{
+    CommonState, ElfLayoutState, Input, InputKind, InputState, MachoArgs, PathBuf, Result, bail,
+    check_input_format,
+};
 use bald_args_state::{ParseAction, PrintRequest};
+
+pub(super) struct State<'state, 'arg> {
+    pub input: &'state mut InputState<'arg>,
+    pub common: &'state mut CommonState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub macho: &'state mut MachoArgs,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()

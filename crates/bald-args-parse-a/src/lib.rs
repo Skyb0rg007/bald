@@ -8,33 +8,86 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_elf::{Bsymbolic, BuildId, Magic, SectionOrder, UndefAction};
+use bald_args_macho::MachoArgs;
 use bald_args_script::{load_dynamic_list, load_version_script, note_aux_file, read_symbol_list};
-use bald_args_state::{ParseAction, ParseState};
+use bald_args_state::{
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
+    ParseAction,
+};
 use bald_args_values::{
     check_input_format, fnv1a, parse_address, parse_compress_rule, parse_dylib_version,
     parse_macho_platform, parse_orphan_handling, parse_prot, parse_section_start, parse_u64,
     parse_unresolved,
 };
 
+pub struct State<'state, 'arg> {
+    pub input: &'state mut InputState<'arg>,
+    pub common: &'state mut CommonState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub elf_link: &'state mut ElfLinkState,
+    pub elf_dynamic: &'state mut ElfDynamicState,
+    pub diagnostics: &'state mut DiagnosticsState,
+    pub macho: &'state mut MachoArgs,
+}
+
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
-    let action = driver::handle(arg, argv, state)?;
+    let action = driver::handle(
+        arg,
+        argv,
+        driver::State {
+            input: &mut *state.input,
+            common: &mut *state.common,
+            elf_layout: &mut *state.elf_layout,
+            macho: &mut *state.macho,
+        },
+    )?;
     if !matches!(action, ParseAction::Unrecognized) {
         return Ok(action);
     }
-    if macho::handle(arg, argv, state)? {
+    if macho::handle(
+        arg,
+        argv,
+        macho::State {
+            common: &mut *state.common,
+            elf_link: &mut *state.elf_link,
+            macho: &mut *state.macho,
+        },
+    )? {
         return Ok(ParseAction::Handled);
     }
-    if elf::handle(arg, argv, state)? {
+    if elf::handle(
+        arg,
+        argv,
+        elf::State {
+            common: &mut *state.common,
+            diagnostics: &mut *state.diagnostics,
+            elf_dynamic: &mut *state.elf_dynamic,
+            elf_layout: &mut *state.elf_layout,
+            elf_link: &mut *state.elf_link,
+        },
+    )? {
         return Ok(ParseAction::Handled);
     }
-    Ok(if reporting::handle(diagnostics, arg, argv, state)? {
-        ParseAction::Handled
-    } else {
-        ParseAction::Unrecognized
-    })
+    Ok(
+        if reporting::handle(
+            diagnostics,
+            arg,
+            argv,
+            reporting::State {
+                input: &mut *state.input,
+                common: &mut *state.common,
+                diagnostics: &mut *state.diagnostics,
+                elf_layout: &mut *state.elf_layout,
+            },
+        )? {
+            ParseAction::Handled
+        } else {
+            ParseAction::Unrecognized
+        },
+    )
 }

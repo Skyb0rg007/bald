@@ -1,3 +1,4 @@
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
 use bald_args_common::{IcfArg, Input};
@@ -46,9 +47,21 @@ pub struct SavedInputState {
     lazy_objects: bool,
 }
 
-impl ParseState<'_> {
-    pub fn push_input_state(&mut self) {
-        self.input_stack.push(SavedInputState {
+pub struct InputScope<'state, 'arg> {
+    input: &'state mut InputState<'arg>,
+    stack: &'state mut Vec<SavedInputState>,
+}
+
+impl<'state, 'arg> InputScope<'state, 'arg> {
+    pub fn new(
+        input: &'state mut InputState<'arg>,
+        stack: &'state mut Vec<SavedInputState>,
+    ) -> Self {
+        Self { input, stack }
+    }
+
+    pub fn push_state(&mut self) {
+        self.stack.push(SavedInputState {
             as_needed: self.input.as_needed,
             whole_archive: self.input.whole_archive,
             link_static: self.input.link_static,
@@ -57,8 +70,8 @@ impl ParseState<'_> {
         });
     }
 
-    pub fn pop_input_state(&mut self) -> bool {
-        let Some(saved) = self.input_stack.pop() else {
+    pub fn pop_state(&mut self) -> bool {
+        let Some(saved) = self.stack.pop() else {
             return false;
         };
         self.input.as_needed = saved.as_needed;
@@ -67,6 +80,20 @@ impl ParseState<'_> {
         self.input.binary_format = saved.binary_format;
         self.input.lazy_objects = saved.lazy_objects;
         true
+    }
+}
+
+impl<'arg> Deref for InputScope<'_, 'arg> {
+    type Target = InputState<'arg>;
+
+    fn deref(&self) -> &Self::Target {
+        self.input
+    }
+}
+
+impl DerefMut for InputScope<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.input
     }
 }
 

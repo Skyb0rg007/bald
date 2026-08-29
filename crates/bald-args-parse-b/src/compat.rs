@@ -1,9 +1,9 @@
-use super::{ParseState, Result, bail};
+use super::{InputState, Result, bail};
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    input: &mut InputState<'arg>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()
@@ -59,8 +59,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // -a archive|shared|default: HP-UX's spelling of -Bstatic and
             // -Bdynamic, and positional in the same way.
             "-a" => match next("-a")? {
-                "archive" => state.input.link_static = true,
-                "shared" | "default" => state.input.link_static = false,
+                "archive" => input.link_static = true,
+                "shared" | "default" => input.link_static = false,
                 other => bail!("-a {other}: expected archive, shared or default"),
             },
             // An a.out architecture name, a SunOS assertion, a small-data

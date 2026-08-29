@@ -1,10 +1,6 @@
-use super::{ParseState, Result, bail};
+use super::{Result, bail};
 
-pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
-    arg: &str,
-    _argv: &mut I,
-    _state: &mut ParseState<'arg>,
-) -> Result<bool> {
+pub(super) fn handle(arg: &str) -> Result<bool> {
     match arg {
         "--vs-diagnostics" => {
             bail!("--vs-diagnostics is not implemented: bald has one diagnostic format")

@@ -1,13 +1,25 @@
 use super::{
-    DebugCompress, DefsymRhs, Input, InputKind, LinkerScriptState, ParseState, PathBuf, Result,
-    ScriptInputMode, apply_linker_script, bail, load_dynamic_list, load_version_script,
-    parse_build_id, parse_defsym, parse_hash_style, parse_pe_subsystem, parse_u64,
+    CommonState, DebugCompress, DefsymRhs, ElfDynamicState, ElfLayoutState, ElfLinkState, Input,
+    InputKind, InputState, LinkerScriptState, MachoArgs, PathBuf, PeArgs, Result, ScriptInputMode,
+    ScriptState, apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
+    parse_defsym, parse_hash_style, parse_pe_subsystem, parse_u64,
 };
+
+pub(super) struct State<'state, 'arg> {
+    pub input: &'state mut InputState<'arg>,
+    pub common: &'state mut CommonState,
+    pub elf_dynamic: &'state mut ElfDynamicState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub elf_link: &'state mut ElfLinkState,
+    pub macho: &'state mut MachoArgs,
+    pub pe: &'state mut PeArgs,
+    pub script: &'state mut ScriptState,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_, 'arg>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()

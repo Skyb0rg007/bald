@@ -1,13 +1,23 @@
 use super::{
-    Magic, ParseState, Result, bail, parse_address, parse_hash_style, parse_memtag_mode,
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Magic,
+    OptimizationState, Result, bail, parse_address, parse_hash_style, parse_memtag_mode,
     parse_section_start, parse_u64, parse_unresolved, read_remap_file,
 };
+
+pub(super) struct State<'state> {
+    pub common: &'state mut CommonState,
+    pub diagnostics: &'state mut DiagnosticsState,
+    pub elf_dynamic: &'state mut ElfDynamicState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub elf_link: &'state mut ElfLinkState,
+    pub optimization: &'state mut OptimizationState,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()

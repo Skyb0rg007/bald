@@ -1,13 +1,21 @@
 use super::{
-    Bsymbolic, BuildId, ParseState, Path, PathBuf, Result, UndefAction, bail, load_dynamic_list,
-    load_version_script, parse_address, parse_orphan_handling, parse_section_start, parse_u64,
-    parse_unresolved,
+    Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState,
+    ElfLinkState, Path, PathBuf, Result, UndefAction, bail, load_dynamic_list, load_version_script,
+    parse_address, parse_orphan_handling, parse_section_start, parse_u64, parse_unresolved,
 };
+
+pub(super) struct State<'state> {
+    pub common: &'state mut CommonState,
+    pub diagnostics: &'state mut DiagnosticsState,
+    pub elf_dynamic: &'state mut ElfDynamicState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub elf_link: &'state mut ElfLinkState,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()

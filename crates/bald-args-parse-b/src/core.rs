@@ -1,14 +1,27 @@
 use super::{
-    DefsymRhs, ParseState, PathBuf, Result, bail, check_emulation, check_package_metadata,
-    handle_z, parse_defsym, read_symbol_list,
+    CommonState, DefsymRhs, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState,
+    InputScope, MachoArgs, OptimizationState, PathBuf, PeArgs, Result, bail, check_emulation,
+    check_package_metadata, handle_z, parse_defsym, read_symbol_list,
 };
 use bald_args_state::{ParseAction, PrintRequest};
+
+pub(super) struct State<'state, 'arg> {
+    pub input: InputScope<'state, 'arg>,
+    pub common: &'state mut CommonState,
+    pub diagnostics: &'state mut DiagnosticsState,
+    pub elf_dynamic: &'state mut ElfDynamicState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub elf_link: &'state mut ElfLinkState,
+    pub macho: &'state mut MachoArgs,
+    pub optimization: &'state mut OptimizationState,
+    pub pe: &'state mut PeArgs,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    mut state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()
@@ -164,9 +177,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--no-as-needed" => state.input.as_needed = false,
             "--whole-archive" => state.input.whole_archive = true,
             "--no-whole-archive" => state.input.whole_archive = false,
-            "--push-state" => state.push_input_state(),
+            "--push-state" => state.input.push_state(),
             "--pop-state" => {
-                if !state.pop_input_state() {
+                if !state.input.pop_state() {
                     bail!("--pop-state has no matching --push-state");
                 }
             }

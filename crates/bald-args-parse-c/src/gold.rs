@@ -1,10 +1,16 @@
-use super::{ParseState, Result, bail, parse_u64};
+use super::{CommonState, ElfLayoutState, ElfLinkState, Result, bail, parse_u64};
+
+pub(super) struct State<'state> {
+    pub common: &'state mut CommonState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub elf_link: &'state mut ElfLinkState,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()

@@ -103,17 +103,62 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         // One dash or two: the same option either way.
         let canonical = canonical_option(arg);
         let arg = canonical.as_deref().unwrap_or(arg);
-        match bald_args_parse_a::handle(diagnostics, arg, argv, &mut state)? {
+        match bald_args_parse_a::handle(
+            diagnostics,
+            arg,
+            argv,
+            bald_args_parse_a::State {
+                input: &mut state.input,
+                common: &mut state.common,
+                elf_layout: &mut state.elf_layout,
+                elf_link: &mut state.elf_link,
+                elf_dynamic: &mut state.elf_dynamic,
+                diagnostics: &mut state.diagnostics,
+                macho: &mut state.macho,
+            },
+        )? {
             ParseAction::Handled => continue,
             ParseAction::Print(request) => return Ok(ControlFlow::Break(request)),
             ParseAction::Unrecognized => {}
         }
-        match bald_args_parse_b::handle(diagnostics, arg, argv, &mut state)? {
+        match bald_args_parse_b::handle(
+            diagnostics,
+            arg,
+            argv,
+            bald_args_parse_b::State {
+                input: &mut state.input,
+                input_stack: &mut state.input_stack,
+                common: &mut state.common,
+                diagnostics: &mut state.diagnostics,
+                elf_dynamic: &mut state.elf_dynamic,
+                elf_layout: &mut state.elf_layout,
+                elf_link: &mut state.elf_link,
+                macho: &mut state.macho,
+                optimization: &mut state.optimization,
+                pe: &mut state.pe,
+            },
+        )? {
             ParseAction::Handled => continue,
             ParseAction::Print(request) => return Ok(ControlFlow::Break(request)),
             ParseAction::Unrecognized => {}
         }
-        bald_args_parse_c::handle(diagnostics, arg, argv, &mut state)?;
+        bald_args_parse_c::handle(
+            diagnostics,
+            arg,
+            argv,
+            bald_args_parse_c::State {
+                input: &mut state.input,
+                common: &mut state.common,
+                diagnostics: &mut state.diagnostics,
+                elf_dynamic: &mut state.elf_dynamic,
+                elf_layout: &mut state.elf_layout,
+                elf_link: &mut state.elf_link,
+                macho: &mut state.macho,
+                optimization: &mut state.optimization,
+                pe: &mut state.pe,
+                script: &mut state.script,
+            },
+        )?;
     }
     Ok(ControlFlow::Continue(state))
 }

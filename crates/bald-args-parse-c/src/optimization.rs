@@ -1,13 +1,20 @@
 use super::{
-    IcfArg, ParseState, PathBuf, Result, bail, check_oformat, fnv1a, note_aux_file,
-    parse_remap_rule, read_remap_file,
+    CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
+    bail, check_oformat, fnv1a, note_aux_file, parse_remap_rule, read_remap_file,
 };
+
+pub(super) struct State<'state> {
+    pub common: &'state mut CommonState,
+    pub diagnostics: &'state mut DiagnosticsState,
+    pub elf_layout: &'state mut ElfLayoutState,
+    pub optimization: &'state mut OptimizationState,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()

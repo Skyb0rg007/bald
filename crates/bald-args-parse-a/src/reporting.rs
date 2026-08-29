@@ -1,13 +1,20 @@
 use super::{
-    Magic, ParseState, PathBuf, Result, SectionOrder, bail, parse_compress_rule, parse_u64,
-    read_symbol_list,
+    CommonState, DiagnosticsState, ElfLayoutState, InputState, Magic, PathBuf, Result,
+    SectionOrder, bail, parse_compress_rule, parse_u64, read_symbol_list,
 };
+
+pub(super) struct State<'state, 'arg> {
+    pub input: &'state mut InputState<'arg>,
+    pub common: &'state mut CommonState,
+    pub diagnostics: &'state mut DiagnosticsState,
+    pub elf_layout: &'state mut ElfLayoutState,
+}
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
-    state: &mut ParseState<'arg>,
+    state: State<'_, 'arg>,
 ) -> Result<bool> {
     let mut next = |flag: &str| -> Result<&'arg str> {
         argv.next()
