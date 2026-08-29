@@ -353,15 +353,20 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
 /// recorded only for eligible sections under --incremental: the
 /// size-drift patcher needs the OLD relocation records (offsets, infos,
 /// addends) to transplant values, and the old object is gone by then.
-pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> usize {
+pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> Option<usize> {
     if !incremental {
-        return 0;
+        return Some(0);
     }
-    fp.secs
+    let mut total = 0usize;
+    for (_, len) in fp
+        .secs
         .iter()
         .filter_map(|section| section.rela.filter(|_| section.eligible))
-        .map(|(_, len)| len.next_multiple_of(8))
-        .sum()
+    {
+        u32::try_from(len).ok()?;
+        total = total.checked_add(len.checked_next_multiple_of(8)?)?;
+    }
+    Some(total)
 }
 
 pub fn patch_blob_len(
@@ -370,7 +375,7 @@ pub fn patch_blob_len(
     nslots: usize,
     ndynslots: usize,
     incremental: bool,
-) -> usize {
+) -> Option<usize> {
     let nsec = fp.secs.len();
     let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
     let nfdes = if incremental {
@@ -378,16 +383,35 @@ pub fn patch_blob_len(
     } else {
         0
     };
-    80 + nsec.next_multiple_of(8)               // flags
-        + (nsec * 4).next_multiple_of(8)        // sizes
-        + nsec * 16                             // sechash + winhash
-        + 2 * (nsec * 4).next_multiple_of(8)    // rela_off + rela_len
-        + (nsyms * 4).next_multiple_of(8)       // sym_size
-        + nslots * 8                            // (in_idx, out_entry)
-        + ndynslots * 8                         // (in_idx, out_dynsym_entry)
-        + nfdes * 16                            // FDE records
-        + njobs * 24
-        + snapshot_len(fp, incremental)
+    u32::try_from(nsec).ok()?;
+    u32::try_from(nsyms).ok()?;
+    u32::try_from(nslots).ok()?;
+    u32::try_from(ndynslots).ok()?;
+    u32::try_from(nfdes).ok()?;
+    u32::try_from(njobs).ok()?;
+    if fp
+        .secs
+        .iter()
+        .any(|section| u32::try_from(section.size).is_err())
+    {
+        return None;
+    }
+    let u32_sections = nsec.checked_mul(4)?.checked_next_multiple_of(8)?;
+    let total = [
+        nsec.checked_next_multiple_of(8)?, // flags
+        u32_sections,                      // sizes
+        nsec.checked_mul(16)?,             // sechash + winhash
+        u32_sections.checked_mul(2)?,      // rela_off + rela_len
+        nsyms.checked_mul(4)?.checked_next_multiple_of(8)?,
+        nslots.checked_mul(8)?,    // (in_idx, out_entry)
+        ndynslots.checked_mul(8)?, // (in_idx, out_dynsym_entry)
+        nfdes.checked_mul(16)?,    // FDE records
+        njobs.checked_mul(24)?,
+        snapshot_len(fp, incremental)?,
+    ]
+    .into_iter()
+    .try_fold(80usize, usize::checked_add)?;
+    (total <= u32::MAX as usize).then_some(total)
 }
 
 pub struct PatchBlobInputs<'a> {

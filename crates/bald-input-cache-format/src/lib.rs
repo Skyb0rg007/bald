@@ -61,13 +61,25 @@ impl<'link> GcPreParts<'link> {
         })
     }
 
-    pub fn encoded_len(&self) -> usize {
-        24 + self.edges.len() * 8
-            + self.referenced.len() * 8
-            + self.offsets.len() * 4
-            + self.rank.len() * 4
-            + self.pinned.len() * 4
-            + self.fdes.len() * 4
+    pub fn encoded_len(&self) -> Option<usize> {
+        u32::try_from(self.offsets.len().checked_sub(1)?).ok()?;
+        u32::try_from(self.edges.len()).ok()?;
+        u32::try_from(self.referenced.len()).ok()?;
+        u32::try_from(self.pinned.len()).ok()?;
+        u32::try_from(self.fdes.len()).ok()?;
+        if self.rank.len() != self.referenced.len().checked_add(1)? {
+            return None;
+        }
+        [
+            self.edges.len().checked_mul(8)?,
+            self.referenced.len().checked_mul(8)?,
+            self.offsets.len().checked_mul(4)?,
+            self.rank.len().checked_mul(4)?,
+            self.pinned.len().checked_mul(4)?,
+            self.fdes.len().checked_mul(4)?,
+        ]
+        .into_iter()
+        .try_fold(24usize, usize::checked_add)
     }
 
     pub fn encode_into(&self, buf: &mut [u8]) {
@@ -887,6 +899,26 @@ pub fn load<'link>(
 #[cfg(test)]
 mod wire_format_tests {
     use super::*;
+
+    #[test]
+    fn gc_precompute_layout_requires_representable_structure() {
+        let empty_offsets = GcPreParts {
+            edges: &[],
+            offsets: &[],
+            referenced: &[],
+            rank: &[0],
+            pinned: &[],
+            fdes: &[],
+        };
+        assert_eq!(empty_offsets.encoded_len(), None);
+
+        let mismatched_rank = GcPreParts {
+            offsets: &[0],
+            rank: &[],
+            ..empty_offsets
+        };
+        assert_eq!(mismatched_rank.encoded_len(), None);
+    }
     use bald_input_name::NameHashContext;
 
     #[test]
