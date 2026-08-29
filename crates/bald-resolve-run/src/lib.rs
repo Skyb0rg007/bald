@@ -516,6 +516,33 @@ pub struct ResolveInputs<'a, 'link> {
     pub script_symbols: &'a [(&'a str, bool, bool)],
 }
 
+#[derive(Clone, Copy)]
+struct ExplicitDefinitionInputs<'a, 'link> {
+    storage: &'link LinkStorage,
+    defsyms: &'a [(String, u64)],
+    just_symbols: &'a [(Vec<u8>, u64)],
+    script_symbols: &'a [(&'a str, bool, bool)],
+    undefined: &'a [String],
+}
+
+#[derive(Clone, Copy)]
+struct UndefinedBindingInputs<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    dsos: &'a [bald_dynamic::SharedObject<'link>],
+    shared: bool,
+    relocatable: bool,
+    no_undefined: bool,
+    unresolved: bald_args_elf::Unresolved,
+}
+
+#[derive(Clone, Copy)]
+struct UndefinedDiagnosticInputs<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    unresolved: bald_args_elf::Unresolved,
+    undef_action: bald_args_elf::UndefAction,
+    ignore_unresolved: &'a [String],
+}
+
 struct MergedResolution<'link> {
     name_hash_keys: &'link NameHashKeys,
     globals: Vec<Global<'link>>,
@@ -636,7 +663,7 @@ fn inject_explicit_definitions<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     name_hash_keys: &NameHashKeys,
-    inputs: ResolveInputs<'_, 'link>,
+    inputs: ExplicitDefinitionInputs<'_, 'link>,
 ) {
     for (name, value) in inputs.defsyms {
         let name = aligned_copy(inputs.storage, name.as_bytes());
@@ -700,7 +727,7 @@ struct UndefinedClassification {
 /// linker definitions, deferred TLS, or the diagnostics pass.
 fn classify_undefined<'link>(
     globals: &mut [Global<'link>],
-    inputs: ResolveInputs<'_, 'link>,
+    inputs: UndefinedBindingInputs<'_, 'link>,
 ) -> UndefinedClassification {
     let dso_lookup = |name: &[u8], weak: bool| -> Option<Definition> {
         for (index, dso) in inputs.dsos.iter().enumerate() {
@@ -847,7 +874,7 @@ fn diagnose_undefined<'link>(
     candidates: Vec<(GlobalId, StrongReference, u8)>,
     globals: &[Global<'link>],
     file_globals: &[&'link mut [GlobalId]],
-    inputs: ResolveInputs<'_, 'link>,
+    inputs: UndefinedDiagnosticInputs<'_, 'link>,
     strong_dynamic_references: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
 ) {
@@ -937,6 +964,22 @@ pub fn resolve_finish<'link>(
     mid: ResolveMid<'link>,
     inputs: ResolveInputs<'_, 'link>,
 ) -> Result<Resolution<'link>> {
+    let ResolveInputs {
+        storage,
+        files,
+        dsos,
+        shared,
+        relocatable,
+        defsyms,
+        defsym_aliases,
+        undefined,
+        no_undefined,
+        unresolved,
+        undef_action,
+        ignore_unresolved,
+        just_symbols,
+        script_symbols,
+    } = inputs;
     let MergedResolution {
         name_hash_keys,
         mut globals,
@@ -946,17 +989,38 @@ pub fn resolve_finish<'link>(
         positional_history,
         has_common,
     } = merge_mid(mid);
-    inject_explicit_definitions(&mut shards, &mut globals, name_hash_keys, inputs);
+    inject_explicit_definitions(
+        &mut shards,
+        &mut globals,
+        name_hash_keys,
+        ExplicitDefinitionInputs {
+            storage,
+            defsyms,
+            just_symbols,
+            script_symbols,
+            undefined,
+        },
+    );
 
     let UndefinedClassification {
         candidates: undef_candidates,
         mut start_stop_defined,
         mut strong_dynamic_references,
-    } = classify_undefined(&mut globals, inputs);
+    } = classify_undefined(
+        &mut globals,
+        UndefinedBindingInputs {
+            files,
+            dsos,
+            shared,
+            relocatable,
+            no_undefined,
+            unresolved,
+        },
+    );
     resolve_defsym_aliases(
-        inputs.storage,
+        storage,
         name_hash_keys,
-        inputs.defsym_aliases,
+        defsym_aliases,
         &mut shards,
         &mut globals,
         &mut start_stop_defined,
@@ -967,7 +1031,12 @@ pub fn resolve_finish<'link>(
         undef_candidates,
         &globals,
         &file_globals,
-        inputs,
+        UndefinedDiagnosticInputs {
+            files,
+            unresolved,
+            undef_action,
+            ignore_unresolved,
+        },
         &mut strong_dynamic_references,
         &mut errors,
     );
