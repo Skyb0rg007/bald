@@ -1,6 +1,6 @@
 //! Symbol, COMDAT-group, and relocation planning for ELF -r output.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bald_elf::{
     GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
     SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_SECTION,
@@ -32,6 +32,29 @@ pub struct RelPlan {
     pub sym_xindex: Option<Vec<u32>>,
 }
 
+fn add_u64(left: u64, right: u64, what: &str) -> Result<u64> {
+    left.checked_add(right)
+        .with_context(|| format!("{what} overflows u64"))
+}
+
+fn push_name(strtab: &mut Vec<u8>, name: &[u8]) -> Result<u32> {
+    let offset =
+        u32::try_from(strtab.len()).context("relocatable string-table offset exceeds u32")?;
+    strtab.extend_from_slice(name);
+    strtab.push(0);
+    Ok(offset)
+}
+
+fn symbol_index(len: usize) -> Result<u32> {
+    u32::try_from(len).context("relocatable symbol-table index exceeds u32")
+}
+
+fn section_symbol(output_section: u32) -> Result<u32> {
+    output_section
+        .checked_add(1)
+        .context("relocatable section-symbol index exceeds u32")
+}
+
 pub fn plan<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -40,32 +63,83 @@ pub fn plan<'link>(
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
+    if placements.len() != files.len() {
+        bail!(
+            "relocatable plan has {} input files but {} placement tables",
+            files.len(),
+            placements.len()
+        );
+    }
+    for (file_index, (object, object_placements)) in files.iter().zip(placements).enumerate() {
+        if object_placements.len() != object.sections.len() {
+            bail!(
+                "{}: relocatable plan has {} sections but {} placements",
+                object.name,
+                object.sections.len(),
+                object_placements.len()
+            );
+        }
+        for (section_index, placement) in object_placements.iter().enumerate() {
+            if placement.out_sec != DROPPED && placement.out_sec.output_index() >= outsecs.len() {
+                bail!(
+                    "{}: section {section_index} in input {file_index} references missing output section {}",
+                    object.name,
+                    placement.out_sec.output_index()
+                );
+            }
+            if placement.out_sec != DROPPED {
+                let output_index = placement.out_sec.output_index();
+                let placement_end = add_u64(
+                    placement.offset,
+                    object.sections[section_index].sh_size,
+                    "input-section placement",
+                )?;
+                if placement_end > outsecs[output_index].size {
+                    bail!(
+                        "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
+                        object.name,
+                        String::from_utf8_lossy(&outsecs[output_index].name),
+                        outsecs[output_index].size
+                    );
+                }
+            }
+        }
+    }
     // Surviving COMDAT groups are re-emitted (SHT_GROUP before their member
     // sections, per convention) so a later link still deduplicates against
     // other objects. Count them first: they shift every header index.
-    let surviving_group: Vec<Vec<u32>> = files
-        .iter()
-        .enumerate()
-        .map(|(fi, obj)| {
-            obj.sections
-                .iter()
-                .enumerate()
-                .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
-                .map(|(gsec, _)| gsec as u32)
-                .filter(|&gsec| {
-                    obj.group_content(storage, gsec as usize).is_ok_and(|c| {
-                        c.first().is_some_and(|&f| f & GRP_COMDAT != 0)
-                            && c[1..].iter().any(|&m| {
-                                placements[fi]
-                                    .get(m as usize)
-                                    .is_some_and(|p| p.out_sec != DROPPED)
-                            })
-                    })
+    let mut surviving_group: Vec<Vec<u32>> = Vec::with_capacity(files.len());
+    for (file_index, object) in files.iter().enumerate() {
+        let mut groups = Vec::new();
+        for (section_index, header) in object.sections.iter().enumerate() {
+            if header.sh_type != SHT_GROUP {
+                continue;
+            }
+            let group_index = u32::try_from(section_index)
+                .context("input COMDAT group section index exceeds u32")?;
+            let content = object.group_content(storage, section_index)?;
+            let members = content
+                .get(1..)
+                .with_context(|| format!("{}: empty section group {section_index}", object.name))?;
+            if content
+                .first()
+                .is_some_and(|&flags| flags & GRP_COMDAT != 0)
+                && members.iter().any(|&member| {
+                    placements[file_index]
+                        .get(member as usize)
+                        .is_some_and(|placement| placement.out_sec != DROPPED)
                 })
-                .collect()
-        })
-        .collect();
-    let n_groups: usize = surviving_group.iter().map(Vec::len).sum();
+            {
+                groups.push(group_index);
+            }
+        }
+        surviving_group.push(groups);
+    }
+    let n_groups = surviving_group.iter().try_fold(0usize, |count, groups| {
+        count
+            .checked_add(groups.len())
+            .context("relocatable COMDAT-group count overflows usize")
+    })?;
 
     // --- Section header slots: null, SHT_GROUP sections, content sections,
     // .note.GNU-stack, then one .rela.X per relocated section, then
@@ -90,9 +164,13 @@ pub fn plan<'link>(
     // Bald's own reader already expects to find.
     let mut shndx_of: Vec<u32> = Vec::with_capacity(n_content);
     for i in 0..n_content {
-        shndx_of.push((n_groups + i + 1) as u32);
+        let section_index = n_groups
+            .checked_add(i)
+            .and_then(|index| index.checked_add(1))
+            .and_then(|index| u32::try_from(index).ok())
+            .context("relocatable output section index exceeds u32")?;
+        shndx_of.push(section_index);
     }
-    let _stack_note_shndx = (n_groups + n_content + 1) as u32;
 
     // --- Symbol table. Order: null, one STT_SECTION per output section,
     // named locals, then globals (sh_info = first global).
@@ -101,12 +179,6 @@ pub fn plan<'link>(
     // st_shndx (and an extended table when needed) once the count is known.
     let mut sym_sec: Vec<SecIdx> = vec![SecIdx::Reserved(SHN_UNDEF)];
     let mut strtab: Vec<u8> = vec![0];
-    let add_name = |strtab: &mut Vec<u8>, name: &[u8]| -> u32 {
-        let off = strtab.len() as u32;
-        strtab.extend_from_slice(name);
-        strtab.push(0);
-        off
-    };
     // Section symbols (symtab index = 1 + outsec index).
     for (i, _) in outsecs.iter().enumerate() {
         sym_sec.push(SecIdx::Real(shndx_of[i]));
@@ -119,7 +191,6 @@ pub fn plan<'link>(
             st_size: 0,
         });
     }
-    let section_sym = |outsec: u32| -> u32 { 1 + outsec };
 
     // Named locals, with a per-file map from input symbol index to output
     // symtab index (section symbols map separately via placements).
@@ -140,19 +211,28 @@ pub fn plan<'link>(
             let (shndx, value) = if sym.is_abs() {
                 (SecIdx::Reserved(SHN_ABS), sym.st_value)
             } else {
-                let p = &placements[fi][files[fi].sym_shndx(i) as usize];
+                let input_section = files[fi].sym_shndx(i) as usize;
+                let p = placements[fi].get(input_section).with_context(|| {
+                    format!(
+                        "{}: local symbol {i} references missing input section {input_section}",
+                        obj.name
+                    )
+                })?;
                 if p.out_sec == DROPPED {
                     continue; // COMDAT loser
                 }
+                let output_index = p.out_sec.output_index();
                 (
-                    SecIdx::Real(shndx_of[p.out_sec.output_index()]),
-                    p.offset + sym.st_value,
+                    SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
+                        format!("{}: missing output section {output_index}", obj.name)
+                    })?),
+                    add_u64(p.offset, sym.st_value, "local symbol value")?,
                 )
             };
-            map[i] = syms.len() as u32;
+            map[i] = symbol_index(syms.len())?;
             sym_sec.push(shndx);
             syms.push(Sym {
-                st_name: add_name(&mut strtab, obj.sym_name(sym)),
+                st_name: push_name(&mut strtab, obj.sym_name(sym))?,
                 st_info: sym.st_info,
                 st_other: sym.st_other,
                 st_shndx: 0, // resolved below
@@ -162,7 +242,7 @@ pub fn plan<'link>(
         }
         local_map.push(map);
     }
-    let first_global = syms.len() as u32;
+    let first_global = symbol_index(syms.len())?;
 
     // Globals: one entry per merged global. Undefined stays undefined;
     // commons stay SHN_COMMON (the final link allocates them);
@@ -171,8 +251,16 @@ pub fn plan<'link>(
     for g in &resolution.globals {
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::Section(r) => {
-                let obj = &files[r.file.index()];
-                let sym = &obj.symbols[r.sym.index()];
+                let obj = files
+                    .get(r.file.index())
+                    .context("global definition references a missing input file")?;
+                let sym = obj.symbols.get(r.sym.index()).with_context(|| {
+                    format!(
+                        "{}: global definition references missing symbol {}",
+                        obj.name,
+                        r.sym.index()
+                    )
+                })?;
                 if sym.is_abs() {
                     (
                         sym.st_info,
@@ -182,7 +270,17 @@ pub fn plan<'link>(
                         sym.st_size,
                     )
                 } else {
-                    let p = &placements[r.file.index()][obj.sym_shndx(r.sym.index()) as usize];
+                    let input_section = obj.sym_shndx(r.sym.index()) as usize;
+                    let p = placements
+                        .get(r.file.index())
+                        .and_then(|object_placements| object_placements.get(input_section))
+                        .with_context(|| {
+                            format!(
+                                "{}: global symbol {} references missing input section {input_section}",
+                                obj.name,
+                                r.sym.index()
+                            )
+                        })?;
                     if p.out_sec == DROPPED {
                         (
                             (STB_GLOBAL << 4) | STT_NOTYPE,
@@ -192,11 +290,14 @@ pub fn plan<'link>(
                             0,
                         )
                     } else {
+                        let output_index = p.out_sec.output_index();
                         (
                             sym.st_info,
                             (sym.st_other & !0x3) | g.visibility(),
-                            SecIdx::Real(shndx_of[p.out_sec.output_index()]),
-                            p.offset + sym.st_value,
+                            SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
+                                format!("{}: missing output section {output_index}", obj.name)
+                            })?),
+                            add_u64(p.offset, sym.st_value, "global symbol value")?,
                             sym.st_size,
                         )
                     }
@@ -248,10 +349,10 @@ pub fn plan<'link>(
                 0,
             ),
         };
-        global_map.push(syms.len() as u32);
+        global_map.push(symbol_index(syms.len())?);
         sym_sec.push(shndx);
         syms.push(Sym {
-            st_name: add_name(&mut strtab, g.name),
+            st_name: push_name(&mut strtab, g.name)?,
             st_info,
             st_other,
             st_shndx: 0, // resolved below
@@ -270,7 +371,9 @@ pub fn plan<'link>(
         sym.st_shndx = match *sec {
             SecIdx::Reserved(v) => v,
             SecIdx::Real(i) if i >= SHN_LORESERVE as u32 => SHN_XINDEX,
-            SecIdx::Real(i) => i as u16,
+            SecIdx::Real(i) => {
+                u16::try_from(i).context("relocatable symbol section index exceeds u16")?
+            }
         };
     }
 
@@ -280,25 +383,69 @@ pub fn plan<'link>(
     // indices are assigned below once the rela tables exist.
     let mut groups: Vec<GroupPlan> = Vec::new();
     for (fi, obj) in files.iter().enumerate() {
-        for &gsec in &surviving_group[fi] {
+        let object_groups = surviving_group
+            .get(fi)
+            .context("relocatable group plan is missing an input file")?;
+        for &gsec in object_groups {
             let content = obj.group_content(storage, gsec as usize)?;
             let mut members = Vec::new();
             let mut rela_members = Vec::new();
-            for &m in &content[1..] {
-                let Some(p) = placements[fi].get(m as usize) else {
-                    continue;
-                };
+            let group_members = content
+                .get(1..)
+                .with_context(|| format!("{}: empty section group {gsec}", obj.name))?;
+            for &m in group_members {
+                let p = placements[fi].get(m as usize).with_context(|| {
+                    format!("{}: COMDAT group references missing section {m}", obj.name)
+                })?;
                 if p.out_sec == DROPPED {
                     continue;
                 }
-                members.push(shndx_of[p.out_sec.output_index()]);
-                rela_members.push(p.out_sec.output_index());
+                let output_index = p.out_sec.output_index();
+                members.push(*shndx_of.get(output_index).with_context(|| {
+                    format!(
+                        "{}: COMDAT group references output section {output_index}",
+                        obj.name
+                    )
+                })?);
+                rela_members.push(output_index);
             }
-            let si = obj.sections[gsec as usize].sh_info as usize;
+            let group_header = obj
+                .sections
+                .get(gsec as usize)
+                .with_context(|| format!("{}: missing COMDAT group section {gsec}", obj.name))?;
+            let si = group_header.sh_info as usize;
             let sig_sym = if si >= obj.first_global {
-                global_map[resolution.file_globals[fi][si - obj.first_global].index()]
+                let global = resolution
+                    .file_globals
+                    .get(fi)
+                    .and_then(|globals| globals.get(si - obj.first_global))
+                    .with_context(|| {
+                        format!(
+                            "{}: COMDAT group references missing global symbol {si}",
+                            obj.name
+                        )
+                    })?;
+                *global_map.get(global.index()).with_context(|| {
+                    format!("{}: COMDAT group has unmapped global symbol {si}", obj.name)
+                })?
             } else {
-                local_map[fi].get(si).copied().unwrap_or(0)
+                let signature = local_map
+                    .get(fi)
+                    .and_then(|symbols| symbols.get(si))
+                    .copied()
+                    .with_context(|| {
+                        format!(
+                            "{}: COMDAT group references missing local symbol {si}",
+                            obj.name
+                        )
+                    })?;
+                if signature == 0 {
+                    bail!(
+                        "{}: COMDAT group signature symbol {si} was discarded",
+                        obj.name
+                    );
+                }
+                signature
             };
             groups.push(GroupPlan {
                 sig_sym,
@@ -344,6 +491,21 @@ pub fn plan<'link>(
                 continue;
             }
             for rela in obj.relas_for(shndx)? {
+                let input_section = obj
+                    .sections
+                    .get(shndx)
+                    .context("relocation holder references a missing input section")?;
+                let relocation_input_offset = rela.r_offset;
+                let input_section_size = input_section.sh_size;
+                if rela.rtype() != R_X86_64_NONE && relocation_input_offset >= input_section_size {
+                    bail!(
+                        "{}: relocation offset {:#x} is outside section {} of size {:#x}",
+                        obj.name,
+                        relocation_input_offset,
+                        String::from_utf8_lossy(obj.section_name(input_section)),
+                        input_section_size
+                    );
+                }
                 let si = rela.sym() as usize;
                 // Non-alloc (debug) relocations are exempt from parse-time
                 // symbol validation; check here.
@@ -359,7 +521,12 @@ pub fn plan<'link>(
                         let Some(teff) = obj.sym_real_shndx(rela.sym() as usize) else {
                             bail!("{}: section symbol with reserved index", obj.name);
                         };
-                        let tp = &placements[fi][teff as usize];
+                        let tp = placements[fi].get(teff as usize).with_context(|| {
+                            format!(
+                                "{}: section symbol references missing input section {teff}",
+                                obj.name
+                            )
+                        })?;
                         if tp.out_sec == DROPPED {
                             // Point at the copy that won the election — but
                             // only from a non-allocated section. `.eh_frame`
@@ -369,16 +536,32 @@ pub fn plan<'link>(
                             // image outright ("overlapping FDEs"). Debug
                             // sections are the opposite: their reference is
                             // still in the output and still needs a target.
-                            let holder_alloc = obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
-                            let name = obj.section_name(&obj.sections[teff as usize]);
+                            let holder_alloc = input_section.sh_flags & SHF_ALLOC != 0;
+                            let target_section =
+                                obj.sections.get(teff as usize).with_context(|| {
+                                    format!(
+                                        "{}: section symbol references missing section {teff}",
+                                        obj.name
+                                    )
+                                })?;
+                            let name = obj.section_name(target_section);
                             let redirect = (!holder_alloc)
                                 .then(|| survivor(&mut kept_by_name, name))
                                 .flatten();
                             match redirect {
-                                Some((out_sec, offset)) => (section_sym(out_sec), offset as i64),
+                                Some((out_sec, offset)) => (
+                                    section_symbol(out_sec)?,
+                                    i64::try_from(offset)
+                                        .context("COMDAT survivor offset exceeds i64")?,
+                                ),
                                 None => {
+                                    let relocation_offset = add_u64(
+                                        p.offset,
+                                        rela.r_offset,
+                                        "relocation output offset",
+                                    )?;
                                     out_relas[p.out_sec.output_index()].push(Rela {
-                                        r_offset: p.offset + rela.r_offset,
+                                        r_offset: relocation_offset,
                                         r_info: R_X86_64_NONE as u64,
                                         r_addend: 0,
                                     });
@@ -386,16 +569,27 @@ pub fn plan<'link>(
                                 }
                             }
                         } else if let Some(output_section) = tp.out_sec.output_section() {
-                            (section_sym(output_section.get()), tp.offset as i64)
+                            (
+                                section_symbol(output_section.get())?,
+                                i64::try_from(tp.offset)
+                                    .context("section-symbol addend exceeds i64")?,
+                            )
                         } else {
                             (0, 0)
                         }
                     } else {
-                        let mapped = local_map[fi][si];
+                        let mapped = *local_map
+                            .get(fi)
+                            .and_then(|symbols| symbols.get(si))
+                            .with_context(|| {
+                                format!("{}: missing local symbol mapping {si}", obj.name)
+                            })?;
                         if mapped == 0 {
                             // Local defined in a discarded COMDAT copy.
+                            let relocation_offset =
+                                add_u64(p.offset, rela.r_offset, "relocation output offset")?;
                             out_relas[p.out_sec.output_index()].push(Rela {
-                                r_offset: p.offset + rela.r_offset,
+                                r_offset: relocation_offset,
                                 r_info: R_X86_64_NONE as u64,
                                 r_addend: 0,
                             });
@@ -404,13 +598,30 @@ pub fn plan<'link>(
                         (mapped, 0)
                     }
                 } else {
-                    let gidx = resolution.file_globals[fi][si - obj.first_global];
-                    (global_map[gidx.index()], 0)
+                    let gidx = resolution
+                        .file_globals
+                        .get(fi)
+                        .and_then(|globals| globals.get(si - obj.first_global))
+                        .with_context(|| {
+                            format!("{}: missing global symbol mapping {si}", obj.name)
+                        })?;
+                    (
+                        *global_map.get(gidx.index()).with_context(|| {
+                            format!("{}: unmapped global symbol {si}", obj.name)
+                        })?,
+                        0,
+                    )
                 };
+                let relocation_offset =
+                    add_u64(p.offset, rela.r_offset, "relocation output offset")?;
+                let relocation_addend = rela
+                    .r_addend
+                    .checked_add(extra_addend)
+                    .context("relocation addend overflows i64")?;
                 out_relas[p.out_sec.output_index()].push(Rela {
-                    r_offset: p.offset + rela.r_offset,
+                    r_offset: relocation_offset,
                     r_info: ((new_sym as u64) << 32) | (rela.rtype() as u64),
-                    r_addend: rela.r_addend + extra_addend,
+                    r_addend: relocation_addend,
                 });
             }
         }

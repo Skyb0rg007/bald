@@ -10,9 +10,9 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf::{
-    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL, EV_CURRENT,
-    GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK, SHN_LORESERVE,
-    SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
+    EV_CURRENT, GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK,
+    SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX, code_fill, i386_rel_addend_width,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
@@ -20,14 +20,56 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DROPPED, EHDR_SIZE, ehdr_size, shdr_size, sym_size};
+use bald_layout_types::{DROPPED, ehdr_size, shdr_size, sym_size};
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
+use std::ops::Range;
 use std::path::Path;
 
-fn align_up(v: u64, align: u64) -> u64 {
-    let a = align.max(1);
-    (v + a - 1) & !(a - 1)
+fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
+    let alignment = alignment.max(1);
+    if !alignment.is_power_of_two() {
+        bail!("{what} alignment {alignment} is not a power of two");
+    }
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value & !(alignment - 1))
+        .with_context(|| format!("{what} alignment overflows u64"))
+}
+
+fn add(left: u64, right: u64, what: &str) -> Result<u64> {
+    left.checked_add(right)
+        .with_context(|| format!("{what} overflows u64"))
+}
+
+fn byte_size(count: usize, width: u64, what: &str) -> Result<u64> {
+    u64::try_from(count)
+        .ok()
+        .and_then(|count| count.checked_mul(width))
+        .with_context(|| format!("{what} size overflows u64"))
+}
+
+fn output_range(output_len: usize, offset: u64, width: usize, what: &str) -> Result<Range<usize>> {
+    let start = usize::try_from(offset).with_context(|| format!("{what} offset exceeds usize"))?;
+    let end = start
+        .checked_add(width)
+        .with_context(|| format!("{what} range overflows usize"))?;
+    if end > output_len {
+        bail!(
+            "{what} range {start:#x}..{end:#x} exceeds the {output_len:#x}-byte relocatable output"
+        );
+    }
+    Ok(start..end)
+}
+
+fn copy_output(out: &mut [u8], offset: u64, bytes: &[u8], what: &str) -> Result<()> {
+    let range = output_range(out.len(), offset, bytes.len(), what)?;
+    out[range].copy_from_slice(bytes);
+    Ok(())
+}
+
+fn name_offset(table: &[u8], what: &str) -> Result<u32> {
+    u32::try_from(table.len()).with_context(|| format!("{what} offset exceeds u32"))
 }
 
 struct SectionNames {
@@ -64,12 +106,13 @@ struct OutputLayout {
     relocation_entry_size: u64,
     section_count: usize,
     section_name_table_index: usize,
+    symbol_table_index: u32,
     needs_extended_indices: bool,
 }
 
 impl OutputLayout {
     fn symbol_table_index(&self) -> u32 {
-        (self.section_count - 3 - self.needs_extended_indices as usize) as u32
+        self.symbol_table_index
     }
 }
 
@@ -78,17 +121,24 @@ fn build_section_names(
     relocations: &[Vec<Rela>],
     class32: bool,
     needs_extended_indices: bool,
-) -> SectionNames {
+) -> Result<SectionNames> {
+    if relocations.len() != outsecs.len() {
+        bail!(
+            "relocatable section-name plan has {} sections but {} relocation lists",
+            outsecs.len(),
+            relocations.len()
+        );
+    }
     let mut table = vec![0];
     let mut contents = Vec::with_capacity(outsecs.len());
     for section in outsecs {
-        contents.push(table.len() as u32);
+        contents.push(name_offset(&table, "relocatable section name")?);
         table.extend_from_slice(&section.name);
         table.push(0);
     }
-    let stack_note = table.len() as u32;
+    let stack_note = name_offset(&table, "GNU-stack section name")?;
     table.extend_from_slice(b".note.GNU-stack\0");
-    let group = table.len() as u32;
+    let group = name_offset(&table, "COMDAT group section name")?;
     table.extend_from_slice(b".group\0");
     let mut relocation_names = Vec::with_capacity(outsecs.len());
     for (index, section) in outsecs.iter().enumerate() {
@@ -96,7 +146,7 @@ fn build_section_names(
             relocation_names.push(0);
             continue;
         }
-        relocation_names.push(table.len() as u32);
+        relocation_names.push(name_offset(&table, "relocation section name")?);
         // The section name must advertise the table representation a reader
         // will decode: i386 uses REL, every 64-bit target uses RELA.
         table.extend_from_slice(if class32 {
@@ -107,17 +157,17 @@ fn build_section_names(
         table.extend_from_slice(&section.name);
         table.push(0);
     }
-    let symbols = table.len() as u32;
+    let symbols = name_offset(&table, "symbol-table section name")?;
     table.extend_from_slice(b".symtab\0");
-    let strings = table.len() as u32;
+    let strings = name_offset(&table, "string-table section name")?;
     table.extend_from_slice(b".strtab\0");
-    let section_names = table.len() as u32;
+    let section_names = name_offset(&table, "section-name table name")?;
     table.extend_from_slice(b".shstrtab\0");
-    let extended_indices = table.len() as u32;
+    let extended_indices = name_offset(&table, "extended-index section name")?;
     if needs_extended_indices {
         table.extend_from_slice(b".symtab_shndx\0");
     }
-    SectionNames {
+    Ok(SectionNames {
         table,
         contents,
         relocations: relocation_names,
@@ -127,7 +177,7 @@ fn build_section_names(
         strings,
         section_names,
         extended_indices,
-    }
+    })
 }
 
 struct PayloadLayout {
@@ -143,64 +193,91 @@ fn layout_payload(
     plan: &mut RelPlan,
     arch: Arch,
     relocation_entry_size: u64,
-) -> PayloadLayout {
+) -> Result<PayloadLayout> {
+    if plan.n_content != outsecs.len() || plan.out_relas.len() != outsecs.len() {
+        bail!(
+            "relocatable payload plan has {} output sections, {} planned sections, and {} relocation lists",
+            outsecs.len(),
+            plan.n_content,
+            plan.out_relas.len()
+        );
+    }
     let mut offset = ehdr_size(arch);
     let mut sections = Vec::with_capacity(plan.n_content);
     for section in outsecs {
         if section.is_nobits() {
             sections.push(offset);
         } else {
-            offset = align_up(offset, section.align);
+            offset = align_up(offset, section.align, "relocatable section")?;
             sections.push(offset);
-            offset += section.size;
+            offset = add(offset, section.size, "relocatable section layout")?;
         }
     }
-    offset = align_up(offset, 8);
+    offset = align_up(offset, 8, "relocation table")?;
     let mut relocations = Vec::with_capacity(plan.n_content);
     for entries in &plan.out_relas {
         relocations.push(offset);
-        offset += entries.len() as u64 * relocation_entry_size;
+        offset = add(
+            offset,
+            byte_size(entries.len(), relocation_entry_size, "relocation table")?,
+            "relocation table layout",
+        )?;
     }
 
-    let first_relocation_index = (1 + plan.n_groups + plan.n_content + 1) as u32;
+    let first_relocation_index = 1usize
+        .checked_add(plan.n_groups)
+        .and_then(|index| index.checked_add(plan.n_content))
+        .and_then(|index| index.checked_add(1))
+        .and_then(|index| u32::try_from(index).ok())
+        .context("first relocation-section index exceeds u32")?;
     let mut relocation_section_indices = vec![None; plan.n_content];
     let mut next_relocation_index = first_relocation_index;
     for (index, entries) in plan.out_relas.iter().enumerate() {
         if !entries.is_empty() {
             relocation_section_indices[index] = Some(next_relocation_index);
-            next_relocation_index += 1;
+            next_relocation_index = next_relocation_index
+                .checked_add(1)
+                .context("relocation-section index exceeds u32")?;
         }
     }
-    let groups = plan
-        .groups
-        .iter_mut()
-        .map(|group| {
-            let mut members = std::mem::take(&mut group.members);
-            members.extend(
-                group
-                    .rela_members
-                    .iter()
-                    .filter_map(|&index| relocation_section_indices[index]),
-            );
-            (group.sig_sym, members)
-        })
-        .collect::<Vec<_>>();
-    offset = align_up(offset, 4);
+    let mut groups = Vec::with_capacity(plan.groups.len());
+    for group in &mut plan.groups {
+        let mut members = std::mem::take(&mut group.members);
+        for &index in &group.rela_members {
+            let relocation_index = relocation_section_indices
+                .get(index)
+                .with_context(|| format!("COMDAT group names missing output section {index}"))?;
+            if let Some(relocation_index) = relocation_index {
+                members.push(*relocation_index);
+            }
+        }
+        groups.push((group.sig_sym, members));
+    }
+    offset = align_up(offset, 4, "COMDAT group table")?;
     let mut group_offsets = Vec::with_capacity(groups.len());
     for (_, members) in &groups {
         group_offsets.push(offset);
-        offset += 4 + members.len() as u64 * 4;
+        let group_size = add(
+            4,
+            byte_size(members.len(), 4, "COMDAT group table")?,
+            "COMDAT group table size",
+        )?;
+        offset = add(offset, group_size, "COMDAT group table layout")?;
     }
-    PayloadLayout {
+    Ok(PayloadLayout {
         sections,
         relocations,
         groups,
         group_offsets,
         end: offset,
-    }
+    })
 }
 
-fn layout_output(outsecs: &[OutputSection], plan: &mut RelPlan, arch: Arch) -> OutputLayout {
+fn layout_output(
+    outsecs: &[OutputSection],
+    plan: &mut RelPlan,
+    arch: Arch,
+) -> Result<OutputLayout> {
     let class32 = arch.is_32bit();
     let needs_extended_indices = plan.sym_xindex.is_some();
     let relocation_entry_size = if class32 {
@@ -208,36 +285,66 @@ fn layout_output(outsecs: &[OutputSection], plan: &mut RelPlan, arch: Arch) -> O
     } else {
         std::mem::size_of::<Rela>() as u64
     };
-    let names = build_section_names(outsecs, &plan.out_relas, class32, needs_extended_indices);
-    let payload = layout_payload(outsecs, plan, arch, relocation_entry_size);
+    let names = build_section_names(outsecs, &plan.out_relas, class32, needs_extended_indices)?;
+    let payload = layout_payload(outsecs, plan, arch, relocation_entry_size)?;
 
-    let symbol_offset = align_up(payload.end, 8);
-    let symbol_size = plan.syms.len() as u64 * sym_size(arch);
-    let string_offset = symbol_offset + symbol_size;
-    let section_name_offset = string_offset + plan.strtab.len() as u64;
-    let extended_index_offset = align_up(section_name_offset + names.table.len() as u64, 4);
+    let symbol_offset = align_up(payload.end, 8, "symbol table")?;
+    let symbol_size = byte_size(plan.syms.len(), sym_size(arch), "symbol table")?;
+    let string_offset = add(symbol_offset, symbol_size, "string-table offset")?;
+    let section_name_offset = add(
+        string_offset,
+        u64::try_from(plan.strtab.len()).context("string-table size exceeds u64")?,
+        "section-name table offset",
+    )?;
+    let section_names_end = add(
+        section_name_offset,
+        u64::try_from(names.table.len()).context("section-name table size exceeds u64")?,
+        "section-name table layout",
+    )?;
+    let extended_index_offset = align_up(section_names_end, 4, "extended-index table")?;
     let extended_index_size = if needs_extended_indices {
-        (plan.syms.len() * 4) as u64
+        byte_size(plan.syms.len(), 4, "extended-index table")?
     } else {
         0
     };
-    let section_header_offset = align_up(extended_index_offset + extended_index_size, 8);
+    let section_header_offset = align_up(
+        add(
+            extended_index_offset,
+            extended_index_size,
+            "extended-index table layout",
+        )?,
+        8,
+        "section-header table",
+    )?;
     let relocation_section_count = plan
         .out_relas
         .iter()
         .filter(|entries| !entries.is_empty())
         .count();
-    let section_count = 1
-        + plan.n_groups
-        + plan.n_content
-        + 1
-        + relocation_section_count
-        + 3
-        + needs_extended_indices as usize;
-    let section_name_table_index = section_count - 1 - needs_extended_indices as usize;
-    let total = section_header_offset + section_count as u64 * shdr_size(arch);
+    let section_count = 1usize
+        .checked_add(plan.n_groups)
+        .and_then(|count| count.checked_add(plan.n_content))
+        .and_then(|count| count.checked_add(1))
+        .and_then(|count| count.checked_add(relocation_section_count))
+        .and_then(|count| count.checked_add(3))
+        .and_then(|count| count.checked_add(needs_extended_indices as usize))
+        .context("relocatable section count overflows usize")?;
+    u32::try_from(section_count).context("relocatable section count exceeds u32")?;
+    let section_name_table_index = section_count
+        .checked_sub(1 + needs_extended_indices as usize)
+        .context("relocatable output has no section-name table")?;
+    let symbol_table_index = section_count
+        .checked_sub(3 + needs_extended_indices as usize)
+        .and_then(|index| u32::try_from(index).ok())
+        .context("relocatable symbol-table index exceeds u32")?;
+    let total = add(
+        section_header_offset,
+        byte_size(section_count, shdr_size(arch), "section-header table")?,
+        "relocatable output size",
+    )?;
+    usize::try_from(total).context("relocatable output size exceeds usize")?;
 
-    OutputLayout {
+    Ok(OutputLayout {
         names,
         sections: payload.sections,
         relocations: payload.relocations,
@@ -257,8 +364,9 @@ fn layout_output(outsecs: &[OutputSection], plan: &mut RelPlan, arch: Arch) -> O
         relocation_entry_size,
         section_count,
         section_name_table_index,
+        symbol_table_index,
         needs_extended_indices,
-    }
+    })
 }
 /// The path and ownership capability for one relocatable output.
 #[derive(Clone, Copy)]
@@ -290,26 +398,69 @@ fn copy_section_contents(
     // than zero bytes, which can desynchronise objtool's decoder.
     let mut filled = vec![0u64; outsecs.len()];
     for (file_index, object) in files.iter().enumerate() {
-        for (section_index, placement) in bin.placements[file_index].iter().enumerate() {
+        let placements = bin.placements.get(file_index).with_context(|| {
+            format!(
+                "{}: relocatable output is missing placement state",
+                object.name
+            )
+        })?;
+        for (section_index, placement) in placements.iter().enumerate() {
             if placement.out_sec == DROPPED {
                 continue;
             }
-            let output_section = &outsecs[placement.out_sec.output_index()];
+            let output_index = placement.out_sec.output_index();
+            let output_section = outsecs.get(output_index).with_context(|| {
+                format!(
+                    "{}: input section {section_index} references missing output section {output_index}",
+                    object.name
+                )
+            })?;
             if output_section.is_nobits() {
                 continue;
             }
             let bytes = object.section_bytes(section_index)?;
-            let destination =
-                (layout.sections[placement.out_sec.output_index()] + placement.offset) as usize;
-            if output_section.flags & SHF_EXECINSTR != 0 {
-                let gap = &mut filled[placement.out_sec.output_index()];
-                if placement.offset > *gap {
-                    let start = (layout.sections[placement.out_sec.output_index()] + *gap) as usize;
-                    code_fill(arch, &mut out[start..destination]);
-                }
-                *gap = (*gap).max(placement.offset + bytes.len() as u64);
+            let section_offset = *layout.sections.get(output_index).with_context(|| {
+                format!("relocatable layout is missing output section {output_index}")
+            })?;
+            let content_end = add(
+                placement.offset,
+                u64::try_from(bytes.len()).context("input section size exceeds u64")?,
+                "input-section placement",
+            )?;
+            if content_end > output_section.size {
+                bail!(
+                    "{}: input section {section_index} ends at {content_end:#x}, past output section {} size {:#x}",
+                    object.name,
+                    String::from_utf8_lossy(&output_section.name),
+                    output_section.size
+                );
             }
-            out[destination..destination + bytes.len()].copy_from_slice(bytes);
+            let destination_offset = add(
+                section_offset,
+                placement.offset,
+                "input-section output offset",
+            )?;
+            let destination = output_range(
+                out.len(),
+                destination_offset,
+                bytes.len(),
+                "input-section contents",
+            )?;
+            if output_section.flags & SHF_EXECINSTR != 0 {
+                let gap = filled
+                    .get_mut(output_index)
+                    .context("relocatable executable-fill state is missing an output section")?;
+                if placement.offset > *gap {
+                    let gap_offset = add(section_offset, *gap, "executable fill offset")?;
+                    let gap_size = usize::try_from(placement.offset - *gap)
+                        .context("executable fill size exceeds usize")?;
+                    let gap_range =
+                        output_range(out.len(), gap_offset, gap_size, "executable alignment fill")?;
+                    code_fill(arch, &mut out[gap_range]);
+                }
+                *gap = (*gap).max(content_end);
+            }
+            out[destination].copy_from_slice(bytes);
         }
     }
     Ok(())
@@ -329,13 +480,16 @@ fn write_i386_addends(
     // may have rebased a section-symbol addend, so write the final value back
     // before narrowing the planned RELA-shaped records.
     for (section_index, relocations) in plan.out_relas.iter().enumerate() {
-        if outsecs[section_index].is_nobits() {
+        let output_section = outsecs
+            .get(section_index)
+            .context("i386 relocation plan references a missing output section")?;
+        if output_section.is_nobits() {
             if relocations.iter().any(|relocation| {
                 i386_rel_addend_width(relocation.rtype()).is_some() && relocation.r_addend != 0
             }) {
                 bail!(
                     "cannot encode a nonzero i386 REL addend in NOBITS section {}",
-                    String::from_utf8_lossy(&outsecs[section_index].name)
+                    String::from_utf8_lossy(&output_section.name)
                 );
             }
             continue;
@@ -345,14 +499,26 @@ fn write_i386_addends(
                 continue;
             };
             let relocation_offset = relocation.r_offset;
-            let at = (layout.sections[section_index] + relocation_offset) as usize;
-            let field = out.get_mut(at..at + width).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "i386 relocation at {:#x} is outside section {}",
-                    relocation_offset,
-                    String::from_utf8_lossy(&outsecs[section_index].name)
-                )
-            })?;
+            let field_end = relocation_offset
+                .checked_add(u64::try_from(width).context("i386 relocation width exceeds u64")?)
+                .context("i386 relocation range overflows u64")?;
+            if field_end > output_section.size {
+                bail!(
+                    "i386 relocation at {relocation_offset:#x} is outside section {}",
+                    String::from_utf8_lossy(&output_section.name)
+                );
+            }
+            let section_offset = *layout
+                .sections
+                .get(section_index)
+                .context("i386 relocation layout is missing an output section")?;
+            let at = add(
+                section_offset,
+                relocation_offset,
+                "i386 relocation output offset",
+            )?;
+            let range = output_range(out.len(), at, width, "i386 relocation field")?;
+            let field = &mut out[range];
             match width {
                 1 => field[0] = relocation.r_addend as u8,
                 2 => field.copy_from_slice(&(relocation.r_addend as u16).to_le_bytes()),
@@ -364,49 +530,102 @@ fn write_i386_addends(
     Ok(())
 }
 
-fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) {
+fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
     if let Some(section) = bin.gnu_property_sec {
-        let offset = layout.sections[section.index()] as usize;
-        out[offset..offset + 4].copy_from_slice(&4u32.to_le_bytes());
-        out[offset + 4..offset + 8]
-            .copy_from_slice(&(bin.gnu_properties.len() as u32 * 16).to_le_bytes());
-        out[offset + 8..offset + 12].copy_from_slice(&NT_GNU_PROPERTY_TYPE_0.to_le_bytes());
-        out[offset + 12..offset + 16].copy_from_slice(b"GNU\0");
+        let offset = *layout
+            .sections
+            .get(section.index())
+            .context("GNU property note references a missing output section")?;
+        let property_size = byte_size(bin.gnu_properties.len(), 16, "GNU property payload")?;
+        let descriptor_size = u32::try_from(property_size)
+            .context("GNU property payload exceeds the ELF note size field")?;
+        let total_size = add(16, property_size, "GNU property note size")?;
+        output_range(
+            out.len(),
+            offset,
+            usize::try_from(total_size).context("GNU property note size exceeds usize")?,
+            "GNU property note",
+        )?;
+        copy_output(out, offset, &4u32.to_le_bytes(), "GNU property name size")?;
+        copy_output(
+            out,
+            add(offset, 4, "GNU property descriptor-size offset")?,
+            &descriptor_size.to_le_bytes(),
+            "GNU property descriptor size",
+        )?;
+        copy_output(
+            out,
+            add(offset, 8, "GNU property type offset")?,
+            &NT_GNU_PROPERTY_TYPE_0.to_le_bytes(),
+            "GNU property type",
+        )?;
+        copy_output(
+            out,
+            add(offset, 12, "GNU property name offset")?,
+            b"GNU\0",
+            "GNU property name",
+        )?;
         for (index, &(property_type, value)) in bin.gnu_properties.iter().enumerate() {
-            let property_offset = offset + 16 + index * 16;
-            out[property_offset..property_offset + 4].copy_from_slice(&property_type.to_le_bytes());
-            out[property_offset + 4..property_offset + 8].copy_from_slice(&4u32.to_le_bytes());
-            out[property_offset + 8..property_offset + 12].copy_from_slice(&value.to_le_bytes());
+            let property_offset = add(
+                add(offset, 16, "GNU property entry offset")?,
+                byte_size(index, 16, "GNU property entry offset")?,
+                "GNU property entry offset",
+            )?;
+            copy_output(
+                out,
+                property_offset,
+                &property_type.to_le_bytes(),
+                "GNU property type",
+            )?;
+            copy_output(
+                out,
+                add(property_offset, 4, "GNU property size offset")?,
+                &4u32.to_le_bytes(),
+                "GNU property size",
+            )?;
+            copy_output(
+                out,
+                add(property_offset, 8, "GNU property value offset")?,
+                &value.to_le_bytes(),
+                "GNU property value",
+            )?;
         }
     }
     if let (Some(section), Some(attributes)) = (bin.riscv_attributes_sec, &bin.riscv_attributes) {
-        let offset = layout.sections[section.index()] as usize;
-        out[offset..offset + attributes.len()].copy_from_slice(attributes);
+        let offset = *layout
+            .sections
+            .get(section.index())
+            .context("RISC-V attributes reference a missing output section")?;
+        copy_output(out, offset, attributes, "RISC-V attributes")?;
     }
+    Ok(())
 }
 
 fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
     for (section_index, relocations) in plan.out_relas.iter().enumerate() {
-        let offset = layout.relocations[section_index] as usize;
+        let offset = *layout
+            .relocations
+            .get(section_index)
+            .context("relocation table layout is missing an output section")?;
         if layout.class32 {
             let narrowed = relocations
                 .iter()
                 .map(Rel32::try_from)
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-            out[offset..offset + bytes.len()].copy_from_slice(bytes);
+            copy_output(out, offset, bytes, "i386 relocation table")?;
         } else {
             let bytes: &[u8] = bytemuck::cast_slice(relocations);
-            out[offset..offset + bytes.len()].copy_from_slice(bytes);
+            copy_output(out, offset, bytes, "relocation table")?;
         }
     }
     for ((_, members), &group_offset) in layout.groups.iter().zip(&layout.group_offsets) {
-        let mut offset = group_offset as usize;
-        out[offset..offset + 4].copy_from_slice(&GRP_COMDAT.to_le_bytes());
-        offset += 4;
+        let mut offset = group_offset;
+        copy_output(out, offset, &GRP_COMDAT.to_le_bytes(), "COMDAT group flags")?;
+        offset = add(offset, 4, "COMDAT group member offset")?;
         for &member in members {
-            out[offset..offset + 4].copy_from_slice(&member.to_le_bytes());
-            offset += 4;
+            copy_output(out, offset, &member.to_le_bytes(), "COMDAT group member")?;
+            offset = add(offset, 4, "COMDAT group member offset")?;
         }
     }
 
@@ -417,21 +636,31 @@ fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -
             .map(Sym32::try_from)
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-        let offset = layout.tables.symbols as usize;
-        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        copy_output(out, layout.tables.symbols, bytes, "i386 symbol table")?;
     } else {
         let bytes: &[u8] = bytemuck::cast_slice(&plan.syms);
-        let offset = layout.tables.symbols as usize;
-        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        copy_output(out, layout.tables.symbols, bytes, "symbol table")?;
     }
-    let string_offset = layout.tables.strings as usize;
-    out[string_offset..string_offset + plan.strtab.len()].copy_from_slice(&plan.strtab);
-    let name_offset = layout.tables.section_names as usize;
-    out[name_offset..name_offset + layout.names.table.len()].copy_from_slice(&layout.names.table);
+    copy_output(
+        out,
+        layout.tables.strings,
+        &plan.strtab,
+        "symbol string table",
+    )?;
+    copy_output(
+        out,
+        layout.tables.section_names,
+        &layout.names.table,
+        "section-name string table",
+    )?;
     if let Some(extended_indices) = &plan.sym_xindex {
         for (index, &value) in extended_indices.iter().enumerate() {
-            let offset = layout.tables.extended_indices as usize + index * 4;
-            out[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            let offset = add(
+                layout.tables.extended_indices,
+                byte_size(index, 4, "extended-index entry offset")?,
+                "extended-index entry offset",
+            )?;
+            copy_output(out, offset, &value.to_le_bytes(), "extended-index entry")?;
         }
     }
     Ok(())
@@ -446,7 +675,11 @@ fn write_elf_header(
 ) -> Result<()> {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
-    ident[4] = ELFCLASS64;
+    ident[4] = if layout.class32 {
+        ELFCLASS32
+    } else {
+        ELFCLASS64
+    };
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
     if files.iter().any(|file| file.gnu_osabi) {
@@ -479,25 +712,30 @@ fn write_elf_header(
     };
     if layout.class32 {
         let header = Ehdr32::try_from(&header)?;
-        out[..ehdr_size(arch) as usize].copy_from_slice(bytemuck::bytes_of(&header));
+        copy_output(out, 0, bytemuck::bytes_of(&header), "ELF header")?;
     } else {
-        out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&header));
+        copy_output(out, 0, bytemuck::bytes_of(&header), "ELF header")?;
     }
     Ok(())
 }
 
-fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Vec<Shdr> {
+fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Result<Vec<Shdr>> {
     let outsecs = &bin.outsecs.secs;
     let symbol_table_index = layout.symbol_table_index();
     let mut headers = vec![bytemuck::Zeroable::zeroed()];
     for ((signature, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
+        let group_size = add(
+            4,
+            byte_size(members.len(), 4, "COMDAT group section")?,
+            "COMDAT group section size",
+        )?;
         headers.push(Shdr {
             sh_name: layout.names.group,
             sh_type: SHT_GROUP,
             sh_flags: 0,
             sh_addr: 0,
             sh_offset: offset,
-            sh_size: 4 + members.len() as u64 * 4,
+            sh_size: group_size,
             sh_link: symbol_table_index,
             sh_info: *signature,
             sh_addralign: 4,
@@ -505,12 +743,21 @@ fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Vec<Shdr> {
         });
     }
     for (index, section) in outsecs.iter().enumerate() {
+        let name = *layout
+            .names
+            .contents
+            .get(index)
+            .context("section-name layout is missing an output section")?;
+        let offset = *layout
+            .sections
+            .get(index)
+            .context("payload layout is missing an output section")?;
         headers.push(Shdr {
-            sh_name: layout.names.contents[index],
+            sh_name: name,
             sh_type: section.sh_type,
             sh_flags: section.flags,
             sh_addr: 0,
-            sh_offset: layout.sections[index],
+            sh_offset: offset,
             sh_size: section.size,
             sh_link: 0,
             sh_info: 0,
@@ -530,7 +777,7 @@ fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Vec<Shdr> {
         sh_addralign: 1,
         sh_entsize: 0,
     });
-    headers
+    Ok(headers)
 }
 
 fn append_relocation_headers(
@@ -539,28 +786,49 @@ fn append_relocation_headers(
     layout: &OutputLayout,
     arch: Arch,
     headers: &mut Vec<Shdr>,
-) {
+) -> Result<()> {
     let outsecs = &bin.outsecs.secs;
     let symbol_table_index = layout.symbol_table_index();
     for (index, relocations) in plan.out_relas.iter().enumerate() {
         if relocations.is_empty() {
             continue;
         }
+        let name = *layout
+            .names
+            .relocations
+            .get(index)
+            .context("relocation-name layout is missing an output section")?;
+        let output_section = outsecs
+            .get(index)
+            .context("relocation plan references a missing output section")?;
+        let offset = *layout
+            .relocations
+            .get(index)
+            .context("relocation layout is missing an output section")?;
+        let target_index = *plan
+            .shndx_of
+            .get(index)
+            .context("relocation plan is missing a target section index")?;
         headers.push(Shdr {
-            sh_name: layout.names.relocations[index],
+            sh_name: name,
             sh_type: if layout.class32 { SHT_REL } else { SHT_RELA },
             // A relocation section is a member of the same COMDAT group as
             // its target and must carry SHF_GROUP as well.
-            sh_flags: SHF_INFO_LINK | (outsecs[index].flags & SHF_GROUP),
+            sh_flags: SHF_INFO_LINK | (output_section.flags & SHF_GROUP),
             sh_addr: 0,
-            sh_offset: layout.relocations[index],
-            sh_size: relocations.len() as u64 * layout.relocation_entry_size,
+            sh_offset: offset,
+            sh_size: byte_size(
+                relocations.len(),
+                layout.relocation_entry_size,
+                "relocation section",
+            )?,
             sh_link: symbol_table_index,
-            sh_info: plan.shndx_of[index],
+            sh_info: target_index,
             sh_addralign: arch.word_size(),
             sh_entsize: layout.relocation_entry_size,
         });
     }
+    Ok(())
 }
 
 fn append_table_headers(
@@ -568,7 +836,7 @@ fn append_table_headers(
     layout: &OutputLayout,
     arch: Arch,
     headers: &mut Vec<Shdr>,
-) {
+) -> Result<()> {
     let symbol_table_index = layout.symbol_table_index();
     headers.push(Shdr {
         sh_name: layout.names.symbols,
@@ -588,7 +856,7 @@ fn append_table_headers(
         sh_flags: 0,
         sh_addr: 0,
         sh_offset: layout.tables.strings,
-        sh_size: plan.strtab.len() as u64,
+        sh_size: u64::try_from(plan.strtab.len()).context("string-table size exceeds u64")?,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -600,7 +868,8 @@ fn append_table_headers(
         sh_flags: 0,
         sh_addr: 0,
         sh_offset: layout.tables.section_names,
-        sh_size: layout.names.table.len() as u64,
+        sh_size: u64::try_from(layout.names.table.len())
+            .context("section-name table size exceeds u64")?,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -620,6 +889,7 @@ fn append_table_headers(
             sh_entsize: 4,
         });
     }
+    Ok(())
 }
 
 fn write_section_headers(
@@ -629,29 +899,45 @@ fn write_section_headers(
     arch: Arch,
     out: &mut [u8],
 ) -> Result<()> {
-    let mut headers = primary_section_headers(bin, layout);
-    append_relocation_headers(bin, plan, layout, arch, &mut headers);
-    append_table_headers(plan, layout, arch, &mut headers);
+    let mut headers = primary_section_headers(bin, layout)?;
+    append_relocation_headers(bin, plan, layout, arch, &mut headers)?;
+    append_table_headers(plan, layout, arch, &mut headers)?;
     // Section header zero carries values that no longer fit in the ELF
     // header's reserved-range u16 fields.
     if layout.section_count >= SHN_LORESERVE as usize {
         headers[0].sh_size = layout.section_count as u64;
     }
     if layout.section_name_table_index >= SHN_LORESERVE as usize {
-        headers[0].sh_link = layout.section_name_table_index as u32;
+        headers[0].sh_link = u32::try_from(layout.section_name_table_index)
+            .context("section-name table index exceeds u32")?;
     }
-    debug_assert_eq!(headers.len(), layout.section_count, "section header count");
-    let offset = layout.tables.section_headers as usize;
+    if headers.len() != layout.section_count {
+        bail!(
+            "relocatable output planned {} section headers but built {}",
+            layout.section_count,
+            headers.len()
+        );
+    }
     if layout.class32 {
         let narrowed = headers
             .iter()
             .map(Shdr32::try_from)
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        copy_output(
+            out,
+            layout.tables.section_headers,
+            bytes,
+            "i386 section-header table",
+        )?;
     } else {
         let bytes: &[u8] = bytemuck::cast_slice(&headers);
-        out[offset..offset + bytes.len()].copy_from_slice(bytes);
+        copy_output(
+            out,
+            layout.tables.section_headers,
+            bytes,
+            "section-header table",
+        )?;
     }
     Ok(())
 }
@@ -666,13 +952,36 @@ pub fn write<'link>(
     e_flags: u32,
 ) -> Result<()> {
     let mut plan = plan_relocatable(storage, files, resolution, bin)?;
-    let layout = layout_output(&bin.outsecs.secs, &mut plan, arch);
+    let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let mut output = create_output(output.path, layout.tables.total, output.transaction)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
     write_i386_addends(bin, &plan, &layout, &mut output)?;
-    write_synthetic_sections(bin, &layout, &mut output);
+    write_synthetic_sections(bin, &layout, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
     write_elf_header(files, &layout, arch, e_flags, &mut output)?;
     write_section_headers(bin, &plan, &layout, arch, &mut output)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alignment_rejects_invalid_and_overflowing_layouts() {
+        let invalid = align_up(4, 3, "test").unwrap_err();
+        assert!(invalid.to_string().contains("power of two"), "{invalid}");
+
+        let overflow = align_up(u64::MAX, 8, "test").unwrap_err();
+        assert!(overflow.to_string().contains("overflows u64"), "{overflow}");
+    }
+
+    #[test]
+    fn output_ranges_reject_offset_and_end_overflow() {
+        let offset = output_range(8, u64::MAX, 1, "test").unwrap_err();
+        assert!(offset.to_string().contains("usize"), "{offset}");
+
+        let end = output_range(8, 7, 2, "test").unwrap_err();
+        assert!(end.to_string().contains("exceeds"), "{end}");
+    }
 }
