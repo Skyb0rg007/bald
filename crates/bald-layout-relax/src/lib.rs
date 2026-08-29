@@ -13,7 +13,7 @@
 //! 2 KB of `__global_pointer$` does not need its `lui`/`auipc`: the access
 //! names `gp`. The gp form is only sound when the link actually defines
 //! `__global_pointer$` — that definition is what makes the startup code load
-//! the register — which is why `Layout::gp_addr` is an `Option` rather than
+//! the register — which is why `Layout::synthetic.gp_addr` is an `Option` rather than
 //! an address.
 //!
 //! Both are decided per symbol across a whole input section rather than per

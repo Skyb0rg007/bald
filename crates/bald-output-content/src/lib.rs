@@ -53,36 +53,43 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
         let relocation = RelocationLayout::from_layout(layout);
         Self {
             relocation,
-            icf_folded: &layout.icf_folded,
-            merge_inputs: &layout.merge_inputs,
-            merge_writes: &layout.merge_writes,
-            veneers: &layout.veneers,
-            got_sec: layout.got_sec,
-            iplt: layout.ifunc_sections.map(|sections| IpltLayout {
-                arch: layout.arch,
-                outsecs: &layout.outsecs,
+            icf_folded: &layout.sections.icf_folded,
+            merge_inputs: &layout.sections.merge_inputs,
+            merge_writes: &layout.sections.merge_writes,
+            veneers: &layout.relocations.veneers,
+            got_sec: layout.synthetic.got_sec,
+            iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
+                arch: layout.target.arch,
+                outsecs: &layout.sections.outsecs,
                 sections,
-                resolvers: &layout.iplt_resolvers,
-                pic: layout.pie || layout.shared,
-                got_base: layout.got_base,
+                resolvers: &layout.synthetic.iplt_resolvers,
+                pic: layout.image.pie || layout.dynamic.shared,
+                got_base: layout.synthetic.got_base,
             }),
             notes: NoteLayout {
-                outsecs: &layout.outsecs,
+                outsecs: &layout.sections.outsecs,
                 gnu_property: layout
+                    .metadata
                     .gnu_property_sec
-                    .map(|section| (section, layout.gnu_properties.as_slice())),
+                    .map(|section| (section, layout.metadata.gnu_properties.as_slice())),
                 riscv_attributes: layout
+                    .metadata
                     .riscv_attributes_sec
-                    .zip(layout.riscv_attributes.as_deref()),
+                    .zip(layout.metadata.riscv_attributes.as_deref()),
                 package: layout
+                    .metadata
                     .package_note_sec
-                    .zip(layout.package_metadata.as_deref()),
+                    .zip(layout.metadata.package_metadata.as_deref()),
                 memtag: layout
+                    .metadata
                     .memtag_note_sec
-                    .map(|section| (section, layout.memtag_bits)),
-                build_id: layout
-                    .build_id_sec
-                    .map(|section| (section, layout.build_id.as_ref().map_or(0, |id| id.len()))),
+                    .map(|section| (section, layout.metadata.memtag_bits)),
+                build_id: layout.metadata.build_id_sec.map(|section| {
+                    (
+                        section,
+                        layout.metadata.build_id.as_ref().map_or(0, |id| id.len()),
+                    )
+                }),
             },
         }
     }

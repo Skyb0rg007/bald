@@ -183,30 +183,30 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     /// Snapshot the exact immutable state relocation application consumes.
     pub fn from_layout(layout: &'a Layout<'link>) -> Self {
         Self {
-            arch: layout.arch,
-            outsecs: &layout.outsecs,
-            placements: &layout.placements,
-            merge: &layout.merge,
-            values: &layout.values,
-            merge_sym: &layout.merge_sym,
-            many_merge_frags: layout.many_merge_frags,
-            got: &layout.got,
-            got_addr: layout.got_addr,
-            got_base: layout.got_base,
-            got_addr_off_global: &layout.got_addr_off_global,
-            tp_addr: layout.tp_addr,
-            tls_vaddr: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
-            shared: layout.shared,
-            dynamic: layout.dynamic.as_ref().map(|dynamic| DynamicLayout {
+            arch: layout.target.arch,
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            merge: &layout.sections.merge,
+            values: &layout.symbols.values,
+            merge_sym: &layout.symbols.merge_sym,
+            many_merge_frags: layout.sections.many_merge_frags,
+            got: &layout.synthetic.got,
+            got_addr: layout.synthetic.got_addr,
+            got_base: layout.synthetic.got_base,
+            got_addr_off_global: &layout.synthetic.got_addr_off_global,
+            tp_addr: layout.synthetic.tp_addr,
+            tls_vaddr: layout.synthetic.tls.map(|tls| tls.vaddr).unwrap_or(0),
+            shared: layout.dynamic.shared,
+            dynamic: layout.dynamic.info.as_ref().map(|dynamic| DynamicLayout {
                 arch: dynamic.metadata.arch,
                 shared: dynamic.metadata.shared,
                 preemptible: &dynamic.metadata.preemptible,
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.map(|plt| plt.code),
             }),
-            deletions: &layout.deletions,
-            gp_addr: layout.gp_addr,
-            veneer_route: &layout.veneer_route,
+            deletions: &layout.relocations.deletions,
+            gp_addr: layout.synthetic.gp_addr,
+            veneer_route: &layout.relocations.veneer_route,
         }
     }
 }

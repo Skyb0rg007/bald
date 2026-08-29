@@ -93,12 +93,12 @@ pub const DROPPED: PlacementTarget = PlacementTarget::DROPPED;
 /// wholesale but rebuilt fragment by fragment (see eh_frame.rs).
 pub const EH_FRAME_SEC: PlacementTarget = PlacementTarget::EH_FRAME;
 /// Placement marker for SHF_MERGE sections: contents deduplicate at
-/// fragment granularity; addresses go through Layout::merge maps.
+/// fragment granularity; addresses go through `Layout::sections.merge` maps.
 pub const MERGE_SEC: PlacementTarget = PlacementTarget::MERGE;
 
 #[derive(Clone, Copy)]
 pub struct Placement {
-    /// A real `Layout::outsecs` index or a typed non-output state.
+    /// A real `Layout::sections.outsecs` index or a typed non-output state.
     pub out_sec: PlacementTarget,
     /// Byte offset within the output section.
     pub offset: u64,
@@ -277,7 +277,7 @@ impl Deletions {
 
 pub struct Segment {
     pub flags: u32,
-    /// Range of `Layout::order` covered by this segment.
+    /// Range of `Layout::sections.order` covered by this segment.
     pub first: usize,
     pub last: usize,
     pub vaddr: u64,
@@ -931,8 +931,8 @@ pub struct SymtabPlan<'link> {
 }
 
 /// One output relocation section reserved by `--emit-relocs` before its
-/// entries are constructed. Both section identities index `Layout::outsecs`;
-/// neither is an ELF section-header index.
+/// entries are constructed. Both section identities index
+/// `Layout::sections.outsecs`; neither is an ELF section-header index.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutputRelocationPlan {
@@ -945,32 +945,36 @@ const _: [(); std::mem::size_of::<(u32, u32, usize)>()] =
     [(); std::mem::size_of::<OutputRelocationPlan>()];
 
 /// A completed `--emit-relocs` output section and the output section its
-/// entries describe.
+/// entries describe. Both identities index `Layout::sections.outsecs`.
 pub struct OutputRelocationSection {
     pub section: OutputSectionId,
     pub target: OutputSectionId,
     pub entries: Vec<Rela>,
 }
 
-pub struct Layout<'link> {
+pub struct TargetLayout {
     /// Target architecture (drives relocation application and e_machine).
     pub arch: Arch,
+    /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
+    pub e_flags: u32,
+    /// The output claims the GNU ABI (some input did).
+    pub gnu_osabi: bool,
+}
+
+pub struct ScriptLayout {
     /// Bytes a linker script contributes directly: its data commands and the
     /// padding its fill pattern covers. Empty for every ordinary link.
     pub script_writes: Vec<ScriptWrite>,
     /// Each MEMORY region a script declared and how much of it the link
     /// spent: (name, origin, length, used). For `--print-memory-usage`.
     pub script_regions: Vec<(String, u64, u64, u64)>,
-    /// `--emit-relocs`: the relocation sections to write.
-    pub emit_relocs: Vec<OutputRelocationSection>,
     /// The program header table a script's PHDRS command declared. When it
     /// is present the writer emits exactly this — the script decided the
     /// segments, their types and their order.
     pub script_phdrs: Option<Vec<Phdr>>,
-    /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
-    pub e_flags: u32,
-    /// The output claims the GNU ABI (some input did).
-    pub gnu_osabi: bool,
+}
+
+pub struct SectionLayout<'link> {
     pub outsecs: Vec<OutputSection>,
     /// Output sections in address order (indices into `outsecs`).
     pub order: Vec<OutputSectionId>,
@@ -981,7 +985,26 @@ pub struct Layout<'link> {
     /// copy-job builder must skip them — the representative writes the
     /// bytes once.
     pub icf_folded: rustc_hash::FxHashSet<InputSectionId>,
-    pub segments: Vec<Segment>,
+    /// Fragment maps for SHF_MERGE inputs, indexed by the corresponding
+    /// MERGE_SEC placement's otherwise-unused `offset` field.
+    pub merge: Vec<FragMap<'link>>,
+    /// Input keys parallel to `merge`, for whole-map iteration in the writer.
+    pub merge_inputs: Vec<InputSectionId>,
+    /// For large SHF_MERGE populations, unique fragments in the exact order
+    /// the content shards assigned their output offsets. Each group streams
+    /// one contiguous shard of one output section; small links leave this
+    /// empty and use the fragment maps directly.
+    pub merge_writes: Vec<MergeWriteGroup>,
+    /// Large fragment populations are dominated by merge-section-symbol
+    /// relocations, so their apply loop can test the marker before loading a
+    /// symbol value that would immediately be overwritten.
+    pub many_merge_frags: bool,
+    /// Output sections that carry SHF_LINK_ORDER, with the output section
+    /// their `sh_link` names.
+    pub link_order_targets: Vec<LinkOrderTarget>,
+}
+
+pub struct SyntheticLayout {
     pub got: GotTable,
     pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
@@ -1001,31 +1024,12 @@ pub struct Layout<'link> {
     pub eh: EhFrames,
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
-    /// Fragment maps for SHF_MERGE inputs, indexed by the corresponding
-    /// MERGE_SEC placement's otherwise-unused `offset` field.
-    pub merge: Vec<FragMap<'link>>,
-    /// Input keys parallel to `merge`, for whole-map iteration in the writer.
-    pub merge_inputs: Vec<InputSectionId>,
-    /// For large SHF_MERGE populations, unique fragments in the exact order
-    /// the content shards assigned their output offsets. Each group streams
-    /// one contiguous shard of one output section; small links leave this
-    /// empty and use the fragment maps directly.
-    pub merge_writes: Vec<MergeWriteGroup>,
     pub iplt: IpltTable,
     pub iplt_addr: u64,
     pub igot_addr: u64,
     /// Raw resolver addresses, parallel to iplt.keys.
     pub iplt_resolvers: Vec<u64>,
-    /// Per file: (section, relocation index) of every abs64 relocation in
-    /// scanned (placed, allocated) sections; the dynamic-relocation
-    /// emitters walk this instead of every relocation in the link.
-    pub abs64_sites: Vec<Vec<SectionRelocationId>>,
-    /// Final per-global relocation classification flags. In particular,
-    /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
-    /// so dynamic counting and emission need one dense load per target.
-    pub global_flags: Vec<u8>,
     pub ifunc_sections: Option<IfuncSections>,
-    pub dynamic: Option<DynInfo>,
     pub tls: Option<TlsInfo>,
     /// x86-64 thread pointer for the executable's TLS block: TP points just
     /// past the (aligned) end of the block; variables sit at negative
@@ -1035,67 +1039,10 @@ pub struct Layout<'link> {
     /// gp-relative access is measured from. `None` on every other target,
     /// and on a riscv link where nothing set the register up.
     pub gp_addr: Option<u64>,
-    /// Image base address (0 for PIE).
-    pub base: u64,
-    /// Loadable-segment alignment (-z max-page-size; default PAGE).
-    pub page: u64,
-    pub pie: bool,
-    /// End of segment data in the file (section header table goes after).
-    pub file_data_end: u64,
-    pub phnum: u64,
-    /// Unused PT_NULL entries reserved at the end of the program-header table.
-    pub spare_program_headers: u64,
-    /// Fully resolved symbol values for every file: values[file][sym_idx].
-    pub values: Vec<&'link [SymbolValue]>,
-    /// Static output symbols fused into the final value-assignment scans.
-    pub symtab: SymtabPlan<'link>,
-    /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
-    /// SHF_MERGE output section, so the apply pass must remap S+A through the
-    /// fragment table. Precomputed to keep that per-relocation test to one load.
-    pub merge_sym: Vec<&'link [bool]>,
-    /// Large fragment populations are dominated by merge-section-symbol
-    /// relocations, so their apply loop can test the marker before loading a
-    /// symbol value that would immediately be overwritten.
-    pub many_merge_frags: bool,
-    pub entry_addr: u64,
-    /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
-    pub stack_exec: bool,
-    /// .note.gnu.build-id section, if --build-id was requested.
-    /// Output sections that carry SHF_LINK_ORDER, with the output section
-    /// their `sh_link` names: (section, target).
-    pub link_order_targets: Vec<LinkOrderTarget>,
-    /// PT_NOTE segments: (file offset, address, size, alignment). One per
-    /// run of allocated note sections that sit together and agree on
-    /// alignment — a note is only reachable through one of these.
-    pub note_segs: Vec<NoteSegment>,
-    /// -z nosectionheader: the output carries no section header table.
-    pub no_section_headers: bool,
-    /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
-    pub stack_size: u64,
-    /// p_align for the LOAD segments: the page size normally, 1 under
-    /// `-N`/`-n`, where the point is that nothing is page-separated.
-    pub load_align: u64,
-    pub build_id_sec: Option<OutputSectionId>,
-    /// .note.package section, if --package-metadata was given, and the JSON
-    /// it carries.
-    pub package_note_sec: Option<OutputSectionId>,
-    /// `.note.android.memtag`, when `--android-memtag-mode` asked for one.
-    pub memtag_note_sec: Option<OutputSectionId>,
-    /// The descriptor that note carries.
-    pub memtag_bits: u32,
-    /// `--use-android-relr-tags`.
-    pub android_relr_tags: bool,
-    /// `--no-gnu-unique` clears this.
-    pub gnu_unique: bool,
-    pub package_metadata: Option<String>,
-    /// The build-id descriptor to write into that section (kind + length).
-    pub build_id: Option<bald_args_elf::BuildId>,
-    /// Merged .note.gnu.property section and its (pr_type, value) contents.
-    pub gnu_property_sec: Option<OutputSectionId>,
-    pub gnu_properties: Vec<GnuProperty>,
-    /// Merged RISC-V file attributes and their synthetic output section.
-    pub riscv_attributes_sec: Option<OutputSectionId>,
-    pub riscv_attributes: Option<Vec<u8>>,
+}
+
+pub struct DynamicState {
+    pub info: Option<DynInfo>,
     /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
     pub relro_addr: u64,
     /// File offset of `relro_addr`. Not derivable from the address: a script
@@ -1106,16 +1053,98 @@ pub struct Layout<'link> {
     pub shared: bool,
     /// DF_1_PIE should be set: a position-independent *executable*, not a lib.
     pub is_pie_exe: bool,
+    /// `--use-android-relr-tags`.
+    pub android_relr_tags: bool,
+    /// `--no-gnu-unique` clears this.
+    pub gnu_unique: bool,
+}
+
+pub struct RelocationLayout {
+    /// `--emit-relocs`: the relocation sections to write.
+    pub emit_relocs: Vec<OutputRelocationSection>,
+    /// Per file: (section, relocation index) of every abs64 relocation in
+    /// scanned (placed, allocated) sections; the dynamic-relocation
+    /// emitters walk this instead of every relocation in the link.
+    pub abs64_sites: Vec<Vec<SectionRelocationId>>,
+    /// Final per-global relocation classification flags. In particular,
+    /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
+    /// so dynamic counting and emission need one dense load per target.
+    pub global_flags: Vec<u8>,
     /// riscv64 relaxation deletions, applied when copying section bytes and
     /// when mapping symbol values / relocation offsets. Empty otherwise.
     pub deletions: Deletions,
-    /// AArch64 range-extension thunks. The writer emits an adrp/add/br stub
-    /// at each address; empty unless a
-    /// CALL26/JUMP26 target lands beyond the ±128 MB branch range.
+    /// AArch64 range-extension thunks.
     pub veneers: Vec<Veneer>,
-    /// Redirect map for out-of-range branches: branch-site address → the
-    /// veneer address the CALL26/JUMP26 should target instead of the symbol.
+    /// Redirect map for out-of-range branches: branch-site address → veneer.
     pub veneer_route: FxHashMap<u64, u64>,
+}
+
+pub struct ImageLayout {
+    pub segments: Vec<Segment>,
+    /// Image base address (0 for PIE).
+    pub base: u64,
+    /// Loadable-segment alignment (-z max-page-size; default PAGE).
+    pub page: u64,
+    pub pie: bool,
+    /// End of segment data in the file (section header table goes after).
+    pub file_data_end: u64,
+    pub phnum: u64,
+    /// Unused PT_NULL entries reserved at the end of the program-header table.
+    pub spare_program_headers: u64,
+    pub entry_addr: u64,
+    /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
+    pub stack_exec: bool,
+    /// PT_NOTE segments: one per compatible run of allocated note sections.
+    pub note_segs: Vec<NoteSegment>,
+    /// -z nosectionheader: the output carries no section header table.
+    pub no_section_headers: bool,
+    /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
+    pub stack_size: u64,
+    /// p_align for LOAD segments; 1 under `-N`/`-n`.
+    pub load_align: u64,
+}
+
+pub struct SymbolLayout<'link> {
+    /// Fully resolved symbol values for every file: values[file][sym_idx].
+    pub values: Vec<&'link [SymbolValue]>,
+    /// Static output symbols fused into the final value-assignment scans.
+    pub symtab: SymtabPlan<'link>,
+    /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
+    /// SHF_MERGE output section, so the apply pass must remap S+A through the
+    /// fragment table. Precomputed to keep that per-relocation test to one load.
+    pub merge_sym: Vec<&'link [bool]>,
+}
+
+pub struct MetadataLayout {
+    pub build_id_sec: Option<OutputSectionId>,
+    /// .note.package section, if --package-metadata was given, and the JSON
+    /// it carries.
+    pub package_note_sec: Option<OutputSectionId>,
+    /// `.note.android.memtag`, when `--android-memtag-mode` asked for one.
+    pub memtag_note_sec: Option<OutputSectionId>,
+    /// The descriptor that note carries.
+    pub memtag_bits: u32,
+    pub package_metadata: Option<String>,
+    /// The build-id descriptor to write into that section (kind + length).
+    pub build_id: Option<bald_args_elf::BuildId>,
+    /// Merged .note.gnu.property section and its (pr_type, value) contents.
+    pub gnu_property_sec: Option<OutputSectionId>,
+    pub gnu_properties: Vec<GnuProperty>,
+    /// Merged RISC-V file attributes and their synthetic output section.
+    pub riscv_attributes_sec: Option<OutputSectionId>,
+    pub riscv_attributes: Option<Vec<u8>>,
+}
+
+pub struct Layout<'link> {
+    pub target: TargetLayout,
+    pub script: ScriptLayout,
+    pub sections: SectionLayout<'link>,
+    pub synthetic: SyntheticLayout,
+    pub dynamic: DynamicState,
+    pub relocations: RelocationLayout,
+    pub image: ImageLayout,
+    pub symbols: SymbolLayout<'link>,
+    pub metadata: MetadataLayout,
 }
 
 /// Length of the build-id descriptor in bytes (160-bit, like GNU ld's sha1).
@@ -1124,6 +1153,19 @@ pub const BUILD_ID_LEN: usize = 20;
 #[cfg(test)]
 mod placement_target_tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn grouping_adds_at_most_two_words_to_the_flat_layout() {
+        // The predecessor's 71 flat fields occupied 2,040 bytes. Keeping the
+        // group-boundary padding to two words prevents this organizational
+        // change from turning into a materially larger per-link object.
+        const FLAT_LAYOUT_SIZE: usize = 2_040;
+        assert!(
+            std::mem::size_of::<Layout<'static>>()
+                <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()
+        );
+    }
 
     #[test]
     fn only_real_targets_expose_output_section_ids() {

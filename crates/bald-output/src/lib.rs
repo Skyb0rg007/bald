@@ -41,36 +41,37 @@ pub const GIANT_WRITE_MIN_BYTES: u64 = 1 << 30;
 
 fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
     ElfHeaderLayout {
-        arch: layout.arch,
-        gnu_osabi: layout.gnu_osabi,
-        pie: layout.pie,
-        entry_addr: layout.entry_addr,
-        e_flags: layout.e_flags,
-        phnum: layout.phnum,
-        spare_program_headers: layout.spare_program_headers,
-        script_phdrs: layout.script_phdrs.as_deref(),
+        arch: layout.target.arch,
+        gnu_osabi: layout.target.gnu_osabi,
+        pie: layout.image.pie,
+        entry_addr: layout.image.entry_addr,
+        e_flags: layout.target.e_flags,
+        phnum: layout.image.phnum,
+        spare_program_headers: layout.image.spare_program_headers,
+        script_phdrs: layout.script.script_phdrs.as_deref(),
         dynamic: layout
             .dynamic
+            .info
             .as_ref()
             .map(|dynamic| DynamicHeaderSections {
                 interp: dynamic.layout.interp_sec,
                 dynamic: dynamic.layout.dynamic_sec,
             }),
-        base: layout.base,
-        outsecs: &layout.outsecs,
-        segments: &layout.segments,
-        load_align: layout.load_align,
-        relro: (layout.relro_size > 0).then_some(RelroSegment {
-            offset: layout.relro_offset,
-            addr: layout.relro_addr,
-            size: layout.relro_size,
+        base: layout.image.base,
+        outsecs: &layout.sections.outsecs,
+        segments: &layout.image.segments,
+        load_align: layout.image.load_align,
+        relro: (layout.dynamic.relro_size > 0).then_some(RelroSegment {
+            offset: layout.dynamic.relro_offset,
+            addr: layout.dynamic.relro_addr,
+            size: layout.dynamic.relro_size,
         }),
-        gnu_property_sec: layout.gnu_property_sec,
-        note_segments: &layout.note_segs,
-        eh_hdr_sec: layout.eh_hdr_sec,
-        tls: layout.tls,
-        stack_exec: layout.stack_exec,
-        stack_size: layout.stack_size,
+        gnu_property_sec: layout.metadata.gnu_property_sec,
+        note_segments: &layout.image.note_segs,
+        eh_hdr_sec: layout.synthetic.eh_hdr_sec,
+        tls: layout.synthetic.tls,
+        stack_exec: layout.image.stack_exec,
+        stack_size: layout.image.stack_size,
     }
 }
 
@@ -320,8 +321,11 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let (content, tail) = out.split_at_mut(symtab_off as usize);
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
     let hash_id = boundary_chunk > 1
-        && layout.build_id_sec.is_some()
-        && matches!(&layout.build_id, Some(bald_args_elf::BuildId::Hash(_)))
+        && layout.metadata.build_id_sec.is_some()
+        && matches!(
+            &layout.metadata.build_id,
+            Some(bald_args_elf::BuildId::Hash(_))
+        )
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     let early_digest_discard = hash_id && mode.streaming_write;
@@ -343,24 +347,24 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             files,
             resolution,
             DynamicLayout {
-                arch: layout.arch,
-                outsecs: &layout.outsecs,
-                order: &layout.order,
-                placements: &layout.placements,
-                merge: &layout.merge,
-                got: &layout.got,
-                got_addr: layout.got_addr,
-                iplt_resolvers: &layout.iplt_resolvers,
-                ifunc_sections: layout.ifunc_sections,
-                abs64_sites: &layout.abs64_sites,
-                global_flags: &layout.global_flags,
-                values: &layout.values,
-                tls_vaddr: layout.tls.map(|tls| tls.vaddr).unwrap_or(0),
-                pie: layout.pie,
-                shared: layout.shared,
-                gnu_unique: layout.gnu_unique,
-                android_relr_tags: layout.android_relr_tags,
-                dynamic: layout.dynamic.as_ref(),
+                arch: layout.target.arch,
+                outsecs: &layout.sections.outsecs,
+                order: &layout.sections.order,
+                placements: &layout.sections.placements,
+                merge: &layout.sections.merge,
+                got: &layout.synthetic.got,
+                got_addr: layout.synthetic.got_addr,
+                iplt_resolvers: &layout.synthetic.iplt_resolvers,
+                ifunc_sections: layout.synthetic.ifunc_sections,
+                abs64_sites: &layout.relocations.abs64_sites,
+                global_flags: &layout.relocations.global_flags,
+                values: &layout.symbols.values,
+                tls_vaddr: layout.synthetic.tls.map(|tls| tls.vaddr).unwrap_or(0),
+                pie: layout.image.pie,
+                shared: layout.dynamic.shared,
+                gnu_unique: layout.dynamic.gnu_unique,
+                android_relr_tags: layout.dynamic.android_relr_tags,
+                dynamic: layout.dynamic.info.as_ref(),
             },
             interp_path,
         )?;
@@ -369,12 +373,12 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             out,
             files,
             EhLayout {
-                arch: layout.arch,
-                outsecs: &layout.outsecs,
-                eh_sec: layout.eh_sec,
-                eh_hdr_sec: layout.eh_hdr_sec,
-                eh: &layout.eh,
-                values: &layout.values,
+                arch: layout.target.arch,
+                outsecs: &layout.sections.outsecs,
+                eh_sec: layout.synthetic.eh_sec,
+                eh_hdr_sec: layout.synthetic.eh_hdr_sec,
+                eh: &layout.synthetic.eh,
+                values: &layout.symbols.values,
             },
         )
     };
@@ -417,17 +421,19 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         bald_output_tail::write_tail(
             bald_output_tail::TailRequest {
                 layout: bald_output_tail::TailLayout {
-                    arch: layout.arch,
-                    outsecs: &layout.outsecs,
-                    order: &layout.order,
-                    emit_relocs: &layout.emit_relocs,
-                    link_order_targets: &layout.link_order_targets,
+                    arch: layout.target.arch,
+                    outsecs: &layout.sections.outsecs,
+                    order: &layout.sections.order,
+                    emit_relocs: &layout.relocations.emit_relocs,
+                    link_order_targets: &layout.sections.link_order_targets,
                     verneed_count: layout
                         .dynamic
+                        .info
                         .as_ref()
                         .map_or(0, |dynamic| dynamic.metadata.verneeds.len()),
                     verdef_count: layout
                         .dynamic
+                        .info
                         .as_ref()
                         .map_or(0, |dynamic| dynamic.metadata.verdefs.len()),
                 },
@@ -643,11 +649,11 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         debug_blobs,
         prepared_output,
     } = request;
-    let retained_merge_bytes = retained_merge_output_bytes(&layout.merge_writes);
+    let retained_merge_bytes = retained_merge_output_bytes(&layout.sections.merge_writes);
     let streaming_write = cfg!(target_os = "linux")
         && prepared_output.is_some()
-        && streaming_write_shape(layout.file_data_end, retained_merge_bytes);
-    let giant_write = streaming_write && layout.file_data_end >= GIANT_WRITE_MIN_BYTES;
+        && streaming_write_shape(layout.image.file_data_end, retained_merge_bytes);
+    let giant_write = streaming_write && layout.image.file_data_end >= GIANT_WRITE_MIN_BYTES;
     // Moderate outputs need enough pieces to expose skew between output
     // sections. Giant links already produce hundreds of pieces at 8 MiB;
     // making them smaller only adds scheduling and page-cache contention.
@@ -659,14 +665,14 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         symtab: symtab_name,
         strtab: strtab_name,
         shstrtab: shstrtab_name,
-    } = section_names(&layout.outsecs, &layout.order);
+    } = section_names(&layout.sections.outsecs, &layout.sections.order);
 
     let bald_layout_types::SymtabPlan {
         local_chunks,
         global_syms,
         local_idxs,
         global_origins,
-    } = &layout.symtab;
+    } = &layout.symbols.symtab;
 
     // Independent startup jobs share one join: the small name-byte reduction
     // over layout's already-gathered symbols and output-file open/rename-aside.
@@ -675,7 +681,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     // copy+relocate below.
     // Only set_len/mmap need the symbol sizes, so they wait below.
     let (metadata, open_plan) = rayon::join(
-        || symbol_metadata(&layout.symtab),
+        || symbol_metadata(&layout.symbols.symtab),
         move || {
             open_and_plan(OpenPlanRequest {
                 output_transaction,
@@ -684,12 +690,12 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
                 path,
                 files,
                 job_layout: bald_output_build::JobLayout {
-                    outsecs: &layout.outsecs,
-                    placements: &layout.placements,
-                    icf_folded: &layout.icf_folded,
-                    deletions: &layout.deletions,
+                    outsecs: &layout.sections.outsecs,
+                    placements: &layout.sections.placements,
+                    icf_folded: &layout.sections.icf_folded,
+                    deletions: &layout.relocations.deletions,
                 },
-                file_data_end: layout.file_data_end,
+                file_data_end: layout.image.file_data_end,
                 prepared_output,
                 ordered_chunk_bytes,
                 streaming_write,
@@ -727,18 +733,18 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     } else {
         let names: usize = local_meta.iter().sum::<usize>() + global_meta.iter().sum::<usize>();
         (
-            (1 + n_locals as u64 + global_syms.len() as u64) * sym_size(layout.arch),
+            (1 + n_locals as u64 + global_syms.len() as u64) * sym_size(layout.target.arch),
             (1 + names) as u64,
             (1 + n_locals) as u32,
         )
     };
 
-    let symtab_off = align_up(layout.file_data_end, 8);
+    let symtab_off = align_up(layout.image.file_data_end, 8);
     // Patch support (--incremental): record where each input symbol's
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
     if cache::incremental_enabled(cache.read()) && !strip {
-        cache::record_symtab_base(cache, symtab_off, layout.dynamic.is_some());
+        cache::record_symtab_base(cache, symtab_off, layout.dynamic.info.is_some());
         let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
@@ -770,19 +776,19 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     // section: no header table, and (since nothing could name them without
     // one) no `.shstrtab` either. `strip` is implied with it, so the symbol
     // tables are already gone and the file ends where the data does.
-    let no_shdrs = layout.no_section_headers;
+    let no_shdrs = layout.image.no_section_headers;
     let (shoff, shnum) = if no_shdrs {
         (0, 0)
     } else {
         (
             align_up(shstrtab_off + shstrtab.len() as u64, 8),
-            layout.order.len() as u64 + 4,
+            layout.sections.order.len() as u64 + 4,
         )
     };
     let total_size = if no_shdrs {
         symtab_off
     } else {
-        shoff + shnum * shdr_size(layout.arch)
+        shoff + shnum * shdr_size(layout.target.arch)
     };
 
     file.set_len(total_size)?;
@@ -825,8 +831,8 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         },
         tail: TailWritePlan {
             symbols: bald_output_tail::SymbolTablePlan {
-                local_chunks: &layout.symtab.local_chunks,
-                global_syms: &layout.symtab.global_syms,
+                local_chunks: &layout.symbols.symtab.local_chunks,
+                global_syms: &layout.symbols.symtab.global_syms,
                 local_meta: &local_meta,
                 global_meta: &global_meta,
                 gchunk,
@@ -862,10 +868,10 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
 
     write_auxiliary_content(
         out,
-        layout.arch,
-        &layout.outsecs,
-        &layout.emit_relocs,
-        &layout.script_writes,
+        layout.target.arch,
+        &layout.sections.outsecs,
+        &layout.relocations.emit_relocs,
+        &layout.script.script_writes,
     )?;
 
     if !hash_id {
@@ -878,9 +884,10 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         cache,
         out,
         descriptor: layout
+            .metadata
             .build_id_sec
-            .map(|section| layout.outsecs[section.index()].offset as usize + 16),
-        build_id: layout.build_id.as_ref(),
+            .map(|section| layout.sections.outsecs[section.index()].offset as usize + 16),
+        build_id: layout.metadata.build_id.as_ref(),
         content_partials: &content_partials,
         tail_partials: &tail_partials,
         boundary_chunk,

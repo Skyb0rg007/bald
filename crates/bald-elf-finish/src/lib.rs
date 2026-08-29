@@ -359,14 +359,14 @@ pub fn finish_link_expanded<'link>(
             resolution: &resolution,
         },
         bald_elf_diagnostics::PostLayoutView {
-            script_regions: &layout.script_regions,
-            stack_exec: layout.stack_exec,
-            segments: &layout.segments,
-            dynamic: layout.dynamic.as_ref(),
+            script_regions: &layout.script.script_regions,
+            stack_exec: layout.image.stack_exec,
+            segments: &layout.image.segments,
+            dynamic: layout.dynamic.info.as_ref(),
             map: bald_elf_reports::MapLayout {
-                order: &layout.order,
-                outsecs: &layout.outsecs,
-                placements: &layout.placements,
+                order: &layout.sections.order,
+                outsecs: &layout.sections.outsecs,
+                placements: &layout.sections.placements,
             },
         },
     )?;
@@ -384,22 +384,22 @@ pub fn finish_link_expanded<'link>(
                 &resolution,
                 bald_output_build::CompressionLayout {
                     jobs: bald_output_build::JobLayout {
-                        outsecs: &layout.outsecs,
-                        placements: &layout.placements,
-                        icf_folded: &layout.icf_folded,
-                        deletions: &layout.deletions,
+                        outsecs: &layout.sections.outsecs,
+                        placements: &layout.sections.placements,
+                        icf_folded: &layout.sections.icf_folded,
+                        deletions: &layout.relocations.deletions,
                     },
                     relocation: bald_output_apply_types::RelocationLayout::from_layout(&layout),
-                    merge_inputs: &layout.merge_inputs,
+                    merge_inputs: &layout.sections.merge_inputs,
                 },
                 opts.compress_debug,
                 &opts.compress_sections,
             )?;
             bald_output_build::apply_compressed_sections(
                 &blobs,
-                &mut layout.outsecs,
-                &layout.order,
-                &mut layout.file_data_end,
+                &mut layout.sections.outsecs,
+                &layout.sections.order,
+                &mut layout.image.file_data_end,
             )?;
             blobs
         };
@@ -407,16 +407,17 @@ pub fn finish_link_expanded<'link>(
 
     // Phase 4: parallel copy + relocate into the output mmap.
     let streaming_write = output::streaming_write_route(
-        layout.file_data_end,
-        &layout.merge_writes,
+        layout.image.file_data_end,
+        &layout.sections.merge_writes,
         layout_prepopulate.is_some(),
     );
-    let write_workers =
-        streaming_write.then_some(if layout.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
+    let write_workers = streaming_write.then_some(
+        if layout.image.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
             32
         } else {
             16
-        });
+        },
+    );
     let write = || {
         output::write(output::WriteRequest {
             output_transaction,
@@ -441,7 +442,7 @@ pub fn finish_link_expanded<'link>(
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
     if args.oformat_binary {
-        output::write_binary_image(&args.common.output, &layout.outsecs)?;
+        output::write_binary_image(&args.common.output, &layout.sections.outsecs)?;
     }
     timer.phase("write");
     if args.gdb_index || args.separate_debug_file.is_some() {

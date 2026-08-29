@@ -201,11 +201,11 @@ where
 
 fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
     relax::RelaxLayout {
-        outsecs: &layout.outsecs,
-        placements: &layout.placements,
-        values: &layout.values,
-        gp_addr: layout.gp_addr,
-        tp_addr: layout.tp_addr,
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        values: &layout.symbols.values,
+        gp_addr: layout.synthetic.gp_addr,
+        tp_addr: layout.synthetic.tp_addr,
     }
 }
 
@@ -289,7 +289,7 @@ pub fn compute<'link>(
     let pack_relative_relocs = inputs.options.pack_relative_relocs;
     let plan = layout_plan(inputs);
     let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, 0)?;
-    let Some(dynamic) = &l0.dynamic else {
+    let Some(dynamic) = &l0.dynamic.info else {
         return Ok(l0);
     };
     if !pack_relative_relocs || dynamic.layout.relr_dyn_sec.is_none() {
@@ -299,14 +299,14 @@ pub fn compute<'link>(
         plan.build_inputs.files,
         resolution,
         bald_reloc::RelrLayout {
-            outsecs: &l0.outsecs,
-            placements: &l0.placements,
-            got: &l0.got,
-            got_addr: l0.got_addr,
-            abs64_sites: &l0.abs64_sites,
-            global_flags: &l0.global_flags,
+            outsecs: &l0.sections.outsecs,
+            placements: &l0.sections.placements,
+            got: &l0.synthetic.got,
+            got_addr: l0.synthetic.got_addr,
+            abs64_sites: &l0.relocations.abs64_sites,
+            global_flags: &l0.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
-            pie: l0.pie,
+            pie: l0.image.pie,
         },
     )?;
     let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
@@ -362,9 +362,9 @@ fn compute_inner<'link>(
     if veneer::scan(
         files,
         veneer::VeneerLayout {
-            outsecs: &layout.outsecs,
-            placements: &layout.placements,
-            values: &layout.values,
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            values: &layout.symbols.values,
         },
         range,
     )?
@@ -377,11 +377,11 @@ fn compute_inner<'link>(
     // through .text and grow them until the routing stabilizes. Islands only
     // ever gain slots, so this converges; the bound guards against a
     // pathological non-convergence.
-    let Some(text) = veneer::text_sec(&layout.outsecs) else {
+    let Some(text) = veneer::text_sec(&layout.sections.outsecs) else {
         // No .text to host islands — re-run so the scan reports the branch.
         return Ok(layout);
     };
-    let positions = veneer::candidates(&layout.outsecs, &layout.placements, text);
+    let positions = veneer::candidates(&layout.sections.outsecs, &layout.sections.placements, text);
     let mut counts = vec![0usize; positions.len()];
     // Grow island sizes monotonically (elementwise max) until a build already
     // covers every routed branch. Monotonic growth guarantees convergence in
@@ -406,9 +406,9 @@ fn compute_inner<'link>(
         let r = veneer::route(
             files,
             veneer::VeneerLayout {
-                outsecs: &layout.outsecs,
-                placements: &layout.placements,
-                values: &layout.values,
+                outsecs: &layout.sections.outsecs,
+                placements: &layout.sections.placements,
+                values: &layout.symbols.values,
             },
             range,
             text,
@@ -421,9 +421,9 @@ fn compute_inner<'link>(
             .all(|(routed, built)| routed <= built)
         {
             veneer::finalize(
-                layout.outsecs[text.index()].addr,
-                &mut layout.veneers,
-                &mut layout.veneer_route,
+                layout.sections.outsecs[text.index()].addr,
+                &mut layout.relocations.veneers,
+                &mut layout.relocations.veneer_route,
                 &positions,
                 &counts,
                 &r,
