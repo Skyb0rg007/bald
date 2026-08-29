@@ -1,8 +1,8 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
 use bald_input_types::{
-    CacheRecordId, DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolSlot,
-    SymbolTableId,
+    CacheRecordId, DynamicSymbolId, FdeOutputSlot, GsymMeta, SectionId, SectionNameLength,
+    SymbolSlot, SymbolTableId,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -148,7 +148,7 @@ pub struct Record<'link> {
     pub sym_slots: Vec<SymbolSlot<SymbolTableId>>,
     /// (FDE's section-relative input offset, absolute output offset of its
     /// pc_range field), recorded by the eh_frame writer.
-    pub fde_slots: Vec<(u32, u64)>,
+    pub fde_slots: Vec<FdeOutputSlot>,
     /// (input symbol index, output dynsym entry index), recorded by the
     /// dynamic writer for exported-symbol st_size repair.
     pub dynsym_slots: Vec<SymbolSlot<DynamicSymbolId>>,
@@ -469,7 +469,7 @@ pub fn record_dynsym_slots(
 pub fn record_fde_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
-    slots: Vec<(u32, u64)>,
+    slots: Vec<FdeOutputSlot>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
         session.update_record(record, |record| record.fde_slots = slots);

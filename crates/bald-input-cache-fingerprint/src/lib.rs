@@ -1,7 +1,9 @@
 use bald_elf::Arch;
 
 use bald_binary_read::{read_u16_le as rd_u16, read_u32_le as rd_u32, read_u64_le as rd_u64};
-use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolSlot, SymbolTableId};
+use bald_input_types::{
+    DynamicSymbolId, FdeOutputSlot, SectionId, SymbolId, SymbolSlot, SymbolTableId,
+};
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
@@ -419,7 +421,7 @@ pub struct PatchBlobInputs<'a> {
     pub jobs: &'a [(SectionId, u64, u64)],
     pub symtab_slots: &'a [SymbolSlot<SymbolTableId>],
     pub dynsym_slots: &'a [SymbolSlot<DynamicSymbolId>],
-    pub fde_slots: &'a [(u32, u64)],
+    pub fde_slots: &'a [FdeOutputSlot],
     pub incremental: bool,
     pub data: &'a [u8],
     pub has_dynsym: bool,
@@ -521,8 +523,8 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
             // Where this FDE landed in the output, when its function survived.
             let out_off = fde_slots
                 .iter()
-                .find(|&&(io, _)| io == f.in_off)
-                .map_or(u64::MAX, |&(_, o)| o);
+                .find(|slot| slot.input_offset == f.in_off)
+                .map_or(u64::MAX, |slot| slot.output_offset);
             buf[off..off + 4].copy_from_slice(&f.in_off.to_le_bytes());
             buf[off + 4..off + 8].copy_from_slice(&f.len.to_le_bytes());
             buf[off + 8..off + 16].copy_from_slice(&out_off.to_le_bytes());

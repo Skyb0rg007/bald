@@ -158,6 +158,30 @@ impl<OutputId> SymbolSlot<OutputId> {
 const _: [(); 8] = [(); std::mem::size_of::<SymbolSlot<SymbolTableId>>()];
 const _: [(); 8] = [(); std::mem::size_of::<SymbolSlot<DynamicSymbolId>>()];
 
+/// Where one input FDE was emitted in the output image.
+///
+/// Named fields prevent the section-relative input offset from being swapped
+/// with the absolute output-file offset while retaining the former
+/// `(u32, u64)` record layout.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FdeOutputSlot {
+    pub input_offset: u32,
+    pub output_offset: u64,
+}
+
+impl FdeOutputSlot {
+    #[inline]
+    pub const fn new(input_offset: u32, output_offset: u64) -> Self {
+        Self {
+            input_offset,
+            output_offset,
+        }
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<FdeOutputSlot>()];
+
 /// A symbol in one regular input file.
 ///
 /// The two typed words cannot be accidentally exchanged or confused with a
