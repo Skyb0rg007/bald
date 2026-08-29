@@ -14,7 +14,7 @@ use bald_input_cache_format::GcPreParts;
 use bald_input_cache_state::CacheRef;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed, par_collect_ok};
-use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
 
 pub const SHF_GNU_RETAIN: u64 = 1 << 21;
 
@@ -126,10 +126,10 @@ pub struct GcPre<'link> {
     /// Keeping the file index in the outer vector lets the extraction
     /// pipeline move each member's prepared descriptors into place without
     /// copying and rewriting every FDE after live-file indices are known.
-    pub fdes: Vec<Vec<(u32, &'link [u32])>>,
+    pub fdes: Vec<Vec<(SymbolId, &'link [SymbolId])>>,
     /// (file, start, end) ranges into `fdes`, small enough that one oversized
     /// codegen object cannot become an indivisible Rayon tail.
-    pub fde_groups: Vec<(u32, u32, u32)>,
+    pub fde_groups: Vec<FdeGroup>,
     /// Pinned root sections (name-matched; start/stop roots need
     /// resolution and are handled at gc time — they are rare).
     pub pinned: Vec<InputSectionId>,
@@ -177,6 +177,73 @@ pub struct MergeRef {
     pub source: SectionId,
     pub target_section: SectionId,
     pub offset: u32,
+}
+
+/// One parallel slice of a file's decoded FDE descriptors. Its three compact
+/// identity words retain the former `(u32, u32, u32)` representation while
+/// preventing a file ID from being used as an FDE boundary.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FdeGroup {
+    file: FileId,
+    start: FdeId,
+    end: FdeId,
+}
+
+impl FdeGroup {
+    #[inline]
+    fn new(file: FileId, start: usize, end: usize) -> Self {
+        Self {
+            file,
+            start: FdeId::from_usize(start),
+            end: FdeId::from_usize(end),
+        }
+    }
+
+    #[inline]
+    pub const fn file(self) -> FileId {
+        self.file
+    }
+
+    #[inline]
+    pub const fn start(self) -> usize {
+        self.start.index()
+    }
+
+    #[inline]
+    pub const fn end(self) -> usize {
+        self.end.index()
+    }
+
+    #[inline]
+    fn set_file(&mut self, file: FileId) {
+        self.file = file;
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct FdeId(u32);
+
+impl FdeId {
+    #[inline]
+    fn from_usize(index: usize) -> Self {
+        Self(u32::try_from(index).expect("FDE count exceeds u32"))
+    }
+
+    #[inline]
+    const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); 12] = [(); std::mem::size_of::<FdeGroup>()];
+
+#[inline]
+fn symbol_ids(words: &[u32]) -> &[SymbolId] {
+    // SAFETY: `SymbolId` is `repr(transparent)` over u32, with identical
+    // size/alignment, and this immutable view cannot manufacture new values.
+    unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len()) }
 }
 
 fn extract_merge_refs(edges: &[u64], offsets: &[u32]) -> Vec<MergeRef> {
@@ -390,10 +457,12 @@ fn precompute_impl<'link>(
                         let Some(sym) = obj.symbols.get(sym_idx) else {
                             continue;
                         };
-                        let Some(target_section) = obj.sym_real_shndx(sym_idx) else {
+                        let Some(target_section) =
+                            obj.sym_real_shndx(sym_idx).map(SectionId::from_u32)
+                        else {
                             continue;
                         };
-                        if obj.sections[target_section as usize].sh_flags & SHF_MERGE == 0 {
+                        if obj.sections[target_section.index()].sh_flags & SHF_MERGE == 0 {
                             continue;
                         }
                         let off = if sym.sym_type() == STT_SECTION {
@@ -405,10 +474,10 @@ fn precompute_impl<'link>(
                             continue;
                         }
                         let off = u32::try_from(off).unwrap_or(u32::MAX);
-                        let e = ((target_section as u64) << 32) | off as u64;
+                        let e = ((target_section.get() as u64) << 32) | off as u64;
                         merge_refs.push(MergeRef {
                             source: SectionId::from_usize_unchecked(si),
-                            target_section: SectionId::from_u32(target_section),
+                            target_section,
                             offset: off,
                         });
                         // Keep the metadata in the cached edge table too.
@@ -514,13 +583,13 @@ fn precompute_impl<'link>(
                         let word = unsafe { referenced.get_unchecked_mut(sym_idx / 64) };
                         *word |= 1u64 << (sym_idx % 64);
                         EDGE_GLOBAL | sym_idx as u64
-                    } else if let Some(x) = obj.sym_real_shndx(sym_idx) {
+                    } else if let Some(x) = obj.sym_real_shndx(sym_idx).map(SectionId::from_u32) {
                         // A local symbol's section is always in the OWNING
                         // file — the expander knows which file it is walking,
                         // so direct edges carry only the section index. That
                         // also makes the per-file edge tables independent of
                         // file order, which the warm-relink cache requires.
-                        if obj.sections[x as usize].sh_flags & SHF_MERGE != 0 {
+                        if obj.sections[x.index()].sh_flags & SHF_MERGE != 0 {
                             // Fragment GC needs the offset as well as the
                             // container section. Preserve it in this edge
                             // while the relocation and local symbol are hot;
@@ -536,7 +605,7 @@ fn precompute_impl<'link>(
                                 // is not even an unsigned input offset is not
                                 // a fragment root. The direct container edge
                                 // preserves ordinary GC's old behavior.
-                                x as u64
+                                x.get() as u64
                             } else {
                                 // Fragment maps use u32 input offsets. A live
                                 // larger reference is retained as the
@@ -544,10 +613,10 @@ fn precompute_impl<'link>(
                                 // still rejects it rather than silently
                                 // losing the diagnostic.
                                 let off = u32::try_from(off).unwrap_or(u32::MAX);
-                                ((x as u64) << 32) | off as u64
+                                ((x.get() as u64) << 32) | off as u64
                             }
                         } else {
-                            x as u64
+                            x.get() as u64
                         }
                     } else {
                         continue;
@@ -637,22 +706,22 @@ fn precompute_impl<'link>(
         let mut file_fdes = Vec::new();
         let mut i = 0usize;
         while i + 2 <= fp.fdes.len() {
-            let func = fp.fdes[i];
+            let func = SymbolId::from_u32(fp.fdes[i]);
             let nl = fp.fdes[i + 1] as usize;
             if i + 2 + nl > fp.fdes.len() {
                 break; // defensive: malformed stream reads as truncated
             }
-            file_fdes.push((func, &fp.fdes[i + 2..i + 2 + nl]));
+            file_fdes.push((func, symbol_ids(&fp.fdes[i + 2..i + 2 + nl])));
             i += 2 + nl;
         }
         const FDE_GROUP: usize = 4096;
         let nfde = file_fdes.len();
         pre.fdes.push(file_fdes);
         for start in (0..nfde).step_by(FDE_GROUP) {
-            pre.fde_groups.push((
-                fi as u32,
-                start as u32,
-                (start + FDE_GROUP).min(nfde) as u32,
+            pre.fde_groups.push(FdeGroup::new(
+                FileId::from_usize_unchecked(fi),
+                start,
+                (start + FDE_GROUP).min(nfde),
             ));
         }
         pre.pinned.extend(fp.pinned.iter().map(|&si| {
@@ -710,7 +779,7 @@ pub fn precompute_pipelined<'link>(
         out.rank.extend(pre.rank);
         out.fdes.append(&mut pre.fdes);
         for group in &mut pre.fde_groups {
-            group.0 = fi as u32;
+            group.set_file(FileId::from_usize_unchecked(fi));
         }
         out.fde_groups.append(&mut pre.fde_groups);
         for root in &mut pre.pinned {

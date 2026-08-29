@@ -59,7 +59,7 @@ pub(super) fn classify(
             continue;
         }
         let (symbol_type, size, is_import) =
-            match dynamic_metadata(global_index.get(), resolution, effective) {
+            match dynamic_metadata(global_index, resolution, effective) {
                 Some(metadata) => (metadata.sym_type, metadata.size, true),
                 None => match global.def {
                     Definition::Section(reference) => {

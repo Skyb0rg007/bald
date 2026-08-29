@@ -88,14 +88,15 @@ fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Optio
             for (w, &word) in candidates.iter().enumerate() {
                 let mut bits = word;
                 while bits != 0 {
-                    let si = (w * 64 + bits.trailing_zeros() as usize) as u32;
+                    let section_id =
+                        SectionId::from_usize_unchecked(w * 64 + bits.trailing_zeros() as usize);
                     bits &= bits - 1;
-                    let section = InputSectionId::from_u32(fi as u32, si);
+                    let section = InputSectionId::new(FileId::from_usize_unchecked(fi), section_id);
                     if live.get(section) {
                         continue;
                     }
                     disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])
-                        [si as usize] = true;
+                        [section_id.index()] = true;
                 }
             }
         });
@@ -149,22 +150,18 @@ fn arm_fdes<F>(pre: &GcPre, target_of: &F) -> ArmedFdes
 where
     F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
 {
-    let arm_group = |fi: u32, fdes: &[(u32, &[u32])]| {
+    let arm_group = |file: FileId, fdes: &[(SymbolId, &[SymbolId])]| {
         let mut out = ArmedFdeGroup {
             fdes: Vec::with_capacity(fdes.len()),
             lsdas: Vec::new(),
         };
         for &(func_sym, lsda_syms) in fdes {
-            let file = FileId::from_u32(fi);
-            let Some(func) = target_of(file, SymbolId::from_u32(func_sym)) else {
+            let Some(func) = target_of(file, func_sym) else {
                 continue;
             };
             let start = out.lsdas.len();
-            out.lsdas.extend(
-                lsda_syms
-                    .iter()
-                    .filter_map(|&sym| target_of(file, SymbolId::from_u32(sym))),
-            );
+            out.lsdas
+                .extend(lsda_syms.iter().filter_map(|&sym| target_of(file, sym)));
             out.fdes.push(Fde {
                 func,
                 lsda_start: start as u32,
@@ -176,8 +173,11 @@ where
     let groups: Vec<ArmedFdeGroup> = pre
         .fde_groups
         .par_iter()
-        .map(|&(fi, start, end)| {
-            arm_group(fi, &pre.fdes[fi as usize][start as usize..end as usize])
+        .map(|&group| {
+            arm_group(
+                group.file(),
+                &pre.fdes[group.file().index()][group.start()..group.end()],
+            )
         })
         .collect();
     ArmedFdes { groups }

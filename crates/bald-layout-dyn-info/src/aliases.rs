@@ -39,7 +39,7 @@ pub(super) fn build_copy_aliases<'link>(
     for (copy_index, copy) in copies.iter().enumerate() {
         let global_index = copy.global;
         let global = &resolution.globals[global_index.index()];
-        let Some(metadata) = dynamic_metadata(global_index.get(), resolution, effective) else {
+        let Some(metadata) = dynamic_metadata(global_index, resolution, effective) else {
             continue;
         };
         let Some(dso) = metadata.source.dso() else {

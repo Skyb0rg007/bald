@@ -26,7 +26,7 @@ pub(super) fn allocate(
     for copy in copies {
         let global_index = copy.global;
         let metadata =
-            dynamic_metadata(global_index.get(), resolution, effective).with_context(|| {
+            dynamic_metadata(global_index, resolution, effective).with_context(|| {
                 format!(
                     "internal error: COPY relocation global {} has no dynamic provider",
                     global_index.get()
