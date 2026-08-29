@@ -40,6 +40,24 @@ pub type Folds = Vec<SectionFold>;
 
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+struct CandidateId(u32);
+
+impl CandidateId {
+    #[inline]
+    fn from_usize(index: usize) -> Self {
+        Self(u32::try_from(index).expect("too many ICF candidates"))
+    }
+
+    #[inline]
+    const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<CandidateId>()];
+
 /// Bytes a relocation writes at its site. The masked-content digest zeroes
 /// exactly these; anything unknown masks 4 conservatively. Widths mirror
 /// the per-arch apply so masking covers exactly the patched field.
@@ -73,7 +91,7 @@ fn h(mut x: u64, v: u64) -> u64 {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
     /// (candidate index, effective anchor = st_value + addend).
-    Cand(u32, u64),
+    Cand(CandidateId, u64),
     /// Non-merge, non-candidate target: identity token.
     Stable(u64),
     /// Merge-section target: (file, shndx, fragment byte offset, extra
@@ -249,7 +267,7 @@ fn merge_fragment<'link>(
 }
 
 struct CandidateLocations {
-    ids: FxHashMap<InputSectionId, u32>,
+    ids: FxHashMap<InputSectionId, CandidateId>,
     order: Vec<InputSectionId>,
 }
 
@@ -307,12 +325,12 @@ fn collect_candidates(
                 .collect()
         })
         .collect();
-    let mut cand_id: FxHashMap<InputSectionId, u32> = FxHashMap::default();
+    let mut cand_id: FxHashMap<InputSectionId, CandidateId> = FxHashMap::default();
     let mut order: Vec<InputSectionId> = Vec::new();
     for (fi, secs) in per_file.iter().enumerate() {
         for &si in secs {
             let section = InputSectionId::new(FileId::from_usize(fi), si);
-            cand_id.insert(section, order.len() as u32);
+            cand_id.insert(section, CandidateId::from_usize(order.len()));
             order.push(section);
         }
     }
@@ -354,7 +372,7 @@ struct CandidateContext<'a> {
 struct RelocationContext<'a> {
     files: &'a [FileRef<'a>],
     resolution: &'a Resolution<'a>,
-    candidate_ids: &'a FxHashMap<InputSectionId, u32>,
+    candidate_ids: &'a FxHashMap<InputSectionId, CandidateId>,
     arch: Arch,
 }
 
@@ -564,7 +582,7 @@ fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>]) -> Vec<u64> {
                     .iter()
                     .fold(candidate.seed, |class, target| match *target {
                         Target::Cand(target, offset) => {
-                            h(h(class, classes[target as usize]), offset)
+                            h(h(class, classes[target.index()]), offset)
                         }
                         Target::Stable(stable) => h(class, stable),
                         Target::Merge(section, offset, extra) => {
@@ -679,7 +697,7 @@ fn targets_equal(files: &[FileRef], classes: &[u64], left: &Target, right: &Targ
     match (left, right) {
         (Target::Stable(left), Target::Stable(right)) => left == right,
         (Target::Cand(left, left_offset), Target::Cand(right, right_offset)) => {
-            classes[*left as usize] == classes[*right as usize] && left_offset == right_offset
+            classes[left.index()] == classes[right.index()] && left_offset == right_offset
         }
         (
             Target::Merge(left_section, left_offset, left_extra),
@@ -714,11 +732,11 @@ fn candidates_equal(
     candidates: &[Option<Cand>],
     classes: &[u64],
     arch: Arch,
-    left_index: u32,
-    right_index: u32,
+    left_index: CandidateId,
+    right_index: CandidateId,
 ) -> bool {
-    let left = candidates[left_index as usize].as_ref().unwrap();
-    let right = candidates[right_index as usize].as_ref().unwrap();
+    let left = candidates[left_index.index()].as_ref().unwrap();
+    let right = candidates[right_index.index()].as_ref().unwrap();
     let left_object = &files[left.section.file().index()];
     let right_object = &files[right.section.file().index()];
     let left_section = &left_object.sections[left.section.section().index()];
@@ -802,10 +820,13 @@ fn collect_folds(
     classes: &[u64],
     arch: Arch,
 ) -> Folds {
-    let mut groups: FxHashMap<u64, Vec<u32>> = FxHashMap::default();
+    let mut groups: FxHashMap<u64, Vec<CandidateId>> = FxHashMap::default();
     for (index, candidate) in candidates.iter().enumerate() {
         if candidate.is_some() {
-            groups.entry(classes[index]).or_default().push(index as u32);
+            groups
+                .entry(classes[index])
+                .or_default()
+                .push(CandidateId::from_usize(index));
         }
     }
     let mut ordered_groups: Vec<_> = groups.iter().collect();
@@ -816,13 +837,13 @@ fn collect_folds(
             continue;
         }
         let mut members = members.clone();
-        members.sort_by_key(|&index| order[index as usize]);
+        members.sort_by_key(|&index| order[index.index()]);
         let representative = members[0];
         for &index in &members[1..] {
             if candidates_equal(files, candidates, classes, arch, representative, index) {
                 folds.push(SectionFold::new(
-                    order[index as usize],
-                    order[representative as usize],
+                    order[index.index()],
+                    order[representative.index()],
                 ));
             }
         }
