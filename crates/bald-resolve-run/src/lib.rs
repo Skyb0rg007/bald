@@ -10,7 +10,7 @@ use bald_input_storage::{
     ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
     arena_slice_zeroed,
 };
-use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolValue};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SectionId, SymbolValue};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
     Definition, DynamicSource, FileOccurrences, Global, NSHARDS, Occ, PositionalHistory,
@@ -171,9 +171,9 @@ struct ShardOut<'link> {
 /// this private prevents an unrebased index from escaping as a `GlobalId`.
 #[derive(Clone, Copy)]
 enum UnrebasedPositionalHistory {
-    Demand { global: u32, file: FileId },
-    WeakDefinition { global: u32, file: FileId },
-    CommonDefinition { global: u32 },
+    Demand { global: ShardGlobalId, file: FileId },
+    WeakDefinition { global: ShardGlobalId, file: FileId },
+    CommonDefinition { global: ShardGlobalId },
 }
 
 const SHARD_SHIFT: u32 = 28;
@@ -188,6 +188,78 @@ const _: () = assert!(
     "NSHARDS exceeds the shard bits above SHARD_SHIFT: lower SHARD_SHIFT"
 );
 
+/// Index of a global within one resolution shard, before the shard tables
+/// are concatenated into the final global table.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ShardGlobalId(u32);
+
+impl ShardGlobalId {
+    #[inline(always)]
+    const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+
+    /// Construct after the shard's occurrence-count bound has proved that
+    /// every distinct-name index fits below `LOCAL_MASK`.
+    #[inline(always)]
+    const fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= LOCAL_MASK as usize);
+        Self(value as u32)
+    }
+
+    #[inline(always)]
+    const fn get(self) -> u32 {
+        self.0
+    }
+
+    #[inline(always)]
+    const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    #[inline(always)]
+    const fn rebase(self, base: u32) -> GlobalId {
+        GlobalId::from_u32(base + self.0)
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<ShardGlobalId>()];
+
+/// A shard-local global plus its resolution shard, packed into the per-file
+/// symbol map between phase 2 and the final prefix-sum rebase.
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ShardedGlobalId(u32);
+
+impl ShardedGlobalId {
+    #[inline(always)]
+    const fn new(shard: usize, local: ShardGlobalId) -> Self {
+        debug_assert!(shard < NSHARDS);
+        debug_assert!(local.get() <= LOCAL_MASK);
+        Self(((shard as u32) << SHARD_SHIFT) | local.get())
+    }
+
+    #[inline(always)]
+    const fn shard(self) -> usize {
+        (self.0 >> SHARD_SHIFT) as usize
+    }
+
+    #[inline(always)]
+    const fn local(self) -> ShardGlobalId {
+        ShardGlobalId(self.0 & LOCAL_MASK)
+    }
+
+    /// Rebase immediately before the backing slice is representation-cast to
+    /// `GlobalId`; this private phase type cannot escape into the resolution.
+    #[inline(always)]
+    fn rebase_in_place(&mut self, shard_base: &[u32; NSHARDS]) {
+        self.0 = self.local().rebase(shard_base[self.shard()]).get();
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<ShardedGlobalId>()];
+
 /// Resolution state at the phase2/merge boundary. Every OBJECT-file
 /// definition is final here — the finish tail only refines undefined
 /// names into DSO imports, linker-defined values, or --defsym absolutes,
@@ -196,7 +268,7 @@ const _: () = assert!(
 pub struct ResolveMid<'link> {
     name_hash_keys: &'link NameHashKeys,
     shard_out: Vec<ShardOut<'link>>,
-    file_globals: Vec<&'link mut [u32]>,
+    file_globals: Vec<&'link mut [ShardedGlobalId]>,
     errors: Vec<String>,
 }
 
@@ -206,8 +278,7 @@ impl ResolveMid<'_> {
     #[inline]
     pub fn peek_def(&self, file: usize, local_idx: usize) -> &Definition {
         let v = self.file_globals[file][local_idx];
-        let (s, l) = ((v >> SHARD_SHIFT) as usize, (v & LOCAL_MASK) as usize);
-        &self.shard_out[s].globals[l].def
+        &self.shard_out[v.shard()].globals[v.local().index()].def
     }
 
     /// Phase-2 lookup by name (shard-local probe). Section definitions are
@@ -219,7 +290,7 @@ impl ResolveMid<'_> {
         self.shard_out[s]
             .map
             .find(c, |e| same_name(e.0, e.1 as usize, c, name.len()))
-            .map(|e| &self.shard_out[s].globals[e.2 as usize].def)
+            .map(|e| &self.shard_out[s].globals[ShardGlobalId::from_u32(e.2).index()].def)
     }
 }
 
@@ -253,13 +324,18 @@ pub fn resolve_mid<'link>(
     // prefix sum, replacing what was a 500k-entry scatter list per link:
     // building it, then replaying it as random writes, cost more than the
     // sequential in-place rebase pass.
-    let mut file_globals: Vec<&'link mut [u32]> = files
+    let mut file_globals: Vec<&'link mut [ShardedGlobalId]> = files
         .par_iter()
-        .map(|o| arena_slice_zeroed::<u32>(storage, o.symbols.len().saturating_sub(o.first_global)))
+        .map(|o| {
+            arena_slice_zeroed::<ShardedGlobalId>(
+                storage,
+                o.symbols.len().saturating_sub(o.first_global),
+            )
+        })
         .collect();
     // Each file slice is one retained allocation. Shards share its capability
     // but own disjoint symbol indices selected by the symbol-name hash.
-    let fg_out: Vec<(SharedMut<'_, u32>, usize)> = file_globals
+    let fg_out: Vec<(SharedMut<'_, ShardedGlobalId>, usize)> = file_globals
         .iter_mut()
         .zip(files)
         .map(|(slots, object)| (SharedMut::new(slots), object.first_global))
@@ -347,9 +423,9 @@ pub fn resolve_mid<'link>(
                     let gidx = match map.find(occ.confirm, |e| {
                         same_name(e.0, e.1 as usize, occ.confirm, name.len())
                     }) {
-                        Some(e) => e.2,
+                        Some(e) => ShardGlobalId::from_u32(e.2),
                         None => {
-                            let g = globals.len() as u32;
+                            let g = ShardGlobalId::from_usize_unchecked(globals.len());
                             globals.push(Global {
                                 name,
                                 def: Definition::WeakUndef,
@@ -361,20 +437,22 @@ pub fn resolve_mid<'link>(
                             });
                             map.insert_unique(
                                 occ.confirm,
-                                (occ.confirm, name.len() as u32, g),
+                                (occ.confirm, name.len() as u32, g.get()),
                                 |e| e.0,
                             );
                             g
                         }
                     };
-                    debug_assert!(gidx <= LOCAL_MASK && (s as u32) < (1 << (32 - SHARD_SHIFT)));
+                    debug_assert!(
+                        gidx.get() <= LOCAL_MASK && (s as u32) < (1 << (32 - SHARD_SHIFT))
+                    );
                     let idx = occ.sym as usize - fg;
                     debug_assert!(idx < slots.len());
                     // SAFETY: in-bounds (parse validated the symbol index;
                     // idx < slots.len() by construction) and disjoint — this
                     // (file, sym)'s name belongs to this shard alone.
-                    unsafe { slots.write(idx, ((s as u32) << SHARD_SHIFT) | gidx) };
-                    let g = &mut globals[gidx as usize];
+                    unsafe { slots.write(idx, ShardedGlobalId::new(s, gidx)) };
+                    let g = &mut globals[gidx.index()];
 
                     // Visibility is independent of binding strength. Even a
                     // weak declaration can constrain a strong definition,
@@ -409,7 +487,7 @@ pub fn resolve_mid<'link>(
                     // not exist for resolution purposes; the winning group's
                     // copy (identical by the ODR) defines the symbol instead.
                     if let Some(x) = obj.sym_real_shndx(sym_idx)
-                        && comdat_mask.is_some_and(|m| m[x as usize])
+                        && comdat_mask.is_some_and(|m| m[SectionId::from_u32(x).index()])
                     {
                         continue;
                     }
@@ -638,19 +716,19 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
                 .map(|history| match history {
                     UnrebasedPositionalHistory::Demand { global, file } => {
                         PositionalHistory::Demand {
-                            global: GlobalId::from_u32(global + base),
+                            global: global.rebase(base),
                             file,
                         }
                     }
                     UnrebasedPositionalHistory::WeakDefinition { global, file } => {
                         PositionalHistory::WeakDefinition {
-                            global: GlobalId::from_u32(global + base),
+                            global: global.rebase(base),
                             file,
                         }
                     }
                     UnrebasedPositionalHistory::CommonDefinition { global } => {
                         PositionalHistory::CommonDefinition {
-                            global: GlobalId::from_u32(global + base),
+                            global: global.rebase(base),
                         }
                     }
                 })
@@ -672,7 +750,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
     let globals = unsafe { globals.assume_init() };
     file_globals.par_iter_mut().for_each(|symbols| {
         for value in symbols.iter_mut() {
-            *value = shard_base[(*value >> SHARD_SHIFT) as usize] + (*value & LOCAL_MASK);
+            value.rebase_in_place(&shard_base);
         }
     });
     let file_globals = file_globals
