@@ -44,7 +44,8 @@ fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) 
 }
 
 fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
-    let declared = u64::try_from(relocation.field_width()).expect("Mach-O field width fits u64");
+    // The two-bit Mach-O length field encodes exactly 1, 2, 4, or 8 bytes.
+    let declared = relocation.field_width() as u64;
     let required = if is_arm64 {
         match relocation.r_type() {
             ARM64_RELOC_ADDEND => return Ok(0),
@@ -240,7 +241,10 @@ impl MachoObject<'_> {
             return &[];
         }
         let start = sec.offset as usize;
-        let size = usize::try_from(sec.size).expect("validated Mach-O section size fits in memory");
+        // Parsing rejected non-zerofill sections whose size does not fit the
+        // host or whose complete byte range lies outside the input.
+        let size = sec.size as usize;
+        debug_assert_eq!(size as u64, sec.size);
         &self.data[start..start + size]
     }
 }
@@ -654,7 +658,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                     if count > 64 {
                         bail!("too many arguments in linker optimization hint");
                     }
-                    let count = usize::try_from(count).expect("LOH argument count is at most 64");
+                    let count = count as usize;
                     let mut args = [0u64; 3];
                     for index in 0..count {
                         let value = read_uleb(&mut pos)?;
@@ -772,8 +776,9 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 return 0;
             }
             let rest = &data[base..strtab_end];
-            u32::try_from(memchr::memchr(0, rest).unwrap_or(rest.len()))
-                .expect("Mach-O string table length is a u32")
+            // LC_SYMTAB's strsize is u32, so every position in its validated
+            // string-table slice is representable without another check.
+            memchr::memchr(0, rest).unwrap_or(rest.len()) as u32
         })
         .collect();
 

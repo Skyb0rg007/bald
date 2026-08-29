@@ -18,7 +18,7 @@
 //! over exactly those bytes. A `-r` link reverses this and writes REL back
 //! out, which is why the content copy has to stay untouched.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB,
@@ -35,11 +35,11 @@ pub fn is_elf32(data: &[u8]) -> bool {
     data.len() > 5 && data[..4] == ELF_MAGIC && data[4] == ELFCLASS32
 }
 
-fn u16_at(d: &[u8], o: usize) -> u16 {
-    bald_binary_read::read_u16_le(d, o).expect("validated ELF32 field")
+fn u16_at(d: &[u8], o: usize) -> Result<u16> {
+    bald_binary_read::read_u16_le(d, o).context("truncated ELF32 record")
 }
-fn u32_at(d: &[u8], o: usize) -> u32 {
-    bald_binary_read::read_u32_le(d, o).expect("validated ELF32 field")
+fn u32_at(d: &[u8], o: usize) -> Result<u32> {
+    bald_binary_read::read_u32_le(d, o).context("truncated ELF32 record")
 }
 
 /// Widen a 32-bit ELF relocatable object into the 64-bit object bald reads.
@@ -60,22 +60,22 @@ pub fn widen<'link>(
     if data[5] != ELFDATA2LSB {
         bail!("{name}: only little-endian ELF is supported");
     }
-    let e_type = u16_at(data, 16);
+    let e_type = u16_at(data, 16)?;
     // Objects to link, and shared objects to link AGAINST: the reader for
     // each wants the same tables, and neither wants to know about the width
     // it arrived in.
     if !matches!(e_type, ET_REL | ET_DYN | ET_EXEC) {
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
-    let e_machine = u16_at(data, 18);
+    let e_machine = u16_at(data, 18)?;
     if e_machine != EM_386 && e_machine != 0 {
         bail!("{name}: unsupported 32-bit machine {e_machine} (only i386)");
     }
-    let e_shoff = u32_at(data, 32) as usize;
-    let e_flags = u32_at(data, 36);
-    let e_shentsize = u16_at(data, 46) as usize;
-    let mut shnum = u16_at(data, 48) as usize;
-    let mut shstrndx = u16_at(data, 50) as usize;
+    let e_shoff = u32_at(data, 32)? as usize;
+    let e_flags = u32_at(data, 36)?;
+    let e_shentsize = u16_at(data, 46)? as usize;
+    let mut shnum = u16_at(data, 48)? as usize;
+    let mut shstrndx = u16_at(data, 50)? as usize;
     if e_shoff == 0 || shnum == 0 && e_shoff == 0 {
         bail!("{name}: no section header table");
     }
@@ -94,7 +94,7 @@ pub fn widen<'link>(
         }
         let mut out = [0u32; 10];
         for (k, slot) in out.iter_mut().enumerate() {
-            *slot = u32_at(data, o + k * 4);
+            *slot = u32_at(data, o + k * 4)?;
         }
         Ok(out)
     };
@@ -146,12 +146,12 @@ pub fn widen<'link>(
                 }
                 for e in raw.chunks_exact(SYM32) {
                     let sym = Sym {
-                        st_name: u32_at(e, 0),
+                        st_name: u32_at(e, 0)?,
                         st_info: e[12],
                         st_other: e[13],
-                        st_shndx: u16_at(e, 14),
-                        st_value: u32_at(e, 4) as u64,
-                        st_size: u32_at(e, 8) as u64,
+                        st_shndx: u16_at(e, 14)?,
+                        st_value: u32_at(e, 4)? as u64,
+                        st_size: u32_at(e, 8)? as u64,
                     };
                     out.extend_from_slice(bytemuck::bytes_of(&sym));
                 }
@@ -171,11 +171,11 @@ pub fn widen<'link>(
                     .transpose()?
                     .unwrap_or(&[]);
                 for e in raw.chunks_exact(stride) {
-                    let r_offset = u32_at(e, 0);
-                    let info = u32_at(e, 4);
+                    let r_offset = u32_at(e, 0)?;
+                    let info = u32_at(e, 4)?;
                     let (sym, rtype) = (info >> 8, info & 0xff);
                     let addend = if stride == 12 {
-                        u32_at(e, 8) as i32 as i64
+                        u32_at(e, 8)? as i32 as i64
                     } else {
                         match i386_rel_addend_width(rtype) {
                             None => 0,
@@ -214,8 +214,8 @@ pub fn widen<'link>(
                     bail!("{name}: dynamic table is not a whole number of entries");
                 }
                 for e in raw.chunks_exact(8) {
-                    let tag = u32_at(e, 0) as i32 as i64;
-                    let mut val = u32_at(e, 4) as u64;
+                    let tag = u32_at(e, 0)? as i32 as i64;
+                    let mut val = u32_at(e, 4)? as u64;
                     if tag == DT_SYMENT {
                         val = size_of::<Sym>() as u64;
                     } else if tag == DT_RELENT || tag == DT_RELAENT {
