@@ -1,5 +1,7 @@
 //! Build Mach-O dyld rebase, bind, export, chained-fixup, and function-start blobs.
 
+use std::collections::hash_map::Entry;
+
 use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
@@ -440,9 +442,9 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
         dylib,
         arm64e,
     } = input;
-    use bald_macho_chained::{Fixup, FixupKind, Import, SegmentSpan};
+    use bald_macho_chained::{Fixup, FixupKind, Import, ImportId, SegmentSpan};
     let mut imports = Vec::new();
-    let mut import_indices: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    let mut import_indices: FxHashMap<Vec<u8>, ImportId> = FxHashMap::default();
     let mut fixups = Vec::new();
     let segment_address = |segment: OutputSegmentId| -> (u64, u64) {
         let index = segment.index().saturating_sub(text_segment.index() + 1);
@@ -452,14 +454,19 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
             .unwrap_or((data_vmaddr, data_fileoff))
     };
     for bind in binds {
-        let import = *import_indices.entry(bind.name.clone()).or_insert_with(|| {
-            imports.push(Import {
-                name: bind.name.clone(),
-                lib_ordinal: bind.dylib_ordinal,
-                weak: bind.weak,
-            });
-            (imports.len() - 1) as u32
-        });
+        let import = match import_indices.entry(bind.name.clone()) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let import = ImportId::new(u32::try_from(imports.len())?);
+                imports.push(Import {
+                    name: bind.name.clone(),
+                    lib_ordinal: bind.dylib_ordinal,
+                    weak: bind.weak,
+                });
+                entry.insert(import);
+                import
+            }
+        };
         fixups.push(Fixup {
             offset: segment_address(bind.seg).0 + bind.seg_off - base,
             kind: FixupKind::Bind {

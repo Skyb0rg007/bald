@@ -66,7 +66,47 @@ pub enum FixupKind {
     /// Points at something in this image; `target` is a runtime offset.
     Rebase { target: u64 },
     /// Bound by dyld to `import` (an index into the imports table).
-    Bind { import: u32, addend: i64 },
+    Bind { import: ImportId, addend: i64 },
+}
+
+/// Index into the caller-provided [`Import`] table.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImportId(u32);
+
+impl ImportId {
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Index into the encoded import-record table. One input import can produce
+/// several records when its fixups carry different out-of-line addends.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct ImportRecordId(u32);
+
+impl ImportRecordId {
+    fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+/// The identity domains are resolved before packing a pointer. This private
+/// type makes it impossible for the encoder to mistake an input import id for
+/// the record ordinal dyld expects in the pointer field.
+#[derive(Clone, Copy)]
+enum PreparedFixupKind {
+    Rebase { target: u64 },
+    Bind { record: ImportRecordId, addend: i64 },
 }
 
 /// The pointer-authentication metadata an arm64e slot carries.
@@ -104,23 +144,23 @@ pub struct Import {
 ///   rebase: target:36  high8:8  reserved:7  next:12  bind:1 (0)
 ///   bind:   ordinal:24 addend:8 reserved:19 next:12  bind:1 (1)
 /// ```
-fn pack(kind: &FixupKind, next: u64) -> u64 {
-    match *kind {
+fn pack(kind: PreparedFixupKind, next: u64) -> u64 {
+    match kind {
         // `high8` is not padding: the format splits a rebase target into 36
         // low bits and the TOP BYTE, because a pointer may carry a tag there.
         // libc++ puts one in `type_info::__type_name` to mark a name as
         // non-unique, and dropping it makes `typeid(a) == typeid(b)` compare
         // pointers where it should compare strings — which aborts gmock's
         // checked downcast and, before that, silently changes what RTTI means.
-        FixupKind::Rebase { target } => {
+        PreparedFixupKind::Rebase { target } => {
             let high8 = (target >> 56) & 0xFF;
             (target & 0xF_FFFF_FFFF) | (high8 << 36) | (next << 51)
         }
-        FixupKind::Bind { import, addend } => {
+        PreparedFixupKind::Bind { record, addend } => {
             // `cast_unsigned` preserves the two's-complement bit pattern; the
             // mask selects the signed/unsigned inline field used by dyld.
             let a = addend.cast_unsigned() & 0xFF;
-            (import as u64 & 0xFF_FFFF) | (a << 24) | (next << 51) | (1 << 63)
+            (u64::from(record.raw()) & 0xFF_FFFF) | (a << 24) | (next << 51) | (1 << 63)
         }
     }
 }
@@ -129,19 +169,19 @@ fn pack(kind: &FixupKind, next: u64) -> u64 {
 /// that matters: `next` is 11 bits rather than 12, `bind` moves to bit 62 to
 /// make room for `auth` at 63, and an authenticated slot spends its upper half
 /// on the key and discriminator instead of on the target or the addend.
-fn pack_arm64e(kind: &FixupKind, auth: Option<Auth>, next: u64) -> u64 {
-    let tail = (next << 51) | ((matches!(kind, FixupKind::Bind { .. }) as u64) << 62);
+fn pack_arm64e(kind: PreparedFixupKind, auth: Option<Auth>, next: u64) -> u64 {
+    let tail = (next << 51) | ((matches!(kind, PreparedFixupKind::Bind { .. }) as u64) << 62);
     match (kind, auth) {
         // As above: arm64e keeps 43 low bits and the same top byte, at 43.
-        (FixupKind::Rebase { target }, None) => {
+        (PreparedFixupKind::Rebase { target }, None) => {
             let high8 = (target >> 56) & 0xFF;
             (target & 0x7FF_FFFF_FFFF) | (high8 << 43) | tail
         }
-        (FixupKind::Bind { import, addend }, None) => {
+        (PreparedFixupKind::Bind { record, addend }, None) => {
             let a = addend.cast_unsigned() & 0x7_FFFF;
-            (*import as u64 & 0xFFFF) | (a << 32) | tail
+            (u64::from(record.raw()) & 0xFFFF) | (a << 32) | tail
         }
-        (FixupKind::Rebase { target }, Some(au)) => {
+        (PreparedFixupKind::Rebase { target }, Some(au)) => {
             (target & 0xFFFF_FFFF)
                 | ((au.diversity as u64) << 32)
                 | ((au.addr_div as u64) << 48)
@@ -149,10 +189,10 @@ fn pack_arm64e(kind: &FixupKind, auth: Option<Auth>, next: u64) -> u64 {
                 | tail
                 | (1 << 63)
         }
-        (FixupKind::Bind { import, .. }, Some(au)) => {
+        (PreparedFixupKind::Bind { record, .. }, Some(au)) => {
             // An authenticated bind has no addend field: the space is the
             // discriminator. dyld signs whatever the symbol resolves to.
-            (*import as u64 & 0xFFFF)
+            u64::from(record.raw())
                 | ((au.diversity as u64) << 32)
                 | ((au.addr_div as u64) << 48)
                 | ((au.key as u64 & 3) << 49)
@@ -241,7 +281,37 @@ pub fn build(
             )
         })?;
     }
+    let mut segment_order: Vec<usize> = (0..segments.len()).collect();
+    segment_order.sort_by_key(|&index| (segments[index].offset, index));
     fixups.sort_by_key(|f| f.offset);
+    let mut previous_end = None;
+    for &index in &segment_order {
+        let segment = &segments[index];
+        if segment.size == 0 {
+            continue;
+        }
+        let segment_end = segment.offset + segment.size;
+        if let Some(earlier_end) = previous_end
+            && segment.offset < earlier_end
+        {
+            // __PAGEZERO and __TEXT can intentionally overlap in this
+            // image-relative coordinate system. That is harmless when the
+            // overlap contains no fixup; a fixup there would have two owners
+            // and therefore two incompatible segment ordinals.
+            let overlap_end = earlier_end.min(segment_end);
+            let first = fixups.partition_point(|fixup| fixup.offset < segment.offset);
+            if fixups
+                .get(first)
+                .is_some_and(|fixup| fixup.offset < overlap_end)
+            {
+                return Err(format!(
+                    "fixup at {:#x} belongs to overlapping segment spans",
+                    fixups[first].offset
+                ));
+            }
+        }
+        previous_end = Some(previous_end.map_or(segment_end, |end| end.max(segment_end)));
+    }
 
     // The pointer record has only a small inline addend field (8 unsigned
     // bits for PTR_64, 19 signed bits for an unauthenticated arm64e bind, and
@@ -249,25 +319,29 @@ pub fn build(
     // record instead. Since that record's addend applies to every pointer
     // naming it, one symbol used at +300 and -8 needs two import records.
     // Keying only by symbol silently truncated both pointer fields.
-    let mut import_records: Vec<(u32, i64)> = Vec::new();
-    let mut import_record_index: FxHashMap<(u32, i64), u32> = FxHashMap::default();
-    for fixup in fixups.iter_mut() {
-        let FixupKind::Bind { import, addend } = &mut fixup.kind else {
+    let mut import_records: Vec<(ImportId, i64)> = Vec::new();
+    let mut import_record_index: FxHashMap<(ImportId, i64), ImportRecordId> = FxHashMap::default();
+    // Parallel only to bind fixups, in the now-sorted fixup order. This costs
+    // four bytes per bind and keeps caller-owned Fixup values in their input
+    // identity domain; the old code overwrote them with record ordinals.
+    let mut bind_records: Vec<ImportRecordId> = Vec::new();
+    for fixup in fixups.iter() {
+        let FixupKind::Bind { import, addend } = fixup.kind else {
             continue;
         };
-        let original = *import;
-        let original_index = usize::try_from(original)
-            .map_err(|_| format!("chained import index {original} does not fit usize"))?;
+        let original = import;
+        let original_index = original.index();
         if imports.get(original_index).is_none() {
             return Err(format!(
-                "chained bind names import {original}, but only {} imports exist",
+                "chained bind names import {}, but only {} imports exist",
+                original.0,
                 imports.len()
             ));
         }
-        let inline = inline_bind_addend_fits(arm64e, fixup.auth, *addend);
-        let record_addend = if inline { 0 } else { *addend };
+        let inline = inline_bind_addend_fits(arm64e, fixup.auth, addend);
+        let record_addend = if inline { 0 } else { addend };
         let key = (original, record_addend);
-        let new_import = match import_record_index.entry(key) {
+        let record = match import_record_index.entry(key) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
                 let import_limit = if arm64e { 1 << 16 } else { 1 << 24 };
@@ -279,20 +353,35 @@ pub fn build(
                 let index = u32::try_from(import_records.len())
                     .map_err(|_| "chained-import count exceeds u32".to_string())?;
                 import_records.push(key);
-                entry.insert(index);
-                index
+                let record = ImportRecordId::new(index);
+                entry.insert(record);
+                record
             }
         };
-        *import = new_import;
-        if !inline {
-            *addend = 0;
-        }
+        bind_records.push(record);
     }
     // --- chain the slots, one chain per page, and write them in ------------
-    // `page_start` is per segment, so walk the fixups grouped by segment.
-    let mut seg_pages: Vec<Option<Vec<u16>>> = Vec::with_capacity(segments.len());
-    let mut covered = vec![false; fixups.len()];
-    for seg in segments {
+    // Walk sorted non-overlapping segments and sorted fixups together. Besides
+    // making uncovered fixups explicit, this is one linear pass: the previous
+    // implementation rescanned every fixup and allocated an index Vec for
+    // every segment.
+    let mut seg_pages: Vec<Option<Vec<u16>>> = vec![None; segments.len()];
+    let mut fixup_cursor = 0usize;
+    let mut bind_cursor = 0usize;
+    for &segment_index in &segment_order {
+        let seg = &segments[segment_index];
+        if seg.size == 0 {
+            continue;
+        }
+        if fixups
+            .get(fixup_cursor)
+            .is_some_and(|fixup| fixup.offset < seg.offset)
+        {
+            return Err(format!(
+                "chained fixup at {:#x} lies outside every segment span",
+                fixups[fixup_cursor].offset
+            ));
+        }
         let n_pages = usize::from(
             u16::try_from(seg.size.div_ceil(page_size))
                 .map_err(|_| "chained-fixup page count exceeds u16".to_string())?,
@@ -300,30 +389,22 @@ pub fn build(
         let mut starts = vec![DYLD_CHAINED_PTR_START_NONE; n_pages];
         let mut any = false;
         let seg_end = seg.offset + seg.size;
-        // Fixups inside this segment, already sorted by offset.
-        let in_seg: Vec<usize> = fixups
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.offset >= seg.offset && f.offset < seg_end)
-            .map(|(i, _)| i)
-            .collect();
-        for &fixup_index in &in_seg {
-            if std::mem::replace(&mut covered[fixup_index], true) {
-                return Err(format!(
-                    "fixup at {:#x} belongs to overlapping segment spans",
-                    fixups[fixup_index].offset
-                ));
-            }
+        let segment_start = fixup_cursor;
+        while fixups
+            .get(fixup_cursor)
+            .is_some_and(|fixup| fixup.offset < seg_end)
+        {
+            fixup_cursor += 1;
         }
-        let mut i = 0;
-        while i < in_seg.len() {
-            let page = (fixups[in_seg[i]].offset - seg.offset) / page_size;
+        let mut i = segment_start;
+        while i < fixup_cursor {
+            let page = (fixups[i].offset - seg.offset) / page_size;
             // Every fixup on this page, in order.
             let mut j = i;
-            while j < in_seg.len() && (fixups[in_seg[j]].offset - seg.offset) / page_size == page {
+            while j < fixup_cursor && (fixups[j].offset - seg.offset) / page_size == page {
                 j += 1;
             }
-            let first = fixups[in_seg[i]].offset - seg.offset - page * page_size;
+            let first = fixups[i].offset - seg.offset - page * page_size;
             let first = u16::try_from(first).map_err(|_| {
                 format!("chained-fixup page start {first:#x} exceeds the u16 field")
             })?;
@@ -348,13 +429,13 @@ pub fn build(
                 // whatever follows as a pointer record.
                 let stride = if arm64e { 8 } else { 4 };
                 let next = if k + 1 < j {
-                    let delta = fixups[in_seg[k + 1]].offset - fixups[in_seg[k]].offset;
+                    let delta = fixups[k + 1].offset - fixups[k].offset;
                     if delta == 0 || !delta.is_multiple_of(stride) {
                         return Err(format!(
                             "chained fixups at {:#x} and {:#x} are not separated by a nonzero \
                              {stride}-byte stride",
-                            fixups[in_seg[k]].offset,
-                            fixups[in_seg[k + 1]].offset,
+                            fixups[k].offset,
+                            fixups[k + 1].offset,
                         ));
                     }
                     delta / stride
@@ -376,11 +457,28 @@ pub fn build(
                          (page size {page_size:#x}, limit {limit:#x})"
                     ));
                 }
-                let f = &fixups[in_seg[k]];
+                let f = &fixups[k];
+                let prepared = match f.kind {
+                    FixupKind::Rebase { target } => PreparedFixupKind::Rebase { target },
+                    FixupKind::Bind { addend, .. } => {
+                        let record = *bind_records
+                            .get(bind_cursor)
+                            .ok_or_else(|| "missing prepared chained-import record".to_string())?;
+                        bind_cursor += 1;
+                        PreparedFixupKind::Bind {
+                            record,
+                            addend: if inline_bind_addend_fits(arm64e, f.auth, addend) {
+                                addend
+                            } else {
+                                0
+                            },
+                        }
+                    }
+                };
                 let v = if arm64e {
-                    pack_arm64e(&f.kind, f.auth, next)
+                    pack_arm64e(prepared, f.auth, next)
                 } else {
-                    pack(&f.kind, next)
+                    pack(prepared, next)
                 };
                 let at = usize::try_from(f.offset)
                     .map_err(|_| format!("fixup offset {:#x} does not fit usize", f.offset))?;
@@ -393,21 +491,18 @@ pub fn build(
             }
             i = j;
         }
-        seg_pages.push(any.then_some(starts));
+        seg_pages[segment_index] = any.then_some(starts);
     }
-    // Every fixup must belong to a segment. The per-segment filter above
-    // simply skips one that does not, so a slot outside every span would keep
-    // its raw packed value at runtime — dyld never walks it, the program
-    // loads, and the first read of that pointer is a wild address. Silence is
-    // the wrong answer to a fixup nobody will apply.
-    let uncovered = covered.iter().filter(|&&is_covered| !is_covered).count();
-    if uncovered != 0 {
+    if fixup_cursor != fixups.len() {
         return Err(format!(
             "{} of {} chained fixups lie outside every segment span and would never \
              be applied",
-            uncovered,
+            fixups.len() - fixup_cursor,
             fixups.len()
         ));
+    }
+    if bind_cursor != bind_records.len() {
+        return Err("unused prepared chained-import records".to_string());
     }
 
     // --- imports table and its strings -------------------------------------
@@ -430,7 +525,7 @@ pub fn build(
     }
     let has_record_addends = import_records.iter().any(|&(_, addend)| addend != 0);
     let compact_fields_fit = import_records.iter().all(|&(original, addend)| {
-        let original = usize::try_from(original).expect("import index was validated above");
+        let original = original.index();
         let imp = &imports[original];
         (-15..=240).contains(&imp.lib_ordinal.raw())
             && name_offsets[original] <= 0x7f_ffff
@@ -446,8 +541,7 @@ pub fn build(
 
     let mut import_recs: Vec<u8> = Vec::new();
     for &(original, addend) in &import_records {
-        let original = usize::try_from(original)
-            .map_err(|_| format!("chained import index {original} does not fit usize"))?;
+        let original = original.index();
         let imp = &imports[original];
         let name_off = name_offsets[original];
         match imports_format {
@@ -619,7 +713,7 @@ mod tests {
         let mut fx = vec![Fixup {
             offset: 0x4000,
             kind: FixupKind::Bind {
-                import: 0,
+                import: ImportId::new(0),
                 addend: 0,
             },
             auth: None,
@@ -695,7 +789,7 @@ mod tests {
             Fixup {
                 offset: 0x4020,
                 kind: FixupKind::Bind {
-                    import: 0,
+                    import: ImportId::new(0),
                     addend: 16,
                 },
                 auth: None,
@@ -781,7 +875,7 @@ mod tests {
         let mut fx = vec![Fixup {
             offset: 0x4000,
             kind: FixupKind::Bind {
-                import: 0,
+                import: ImportId::new(0),
                 addend: 4096,
             },
             auth: None,
@@ -818,7 +912,10 @@ mod tests {
             .enumerate()
             .map(|(index, addend)| Fixup {
                 offset: 0x4000 + (index * 8) as u64,
-                kind: FixupKind::Bind { import: 0, addend },
+                kind: FixupKind::Bind {
+                    import: ImportId::new(0),
+                    addend,
+                },
                 auth: None,
             })
             .collect();
@@ -828,6 +925,18 @@ mod tests {
             weak: false,
         }];
         let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
+        assert_eq!(
+            fx.iter()
+                .map(|fixup| fixup.kind.clone())
+                .collect::<Vec<_>>(),
+            [0, 24, 300, -8]
+                .map(|addend| FixupKind::Bind {
+                    import: ImportId::new(0),
+                    addend,
+                })
+                .to_vec(),
+            "building must not replace input import ids with record ordinals",
+        );
         let (_, _, imports_off, _, count, format, _) = hdr(&blob);
         assert_eq!((count, format), (3, DYLD_CHAINED_IMPORT_ADDEND));
 
@@ -876,7 +985,10 @@ mod tests {
         let addend = i64::from(i32::MAX) + 1;
         let mut fixups = vec![Fixup {
             offset: 0x4000,
-            kind: FixupKind::Bind { import: 0, addend },
+            kind: FixupKind::Bind {
+                import: ImportId::new(0),
+                addend,
+            },
             auth: None,
         }];
         let imports = vec![Import {
@@ -923,7 +1035,7 @@ mod tests {
         let mut fx = vec![Fixup {
             offset: 0x4000,
             kind: FixupKind::Bind {
-                import: 0,
+                import: ImportId::new(0),
                 addend: 0,
             },
             auth: None,
