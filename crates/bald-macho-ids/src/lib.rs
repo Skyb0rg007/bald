@@ -13,6 +13,11 @@ macro_rules! entity_id {
             }
 
             #[inline]
+            pub const fn raw(self) -> u32 {
+                self.0
+            }
+
+            #[inline]
             pub const fn index(self) -> usize {
                 self.0 as usize
             }
@@ -27,6 +32,9 @@ entity_id!(InputSectionId, "too many sections in a Mach-O object");
 entity_id!(SymbolId, "too many symbols in a Mach-O object");
 entity_id!(OutputSectionId, "too many Mach-O output sections");
 entity_id!(GlobalId, "too many merged Mach-O globals");
+entity_id!(LocalGotSlotId, "too many local Mach-O GOT slots");
+entity_id!(TlvpSlotId, "too many Mach-O TLVP slots");
+entity_id!(PersonalityId, "too many Mach-O unwind personalities");
 
 /// Zero-based index in an emitted Mach-O symbol table.
 ///

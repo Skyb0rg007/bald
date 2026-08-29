@@ -4,7 +4,7 @@ use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
-use bald_macho_ids::AtomId;
+use bald_macho_ids::{AtomId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{DirectBindInputs, RebaseInputs, collect_direct_binds, collect_rebases};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -38,7 +38,7 @@ pub struct DyldFixups<'a> {
     pub common_symbols: &'a [(NameId, u64, u8)],
     pub local_got_rebases: &'a [u64],
     pub tlvp_rebases: &'a [(u64, u64)],
-    pub tlvp_imports: &'a [(usize, NameId)],
+    pub tlvp_imports: &'a [(TlvpSlotId, NameId)],
     pub got_names: &'a [NameId],
     pub got_addr: u64,
     pub tlvp_addr: u64,
@@ -219,7 +219,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
         }
         for (index, name) in tlvp_imports {
             push_import(*name, &mut import_symbols, &mut seen_imports);
-            let address = tlvp_addr + (*index * 8) as u64;
+            let address = tlvp_addr + (index.index() * 8) as u64;
             let (segment, segment_base) = segment_of(address);
             binds.push(Bind {
                 seg: segment,

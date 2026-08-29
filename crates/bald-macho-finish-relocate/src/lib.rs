@@ -5,7 +5,7 @@ use bald_macho::{
     S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
 };
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
-use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, PersonalityId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{
@@ -172,7 +172,7 @@ pub struct UnwindInput<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,
-    pub personality_indices: &'a FxHashMap<NameId, usize>,
+    pub personality_indices: &'a FxHashMap<NameId, PersonalityId>,
     pub unwind_section: Option<OutputSectionId>,
     pub base: u64,
 }

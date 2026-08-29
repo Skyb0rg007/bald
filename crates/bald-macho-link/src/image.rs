@@ -6,7 +6,7 @@ use anyhow::bail;
 
 use crate::addresses::ResolvedAddresses;
 use bald_macho_core::MachoPlacements;
-use bald_macho_ids::OutputSectionId;
+use bald_macho_ids::{OutputSectionId, TlvpSlotId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
@@ -57,7 +57,7 @@ pub(super) struct BuiltImage {
     pub entry: u64,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
-    pub tlvp_imports: Vec<(usize, NameId)>,
+    pub tlvp_imports: Vec<(TlvpSlotId, NameId)>,
 }
 
 struct LinkView<'a> {
@@ -335,7 +335,7 @@ fn write_local_got(
 
 struct TlvpFixups {
     rebases: Vec<(u64, u64)>,
-    imports: Vec<(usize, NameId)>,
+    imports: Vec<(TlvpSlotId, NameId)>,
 }
 
 fn write_tlvp(
@@ -369,7 +369,7 @@ fn write_tlvp(
             output[field..field + 8].copy_from_slice(&address.to_le_bytes());
             rebases.push((field as u64, section_address + (index * 8) as u64));
         } else if import_ordinal.get(name).is_some() || flat_ok {
-            imports.push((index, *name));
+            imports.push((TlvpSlotId::from_usize(index), *name));
         }
     }
     TlvpFixups { rebases, imports }

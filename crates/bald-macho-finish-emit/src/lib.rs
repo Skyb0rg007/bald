@@ -7,7 +7,7 @@ use bald_macho_commands::{
 };
 use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
-use bald_macho_ids::{OutputSectionId, OutputSymbolId};
+use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest};
 use bald_macho_map::{MapInputs, render_map};
@@ -57,7 +57,7 @@ pub struct EmitSymbols<'a> {
     pub common: &'a [(NameId, u64, u8)],
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
-    pub tlvp_imports: &'a [(usize, NameId)],
+    pub tlvp_imports: &'a [(TlvpSlotId, NameId)],
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
     pub tlvp_section: Option<OutputSectionId>,
@@ -373,7 +373,7 @@ struct IndirectInputs<'a> {
     got_names: &'a [NameId],
     local_got_names: &'a [NameId],
     tlvp_names: &'a [NameId],
-    tlvp_imports: &'a [(usize, NameId)],
+    tlvp_imports: &'a [(TlvpSlotId, NameId)],
     stubs_section: Option<OutputSectionId>,
     got_section: Option<OutputSectionId>,
     tlvp_section: Option<OutputSectionId>,
@@ -417,12 +417,15 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
         ));
     }
     if tlvp_section.is_some() {
-        let imported: FxHashMap<usize, NameId> = tlvp_imports
+        let imported: FxHashMap<TlvpSlotId, NameId> = tlvp_imports
             .iter()
             .map(|(index, name)| (*index, *name))
             .collect();
         for index in 0..tlvp_names.len() {
-            match imported.get(&index).and_then(|name| import_index.get(name)) {
+            match imported
+                .get(&TlvpSlotId::from_usize(index))
+                .and_then(|name| import_index.get(name))
+            {
                 Some(&symbol) => indirect.push(symbol.raw()),
                 None => indirect.push(INDIRECT_SYMBOL_LOCAL),
             }

@@ -9,7 +9,7 @@ use bald_macho::{
     UNWIND_MODE_DWARF, UNWIND_MODE_MASK, UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT,
 };
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec};
-use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
+use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, OutputSectionId, PersonalityId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
@@ -66,7 +66,7 @@ pub struct UnwindInfoInputs<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,
-    pub personality_indices: &'a FxHashMap<NameId, usize>,
+    pub personality_indices: &'a FxHashMap<NameId, PersonalityId>,
     pub fde_offsets: &'a FxHashMap<u64, u32>,
     pub base: u64,
 }
@@ -98,7 +98,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
             .or_else(|| imports.local_got.get(name))
         {
             let personality = personalities
-                .get_mut(i)
+                .get_mut(i.index())
                 .context("Mach-O compact-unwind personality index is out of range")?;
             let offset = slot
                 .checked_sub(base)
@@ -164,8 +164,8 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                         .context("Mach-O compact-unwind symbol index exceeds usize")?;
                     let name = object_names.get(InputSymbolId::from_indices(oi, symbol));
                     if let Some(&pi) = pers_idx.get(&name) {
-                        let pi = u32::try_from(pi)
-                            .context("Mach-O compact-unwind personality index exceeds u32")?
+                        let pi = pi
+                            .raw()
                             .checked_add(1)
                             .context("Mach-O compact-unwind personality index overflows u32")?;
                         if pi > UNWIND_PERSONALITY_MASK >> UNWIND_PERSONALITY_SHIFT {

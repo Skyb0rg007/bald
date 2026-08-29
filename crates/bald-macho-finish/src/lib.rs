@@ -9,7 +9,7 @@ use bald_macho_finish_emit::{
     EmitConfig, EmitContext, EmitImage, EmitInput, EmitOptions, EmitOutput, EmitSymbols, emit,
 };
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
-use bald_macho_ids::OutputSectionId;
+use bald_macho_ids::{OutputSectionId, PersonalityId, TlvpSlotId};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,7 +45,7 @@ pub struct FinishDynamic<'a> {
     pub weak_imports: &'a FxHashSet<NameId>,
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
-    pub pers_idx: &'a FxHashMap<NameId, usize>,
+    pub pers_idx: &'a FxHashMap<NameId, PersonalityId>,
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
 }
@@ -76,7 +76,7 @@ pub struct FinishFixups {
     pub common_syms: Vec<(NameId, u64, u8)>,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
-    pub tlvp_imports: Vec<(usize, NameId)>,
+    pub tlvp_imports: Vec<(TlvpSlotId, NameId)>,
     pub tlvp_sec: Option<OutputSectionId>,
     pub unwind_sec: Option<OutputSectionId>,
     pub stubs_sec: Option<OutputSectionId>,
