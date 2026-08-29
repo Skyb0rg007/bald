@@ -16,8 +16,11 @@ use bald_resolve_types::{Definition, Resolution};
 pub struct LiveChain {
     /// The symbol the pattern matched.
     pub symbol: Vec<u8>,
-    /// Its section, then each referrer in turn, ending at a root.
-    pub steps: Vec<InputSectionId>,
+    /// The matched symbol's section. Keeping it separate makes an empty live
+    /// chain unrepresentable.
+    pub section: InputSectionId,
+    /// Each referrer in turn, ending at a root when this is non-empty.
+    pub referrers: Vec<InputSectionId>,
     /// Why the last step is live at all, when that can be named.
     pub root_reason: &'static str,
 }
@@ -106,22 +109,20 @@ pub fn why_live(
         // Walk back to a section nothing live references. The first referrer
         // is enough — any one chain answers why the symbol is present — and
         // `seen` keeps ordinary mutual-recursion cycles finite.
-        let mut steps = vec![section];
+        let mut chain_referrers = Vec::new();
+        let mut last = section;
         let mut seen: FxHashSet<InputSectionId> = FxHashSet::default();
         seen.insert(section);
-        loop {
-            let last = *steps.last().expect("a chain starts with its symbol");
-            let Some(next) = referrers
-                .get(&last)
-                .and_then(|list| list.iter().find(|s| !seen.contains(s)))
-                .copied()
-            else {
-                break;
-            };
+        while let Some(next) = referrers
+            .get(&last)
+            .and_then(|list| list.iter().find(|s| !seen.contains(s)))
+            .copied()
+        {
             seen.insert(next);
-            steps.push(next);
+            chain_referrers.push(next);
+            last = next;
         }
-        let root = *steps.last().expect("a chain starts with its symbol");
+        let root = last;
         let obj = &files[root.file().index()];
         let shdr = &obj.sections[root.section().index()];
         let root_reason = if Some(root) == entry_section {
@@ -135,7 +136,8 @@ pub fn why_live(
         };
         out.push(LiveChain {
             symbol: global.name.to_vec(),
-            steps,
+            section,
+            referrers: chain_referrers,
             root_reason,
         });
     }

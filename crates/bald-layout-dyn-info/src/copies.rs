@@ -1,3 +1,4 @@
+use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
@@ -16,23 +17,35 @@ pub(super) fn allocate(
     resolution: &Resolution,
     outsecs: &mut OutSecs,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
-) {
+) -> Result<()> {
     if copies.is_empty() {
-        return;
+        return Ok(());
     }
     let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
     let mut by_source = FxHashMap::default();
     for copy in copies {
         let global_index = copy.global;
-        let metadata = dynamic_metadata(global_index.get(), resolution, effective)
-            .expect("COPY relocation without a dynamic provider");
+        let metadata =
+            dynamic_metadata(global_index.get(), resolution, effective).with_context(|| {
+                format!(
+                    "internal error: COPY relocation global {} has no dynamic provider",
+                    global_index.get()
+                )
+            })?;
         let dso = metadata
             .source
             .dso()
-            .expect("COPY relocation without a source DSO");
-        let source_value = dsos[dso.index()]
+            .context("internal error: COPY relocation provider is not a shared object")?;
+        let source = dsos
+            .get(dso.index())
+            .context("internal error: COPY relocation source DSO is out of range")?;
+        let global = resolution
+            .globals
+            .get(global_index.index())
+            .context("internal error: COPY relocation global is out of range")?;
+        let source_value = source
             .defs
-            .get(resolution.globals[global_index.index()].name)
+            .get(global.name)
             .map(|symbol| symbol.value)
             .unwrap_or(0);
         if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
@@ -47,4 +60,5 @@ pub(super) fn allocate(
         section.size += metadata.size;
         by_source.insert((dso, source_value), copy.address);
     }
+    Ok(())
 }

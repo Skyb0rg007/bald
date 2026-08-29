@@ -159,7 +159,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         outsecs,
         &effective_dynamic,
-    );
+    )?;
     let defined =
         (imports.copies.len() + definitions.exports.len()) as u32 + symbols.canonical_dynsyms;
     let gnu_hash_nexports = defined + aliases.records.len() as u32;
