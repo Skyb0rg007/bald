@@ -434,6 +434,56 @@ macro_rules! slot_id {
 slot_id!(IpltSlotId, "too many IPLT slots");
 slot_id!(PltSlotId, "too many PLT slots");
 
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DynStringOffset(u32);
+
+impl DynStringOffset {
+    #[inline]
+    pub fn from_usize(offset: usize) -> Self {
+        Self(u32::try_from(offset).expect("dynamic string table exceeds 4 GiB"))
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct CopyRelocationId(u32);
+
+impl CopyRelocationId {
+    #[inline]
+    pub fn from_usize(index: usize) -> Self {
+        Self(u32::try_from(index).expect("too many COPY relocations"))
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<DynStringOffset>()];
+const _: [(); 4] = [(); std::mem::size_of::<CopyRelocationId>()];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CopyAlias {
+    pub name: DynStringOffset,
+    pub copy: CopyRelocationId,
+    pub sym_type: u8,
+    pub size: u64,
+}
+
+const _: [(); 24] = [(); std::mem::size_of::<CopyAlias>()];
+
 #[derive(Default)]
 pub struct IpltTable {
     pub slots: FxHashMap<GotTarget, IpltSlotId>,
@@ -549,24 +599,23 @@ pub struct DynInfo {
     pub dynsym_map: DynsymMap,
     pub dynstr: Vec<u8>,
     /// Dynstr offset per entry in `dynsyms`, in the same order.
-    pub dynsym_name_offs: Vec<u32>,
+    pub dynsym_name_offs: Vec<DynStringOffset>,
     /// dynstr offsets of DT_NEEDED sonames.
-    pub needed_off: Vec<u32>,
+    pub needed_off: Vec<DynStringOffset>,
     /// Extra dynsym entries for DSO-side aliases of copy-relocated symbols
-    /// (same address in the DSO ⇒ same copy in .bss): (dynstr name offset,
-    /// copy index into `copies`, sym_type, size).
-    pub copy_aliases: Vec<(u32, u32, u8, u64)>,
+    /// (same address in the DSO ⇒ same copy in .bss).
+    pub copy_aliases: Vec<CopyAlias>,
     pub interp_sec: Option<OutputSectionId>,
     /// dynstr offset of DT_SONAME (shared libraries with -soname).
-    pub soname_off: Option<u32>,
+    pub soname_off: Option<DynStringOffset>,
     /// dynstr offset of DT_RUNPATH (-rpath), if any.
-    pub runpath_off: Option<u32>,
+    pub runpath_off: Option<DynStringOffset>,
     /// dynstr offsets of DT_AUDIT/DT_DEPAUDIT and of each DT_FILTER /
     /// DT_AUXILIARY: names the loader acts on, in the order given.
-    pub audit_off: Option<u32>,
-    pub depaudit_off: Option<u32>,
-    pub filter_offs: Vec<u32>,
-    pub auxiliary_offs: Vec<u32>,
+    pub audit_off: Option<DynStringOffset>,
+    pub depaudit_off: Option<DynStringOffset>,
+    pub filter_offs: Vec<DynStringOffset>,
+    pub auxiliary_offs: Vec<DynStringOffset>,
     pub dynsym_sec: OutputSectionId,
     pub dynstr_sec: OutputSectionId,
     pub hash_sec: Option<OutputSectionId>,
@@ -715,19 +764,26 @@ pub struct VerDef {
     pub ndx: u16,
     pub flags: u16,
     /// dynstr offset of the version name.
-    pub name_off: u32,
+    pub name_off: DynStringOffset,
     /// ELF hash of the version name (vd_hash).
     pub hash: u32,
     /// Parent version's name dynstr offset, if this node inherits one.
-    pub parent_name_off: Option<u32>,
+    pub parent_name_off: Option<DynStringOffset>,
 }
 
 /// One .gnu.version_r (Verneed) entry: a DSO and the versions we need from it.
 pub struct VerNeed {
-    pub soname_off: u32,
-    /// (version hash, assigned index, version-name dynstr offset) per version.
-    pub auxes: Vec<(u32, u16, u32)>,
+    pub soname_off: DynStringOffset,
+    pub auxes: Vec<VersionRequirement>,
 }
+
+pub struct VersionRequirement {
+    pub hash: u32,
+    pub index: u16,
+    pub name: DynStringOffset,
+}
+
+const _: [(); 12] = [(); std::mem::size_of::<VersionRequirement>()];
 
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).

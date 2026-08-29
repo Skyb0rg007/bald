@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_elf::HashStyle;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
-use bald_layout_types::{DynInfo, DynsymMap, GlobalSet};
+use bald_layout_types::{DynInfo, DynStringOffset, DynsymMap, GlobalSet};
 use bald_resolve_types::Resolution;
 
 pub(super) struct Summary {
@@ -105,7 +105,7 @@ fn build_large(
     let mut offsets = Vec::with_capacity(names.len());
     let mut next = info.dynstr.len();
     for name in &names {
-        offsets.push(next as u32);
+        offsets.push(DynStringOffset::from_usize(next));
         next += name.len() + 1;
     }
     // Leave room for DT_NEEDED and version strings so the first small append
@@ -119,7 +119,7 @@ fn build_large(
         .map(|(&name, &offset)| {
             // SAFETY: the prefix sum assigned each name a distinct range.
             let destination =
-                unsafe { output.range(offset as usize..offset as usize + name.len() + 1) };
+                unsafe { output.range(offset.index()..offset.index() + name.len() + 1) };
             destination[..name.len()].copy_from_slice(name);
             destination[name.len()] = 0;
             dynamic_symbol_hashes(name, policy.hash_style)
@@ -145,7 +145,8 @@ fn build_small(info: &mut DynInfo, resolution: &Resolution, order: Vec<GlobalId>
         info.dynsym_map
             .insert(global, DynamicSymbolId::from_u32(index));
         info.dynsyms.push(global);
-        info.dynsym_name_offs.push(info.dynstr.len() as u32);
+        info.dynsym_name_offs
+            .push(DynStringOffset::from_usize(info.dynstr.len()));
         let base = split_symver(resolution.globals[global.index()].name).0;
         info.dynstr.extend_from_slice(base);
         info.dynstr.push(0);
@@ -167,7 +168,7 @@ fn insert_participating(
     let mut hashes = Vec::with_capacity(participating.len());
     for &global in participating {
         let name = split_symver(resolution.globals[global.index()].name).0;
-        name_offsets.push(info.dynstr.len() as u32);
+        name_offsets.push(DynStringOffset::from_usize(info.dynstr.len()));
         if cached_hashes {
             hashes.push(dynamic_symbol_hashes(name, hash_style));
         }

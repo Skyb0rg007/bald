@@ -261,7 +261,7 @@ fn check_shared_objects<'link>(
         .into_iter()
         .flat_map(|dynamic| {
             dynamic.needed_off.iter().filter_map(|&offset| {
-                let tail = dynamic.dynstr.get(offset as usize..)?;
+                let tail = dynamic.dynstr.get(offset.index()..)?;
                 let end = tail
                     .iter()
                     .position(|&byte| byte == 0)

@@ -225,7 +225,7 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
                 vn_version: 1,
                 vn_cnt: u16::try_from(vn.auxes.len())
                     .context("ELF version-need aux count exceeds u16")?,
-                vn_file: vn.soname_off,
+                vn_file: vn.soname_off.get(),
                 vn_aux: 16, // Vernaux immediately follows this Verneed
                 vn_next: if last {
                     0
@@ -236,13 +236,13 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
             };
             out[off..off + 16].copy_from_slice(bytemuck::bytes_of(&vn_rec));
             let mut ao = off + 16;
-            for (ai, &(hash, index, name_off)) in vn.auxes.iter().enumerate() {
+            for (ai, requirement) in vn.auxes.iter().enumerate() {
                 let alast = ai + 1 == vn.auxes.len();
                 let aux = Vernaux {
-                    vna_hash: hash,
+                    vna_hash: requirement.hash,
                     vna_flags: 0,
-                    vna_other: index,
-                    vna_name: name_off,
+                    vna_other: requirement.index,
+                    vna_name: requirement.name.get(),
                     vna_next: if alast { 0 } else { 16 },
                 };
                 out[ao..ao + 16].copy_from_slice(bytemuck::bytes_of(&aux));
@@ -290,13 +290,13 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
             out[off..off + 20].copy_from_slice(bytemuck::bytes_of(&vd_rec));
             // Aux 0: this version's own name. Aux 1: the parent version, if any.
             let own_name = Verdaux {
-                vda_name: ver.name_off,
+                vda_name: ver.name_off.get(),
                 vda_next: if ver.parent_name_off.is_some() { 8 } else { 0 },
             };
             out[off + 20..off + 28].copy_from_slice(bytemuck::bytes_of(&own_name));
             if let Some(parent_name) = ver.parent_name_off {
                 let parent = Verdaux {
-                    vda_name: parent_name,
+                    vda_name: parent_name.get(),
                     vda_next: 0,
                 };
                 out[off + 28..off + 36].copy_from_slice(bytemuck::bytes_of(&parent));

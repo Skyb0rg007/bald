@@ -10,7 +10,9 @@ use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SymbolSlot};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement, PltSlotId};
+use bald_layout_types::{
+    CopyAlias, DROPPED, DynStringOffset, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement, PltSlotId,
+};
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
@@ -32,12 +34,12 @@ pub struct DynamicSymbols<'a> {
     pub dynstr_sec: OutputSectionId,
     pub dynstr: &'a [u8],
     pub dynsyms: &'a [GlobalId],
-    pub dynsym_name_offs: &'a [u32],
+    pub dynsym_name_offs: &'a [DynStringOffset],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
     pub copies: &'a [(GlobalId, u64)],
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub canonical_plts: &'a GlobalSet,
-    pub copy_aliases: &'a [(u32, u32, u8, u64)],
+    pub copy_aliases: &'a [CopyAlias],
     pub dynsym_sec: OutputSectionId,
 }
 
@@ -213,7 +215,7 @@ pub fn write_symbols<'link>(
                 ));
         }
         dynsyms.push(Sym {
-            st_name: name_off,
+            st_name: name_off.get(),
             st_info,
             st_other,
             st_shndx: shndx,
@@ -222,20 +224,20 @@ pub fn write_symbols<'link>(
         });
     }
     // DSO-side aliases of copy-relocated symbols, exported at the copy.
-    for &(name_off, copy_idx, sym_type, size) in dynamic.copy_aliases {
-        validate_name_offset(name_off, dynamic.dynstr.len())?;
+    for alias in dynamic.copy_aliases {
+        validate_name_offset(alias.name, dynamic.dynstr.len())?;
         let copy_value = dynamic
             .copies
-            .get(usize::try_from(copy_idx).context("copy index exceeds address space")?)
+            .get(alias.copy.index())
             .context("internal error: dynamic-symbol alias references missing copy")?
             .1;
         dynsyms.push(Sym {
-            st_name: name_off,
-            st_info: (STB_GLOBAL << 4) | sym_type,
+            st_name: alias.name.get(),
+            st_info: (STB_GLOBAL << 4) | alias.sym_type,
             st_other: 0,
             st_shndx: bss_shndx,
             st_value: copy_value,
-            st_size: size,
+            st_size: alias.size,
         });
     }
     let narrowed_dynsyms: Vec<Sym32>;
@@ -357,9 +359,8 @@ fn validate_payload_range(
     Ok(start..end)
 }
 
-fn validate_name_offset(offset: u32, dynstr_len: usize) -> Result<()> {
-    let offset = usize::try_from(offset).context("dynamic string offset exceeds address space")?;
-    if offset >= dynstr_len {
+fn validate_name_offset(offset: DynStringOffset, dynstr_len: usize) -> Result<()> {
+    if offset.index() >= dynstr_len {
         bail!("internal error: dynamic-symbol name extends past .dynstr");
     }
     Ok(())

@@ -5,7 +5,7 @@ use bald_elf::STT_OBJECT;
 use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::DynInfo;
+use bald_layout_types::{CopyAlias, CopyRelocationId, DynInfo, DynStringOffset};
 use bald_resolve_types::Resolution;
 
 use crate::base::dynamic_metadata;
@@ -44,15 +44,19 @@ pub(super) fn build_copy_aliases<'link>(
             {
                 continue;
             }
-            let offset = info.dynstr.len() as u32;
+            let offset = DynStringOffset::from_usize(info.dynstr.len());
             if cache_hashes {
                 info.dynsym_hashes
                     .push(dynamic_symbol_hashes(name, hash_style));
             }
             info.dynstr.extend_from_slice(name);
             info.dynstr.push(0);
-            info.copy_aliases
-                .push((offset, copy_index as u32, symbol.sym_type, symbol.size));
+            info.copy_aliases.push(CopyAlias {
+                name: offset,
+                copy: CopyRelocationId::from_usize(copy_index),
+                sym_type: symbol.sym_type,
+                size: symbol.size,
+            });
             versions.push(symbol.version.map(|version| (dso, version)));
         }
     }
