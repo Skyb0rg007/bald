@@ -1,6 +1,6 @@
 //! Support phases for Mach-O relocatable output.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
@@ -12,7 +12,7 @@ use bald_macho::{
     X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
     to_name16,
 };
-use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, align_up};
+use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE};
 use bald_macho_ids::{InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 
@@ -45,18 +45,26 @@ impl Strtab {
             map: FxHashMap::default(),
         }
     }
-    pub fn intern(&mut self, name: &[u8]) -> u32 {
+    pub fn intern(&mut self, name: &[u8]) -> Result<u32> {
         if name.is_empty() {
-            return 0;
+            return Ok(0);
         }
         if let Some(&off) = self.map.get(name) {
-            return off;
+            return Ok(off);
         }
-        let off = self.bytes.len() as u32;
+        let off =
+            u32::try_from(self.bytes.len()).context("Mach-O -r string table exceeds 4 GiB")?;
+        let new_len = self
+            .bytes
+            .len()
+            .checked_add(name.len())
+            .and_then(|size| size.checked_add(1))
+            .context("Mach-O -r string-table size exceeds usize")?;
+        u32::try_from(new_len).context("Mach-O -r string table exceeds 4 GiB")?;
         self.bytes.extend_from_slice(name);
         self.bytes.push(0);
         self.map.insert(name.to_vec(), off);
-        off
+        Ok(off)
     }
 }
 
@@ -97,8 +105,15 @@ pub fn is_subtractor(arch: Arch, rtype: u8) -> bool {
 /// Name of the symbol an `N_INDR` entry aliases: its `n_value` is a string
 /// table offset, not an address.
 pub fn indr_target<'a>(obj: &'a MachoObject, sym: &Nlist64) -> &'a [u8] {
-    let base = obj.strtab_off + sym.n_value as usize;
-    let end = obj.strtab_off + obj.strtab_len;
+    let Some(base) = usize::try_from(sym.n_value)
+        .ok()
+        .and_then(|value| obj.strtab_off.checked_add(value))
+    else {
+        return b"";
+    };
+    let Some(end) = obj.strtab_off.checked_add(obj.strtab_len) else {
+        return b"";
+    };
     if sym.n_value == 0 || base >= end {
         return b"";
     }
@@ -112,7 +127,7 @@ pub fn append_debug_map(
     strtab: &mut Strtab,
     syms: &mut Vec<Nlist64>,
     located: impl Fn(usize, usize, &Nlist64) -> Option<(u8, u64)>,
-) {
+) -> Result<()> {
     // --- The debug map, first of all. --------------------------------------
     //
     // Dropping the `__DWARF` sections above is only half of what ld64 does,
@@ -152,7 +167,7 @@ pub fn append_debug_map(
             None => ("", src.as_str()),
         };
         if !dir.is_empty() {
-            let strx = strtab.intern(dir.as_bytes());
+            let strx = strtab.intern(dir.as_bytes())?;
             syms.push(Nlist64 {
                 n_strx: strx,
                 n_type: N_SO,
@@ -161,7 +176,7 @@ pub fn append_debug_map(
                 n_value: 0,
             });
         }
-        let strx = strtab.intern(base.as_bytes());
+        let strx = strtab.intern(base.as_bytes())?;
         syms.push(Nlist64 {
             n_strx: strx,
             n_type: N_SO,
@@ -176,7 +191,7 @@ pub fn append_debug_map(
             || bald_macho_debug::oso_path(&obj.name),
             |cwd| bald_macho_debug::oso_path_from_cwd(&obj.name, cwd),
         );
-        let strx = strtab.intern(oso.as_bytes());
+        let strx = strtab.intern(oso.as_bytes())?;
         syms.push(Nlist64 {
             n_strx: strx,
             n_type: N_OSO,
@@ -219,12 +234,13 @@ pub fn append_debug_map(
                 let Some((n_sect, addr)) = located(oi, syi, sym) else {
                     continue;
                 };
-                let name = strtab.intern(obj.sym_name(sym));
+                let name = strtab.intern(obj.sym_name(sym))?;
                 if is_code {
-                    let end = group
-                        .get(k + 1)
-                        .map(|&(v, _)| v)
-                        .unwrap_or(in_sec.addr + in_sec.size);
+                    let section_end = in_sec
+                        .addr
+                        .checked_add(in_sec.size)
+                        .context("Mach-O -r debug-map section end exceeds u64")?;
+                    let end = group.get(k + 1).map(|&(v, _)| v).unwrap_or(section_end);
                     // N_BNSYM/N_ENSYM bracket the pair, both carrying the
                     // function's ADDRESS (not its end — that is what ld64
                     // writes). They are not decoration: ld64's own reader
@@ -278,6 +294,7 @@ pub fn append_debug_map(
             n_value: 0,
         });
     }
+    Ok(())
 }
 
 pub struct OutputSpec<'a> {
@@ -291,6 +308,30 @@ pub struct OutputSpec<'a> {
     pub vmsize: u64,
     pub syms: &'a [Nlist64],
     pub strtab: &'a Strtab,
+}
+
+fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value & !(alignment - 1))
+        .with_context(|| format!("Mach-O -r {what} overflows while aligning"))
+}
+
+fn linker_option_size(option: &[String]) -> Result<u32> {
+    let strings = option.iter().try_fold(0usize, |total, value| {
+        total
+            .checked_add(value.len())
+            .and_then(|size| size.checked_add(1))
+            .context("Mach-O -r linker-option strings exceed usize")
+    })?;
+    let strings = u32::try_from(strings).context("Mach-O -r linker-option strings exceed u32")?;
+    let unaligned = 12u32
+        .checked_add(strings)
+        .context("Mach-O -r linker-option command exceeds u32")?;
+    unaligned
+        .checked_add(7)
+        .map(|size| size & !7)
+        .context("Mach-O -r linker-option command exceeds u32")
 }
 
 pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
@@ -323,47 +364,107 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             }
         }
     }
-    let linker_option_size = |opt: &[String]| -> u32 {
-        let strings: usize = opt.iter().map(|s| s.len() + 1).sum();
-        bald_macho_core::align_u32(12 + strings as u32, 8)
-    };
+    let section_count = u32::try_from(out.len()).context("Mach-O -r section count exceeds u32")?;
+    let seg_cmd_size = section_count
+        .checked_mul(80)
+        .and_then(|size| size.checked_add(72))
+        .context("Mach-O -r segment command size exceeds u32")?;
+    let lo_size = linker_options.iter().try_fold(0u32, |total, option| {
+        total
+            .checked_add(linker_option_size(option)?)
+            .context("Mach-O -r linker-option commands exceed u32")
+    })?;
+    let sizeofcmds = [
+        seg_cmd_size,
+        BUILD_VERSION_CMD_SIZE,
+        SYMTAB_CMD_SIZE,
+        lo_size,
+    ]
+    .into_iter()
+    .try_fold(0u32, |total, size| {
+        total
+            .checked_add(size)
+            .context("Mach-O -r load-command region exceeds u32")
+    })?;
+    let linker_option_count = u32::try_from(linker_options.len())
+        .context("Mach-O -r linker-option command count exceeds u32")?;
+    let ncmds = 3u32
+        .checked_add(linker_option_count)
+        .context("Mach-O -r load-command count exceeds u32")?;
 
-    let seg_cmd_size = 72 + 80 * out.len() as u32;
-    let lo_size: u32 = linker_options.iter().map(|o| linker_option_size(o)).sum();
-    let sizeofcmds = seg_cmd_size + BUILD_VERSION_CMD_SIZE + SYMTAB_CMD_SIZE + lo_size;
-    let ncmds = 3 + linker_options.len() as u32;
-
-    let header_end = 32 + sizeofcmds as u64;
-    let data_start = align_up(header_end, 1u64 << max_align);
+    let header_end = 32u64
+        .checked_add(u64::from(sizeofcmds))
+        .context("Mach-O -r header size exceeds u64")?;
+    let alignment = 1u64
+        .checked_shl(max_align)
+        .context("Mach-O -r maximum alignment exponent is too large")?;
+    let data_start = checked_align_up(header_end, alignment, "data start")?;
     for &i in order {
-        if !out[i.index()].zerofill {
-            let off = data_start + out[i.index()].addr;
-            out[i.index()].offset = u32::try_from(off).map_err(|_| {
+        let section = out.get_mut(i.index()).with_context(|| {
+            format!(
+                "Mach-O -r order references missing output section {}",
+                i.index()
+            )
+        })?;
+        if !section.zerofill {
+            let offset = data_start
+                .checked_add(section.addr)
+                .context("Mach-O -r section file offset exceeds u64")?;
+            section.offset = u32::try_from(offset).map_err(|_| {
                 anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets")
             })?;
         }
     }
-    let mut cursor = data_start + filesize;
-    cursor = align_up(cursor, 8);
+    let mut cursor = data_start
+        .checked_add(filesize)
+        .context("Mach-O -r section data end exceeds u64")?;
+    cursor = checked_align_up(cursor, 8, "relocation table start")?;
     let mut reloff = vec![0u32; out.len()];
+    let mut reloc_counts = vec![0u32; out.len()];
     for &i in order {
-        if out[i.index()].relocs.is_empty() {
+        let section = out.get(i.index()).with_context(|| {
+            format!(
+                "Mach-O -r order references missing output section {}",
+                i.index()
+            )
+        })?;
+        if section.relocs.is_empty() {
             continue;
         }
         reloff[i.index()] = u32::try_from(cursor).map_err(|_| {
             anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets")
         })?;
-        cursor += out[i.index()].relocs.len() as u64 * 8;
+        let count = u32::try_from(section.relocs.len())
+            .context("Mach-O -r section relocation count exceeds u32")?;
+        reloc_counts[i.index()] = count;
+        cursor = cursor
+            .checked_add(
+                u64::from(count)
+                    .checked_mul(8)
+                    .context("Mach-O -r relocation table size exceeds u64")?,
+            )
+            .context("Mach-O -r relocation tables exceed u64")?;
     }
-    let symoff = align_up(cursor, 8);
-    let stroff = symoff + syms.len() as u64 * 16;
-    let total = stroff + strtab.bytes.len() as u64;
+    let symoff = checked_align_up(cursor, 8, "symbol table start")?;
+    let symbol_count = u32::try_from(syms.len()).context("Mach-O -r symbol count exceeds u32")?;
+    let symbol_bytes = u64::from(symbol_count)
+        .checked_mul(16)
+        .context("Mach-O -r symbol table size exceeds u64")?;
+    let stroff = symoff
+        .checked_add(symbol_bytes)
+        .context("Mach-O -r string-table offset exceeds u64")?;
+    let string_size =
+        u32::try_from(strtab.bytes.len()).context("Mach-O -r string table exceeds 4 GiB")?;
+    let total = stroff
+        .checked_add(u64::from(string_size))
+        .context("Mach-O -r output size exceeds u64")?;
     let symoff = u32::try_from(symoff)
         .map_err(|_| anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets"))?;
     let stroff = u32::try_from(stroff)
         .map_err(|_| anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets"))?;
 
-    let mut buf = vec![0u8; total as usize];
+    let total = usize::try_from(total).context("Mach-O -r output exceeds addressable memory")?;
+    let mut buf = vec![0u8; total];
 
     // Header. MH_SUBSECTIONS_VIA_SYMBOLS is a promise about every byte of the
     // output, so it survives only if every input made it.
@@ -376,7 +477,10 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         cputype: arch.cputype(),
         // Preserved, not recomputed: arm64e is a different pointer ABI from
         // arm64 and the distinction lives only in this field.
-        cpusubtype: objects[0].cpusubtype,
+        cpusubtype: objects
+            .first()
+            .context("cannot build Mach-O -r output without an input object")?
+            .cpusubtype,
         filetype: MH_OBJECT,
         ncmds,
         sizeofcmds,
@@ -401,7 +505,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         filesize,
         maxprot: VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE,
         initprot: VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE,
-        nsects: out.len() as u32,
+        nsects: section_count,
         flags: 0,
     };
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&seg));
@@ -415,7 +519,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             offset: s.offset,
             align: s.align_pow2,
             reloff: reloff[i.index()],
-            nreloc: s.relocs.len() as u32,
+            nreloc: reloc_counts[i.index()],
             flags: s.flags,
             // reserved1/2 index the indirect symbol table for stub and
             // pointer sections. A relocatable object has no such tables, and
@@ -439,25 +543,29 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&bv));
 
     for opt in &linker_options {
-        let cmdsize = linker_option_size(opt);
+        let cmdsize = linker_option_size(opt)?;
         bald_macho_core::put(&mut buf, &mut off, &LC_LINKER_OPTION.to_le_bytes());
         bald_macho_core::put(&mut buf, &mut off, &cmdsize.to_le_bytes());
-        bald_macho_core::put(&mut buf, &mut off, &(opt.len() as u32).to_le_bytes());
+        let option_count =
+            u32::try_from(opt.len()).context("Mach-O -r linker-option count exceeds u32")?;
+        bald_macho_core::put(&mut buf, &mut off, &option_count.to_le_bytes());
         let start = off;
         for s in opt {
             bald_macho_core::put(&mut buf, &mut off, s.as_bytes());
             bald_macho_core::put(&mut buf, &mut off, &[0]);
         }
-        off = start + (cmdsize as usize - 12);
+        off = start
+            .checked_add(cmdsize as usize - 12)
+            .context("Mach-O -r linker-option output range exceeds usize")?;
     }
 
     let symtab = SymtabCommand {
         cmd: LC_SYMTAB,
         cmdsize: SYMTAB_CMD_SIZE,
         symoff,
-        nsyms: syms.len() as u32,
+        nsyms: symbol_count,
         stroff,
-        strsize: strtab.bytes.len() as u32,
+        strsize: string_size,
     };
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&symtab));
     debug_assert_eq!(off, 32 + sizeofcmds as usize);
@@ -466,21 +574,64 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     for &i in order {
         let s = &out[i.index()];
         if !s.zerofill {
-            let o = s.offset as usize;
-            buf[o..o + s.bytes.len()].copy_from_slice(&s.bytes);
+            let start = s.offset as usize;
+            let end = start
+                .checked_add(s.bytes.len())
+                .context("Mach-O -r section output range exceeds usize")?;
+            buf.get_mut(start..end)
+                .context("Mach-O -r section output range exceeds the file")?
+                .copy_from_slice(&s.bytes);
         }
         // Written outside the zerofill check: a zerofill section holds no
         // bytes but its `nreloc`/`reloff` were still counted above, so
         // skipping it here would leave a header pointing at zeros.
         if !s.relocs.is_empty() {
-            let r = reloff[i.index()] as usize;
+            let start = reloff[i.index()] as usize;
             let bytes: &[u8] = bytemuck::cast_slice(&s.relocs);
-            buf[r..r + bytes.len()].copy_from_slice(bytes);
+            let end = start
+                .checked_add(bytes.len())
+                .context("Mach-O -r relocation output range exceeds usize")?;
+            buf.get_mut(start..end)
+                .context("Mach-O -r relocation output range exceeds the file")?
+                .copy_from_slice(bytes);
         }
     }
     let sym_bytes: &[u8] = bytemuck::cast_slice(syms);
-    buf[symoff as usize..symoff as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
-    buf[stroff as usize..stroff as usize + strtab.bytes.len()].copy_from_slice(&strtab.bytes);
+    let symbol_start = symoff as usize;
+    let symbol_end = symbol_start
+        .checked_add(sym_bytes.len())
+        .context("Mach-O -r symbol output range exceeds usize")?;
+    buf.get_mut(symbol_start..symbol_end)
+        .context("Mach-O -r symbol output range exceeds the file")?
+        .copy_from_slice(sym_bytes);
+    let string_start = stroff as usize;
+    let string_end = string_start
+        .checked_add(strtab.bytes.len())
+        .context("Mach-O -r string output range exceeds usize")?;
+    buf.get_mut(string_start..string_end)
+        .context("Mach-O -r string output range exceeds the file")?
+        .copy_from_slice(&strtab.bytes);
 
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relocatable_string_table_interns_without_duplicate_bytes() {
+        let mut strings = Strtab::new();
+        assert_eq!(strings.intern(b"alpha").unwrap(), 1);
+        assert_eq!(strings.intern(b"beta").unwrap(), 7);
+        assert_eq!(strings.intern(b"alpha").unwrap(), 1);
+        assert_eq!(&strings.bytes, b"\0alpha\0beta\0");
+    }
+
+    #[test]
+    fn relocatable_command_sizes_are_checked_and_aligned() {
+        assert_eq!(linker_option_size(&["-lswiftCore".into()]).unwrap(), 24);
+        assert_eq!(checked_align_up(0x1001, 0x1000, "test").unwrap(), 0x2000);
+        assert!(checked_align_up(u64::MAX, 0x1000, "test").is_err());
+    }
 }

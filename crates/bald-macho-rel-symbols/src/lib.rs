@@ -1,6 +1,6 @@
 //! External-symbol merging and output symbol-table construction for Mach-O -r.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
@@ -128,7 +128,7 @@ pub struct SymbolPlan {
     pub sym_map: RaggedTable<Option<OutputSymbolId>>,
 }
 
-pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
+pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
     let SymbolInputs {
         objects,
         merged,
@@ -176,7 +176,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
         ))
     };
 
-    append_debug_map(objects, &mut strtab, &mut syms, located);
+    append_debug_map(objects, &mut strtab, &mut syms, located)?;
 
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sym) in obj.symbols.iter().enumerate() {
@@ -188,7 +188,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 continue;
             }
             let mut n = *sym;
-            n.n_strx = strtab.intern(obj.sym_name(sym));
+            n.n_strx = strtab.intern(obj.sym_name(sym))?;
             n.n_desc &= !N_WEAK_REF;
             match sym.n_type_field() {
                 N_SECT => {
@@ -203,7 +203,10 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 // (N_INDR without N_EXT) has no meaning to a later link.
                 _ => continue,
             }
-            sym_map[oi][si] = Some(OutputSymbolId::from_index(syms.len()));
+            sym_map[oi][si] = Some(
+                OutputSymbolId::try_from_index(syms.len())
+                    .context("Mach-O -r output symbol count exceeds u32")?,
+            );
             syms.push(n);
         }
     }
@@ -226,7 +229,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
             continue;
         };
         syms.push(Nlist64 {
-            n_strx: strtab.intern(objects[oi].sym_name(sym)),
+            n_strx: strtab.intern(objects[oi].sym_name(sym))?,
             // Local, and never dead-strip-exempt: the whole point is that a
             // final link may drop it.
             n_type: N_SECT,
@@ -238,7 +241,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
 
     let first_global = syms.len();
     for g in globals.iter() {
-        let strx = strtab.intern(&g.name);
+        let strx = strtab.intern(&g.name)?;
         let n = match g.def {
             Some(symbol_id) => {
                 let oi = symbol_id.object().index();
@@ -266,7 +269,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                         // into the merged table at random.
                         let target = indr_target(&objects[oi], sym);
                         n.n_sect = 0;
-                        n.n_value = strtab.intern(target) as u64;
+                        n.n_value = u64::from(strtab.intern(target)?);
                     }
                     _ => {
                         n.n_sect = 0;
@@ -307,14 +310,20 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 continue;
             }
             if let Some(&gi) = global_of.get(name) {
-                sym_map[oi][si] = Some(OutputSymbolId::from_index(first_global + gi.index()));
+                let output_index = first_global
+                    .checked_add(gi.index())
+                    .context("Mach-O -r output symbol index exceeds usize")?;
+                sym_map[oi][si] = Some(
+                    OutputSymbolId::try_from_index(output_index)
+                        .context("Mach-O -r output symbol count exceeds u32")?,
+                );
             }
         }
     }
 
-    SymbolPlan {
+    Ok(SymbolPlan {
         strtab,
         syms,
         sym_map,
-    }
+    })
 }

@@ -96,7 +96,7 @@ pub fn build(objects: &mut [MachoObject], platform_version: (u32, u32, u32)) -> 
         out: &layout.out,
         out_number: &layout.out_number,
         carve: &live.carved_records,
-    });
+    })?;
     relocations::rewrite(
         objects,
         arch,
