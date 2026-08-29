@@ -5,13 +5,8 @@
 
 mod ordering;
 
-#[cfg(test)]
-use std::hash::Hasher;
-
 use anyhow::Result;
 use rustc_hash::FxHashMap;
-#[cfg(test)]
-use rustc_hash::FxHasher;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
@@ -29,8 +24,6 @@ use bald_layout_bin_merge_core::{
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
-#[cfg(test)]
-use bald_layout_bin_merge_scan::scan_merge_string_hash;
 #[cfg(test)]
 use bald_layout_bin_names::{output_name, output_name_from};
 use bald_layout_bin_script::replay_script_section;
@@ -489,24 +482,6 @@ mod tests {
                 });
                 other[pos] ^= 1;
             }
-        }
-    }
-
-    #[test]
-    fn fused_merge_string_scan_matches_fxhasher() {
-        for len in 1..=1024 {
-            let mut data: Vec<u8> = (0..len)
-                .map(|i| ((i * 37 + len * 11) % 255 + 1) as u8)
-                .collect();
-            data[len - 1] = 0;
-            data.extend((0..65).map(|i| (i % 255 + 1) as u8));
-            data.push(0);
-
-            let (got_len, got_hash) = scan_merge_string_hash(&data);
-            let mut expected = FxHasher::default();
-            expected.write(&data[..len]);
-            assert_eq!(got_len, len, "length {len}");
-            assert_eq!(got_hash, expected.finish(), "length {len}");
         }
     }
 }

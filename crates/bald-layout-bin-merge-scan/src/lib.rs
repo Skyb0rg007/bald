@@ -247,6 +247,25 @@ const FX_MERGE_SEED2: u64 = 0x1319_8a2e_0370_7344;
 #[cfg(target_pointer_width = "64")]
 const FX_MERGE_ZERO_GUARD: u64 = 0xa409_3822_299f_31d0;
 
+/// A non-empty SHF_STRINGS byte range whose final byte is NUL.
+///
+/// Proving this once lets every fragment scan use the mandatory final NUL as
+/// its sentinel without carrying a panic or a redundant error branch.
+#[derive(Clone, Copy)]
+struct MergeStringData<'a>(&'a [u8]);
+
+impl<'a> MergeStringData<'a> {
+    #[inline(never)]
+    fn new(data: &'a [u8]) -> Option<Self> {
+        (data.last() == Some(&0)).then_some(Self(data))
+    }
+
+    #[inline]
+    fn bytes(self) -> &'a [u8] {
+        self.0
+    }
+}
+
 #[cfg(target_pointer_width = "64")]
 #[inline]
 fn merge_hash_mix(x: u64, y: u64) -> u64 {
@@ -342,9 +361,13 @@ fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -
 }
 
 /// Length (including the first NUL) and FxHash of that exact string.
+///
+/// # Safety
+///
+/// `data` must be non-empty and end in NUL.
 #[cfg(target_pointer_width = "64")]
 #[inline]
-pub fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
+unsafe fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
     let mut s0 = FX_MERGE_SEED1;
     let mut s1 = FX_MERGE_SEED2;
     let mut pos = 0usize;
@@ -393,25 +416,21 @@ pub fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
         pos += 16;
     }
 
-    let rel = data[pos..]
-        .iter()
-        .position(|&b| b == 0)
-        .expect("validated SHF_STRINGS section must end in NUL");
+    // SAFETY: MergeStringData guarantees that the final byte is a NUL, and
+    // the loops above leave `pos` at or before that byte.
+    let rel = unsafe { data[pos..].iter().position(|&b| b == 0).unwrap_unchecked() };
     let len = pos + rel + 1;
     (len, finish_merge_string_hash(data, len, s0, s1))
 }
 
 #[cfg(not(target_pointer_width = "64"))]
 #[inline]
-pub fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
+unsafe fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
     // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
     // fallback exists for non-64-bit targets, and carrying a dependency for
     // it alone is not worth it.
-    let len = data
-        .iter()
-        .position(|&b| b == 0)
-        .expect("validated SHF_STRINGS section must end in NUL")
-        + 1;
+    // SAFETY: MergeStringData guarantees that this iterator contains a NUL.
+    let len = unsafe { data.iter().position(|&b| b == 0).unwrap_unchecked() } + 1;
     let mut h = FxHasher::default();
     h.write(&data[..len]);
     (len, h.finish())
@@ -443,6 +462,13 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Arena-backed, counted up front (a SIMD NUL count for strings,
     // arithmetic otherwise): no Vec per merge section.
     if shdr.sh_flags & SHF_STRINGS != 0 {
+        let Some(strings) = MergeStringData::new(data) else {
+            bail!(
+                "{}: SHF_STRINGS merge section is not NUL-terminated",
+                obj.name
+            );
+        };
+        debug_assert!(std::ptr::eq(strings.bytes(), data));
         // is_mergeable validated the trailing NUL. Tiny sections (every
         // object's `.comment`) use a plain byte loop: setting up the fused
         // word scanner costs more than the whole section. Larger ones
@@ -471,7 +497,10 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         } else {
             while start < data.len() {
-                let (len, h) = scan_merge_string_hash(&data[start..]);
+                // SAFETY: `strings` proved the final sentinel once for this
+                // section, and every suffix of `data` retains it. Keep the
+                // slice expression direct: this loop runs once per fragment.
+                let (len, h) = unsafe { scan_merge_string_hash(&data[start..]) };
                 v.push(FragStage { h, len: len as u32 });
                 counts[shard_of::<SHARDS>(h)] += 1;
                 start += len;
@@ -797,5 +826,37 @@ pub fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
         entsize == 1 && data.last() == Some(&0)
     } else {
         (data.len() as u64).is_multiple_of(entsize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fused_merge_string_scan_matches_fxhasher() {
+        for len in 1..=1024 {
+            let mut data: Vec<u8> = (0..len)
+                .map(|i| ((i * 37 + len * 11) % 255 + 1) as u8)
+                .collect();
+            data[len - 1] = 0;
+            data.extend((0..65).map(|i| (i % 255 + 1) as u8));
+            data.push(0);
+
+            let validated = MergeStringData::new(&data).unwrap();
+            // SAFETY: the checked wrapper proves the scanner's sentinel.
+            let (got_len, got_hash) = unsafe { scan_merge_string_hash(validated.bytes()) };
+            let mut expected = FxHasher::default();
+            expected.write(&data[..len]);
+            assert_eq!(got_len, len, "length {len}");
+            assert_eq!(got_hash, expected.finish(), "length {len}");
+        }
+    }
+
+    #[test]
+    fn merge_string_data_requires_a_final_nul() {
+        assert!(MergeStringData::new(b"").is_none());
+        assert!(MergeStringData::new(b"unterminated").is_none());
+        assert!(MergeStringData::new(b"terminated\0").is_some());
     }
 }
