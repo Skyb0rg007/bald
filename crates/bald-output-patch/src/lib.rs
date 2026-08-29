@@ -11,7 +11,9 @@ use bald_elf::{
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
-use bald_output_patch_validate::{patched_exec_ranges, validate_patch_plan};
+use bald_output_patch_validate::{
+    ValidatedPatchOperation, ValidatedWrite, patched_exec_ranges, validate_patch_plan,
+};
 
 #[derive(Clone, Copy)]
 pub struct DynamicHeaderSections {
@@ -372,7 +374,7 @@ pub fn patch_output(
     // supposed to be identical to. The output's own section headers say
     // which ranges are executable.
     let (arch, exec_ranges) = patched_exec_ranges(&map)?;
-    let build_id_range = validate_patch_plan(&map, plan)?;
+    let validated = validate_patch_plan(&map, plan)?;
     // Validation failure falls back to a full link without touching the old
     // output. Record ownership only once this path is committed to mutation.
     output_transaction.track_opened(path, &file)?;
@@ -386,133 +388,38 @@ pub fn patch_output(
             map[from..to].fill(0);
         }
     };
-    use bald_input_cache_patch::PatchMode;
-    for pf in &plan.files {
-        for sec in &pf.secs {
-            match &sec.mode {
-                PatchMode::Window { windows, zero_to } => {
-                    let Some(off) = sec
-                        .out_off
-                        .map(|offset| usize::try_from(offset).expect("prevalidated patch offset"))
-                    else {
-                        continue; // drift in a section the output does not contain
-                    };
-                    let size = usize::try_from(sec.size).expect("prevalidated patch size");
-                    let zero_to = usize::try_from(*zero_to).expect("prevalidated patch slot size");
-                    let saved: Vec<(usize, Vec<u8>)> = windows
-                        .iter()
-                        .map(|&(lo, hi)| (lo, map[off + lo..off + hi].to_vec()))
-                        .collect();
-                    map[off..off + size].copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
-                    for (lo, bytes) in saved {
-                        map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
-                    }
-                    if zero_to > size {
-                        refill(&mut map, off + size, off + zero_to);
-                    }
+    let (operations, build_id_range) = validated.into_parts();
+    for operation in &operations {
+        match operation {
+            ValidatedPatchOperation::Window(patch) => {
+                let saved: Vec<_> = patch
+                    .windows()
+                    .iter()
+                    .map(|&range| (range, map[range.as_range()].to_vec()))
+                    .collect();
+                map[patch.output().as_range()].copy_from_slice(patch.input());
+                for (range, bytes) in saved {
+                    map[range.as_range()].copy_from_slice(&bytes);
                 }
-                PatchMode::FieldWrites { writes } => {
-                    for &(off, val, width) in writes {
-                        let o = usize::try_from(off).expect("prevalidated field-repair offset");
-                        let w = usize::from(width);
-                        map[o..o + w].copy_from_slice(&val.to_le_bytes()[..w]);
-                    }
-                }
-                PatchMode::Resize {
-                    new_size,
-                    slot,
-                    transplants,
-                    ..
-                } => {
-                    let Some(off) = sec
-                        .out_off
-                        .map(|offset| usize::try_from(offset).expect("prevalidated patch offset"))
-                    else {
-                        continue; // drift in a section the output does not contain
-                    };
-                    let new_size = usize::try_from(*new_size).expect("prevalidated new patch size");
-                    let slot = usize::try_from(*slot).expect("prevalidated patch slot size");
-                    // Recover every relocation's applied value from its OLD
-                    // output position BEFORE overwriting, then place it at
-                    // the new position: PC-relative stored values shift by
-                    // exactly (old_off - new_off) — same section base on
-                    // both sides — and absolute values copy verbatim. The
-                    // shifted value is range-rechecked; failure aborts the
-                    // patch and the caller runs the full link. The planner
-                    // has already reduced target relocation numbers to raw
-                    // integer semantics; instruction relocations never get
-                    // here.
-                    use bald_input_cache_patch::PatchReloc;
-                    let mut writes: Vec<(usize, u64, u32)> = Vec::with_capacity(transplants.len());
-                    for &(old_off, new_off, kind) in transplants {
-                        let delta = i64::from(old_off) - i64::from(new_off);
-                        let old_offset =
-                            usize::try_from(old_off).expect("prevalidated old transplant offset");
-                        let new_offset =
-                            usize::try_from(new_off).expect("prevalidated new transplant offset");
-                        let (v, width): (u64, u32) = match kind {
-                            PatchReloc::Pc(2) => {
-                                let old = i16::from_le_bytes(
-                                    map[off + old_offset..off + old_offset + 2]
-                                        .try_into()
-                                        .expect("prevalidated PC16 transplant"),
-                                );
-                                let old = i64::from(old);
-                                let adj = old + delta;
-                                let adj = i16::try_from(adj)
-                                    .expect("prevalidated transplanted PC16 value");
-                                (u64::from(adj.cast_unsigned()), 2)
-                            }
-                            PatchReloc::Pc(4) => {
-                                let old = i32::from_le_bytes(
-                                    map[off + old_offset..off + old_offset + 4]
-                                        .try_into()
-                                        .expect("prevalidated PC32 transplant"),
-                                );
-                                let old = i64::from(old);
-                                let adj = old + delta;
-                                let adj = i32::try_from(adj)
-                                    .expect("prevalidated transplanted PC32 value");
-                                (u64::from(adj.cast_unsigned()), 4)
-                            }
-                            PatchReloc::Pc(8) => {
-                                let old = i64::from_le_bytes(
-                                    map[off + old_offset..off + old_offset + 8]
-                                        .try_into()
-                                        .expect("prevalidated PC64 transplant"),
-                                );
-                                (old.wrapping_add(delta).cast_unsigned(), 8)
-                            }
-                            PatchReloc::Abs(width @ (2 | 4 | 8)) => {
-                                let width_usize = usize::from(width);
-                                let mut bytes = [0u8; 8];
-                                let start = off + old_offset;
-                                bytes[..width_usize].copy_from_slice(
-                                    map.get(start..start + width_usize)
-                                        .expect("prevalidated absolute transplant"),
-                                );
-                                (u64::from_le_bytes(bytes), u32::from(width))
-                            }
-                            _ => unreachable!("prevalidated relocation transplant width"),
-                        };
-                        writes.push((off + new_offset, v, width));
-                    }
-                    map[off..off + new_size]
-                        .copy_from_slice(&pf.data[sec.src_off..sec.src_off + new_size]);
-                    refill(&mut map, off + new_size, off + slot);
-                    for (pos, v, width) in writes {
-                        let width = usize::try_from(width).expect("prevalidated transplant width");
-                        map[pos..pos + width].copy_from_slice(&v.to_le_bytes()[..width]);
-                    }
+                refill(&mut map, patch.output().end(), patch.slot().end());
+            }
+            ValidatedPatchOperation::FieldWrite(write) => {
+                apply_validated_write(&mut map, write);
+            }
+            ValidatedPatchOperation::Resize(patch) => {
+                map[patch.output().as_range()].copy_from_slice(patch.input());
+                refill(&mut map, patch.output().end(), patch.slot().end());
+                for write in patch.writes() {
+                    apply_validated_write(&mut map, write);
                 }
             }
         }
     }
     if let Some(range) = build_id_range {
-        map[range.clone()].fill(0);
+        map[range.as_range()].fill(0);
         let digest = build_id_digest(&map);
         let len = range.len();
-        map[range].copy_from_slice(&digest[..len]);
+        map[range.as_range()].copy_from_slice(&digest[..len]);
     }
     // No flush: the page cache is coherent for any subsequent reader and
     // the kernel writes dirty pages back on its own — the same policy as
@@ -528,6 +435,11 @@ pub fn patch_output(
             )
         })?;
     Ok(())
+}
+
+#[inline]
+fn apply_validated_write(map: &mut [u8], write: &ValidatedWrite) {
+    map[write.output().as_range()].copy_from_slice(write.bytes());
 }
 
 /// A build-id needs stable, well-distributed change detection, not password

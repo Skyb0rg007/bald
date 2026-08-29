@@ -76,13 +76,142 @@ pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
     Ok((arch, ranges))
 }
 
-pub fn validate_patch_plan(
+/// Native output bounds proven against the mapped file used for patching.
+#[derive(Clone, Copy)]
+pub struct ValidatedRange {
+    start: usize,
+    end: usize,
+}
+
+impl ValidatedRange {
+    #[inline]
+    pub const fn start(self) -> usize {
+        self.start
+    }
+
+    #[inline]
+    pub const fn end(self) -> usize {
+        self.end
+    }
+
+    #[inline]
+    pub const fn len(self) -> usize {
+        self.end - self.start
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+
+    #[inline]
+    pub fn as_range(self) -> Range<usize> {
+        self.start..self.end
+    }
+}
+
+pub struct ValidatedWindowPatch<'a> {
+    output: ValidatedRange,
+    input: &'a [u8],
+    windows: Vec<ValidatedRange>,
+    slot: ValidatedRange,
+}
+
+impl<'a> ValidatedWindowPatch<'a> {
+    #[inline]
+    pub const fn output(&self) -> ValidatedRange {
+        self.output
+    }
+
+    #[inline]
+    pub const fn input(&self) -> &'a [u8] {
+        self.input
+    }
+
+    #[inline]
+    pub fn windows(&self) -> &[ValidatedRange] {
+        &self.windows
+    }
+
+    #[inline]
+    pub const fn slot(&self) -> ValidatedRange {
+        self.slot
+    }
+}
+
+pub struct ValidatedWrite {
+    output: ValidatedRange,
+    bytes: [u8; 8],
+}
+
+impl ValidatedWrite {
+    #[inline]
+    pub const fn output(&self) -> ValidatedRange {
+        self.output
+    }
+
+    #[inline]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.output.len()]
+    }
+}
+
+pub struct ValidatedResizePatch<'a> {
+    output: ValidatedRange,
+    input: &'a [u8],
+    slot: ValidatedRange,
+    writes: Vec<ValidatedWrite>,
+}
+
+impl<'a> ValidatedResizePatch<'a> {
+    #[inline]
+    pub const fn output(&self) -> ValidatedRange {
+        self.output
+    }
+
+    #[inline]
+    pub const fn input(&self) -> &'a [u8] {
+        self.input
+    }
+
+    #[inline]
+    pub const fn slot(&self) -> ValidatedRange {
+        self.slot
+    }
+
+    #[inline]
+    pub fn writes(&self) -> &[ValidatedWrite] {
+        &self.writes
+    }
+}
+
+pub enum ValidatedPatchOperation<'a> {
+    Window(ValidatedWindowPatch<'a>),
+    FieldWrite(ValidatedWrite),
+    Resize(ValidatedResizePatch<'a>),
+}
+
+/// A patch program whose ranges, widths and relocation semantics have all
+/// been checked before the output is opened for mutation.
+pub struct ValidatedPatchPlan<'a> {
+    operations: Vec<ValidatedPatchOperation<'a>>,
+    build_id: Option<ValidatedRange>,
+}
+
+impl<'a> ValidatedPatchPlan<'a> {
+    pub fn into_parts(self) -> (Vec<ValidatedPatchOperation<'a>>, Option<ValidatedRange>) {
+        (self.operations, self.build_id)
+    }
+}
+
+pub fn validate_patch_plan<'a>(
     map: &[u8],
-    plan: &bald_input_cache_patch::PatchPlan,
-) -> Result<Option<Range<usize>>> {
+    plan: &'a bald_input_cache_patch::PatchPlan,
+) -> Result<ValidatedPatchPlan<'a>> {
     use bald_input_cache_patch::{PatchMode, PatchReloc};
 
     let mut destinations = Vec::<Range<usize>>::new();
+    let mut operations = Vec::new();
     for patch_file in &plan.files {
         for section in &patch_file.secs {
             match &section.mode {
@@ -94,8 +223,9 @@ pub fn validate_patch_plan(
                         .context("patch output offset exceeds address space")?;
                     let size = usize::try_from(section.size)
                         .context("patch section size exceeds address space")?;
-                    checked_end(output_offset, size, map.len(), "patch output range")?;
-                    checked_end(
+                    let output_end =
+                        checked_end(output_offset, size, map.len(), "patch output range")?;
+                    let input_end = checked_end(
                         section.src_off,
                         size,
                         patch_file.data.len(),
@@ -110,6 +240,7 @@ pub fn validate_patch_plan(
                         destinations.push(output_offset..owned_end);
                     }
                     let mut previous_end = 0usize;
+                    let mut validated_windows = Vec::with_capacity(windows.len());
                     for &(start, end) in windows {
                         if start < previous_end || end < start || end > size {
                             anyhow::bail!(
@@ -117,10 +248,26 @@ pub fn validate_patch_plan(
                             );
                         }
                         previous_end = end;
+                        validated_windows.push(ValidatedRange {
+                            start: output_offset + start,
+                            end: output_offset + end,
+                        });
                     }
+                    operations.push(ValidatedPatchOperation::Window(ValidatedWindowPatch {
+                        output: ValidatedRange {
+                            start: output_offset,
+                            end: output_end,
+                        },
+                        input: &patch_file.data[section.src_off..input_end],
+                        windows: validated_windows,
+                        slot: ValidatedRange {
+                            start: output_offset,
+                            end: owned_end,
+                        },
+                    }));
                 }
                 PatchMode::FieldWrites { writes } => {
-                    for &(offset, _, width) in writes {
+                    for &(offset, value, width) in writes {
                         let width = usize::from(width);
                         if width == 0 || width > std::mem::size_of::<u64>() {
                             anyhow::bail!("invalid field repair width");
@@ -129,6 +276,10 @@ pub fn validate_patch_plan(
                             .context("field repair offset exceeds address space")?;
                         let end = checked_end(start, width, map.len(), "field repair range")?;
                         destinations.push(start..end);
+                        operations.push(ValidatedPatchOperation::FieldWrite(ValidatedWrite {
+                            output: ValidatedRange { start, end },
+                            bytes: value.to_le_bytes(),
+                        }));
                     }
                 }
                 PatchMode::Resize {
@@ -153,7 +304,13 @@ pub fn validate_patch_plan(
                     }
                     let slot_end =
                         checked_end(output_offset, slot, map.len(), "resized patch slot")?;
-                    checked_end(
+                    let output_end = checked_end(
+                        output_offset,
+                        new_size,
+                        map.len(),
+                        "resized patch output range",
+                    )?;
+                    let input_end = checked_end(
                         section.src_off,
                         new_size,
                         patch_file.data.len(),
@@ -162,6 +319,7 @@ pub fn validate_patch_plan(
                     if slot > 0 {
                         destinations.push(output_offset..slot_end);
                     }
+                    let mut writes = Vec::with_capacity(transplants.len());
                     for &(old_offset, new_offset, kind) in transplants {
                         let width = match kind {
                             PatchReloc::Pc(width @ (2 | 4 | 8))
@@ -184,14 +342,27 @@ pub fn validate_patch_plan(
                         if old_end > slot || new_end > new_size {
                             anyhow::bail!("relocation transplant exceeds its section");
                         }
-                        validate_transplant_value(
+                        writes.push(compile_transplant(
                             map,
                             output_offset,
                             old_offset,
                             new_offset,
                             kind,
-                        )?;
+                            width,
+                        )?);
                     }
+                    operations.push(ValidatedPatchOperation::Resize(ValidatedResizePatch {
+                        output: ValidatedRange {
+                            start: output_offset,
+                            end: output_end,
+                        },
+                        input: &patch_file.data[section.src_off..input_end],
+                        slot: ValidatedRange {
+                            start: output_offset,
+                            end: slot_end,
+                        },
+                        writes,
+                    }));
                 }
             }
         }
@@ -207,7 +378,7 @@ pub fn validate_patch_plan(
             }
             let end = checked_end(start, len, map.len(), "build-id descriptor")?;
             destinations.push(start..end);
-            Ok(start..end)
+            Ok(ValidatedRange { start, end })
         })
         .transpose()?;
     destinations.sort_unstable_by_key(|range| (range.start, range.end));
@@ -217,7 +388,10 @@ pub fn validate_patch_plan(
     {
         anyhow::bail!("patch output ranges overlap");
     }
-    Ok(build_id)
+    Ok(ValidatedPatchPlan {
+        operations,
+        build_id,
+    })
 }
 
 fn checked_end(start: usize, len: usize, limit: usize, label: &str) -> Result<usize> {
@@ -227,37 +401,70 @@ fn checked_end(start: usize, len: usize, limit: usize, label: &str) -> Result<us
         .with_context(|| format!("{label} out of bounds"))
 }
 
-fn validate_transplant_value(
+fn compile_transplant(
     map: &[u8],
     output_offset: usize,
     old_offset: usize,
     new_offset: usize,
     kind: bald_input_cache_patch::PatchReloc,
-) -> Result<()> {
+    width: usize,
+) -> Result<ValidatedWrite> {
     use bald_input_cache_patch::PatchReloc;
 
     let start = output_offset
         .checked_add(old_offset)
         .context("transplant output offset overflows")?;
-    let delta = i64::from(u32::try_from(old_offset).context("old transplant offset exceeds u32")?)
-        - i64::from(u32::try_from(new_offset).context("new transplant offset exceeds u32")?);
-    match kind {
+    let end = start
+        .checked_add(width)
+        .context("old transplant range overflows")?;
+    let old = map
+        .get(start..end)
+        .context("old transplant range exceeds output")?;
+    let delta = i64::try_from(old_offset).context("old transplant offset exceeds i64")?
+        - i64::try_from(new_offset).context("new transplant offset exceeds i64")?;
+    let value = match kind {
         PatchReloc::Pc(2) => {
-            let bytes: [u8; 2] = map[start..start + 2]
-                .try_into()
-                .expect("prevalidated PC16 transplant range");
+            let bytes: [u8; 2] = old.try_into().context("invalid PC16 transplant width")?;
             let adjusted = i64::from(i16::from_le_bytes(bytes)) + delta;
-            i16::try_from(adjusted).context("transplanted PC16 out of range")?;
+            u64::from(
+                i16::try_from(adjusted)
+                    .context("transplanted PC16 out of range")?
+                    .cast_unsigned(),
+            )
         }
         PatchReloc::Pc(4) => {
-            let bytes: [u8; 4] = map[start..start + 4]
-                .try_into()
-                .expect("prevalidated PC32 transplant range");
+            let bytes: [u8; 4] = old.try_into().context("invalid PC32 transplant width")?;
             let adjusted = i64::from(i32::from_le_bytes(bytes)) + delta;
-            i32::try_from(adjusted).context("transplanted PC32 out of range")?;
+            u64::from(
+                i32::try_from(adjusted)
+                    .context("transplanted PC32 out of range")?
+                    .cast_unsigned(),
+            )
         }
-        PatchReloc::Pc(8) | PatchReloc::Abs(2 | 4 | 8) => {}
+        PatchReloc::Pc(8) => {
+            let bytes: [u8; 8] = old.try_into().context("invalid PC64 transplant width")?;
+            i64::from_le_bytes(bytes)
+                .wrapping_add(delta)
+                .cast_unsigned()
+        }
+        PatchReloc::Abs(2 | 4 | 8) => {
+            let mut bytes = [0u8; 8];
+            bytes[..width].copy_from_slice(old);
+            u64::from_le_bytes(bytes)
+        }
         _ => anyhow::bail!("invalid relocation transplant width"),
-    }
-    Ok(())
+    };
+    let output_start = output_offset
+        .checked_add(new_offset)
+        .context("new transplant output offset overflows")?;
+    let output_end = output_start
+        .checked_add(width)
+        .context("new transplant output range overflows")?;
+    Ok(ValidatedWrite {
+        output: ValidatedRange {
+            start: output_start,
+            end: output_end,
+        },
+        bytes: value.to_le_bytes(),
+    })
 }
