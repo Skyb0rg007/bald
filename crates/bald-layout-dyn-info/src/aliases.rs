@@ -20,7 +20,7 @@ pub(super) fn build_copy_aliases<'link>(
 ) -> Vec<Option<(DsoId, &'link [u8])>> {
     let mut versions = Vec::new();
     for copy_index in 0..info.copies.len() {
-        let global_index = info.copies[copy_index].0;
+        let global_index = info.copies[copy_index].global;
         let global = &resolution.globals[global_index.index()];
         let Some(metadata) = dynamic_metadata(global_index.get(), resolution, effective) else {
             continue;

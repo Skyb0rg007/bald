@@ -484,6 +484,14 @@ pub struct CopyAlias {
 
 const _: [(); 24] = [(); std::mem::size_of::<CopyAlias>()];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CopyRelocation {
+    pub global: GlobalId,
+    pub address: u64,
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<CopyRelocation>()];
+
 #[derive(Default)]
 pub struct IpltTable {
     pub slots: FxHashMap<GotTarget, IpltSlotId>,
@@ -575,8 +583,8 @@ pub struct DynInfo {
     pub canonical_plts: GlobalSet,
     /// gidx whose GOT slot holds 0 and gets an R_X86_64_GLOB_DAT.
     pub glob_dat: Vec<GlobalId>,
-    /// (gidx, assigned .bss address) per R_X86_64_COPY.
-    pub copies: Vec<(GlobalId, u64)>,
+    /// Symbol and assigned .bss address per R_X86_64_COPY.
+    pub copies: Vec<CopyRelocation>,
     /// gidx per exported defined global (shared libraries): DEFINED dynsym
     /// entries at the tail. Empty for executables.
     pub exports: Vec<GlobalId>,

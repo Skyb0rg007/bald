@@ -110,8 +110,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         && !d.copies.is_empty()
     {
         let bss_addr = outsecs[by_name.get(b".bss".as_slice()).unwrap().index()].addr;
-        for (_, off) in &mut d.copies {
-            *off += bss_addr;
+        for copy in &mut d.copies {
+            copy.address += bss_addr;
         }
     }
 

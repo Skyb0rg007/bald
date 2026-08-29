@@ -305,10 +305,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     let global_id = GlobalId::from_usize(global_index);
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
                         global.value = SymbolValue::resolved(address);
-                    } else if let Some(&(_, addr)) =
-                        dynamic.copies.iter().find(|(index, _)| *index == global_id)
+                    } else if let Some(copy) =
+                        dynamic.copies.iter().find(|copy| copy.global == global_id)
                     {
-                        global.value = SymbolValue::resolved(addr);
+                        global.value = SymbolValue::resolved(copy.address);
                     }
                 }
                 // An import is not in the static symbol table of an ordinary

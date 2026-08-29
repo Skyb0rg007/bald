@@ -7,7 +7,9 @@ use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement, PltSlotId};
+use bald_layout_types::{
+    CopyRelocation, GlobalSet, GotEntry, GotTable, GotTarget, Placement, PltSlotId,
+};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
     scan_file_aarch64, scan_file_i386, scan_file_riscv64, target_of,
@@ -20,7 +22,7 @@ pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
     pub shared: bool,
     pub plt_map: &'a rustc_hash::FxHashMap<GlobalId, PltSlotId>,
-    pub copies: &'a [(GlobalId, u64)],
+    pub copies: &'a [CopyRelocation],
 }
 /// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
@@ -110,7 +112,9 @@ pub fn base_relative_global(
         // never baked in as a canonical address — a 64-bit reference becomes a
         // symbolic dynamic relocation so pointer equality holds process-wide.
         Definition::Dynamic { .. } => dynamic.is_some_and(|d| {
-            !d.shared && (d.plt_map.contains_key(&gidx) || d.copies.iter().any(|(g, _)| *g == gidx))
+            !d.shared
+                && (d.plt_map.contains_key(&gidx)
+                    || d.copies.iter().any(|copy| copy.global == gidx))
         }),
     }
 }

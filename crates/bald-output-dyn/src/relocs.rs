@@ -7,7 +7,8 @@ use bald_input_types::{
 };
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
-    DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC, Placement,
+    CopyRelocation, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections, MERGE_SEC,
+    Placement,
 };
 use bald_output_plt::put_reloc;
 use bald_resolve_types::{Definition, Resolution};
@@ -38,7 +39,7 @@ pub(super) struct RelocationInfo<'a> {
     pub relacount: u64,
     pub plt_symbol_count: usize,
     pub glob_dat: &'a [GlobalId],
-    pub copies: &'a [(GlobalId, u64)],
+    pub copies: &'a [CopyRelocation],
     pub preemptible: &'a GlobalSet,
     pub dynsym_map: &'a DynsymMap,
 }
@@ -155,15 +156,15 @@ fn write_imports_and_ifuncs(
             },
         )?;
     }
-    for &(global_index, address) in dynamic.copies {
+    for copy in dynamic.copies {
         put_reloc(
             out,
             layout.arch,
             layout.outsecs,
             offset,
             Rela {
-                r_offset: address,
-                r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32)
+                r_offset: copy.address,
+                r_info: ((dynamic.dynsym_map.index(copy.global).get() as u64) << 32)
                     | layout.arch.r_copy() as u64,
                 r_addend: 0,
             },

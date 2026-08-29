@@ -23,7 +23,7 @@ pub(super) fn allocate(
     let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
     let mut by_source = FxHashMap::default();
     for index in 0..info.copies.len() {
-        let global_index = info.copies[index].0;
+        let global_index = info.copies[index].global;
         let metadata = dynamic_metadata(global_index.get(), resolution, effective)
             .expect("COPY relocation without a dynamic provider");
         let dso = metadata
@@ -36,15 +36,15 @@ pub(super) fn allocate(
             .map(|symbol| symbol.value)
             .unwrap_or(0);
         if let Some(&shared_offset) = by_source.get(&(dso, source_value)) {
-            info.copies[index].1 = shared_offset;
+            info.copies[index].address = shared_offset;
             continue;
         }
         let alignment = if metadata.size >= 32 { 32 } else { 16 };
         let section = &mut outsecs[bss.index()];
         section.align = section.align.max(alignment);
         section.size = align_up(section.size, alignment);
-        info.copies[index].1 = section.size;
+        info.copies[index].address = section.size;
         section.size += metadata.size;
-        by_source.insert((dso, source_value), info.copies[index].1);
+        by_source.insert((dso, source_value), info.copies[index].address);
     }
 }

@@ -27,7 +27,7 @@ pub(super) fn build(
     participating_naked: &[GlobalId],
     explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) -> Summary {
-    let copy_set: FxHashSet<GlobalId> = info.copies.iter().map(|(global, _)| *global).collect();
+    let copy_set: FxHashSet<GlobalId> = info.copies.iter().map(|copy| copy.global).collect();
     let export_set = GlobalSet::from_slice(&info.exports, resolution.globals.len());
     let tail_import = |global: &GlobalId| {
         info.canonical_plts.contains(global)
@@ -48,7 +48,7 @@ pub(super) fn build(
         .iter()
         .copied()
         .chain(canonical_imports)
-        .chain(info.copies.iter().map(|(global, _)| *global))
+        .chain(info.copies.iter().map(|copy| copy.global))
         .chain(info.exports.iter().copied())
         .collect();
     // Large export tables cache hashes and build their multi-MiB dynstr in

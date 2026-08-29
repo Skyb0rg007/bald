@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
-use bald_layout_types::{DynInfo, GlobalSet, PltSlotId};
+use bald_layout_types::{CopyRelocation, DynInfo, GlobalSet, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::base::dynamic_metadata;
@@ -127,7 +127,10 @@ fn classify_executable(
                 String::from_utf8_lossy(candidate.name)
             );
         }
-        info.copies.push((candidate.global_index, 0));
+        info.copies.push(CopyRelocation {
+            global: candidate.global_index,
+            address: 0,
+        });
     } else {
         let index = PltSlotId::from_usize(info.plt_syms.len());
         info.plt_map.insert(candidate.global_index, index);

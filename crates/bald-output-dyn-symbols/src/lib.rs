@@ -11,7 +11,8 @@ use bald_input_cache_state as cache;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SymbolSlot};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
-    CopyAlias, DROPPED, DynStringOffset, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement, PltSlotId,
+    CopyAlias, CopyRelocation, DROPPED, DynStringOffset, EH_FRAME_SEC, GlobalSet, MERGE_SEC,
+    Placement, PltSlotId,
 };
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
@@ -36,7 +37,7 @@ pub struct DynamicSymbols<'a> {
     pub dynsyms: &'a [GlobalId],
     pub dynsym_name_offs: &'a [DynStringOffset],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
-    pub copies: &'a [(GlobalId, u64)],
+    pub copies: &'a [CopyRelocation],
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub canonical_plts: &'a GlobalSet,
     pub copy_aliases: &'a [CopyAlias],
@@ -105,10 +106,10 @@ pub fn write_symbols<'link>(
                     .get(&gidx)
                     .copied()
                     .unwrap_or((resolved_type, size));
-                let copy = dynamic.copies.iter().find(|(gi, _)| *gi == gidx);
+                let copy = dynamic.copies.iter().find(|copy| copy.global == gidx);
                 let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
-                    Some(&(_, addr)) => (bss_shndx, addr, size),
+                    Some(copy) => (bss_shndx, copy.address, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
                     None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {
@@ -230,7 +231,7 @@ pub fn write_symbols<'link>(
             .copies
             .get(alias.copy.index())
             .context("internal error: dynamic-symbol alias references missing copy")?
-            .1;
+            .address;
         dynsyms.push(Sym {
             st_name: alias.name.get(),
             st_info: (STB_GLOBAL << 4) | alias.sym_type,
