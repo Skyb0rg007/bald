@@ -51,9 +51,7 @@
 use bald_pool_policy::{
     AutomaticRoute, ExpandedWorkload, PRODUCTION, SinglePoolWorkload, Workload,
 };
-use bald_pool_topology::{
-    automatic_worker_capacity, logical_per_core, performance_cores, pin_to_performance_cores,
-};
+use bald_pool_topology::TopologySnapshot;
 use bald_process_lifetime::ProcessLifetime;
 
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
@@ -138,13 +136,10 @@ pub fn automatic_route(
     // Reject ineligible shapes before topology reads. This is the normal path
     // for small links, so routing adds only integer comparisons there.
     automatic_post_workers(inputs, bytes)?;
-    // Apply the established heterogeneous-core placement before measuring
-    // capacity. On an 8P+16E Intel host `threads(None)` is eight physical
-    // P-cores, but the selected P-core mask contains 16 logical CPUs and can
-    // run the validated twelve-worker action. Available parallelism reflects
-    // both that mask and any narrower caller affinity/cgroup constraint.
-    pin_to_performance_cores();
-    let capacity = automatic_worker_capacity();
+    // Capture the kernel-reported mask after heterogeneous-core placement.
+    // Failed placement therefore routes from the original allowed CPUs rather
+    // than a performance-core count that was never actually applied.
+    let capacity = TopologySnapshot::place_on_performance_cores().worker_capacity();
     automatic_route_for_capacity(inputs, bytes, capacity)
 }
 
@@ -168,18 +163,21 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
     if let Some(n) = environment.threads().filter(|&n| n > 0) {
         return n;
     }
-    // Heterogeneous cores first: the count below would include the efficiency
-    // ones, and the `.max(8)` floor would then refuse to come down to four.
-    if let Some(p) = performance_cores() {
+    automatic_threads(TopologySnapshot::current())
+}
+
+fn automatic_threads(topology: TopologySnapshot) -> usize {
+    // A verified performance-only mask deliberately excludes efficiency cores.
+    if let Some(p) = topology.performance_cores() {
         return p.max(1);
     }
-    let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let logical = topology.logical_cpus();
     // Below the oversubscription threshold the spin tax is small and the
     // cores are worth more than the quiet: keep them all.
     if logical <= 8 {
         return logical;
     }
-    (logical / logical_per_core()).max(8)
+    topology.physical_cores().max(8).min(logical)
 }
 
 /// Pool width for a link with `inputs` input arguments totalling roughly
@@ -227,7 +225,7 @@ pub fn expanded_refinement_workers(
         command_inputs,
         units,
         bytes,
-        automatic_worker_capacity(),
+        TopologySnapshot::current().worker_capacity(),
     )
 }
 
@@ -263,13 +261,10 @@ pub fn build_sized(
     small_dynamic_link: bool,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let explicit = requested.is_some() || environment.configured();
-    // Before the pool exists, so the workers inherit the mask. An explicit
-    // worker count is a deliberate choice about how much machine to use, so
-    // it suppresses the placement policy as well.
-    if !explicit {
-        pin_to_performance_cores();
-    }
-    let mut full = threads(environment, requested);
+    // Before the pool exists, so the workers inherit the verified mask. An
+    // explicit worker count suppresses both placement and topology discovery.
+    let topology = (!explicit).then(TopologySnapshot::place_on_performance_cores);
+    let mut full = topology.map_or_else(|| threads(environment, requested), automatic_threads);
     // Two shapes have enough sustained parallel work to repay SMT siblings:
     // a byte-large/archive-heavy link, or hundreds of non-trivial objects.
     // The density gate deliberately excludes W1's 2000 ultra-tiny objects
@@ -280,12 +275,11 @@ pub fn build_sized(
         estimated_bytes: bytes,
     };
     let smt_worthy = PRODUCTION.smt_worthy(workload);
-    if !explicit && smt_worthy && logical_per_core() > 1 {
-        let logical = std::thread::available_parallelism().map_or(full, |n| n.get());
-        full = (full + (full / 2).min(8)).min(logical);
-    }
-    if !explicit {
-        full = PRODUCTION.cap_default_workers(full, logical_per_core());
+    if let Some(topology) = topology {
+        if smt_worthy && topology.logical_per_core() > 1 {
+            full = (full + (full / 2).min(8)).min(topology.logical_cpus());
+        }
+        full = PRODUCTION.cap_default_workers(full, topology.logical_per_core());
     }
     let mut n = full;
     if !explicit {
@@ -305,10 +299,11 @@ pub fn build(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    if requested.is_none() && !environment.configured() {
-        pin_to_performance_cores();
-    }
-    let n = threads(environment, requested);
+    let n = if requested.is_none() && !environment.configured() {
+        automatic_threads(TopologySnapshot::place_on_performance_cores())
+    } else {
+        threads(environment, requested)
+    };
     build_n(n)
 }
 
