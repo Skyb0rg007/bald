@@ -78,6 +78,7 @@ pub fn link<'arg: 'link, 'link>(
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
     execution: LinkExecution<'_>,
+    cache_commit: input_cache::CacheCommit<'link>,
 ) -> Result<()> {
     let LinkExecution {
         runtime,
@@ -92,7 +93,7 @@ pub fn link<'arg: 'link, 'link>(
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
     input_cache::set_incremental(
-        input_context.cache(),
+        input_context.cache_recorder(),
         args.incremental && !args.common.relocatable && args.common.icf == IcfArg::None,
     );
 
@@ -103,7 +104,7 @@ pub fn link<'arg: 'link, 'link>(
         || args.separate_debug_file.is_some()
         || args.gdb_index
     {
-        input_cache::veto_null(input_context.cache());
+        input_cache::veto_null(input_context.cache_recorder());
     }
 
     // After one successful warm relink, a cached automatic route uses its
@@ -117,7 +118,7 @@ pub fn link<'arg: 'link, 'link>(
     {
         let defer_bootstrap = automatic_route.is_some()
             && pool::allows_automatic_route(runtime.workers, args.common.threads)
-            && recent_fast_relink(input_context.cache());
+            && recent_fast_relink(input_context.cache_read());
         let fast_relink_check = if defer_bootstrap {
             FastRelinkCheck::PrecreatedPostPool
         } else {
@@ -129,6 +130,7 @@ pub fn link<'arg: 'link, 'link>(
             output_transaction,
             args,
             timer,
+            cache_commit,
             TwoStageExecution {
                 runtime,
                 layout_tuning,
@@ -151,8 +153,8 @@ pub fn link<'arg: 'link, 'link>(
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
-        input_context.cache(),
-        cached_fast_relink(input_context.cache(), &args.common.inputs),
+        cache_commit,
+        cached_fast_relink(input_context.cache_read(), &args.common.inputs),
         &args.common.output,
         output_transaction,
         args.common.stats,
@@ -185,6 +187,7 @@ pub fn link<'arg: 'link, 'link>(
             output_transaction,
             args,
             timer,
+            cache_commit,
             TwoStageExecution {
                 runtime,
                 layout_tuning,
@@ -439,6 +442,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     output_transaction: &OutputTransaction,
     args: &LinkArgs<'_, 'arg>,
     timer: &mut Timer,
+    cache_commit: input_cache::CacheCommit<'link>,
     execution: TwoStageExecution<'_>,
 ) -> Result<()> {
     let TwoStageExecution {
@@ -469,10 +473,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         let Some(post_pool) = precreated_post_pool.as_ref() else {
             anyhow::bail!("deferred bootstrap requires a precreated post pool")
         };
-        let verdict =
-            post_pool.install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
+        let verdict = post_pool
+            .install(|| cached_fast_relink(input_context.cache_read(), &args.common.inputs));
         if let Some(result) = complete_fast_relink(
-            input_context.cache(),
+            cache_commit,
             verdict,
             &args.common.output,
             output_transaction,
@@ -494,9 +498,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
         let verdict = bootstrap_pool
-            .install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
+            .install(|| cached_fast_relink(input_context.cache_read(), &args.common.inputs));
         if let Some(result) = complete_fast_relink(
-            input_context.cache(),
+            cache_commit,
             verdict,
             &args.common.output,
             output_transaction,
@@ -634,7 +638,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 )]
 fn prepare_large_raw_archive<'link>(
     storage: &'link bald_input_storage::LinkStorage,
-    cache: input_cache::CacheRef<'link>,
+    cache: input_cache::CacheRecorder<'link>,
     output_transaction: &OutputTransaction,
     options: ArchivePreparationOptions<'_>,
     timer: &mut Timer,
@@ -654,7 +658,7 @@ fn prepare_large_raw_archive<'link>(
         parse_pipelines(raw.len(), lazy_bytes, options.pipelines);
     let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
         if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(storage, cache, idx, obj);
+            mp.fill(storage, cache.read(), idx, obj);
         }
         if let Some(gp) = gc_pipeline.as_ref() {
             gp.fill(storage, cache, idx, obj);
@@ -895,7 +899,7 @@ fn prepare_link_expanded<'link>(
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
-        input_cache::veto_null(input_context.cache());
+        input_cache::veto_null(input_context.cache_recorder());
     }
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_post_lto(&raw));
@@ -937,7 +941,7 @@ fn prepare_link_expanded<'link>(
         timer.phase("parse");
         return prepare_large_raw_archive(
             input_context.storage(),
-            input_context.cache(),
+            input_context.cache_recorder(),
             output_transaction,
             archive_options,
             timer,
@@ -971,10 +975,20 @@ fn prepare_link_expanded<'link>(
         parse_pipelines(loaded.len(), lazy_bytes, archive_options.pipelines);
     let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
         if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(input_context.storage(), input_context.cache(), idx, obj);
+            mp.fill(
+                input_context.storage(),
+                input_context.cache_read(),
+                idx,
+                obj,
+            );
         }
         if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(input_context.storage(), input_context.cache(), idx, obj);
+            gp.fill(
+                input_context.storage(),
+                input_context.cache_recorder(),
+                idx,
+                obj,
+            );
         }
     };
     let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
@@ -1014,7 +1028,12 @@ fn prepare_link_expanded<'link>(
         rayon::join(select, || {
             loaded.par_iter().enumerate().for_each(|(idx, f)| {
                 if let input_types::LoadedFile::Eager(obj) = f {
-                    gp.fill(input_context.storage(), input_context.cache(), idx, obj);
+                    gp.fill(
+                        input_context.storage(),
+                        input_context.cache_recorder(),
+                        idx,
+                        obj,
+                    );
                 }
             })
         })

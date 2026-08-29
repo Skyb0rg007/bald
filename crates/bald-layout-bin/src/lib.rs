@@ -56,7 +56,7 @@ pub struct BinInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
-    pub cache: bald_input_cache_state::CacheRef<'link>,
+    pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub core_options: bald_layout_bin_core::BinOptions<'a>,
@@ -187,7 +187,8 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         let pd: PreDedup<'link> = match prescanned {
             Some(pd) => pd,
             None => {
-                let scanned = scan_merge_sections_dispatch(storage, cache, files, &merge_inputs)?;
+                let scanned =
+                    scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs)?;
                 record_and_dedup(storage, cache, files, &merge_inputs, scanned)?
             }
         };

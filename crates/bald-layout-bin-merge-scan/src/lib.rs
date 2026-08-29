@@ -10,7 +10,7 @@ use rustc_hash::FxHasher;
 
 use bald_elf::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Shdr;
-use bald_input_cache_state::CacheRef;
+use bald_input_cache_state::CacheRead;
 use bald_input_cache_store::mergescan;
 use bald_input_storage::{
     LinkStorage, arena_box, arena_slice_sparse_prefault, arena_slice_zeroed, par_collect_ok,
@@ -46,7 +46,7 @@ impl<'link> MergePipeline<'link> {
     pub fn fill(
         &self,
         storage: &'link LinkStorage,
-        cache_session: CacheRef<'link>,
+        cache_session: CacheRead<'link>,
         idx: usize,
         obj: &'link ObjectFile<'link>,
     ) {
@@ -165,7 +165,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
 /// file's blob for a record with this section index, and check the shard
 /// count still matches. The tables are Pod slices into the cache mmap.
 fn cached_merge_scan<'link, const OFFSETS: usize>(
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     obj: &ObjectFile<'link>,
     section: SectionId,
 ) -> Option<ScanSec<'link, OFFSETS>> {
@@ -439,7 +439,7 @@ unsafe fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
 #[inline]
 fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     obj: &'link ObjectFile<'link>,
     section: SectionId,
 ) -> Result<(ScanSec<'link, OFFSETS>, bool)> {
@@ -539,7 +539,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
 /// under one pair of locks.
 fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
 ) -> Result<ScannedSections<'link, OFFSETS>> {
@@ -700,7 +700,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
 
 fn scan_merge_sections_large_pipelined<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     loaded_indices: &[usize],
@@ -755,7 +755,7 @@ fn use_large_merge_shards(files: &[FileRef], merge_inputs: &[InputSectionId]) ->
 
 pub fn scan_merge_sections_dispatch<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
 ) -> Result<ScannedSectionsAny<'link>> {
@@ -780,7 +780,7 @@ pub fn scan_merge_sections_dispatch<'link>(
 
 pub fn scan_merge_sections_dispatch_pipelined<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     loaded_indices: &[usize],

@@ -13,7 +13,7 @@ pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     storage: &'a LinkStorage,
-    cache: cache::CacheRef<'a>,
+    cache: cache::CacheRecorder<'a>,
     dependencies: std::sync::Mutex<Vec<PathBuf>>,
     record_dependencies: bool,
     verbose: bool,
@@ -22,9 +22,10 @@ pub struct InputContext<'a> {
 }
 
 impl<'a> InputContext<'a> {
+    #[inline]
     pub fn new(
         storage: &'a LinkStorage,
-        cache: cache::CacheRef<'a>,
+        cache: cache::CacheRecorder<'a>,
         record_dependencies: bool,
         verbose: bool,
         remap: Option<Remap>,
@@ -40,7 +41,13 @@ impl<'a> InputContext<'a> {
         }
     }
 
-    pub fn cache(&self) -> cache::CacheRef<'a> {
+    #[inline]
+    pub fn cache_read(&self) -> cache::CacheRead<'a> {
+        self.cache.read()
+    }
+
+    #[inline]
+    pub fn cache_recorder(&self) -> cache::CacheRecorder<'a> {
         self.cache
     }
 
@@ -115,10 +122,10 @@ pub fn mmap_input_meta_mode<'link>(
     // large-file-shaped cold link may request it too: one fstat then chooses
     // exact-read vs mmap, and the known mmap length suppresses memmap2's own
     // fstat. Tiny-object links leave this unset and keep the stat-free probe.
-    let meta = (context.cache().is_some() || prefer_known_len)
+    let meta = (context.cache_recorder().is_enabled() || prefer_known_len)
         .then(|| file.metadata().ok())
         .flatten();
-    let mtime_ns = if context.cache().is_some() {
+    let mtime_ns = if context.cache_recorder().is_enabled() {
         meta.as_ref().map(|m| metadata_identity(m).1).unwrap_or(0)
     } else {
         0
@@ -127,7 +134,12 @@ pub fn mmap_input_meta_mode<'link>(
     let data = mmap_opened(context, path, &file, known_len)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
-    cache::note_input(context.cache(), &path.to_string_lossy(), data, mtime_ns);
+    cache::note_input(
+        context.cache_recorder(),
+        &path.to_string_lossy(),
+        data,
+        mtime_ns,
+    );
     Ok((data, mtime_ns))
 }
 

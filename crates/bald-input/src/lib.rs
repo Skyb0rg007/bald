@@ -512,12 +512,12 @@ fn expand_object<'link>(
     let storage = input_context.storage();
     match parse_object_or_lto(
         storage,
-        input_context.cache(),
+        input_context.cache_recorder(),
         path,
         data,
         input_context
-            .cache()
-            .is_some()
+            .cache_recorder()
+            .is_enabled()
             .then_some(Key { path, mtime_ns }),
     )? {
         Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
@@ -568,7 +568,13 @@ fn expand_archive<'link>(
         .map(|member| {
             if whole_archive {
                 return Ok(
-                    match parse_object_or_lto(storage, None, member.name, member.data, None)? {
+                    match parse_object_or_lto(
+                        storage,
+                        cache::CacheRecorder::disabled(),
+                        member.name,
+                        member.data,
+                        None,
+                    )? {
                         Some(object) => RawInput::Object(object),
                         None => {
                             let (symbols, metadata, _, summary_known) =
@@ -848,7 +854,7 @@ fn probe(input_context: &InputContext<'_>, path: PathBuf) -> std::result::Result
         if input_context.verbose() {
             eprintln!("bald: attempt to open {} failed", path.display());
         }
-        cache::note_miss(input_context.cache(), &path);
+        cache::note_miss(input_context.cache_recorder(), &path);
         Err(path)
     }
 }

@@ -26,7 +26,7 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
 pub struct OpenPlanRequest<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub output_transaction: &'a OutputTransaction,
-    pub cache: bald_input_cache_state::CacheRef<'link>,
+    pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub path: &'a Path,
     pub files: &'a [FileRef<'link>],
     pub job_layout: JobLayout<'a, 'link>,

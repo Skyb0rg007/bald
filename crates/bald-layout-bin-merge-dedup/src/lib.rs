@@ -5,7 +5,7 @@ use hashbrown::HashTable;
 use rayon::prelude::*;
 
 use bald_input_cache_format::MergeScanSec;
-use bald_input_cache_state::CacheRef;
+use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::record_mergescan_batch;
 use bald_input_storage::{LinkStorage, arena_slice_sparse_prefault};
 use bald_input_types::{FileRef, InputSectionId};
@@ -55,7 +55,7 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<MergeNameId
 /// maps later.
 pub fn prescan_merge<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
     pre: &PreClass,
 ) -> Result<Prescanned<'link>> {
@@ -67,7 +67,8 @@ pub fn prescan_merge<'link>(
             }
         }
     }
-    let scanned = scan_merge_sections_dispatch(storage, cache_session, files, &merge_inputs)?;
+    let scanned =
+        scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs)?;
     let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned)?;
     Ok(Prescanned {
         merge_inputs,
@@ -79,7 +80,7 @@ pub fn prescan_merge<'link>(
 /// available. The global, order-sensitive dedup remains exactly where it was.
 pub fn prescan_merge_pipelined<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
     pre: &PreClass,
     loaded_indices: &[usize],
@@ -95,7 +96,7 @@ pub fn prescan_merge_pipelined<'link>(
     }
     let scanned = scan_merge_sections_dispatch_pipelined(
         storage,
-        cache_session,
+        cache_session.read(),
         files,
         &merge_inputs,
         loaded_indices,
@@ -113,7 +114,7 @@ pub fn prescan_merge_pipelined<'link>(
 /// `scan_merge_sections` funnels through here, so the recording is always
 /// the batched (single lock pair) form.
 fn record_and_strip<'link, const OFFSETS: usize>(
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scanned: ScannedSections<'link, OFFSETS>,
@@ -144,7 +145,7 @@ fn record_and_strip<'link, const OFFSETS: usize>(
 
 pub fn record_and_dedup<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scanned: ScannedSectionsAny<'link>,

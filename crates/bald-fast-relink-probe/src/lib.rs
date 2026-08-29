@@ -3,7 +3,7 @@
 use bald_args_common::{Input, InputKind};
 use bald_fast_relink_cache::fast_relink;
 use bald_fast_relink_plan::FastVerdict;
-use bald_input_cache_state::CacheRef;
+use bald_input_cache_state::CacheRead;
 
 pub fn direct_input_paths<'view, 'arg: 'view>(
     inputs: &'view [Input<'arg>],
@@ -17,6 +17,6 @@ pub fn direct_input_paths<'view, 'arg: 'view>(
         })
 }
 
-pub fn cached_fast_relink(cache: CacheRef<'_>, inputs: &[Input<'_>]) -> FastVerdict {
+pub fn cached_fast_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> FastVerdict {
     fast_relink(cache, &|| direct_input_paths(inputs).collect())
 }

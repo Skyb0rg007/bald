@@ -281,7 +281,7 @@ where
 /// and independent layout computations cannot interfere with one another.
 pub fn compute<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
@@ -317,7 +317,7 @@ pub fn compute<'link>(
 
 fn compute_inner<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
@@ -445,7 +445,7 @@ fn compute_inner<'link>(
 /// when nothing relaxes.
 fn relax_layout<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
@@ -510,7 +510,7 @@ fn relax_layout<'link>(
 )]
 fn build<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
@@ -683,7 +683,7 @@ fn build<'link>(
             options: assign_options,
             deletions,
             folds,
-            incremental_recording: bald_input_cache_state::incremental_enabled(cache),
+            incremental_recording: bald_input_cache_state::incremental_enabled(cache.read()),
         },
         resolution,
         bin,

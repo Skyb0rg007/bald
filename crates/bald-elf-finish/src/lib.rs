@@ -84,14 +84,16 @@ pub fn finish_link_expanded<'link>(
             let pre = match gc_pipeline {
                 Some(pipeline) => bald_gc_pre::precompute_pipelined(
                     input_context.storage(),
-                    input_context.cache(),
+                    input_context.cache_recorder(),
                     &files,
                     &file_indices,
                     pipeline,
                 ),
-                None => {
-                    bald_gc_pre::precompute(input_context.storage(), input_context.cache(), &files)
-                }
+                None => bald_gc_pre::precompute(
+                    input_context.storage(),
+                    input_context.cache_recorder(),
+                    &files,
+                ),
             }?;
             Ok(resolution::GcWork::Ready(pre))
         },
@@ -227,7 +229,7 @@ pub fn finish_link_expanded<'link>(
                 storage: input_context.storage(),
                 output_transaction,
                 diagnostics,
-                cache: input_context.cache(),
+                cache: input_context.cache_recorder(),
                 files: &files,
                 resolution: &resolution,
                 core_options: bald_layout::bin_options(&opts),
@@ -300,7 +302,7 @@ pub fn finish_link_expanded<'link>(
     drop(early_sparse_prepopulate);
     let mut layout = layout::compute(
         diagnostics,
-        input_context.cache(),
+        input_context.cache_recorder(),
         layout::LayoutInputs {
             storage: input_context.storage(),
             output_transaction,
@@ -418,7 +420,7 @@ pub fn finish_link_expanded<'link>(
         output::write(output::WriteRequest {
             output_transaction,
             storage: input_context.storage(),
-            cache: input_context.cache(),
+            cache: input_context.cache_recorder(),
             path: &args.common.output,
             files: &files,
             resolution: &resolution,

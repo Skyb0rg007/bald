@@ -41,7 +41,7 @@ pub struct DynamicLayout<'a, 'link> {
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
 /// the dynamic relocation tables, and .dynamic.
 pub fn write_dynamic<'link>(
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     out: &mut [u8],
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,

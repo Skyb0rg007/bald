@@ -172,7 +172,7 @@ fn binary_image_span(parts: &[(u64, u64, u64)]) -> Result<(u64, usize)> {
 pub struct WriteRequest<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub output_transaction: &'a OutputTransaction,
-    pub cache: cache::CacheRef<'link>,
+    pub cache: cache::CacheRecorder<'link>,
     pub path: &'a Path,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
@@ -251,7 +251,7 @@ fn symbol_metadata(symtab: &SymtabPlan<'_>) -> SymbolMetadata {
 }
 
 struct ParallelWriteInputs<'a, 'link> {
-    cache: cache::CacheRef<'link>,
+    cache: cache::CacheRecorder<'link>,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: &'a Layout<'link>,
@@ -545,7 +545,7 @@ fn write_auxiliary_content(
 }
 
 struct BuildIdRequest<'a, 'link> {
-    cache: cache::CacheRef<'link>,
+    cache: cache::CacheRecorder<'link>,
     out: &'a mut [u8],
     descriptor: Option<usize>,
     build_id: Option<&'a bald_args_elf::BuildId>,
@@ -737,7 +737,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
     // Patch support (--incremental): record where each input symbol's
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
-    if cache::incremental_enabled(cache) && !strip {
+    if cache::incremental_enabled(cache.read()) && !strip {
         cache::record_symtab_base(cache, symtab_off, layout.dynamic.is_some());
         let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;

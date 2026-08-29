@@ -34,7 +34,7 @@ pub struct BinOptions<'a> {
 )]
 pub fn bin_core<'link>(
     storage: &'link LinkStorage,
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     opts: BinOptions<'_>,

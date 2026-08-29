@@ -12,22 +12,25 @@ use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan, FastRelinkMiss, Fast
 use bald_input_cache_format::Loaded;
 use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::PatchPlan;
-use bald_input_cache_state::{CacheRef, args_identity};
+use bald_input_cache_state::{CacheRead, args_identity};
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
 /// returns `Full(reason)` without mutating the cache or output.
 pub fn fast_relink<'arg>(
-    cache: CacheRef<'_>,
+    cache: CacheRead<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> FastVerdict {
-    let Some(session) = cache else {
+    let Some(loaded) = cache.loaded() else {
+        return if cache.is_enabled() {
+            FastVerdict::Full(FastRelinkMiss::CacheUnavailable)
+        } else {
+            FastVerdict::Full(FastRelinkMiss::CacheDisabled)
+        };
+    };
+    let Some(output) = cache.output_path() else {
         return FastVerdict::Full(FastRelinkMiss::CacheDisabled);
     };
-    let Some(loaded) = session.loaded() else {
-        return FastVerdict::Full(FastRelinkMiss::CacheUnavailable);
-    };
-    let output = session.output_path();
     let (args_hash, rename_args_hash) = args_identity(cache);
     let strict_args_match = args_hash != 0 && loaded.args_hash == args_hash;
     let rename_args_match = !strict_args_match
@@ -104,8 +107,6 @@ fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
 /// The advisory hint lets the automatic router optimize repeated warm relinks
 /// while the first warm check after every full link retains the established
 /// full-link pool construction order.
-pub fn recent_fast_relink(cache: CacheRef<'_>) -> bool {
-    cache
-        .and_then(|session| session.loaded())
-        .is_some_and(|loaded| loaded.recent_relink)
+pub fn recent_fast_relink(cache: CacheRead<'_>) -> bool {
+    cache.loaded().is_some_and(|loaded| loaded.recent_relink)
 }

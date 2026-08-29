@@ -636,13 +636,13 @@ fn should_overlap_merge(
 }
 
 fn run_fresh(
-    cache_ref: cache::CacheRef<'_>,
+    cache_ref: cache::CacheRecorder<'_>,
     writer: &JobWriter<'_, '_>,
     merge: MergeWriter<'_>,
     overlap_merge: bool,
 ) {
     let run = || {
-        let record = cache_ref.is_some();
+        let record = cache_ref.is_enabled();
         let run_file = |file_index: usize, object: FileRef<'_>| {
             let mut file_jobs = Vec::new();
             for (section_index, section) in object.sections.iter().enumerate() {

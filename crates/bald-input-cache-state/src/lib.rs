@@ -8,7 +8,119 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-pub type CacheRef<'link> = Option<&'link CacheSession<'link>>;
+/// Immutable access to the cache loaded at link startup.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CacheRead<'link>(Option<&'link CacheSession<'link>>);
+
+/// Access used by a full link to record the next warm-cache generation.
+/// Recording includes read access because parse-derived tables are probed
+/// before their replacements are recorded.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CacheRecorder<'link>(Option<&'link CacheSession<'link>>);
+
+/// Lifecycle capability used by fast-relink commits and teardown.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CacheCommit<'link>(Option<&'link CacheSession<'link>>);
+
+/// Capabilities created once beside the owned session. Downstream APIs accept
+/// only the member needed by their phase rather than the whole cache session.
+#[derive(Clone, Copy)]
+pub struct CacheHandles<'link> {
+    recorder: CacheRecorder<'link>,
+    commit: CacheCommit<'link>,
+}
+
+impl<'link> CacheHandles<'link> {
+    #[inline]
+    pub fn new(session: Option<&'link CacheSession<'link>>) -> Self {
+        Self {
+            recorder: CacheRecorder(session),
+            commit: CacheCommit(session),
+        }
+    }
+
+    #[inline]
+    pub fn recorder(self) -> CacheRecorder<'link> {
+        self.recorder
+    }
+
+    #[inline]
+    pub fn commit(self) -> CacheCommit<'link> {
+        self.commit
+    }
+}
+
+impl<'link> CacheRead<'link> {
+    #[inline]
+    pub fn is_enabled(self) -> bool {
+        self.0.is_some()
+    }
+
+    #[inline]
+    pub fn loaded(self) -> Option<&'link Loaded<'link>> {
+        self.0.and_then(CacheSession::loaded)
+    }
+
+    #[inline]
+    pub fn output_path(self) -> Option<&'link std::path::Path> {
+        self.0.map(CacheSession::output_path)
+    }
+}
+
+impl<'link> CacheRecorder<'link> {
+    #[inline]
+    pub const fn disabled() -> Self {
+        Self(None)
+    }
+
+    #[inline]
+    pub fn read(self) -> CacheRead<'link> {
+        CacheRead(self.0)
+    }
+
+    #[inline]
+    pub fn is_enabled(self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Default for CacheRecorder<'_> {
+    fn default() -> Self {
+        Self::disabled()
+    }
+}
+
+impl<'link> CacheCommit<'link> {
+    #[inline]
+    pub fn read(self) -> CacheRead<'link> {
+        CacheRead(self.0)
+    }
+
+    #[inline]
+    pub fn cache_path(self) -> Option<&'link std::path::Path> {
+        self.0.map(CacheSession::cache_path)
+    }
+
+    #[inline]
+    pub fn output_path(self) -> Option<&'link std::path::Path> {
+        self.0.map(CacheSession::output_path)
+    }
+
+    #[inline]
+    pub fn name_hash_keys(self) -> Option<&'link bald_input_name::NameHashKeys> {
+        self.0.map(CacheSession::name_hash_keys)
+    }
+}
+
+const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
+    [(); std::mem::size_of::<CacheRead<'_>>()];
+const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
+    [(); std::mem::size_of::<CacheRecorder<'_>>()];
+const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
+    [(); std::mem::size_of::<CacheCommit<'_>>()];
 
 #[inline]
 fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
@@ -108,19 +220,19 @@ impl<'link> CacheSession<'link> {
         }
     }
 
-    pub fn cache_path(&self) -> &std::path::Path {
+    fn cache_path(&self) -> &std::path::Path {
         &self.cache_path
     }
 
-    pub fn output_path(&self) -> &std::path::Path {
+    fn output_path(&self) -> &std::path::Path {
         &self.output_path
     }
 
-    pub fn name_hash_keys(&self) -> &bald_input_name::NameHashKeys {
+    fn name_hash_keys(&self) -> &bald_input_name::NameHashKeys {
         self.name_hash_keys
     }
 
-    pub fn loaded(&self) -> Option<&Loaded<'link>> {
+    fn loaded(&self) -> Option<&Loaded<'link>> {
         self.loaded.as_ref()
     }
 
@@ -159,8 +271,13 @@ pub struct Note<'link> {
     pub mtime_ns: u64,
     pub data: &'link [u8],
 }
-pub fn note_input<'link>(cache: CacheRef<'link>, path: &str, data: &'link [u8], mtime_ns: u64) {
-    if let Some(session) = cache {
+pub fn note_input<'link>(
+    cache: CacheRecorder<'link>,
+    path: &str,
+    data: &'link [u8],
+    mtime_ns: u64,
+) {
+    if let Some(session) = cache.0 {
         // Poison is not propagated here or anywhere else in this file: a poisoned
         // lock means another thread ALREADY panicked, and unwrapping would bury
         // that first failure under a second one. Take the guard and let the
@@ -178,8 +295,8 @@ pub fn note_input<'link>(cache: CacheRef<'link>, path: &str, data: &'link [u8], 
     }
 }
 
-pub fn note_miss(cache: CacheRef<'_>, path: &std::path::Path) {
-    if let Some(session) = cache {
+pub fn note_miss(cache: CacheRecorder<'_>, path: &std::path::Path) {
+    if let Some(session) = cache.0 {
         session
             .misses
             .lock()
@@ -188,8 +305,8 @@ pub fn note_miss(cache: CacheRef<'_>, path: &std::path::Path) {
     }
 }
 
-pub fn set_direct_inputs<'link>(cache: CacheRef<'link>, inputs: Vec<&'link str>) {
-    if let Some(session) = cache {
+pub fn set_direct_inputs<'link>(cache: CacheCommit<'link>, inputs: Vec<&'link str>) {
+    if let Some(session) = cache.0 {
         *session
             .direct_inputs
             .lock()
@@ -201,11 +318,11 @@ pub fn set_direct_inputs<'link>(cache: CacheRef<'link>, inputs: Vec<&'link str>)
 /// and therefore needs the positional-input manifest. Keeping this lazy
 /// avoids allocating and filling a second many-object vector on every strict
 /// null link.
-pub fn needs_direct_inputs(cache: CacheRef<'_>) -> bool {
-    let Some(session) = cache else {
+pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
+    let Some(session) = cache.0 else {
         return false;
     };
-    if fast_relink_committed(cache) {
+    if fast_relink_committed(cache.read()) {
         return false;
     }
     let eff_args = if session.null_allowed.load(Ordering::Relaxed) {
@@ -220,14 +337,14 @@ pub fn needs_direct_inputs(cache: CacheRef<'_>) -> bool {
         })
 }
 
-pub fn veto_null(cache: CacheRef<'_>) {
-    if let Some(session) = cache {
+pub fn veto_null(cache: CacheRecorder<'_>) {
+    if let Some(session) = cache.0 {
         session.null_allowed.store(false, Ordering::Relaxed);
     }
 }
 
-pub fn args_identity(cache: CacheRef<'_>) -> (u64, u64) {
-    cache.map_or((0, 0), |session| {
+pub fn args_identity(cache: CacheRead<'_>) -> (u64, u64) {
+    cache.0.map_or((0, 0), |session| {
         (
             session.args_hash.load(Ordering::Relaxed),
             session.rename_args_hash.load(Ordering::Relaxed),
@@ -235,54 +352,58 @@ pub fn args_identity(cache: CacheRef<'_>) -> (u64, u64) {
     })
 }
 
-pub fn null_allowed(cache: CacheRef<'_>) -> bool {
-    cache.is_some_and(|session| session.null_allowed.load(Ordering::Relaxed))
+pub fn null_allowed(cache: CacheRead<'_>) -> bool {
+    cache
+        .0
+        .is_some_and(|session| session.null_allowed.load(Ordering::Relaxed))
 }
 
-pub fn mark_fast_relink_committed(cache: CacheRef<'_>) {
-    if let Some(session) = cache {
+pub fn mark_fast_relink_committed(cache: CacheCommit<'_>) {
+    if let Some(session) = cache.0 {
         session
             .lifecycle
             .store(CacheLifecycle::FastRelinkCommitted as u8, Ordering::Relaxed);
     }
 }
 
-pub fn fast_relink_committed(cache: CacheRef<'_>) -> bool {
-    cache.is_some_and(|session| {
+pub fn fast_relink_committed(cache: CacheRead<'_>) -> bool {
+    cache.0.is_some_and(|session| {
         session.lifecycle.load(Ordering::Relaxed) == CacheLifecycle::FastRelinkCommitted as u8
     })
 }
 
-pub fn mark_cache_stale(cache: CacheRef<'_>) {
-    if let Some(session) = cache {
+pub fn mark_cache_stale(cache: CacheRecorder<'_>) {
+    if let Some(session) = cache.0 {
         session.cache_stale.store(true, Ordering::Relaxed);
     }
 }
 
-pub fn cache_stale(cache: CacheRef<'_>) -> bool {
-    cache.is_some_and(|session| session.cache_stale.load(Ordering::Relaxed))
+pub fn cache_stale(cache: CacheRead<'_>) -> bool {
+    cache
+        .0
+        .is_some_and(|session| session.cache_stale.load(Ordering::Relaxed))
 }
 
 /// The output's build-id descriptor placement, recorded by the write phase
 /// so a patch can recompute a content-hash id in place.
 /// The link laid out with --incremental slack; persisted so the patcher
 /// knows size drift can be sound, and so rela snapshots are recorded.
-pub fn set_incremental(cache: CacheRef<'_>, on: bool) {
-    if let Some(session) = cache {
+pub fn set_incremental(cache: CacheRecorder<'_>, on: bool) {
+    if let Some(session) = cache.0 {
         session.incremental.store(on, Ordering::Relaxed);
     }
 }
 
-pub fn record_build_id(cache: CacheRef<'_>, desc_off: u64, len: u32, kind: u8) {
-    if let Some(session) = cache {
+pub fn record_build_id(cache: CacheRecorder<'_>, desc_off: u64, len: u32, kind: u8) {
+    if let Some(session) = cache.0 {
         session.build_id_offset.store(desc_off, Ordering::Relaxed);
         session.build_id_len.store(len, Ordering::Relaxed);
         session.build_id_kind.store(kind, Ordering::Relaxed);
     }
 }
 
-pub fn build_id_record(cache: CacheRef<'_>) -> (u64, u32, u8) {
-    cache.map_or((0, 0, 0), |session| {
+pub fn build_id_record(cache: CacheRead<'_>) -> (u64, u32, u8) {
+    cache.0.map_or((0, 0, 0), |session| {
         (
             session.build_id_offset.load(Ordering::Relaxed),
             session.build_id_len.load(Ordering::Relaxed),
@@ -295,32 +416,32 @@ pub fn build_id_record(cache: CacheRef<'_>) -> (u64, u32, u8) {
 /// phase for the patch path. Ignored for paths without a record (archive
 /// members, DSOs).
 pub fn record_jobs(
-    cache: CacheRef<'_>,
+    cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     jobs: Vec<(SectionId, u64, u64)>,
 ) {
-    if let (Some(session), Some(record)) = (cache, record) {
+    if let (Some(session), Some(record)) = (cache.0, record) {
         session.update_record(record, |record| record.jobs = jobs);
     }
 }
 
 /// The output symtab's file offset and whether a dynsym exists (st_size
 /// drift of an EXPORTED symbol must repair its dynsym entry too).
-pub fn record_symtab_base(cache: CacheRef<'_>, off: u64, has_dynsym: bool) {
-    if let Some(session) = cache {
+pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64, has_dynsym: bool) {
+    if let Some(session) = cache.0 {
         session.symtab_offset.store(off, Ordering::Relaxed);
         session.has_dynsym.store(has_dynsym, Ordering::Relaxed);
     }
 }
 
-pub fn record_dynsym_base(cache: CacheRef<'_>, off: u64) {
-    if let Some(session) = cache {
+pub fn record_dynsym_base(cache: CacheRecorder<'_>, off: u64) {
+    if let Some(session) = cache.0 {
         session.dynsym_offset.store(off, Ordering::Relaxed);
     }
 }
 
-pub fn output_symbol_tables(cache: CacheRef<'_>) -> (u64, bool, u64) {
-    cache.map_or((0, false, 0), |session| {
+pub fn output_symbol_tables(cache: CacheRead<'_>) -> (u64, bool, u64) {
+    cache.0.map_or((0, false, 0), |session| {
         (
             session.symtab_offset.load(Ordering::Relaxed),
             session.has_dynsym.load(Ordering::Relaxed),
@@ -334,11 +455,11 @@ pub fn output_symbol_tables(cache: CacheRef<'_>) -> (u64, bool, u64) {
 /// every dynsym entry whose definition is a regular object symbol, so a
 /// drifted global ABSENT from this map is proven un-exported.
 pub fn record_dynsym_slots(
-    cache: CacheRef<'_>,
+    cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<DynamicSymbolId>>,
 ) {
-    if let (Some(session), Some(record)) = (cache, record) {
+    if let (Some(session), Some(record)) = (cache.0, record) {
         session.update_record(record, |record| record.dynsym_slots = slots);
     }
 }
@@ -346,44 +467,43 @@ pub fn record_dynsym_slots(
 /// (FDE input offset -> output file offset of the emitted record) for one
 /// file's .eh_frame contributions.
 pub fn record_fde_slots(
-    cache: CacheRef<'_>,
+    cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<(u32, u64)>,
 ) {
-    if let (Some(session), Some(record)) = (cache, record) {
+    if let (Some(session), Some(record)) = (cache.0, record) {
         session.update_record(record, |record| record.fde_slots = slots);
     }
 }
 
 /// (input symbol index -> output symtab entry index) for one file.
 pub fn record_symtab_slots(
-    cache: CacheRef<'_>,
+    cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<SymbolTableId>>,
 ) {
-    if let (Some(session), Some(record)) = (cache, record) {
+    if let (Some(session), Some(record)) = (cache.0, record) {
         session.update_record(record, |record| record.sym_slots = slots);
     }
 }
 
 /// True when the write phase should spend effort recording patch-support
 /// state that only the --incremental patcher consumes.
-pub fn incremental_enabled(cache: CacheRef<'_>) -> bool {
-    cache.is_some_and(|session| session.incremental.load(Ordering::Relaxed))
-}
-
-pub fn loaded_cache<'link>(cache: CacheRef<'link>) -> Option<&'link Loaded<'link>> {
-    cache.and_then(CacheSession::loaded)
+pub fn incremental_enabled(cache: CacheRead<'_>) -> bool {
+    cache
+        .0
+        .is_some_and(|session| session.incremental.load(Ordering::Relaxed))
 }
 
 /// Attach cached gc-precompute data to a pending input record.
 /// Returns false for inputs that are intentionally not cacheable.
 pub fn set_record_gcpre<'link>(
-    cache: CacheRef<'link>,
+    cache: CacheRecorder<'link>,
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
 ) -> bool {
     cache
+        .0
         .zip(record)
         .and_then(|(session, record)| {
             session.with_record_mut(record, |record| record.gcpre = Some(parts))
@@ -394,10 +514,10 @@ pub fn set_record_gcpre<'link>(
 /// Attach one pass's merge scans while taking each pending-record lock once.
 /// Returns whether at least one cacheable record missed.
 pub fn append_record_merge_scans<'link>(
-    cache: CacheRef<'link>,
+    cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
 ) -> bool {
-    let Some(session) = cache else {
+    let Some(session) = cache.0 else {
         return false;
     };
     let mut pending = session
@@ -419,8 +539,11 @@ pub fn append_record_merge_scans<'link>(
 }
 
 /// Add a parsed input to the set written by the teardown child.
-pub fn push_record<'link>(cache: CacheRef<'link>, record: Record<'link>) -> Option<CacheRecordId> {
-    let session = cache?;
+pub fn push_record<'link>(
+    cache: CacheRecorder<'link>,
+    record: Record<'link>,
+) -> Option<CacheRecordId> {
+    let session = cache.0?;
     let mut pending = session
         .pending_records
         .lock()
@@ -434,8 +557,8 @@ pub fn push_record<'link>(cache: CacheRef<'link>, record: Record<'link>) -> Opti
     Some(id)
 }
 
-pub fn direct_inputs<'link>(cache: CacheRef<'link>) -> Vec<&'link str> {
-    cache.map_or_else(Vec::new, |session| {
+pub fn direct_inputs<'link>(cache: CacheCommit<'link>) -> Vec<&'link str> {
+    cache.0.map_or_else(Vec::new, |session| {
         session
             .direct_inputs
             .lock()
@@ -451,8 +574,8 @@ pub struct PendingCacheData<'link> {
     pub misses: Vec<String>,
 }
 
-pub fn take_pending_cache_data<'link>(cache: CacheRef<'link>) -> PendingCacheData<'link> {
-    let Some(session) = cache else {
+pub fn take_pending_cache_data<'link>(cache: CacheCommit<'link>) -> PendingCacheData<'link> {
+    let Some(session) = cache.0 else {
         return PendingCacheData {
             records: Vec::new(),
             notes: Vec::new(),
@@ -527,8 +650,8 @@ pub fn open_for_output<'link>(
 /// Update a routing hint that never affects link correctness. Failure merely
 /// leaves the previous hint in place, so this operation is deliberately
 /// best-effort.
-pub fn set_recent_fast_relink_best_effort(cache: CacheRef<'_>, value: bool) {
-    let Some(path) = cache.map(CacheSession::cache_path) else {
+pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
+    let Some(path) = cache.0.map(CacheSession::cache_path) else {
         return;
     };
     let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
@@ -546,8 +669,8 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheRef<'_>, value: bool) {
 /// full links, on the short patch path for patches) makes the recorded
 /// mtime final. Errors are ignored: a failed sync just means the fast
 /// path re-arms on the next link.
-pub fn sync_output_best_effort(cache: CacheRef<'_>) {
-    if let Some(out) = cache.map(CacheSession::output_path)
+pub fn sync_output_best_effort(cache: CacheCommit<'_>) {
+    if let Some(out) = cache.0.map(CacheSession::output_path)
         && let Ok(file) = std::fs::File::open(out)
     {
         ignore_best_effort_io(file.sync_data());

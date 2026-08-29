@@ -117,7 +117,7 @@ pub struct EhLayout<'a, 'link> {
 }
 
 pub fn write_eh_frame<'link>(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: cache::CacheRecorder<'_>,
     out: &mut [u8],
     files: &[FileRef<'link>],
     layout: EhLayout<'_, 'link>,
@@ -147,7 +147,7 @@ pub fn write_eh_frame<'link>(
     // Incremental recording: remember where each FDE record landed in the
     // output so a later relink can copy a drifted FDE body (pc_range, CFI
     // deltas) in place.
-    let recording = cache::incremental_enabled(cache_session);
+    let recording = cache::incremental_enabled(cache_session.read());
     let mut fde_slots: Vec<Vec<(u32, u64)>> = if recording {
         vec![Vec::new(); files.len()]
     } else {

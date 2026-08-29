@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use bald_elf::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
 use bald_elf_abi::Shdr;
 use bald_input_cache_format::GcPreParts;
-use bald_input_cache_state::CacheRef;
+use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
@@ -160,7 +160,7 @@ impl<'link> GcPipeline<'link> {
     pub fn fill(
         &self,
         storage: &'link LinkStorage,
-        cache_session: CacheRef<'link>,
+        cache_session: CacheRecorder<'link>,
         idx: usize,
         obj: &'link ObjectFile<'link>,
     ) {
@@ -329,7 +329,7 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
 
 pub fn precompute<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
 ) -> Result<GcPre<'link>> {
     precompute_impl(storage, cache_session, files)
@@ -337,7 +337,7 @@ pub fn precompute<'link>(
 
 fn precompute_impl<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
 ) -> Result<GcPre<'link>> {
     // Everything here is a pure function of ONE input file (edges are
@@ -358,7 +358,7 @@ fn precompute_impl<'link>(
         merge_refs: Vec<MergeRef>,
     }
     let decode = |obj: &ObjectFile<'link>| -> Option<FilePre<'link>> {
-        let blob = gcpre(cache_session, obj.name)?;
+        let blob = gcpre(cache_session.read(), obj.name)?;
         let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
         // The cache file is input, not a soundness boundary. Validate the
         // indices later consumed through GC's invariant-backed hot paths.
@@ -738,7 +738,7 @@ fn precompute_impl<'link>(
 /// completed piece never copies relocation or edge storage.
 pub fn precompute_pipelined<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],
     file_indices: &[usize],
     pipeline: GcPipeline<'link>,

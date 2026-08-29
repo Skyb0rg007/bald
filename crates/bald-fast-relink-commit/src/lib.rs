@@ -4,15 +4,13 @@ use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan};
 use bald_input_cache_format::{CacheHeader, CacheHeaderPatch};
 use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_patch::{PatchMode, PatchPlan};
-use bald_input_cache_state::{
-    CacheRef, CacheSession, mark_fast_relink_committed, sync_output_best_effort,
-};
+use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, sync_output_best_effort};
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link
 /// observable by bumping the output timestamp.
-pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) -> std::io::Result<()> {
+pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::Result<()> {
     let cache_file = cache
-        .map(CacheSession::cache_path)
+        .cache_path()
         .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok());
     let mut fields_valid = false;
     if let Some(file) = &cache_file {
@@ -23,7 +21,7 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) -> std::io::Resu
                 .is_none_or(|rename| write_cache_rename_fields(file, rename));
     }
 
-    if let Some(out) = cache.map(CacheSession::output_path) {
+    if let Some(out) = cache.output_path() {
         touch_modified(out)?;
         if fields_valid && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
             let (_, mtime_ns, _, _) = stat_id(&metadata);
@@ -38,12 +36,11 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) -> std::io::Resu
 }
 
 /// Commit cache metadata after the caller successfully patched the output.
-pub fn commit_patch(cache: CacheRef<'_>, plan: &FastPatchPlan) {
+pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     mark_fast_relink_committed(cache);
-    let Some(session) = cache else {
+    let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
         return;
     };
-    let (cache_path, out) = (session.cache_path(), session.output_path());
     // A writable mapping wins once the commit contains hundreds of fields,
     // but its setup is slower than a handful of pwrites. Keep the established
     // small-batch loop intact; the paired crossover sweep starts the mapped
@@ -174,7 +171,7 @@ fn write_exact_at(file: &std::fs::File, bytes: &[u8], offset: usize) -> bool {
 
 #[inline(never)]
 fn commit_patch_mapped(
-    cache_session: CacheRef<'_>,
+    cache_session: CacheCommit<'_>,
     plan: &FastPatchPlan,
     cache_path: &std::path::Path,
     out: &std::path::Path,

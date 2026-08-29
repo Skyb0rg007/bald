@@ -27,7 +27,7 @@ const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
 )]
 pub(super) fn bin<'link>(
     storage: &'link LinkStorage,
-    cache: bald_input_cache_state::CacheRef<'link>,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     opts: BinOptions<'_>,
@@ -199,7 +199,7 @@ pub(super) fn bin<'link>(
                     &mut sec_cache,
                 )
             },
-            || scan_merge_sections_dispatch(storage, cache, files, &merge_inputs),
+            || scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
         );
         // Dedup here too: bin_core runs inside resolve's window on
         // non-gc links, so the whole content half of the merge phase

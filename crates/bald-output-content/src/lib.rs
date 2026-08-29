@@ -26,7 +26,7 @@ pub struct CopyRequest<'a, 'link> {
 }
 
 pub struct CopyInputs<'a, 'link> {
-    pub cache: bald_input_cache_state::CacheRef<'link>,
+    pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub layout: ContentLayout<'a, 'link>,

@@ -45,7 +45,7 @@ pub struct DynamicSymbols<'a> {
 }
 
 pub fn write_symbols<'link>(
-    cache_session: cache::CacheRef<'_>,
+    cache_session: cache::CacheRecorder<'_>,
     out: &mut [u8],
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
@@ -86,7 +86,7 @@ pub fn write_symbols<'link>(
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
     // Incremental recording: every dynsym entry defined by a regular object
     // symbol gets an (input sym -> dynsym entry) slot.
-    let recording = cache::incremental_enabled(cache_session);
+    let recording = cache::incremental_enabled(cache_session.read());
     let mut dynsym_slots: Vec<Vec<SymbolSlot<DynamicSymbolId>>> = if recording {
         vec![Vec::new(); files.len()]
     } else {

@@ -12,7 +12,7 @@ use bald_elf::{
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_input_cache_fingerprint::probe_hash;
 use bald_input_cache_format::Key;
-use bald_input_cache_state::CacheRef;
+use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_input_cache_store::{ParsedFileRecord, lookup, record};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
@@ -85,7 +85,7 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
 /// (measured per-file on the profile).
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
-    cache: CacheRef<'link>,
+    cache: CacheRecorder<'link>,
     probe_lto: bool,
     allow_slim_lto: bool,
     cache_key: Option<Key<'link>>,
@@ -526,7 +526,7 @@ fn parse_compressed_sections<'link>(
 }
 
 fn lookup_cache<'link>(
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRead<'link>,
     headers: Headers<'link>,
     symbols: SymbolTables<'link>,
     cache_key: Option<Key<'link>>,
@@ -743,7 +743,7 @@ fn section_name_lengths<'link>(
 )]
 fn object_parse_impl<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     name: &'link str,
     data: &'link [u8],
     probe_lto: bool,
@@ -768,7 +768,7 @@ fn object_parse_impl<'link>(
     let (relas, alloc_rela_count) =
         parse_relocations(storage, name, headers, symbols, scan.has_relocations)?;
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
-    let lookup = lookup_cache(options.cache, headers, symbols, options.cache_key);
+    let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(
         storage,
         name_hash_keys,
@@ -927,7 +927,7 @@ fn c_str_link(strtab: &[u8], offset: u32) -> &[u8] {
 /// pre-probe re-read every section header and name.
 pub fn parse_object_or_lto<'link>(
     storage: &'link LinkStorage,
-    cache_session: CacheRef<'link>,
+    cache_session: CacheRecorder<'link>,
     name: &'link str,
     data: &'link [u8],
     cache_key: Option<Key<'link>>,
@@ -973,7 +973,14 @@ pub fn parse_object<'link>(
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
     require_object(object_parse_impl(
-        storage, None, name, data, false, false, None, None,
+        storage,
+        CacheRecorder::disabled(),
+        name,
+        data,
+        false,
+        false,
+        None,
+        None,
     )?)
     .with_context(|| format!("failed to parse {name}"))
 }
@@ -989,7 +996,14 @@ pub fn parse_relocatable_lto_object<'link>(
 ) -> Result<&'link mut ObjectFile<'link>> {
     validate_elf64_section_table(name, data)?;
     require_object(object_parse_impl(
-        storage, None, name, data, false, true, None, None,
+        storage,
+        CacheRecorder::disabled(),
+        name,
+        data,
+        false,
+        true,
+        None,
+        None,
     )?)
     .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
@@ -1016,7 +1030,7 @@ pub fn parse_object_prehashed<'link>(
     // tables (headers/symbols/relocations) via `aligned_slice`.
     require_object(object_parse_impl(
         storage,
-        None,
+        CacheRecorder::disabled(),
         name,
         data,
         false,

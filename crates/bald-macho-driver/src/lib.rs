@@ -53,6 +53,7 @@ fn ensure_executable(path: &std::path::Path) -> Result<()> {
 
 pub fn link(
     input_context: &InputContext<'_>,
+    cache_commit: bald_input_cache_state::CacheCommit<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     request: LinkRequest<'_, '_>,
     timer: &mut Timer,
@@ -78,12 +79,12 @@ pub fn link(
         options: macho_args,
     } = request;
 
-    if let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache(), inputs) {
+    if let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache_read(), inputs) {
         // chmod changes ctime, not the output identity used by the null-link
         // proof, so restore an accidentally cleared executable bit explicitly.
         #[cfg(unix)]
         ensure_executable(output)?;
-        commit_null(input_context.cache(), &plan)?;
+        commit_null(cache_commit, &plan)?;
         timer.phase("null-link");
         return Ok(());
     }

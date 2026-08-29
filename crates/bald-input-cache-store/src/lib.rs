@@ -10,9 +10,9 @@ use bald_input_cache_format::{
 };
 use bald_input_cache_io::{stat_path, write_at};
 use bald_input_cache_state::{
-    CacheRef, PendingCacheData, Record, append_record_merge_scans, args_identity, build_id_record,
-    cache_stale, direct_inputs, fast_relink_committed, incremental_enabled, loaded_cache,
-    mark_cache_stale, null_allowed, output_symbol_tables, push_record,
+    CacheCommit, CacheRead, CacheRecorder, PendingCacheData, Record, append_record_merge_scans,
+    args_identity, build_id_record, cache_stale, direct_inputs, fast_relink_committed,
+    incremental_enabled, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
     take_pending_cache_data,
 };
@@ -63,14 +63,13 @@ fn cache_range_mut(data: &mut [u8], offset: usize, len: usize) -> std::io::Resul
 /// Record the freshly written output's identity in the cache header. Runs
 /// in the teardown child after every successful full link; when persistence
 /// is about to rewrite the whole cache this is redundant but harmless.
-pub fn finalize_output_best_effort(cache: CacheRef<'_>) {
-    if fast_relink_committed(cache) {
+pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
+    if fast_relink_committed(cache.read()) {
         return;
     }
-    let Some(session) = cache else {
+    let (Some(cache_path), Some(out)) = (cache.cache_path(), cache.output_path()) else {
         return;
     };
-    let (cache_path, out) = (session.cache_path(), session.output_path());
     sync_output_best_effort(cache);
     let Some((md, identity)) = stat_path(out) else {
         return;
@@ -86,7 +85,7 @@ pub fn finalize_output_best_effort(cache: CacheRef<'_>) {
 }
 
 pub fn lookup<'link>(
-    cache: CacheRef<'link>,
+    cache: CacheRead<'link>,
     key: Key<'link>,
     size: u64,
     nsyms: u32,
@@ -98,7 +97,7 @@ pub fn lookup<'link>(
     &'link [GsymMeta],
     &'link [bald_input_types::SectionNameLength],
 )> {
-    let loaded = loaded_cache(cache)?;
+    let loaded = cache.loaded()?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
         && e.mtime_ns == key.mtime_ns
@@ -116,8 +115,8 @@ pub fn lookup<'link>(
 /// The gc-precompute blob for a file that passed every validator during
 /// THIS run's parse. The Acquire pairing with lookup's Release makes the
 /// blob visible only after the validation that justifies it.
-pub fn gcpre<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8]> {
-    let loaded = loaded_cache(cache)?;
+pub fn gcpre<'link>(cache: CacheRead<'link>, path: &str) -> Option<&'link [u8]> {
+    let loaded = cache.loaded()?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.gcpre.is_empty()).then_some(e.gcpre)
 }
@@ -126,12 +125,12 @@ pub fn gcpre<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8]> {
 /// miss (freshly computed tables the cache didn't hold) marks the cache
 /// stale so the teardown child rewrites it.
 pub fn record_gcpre<'link>(
-    cache: CacheRef<'link>,
+    cache: CacheRecorder<'link>,
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
     hit: bool,
 ) {
-    if cache.is_none() {
+    if !cache.is_enabled() {
         return;
     }
     if !set_record_gcpre(cache, record, parts) {
@@ -146,8 +145,8 @@ pub fn record_gcpre<'link>(
 
 /// The merge-fragment scan blob for a file that passed every validator
 /// during THIS run's parse (same gate as the gc tables).
-pub fn mergescan<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8]> {
-    let loaded = loaded_cache(cache)?;
+pub fn mergescan<'link>(cache: CacheRead<'link>, path: &str) -> Option<&'link [u8]> {
+    let loaded = cache.loaded()?;
     let e = loaded.index.get(path.as_bytes())?;
     (e.validated.load(Ordering::Acquire) && !e.mergescan.is_empty()).then_some(e.mergescan)
 }
@@ -164,10 +163,10 @@ pub fn mergescan<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8
 /// section order deterministic — it was whatever order the workers
 /// happened to finish in.
 pub fn record_mergescan_batch<'link>(
-    cache: CacheRef<'link>,
+    cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
 ) {
-    if cache.is_none() {
+    if !cache.is_enabled() {
         return;
     }
     if append_record_merge_scans(cache, entries) {
@@ -191,7 +190,7 @@ pub struct ParsedFileRecord<'link> {
 
 /// Note a file's table (hit or miss) for the teardown write.
 pub fn record<'link>(
-    cache: CacheRef<'link>,
+    cache: CacheRecorder<'link>,
     input: &ParsedFileRecord<'link>,
 ) -> Option<CacheRecordId> {
     let &ParsedFileRecord {
@@ -206,7 +205,9 @@ pub fn record<'link>(
         seclens,
         hit,
     } = input;
-    cache?;
+    if !cache.is_enabled() {
+        return None;
+    }
     if !hit {
         mark_cache_stale(cache);
     }
@@ -238,16 +239,20 @@ pub fn record<'link>(
 /// the parent has been released — never on a link's critical path. The cache
 /// is an accelerator rather than linker state, so persistence failure is
 /// deliberately non-fatal and a stale commit marker forces a future miss.
-pub fn persist_best_effort(cache: CacheRef<'_>) {
+pub fn persist_best_effort(cache: CacheCommit<'_>) {
     ignore_best_effort_io(try_persist(cache));
 }
 
-fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
-    let Some(session) = cache else {
+fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
+    let (Some(path), Some(output_path), Some(name_hash_keys)) = (
+        cache.cache_path(),
+        cache.output_path(),
+        cache.name_hash_keys(),
+    ) else {
         return Ok(());
     };
-    let path = session.cache_path();
-    if fast_relink_committed(cache) {
+    let read = cache.read();
+    if fast_relink_committed(read) {
         // A null link changed nothing; try_null_link already refreshed the
         // output mtime field in place.
         return Ok(());
@@ -257,11 +262,11 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     // rewritten below.
     set_recent_fast_relink_best_effort(cache, false);
     sync_output_best_effort(cache);
-    let out_stat = stat_path(session.output_path())
+    let out_stat = stat_path(output_path)
         .filter(|(metadata, _)| metadata.is_file())
         .map(|(_, identity)| identity);
-    let (args_hash, rename_args_hash) = args_identity(cache);
-    let eff_args = if null_allowed(cache) && out_stat.is_some() {
+    let (args_hash, rename_args_hash) = args_identity(read);
+    let eff_args = if null_allowed(read) && out_stat.is_some() {
         args_hash
     } else {
         0
@@ -270,8 +275,8 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     // A rewrite is due when any input changed, or the stored null-path
     // state (args hash, notes) doesn't describe this invocation. Otherwise
     // only the output's identity moved — patch it in place.
-    let stored = loaded_cache(cache);
-    let needs_rewrite = cache_stale(cache)
+    let stored = read.loaded();
+    let needs_rewrite = cache_stale(read)
         || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0));
     if !needs_rewrite {
         // Nothing structural changed; output finalization (called by teardown
@@ -291,8 +296,8 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
         return Ok(());
     }
     let count = records.len();
-    let incremental = incremental_enabled(cache);
-    let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables(cache);
+    let incremental = incremental_enabled(read);
+    let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables(read);
     let paths_off = CacheHeader::data_offset(count)
         .ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
     let paths_len = records.iter().try_fold(0usize, |total, record| {
@@ -354,7 +359,7 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     let total = layout.position();
     let mut buf = vec![0u8; total];
     let (osz, omt, oino, odev) = out_stat.unwrap_or((0, 0, 0, 0));
-    let (build_id_offset, build_id_len, build_id_kind) = build_id_record(cache);
+    let (build_id_offset, build_id_len, build_id_kind) = build_id_record(read);
     CacheHeader {
         entry_count: count,
         args_hash: eff_args,
@@ -373,7 +378,7 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
         incremental,
         recent_relink: false,
     }
-    .encode_into(session.name_hash_keys(), &mut buf);
+    .encode_into(name_hash_keys, &mut buf);
     encode_cache_notes(
         notes.iter().map(|note| CacheNoteRecord {
             path: note.path.as_str(),

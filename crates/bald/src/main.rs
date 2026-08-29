@@ -326,9 +326,10 @@ fn main() {
     } else {
         None
     };
+    let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
     let input_context = bald_input_load::InputContext::new(
         &link_storage,
-        cache_session.as_ref(),
+        cache_handles.recorder(),
         record_dependencies,
         parsed.verbose,
         input_remap,
@@ -354,6 +355,7 @@ fn main() {
                 &mut timer,
                 input_format,
                 execution,
+                cache_handles.commit(),
             )
         }),
         None => link(
@@ -364,6 +366,7 @@ fn main() {
             &mut timer,
             input_format,
             execution,
+            cache_handles.commit(),
         ),
     };
     match link_result {
@@ -421,9 +424,10 @@ fn main() {
             for p in output_transaction.take_superseded() {
                 remove_file_after_success(&p);
             }
-            if bald_input_cache_state::needs_direct_inputs(cache_session.as_ref()) {
+            let cache_commit = cache_handles.commit();
+            if bald_input_cache_state::needs_direct_inputs(cache_commit) {
                 bald_input_cache_state::set_direct_inputs(
-                    cache_session.as_ref(),
+                    cache_commit,
                     direct_input_paths(&parsed.common.inputs).collect(),
                 );
             }
@@ -432,8 +436,8 @@ fn main() {
             // Cache persistence is explicitly best-effort: rewrite when
             // inputs or arguments changed, otherwise just re-stamp the
             // output identity used by the null-link path.
-            bald_input_cache_store::persist_best_effort(cache_session.as_ref());
-            bald_input_cache_store::finalize_output_best_effort(cache_session.as_ref());
+            bald_input_cache_store::persist_best_effort(cache_commit);
+            bald_input_cache_store::finalize_output_best_effort(cache_commit);
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
@@ -481,6 +485,10 @@ fn remove_file_after_success(path: &std::path::Path) {
     let _cleanup_result = std::fs::remove_file(path);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "backend dispatch keeps the cache commit capability explicit instead of hiding it in a context bag"
+)]
 fn link<'arg: 'link, 'link>(
     input_context: &bald_input_load::InputContext<'link>,
     diagnostics: &Diagnostics,
@@ -489,6 +497,7 @@ fn link<'arg: 'link, 'link>(
     timer: &mut Timer,
     input_format: InputFormat,
     execution: bald_elf_driver::LinkExecution<'_>,
+    cache_commit: bald_input_cache_state::CacheCommit<'link>,
 ) -> Result<()> {
     let elf_args = bald_args_elf::LinkArgs {
         common: &args.common,
@@ -529,7 +538,9 @@ fn link<'arg: 'link, 'link>(
                 why_load: args.macho.why_load,
                 options: &args.macho,
             };
-            let run = || bald_macho_driver::link(input_context, diagnostics, request, timer);
+            let run = || {
+                bald_macho_driver::link(input_context, cache_commit, diagnostics, request, timer)
+            };
             return if execution.defer_pool {
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)?,
@@ -581,6 +592,7 @@ fn link<'arg: 'link, 'link>(
         &elf_args,
         timer,
         execution,
+        cache_commit,
     )
 }
 

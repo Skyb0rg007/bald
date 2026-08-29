@@ -58,7 +58,7 @@ fn find_lib(
             if p.exists() {
                 return Some(p);
             }
-            cache::note_miss(input_context.cache(), &p);
+            cache::note_miss(input_context.cache_recorder(), &p);
         }
     }
     None
@@ -92,7 +92,7 @@ fn find_framework(
             if cand.exists() {
                 return Some(cand);
             }
-            cache::note_miss(input_context.cache(), &cand);
+            cache::note_miss(input_context.cache_recorder(), &cand);
         }
     }
     None

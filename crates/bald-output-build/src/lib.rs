@@ -81,7 +81,14 @@ pub fn compress_sections<'link>(
         }
         scheme
     };
-    let Ok((all_jobs, spans)) = build_jobs(storage, None, files, layout.jobs, false, false) else {
+    let Ok((all_jobs, spans)) = build_jobs(
+        storage,
+        cache::CacheRecorder::disabled(),
+        files,
+        layout.jobs,
+        false,
+        false,
+    ) else {
         return Ok(Vec::new());
     };
     // Index the spans by output section so each candidate can find its jobs.
@@ -338,7 +345,7 @@ pub struct JobLayout<'a, 'link> {
 
 pub fn build_jobs<'link>(
     storage: &'link LinkStorage,
-    cache_session: cache::CacheRef<'_>,
+    cache_session: cache::CacheRecorder<'_>,
     files: &[FileRef<'link>],
     layout: JobLayout<'_, 'link>,
     record: bool,
@@ -347,7 +354,7 @@ pub fn build_jobs<'link>(
     let nsec = layout.outsecs.len();
     let validated = validate_job_inputs(files, layout)?;
     let starts_len = validated.starts_len;
-    let record = record && cache_session.is_some();
+    let record = record && cache_session.is_enabled();
     #[repr(transparent)]
     #[derive(Clone, Copy)]
     struct InlineU32(u32);

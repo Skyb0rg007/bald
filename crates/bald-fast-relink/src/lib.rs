@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use bald_fast_relink_commit as commit;
-use bald_input_cache_state::CacheRef;
+use bald_input_cache_state::CacheCommit;
 use bald_output_io::OutputTransaction;
 use bald_output_patch::patch_output;
 use bald_timing::Timer;
@@ -11,7 +11,7 @@ use bald_fast_relink_plan::FastVerdict;
 
 /// Finish a null/patch verdict, or return `None` when a full link is needed.
 pub fn complete_fast_relink(
-    cache: CacheRef<'_>,
+    cache: CacheCommit<'_>,
     verdict: FastVerdict,
     output_path: &std::path::Path,
     output_transaction: &OutputTransaction,
