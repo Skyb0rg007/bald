@@ -107,10 +107,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     .then_some(gp_anchor);
     // Convert COPY offsets to absolute .bss addresses.
     if let Some(d) = dyn_info.as_mut()
-        && !d.copies.is_empty()
+        && !d.metadata.copies.is_empty()
     {
         let bss_addr = outsecs[by_name.get(b".bss".as_slice()).unwrap().index()].addr;
-        for copy in &mut d.copies {
+        for copy in &mut d.metadata.copies {
             copy.address += bss_addr;
         }
     }

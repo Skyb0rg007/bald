@@ -138,7 +138,7 @@ pub fn build_dynamic_shape(
         abs64_sites,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
 
-    let mut dyn_info = if dynamic_sections_disabled(
+    let dyn_metadata = if dynamic_sections_disabled(
         !dsos.is_empty(),
         opts.output.shared,
         opts.output.pie,
@@ -174,7 +174,7 @@ pub fn build_dynamic_shape(
         )?)
     };
 
-    let base_relative_dynamic = dyn_info
+    let base_relative_dynamic = dyn_metadata
         .as_ref()
         .map(|info| bald_reloc::BaseRelativeDynamic {
             preemptible: &info.preemptible,
@@ -192,7 +192,7 @@ pub fn build_dynamic_shape(
     let mut counts = count_abs64_dynamic_relocations(
         files,
         resolution,
-        dyn_info.is_some(),
+        dyn_metadata.is_some(),
         &preemptible,
         &global_flags,
         &abs64_sites,
@@ -200,15 +200,18 @@ pub fn build_dynamic_shape(
     )?;
     counts.relative += count_got_relative_relocations(
         files,
-        dyn_info.as_ref().map(|info| info.glob_dat.as_slice()),
+        dyn_metadata
+            .as_ref()
+            .map(|metadata| metadata.glob_dat.as_slice()),
         &global_flags,
         &got,
         pic,
     );
-    let ifunc_routing = IfuncRouting::new(dyn_info.is_some(), opts.output.shared, !dsos.is_empty());
-    if let Some(info) = &mut dyn_info {
+    let ifunc_routing =
+        IfuncRouting::new(dyn_metadata.is_some(), opts.output.shared, !dsos.is_empty());
+    let dyn_info = dyn_metadata.map(|metadata| {
         configure_dynamic_sections(
-            info,
+            metadata,
             outsecs,
             resolution,
             &got,
@@ -221,8 +224,8 @@ pub fn build_dynamic_shape(
                 has_dsos: !dsos.is_empty(),
             },
             opts.output,
-        );
-    }
+        )
+    });
     let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts.output.arch);
     let got_sec = configure_got_section(outsecs, &got, resolution, dyn_info.is_some());
 

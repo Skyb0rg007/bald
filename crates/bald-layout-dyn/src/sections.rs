@@ -8,8 +8,8 @@ use bald_elf_abi::REL32_SIZE;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{
-    DynInfo, GlobalSet, GotEntry, GotTable, GotTarget, IPLT_ENTRY_SIZE, IfuncSections, IpltTable,
-    PLT_ENTRY_SIZE, PltSections, sym_size,
+    DynInfo, DynamicLayout, DynamicMetadata, GlobalSet, GotEntry, GotTable, GotTarget,
+    IPLT_ENTRY_SIZE, IfuncSections, IpltTable, PLT_ENTRY_SIZE, PltSections, sym_size,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -47,24 +47,71 @@ struct DynamicRelocationPlan {
     android_relr_tags: bool,
 }
 
+#[derive(Clone, Copy)]
+struct SymbolSections {
+    dynsym: OutputSectionId,
+    dynstr: OutputSectionId,
+    hash: Option<OutputSectionId>,
+    gnu_hash: Option<OutputSectionId>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct VersionSections {
+    symbol_versions: Option<OutputSectionId>,
+    requirements: Option<OutputSectionId>,
+    definitions: Option<OutputSectionId>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RelocationSections {
+    dynamic: Option<OutputSectionId>,
+    relative: Option<OutputSectionId>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct PltLayout {
+    relocations: Option<OutputSectionId>,
+    sections: Option<PltSections>,
+}
+
+struct InitFiniLayout {
+    init: Option<OutputSectionId>,
+    fini: Option<OutputSectionId>,
+    init_name: Option<Vec<u8>>,
+    fini_name: Option<Vec<u8>>,
+    init_array: Option<OutputSectionId>,
+    fini_array: Option<OutputSectionId>,
+}
+
+impl InitFiniLayout {
+    fn tag_count(&self) -> u64 {
+        u64::from(self.init_name.is_some() || self.init.is_some())
+            + u64::from(self.fini_name.is_some() || self.fini.is_some())
+            + u64::from(self.init_array.is_some()) * 2
+            + u64::from(self.fini_array.is_some()) * 2
+    }
+}
+
 pub(super) fn configure_dynamic_sections(
-    info: &mut DynInfo,
+    metadata: DynamicMetadata,
     outsecs: &mut OutSecs,
     resolution: &Resolution,
     got: &GotTable,
     iplt: &IpltTable,
     plan: DynamicSectionPlan,
     opts: DynamicOutputOptions<'_>,
-) {
-    let nsym = (info.dynsyms.len() + info.copy_aliases.len()) as u64 + 1;
+) -> DynInfo {
+    let nsym = (metadata.dynsyms.len() + metadata.copy_aliases.len()) as u64 + 1;
     let word = opts.arch.word_size();
     let rel_bytes = if opts.arch.is_32bit() { REL32_SIZE } else { 24 };
 
-    configure_interpreter(info, outsecs, plan.has_dsos, opts.shared, opts.interp);
-    configure_symbol_tables(info, outsecs, nsym, word, opts.arch, opts.hash_style);
-    configure_version_sections(info, outsecs, nsym, word);
+    let interp = configure_interpreter(outsecs, plan.has_dsos, opts.shared, opts.interp);
+    let symbols =
+        configure_symbol_tables(&metadata, outsecs, nsym, word, opts.arch, opts.hash_style);
+    let versions = configure_version_sections(&metadata, outsecs, nsym, word);
 
-    let tls_reloc_count = count_tls_relocations(&info.preemptible, resolution, got, opts.shared);
+    let tls_reloc_count =
+        count_tls_relocations(&metadata.preemptible, resolution, got, opts.shared);
     let use_relr = plan.relr_ok && plan.counts.relative > 0;
     let relr_relative = if use_relr { plan.counts.relative } else { 0 };
     let irelative_count = if plan.ifunc.in_rela_dyn {
@@ -72,15 +119,14 @@ pub(super) fn configure_dynamic_sections(
     } else {
         0
     };
-    let dynamic_reloc_count = (info.glob_dat.len() + info.copies.len()) as u64
+    let dynamic_reloc_count = (metadata.glob_dat.len() + metadata.copies.len()) as u64
         + tls_reloc_count
         + (plan.counts.relative - relr_relative)
         + irelative_count
         + plan.counts.symbolic;
-    info.relacount = plan.counts.relative - relr_relative;
+    let relacount = plan.counts.relative - relr_relative;
 
-    configure_dynamic_relocations(
-        info,
+    let relocations = configure_dynamic_relocations(
         outsecs,
         DynamicRelocationPlan {
             count: dynamic_reloc_count,
@@ -89,10 +135,11 @@ pub(super) fn configure_dynamic_sections(
             android_relr_tags: opts.android_relr_tags,
         },
     );
-    configure_plt_relocations(info, outsecs, iplt, plan.ifunc, word, rel_bytes, opts.arch);
-    let init_fini_tags = configure_init_fini(info, outsecs, resolution, opts.init, opts.fini);
-    configure_dynamic_flags(
-        info,
+    let plt = configure_plt_relocations(
+        &metadata, outsecs, iplt, plan.ifunc, word, rel_bytes, opts.arch,
+    );
+    let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini);
+    let (dt_flags, dt_flags_1) = configure_dynamic_flags(
         got,
         opts.shared,
         opts.pie,
@@ -101,75 +148,128 @@ pub(super) fn configure_dynamic_sections(
         opts.dt_flags,
         opts.dt_flags_1,
     );
-    configure_dynamic_table(
-        info,
+    let (dynamic, dyn_count) = configure_dynamic_table(
+        &metadata,
         outsecs,
+        symbols,
+        versions,
+        plt,
         dynamic_reloc_count,
         use_relr,
-        init_fini_tags,
+        init_fini.tag_count(),
+        relacount,
+        dt_flags,
+        dt_flags_1,
         word,
         opts.shared,
         opts.spare_dynamic_tags,
     );
+
+    DynInfo {
+        metadata,
+        layout: DynamicLayout {
+            dt_flags,
+            dt_flags_1,
+            relacount,
+            interp_sec: interp,
+            dynsym_sec: symbols.dynsym,
+            dynstr_sec: symbols.dynstr,
+            hash_sec: symbols.hash,
+            gnu_hash_sec: symbols.gnu_hash,
+            rela_dyn_sec: relocations.dynamic,
+            relr_dyn_sec: relocations.relative,
+            rela_plt_sec: plt.relocations,
+            plt: plt.sections,
+            dynamic_sec: dynamic,
+            init_sec: init_fini.init,
+            fini_sec: init_fini.fini,
+            init_name: init_fini.init_name,
+            fini_name: init_fini.fini_name,
+            init_array_sec: init_fini.init_array,
+            fini_array_sec: init_fini.fini_array,
+            gnu_version_sec: versions.symbol_versions,
+            gnu_version_r_sec: versions.requirements,
+            gnu_version_d_sec: versions.definitions,
+            dyn_count,
+        },
+    }
 }
 
 fn configure_interpreter(
-    info: &mut DynInfo,
     outsecs: &mut OutSecs,
     has_dsos: bool,
     shared: bool,
     interp: &str,
-) {
+) -> Option<OutputSectionId> {
     if !shared && has_dsos && !interp.is_empty() {
         let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
         outsecs[section.index()].size = interp.len() as u64 + 1;
-        info.interp_sec = Some(section);
+        Some(section)
+    } else {
+        None
     }
 }
 
 fn configure_symbol_tables(
-    info: &mut DynInfo,
+    metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
     nsym: u64,
     word: u64,
     arch: Arch,
     hash_style: bald_args_elf::HashStyle,
-) {
-    info.dynsym_sec = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
-    let section = &mut outsecs[info.dynsym_sec.index()];
+) -> SymbolSections {
+    let dynsym = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
+    let section = &mut outsecs[dynsym.index()];
     section.align = word;
     section.size = nsym * sym_size(arch);
 
-    info.dynstr_sec = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
-    outsecs[info.dynstr_sec.index()].size = info.dynstr.len() as u64;
+    let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
+    outsecs[dynstr.index()].size = metadata.dynstr.len() as u64;
 
-    if hash_style != bald_args_elf::HashStyle::Gnu {
+    let hash = if hash_style != bald_args_elf::HashStyle::Gnu {
         let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
         let section = &mut outsecs[hash.index()];
         section.align = word;
         section.size = 8 + 4 * (nsym.max(1) + nsym);
-        info.hash_sec = Some(hash);
-    }
-    if hash_style != bald_args_elf::HashStyle::Sysv {
+        Some(hash)
+    } else {
+        None
+    };
+    let gnu_hash = if hash_style != bald_args_elf::HashStyle::Sysv {
         let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
         let section = &mut outsecs[hash.index()];
         section.align = word;
-        section.size = 16 + word + 4 + info.gnu_hash_nexports as u64 * 4;
-        info.gnu_hash_sec = Some(hash);
+        section.size = 16 + word + 4 + metadata.gnu_hash_nexports as u64 * 4;
+        Some(hash)
+    } else {
+        None
+    };
+    SymbolSections {
+        dynsym,
+        dynstr,
+        hash,
+        gnu_hash,
     }
 }
 
-fn configure_version_sections(info: &mut DynInfo, outsecs: &mut OutSecs, nsym: u64, word: u64) {
-    if !info.verneeds.is_empty() || !info.verdefs.is_empty() {
+fn configure_version_sections(
+    metadata: &DynamicMetadata,
+    outsecs: &mut OutSecs,
+    nsym: u64,
+    word: u64,
+) -> VersionSections {
+    let symbol_versions = if !metadata.verneeds.is_empty() || !metadata.verdefs.is_empty() {
         let versym = outsecs.get_sec(b".gnu.version", SHF_ALLOC, SHT_GNU_VERSYM);
         let section = &mut outsecs[versym.index()];
         section.align = 2;
         section.size = nsym * 2;
-        info.gnu_version_sec = Some(versym);
-    }
-    if !info.verneeds.is_empty() {
+        Some(versym)
+    } else {
+        None
+    };
+    let requirements = if !metadata.verneeds.is_empty() {
         let verneed = outsecs.get_sec(b".gnu.version_r", SHF_ALLOC, SHT_GNU_VERNEED);
-        let size = info
+        let size = metadata
             .verneeds
             .iter()
             .map(|version| 16 + version.auxes.len() as u64 * 16)
@@ -177,11 +277,13 @@ fn configure_version_sections(info: &mut DynInfo, outsecs: &mut OutSecs, nsym: u
         let section = &mut outsecs[verneed.index()];
         section.align = word;
         section.size = size;
-        info.gnu_version_r_sec = Some(verneed);
-    }
-    if !info.verdefs.is_empty() {
+        Some(verneed)
+    } else {
+        None
+    };
+    let definitions = if !metadata.verdefs.is_empty() {
         let verdef = outsecs.get_sec(b".gnu.version_d", SHF_ALLOC, SHT_GNU_VERDEF);
-        let size = info
+        let size = metadata
             .verdefs
             .iter()
             .map(|version| 20 + 8 + u64::from(version.parent_name_off.is_some()) * 8)
@@ -189,7 +291,14 @@ fn configure_version_sections(info: &mut DynInfo, outsecs: &mut OutSecs, nsym: u
         let section = &mut outsecs[verdef.index()];
         section.align = 4;
         section.size = size;
-        info.gnu_version_d_sec = Some(verdef);
+        Some(verdef)
+    } else {
+        None
+    };
+    VersionSections {
+        symbol_versions,
+        requirements,
+        definitions,
     }
 }
 
@@ -217,11 +326,10 @@ fn count_tls_relocations(
 }
 
 fn configure_dynamic_relocations(
-    info: &mut DynInfo,
     outsecs: &mut OutSecs,
     plan: DynamicRelocationPlan,
-) {
-    if plan.count > 0 {
+) -> RelocationSections {
+    let dynamic = if plan.count > 0 {
         let (name, section_type, entry_size) = if plan.arch.is_32bit() {
             (b".rel.dyn".as_slice(), SHT_REL, REL32_SIZE)
         } else {
@@ -231,9 +339,11 @@ fn configure_dynamic_relocations(
         let section = &mut outsecs[index.index()];
         section.align = plan.arch.word_size();
         section.size = plan.count * entry_size;
-        info.rela_dyn_sec = Some(index);
-    }
-    if let Some(relr_size) = plan.relr_size {
+        Some(index)
+    } else {
+        None
+    };
+    let relative = if let Some(relr_size) = plan.relr_size {
         let index = outsecs.get_sec(
             b".relr.dyn",
             SHF_ALLOC,
@@ -246,26 +356,29 @@ fn configure_dynamic_relocations(
         let section = &mut outsecs[index.index()];
         section.align = 8;
         section.size = relr_size;
-        info.relr_dyn_sec = Some(index);
-    }
+        Some(index)
+    } else {
+        None
+    };
+    RelocationSections { dynamic, relative }
 }
 
 fn configure_plt_relocations(
-    info: &mut DynInfo,
+    metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
     iplt: &IpltTable,
     routing: IfuncRouting,
     word: u64,
     rel_bytes: u64,
     arch: Arch,
-) {
+) -> PltLayout {
     let ifunc_count = if routing.in_jmprel {
         iplt.keys.len() as u64
     } else {
         0
     };
-    if info.plt_syms.is_empty() && ifunc_count == 0 {
-        return;
+    if metadata.plt_syms.is_empty() && ifunc_count == 0 {
+        return PltLayout::default();
     }
 
     let (name, section_type) = if arch.is_32bit() {
@@ -276,13 +389,15 @@ fn configure_plt_relocations(
     let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs[rela_plt.index()];
     section.align = word;
-    section.size = (info.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
-    info.rela_plt_sec = Some(rela_plt);
+    section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
 
-    if info.plt_syms.is_empty() {
-        return;
+    if metadata.plt_syms.is_empty() {
+        return PltLayout {
+            relocations: Some(rela_plt),
+            sections: None,
+        };
     }
-    let plt_count = info.plt_syms.len() as u64;
+    let plt_count = metadata.plt_syms.len() as u64;
     let plt = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     let section = &mut outsecs[plt.index()];
     section.align = 16;
@@ -291,25 +406,27 @@ fn configure_plt_relocations(
     let section = &mut outsecs[got_plt.index()];
     section.align = word;
     section.size = (arch.got_plt_reserved() + plt_count) * word;
-    info.plt = Some(PltSections {
-        code: plt,
-        got: got_plt,
-        relocations: rela_plt,
-    });
+    PltLayout {
+        relocations: Some(rela_plt),
+        sections: Some(PltSections {
+            code: plt,
+            got: got_plt,
+            relocations: rela_plt,
+        }),
+    }
 }
 
 fn configure_init_fini(
-    info: &mut DynInfo,
     outsecs: &OutSecs,
     resolution: &Resolution,
     init: Option<&str>,
     fini: Option<&str>,
-) -> u64 {
+) -> InitFiniLayout {
     let find = |name: &[u8]| outsecs.by_name.get(name).copied();
-    info.init_sec = find(b".init");
-    info.fini_sec = find(b".fini");
-    info.init_array_sec = find(b".init_array");
-    info.fini_array_sec = find(b".fini_array");
+    let init_sec = find(b".init");
+    let fini_sec = find(b".fini");
+    let init_array = find(b".init_array");
+    let fini_array = find(b".fini_array");
 
     let defined_symbol = |name: Option<&str>| {
         let name = name?;
@@ -319,21 +436,17 @@ fn configure_init_fini(
         )
         .then(|| name.as_bytes().to_vec())
     };
-    info.init_name = defined_symbol(init);
-    info.fini_name = defined_symbol(fini);
-
-    u64::from(info.init_name.is_some() || info.init_sec.is_some())
-        + u64::from(info.fini_name.is_some() || info.fini_sec.is_some())
-        + u64::from(info.init_array_sec.is_some()) * 2
-        + u64::from(info.fini_array_sec.is_some()) * 2
+    InitFiniLayout {
+        init: init_sec,
+        fini: fini_sec,
+        init_name: defined_symbol(init),
+        fini_name: defined_symbol(fini),
+        init_array,
+        fini_array,
+    }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "dynamic flags are independent scalar policy inputs, not one aggregate state"
-)]
 fn configure_dynamic_flags(
-    info: &mut DynInfo,
     got: &GotTable,
     shared: bool,
     pie: bool,
@@ -341,13 +454,13 @@ fn configure_dynamic_flags(
     symbolic: bool,
     dt_flags: u64,
     dt_flags_1: u64,
-) {
-    info.dt_flags = 0;
+) -> (u64, u64) {
+    let mut flags = 0;
     if bind_now {
-        info.dt_flags |= DF_BIND_NOW;
+        flags |= DF_BIND_NOW;
     }
     if symbolic {
-        info.dt_flags |= DF_SYMBOLIC;
+        flags |= DF_SYMBOLIC;
     }
     if shared
         && got
@@ -355,12 +468,12 @@ fn configure_dynamic_flags(
             .iter()
             .any(|(entry, _)| matches!(entry, GotEntry::TpOff(_)))
     {
-        info.dt_flags |= DF_STATIC_TLS;
+        flags |= DF_STATIC_TLS;
     }
-    info.dt_flags_1 = (u64::from(pie && !shared) * DF_1_PIE)
-        | (u64::from(info.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW)
+    let flags_1 = (u64::from(pie && !shared) * DF_1_PIE)
+        | (u64::from(flags & DF_BIND_NOW != 0) * DF_1_NOW)
         | dt_flags_1;
-    info.dt_flags |= dt_flags;
+    (flags | dt_flags, flags_1)
 }
 
 #[expect(
@@ -368,50 +481,53 @@ fn configure_dynamic_flags(
     reason = "dynamic-table sizing keeps each independent count and policy explicit"
 )]
 fn configure_dynamic_table(
-    info: &mut DynInfo,
+    metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
+    symbols: SymbolSections,
+    versions: VersionSections,
+    plt: PltLayout,
     dynamic_reloc_count: u64,
     use_relr: bool,
     init_fini_tags: u64,
+    relacount: u64,
+    dt_flags: u64,
+    dt_flags_1: u64,
     word: u64,
     shared: bool,
     spare_dynamic_tags: u64,
-) {
-    info.dyn_count = info.needed_off.len() as u64
+) -> (OutputSectionId, u64) {
+    let dyn_count = metadata.needed_off.len() as u64
         + 4
         + u64::from(!shared)
-        + u64::from(info.hash_sec.is_some())
-        + u64::from(info.gnu_hash_sec.is_some())
-        + u64::from(info.soname_off.is_some())
-        + u64::from(info.runpath_off.is_some())
-        + u64::from(info.audit_off.is_some())
-        + u64::from(info.depaudit_off.is_some())
-        + info.filter_offs.len() as u64
-        + info.auxiliary_offs.len() as u64
+        + u64::from(symbols.hash.is_some())
+        + u64::from(symbols.gnu_hash.is_some())
+        + u64::from(metadata.soname_off.is_some())
+        + u64::from(metadata.runpath_off.is_some())
+        + u64::from(metadata.audit_off.is_some())
+        + u64::from(metadata.depaudit_off.is_some())
+        + metadata.filter_offs.len() as u64
+        + metadata.auxiliary_offs.len() as u64
         + init_fini_tags
         + if dynamic_reloc_count > 0 { 3 } else { 0 }
-        + u64::from(info.relacount > 0)
+        + u64::from(relacount > 0)
         + if use_relr { 3 } else { 0 }
-        + if info.plt.is_some() { 4 } else { 0 }
-        + u64::from(info.gnu_version_sec.is_some())
-        + if info.gnu_version_r_sec.is_some() {
+        + if plt.sections.is_some() { 4 } else { 0 }
+        + u64::from(versions.symbol_versions.is_some())
+        + if versions.requirements.is_some() {
             2
         } else {
             0
         }
-        + if info.gnu_version_d_sec.is_some() {
-            2
-        } else {
-            0
-        }
-        + u64::from(info.dt_flags_1 != 0)
-        + u64::from(info.dt_flags != 0)
+        + if versions.definitions.is_some() { 2 } else { 0 }
+        + u64::from(dt_flags_1 != 0)
+        + u64::from(dt_flags != 0)
         + 1
         + spare_dynamic_tags;
-    info.dynamic_sec = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
-    let section = &mut outsecs[info.dynamic_sec.index()];
+    let dynamic = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
+    let section = &mut outsecs[dynamic.index()];
     section.align = 8;
-    section.size = info.dyn_count * word * 2;
+    section.size = dyn_count * word * 2;
+    (dynamic, dyn_count)
 }
 
 pub(super) fn configure_ifunc_sections(

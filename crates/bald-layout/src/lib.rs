@@ -293,7 +293,7 @@ pub fn compute<'link>(
     let Some(dynamic) = &l0.dynamic else {
         return Ok(l0);
     };
-    if !pack_relative_relocs || dynamic.relr_dyn_sec.is_none() {
+    if !pack_relative_relocs || dynamic.layout.relr_dyn_sec.is_none() {
         return Ok(l0);
     }
     let mut addrs = bald_reloc::relr_addresses(
@@ -306,7 +306,7 @@ pub fn compute<'link>(
             got_addr: l0.got_addr,
             abs64_sites: &l0.abs64_sites,
             global_flags: &l0.global_flags,
-            glob_dat: &dynamic.glob_dat,
+            glob_dat: &dynamic.metadata.glob_dat,
             pie: l0.pie,
         },
     )?;

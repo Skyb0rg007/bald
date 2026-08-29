@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_dyn_select::{DynamicSelection, RefFlags};
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{DynInfo, GlobalSet};
+use bald_layout_types::{DynamicMetadata, GlobalSet};
 use bald_resolve_types::Resolution;
 
 /// The dynamic-symbol builder's complete option surface.
@@ -52,7 +52,7 @@ pub struct DynInfoRequest<'a> {
     pub relr_provider: Option<DsoId>,
 }
 
-pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {
+pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let DynInfoRequest {
         files,
         dsos,
@@ -74,10 +74,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {
         participating_naked,
         effective_dynamic,
     } = selection;
-    let mut info = base::new_info(options.arch, options.shared, preemptible);
-    base::record_undef_overrides(&mut info, resolution, &effective_dynamic);
-    imports::classify(
-        &mut info,
+    let dynsym_undef_overrides = base::undef_overrides(resolution, &effective_dynamic);
+    let mut imports = imports::classify(
         files,
         resolution,
         imports::ImportPolicy {
@@ -88,28 +86,34 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {
         import_order,
         &effective_dynamic,
     )?;
-    let export_versions = versions::build_definitions(
-        &mut info,
+    let mut dynstr = vec![0];
+    let definitions = versions::build_definitions(
+        &mut dynstr,
         options.version_script,
         options.soname.unwrap_or(options.output_basename),
         exports,
         &export_node,
         &explicit_ver,
     );
-    let dynsym = dynsym::build(
-        &mut info,
+    let mut symbols = dynsym::build(
+        dynstr,
         resolution,
         dynsym::DynsymPolicy {
             shared: options.shared,
             export_dynamic: options.export_dynamic,
             hash_style: options.hash_style,
         },
-        import_order,
-        &participating_naked,
-        &explicit_ver,
+        dynsym::DynsymInputs {
+            copies: &imports.copies,
+            exports: &definitions.exports,
+            canonical_plts: &imports.canonical_plts,
+            import_order,
+            participating_naked: &participating_naked,
+            explicit_versions: &explicit_ver,
+        },
     );
-    strings::append_loader_strings(
-        &mut info,
+    let loader = strings::append_loader_strings(
+        &mut symbols.dynstr,
         dsos,
         &used_dsos,
         &dso_identities,
@@ -122,26 +126,74 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynInfo> {
             auxiliary: options.auxiliary,
         },
     );
-    let alias_versions = aliases::build_copy_aliases(
-        &mut info,
-        dsos,
-        resolution,
-        options.hash_style,
-        &effective_dynamic,
-        dynsym.cached_hashes,
-    );
-    versions::build_requirements(
-        &mut info,
+    let aliases = aliases::build_copy_aliases(
+        &imports.copies,
+        aliases::AliasTables {
+            dynstr: &mut symbols.dynstr,
+            hashes: &mut symbols.hashes,
+        },
         dsos,
         resolution,
         &effective_dynamic,
-        &export_versions,
-        alias_versions,
-        relr_provider,
+        aliases::AliasPolicy {
+            hash_style: options.hash_style,
+            cache_hashes: symbols.cached_hashes,
+        },
     );
-    copies::allocate(&mut info, dsos, resolution, outsecs, &effective_dynamic);
-    let defined = (info.copies.len() + info.exports.len()) as u32 + dynsym.canonical_dynsyms;
-    info.gnu_hash_nexports = defined + info.copy_aliases.len() as u32;
-    info.gnu_hash_symoffset = DynamicSymbolId::from_u32(1 + info.dynsyms.len() as u32 - defined);
-    Ok(info)
+    let requirements = versions::build_requirements(
+        &mut symbols.dynstr,
+        dsos,
+        resolution,
+        &effective_dynamic,
+        versions::RequirementInputs {
+            dynsyms: &symbols.dynsyms,
+            verdefs: &definitions.records,
+            export_versions: &definitions.by_global,
+            alias_versions: aliases.versions,
+            relr_provider,
+        },
+    );
+    copies::allocate(
+        &mut imports.copies,
+        dsos,
+        resolution,
+        outsecs,
+        &effective_dynamic,
+    );
+    let defined =
+        (imports.copies.len() + definitions.exports.len()) as u32 + symbols.canonical_dynsyms;
+    let gnu_hash_nexports = defined + aliases.records.len() as u32;
+    let gnu_hash_symoffset = DynamicSymbolId::from_u32(1 + symbols.dynsyms.len() as u32 - defined);
+
+    Ok(DynamicMetadata {
+        arch: options.arch,
+        shared: options.shared,
+        preemptible: preemptible.clone(),
+        plt_syms: imports.plt_syms,
+        plt_map: imports.plt_map,
+        canonical_plts: imports.canonical_plts,
+        glob_dat: imports.glob_dat,
+        copies: imports.copies,
+        exports: definitions.exports,
+        abs_imports: imports.abs_imports,
+        dynsyms: symbols.dynsyms,
+        dynsym_undef_overrides,
+        dynsym_hashes: symbols.hashes,
+        dynsym_map: symbols.map,
+        dynstr: symbols.dynstr,
+        dynsym_name_offs: symbols.name_offsets,
+        needed_off: loader.needed,
+        copy_aliases: aliases.records,
+        soname_off: loader.soname,
+        runpath_off: loader.runpath,
+        audit_off: loader.audit,
+        depaudit_off: loader.depaudit,
+        filter_offs: loader.filters,
+        auxiliary_offs: loader.auxiliaries,
+        gnu_hash_symoffset,
+        gnu_hash_nexports,
+        versym: requirements.symbols,
+        verneeds: requirements.needed,
+        verdefs: definitions.records,
+    })
 }

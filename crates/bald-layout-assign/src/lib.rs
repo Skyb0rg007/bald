@@ -305,8 +305,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     let global_id = GlobalId::from_usize(global_index);
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
                         global.value = SymbolValue::resolved(address);
-                    } else if let Some(copy) =
-                        dynamic.copies.iter().find(|copy| copy.global == global_id)
+                    } else if let Some(copy) = dynamic
+                        .metadata
+                        .copies
+                        .iter()
+                        .find(|copy| copy.global == global_id)
                     {
                         global.value = SymbolValue::resolved(copy.address);
                     }

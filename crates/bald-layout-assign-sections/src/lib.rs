@@ -773,7 +773,7 @@ pub fn prepare<'link>(
         + gnu_property_sec.is_some() as u64
         + relro_enabled as u64
         + match &dyn_info {
-            Some(d) => 2 + d.interp_sec.is_some() as u64,
+            Some(d) => 2 + d.layout.interp_sec.is_some() as u64,
             None => 0,
         };
     let extra_phdrs = opts
@@ -890,7 +890,7 @@ pub fn prepare<'link>(
     let got_base = if arch == Arch::X86 {
         dyn_info
             .as_ref()
-            .and_then(|d| d.plt.map(|plt| plt.got))
+            .and_then(|d| d.layout.plt.map(|plt| plt.got))
             .map(|section| outsecs[section.index()].addr)
             .unwrap_or(got_addr)
     } else {

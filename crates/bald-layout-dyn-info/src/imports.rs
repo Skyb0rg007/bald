@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
-use bald_layout_types::{CopyRelocation, DynInfo, GlobalSet, PltSlotId};
+use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::base::dynamic_metadata;
@@ -23,22 +23,38 @@ pub(super) struct ImportPolicy {
     pub shared: bool,
 }
 
+pub(super) struct ClassifiedImports {
+    pub plt_syms: Vec<GlobalId>,
+    pub plt_map: FxHashMap<GlobalId, PltSlotId>,
+    pub canonical_plts: GlobalSet,
+    pub glob_dat: Vec<GlobalId>,
+    pub copies: Vec<CopyRelocation>,
+    pub abs_imports: Vec<GlobalId>,
+}
+
 pub(super) fn classify(
-    info: &mut DynInfo,
     files: &[FileRef],
     resolution: &Resolution,
     policy: ImportPolicy,
     import_flags: &FxHashMap<GlobalId, RefFlags>,
     import_order: &[GlobalId],
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
-) -> Result<()> {
+) -> Result<ClassifiedImports> {
+    let mut imports = ClassifiedImports {
+        plt_syms: Vec::new(),
+        plt_map: FxHashMap::default(),
+        canonical_plts: GlobalSet::default(),
+        glob_dat: Vec::new(),
+        copies: Vec::new(),
+        abs_imports: Vec::new(),
+    };
     let mut canonical = Vec::new();
     for &global_index in import_order {
         let flags = import_flags[&global_index];
         let global = &resolution.globals[global_index.index()];
         if matches!(global.def, Definition::WeakUndef) {
             if flags.got {
-                info.glob_dat.push(global_index);
+                imports.glob_dat.push(global_index);
             }
             continue;
         }
@@ -58,11 +74,11 @@ pub(super) fn classify(
             continue;
         }
         if flags.got {
-            info.glob_dat.push(global_index);
+            imports.glob_dat.push(global_index);
         }
         if policy.shared {
             classify_shared(
-                info,
+                &mut imports,
                 global_index,
                 global.name,
                 symbol_type,
@@ -71,7 +87,7 @@ pub(super) fn classify(
             )?;
         } else if flags.direct || flags.plt_call || flags.abs_ref {
             classify_executable(
-                info,
+                &mut imports,
                 &mut canonical,
                 ImportCandidate {
                     global_index,
@@ -84,12 +100,12 @@ pub(super) fn classify(
             )?;
         }
     }
-    info.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
-    Ok(())
+    imports.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
+    Ok(imports)
 }
 
 fn classify_shared(
-    info: &mut DynInfo,
+    imports: &mut ClassifiedImports,
     global_index: GlobalId,
     name: &[u8],
     symbol_type: u8,
@@ -105,17 +121,17 @@ fn classify_shared(
                 String::from_utf8_lossy(name)
             );
         }
-        let index = PltSlotId::from_usize(info.plt_syms.len());
-        info.plt_map.insert(global_index, index);
-        info.plt_syms.push(global_index);
+        let index = PltSlotId::from_usize(imports.plt_syms.len());
+        imports.plt_map.insert(global_index, index);
+        imports.plt_syms.push(global_index);
     } else if flags.abs_ref && is_import {
-        info.abs_imports.push(global_index);
+        imports.abs_imports.push(global_index);
     }
     Ok(())
 }
 
 fn classify_executable(
-    info: &mut DynInfo,
+    imports: &mut ClassifiedImports,
     canonical: &mut Vec<GlobalId>,
     candidate: ImportCandidate<'_>,
     arch: Arch,
@@ -127,14 +143,14 @@ fn classify_executable(
                 String::from_utf8_lossy(candidate.name)
             );
         }
-        info.copies.push(CopyRelocation {
+        imports.copies.push(CopyRelocation {
             global: candidate.global_index,
             address: 0,
         });
     } else {
-        let index = PltSlotId::from_usize(info.plt_syms.len());
-        info.plt_map.insert(candidate.global_index, index);
-        info.plt_syms.push(candidate.global_index);
+        let index = PltSlotId::from_usize(imports.plt_syms.len());
+        imports.plt_map.insert(candidate.global_index, index);
+        imports.plt_syms.push(candidate.global_index);
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         if candidate.flags.abs_ref || arch == Arch::Riscv64 {

@@ -548,10 +548,10 @@ pub enum ImportKind {
     AbsRef,
 }
 
-/// Everything the dynamic executable machinery needs: import tables, string
-/// blobs, and the synthetic section ids. Present iff DSOs are on the link
-/// line.
-pub struct DynInfo {
+/// Dynamic symbol and loader metadata built before synthetic output sections
+/// are assigned. Keeping this phase separate means required section ids do
+/// not need placeholder values.
+pub struct DynamicMetadata {
     /// Target architecture (PLT encoding, dynamic reloc types).
     pub arch: Arch,
     /// Building a shared library (affects preemption: an import's address is
@@ -562,16 +562,6 @@ pub struct DynInfo {
     /// (empty for executables and under -Bsymbolic): references to them stay
     /// loader-mediated exactly like DSO imports.
     pub preemptible: GlobalSet,
-    /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
-    pub dt_flags: u64,
-    /// DT_FLAGS_1. DF_1_PIE for a main program, DF_1_NOW alongside
-    /// DF_BIND_NOW; zero means the tag is not emitted at all.
-    pub dt_flags_1: u64,
-    /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT). The
-    /// loader trusts this count to run that many entries through a tight
-    /// relative-only loop, so they must be emitted FIRST and the count must
-    /// be exact.
-    pub relacount: u64,
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
     pub plt_syms: Vec<GlobalId>,
     pub plt_map: FxHashMap<GlobalId, PltSlotId>,
@@ -613,7 +603,6 @@ pub struct DynInfo {
     /// Extra dynsym entries for DSO-side aliases of copy-relocated symbols
     /// (same address in the DSO ⇒ same copy in .bss).
     pub copy_aliases: Vec<CopyAlias>,
-    pub interp_sec: Option<OutputSectionId>,
     /// dynstr offset of DT_SONAME (shared libraries with -soname).
     pub soname_off: Option<DynStringOffset>,
     /// dynstr offset of DT_RUNPATH (-rpath), if any.
@@ -624,14 +613,36 @@ pub struct DynInfo {
     pub depaudit_off: Option<DynStringOffset>,
     pub filter_offs: Vec<DynStringOffset>,
     pub auxiliary_offs: Vec<DynStringOffset>,
-    pub dynsym_sec: OutputSectionId,
-    pub dynstr_sec: OutputSectionId,
-    pub hash_sec: Option<OutputSectionId>,
-    pub gnu_hash_sec: Option<OutputSectionId>,
     /// .dynsym index of the first exported (hashed) symbol; imports precede it.
     pub gnu_hash_symoffset: DynamicSymbolId,
     /// Number of exported symbols in .gnu.hash (copies + aliases).
     pub gnu_hash_nexports: u32,
+    /// Symbol versioning. versym has one u16 per .dynsym entry (incl. null);
+    /// verneeds groups needed versions by DSO. Empty when no import carries a
+    /// version.
+    pub versym: Vec<u16>,
+    pub verneeds: Vec<VerNeed>,
+    /// Version definitions from --version-script (export side). Includes the
+    /// base (filename) version at index 1 when any named version exists.
+    pub verdefs: Vec<VerDef>,
+}
+
+/// Synthetic output sections and loader flags assigned after dynamic metadata
+/// is complete. Required section ids are plain values because this type cannot
+/// be constructed before those sections exist.
+pub struct DynamicLayout {
+    /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
+    pub dt_flags: u64,
+    /// DT_FLAGS_1. DF_1_PIE for a main program, DF_1_NOW alongside
+    /// DF_BIND_NOW; zero means the tag is not emitted at all.
+    pub dt_flags_1: u64,
+    /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
+    pub relacount: u64,
+    pub interp_sec: Option<OutputSectionId>,
+    pub dynsym_sec: OutputSectionId,
+    pub dynstr_sec: OutputSectionId,
+    pub hash_sec: Option<OutputSectionId>,
+    pub gnu_hash_sec: Option<OutputSectionId>,
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub relr_dyn_sec: Option<OutputSectionId>,
     /// `.rel[a].plt`, including the ifunc-only case where no regular PLT is
@@ -648,19 +659,18 @@ pub struct DynInfo {
     pub fini_name: Option<Vec<u8>>,
     pub init_array_sec: Option<OutputSectionId>,
     pub fini_array_sec: Option<OutputSectionId>,
-    /// Symbol versioning. versym has one u16 per .dynsym entry (incl. null);
-    /// verneeds groups needed versions by DSO. Empty when no import carries a
-    /// version.
-    pub versym: Vec<u16>,
-    pub verneeds: Vec<VerNeed>,
-    /// Version definitions from --version-script (export side). Includes the
-    /// base (filename) version at index 1 when any named version exists.
-    pub verdefs: Vec<VerDef>,
     pub gnu_version_sec: Option<OutputSectionId>,
     pub gnu_version_r_sec: Option<OutputSectionId>,
     pub gnu_version_d_sec: Option<OutputSectionId>,
     /// Number of Dyn entries in .dynamic (including DT_NULL).
     pub dyn_count: u64,
+}
+
+/// Complete dynamic-link layout. Only created once both construction phases
+/// have succeeded.
+pub struct DynInfo {
+    pub metadata: DynamicMetadata,
+    pub layout: DynamicLayout,
 }
 
 /// Membership set over resolution-global indices.
@@ -796,10 +806,10 @@ const _: [(); 12] = [(); std::mem::size_of::<VersionRequirement>()];
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
-        let sections = self.plt?;
-        let entry = *self.plt_map.get(&gidx)?;
+        let sections = self.layout.plt?;
+        let entry = *self.metadata.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + self.arch.plt0_size() + entry.byte_offset(PLT_ENTRY_SIZE))
+        Some(sec.addr + self.metadata.arch.plt0_size() + entry.byte_offset(PLT_ENTRY_SIZE))
     }
 }
 

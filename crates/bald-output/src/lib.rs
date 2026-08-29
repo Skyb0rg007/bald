@@ -53,8 +53,8 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             .dynamic
             .as_ref()
             .map(|dynamic| DynamicHeaderSections {
-                interp: dynamic.interp_sec,
-                dynamic: dynamic.dynamic_sec,
+                interp: dynamic.layout.interp_sec,
+                dynamic: dynamic.layout.dynamic_sec,
             }),
         base: layout.base,
         outsecs: &layout.outsecs,
@@ -427,11 +427,11 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     verneed_count: layout
                         .dynamic
                         .as_ref()
-                        .map_or(0, |dynamic| dynamic.verneeds.len()),
+                        .map_or(0, |dynamic| dynamic.metadata.verneeds.len()),
                     verdef_count: layout
                         .dynamic
                         .as_ref()
-                        .map_or(0, |dynamic| dynamic.verdefs.len()),
+                        .map_or(0, |dynamic| dynamic.metadata.verdefs.len()),
                 },
                 symbols: tail_plan.symbols,
                 sections: tail_plan.sections,
