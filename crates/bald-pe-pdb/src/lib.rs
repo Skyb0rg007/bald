@@ -59,8 +59,11 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec
             let id = *name_ids.get(name.as_str()).with_context(|| {
                 format!("source file `{name}` is absent from the PDB name table")
             })?;
+            let end = at
+                .checked_add(4)
+                .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
             let dst = c13
-                .get_mut(*at..*at + 4)
+                .get_mut(*at..end)
                 .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
             dst.copy_from_slice(&id.to_le_bytes());
         }
@@ -283,7 +286,14 @@ fn build_names(modules: &[Module]) -> Result<(Vec<u8>, FxHashMap<&str, u32>)> {
             buffer.push(0);
         }
     }
-    let capacity = (ids.len().saturating_mul(2)).next_power_of_two().max(1);
+    let requested_capacity = ids
+        .len()
+        .checked_mul(2)
+        .context("PDB name-bucket count overflows usize")?
+        .max(1);
+    let capacity = requested_capacity
+        .checked_next_power_of_two()
+        .context("PDB name-bucket capacity overflows usize")?;
     let mut buckets = vec![0u32; capacity];
     for (&name, &id) in &ids {
         let mut i = usize::try_from(hash_string_v1(name.as_bytes()))
@@ -505,6 +515,22 @@ mod tests {
             symbols: Vec::new(),
             c13: vec![0; 3],
             checksum_names: vec![(1, "source.c".to_string())],
+            sources: vec!["source.c".to_string()],
+        };
+        let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
+        assert!(
+            error.to_string().contains("bad checksum-name patch"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_overflowing_checksum_patch_offsets() {
+        let module = Module {
+            name: "object.o".to_string(),
+            symbols: Vec::new(),
+            c13: vec![0; 4],
+            checksum_names: vec![(usize::MAX, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
         let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
