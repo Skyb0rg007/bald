@@ -252,41 +252,43 @@ fn symbol_metadata(symtab: &SymtabPlan<'_>) -> SymbolMetadata {
     }
 }
 
-struct ParallelWriteRequest<'a, 'link> {
+struct ParallelWriteInputs<'a, 'link> {
     cache: cache::CacheRef<'link>,
-    out: &'a mut [u8],
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: &'a Layout<'link>,
     interp_path: &'a str,
+}
+
+struct ContentWritePlan<'a> {
     jobs: &'a [Job],
     spans: &'a [JobSpan],
     job_gaps: &'a [JobGap],
+    debug_blobs: &'a [(u32, Vec<u8>)],
+}
+
+struct TailWritePlan<'a, 'link> {
+    symbols: bald_output_tail::SymbolTablePlan<'a, 'link>,
+    sections: bald_output_tail::SectionHeaderPlan<'a>,
+    shnum: u64,
+}
+
+#[derive(Clone, Copy)]
+struct ParallelWriteMode {
     reused: bool,
     prepared_covers_output: bool,
     retained_merge_bytes: u64,
     ordered_chunk_bytes: Option<u64>,
-    debug_blobs: &'a [(u32, Vec<u8>)],
-    local_meta: &'a [usize],
-    global_meta: &'a [usize],
-    gchunk: usize,
-    strip: bool,
-    symtab_off: u64,
-    symtab_size: u64,
-    strtab_off: u64,
-    strtab_size: u64,
-    shstrtab_off: u64,
-    shoff: u64,
-    shnum: u64,
-    no_shdrs: bool,
-    shstrtab: &'a [u8],
-    name_offsets: &'a [u32],
-    symtab_name: u32,
-    strtab_name: u32,
-    shstrtab_name: u32,
-    first_global: u32,
     streaming_write: bool,
     giant_write: bool,
+}
+
+struct ParallelWriteRequest<'a, 'link> {
+    out: &'a mut [u8],
+    inputs: ParallelWriteInputs<'a, 'link>,
+    content: ContentWritePlan<'a>,
+    tail: TailWritePlan<'a, 'link>,
+    mode: ParallelWriteMode,
     population: Population,
 }
 
@@ -300,42 +302,23 @@ struct ParallelWriteResult {
 
 fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWriteResult> {
     let ParallelWriteRequest {
-        cache,
         out,
-        files,
-        resolution,
-        layout,
-        interp_path,
-        jobs,
-        spans,
-        job_gaps,
-        reused,
-        prepared_covers_output,
-        retained_merge_bytes,
-        ordered_chunk_bytes,
-        debug_blobs,
-        local_meta,
-        global_meta,
-        gchunk,
-        strip,
-        symtab_off,
-        symtab_size,
-        strtab_off,
-        strtab_size,
-        shstrtab_off,
-        shoff,
-        shnum,
-        no_shdrs,
-        shstrtab,
-        name_offsets,
-        symtab_name,
-        strtab_name,
-        shstrtab_name,
-        first_global,
-        streaming_write,
-        giant_write,
+        inputs:
+            ParallelWriteInputs {
+                cache,
+                files,
+                resolution,
+                layout,
+                interp_path,
+            },
+        content: content_plan,
+        tail: tail_plan,
+        mode,
         population,
     } = request;
+    let symtab_off = tail_plan.symbols.symtab_off;
+    let shoff = tail_plan.sections.shoff;
+    let shnum = tail_plan.shnum;
     let (content, tail) = out.split_at_mut(symtab_off as usize);
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
     let hash_id = boundary_chunk > 1
@@ -343,7 +326,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         && matches!(&layout.build_id, Some(bald_args_elf::BuildId::Hash(_)))
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
-    let early_digest_discard = hash_id && streaming_write;
+    let early_digest_discard = hash_id && mode.streaming_write;
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk)
             .map(|_| std::sync::Mutex::new(None))
@@ -410,15 +393,15 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         layout: bald_output_content::ContentLayout::from_layout(layout),
                     },
                     plan: bald_output_content::CopyPlan {
-                        jobs,
-                        spans,
-                        job_gaps,
-                        ordered_chunk_bytes,
+                        jobs: content_plan.jobs,
+                        spans: content_plan.spans,
+                        job_gaps: content_plan.job_gaps,
+                        ordered_chunk_bytes: mode.ordered_chunk_bytes,
                     },
                     mode: bald_output_content::CopyMode {
-                        reused,
-                        prepared_covers_output,
-                        retained_merge_bytes,
+                        reused: mode.reused,
+                        prepared_covers_output: mode.prepared_covers_output,
+                        retained_merge_bytes: mode.retained_merge_bytes,
                     },
                     early_digest: early_digest_discard.then_some(
                         bald_output_content::EarlyDigest {
@@ -427,7 +410,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         },
                     ),
                 },
-                debug_blobs,
+                debug_blobs: content_plan.debug_blobs,
             },
             out,
         )
@@ -450,29 +433,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         .as_ref()
                         .map_or(0, |dynamic| dynamic.verdefs.len()),
                 },
-                local_chunks: &layout.symtab.local_chunks,
-                global_syms: &layout.symtab.global_syms,
-                local_meta,
-                global_meta,
-                gchunk,
-                strip,
-                symtab_off,
-                symtab_size,
-                strtab_off,
-                strtab_size,
-                shstrtab_off,
-                shoff,
-                no_shdrs,
-                shstrtab,
-                name_offsets,
-                symtab_name,
-                strtab_name,
-                shstrtab_name,
-                first_global,
-                hash_id,
-                tail_chunk,
-                streaming_write,
-                giant_write,
+                symbols: tail_plan.symbols,
+                sections: tail_plan.sections,
+                mode: bald_output_tail::TailMode {
+                    hash_id,
+                    tail_chunk,
+                    streaming_write: mode.streaming_write,
+                    giant_write: mode.giant_write,
+                },
             },
             tail,
         )
@@ -843,40 +811,54 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         tail_chunk,
         hash_id,
     } = write_parallel(ParallelWriteRequest {
-        cache,
         out,
-        files,
-        resolution,
-        layout,
-        interp_path,
-        jobs: &jobs,
-        spans: &spans,
-        job_gaps: &job_gaps,
-        reused,
-        prepared_covers_output,
-        retained_merge_bytes,
-        ordered_chunk_bytes,
-        debug_blobs,
-        local_meta: &local_meta,
-        global_meta: &global_meta,
-        gchunk,
-        strip,
-        symtab_off,
-        symtab_size,
-        strtab_off,
-        strtab_size,
-        shstrtab_off,
-        shoff,
-        shnum,
-        no_shdrs,
-        shstrtab: &shstrtab,
-        name_offsets: &name_offsets,
-        symtab_name,
-        strtab_name,
-        shstrtab_name,
-        first_global,
-        streaming_write,
-        giant_write,
+        inputs: ParallelWriteInputs {
+            cache,
+            files,
+            resolution,
+            layout,
+            interp_path,
+        },
+        content: ContentWritePlan {
+            jobs: &jobs,
+            spans: &spans,
+            job_gaps: &job_gaps,
+            debug_blobs,
+        },
+        tail: TailWritePlan {
+            symbols: bald_output_tail::SymbolTablePlan {
+                local_chunks: &layout.symtab.local_chunks,
+                global_syms: &layout.symtab.global_syms,
+                local_meta: &local_meta,
+                global_meta: &global_meta,
+                gchunk,
+                strip,
+                symtab_off,
+                symtab_size,
+                strtab_off,
+                strtab_size,
+                first_global,
+            },
+            sections: bald_output_tail::SectionHeaderPlan {
+                shstrtab_off,
+                shoff,
+                no_shdrs,
+                shstrtab: &shstrtab,
+                name_offsets: &name_offsets,
+                symtab_name,
+                strtab_name,
+                shstrtab_name,
+            },
+            shnum,
+        },
+        mode: ParallelWriteMode {
+            reused,
+            prepared_covers_output,
+            retained_merge_bytes,
+            ordered_chunk_bytes,
+            streaming_write,
+            giant_write,
+        },
         population,
     })?;
 

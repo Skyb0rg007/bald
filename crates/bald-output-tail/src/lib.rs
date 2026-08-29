@@ -24,8 +24,7 @@ pub struct TailLayout<'a> {
     pub verdef_count: usize,
 }
 
-pub struct TailRequest<'a, 'link> {
-    pub layout: TailLayout<'a>,
+pub struct SymbolTablePlan<'a, 'link> {
     pub local_chunks: &'a [SymChunk<'link>],
     pub global_syms: &'a [(Sym, &'link [u8])],
     pub local_meta: &'a [usize],
@@ -36,6 +35,10 @@ pub struct TailRequest<'a, 'link> {
     pub symtab_size: u64,
     pub strtab_off: u64,
     pub strtab_size: u64,
+    pub first_global: u32,
+}
+
+pub struct SectionHeaderPlan<'a> {
     pub shstrtab_off: u64,
     pub shoff: u64,
     pub no_shdrs: bool,
@@ -44,11 +47,21 @@ pub struct TailRequest<'a, 'link> {
     pub symtab_name: u32,
     pub strtab_name: u32,
     pub shstrtab_name: u32,
-    pub first_global: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct TailMode {
     pub hash_id: bool,
     pub tail_chunk: usize,
     pub streaming_write: bool,
     pub giant_write: bool,
+}
+
+pub struct TailRequest<'a, 'link> {
+    pub layout: TailLayout<'a>,
+    pub symbols: SymbolTablePlan<'a, 'link>,
+    pub sections: SectionHeaderPlan<'a>,
+    pub mode: TailMode,
 }
 
 pub fn write_tail(
@@ -57,29 +70,38 @@ pub fn write_tail(
 ) -> Result<Option<Vec<DigestPartial>>> {
     let TailRequest {
         layout,
-        local_chunks,
-        global_syms,
-        local_meta,
-        global_meta,
-        gchunk,
-        strip,
-        symtab_off,
-        symtab_size,
-        strtab_off,
-        strtab_size,
-        shstrtab_off,
-        shoff,
-        no_shdrs,
-        shstrtab,
-        name_offsets,
-        symtab_name,
-        strtab_name,
-        shstrtab_name,
-        first_global,
-        hash_id,
-        tail_chunk,
-        streaming_write,
-        giant_write,
+        symbols:
+            SymbolTablePlan {
+                local_chunks,
+                global_syms,
+                local_meta,
+                global_meta,
+                gchunk,
+                strip,
+                symtab_off,
+                symtab_size,
+                strtab_off,
+                strtab_size,
+                first_global,
+            },
+        sections:
+            SectionHeaderPlan {
+                shstrtab_off,
+                shoff,
+                no_shdrs,
+                shstrtab,
+                name_offsets,
+                symtab_name,
+                strtab_name,
+                shstrtab_name,
+            },
+        mode:
+            TailMode {
+                hash_id,
+                tail_chunk,
+                streaming_write,
+                giant_write,
+            },
     } = request;
     let tail_off = usize::try_from(symtab_off).context("symbol-table offset exceeds usize")?;
     // --- Symbol table and string table.
