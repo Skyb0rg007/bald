@@ -121,7 +121,9 @@ fn classify_shared(
                 String::from_utf8_lossy(name)
             );
         }
-        let index = PltSlotId::from_usize(imports.plt_syms.len());
+        let Some(index) = PltSlotId::try_from_usize(imports.plt_syms.len()) else {
+            bail!("too many PLT slots");
+        };
         imports.plt_map.insert(global_index, index);
         imports.plt_syms.push(global_index);
     } else if flags.abs_ref && is_import {
@@ -148,7 +150,9 @@ fn classify_executable(
             address: 0,
         });
     } else {
-        let index = PltSlotId::from_usize(imports.plt_syms.len());
+        let Some(index) = PltSlotId::try_from_usize(imports.plt_syms.len()) else {
+            bail!("too many PLT slots");
+        };
         imports.plt_map.insert(candidate.global_index, index);
         imports.plt_syms.push(candidate.global_index);
         // Address-taking references need a process-wide canonical stub. GNU's

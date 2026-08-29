@@ -372,14 +372,14 @@ impl GotTable {
     /// index (`None` where a global has no `Addr` slot). Built once from
     /// the entry list so the apply pass can skip the per-relocation hash lookup
     /// for the common GOTPCREL-slot case.
-    pub fn global_addr_offsets(&self, num_globals: usize) -> Vec<Option<GotOffset>> {
+    pub fn global_addr_offsets(&self, num_globals: usize) -> Option<Vec<Option<GotOffset>>> {
         let mut v = vec![None; num_globals];
         for (entry, off) in &self.entries {
             if let GotEntry::Addr(GotTarget::Global(g)) = entry {
-                v[g.index()] = Some(GotOffset::new(*off));
+                v[g.index()] = Some(GotOffset::try_new(*off)?);
             }
         }
-        v
+        Some(v)
     }
 }
 
@@ -391,13 +391,12 @@ const _: [(); 4] = [(); std::mem::size_of::<Option<GotOffset>>()];
 
 impl GotOffset {
     #[inline]
-    fn new(offset: u64) -> Self {
-        let offset = u32::try_from(offset).expect("GOT exceeds 4 GiB");
-        let encoded = offset
+    fn try_new(offset: u64) -> Option<Self> {
+        let encoded = u32::try_from(offset)
+            .ok()?
             .checked_add(1)
-            .and_then(std::num::NonZeroU32::new)
-            .expect("GOT offset overflow");
-        Self(encoded)
+            .and_then(std::num::NonZeroU32::new)?;
+        Some(Self(encoded))
     }
 
     #[inline]
@@ -410,15 +409,20 @@ impl GotOffset {
 /// a 16-byte .iplt stub jumping through a writable .igot slot, patched at
 /// startup by libc processing the R_X86_64_IRELATIVE records in .rela.iplt.
 macro_rules! slot_id {
-    ($name:ident, $too_many:literal) => {
+    ($name:ident) => {
         #[repr(transparent)]
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name(u32);
 
         impl $name {
             #[inline]
-            pub fn from_usize(index: usize) -> Self {
-                Self(u32::try_from(index).expect($too_many))
+            pub fn try_from_usize(index: usize) -> Option<Self> {
+                Some(Self(u32::try_from(index).ok()?))
+            }
+
+            #[inline]
+            pub const fn from_u32(index: u32) -> Self {
+                Self(index)
             }
 
             #[inline]
@@ -431,8 +435,8 @@ macro_rules! slot_id {
     };
 }
 
-slot_id!(IpltSlotId, "too many IPLT slots");
-slot_id!(PltSlotId, "too many PLT slots");
+slot_id!(IpltSlotId);
+slot_id!(PltSlotId);
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -509,11 +513,15 @@ pub struct IfuncSections {
 }
 
 impl IpltTable {
-    pub fn add(&mut self, key: GotTarget) {
+    pub fn try_add(&mut self, key: GotTarget) -> bool {
         if let std::collections::hash_map::Entry::Vacant(e) = self.slots.entry(key) {
-            e.insert(IpltSlotId::from_usize(self.keys.len()));
+            let Some(index) = IpltSlotId::try_from_usize(self.keys.len()) else {
+                return false;
+            };
+            e.insert(index);
             self.keys.push(key);
         }
+        true
     }
 }
 
@@ -1049,12 +1057,31 @@ mod placement_target_tests {
 
     #[test]
     fn dynamic_stub_slots_keep_distinct_zero_cost_identities() {
-        let plt = PltSlotId::from_usize(3);
-        let iplt = IpltSlotId::from_usize(5);
+        let plt = PltSlotId::from_u32(3);
+        let iplt = IpltSlotId::from_u32(5);
 
         assert_eq!(plt.byte_offset(PLT_ENTRY_SIZE), 48);
         assert_eq!(iplt.byte_offset(IPLT_ENTRY_SIZE), 80);
         assert_eq!(std::mem::size_of::<PltSlotId>(), 4);
         assert_eq!(std::mem::size_of::<IpltSlotId>(), 4);
+    }
+
+    #[test]
+    fn dynamic_stub_ids_reject_unrepresentable_values() {
+        let overflow = u32::MAX as usize + 1;
+
+        assert!(PltSlotId::try_from_usize(overflow).is_none());
+        assert!(IpltSlotId::try_from_usize(overflow).is_none());
+    }
+
+    #[test]
+    fn global_got_offsets_report_niche_encoding_overflow() {
+        let mut got = GotTable::new(bald_elf::Arch::X86_64);
+        got.entries.push((
+            GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(0))),
+            u32::MAX as u64,
+        ));
+
+        assert!(got.global_addr_offsets(1).is_none());
     }
 }
