@@ -83,6 +83,13 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct CachedParseTables<'link> {
+    pub globals: &'link [GsymMeta],
+    pub comdat_signatures: &'link [GsymMeta],
+    pub section_name_lengths: &'link [bald_input_types::SectionNameLength],
+}
+
 pub fn lookup<'link>(
     cache: CacheRead<'link>,
     key: Key<'link>,
@@ -91,11 +98,7 @@ pub fn lookup<'link>(
     first_global: u32,
     strtab_len: u64,
     symtab_hash: u64,
-) -> Option<(
-    &'link [GsymMeta],
-    &'link [GsymMeta],
-    &'link [bald_input_types::SectionNameLength],
-)> {
+) -> Option<CachedParseTables<'link>> {
     let loaded = cache.loaded()?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size
@@ -107,7 +110,11 @@ pub fn lookup<'link>(
         && e.meta.len() == (nsyms - first_global) as usize)
         .then(|| {
             e.validated.store(true, Ordering::Release);
-            (e.meta, e.sig, e.seclens)
+            CachedParseTables {
+                globals: e.meta,
+                comdat_signatures: e.sig,
+                section_name_lengths: e.seclens,
+            }
         })
 }
 

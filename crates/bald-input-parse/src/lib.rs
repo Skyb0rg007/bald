@@ -13,7 +13,7 @@ use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_input_cache_fingerprint::probe_hash;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
-use bald_input_cache_store::{ParsedFileRecord, lookup, record};
+use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::{is_bitcode, validate_elf64_section_table};
@@ -120,15 +120,9 @@ struct SymbolTables<'link> {
     first_global: usize,
 }
 
-type CachedTables<'link> = (
-    &'link [GsymMeta],
-    &'link [GsymMeta],
-    &'link [SectionNameLength],
-);
-
 #[derive(Clone, Copy)]
 struct CacheLookup<'link> {
-    tables: Option<CachedTables<'link>>,
+    tables: Option<CachedParseTables<'link>>,
     probe: u64,
 }
 
@@ -575,7 +569,7 @@ fn global_symbol_metadata<'link>(
     if symbols.symbols.len() > symbols.first_global {
         let nglobals = symbols.symbols.len() - symbols.first_global;
         match lookup.tables {
-            Some((m, _, _)) => m,
+            Some(tables) => tables.globals,
             None => match prehashed_globals {
                 Some(metadata) if metadata.len() == nglobals => metadata,
                 _ => {
@@ -629,7 +623,7 @@ fn parse_comdat_tables<'link>(
         };
         let out = arena_slice(storage, scan.groups.len(), empty);
         let sig_out = arena_slice_zeroed::<GsymMeta>(storage, scan.groups.len());
-        let cached_sigs = lookup.tables.map(|(_, signatures, _)| signatures);
+        let cached_sigs = lookup.tables.map(|tables| tables.comdat_signatures);
         let mut shard_counts = [0u32; NAME_SHARDS];
         let mut n = 0usize;
         for &gsec in &scan.groups {
@@ -722,7 +716,9 @@ fn section_name_lengths<'link>(
     match lookup.tables {
         // The cached lengths derive from shstrtab + sh_name, both
         // pinned by the probe; the count check is defensive.
-        Some((_, _, lengths)) if lengths.len() == headers.sections.len() => lengths,
+        Some(tables) if tables.section_name_lengths.len() == headers.sections.len() => {
+            tables.section_name_lengths
+        }
         _ => {
             let lengths = arena_slice_zeroed::<SectionNameLength>(storage, headers.sections.len());
             for (i, shdr) in headers.sections.iter().enumerate() {
