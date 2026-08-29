@@ -415,32 +415,48 @@ fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
 /// Stable stat identity used by both cold input loading and the warm-relink
 /// cache. Platform-specific implementations are compile-time selected so the
 /// established Unix hot path remains unchanged.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetadataIdentity {
+    pub size: u64,
+    pub mtime_ns: u64,
+    pub inode: u64,
+    pub device: u64,
+}
+
+const _: [(); 32] = [(); std::mem::size_of::<MetadataIdentity>()];
+
 #[cfg(unix)]
-pub fn metadata_identity(md: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
     use std::os::unix::fs::MetadataExt;
     let mtime_ns = (md.mtime() as u64)
         .wrapping_mul(1_000_000_000)
         .wrapping_add(md.mtime_nsec() as u64);
-    (md.len(), mtime_ns, md.ino(), md.dev())
+    MetadataIdentity {
+        size: md.len(),
+        mtime_ns,
+        inode: md.ino(),
+        device: md.dev(),
+    }
 }
 
 #[cfg(windows)]
-pub fn metadata_identity(md: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
     use std::os::windows::fs::MetadataExt;
-    (
-        md.len(),
-        md.last_write_time().wrapping_mul(100),
+    MetadataIdentity {
+        size: md.len(),
+        mtime_ns: md.last_write_time().wrapping_mul(100),
         // Keep this cheap: the unchanged-input sweep uses metadata only.
         // Race-sensitive proofs upgrade to the by-handle identity below.
-        md.creation_time(),
-        md.file_attributes() as u64,
-    )
+        inode: md.creation_time(),
+        device: md.file_attributes() as u64,
+    }
 }
 
 /// Strong by-handle identity for race-sensitive cache proofs. The ordinary
 /// metadata helper above stays cheap for mtime-only input bookkeeping.
 #[cfg(windows)]
-pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<(u64, u64, u64, u64)> {
+pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<MetadataIdentity> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
@@ -451,12 +467,12 @@ pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<(u6
         return None;
     }
     let file_index = ((information.nFileIndexHigh as u64) << 32) | information.nFileIndexLow as u64;
-    Some((
-        md.len(),
-        metadata_identity(md).1,
-        file_index,
-        information.dwVolumeSerialNumber as u64,
-    ))
+    Some(MetadataIdentity {
+        size: md.len(),
+        mtime_ns: metadata_identity(md).mtime_ns,
+        inode: file_index,
+        device: information.dwVolumeSerialNumber as u64,
+    })
 }
 
 fn generate_nh_keys(context_address: u64) -> [u64; NH_KEY_WORDS] {

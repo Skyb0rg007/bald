@@ -1,14 +1,12 @@
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::metadata_identity;
+use bald_input_name::{MetadataIdentity, metadata_identity};
 
-pub type StatIdentity = (u64, u64, u64, u64);
-
-pub fn stat_id(md: &std::fs::Metadata) -> StatIdentity {
+pub fn stat_id(md: &std::fs::Metadata) -> MetadataIdentity {
     metadata_identity(md)
 }
 
-pub fn stat_file(file: &std::fs::File) -> Option<StatIdentity> {
+pub fn stat_file(file: &std::fs::File) -> Option<MetadataIdentity> {
     let metadata = file.metadata().ok()?;
     #[cfg(unix)]
     {
@@ -20,7 +18,7 @@ pub fn stat_file(file: &std::fs::File) -> Option<StatIdentity> {
     }
 }
 
-pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, StatIdentity)> {
+pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, MetadataIdentity)> {
     #[cfg(unix)]
     {
         let metadata = std::fs::metadata(path).ok()?;
@@ -88,17 +86,20 @@ pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
 #[inline(never)]
 pub fn read_stable_patch_candidate(
     path: &str,
-    before: StatIdentity,
+    before: MetadataIdentity,
     max_bytes: u64,
 ) -> Option<(Vec<u8>, u64)> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
-    if before.0 > max_bytes {
+    if before.size > max_bytes {
         return None;
     }
-    let expected = usize::try_from(before.0).ok()?;
+    let expected = usize::try_from(before.size).ok()?;
     let mut data = Vec::with_capacity(expected);
-    file.by_ref().take(before.0).read_to_end(&mut data).ok()?;
+    file.by_ref()
+        .take(before.size)
+        .read_to_end(&mut data)
+        .ok()?;
     if data.len() != expected {
         return None;
     }
@@ -110,7 +111,7 @@ pub fn read_stable_patch_candidate(
     if before != after {
         return None;
     }
-    Some((data, after.1))
+    Some((data, after.mtime_ns))
 }
 
 #[cfg(test)]
@@ -143,7 +144,7 @@ mod stable_read_tests {
         let before = stat_file(&std::fs::File::open(&path).unwrap()).unwrap();
         let (data, mtime) = read_stable_patch_candidate(path.to_str().unwrap(), before, 3).unwrap();
         assert_eq!(data, b"old");
-        assert_eq!(mtime, before.1);
+        assert_eq!(mtime, before.mtime_ns);
 
         // Same path and length, different inode: the stat sweep's proof no
         // longer describes the descriptor that would be read.

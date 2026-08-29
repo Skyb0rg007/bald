@@ -1,5 +1,6 @@
 use crate::manifest::{FileCheck, InputManifest};
-use bald_input_cache_io::{StatIdentity, stat_id};
+use bald_input_cache_io::stat_id;
+use bald_input_name::MetadataIdentity;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum CandidateKind {
@@ -12,7 +13,7 @@ pub(crate) struct Candidate<'a, 'link> {
     pub kind: CandidateKind,
     /// Populated by the parallel sweep so candidate inspection can prove a
     /// stable file-handle read without serially re-statting the batch.
-    pub observed: Option<StatIdentity>,
+    pub observed: Option<MetadataIdentity>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -76,14 +77,14 @@ pub(crate) fn sweep<'a, 'link>(
     )
 }
 
-fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<StatIdentity>) {
+fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>) {
     let Ok(metadata) = std::fs::metadata(check.path) else {
         return (FileVerdict::Error, None);
     };
     let identity = stat_id(&metadata);
-    let verdict = if identity.0 != check.size {
+    let verdict = if identity.size != check.size {
         FileVerdict::Candidate(CandidateKind::SizeChanged)
-    } else if !check.renamed && identity.1 == check.mtime_ns {
+    } else if !check.renamed && identity.mtime_ns == check.mtime_ns {
         FileVerdict::Unchanged
     } else {
         FileVerdict::Candidate(CandidateKind::SameSize)
@@ -97,7 +98,7 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<StatIdentity>) {
         else {
             return (FileVerdict::Error, None);
         };
-        let kind = if opened.0 != check.size {
+        let kind = if opened.size != check.size {
             CandidateKind::SizeChanged
         } else {
             CandidateKind::SameSize

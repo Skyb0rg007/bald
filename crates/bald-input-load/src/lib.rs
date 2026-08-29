@@ -126,7 +126,9 @@ pub fn mmap_input_meta_mode<'link>(
         .then(|| file.metadata().ok())
         .flatten();
     let mtime_ns = if context.cache_recorder().is_enabled() {
-        meta.as_ref().map(|m| metadata_identity(m).1).unwrap_or(0)
+        meta.as_ref()
+            .map(|metadata| metadata_identity(metadata).mtime_ns)
+            .unwrap_or(0)
     } else {
         0
     };

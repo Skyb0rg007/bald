@@ -77,9 +77,8 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     if !md.is_file() {
         return;
     }
-    let (size, mtime_ns, ino, dev) = identity;
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) {
-        let patch = CacheHeader::output_identity_patch((size, mtime_ns, ino, dev));
+        let patch = CacheHeader::output_identity_patch(identity);
         ignore_best_effort_io(write_at(&file, patch.bytes(), patch.offset() as u64));
     }
 }
@@ -365,7 +364,7 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
     layout.take(notes_len)?;
     let total = layout.position();
     let mut buf = vec![0u8; total];
-    let (osz, omt, oino, odev) = out_stat.unwrap_or((0, 0, 0, 0));
+    let output = out_stat.map(CacheOutputIdentity::from).unwrap_or_default();
     let build_id = build_id_record(read);
     let build_id_offset = build_id.map_or(0, |record| record.descriptor_offset());
     let build_id_len = build_id.map_or(0, |record| record.descriptor_len());
@@ -374,12 +373,7 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
         entry_count: count,
         args_hash: eff_args,
         rename_args_hash: eff_rename_args,
-        output: CacheOutputIdentity {
-            size: osz,
-            mtime_ns: omt,
-            inode: oino,
-            device: odev,
-        },
+        output,
         notes_offset: notes_off,
         notes_len,
         build_id_offset,

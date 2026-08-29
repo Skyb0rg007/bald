@@ -13,6 +13,7 @@ use bald_input_cache_format::Loaded;
 use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::PatchPlan;
 use bald_input_cache_state::{CacheRead, args_identity};
+use bald_input_name::MetadataIdentity;
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
@@ -94,12 +95,12 @@ fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
     let Some((metadata, identity)) = stat_path(output) else {
         return false;
     };
-    let expected = (
-        loaded.out_size,
-        loaded.out_mtime_ns,
-        loaded.out_ino,
-        loaded.out_dev,
-    );
+    let expected = MetadataIdentity {
+        size: loaded.out_size,
+        mtime_ns: loaded.out_mtime_ns,
+        inode: loaded.out_ino,
+        device: loaded.out_dev,
+    };
     if !metadata.is_file() || identity != expected {
         return false;
     }

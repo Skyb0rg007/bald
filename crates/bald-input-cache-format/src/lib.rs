@@ -1,7 +1,7 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{NH_KEY_WORDS, NameHashKeys, metadata_identity};
+use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys, metadata_identity};
 use bald_input_types::{GsymMeta, SectionId, SectionNameLength};
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
@@ -181,13 +181,13 @@ pub struct CacheOutputIdentity {
     pub device: u64,
 }
 
-impl From<(u64, u64, u64, u64)> for CacheOutputIdentity {
-    fn from((size, mtime_ns, inode, device): (u64, u64, u64, u64)) -> Self {
+impl From<MetadataIdentity> for CacheOutputIdentity {
+    fn from(identity: MetadataIdentity) -> Self {
         Self {
-            size,
-            mtime_ns,
-            inode,
-            device,
+            size: identity.size,
+            mtime_ns: identity.mtime_ns,
+            inode: identity.inode,
+            device: identity.device,
         }
     }
 }
@@ -773,8 +773,12 @@ pub fn exe_identity() -> u64 {
         let Some(identity) = file_identity(&file, &m) else {
             return 0;
         };
-        let (size, mtime_ns, ino, dev) = identity;
-        for v in [size, mtime_ns, ino, dev] {
+        for v in [
+            identity.size,
+            identity.mtime_ns,
+            identity.inode,
+            identity.device,
+        ] {
             h = (h ^ v).wrapping_mul(0x0000_0100_0000_01B3);
         }
         h | 1

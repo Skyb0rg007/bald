@@ -24,7 +24,7 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
     if let Some(out) = cache.output_path() {
         touch_modified(out)?;
         if fields_valid && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
-            let (_, mtime_ns, _, _) = stat_id(&metadata);
+            let mtime_ns = stat_id(&metadata).mtime_ns;
             // The output mtime is the null-link commit marker. Leave its old
             // value intact when an earlier field failed so the next run
             // rejects this cache instead of accepting a partial update.
@@ -80,7 +80,7 @@ fn write_cache_repairs(file: &std::fs::File, plan: &CacheUpdatePlan) -> bool {
         let mtime_ns = repair.verified_mtime_ns.or_else(|| {
             std::fs::metadata(&repair.path)
                 .ok()
-                .map(|metadata| stat_id(&metadata).1)
+                .map(|metadata| stat_id(&metadata).mtime_ns)
         });
         let Some(mtime_ns) = mtime_ns else { continue };
         let bytes = mtime_ns.to_le_bytes();
@@ -119,7 +119,7 @@ fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) -> bool {
         let mtime_ns = patch_file.verified_mtime_ns.or_else(|| {
             std::fs::metadata(&patch_file.path)
                 .ok()
-                .map(|metadata| stat_id(&metadata).1)
+                .map(|metadata| stat_id(&metadata).mtime_ns)
         });
         if let Some(mtime_ns) = mtime_ns {
             let bytes = mtime_ns.to_le_bytes();
@@ -201,7 +201,7 @@ fn commit_patch_mapped(
         let mtime_ns = repair.verified_mtime_ns.or_else(|| {
             std::fs::metadata(&repair.path)
                 .ok()
-                .map(|metadata| stat_id(&metadata).1)
+                .map(|metadata| stat_id(&metadata).mtime_ns)
         });
         if let Some(mtime_ns) = mtime_ns {
             let bytes = mtime_ns.to_le_bytes();
@@ -215,7 +215,7 @@ fn commit_patch_mapped(
         let mtime_ns = patch_file.verified_mtime_ns.or_else(|| {
             std::fs::metadata(&patch_file.path)
                 .ok()
-                .map(|metadata| stat_id(&metadata).1)
+                .map(|metadata| stat_id(&metadata).mtime_ns)
         });
         if let Some(mtime_ns) = mtime_ns {
             let bytes = mtime_ns.to_le_bytes();

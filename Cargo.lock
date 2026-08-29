@@ -566,6 +566,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-name",
  "rayon",
  "rustc-hash",
 ]
