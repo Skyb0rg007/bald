@@ -3,6 +3,41 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
+/// Convert a command-line path into a traversal-free tar member path without
+/// requiring the file to keep existing after the link consumed it.
+fn stored_path(path: &Path, cwd: &Path) -> String {
+    let candidate = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        cwd.join(path)
+    };
+    // Preserve the filesystem-resolved identity (including symlinked parent
+    // directories) while the input still exists. A dependency may legitimately
+    // disappear after the link read it, so the safe lexical candidate is the
+    // deliberate fallback in that case.
+    let absolute = match std::fs::canonicalize(&candidate) {
+        Ok(absolute) => absolute,
+        Err(_) => candidate,
+    };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                // Filesystem lookup clamps `..` at the root; do the same.
+                normalized.pop();
+            }
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::Normal(_) => normalized.push(component.as_os_str()),
+        }
+    }
+    let text = normalized.to_string_lossy();
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
+    text.trim_start_matches('/').to_string()
+}
+
 /// Write a tar holding every file the link read and a response file that
 /// re-runs it. The layout matches lld because tooling and bug-report habits
 /// already assume that shape.
@@ -35,21 +70,14 @@ pub fn write(
     let mut seen = rustc_hash::FxHashSet::default();
     files.retain(|f| f != output && seen.insert(f.clone()));
 
-    // In-tar path for a file: absolute paths lose their leading slash, and a
-    // relative path stays as it is. `..` would escape the directory, so it is
-    // canonicalized away first.
-    let stored = |f: &Path| -> String {
-        let f = if f.components().any(|c| c == std::path::Component::ParentDir) {
-            std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf())
-        } else {
-            f.to_path_buf()
-        };
-        let text = f.to_string_lossy().into_owned();
-        text.trim_start_matches('/').to_string()
-    };
+    // Every rewritten path uses one working-directory snapshot. Besides
+    // avoiding a syscall per input, this prevents a relative command line
+    // from being interpreted against different directories if process state
+    // changes while the archive is assembled.
+    let cwd = std::env::current_dir().context("cannot resolve paths for --reproduce")?;
     let rewritten: rustc_hash::FxHashMap<String, String> = files
         .iter()
-        .map(|f| (f.to_string_lossy().into_owned(), stored(f)))
+        .map(|f| (f.to_string_lossy().into_owned(), stored_path(f, &cwd)))
         .collect();
 
     // The command line, with every path that names one of those files
@@ -111,9 +139,9 @@ pub fn write(
             continue;
         }
         let out = if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
-            format!("-L{}", stored(Path::new(dir)))
+            format!("-L{}", stored_path(Path::new(dir), &cwd))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
-            format!("--library-path={}", stored(Path::new(dir)))
+            format!("--library-path={}", stored_path(Path::new(dir), &cwd))
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
@@ -137,7 +165,7 @@ pub fn write(
         if (line == "-L" || line == "--library-path")
             && let Some(dir) = lines.next()
         {
-            fixed.push_str(&stored(Path::new(dir)));
+            fixed.push_str(&stored_path(Path::new(dir), &cwd));
             fixed.push('\n');
         }
     }
@@ -159,7 +187,11 @@ pub fn write(
                 continue;
             }
         };
-        tar_append(&mut tar, &format!("{stem}/{}", stored(file)), &data)?;
+        tar_append(
+            &mut tar,
+            &format!("{stem}/{}", stored_path(file, &cwd)),
+            &data,
+        )?;
     }
     // Two zero blocks end a tar archive.
     tar.extend_from_slice(&[0u8; 1024]);
@@ -232,4 +264,24 @@ fn split_tar_name(name: &str) -> Option<(&str, &str)> {
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_paths_are_absolute_relative_and_traversal_free() {
+        let cwd = std::env::current_dir().unwrap().join("build/work");
+        let stored = stored_path(Path::new("../lib/./object.o"), &cwd);
+        assert!(stored.ends_with("build/lib/object.o"), "{stored}");
+        assert!(!stored.split('/').any(|component| component == ".."));
+    }
+
+    #[test]
+    fn stored_paths_do_not_require_the_input_to_exist() {
+        let cwd = std::env::current_dir().unwrap();
+        let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
+        assert!(stored.ends_with("gone.o"), "{stored}");
+    }
 }

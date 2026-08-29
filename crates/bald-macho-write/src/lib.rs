@@ -193,7 +193,7 @@ impl<'data> SymtabBuilder<'data> {
         if !input.debug_map || input.discard_locals {
             return Ok(());
         }
-        let object_cwd = std::env::current_dir().ok();
+        let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
         for (object_index, object) in input.objects.iter().enumerate() {
             let object_id = ObjectId::from_usize(object_index);
             if object.symbols.iter().any(|symbol| symbol.is_stab()) {
@@ -203,7 +203,7 @@ impl<'data> SymtabBuilder<'data> {
                 .iter()
                 .any(|section| section.segname == "__DWARF")
             {
-                self.write_debug_object(input, object_id, object, object_cwd.as_deref())?;
+                self.write_debug_object(input, object_id, object, &mut oso_paths)?;
             }
         }
         Ok(())
@@ -242,16 +242,15 @@ impl<'data> SymtabBuilder<'data> {
         input: &SymtabInputs<'data>,
         object_id: ObjectId,
         object: &'data MachoObject,
-        object_cwd: Option<&std::path::Path>,
+        oso_paths: &mut bald_macho_debug::OsoPathResolver,
     ) -> Result<()> {
         let source =
             bald_macho_debug::dwarf_source_path(object).unwrap_or_else(|| object.name.clone());
         self.push_symbol(source.as_bytes(), N_SO, 0, 0)?;
 
-        let object_path = object_cwd.map_or_else(
-            || bald_macho_debug::oso_path(&object.name),
-            |cwd| bald_macho_debug::oso_path_from_cwd(&object.name, cwd),
-        );
+        let object_path = oso_paths
+            .resolve(&object.name)
+            .with_context(|| format!("cannot resolve debug object path {}", object.name))?;
         let n_strx = intern(&mut self.strtab, &mut self.interned, object_path.as_bytes())?;
         self.nlists.push(Nlist64 {
             n_strx,

@@ -258,8 +258,22 @@ fn write_dependency_info(
         bytes.push(0);
     };
     record(0x00, &format!("bald {}", env!("CARGO_PKG_VERSION")));
+    let cwd = inputs
+        .iter()
+        .any(|input| input.is_relative())
+        .then(std::env::current_dir)
+        .transpose()
+        .context("cannot resolve relative inputs for -dependency_info")?;
     for input in inputs {
-        let absolute = std::fs::canonicalize(input).unwrap_or_else(|_| input.clone());
+        // Prefer the filesystem identity while the input still exists, but
+        // retain a correct absolute spelling if it vanished after being read.
+        let absolute = match std::fs::canonicalize(input) {
+            Ok(absolute) => absolute,
+            Err(_) => match &cwd {
+                Some(cwd) if input.is_relative() => cwd.join(input),
+                _ => input.clone(),
+            },
+        };
         record(0x10, &absolute.display().to_string());
     }
     record(0x40, &output.display().to_string());

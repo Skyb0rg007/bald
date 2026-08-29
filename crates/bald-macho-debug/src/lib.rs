@@ -1,7 +1,50 @@
 //! Mach-O debug-map source and object path support.
 
 use bald_macho_input::MachoObject;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Resolves the absolute paths a debug map's `N_OSO` entries should name.
+///
+/// A debug-map consumer resolves this path in its own process. Emitting the
+/// relative command-line spelling therefore makes `dsymutil` lose the object
+/// as soon as it runs from another directory. Absolute inputs need no process
+/// context; relative inputs resolve the current directory once through
+/// this resolver and propagate a failed lookup rather than writing a broken
+/// map.
+#[derive(Default)]
+pub struct OsoPathResolver {
+    cwd: Option<PathBuf>,
+}
+
+impl OsoPathResolver {
+    pub fn resolve(&mut self, name: &str) -> std::io::Result<String> {
+        self.resolve_with(name, std::env::current_dir)
+    }
+
+    fn resolve_with(
+        &mut self,
+        name: &str,
+        resolve_cwd: impl FnOnce() -> std::io::Result<PathBuf>,
+    ) -> std::io::Result<String> {
+        // An archive member is spelled `libfoo.a(bar.o)`; only the part before
+        // the parenthesis is a path.
+        let (path, member) = match name.find('(') {
+            Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
+            _ => (name, ""),
+        };
+        let path = Path::new(path);
+        if path.is_absolute() {
+            return Ok(format!("{}{member}", path.display()));
+        }
+        if let Some(cwd) = self.cwd.as_deref() {
+            return Ok(format!("{}{member}", cwd.join(path).display()));
+        }
+        let cwd = resolve_cwd()?;
+        let resolved = format!("{}{member}", cwd.join(path).display());
+        self.cwd = Some(cwd);
+        Ok(resolved)
+    }
+}
 
 /// The source path a debug-info object was compiled from.
 ///
@@ -14,46 +57,6 @@ use std::path::Path;
 /// Only the first DIE of the first compile unit is read, which is the one
 /// attribute this needs; anything unrecognised makes it give up rather than
 /// guess, and the caller falls back to the object's own path.
-/// The path a debug map's `N_OSO` entry should name.
-///
-/// Absolute, because it is resolved by whoever reads the map rather than by
-/// this process: with the path as it appeared on the command line, `dsymutil`
-/// run from any other directory reports "unable to open object file" for every
-/// entry and then "no debug symbols in executable". ld64 writes an absolute
-/// path for the same reason.
-///
-/// `std::path::absolute` rather than `canonicalize`: the object need not still
-/// exist for the map to be well formed, and this touches no filesystem.
-pub fn oso_path(name: &str) -> String {
-    // An archive member is spelled `libfoo.a(bar.o)`; only the part before the
-    // parenthesis is a path.
-    let (path, member) = match name.find('(') {
-        Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
-    match std::path::absolute(path) {
-        Ok(p) => format!("{}{member}", p.display()),
-        Err(_) => name.to_string(),
-    }
-}
-
-/// `oso_path` with a current directory the caller has already resolved.
-///
-/// Debug links emit one N_OSO per object. Resolving the working directory
-/// once avoids a `getcwd` syscall for every relative object name.
-pub fn oso_path_from_cwd(name: &str, cwd: &Path) -> String {
-    let (path, member) = match name.find('(') {
-        Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
-    let path = Path::new(path);
-    if path.is_absolute() {
-        format!("{}{member}", path.display())
-    } else {
-        format!("{}{member}", cwd.join(path).display())
-    }
-}
-
 pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
     let sect = |name: &str| -> Option<&[u8]> {
         obj.sections
@@ -328,5 +331,55 @@ impl<'a> Cur<'a> {
         let end = rest.iter().position(|&b| b == 0)?;
         self.bytes.skip(end + 1)?;
         std::str::from_utf8(&rest[..end]).ok()
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn relative_oso_paths_share_one_resolved_working_directory() {
+        let mut resolver = OsoPathResolver::default();
+        let build = PathBuf::from("build-root");
+        let first = resolver
+            .resolve_with("one.o", || Ok(build.clone()))
+            .unwrap();
+        let second = resolver
+            .resolve_with("lib.a(two.o)", || {
+                panic!("cached working directory should be reused")
+            })
+            .unwrap();
+        assert_eq!(first, build.join("one.o").display().to_string());
+        assert_eq!(second, format!("{}(two.o)", build.join("lib.a").display()));
+    }
+
+    #[test]
+    fn absolute_oso_paths_need_no_working_directory() {
+        let mut resolver = OsoPathResolver::default();
+        let archive = std::env::current_dir().unwrap().join("objects/lib.a");
+        let name = format!("{}(member.o)", archive.display());
+        let path = resolver
+            .resolve_with(&name, || {
+                panic!("absolute object path must not query the working directory")
+            })
+            .unwrap();
+        assert_eq!(path, name);
+        assert!(resolver.cwd.is_none());
+    }
+
+    #[test]
+    fn relative_oso_path_preserves_a_working_directory_failure() {
+        let mut resolver = OsoPathResolver::default();
+        let error = resolver
+            .resolve_with("object.o", || {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "working directory was removed",
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(resolver.cwd.is_none());
     }
 }

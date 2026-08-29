@@ -336,7 +336,12 @@ fn path_key(path: &Path) -> Result<std::path::PathBuf> {
     let Some(parent) = absolute.parent() else {
         return Ok(absolute);
     };
-    let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned());
+    let parent = std::fs::canonicalize(parent).with_context(|| {
+        format!(
+            "cannot resolve parent directory for output file {}",
+            absolute.display()
+        )
+    })?;
     Ok(absolute
         .file_name()
         .map_or(parent.clone(), |name| parent.join(name)))
