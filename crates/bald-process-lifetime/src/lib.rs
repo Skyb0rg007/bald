@@ -48,7 +48,9 @@ mod tests {
     #[test]
     fn dropping_the_owner_does_not_run_the_inner_destructor() {
         let dropped = AtomicBool::new(false);
-        drop(ProcessLifetime::new(SetsOnDrop(&dropped)));
+        {
+            let _owner = ProcessLifetime::new(SetsOnDrop(&dropped));
+        }
         assert!(!dropped.load(Ordering::Relaxed));
     }
 
