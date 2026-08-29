@@ -17,8 +17,49 @@ const COMMON_DEF: u8 = 2;
 const REAL_DEF: u8 = 3;
 const BLOOM_WORDS: usize = 1 << 13;
 
-type QueueEntry = (u64, u64, u32, bool);
 type Cause<'link> = (&'link [u8], WhyReferrer);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct QueueEntry {
+    hash: u64,
+    confirm: u64,
+    name_len: u32,
+    upgrade_common: bool,
+}
+
+impl QueueEntry {
+    fn new(hash: u64, confirm: u64, name_len: u32, upgrade_common: bool) -> Self {
+        Self {
+            hash,
+            confirm,
+            name_len,
+            upgrade_common,
+        }
+    }
+}
+
+const _: [(); std::mem::size_of::<(u64, u64, u32, bool)>()] =
+    [(); std::mem::size_of::<QueueEntry>()];
+
+#[derive(Clone, Copy)]
+struct DefinitionSeed {
+    hash: u64,
+    confirm: u64,
+    name_len: u32,
+    state: u8,
+}
+
+impl DefinitionSeed {
+    fn new(hash: u64, confirm: u64, name_len: u32, state: u8) -> Self {
+        Self {
+            hash,
+            confirm,
+            name_len,
+            state,
+        }
+    }
+}
 
 /// A compact optional file index for the extraction table. Encoding
 /// `index + 1` lets `Option<MemberIndex>` remain four bytes without reserving
@@ -121,7 +162,7 @@ impl LazyTable {
 }
 
 struct FileSeed<'link> {
-    definitions: Vec<(u64, u64, u32, u8)>,
+    definitions: Vec<DefinitionSeed>,
     queue: Vec<QueueEntry>,
     /// Lockstep with `queue`, and populated only under --why-extract.
     names: Vec<&'link [u8]>,
@@ -337,7 +378,7 @@ fn seed_command_line<'link>(
     // GNU does not apply --wrap to option-level -u names.
     for name in undefined {
         let name: &'link [u8] = storage.retain(name.clone().into_bytes());
-        worklist.queue.push((
+        worklist.queue.push(QueueEntry::new(
             name_hash(name),
             name_confirm(name_hash_keys, name),
             name.len() as u32,
@@ -472,15 +513,21 @@ fn record_object_hit<'link>(
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
-            seed.queue.push((hash, confirm, name.len() as u32, false));
+            seed.queue
+                .push(QueueEntry::new(hash, confirm, name.len() as u32, false));
             if want_why {
                 seed.names.push(name);
             }
         }
     } else if symbol.is_common() {
-        seed.definitions
-            .push((hash, confirm, name.len() as u32, COMMON_DEF));
-        seed.queue.push((hash, confirm, name.len() as u32, true));
+        seed.definitions.push(DefinitionSeed::new(
+            hash,
+            confirm,
+            name.len() as u32,
+            COMMON_DEF,
+        ));
+        seed.queue
+            .push(QueueEntry::new(hash, confirm, name.len() as u32, true));
         if want_why {
             seed.names.push(name);
         }
@@ -491,7 +538,7 @@ fn record_object_hit<'link>(
             REAL_DEF
         };
         seed.definitions
-            .push((hash, confirm, name.len() as u32, state));
+            .push(DefinitionSeed::new(hash, confirm, name.len() as u32, state));
     }
 }
 
@@ -520,7 +567,7 @@ fn collect_summary_seed<'link, R>(
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if lazy.find(hash, confirm, renamed.len()).is_some() {
                 seed.queue
-                    .push((hash, confirm, renamed.len() as u32, false));
+                    .push(QueueEntry::new(hash, confirm, renamed.len() as u32, false));
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -539,23 +586,32 @@ fn collect_summary_seed<'link, R>(
         }
         match *symbol {
             LazySym::StrongUndef(_) => {
-                seed.queue.push((meta.h, meta.c, name.len() as u32, false));
+                seed.queue
+                    .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, false));
                 if want_why {
                     seed.names.push(name);
                 }
             }
             LazySym::Common(_) => {
-                seed.definitions
-                    .push((meta.h, meta.c, name.len() as u32, state));
+                seed.definitions.push(DefinitionSeed::new(
+                    meta.h,
+                    meta.c,
+                    name.len() as u32,
+                    state,
+                ));
                 seed.queue
-                    .push((meta.h, meta.c, name.len() as u32, upgrade));
+                    .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, upgrade));
                 if want_why {
                     seed.names.push(name);
                 }
             }
             LazySym::Def(_) | LazySym::StrongDef(_) => {
-                seed.definitions
-                    .push((meta.h, meta.c, name.len() as u32, state));
+                seed.definitions.push(DefinitionSeed::new(
+                    meta.h,
+                    meta.c,
+                    name.len() as u32,
+                    state,
+                ));
             }
             LazySym::WeakUndef(_) => unreachable!(),
         }
@@ -572,8 +628,12 @@ fn collect_dso_definitions<'link>(
         let hash = name_hash(name);
         let confirm = name_confirm(name_hash_keys, name);
         if lazy.find(hash, confirm, name.len()).is_some() {
-            seed.definitions
-                .push((hash, confirm, name.len() as u32, REAL_DEF));
+            seed.definitions.push(DefinitionSeed::new(
+                hash,
+                confirm,
+                name.len() as u32,
+                REAL_DEF,
+            ));
         }
     }
 }
@@ -586,25 +646,28 @@ fn merge_file_seeds<'link>(
     // Definition states form a monotone max lattice, so this fold is order
     // independent. Queue seeds remain in file/symbol order.
     for file in &file_seeds {
-        for &(hash, confirm, name_len, state) in &file.definitions {
-            worklist
-                .lazy
-                .raise_state(hash, confirm, name_len as usize, state);
+        for definition in &file.definitions {
+            worklist.lazy.raise_state(
+                definition.hash,
+                definition.confirm,
+                definition.name_len as usize,
+                definition.state,
+            );
         }
     }
     for (file_index, file) in file_seeds.iter().enumerate() {
-        for (symbol_index, &(hash, confirm, name_len, upgrade)) in file.queue.iter().enumerate() {
+        for (symbol_index, entry) in file.queue.iter().enumerate() {
             let state = worklist
                 .lazy
-                .state_and_members(hash, confirm, name_len as usize)
+                .state_and_members(entry.hash, entry.confirm, entry.name_len as usize)
                 .map_or(NO_DEF, |(state, _, _)| state);
-            let keep = if upgrade {
+            let keep = if entry.upgrade_common {
                 state != REAL_DEF
             } else {
                 state == NO_DEF
             };
             if keep {
-                worklist.queue.push((hash, confirm, name_len, upgrade));
+                worklist.queue.push(*entry);
                 if want_why {
                     worklist.causes.push((
                         file.names[symbol_index],
@@ -641,7 +704,7 @@ fn scan_member<'link, R>(
                 };
                 worklist
                     .queue
-                    .push((hash, confirm, name.len() as u32, false));
+                    .push(QueueEntry::new(hash, confirm, name.len() as u32, false));
                 if want_why {
                     worklist.causes.push((name, referrer));
                 }
@@ -653,7 +716,7 @@ fn scan_member<'link, R>(
                     .raise_state(meta.h, meta.c, name.len(), COMMON_DEF);
                 worklist
                     .queue
-                    .push((meta.h, meta.c, name.len() as u32, true));
+                    .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, true));
                 if want_why {
                     worklist.causes.push((name, referrer));
                 }
@@ -755,16 +818,16 @@ fn drain<'link, T, R, S>(
 {
     let mut queue_head = 0usize;
     while queue_head < worklist.queue.len() {
-        let (hash, confirm, name_len, upgrade) = worklist.queue[queue_head];
+        let entry = worklist.queue[queue_head];
         queue_head += 1;
         let Some((state, any_member, real_member)) =
             worklist
                 .lazy
-                .state_and_members(hash, confirm, name_len as usize)
+                .state_and_members(entry.hash, entry.confirm, entry.name_len as usize)
         else {
             continue;
         };
-        let member = if upgrade {
+        let member = if entry.upgrade_common {
             if state != COMMON_DEF {
                 continue;
             }
