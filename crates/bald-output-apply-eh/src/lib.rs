@@ -12,7 +12,7 @@ use bald_input_cache_state as cache;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::EhFrames;
-use bald_output_apply_util::{check_i32, write32, write64};
+use bald_output_apply_util::{write32, write64};
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
 #[derive(Clone, Copy)]
@@ -31,8 +31,9 @@ enum EhReloc {
     Abs64,
     Pc64,
     Pc32,
-    Abs32,
+    Unsigned32,
     Abs32S,
+    Wrap32,
     /// riscv read-modify-write of `w` bytes (Set6/Sub6 use the low 6 bits of 1).
     Rv(RvKind, usize),
 }
@@ -41,10 +42,20 @@ impl EhReloc {
     fn width(self) -> usize {
         match self {
             EhReloc::Abs64 | EhReloc::Pc64 => 8,
-            EhReloc::Pc32 | EhReloc::Abs32 | EhReloc::Abs32S => 4,
+            EhReloc::Pc32 | EhReloc::Unsigned32 | EhReloc::Abs32S | EhReloc::Wrap32 => 4,
             EhReloc::Rv(_, w) => w,
         }
     }
+}
+
+#[inline]
+fn signed32(value: i64) -> Option<u32> {
+    i32::try_from(value).ok().map(|value| value as u32)
+}
+
+#[inline]
+fn unsigned32(value: u64) -> Option<u32> {
+    u32::try_from(value).ok()
 }
 
 /// Map a target's `.eh_frame` relocation type to its effect. Returns `None` for
@@ -55,14 +66,14 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_X86_64_64 => EhReloc::Abs64,
             R_X86_64_PC64 => EhReloc::Pc64,
             R_X86_64_PC32 | R_X86_64_PLT32 => EhReloc::Pc32,
-            R_X86_64_32 => EhReloc::Abs32,
+            R_X86_64_32 => EhReloc::Unsigned32,
             R_X86_64_32S => EhReloc::Abs32S,
             _ => return None,
         },
         // i386's .eh_frame is PC-relative 32-bit throughout, and an absolute
         // pointer where the CIE says so.
         Arch::X86 => match rt {
-            R_386_32 => EhReloc::Abs32,
+            R_386_32 => EhReloc::Wrap32,
             R_386_PC32 | R_386_PLT32 => EhReloc::Pc32,
             _ => return None,
         },
@@ -75,7 +86,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
         },
         Arch::Riscv64 => match rt {
             R_RISCV_64 => EhReloc::Abs64,
-            R_RISCV_32 => EhReloc::Abs32,
+            R_RISCV_32 => EhReloc::Wrap32,
             R_RISCV_32_PCREL => EhReloc::Pc32,
             R_RISCV_ADD8 => EhReloc::Rv(RvKind::Add, 1),
             R_RISCV_SUB8 => EhReloc::Rv(RvKind::Sub, 1),
@@ -115,7 +126,24 @@ pub fn write_eh_frame<'link>(
         return Ok(());
     };
     let osec = &layout.outsecs[eh_sec.index()];
-    let mut fde_table: Vec<(i64, i64)> = Vec::with_capacity(layout.eh.fde_count);
+    if layout.eh.size > osec.size {
+        bail!(
+            ".eh_frame plan requires {:#x} bytes, but its output section has {:#x}",
+            layout.eh.size,
+            osec.size
+        );
+    }
+    let eh_start = usize::try_from(osec.offset).context(".eh_frame offset exceeds usize")?;
+    let eh_size = usize::try_from(layout.eh.size).context(".eh_frame size exceeds usize")?;
+    let eh_end = eh_start
+        .checked_add(eh_size)
+        .context(".eh_frame output range overflows usize")?;
+    out.get(eh_start..eh_end)
+        .context(".eh_frame output range exceeds the image")?;
+    osec.addr
+        .checked_add(layout.eh.size)
+        .context(".eh_frame address range overflows u64")?;
+    let mut fde_table: Vec<(u64, u64)> = Vec::with_capacity(layout.eh.fde_count);
     // Incremental recording: remember where each FDE record landed in the
     // output so a later relink can copy a drifted FDE body (pc_range, CFI
     // deltas) in place.
@@ -129,7 +157,9 @@ pub fn write_eh_frame<'link>(
     for frag in &layout.eh.frags {
         let obj = &files[frag.section.file().index()];
         let bytes = bald_eh_frame::frag_bytes(files, frag)?;
-        let dst_off = (osec.offset + frag.out_off) as usize;
+        let relative_offset = frag.out_off as usize;
+        debug_assert!(relative_offset + bytes.len() <= eh_size);
+        let dst_off = eh_start + relative_offset;
         let frag_addr = osec.addr + frag.out_off;
         out[dst_off..dst_off + bytes.len()].copy_from_slice(bytes);
 
@@ -164,24 +194,39 @@ pub fn write_eh_frame<'link>(
             let field = dst_off + rel;
             let s = values[rela.sym() as usize].get().with_context(|| {
                 format!("{}: undefined symbol in .eh_frame relocation", obj.name)
-            })? as i64;
+            })?;
             let a = rela.r_addend;
-            let p = (frag_addr + rel as u64) as i64;
-            let checked32 = |v: i64| -> Result<u32> {
-                check_i32(v)
-                    .map(|_| v as u32)
-                    .map_err(|_| anyhow::anyhow!("{}: .eh_frame relocation out of range", obj.name))
-            };
+            let p = frag_addr.wrapping_add(rel as u64);
+            let relocation_error =
+                || anyhow::anyhow!("{}: .eh_frame relocation out of range", obj.name);
+            let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
+            let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
+            let absolute = s.wrapping_add_signed(a);
             match kind {
-                EhReloc::Abs64 => write64(out, field, (s + a) as u64),
-                EhReloc::Pc64 => write64(out, field, (s + a - p) as u64),
-                EhReloc::Pc32 => write32(out, field, checked32(s + a - p)?),
-                EhReloc::Abs32 => write32(out, field, (s + a) as u32),
-                EhReloc::Abs32S => write32(out, field, checked32(s + a)?),
+                EhReloc::Abs64 => write64(
+                    out,
+                    field,
+                    s.checked_add_signed(a).ok_or_else(relocation_error)?,
+                ),
+                EhReloc::Pc64 => write64(out, field, absolute.wrapping_sub(p)),
+                EhReloc::Pc32 => write32(
+                    out,
+                    field,
+                    checked_signed32(absolute.wrapping_sub(p) as i64)?,
+                ),
+                EhReloc::Unsigned32 => write32(
+                    out,
+                    field,
+                    checked_unsigned32(s.checked_add_signed(a).ok_or_else(relocation_error)?)?,
+                ),
+                EhReloc::Abs32S => write32(out, field, checked_signed32(absolute as i64)?),
+                // i386 and RISC-V specify their absolute 32-bit relocation
+                // result modulo the field width.
+                EhReloc::Wrap32 => write32(out, field, absolute as u32),
                 // riscv in-place label-difference arithmetic (ADD/SUB/SET at a
                 // byte width; SET6/SUB6 touch only the low 6 bits).
                 EhReloc::Rv(kind, w) => {
-                    let v = (s + a) as u64;
+                    let v = absolute;
                     let mut buf = [0u8; 8];
                     buf[..w].copy_from_slice(&out[field..field + w]);
                     let cur = u64::from_le_bytes(buf);
@@ -194,15 +239,18 @@ pub fn write_eh_frame<'link>(
                     };
                     out[field..field + w].copy_from_slice(&res.to_le_bytes()[..w]);
                 }
-            }
+            };
         }
 
         if let bald_layout_script_types::FragKind::Fde { cie, pc_enc } = frag.kind {
             // Rewrite the CIE pointer: distance from this field back to the
             // (possibly deduplicated, relocated) owning CIE.
             let cie_addr = osec.addr + layout.eh.frags[cie as usize].out_off;
-            let delta = (frag_addr + 4) - cie_addr;
-            write32(out, dst_off + 4, delta as u32);
+            let delta = (frag_addr + 4)
+                .checked_sub(cie_addr)
+                .and_then(|delta| u32::try_from(delta).ok())
+                .context("FDE CIE pointer exceeds its 32-bit field")?;
+            write32(out, dst_off + 4, delta);
 
             let pc = bald_eh_frame::decode_pc_begin(
                 &out[dst_off + 8..dst_off + bytes.len()],
@@ -210,7 +258,7 @@ pub fn write_eh_frame<'link>(
                 frag_addr + 8,
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;
-            fde_table.push((pc as i64, frag_addr as i64));
+            fde_table.push((pc, frag_addr));
 
             if recording {
                 fde_slots[frag.section.file().index()]
@@ -239,22 +287,67 @@ pub fn write_eh_frame<'link>(
         return Ok(());
     };
     let hdr = &layout.outsecs[hdr_sec.index()];
-    let h = hdr.offset as usize;
-    out[h] = 1;
-    out[h + 1] = 0x1b; // DW_EH_PE_pcrel | sdata4
-    out[h + 2] = 0x03; // DW_EH_PE_udata4
-    out[h + 3] = 0x3b; // DW_EH_PE_datarel | sdata4
-    write32(
-        out,
-        h + 4,
-        (osec.addr as i64 - (hdr.addr as i64 + 4)) as u32,
-    );
-    write32(out, h + 8, fde_table.len() as u32);
+    let header_size = fde_table
+        .len()
+        .checked_mul(8)
+        .and_then(|size| size.checked_add(12))
+        .context(".eh_frame_hdr size overflows usize")?;
+    let h = usize::try_from(hdr.offset).context(".eh_frame_hdr offset exceeds usize")?;
+    let header_end = h
+        .checked_add(header_size)
+        .context(".eh_frame_hdr output range overflows usize")?;
+    let header = out
+        .get_mut(h..header_end)
+        .context(".eh_frame_hdr output range exceeds the image")?;
+    header[0] = 1;
+    header[1] = 0x1b; // DW_EH_PE_pcrel | sdata4
+    header[2] = 0x03; // DW_EH_PE_udata4
+    header[3] = 0x3b; // DW_EH_PE_datarel | sdata4
+    let eh_pointer = signed32(osec.addr.wrapping_sub(hdr.addr.wrapping_add(4)) as i64)
+        .context(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range")?;
+    write32(header, 4, eh_pointer);
+    let fde_count =
+        u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
+    write32(header, 8, fde_count);
     fde_table.sort_unstable();
-    let hdr_addr = hdr.addr as i64;
     for (i, (pc, fde)) in fde_table.iter().enumerate() {
-        write32(out, h + 12 + i * 8, (pc - hdr_addr) as u32);
-        write32(out, h + 16 + i * 8, (fde - hdr_addr) as u32);
+        let pc = signed32(pc.wrapping_sub(hdr.addr) as i64)
+            .context("FDE address is out of .eh_frame_hdr's signed 32-bit range")?;
+        let fde = signed32(fde.wrapping_sub(hdr.addr) as i64)
+            .context("FDE record is out of .eh_frame_hdr's signed 32-bit range")?;
+        write32(header, 12 + i * 8, pc);
+        write32(header, 16 + i * 8, fde);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_width_encoders_reject_truncation() {
+        assert_eq!(unsigned32(u64::from(u32::MAX)), Some(u32::MAX));
+        assert_eq!(unsigned32(u64::from(u32::MAX) + 1), None);
+
+        assert_eq!(signed32(i64::from(i32::MIN)), Some(i32::MIN as u32));
+        assert_eq!(signed32(i64::from(i32::MAX)), Some(i32::MAX as u32));
+        assert_eq!(signed32(i64::from(i32::MAX) + 1), None);
+    }
+
+    #[test]
+    fn only_modulo_width_architectures_use_wrapping_abs32() {
+        assert!(matches!(
+            eh_reloc_kind(Arch::X86, R_386_32),
+            Some(EhReloc::Wrap32)
+        ));
+        assert!(matches!(
+            eh_reloc_kind(Arch::Riscv64, R_RISCV_32),
+            Some(EhReloc::Wrap32)
+        ));
+        assert!(matches!(
+            eh_reloc_kind(Arch::X86_64, R_X86_64_32),
+            Some(EhReloc::Unsigned32)
+        ));
+    }
 }
