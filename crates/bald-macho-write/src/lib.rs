@@ -13,6 +13,7 @@ use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_ids::{
     AtomId, DylibOrdinal, InputSectionId, InputSymbolId, ObjectId, OutputSectionId, OutputSymbolId,
+    SymbolId,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -194,14 +195,15 @@ impl<'data> SymtabBuilder<'data> {
         }
         let object_cwd = std::env::current_dir().ok();
         for (object_index, object) in input.objects.iter().enumerate() {
+            let object_id = ObjectId::from_usize(object_index);
             if object.symbols.iter().any(|symbol| symbol.is_stab()) {
-                self.forward_debug_map(input, object_index, object)?;
+                self.forward_debug_map(input, object_id, object)?;
             } else if object
                 .sections
                 .iter()
                 .any(|section| section.segname == "__DWARF")
             {
-                self.write_debug_object(input, object_index, object, object_cwd.as_deref())?;
+                self.write_debug_object(input, object_id, object, object_cwd.as_deref())?;
             }
         }
         Ok(())
@@ -210,7 +212,7 @@ impl<'data> SymtabBuilder<'data> {
     fn forward_debug_map(
         &mut self,
         input: &SymtabInputs<'data>,
-        object_index: usize,
+        object_id: ObjectId,
         object: &'data MachoObject,
     ) -> Result<()> {
         for symbol in object.symbols.iter().filter(|symbol| symbol.is_stab()) {
@@ -222,7 +224,7 @@ impl<'data> SymtabBuilder<'data> {
                 N_FUN if name.is_empty() => {}
                 _ => {
                     let Some((section, address)) =
-                        translate_input_address(input, object_index, symbol.n_value)?
+                        translate_input_address(input, object_id, symbol.n_value)?
                     else {
                         continue;
                     };
@@ -238,7 +240,7 @@ impl<'data> SymtabBuilder<'data> {
     fn write_debug_object(
         &mut self,
         input: &SymtabInputs<'data>,
-        object_index: usize,
+        object_id: ObjectId,
         object: &'data MachoObject,
         object_cwd: Option<&std::path::Path>,
     ) -> Result<()> {
@@ -259,7 +261,7 @@ impl<'data> SymtabBuilder<'data> {
             n_value: 0,
         });
 
-        let mut symbols_by_section: FxHashMap<InputSectionId, Vec<(u64, usize)>> =
+        let mut symbols_by_section: FxHashMap<InputSectionId, Vec<(u64, SymbolId)>> =
             FxHashMap::default();
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
@@ -269,10 +271,11 @@ impl<'data> SymtabBuilder<'data> {
             if is_temporary_name(name) {
                 continue;
             }
+            let symbol_id = SymbolId::from_usize(symbol_index);
             symbols_by_section
-                .entry(object.sym_sect[symbol_index])
+                .entry(object.sym_sect[symbol_id.index()])
                 .or_default()
-                .push((symbol.n_value, symbol_index));
+                .push((symbol.n_value, symbol_id));
         }
 
         let mut sections: Vec<InputSectionId> = symbols_by_section.keys().copied().collect();
@@ -281,7 +284,7 @@ impl<'data> SymtabBuilder<'data> {
             let symbols = symbols_by_section
                 .remove(&section_index)
                 .unwrap_or_default();
-            self.write_debug_section(input, object_index, object, section_index, symbols)?;
+            self.write_debug_section(input, object_id, object, section_index, symbols)?;
         }
         self.push_symbol(b"", N_SO, 1, 0)?;
         Ok(())
@@ -290,25 +293,22 @@ impl<'data> SymtabBuilder<'data> {
     fn write_debug_section(
         &mut self,
         input: &SymtabInputs<'data>,
-        object_index: usize,
+        object_id: ObjectId,
         object: &'data MachoObject,
         section_id: InputSectionId,
-        mut symbols: Vec<(u64, usize)>,
+        mut symbols: Vec<(u64, SymbolId)>,
     ) -> Result<()> {
         let section_index = section_id.index();
         let Some(input_section) = object.sections.get(section_index) else {
             return Ok(());
         };
-        let Some(placement) = input
-            .placements
-            .get(AtomId::from_indices(object_index, section_index))
-        else {
+        let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
             return Ok(());
         };
         symbols.sort_unstable();
         let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
-        for (position, &(value, symbol_index)) in symbols.iter().enumerate() {
-            let symbol = &object.symbols[symbol_index];
+        for (position, &(value, symbol_id)) in symbols.iter().enumerate() {
+            let symbol = &object.symbols[symbol_id.index()];
             let name = object.sym_name(symbol);
             let address = input.out_secs[placement.out_sec.index()].addr
                 + placement.offset
@@ -333,6 +333,7 @@ impl<'data> SymtabBuilder<'data> {
             return Ok(());
         }
         for (object_index, object) in input.objects.iter().enumerate() {
+            let object_id = ObjectId::from_usize(object_index);
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.is_stab() || !symbol.is_defined_sect() {
                     continue;
@@ -343,9 +344,7 @@ impl<'data> SymtabBuilder<'data> {
                 }
                 let section_id = object.sym_sect[symbol_index];
                 let section_index = section_id.index();
-                let Some(placement) = input
-                    .placements
-                    .get(AtomId::from_indices(object_index, section_index))
+                let Some(placement) = input.placements.get(AtomId::new(object_id, section_id))
                 else {
                     continue;
                 };
@@ -366,6 +365,7 @@ impl<'data> SymtabBuilder<'data> {
 
     fn write_defined_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
         for (object_index, object) in input.objects.iter().enumerate() {
+            let object_id = ObjectId::from_usize(object_index);
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
                     continue;
@@ -378,18 +378,19 @@ impl<'data> SymtabBuilder<'data> {
                             .globals
                             .get(&input
                                 .object_names
-                                .get(InputSymbolId::from_indices(object_index, symbol_index))),
+                                .get(InputSymbolId::new(
+                                    object_id,
+                                    SymbolId::from_usize(symbol_index),
+                                ))),
                         Some(&Def::Section { obj, sect, value })
-                            if obj == ObjectId::from_usize(object_index)
+                            if obj == object_id
                                 && sect == section_id
                                 && value == symbol.n_value
                     )
                 {
                     continue;
                 }
-                let Some(placement) = input
-                    .placements
-                    .get(AtomId::from_indices(object_index, section_index))
+                let Some(placement) = input.placements.get(AtomId::new(object_id, section_id))
                 else {
                     continue;
                 };
@@ -529,10 +530,10 @@ fn is_exported(input: &SymtabInputs<'_>, name: &[u8]) -> bool {
 
 fn translate_input_address(
     input: &SymtabInputs<'_>,
-    object_index: usize,
+    object_id: ObjectId,
     value: u64,
 ) -> Result<Option<(u8, u64)>> {
-    let object = &input.objects[object_index];
+    let object = &input.objects[object_id.index()];
     for (section_index, section) in object.sections.iter().enumerate() {
         let end = section
             .addr
@@ -541,10 +542,10 @@ fn translate_input_address(
         if value < section.addr || (value >= end && section.size != 0) {
             continue;
         }
-        let Some(placement) = input
-            .placements
-            .get(AtomId::from_indices(object_index, section_index))
-        else {
+        let Some(placement) = input.placements.get(AtomId::new(
+            object_id,
+            InputSectionId::from_usize(section_index),
+        )) else {
             return Ok(None);
         };
         let output = input
