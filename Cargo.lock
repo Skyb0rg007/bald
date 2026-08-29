@@ -581,6 +581,7 @@ dependencies = [
  "bald-resolve-run",
  "bald-resolve-types",
  "bald-script-sections",
+ "bytemuck",
  "rayon",
 ]
 
@@ -598,6 +599,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-script-sections",
+ "bytemuck",
  "rayon",
 ]
 

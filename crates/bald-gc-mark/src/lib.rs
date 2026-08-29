@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 
 use bald_elf::SHF_ALLOC;
-use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep_roots};
+use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed};
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -217,9 +217,33 @@ pub struct GcEarly<'link> {
     pre: GcPre<'link>,
     live: Live,
     worklist: Vec<InputSectionId>,
-    targets: Vec<&'link [u64]>,
+    targets: Vec<&'link [GcTarget]>,
     fdes: ArmedFdes,
 }
+
+/// A resolved global edge target. Zero means unresolved; non-zero words pack
+/// an [`InputSectionId`] plus one so the hot table stays one `u64` per entry.
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Zeroable)]
+struct GcTarget(u64);
+
+impl GcTarget {
+    #[inline]
+    fn resolved(section: InputSectionId) -> Self {
+        Self(((u64::from(section.file().get()) << 32) | u64::from(section.section().get())) + 1)
+    }
+
+    #[inline]
+    fn section(self) -> Option<InputSectionId> {
+        let packed = self.0.checked_sub(1)?;
+        Some(InputSectionId::from_u32(
+            (packed >> 32) as u32,
+            packed as u32,
+        ))
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<GcTarget>()];
 
 fn prepare_gc<'link, F>(
     storage: &'link LinkStorage,
@@ -235,12 +259,12 @@ where
     // DENSE packed table (one slot per referenced global, in bit order —
     // matching the dense indices the edge words carry). A couple of MB total,
     // so the drain's random lookups stay cache-resident.
-    let targets: Vec<&'link [u64]> = files
+    let targets: Vec<&'link [GcTarget]> = files
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
             let nref = *pre.rank[fi].last().unwrap_or(&0) as usize;
-            let t: &'link mut [u64] = arena_slice_zeroed(storage, nref);
+            let t: &'link mut [GcTarget] = arena_slice_zeroed(storage, nref);
             let mut di = 0usize;
             for (w, &bits) in pre.referenced[fi].iter().enumerate() {
                 let mut b = bits;
@@ -253,9 +277,7 @@ where
                             SymbolId::from_usize_unchecked(i),
                         )
                     {
-                        t[di] = (((target.file().get() as u64) << 32)
-                            | target.section().get() as u64)
-                            + 1;
+                        t[di] = GcTarget::resolved(target);
                     }
                     di += 1;
                 }
@@ -323,7 +345,7 @@ pub fn gc_early<'link>(
 #[inline]
 fn expand_pre(
     pre: &GcPre,
-    targets: &[&[u64]],
+    targets: &[&[GcTarget]],
     live: &Live,
     section: InputSectionId,
     out: &mut Vec<InputSectionId>,
@@ -337,19 +359,16 @@ fn expand_pre(
         unsafe { *offsets.get_unchecked(input.index()) } as usize,
         unsafe { *offsets.get_unchecked(input.index() + 1) } as usize,
     );
-    for &e in &edges[lo..hi] {
-        let t = if e & EDGE_GLOBAL != 0 {
+    for &edge in &edges[lo..hi] {
+        let t = if let Some(index) = edge.global_index() {
             let file_targets = unsafe { targets.get_unchecked(file.index()) };
-            match file_targets.get((e & !EDGE_GLOBAL) as usize) {
-                Some(&v) if v != 0 => {
-                    let v = v - 1;
-                    InputSectionId::from_u32((v >> 32) as u32, v as u32)
-                }
+            match file_targets.get(index).and_then(|target| target.section()) {
+                Some(section) => section,
                 _ => continue,
             }
         } else {
             // Direct edges are section indices in the file being walked.
-            InputSectionId::new(file, local_edge_section(e))
+            InputSectionId::new(file, edge.local_section())
         };
         if live.mark(t) {
             out.push(t);
@@ -359,7 +378,12 @@ fn expand_pre(
 
 /// Drain a worklist to its fixpoint over the compact edges — the same
 /// hybrid serial-chase / parallel-round shape as the monolith.
-fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<InputSectionId>) {
+fn drain_pre(
+    pre: &GcPre,
+    targets: &[&[GcTarget]],
+    live: &Live,
+    worklist: &mut Vec<InputSectionId>,
+) {
     // Work-stealing traversal, no global rounds.
     //
     // This was level-synchronous: expand the whole frontier in parallel,
@@ -382,7 +406,7 @@ fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<In
     fn go<'sc>(
         sc: &rayon::Scope<'sc>,
         pre: &'sc GcPre,
-        targets: &'sc [&'sc [u64]],
+        targets: &'sc [&'sc [GcTarget]],
         live: &'sc Live,
         mut batch: Vec<InputSectionId>,
     ) {
@@ -416,7 +440,7 @@ fn drain_pre(pre: &GcPre, targets: &[&[u64]], live: &Live, worklist: &mut Vec<In
 /// re-drain until nothing changes.
 fn fde_fixpoint(
     pre: &GcPre,
-    targets: &[&[u64]],
+    targets: &[&[GcTarget]],
     live: &Live,
     fdes: &ArmedFdes,
     worklist: &mut Vec<InputSectionId>,
@@ -472,13 +496,7 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
                 // dense, so translate through the referenced-bit rank.
                 let f = file.index();
                 let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
-                match targets[f].get(di) {
-                    Some(&v) if v != 0 => {
-                        let v = v - 1;
-                        Some(InputSectionId::from_u32((v >> 32) as u32, v as u32))
-                    }
-                    _ => None,
-                }
+                targets[f].get(di).and_then(|target| target.section())
             };
             arm_fdes(pre, &tof)
         },

@@ -102,16 +102,13 @@ pub fn script_keep_roots(
 /// section name for pinned roots) all run inside resolve's window, and the
 /// gc phase itself shrinks to a table build plus a compact-edge drain.
 ///
-/// Edge encoding: high bit set = a GLOBAL symbol index in the owning
-/// file's symtab, resolved through the target table at drain time. A clear
-/// high bit is a local target in the owning file: an ordinary edge is its
-/// u32 section index, while an SHF_MERGE edge packs `(section << 32) |
-/// fragment offset`. Per-section lists are deduplicated through a small
-/// direct-mapped filter; surviving repeats only cost the drain an idempotent
-/// no-op mark.
+/// [`GcEdge`] keeps the compact one-word graph representation behind typed
+/// constructors and accessors. Per-section lists are deduplicated through a
+/// small direct-mapped filter; surviving repeats only cost the drain an
+/// idempotent no-op mark.
 pub struct GcPre<'link> {
     /// Per file: flat edge words + per-section offsets (len sections+1).
-    pub per_file: Vec<(&'link [u64], &'link [u32])>,
+    pub per_file: Vec<(&'link [GcEdge], &'link [u32])>,
     /// Per file: bitmap over symbol indices of globals any edge references.
     /// The target table resolves ONLY these — computing the three-load
     /// resolution chain for every symbol cost more chain-walks than the
@@ -170,7 +167,109 @@ impl<'link> GcPipeline<'link> {
     }
 }
 
-pub const EDGE_GLOBAL: u64 = 1 << 63;
+/// One edge in GC's compact relocation graph.
+///
+/// The representation remains exactly one `u64`: global edges set the high
+/// bit and carry a symbol/dense-target index; local edges carry either a
+/// section ID or `(section ID, merge-fragment offset)`. Callers cannot mix
+/// those fields or accidentally interpret the overflow marker as a symbol.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GcEdge(u64);
+
+impl GcEdge {
+    const GLOBAL_BIT: u64 = 1 << 63;
+
+    #[inline]
+    fn global_symbol(symbol: SymbolId) -> Self {
+        Self(Self::GLOBAL_BIT | u64::from(symbol.get()))
+    }
+
+    #[inline]
+    fn global_dense(index: u32) -> Self {
+        Self(Self::GLOBAL_BIT | u64::from(index))
+    }
+
+    #[inline]
+    pub fn global_index(self) -> Option<usize> {
+        (self.0 & Self::GLOBAL_BIT != 0).then_some((self.0 & !Self::GLOBAL_BIT) as usize)
+    }
+
+    #[inline]
+    fn local(section: SectionId) -> Self {
+        debug_assert_eq!(section.get() & 0x8000_0000, 0);
+        Self(u64::from(section.get()))
+    }
+
+    #[inline]
+    fn merge(section: SectionId, offset: MergeOffset) -> Self {
+        debug_assert_ne!(section.get(), 0);
+        debug_assert_eq!(section.get() & 0x8000_0000, 0);
+        Self((u64::from(section.get()) << 32) | u64::from(offset.get()))
+    }
+
+    #[inline]
+    pub fn local_section(self) -> SectionId {
+        debug_assert!(self.global_index().is_none());
+        if self.0 > u64::from(u32::MAX) {
+            SectionId::from_u32((self.0 >> 32) as u32)
+        } else {
+            SectionId::from_u32(self.0 as u32)
+        }
+    }
+
+    #[inline]
+    fn merge_parts(self) -> Option<(SectionId, MergeOffset)> {
+        (self.global_index().is_none() && self.0 > u64::from(u32::MAX)).then(|| {
+            (
+                SectionId::from_u32((self.0 >> 32) as u32),
+                MergeOffset(self.0 as u32),
+            )
+        })
+    }
+
+    #[inline]
+    fn word(self) -> u64 {
+        self.0
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<GcEdge>()];
+
+/// Offset stored in a packed SHF_MERGE edge.
+///
+/// Fragment maps use `u32`; a larger but otherwise valid ELF offset is kept
+/// as `OVERFLOW` so the final fragment lookup retains its existing diagnostic
+/// instead of silently losing the root.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MergeOffset(u32);
+
+impl MergeOffset {
+    const OVERFLOW: Self = Self(u32::MAX);
+
+    #[inline]
+    fn from_relocation(value: i128) -> Option<Self> {
+        (0..=u64::MAX as i128)
+            .contains(&value)
+            .then(|| u32::try_from(value).map(Self).unwrap_or(Self::OVERFLOW))
+    }
+
+    #[inline]
+    const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+#[inline]
+fn gc_edges(words: &[u64]) -> &[GcEdge] {
+    bytemuck::cast_slice(words)
+}
+
+#[inline]
+fn edge_words(edges: &[GcEdge]) -> &[u64] {
+    bytemuck::cast_slice(edges)
+}
 
 #[derive(Clone, Copy)]
 pub struct MergeRef {
@@ -246,17 +345,17 @@ fn symbol_ids(words: &[u32]) -> &[SymbolId] {
     unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len()) }
 }
 
-fn extract_merge_refs(edges: &[u64], offsets: &[u32]) -> Vec<MergeRef> {
+fn extract_merge_refs(edges: &[GcEdge], offsets: &[u32]) -> Vec<MergeRef> {
     let mut refs = Vec::new();
     for source in 0..offsets.len().saturating_sub(1) {
         let lo = offsets[source] as usize;
         let hi = offsets[source + 1] as usize;
-        for &e in &edges[lo..hi] {
-            if e & EDGE_GLOBAL == 0 && e > u32::MAX as u64 {
+        for &edge in &edges[lo..hi] {
+            if let Some((target_section, offset)) = edge.merge_parts() {
                 refs.push(MergeRef {
                     source: SectionId::from_usize_unchecked(source),
-                    target_section: SectionId::from_u32((e >> 32) as u32),
-                    offset: e as u32,
+                    target_section,
+                    offset: offset.get(),
                 });
             }
         }
@@ -264,24 +363,11 @@ fn extract_merge_refs(edges: &[u64], offsets: &[u32]) -> Vec<MergeRef> {
     refs
 }
 
-/// A non-global edge larger than u32::MAX carries a local SHF_MERGE root:
-/// `(target section << 32) | input offset`. Ordinary direct edges are just
-/// section indices. Section zero is the ELF null section, so the two forms
-/// cannot collide; the global marker retains the top bit.
-#[inline]
-pub fn local_edge_section(e: u64) -> SectionId {
-    if e > u32::MAX as u64 {
-        SectionId::from_u32((e >> 32) as u32)
-    } else {
-        SectionId::from_u32(e as u32)
-    }
-}
-
 /// Build the per-word rank table and rewrite raw global-symbol edge indices
 /// to their dense ranks. Generic x86-64 does not include POPCNT, so
 /// `count_ones` expands to a software sequence; dispatch the whole loop once
 /// per file and keep the feature test out of the per-edge path.
-fn rank_and_renumber(referenced: &[u64], rank: &mut [u32], edges: &mut [u64]) {
+fn rank_and_renumber(referenced: &[u64], rank: &mut [u32], edges: &mut [GcEdge]) {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("popcnt") {
         // SAFETY: guarded by the runtime POPCNT feature test above.
@@ -295,17 +381,16 @@ fn rank_and_renumber(referenced: &[u64], rank: &mut [u32], edges: &mut [u64]) {
         acc += bits.count_ones();
     }
     rank[referenced.len()] = acc;
-    for e in edges {
-        if *e & EDGE_GLOBAL != 0 {
-            let s = (*e & !EDGE_GLOBAL) as usize;
-            *e = EDGE_GLOBAL | dense_idx(referenced, rank, s) as u64;
+    for edge in edges {
+        if let Some(symbol) = edge.global_index() {
+            *edge = GcEdge::global_dense(dense_idx(referenced, rank, symbol));
         }
     }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "popcnt")]
-unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: &mut [u64]) {
+unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: &mut [GcEdge]) {
     use std::arch::x86_64::_popcnt64;
 
     let mut acc = 0u32;
@@ -314,15 +399,14 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
         acc += _popcnt64(bits as i64) as u32;
     }
     rank[referenced.len()] = acc;
-    for e in edges {
-        if *e & EDGE_GLOBAL != 0 {
-            let s = (*e & !EDGE_GLOBAL) as usize;
+    for edge in edges {
+        if let Some(s) = edge.global_index() {
             let word = s / 64;
             // Global edges are created only after validating `s` against the
             // symbol table; both packed tables cover that complete table.
             let below = unsafe { *referenced.get_unchecked(word) } & ((1u64 << (s % 64)) - 1);
             let dense = unsafe { *rank.get_unchecked(word) } + _popcnt64(below as i64) as u32;
-            *e = EDGE_GLOBAL | dense as u64;
+            *edge = GcEdge::global_dense(dense);
         }
     }
 }
@@ -346,7 +430,7 @@ fn precompute_impl<'link>(
     // serves its whole precompute from the cache mmap; misses compute as
     // before and register their tables for the teardown rewrite.
     struct FilePre<'link> {
-        edges: (&'link [u64], &'link [u32]),
+        edges: (&'link [GcEdge], &'link [u32]),
         referenced: &'link [u64],
         rank: &'link [u32],
         /// Flat FDE stream: `[func_sym, n_lsda, lsda_sym * n]*`.
@@ -363,17 +447,18 @@ fn precompute_impl<'link>(
         // The cache file is input, not a soundness boundary. Validate the
         // indices later consumed through GC's invariant-backed hot paths.
         if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
-            || p.edges.iter().any(|&e| {
-                e & EDGE_GLOBAL == 0 && local_edge_section(e).index() >= obj.sections.len()
+            || gc_edges(p.edges).iter().any(|&edge| {
+                edge.global_index().is_none() && edge.local_section().index() >= obj.sections.len()
             })
             || p.offsets.last().copied()? as usize != p.edges.len()
             || p.offsets.windows(2).any(|w| w[0] > w[1])
         {
             return None;
         }
-        let merge_refs = extract_merge_refs(p.edges, p.offsets);
+        let edges = gc_edges(p.edges);
+        let merge_refs = extract_merge_refs(edges, p.offsets);
         Some(FilePre {
-            edges: (p.edges, p.offsets),
+            edges: (edges, p.offsets),
             referenced: p.referenced,
             rank: p.rank,
             fdes: p.fdes,
@@ -389,7 +474,7 @@ fn precompute_impl<'link>(
                     cache_session,
                     obj.cache_record,
                     GcPreParts {
-                        edges: fp.edges.0,
+                        edges: edge_words(fp.edges.0),
                         offsets: fp.edges.1,
                         referenced: fp.referenced,
                         rank: fp.rank,
@@ -404,13 +489,13 @@ fn precompute_impl<'link>(
             let offsets = arena_slice_zeroed::<u32>(storage, nsec + 1);
             let referenced = arena_slice_zeroed::<u64>(storage, obj.symbols.len().div_ceil(64));
             let total = obj.alloc_rela_count;
-            let edges = arena_slice_zeroed::<u64>(storage, total);
+            let edges = arena_slice_zeroed::<GcEdge>(storage, total);
             let mut n = 0usize;
             let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
             let collectable = arena_slice_zeroed::<u64>(storage, nsec.div_ceil(64));
-            let mut filt_keys = [std::mem::MaybeUninit::<u64>::uninit(); 32];
+            let mut filt_keys = [std::mem::MaybeUninit::<GcEdge>::uninit(); 32];
             let mut filt_stamps = [usize::MAX; 32];
             for (si, shdr) in obj.sections.iter().enumerate() {
                 // `offsets` has one entry per section plus its final sentinel.
@@ -470,20 +555,19 @@ fn precompute_impl<'link>(
                         } else {
                             sym.st_value as i128
                         };
-                        if !(0..=u64::MAX as i128).contains(&off) {
+                        let Some(offset) = MergeOffset::from_relocation(off) else {
                             continue;
-                        }
-                        let off = u32::try_from(off).unwrap_or(u32::MAX);
-                        let e = ((target_section.get() as u64) << 32) | off as u64;
+                        };
+                        let edge = GcEdge::merge(target_section, offset);
                         merge_refs.push(MergeRef {
                             source: SectionId::from_usize_unchecked(si),
                             target_section,
-                            offset: off,
+                            offset: offset.get(),
                         });
                         // Keep the metadata in the cached edge table too.
                         // `edges` reserves one slot per allocated relocation,
                         // and this loop emits at most one for each of them.
-                        unsafe { *edges.get_unchecked_mut(n) = e };
+                        unsafe { *edges.get_unchecked_mut(n) = edge };
                         n += 1;
                     }
                     for entry in bald_eh_frame_read::records(data) {
@@ -569,20 +653,18 @@ fn precompute_impl<'link>(
                 // 16-entry window scan (up to 16 compares each), and it
                 // catches far-apart repeats the window missed; a collision
                 // only lets a duplicate through, which costs the drain an
-                // idempotent no-op mark. u64::MAX cannot be a real edge
-                // (a global edge's low half is a sym index, a direct
-                // edge's a section index), so it is the empty sentinel.
+                // idempotent no-op mark.
                 for rela in relas {
                     let sym_idx = rela.sym() as usize;
                     if obj.symbols.get(sym_idx).is_none() {
                         continue;
                     };
-                    let e = if sym_idx >= obj.first_global {
+                    let edge = if sym_idx >= obj.first_global {
                         // The symbol-table check above also bounds its packed
                         // referenced-symbol bitmap.
                         let word = unsafe { referenced.get_unchecked_mut(sym_idx / 64) };
                         *word |= 1u64 << (sym_idx % 64);
-                        EDGE_GLOBAL | sym_idx as u64
+                        GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
                     } else if let Some(x) = obj.sym_real_shndx(sym_idx).map(SectionId::from_u32) {
                         // A local symbol's section is always in the OWNING
                         // file — the expander knows which file it is walking,
@@ -600,48 +682,42 @@ fn precompute_impl<'link>(
                             } else {
                                 sym.st_value as i128
                             };
-                            if !(0..=u64::MAX as i128).contains(&off) {
+                            if let Some(offset) = MergeOffset::from_relocation(off) {
+                                GcEdge::merge(x, offset)
+                            } else {
                                 // Match the final fragment scan: an S+A that
                                 // is not even an unsigned input offset is not
                                 // a fragment root. The direct container edge
                                 // preserves ordinary GC's old behavior.
-                                x.get() as u64
-                            } else {
-                                // Fragment maps use u32 input offsets. A live
-                                // larger reference is retained as the
-                                // unreachable max offset so the final checker
-                                // still rejects it rather than silently
-                                // losing the diagnostic.
-                                let off = u32::try_from(off).unwrap_or(u32::MAX);
-                                ((x.get() as u64) << 32) | off as u64
+                                GcEdge::local(x)
                             }
                         } else {
-                            x.get() as u64
+                            GcEdge::local(x)
                         }
                     } else {
                         continue;
                     };
-                    let h = (e.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
+                    let h = (edge.word().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
                     if filt_stamps[h] == si
                         // SAFETY: this section stamp is published only after
                         // its key has been written below.
-                        && unsafe { *filt_keys[h].assume_init_ref() } == e
+                        && unsafe { *filt_keys[h].assume_init_ref() } == edge
                     {
                         continue;
                     }
-                    filt_keys[h].write(e);
+                    filt_keys[h].write(edge);
                     filt_stamps[h] = si;
-                    if e & EDGE_GLOBAL == 0 && e > u32::MAX as u64 {
+                    if let Some((target_section, offset)) = edge.merge_parts() {
                         merge_refs.push(MergeRef {
                             source: SectionId::from_usize_unchecked(si),
-                            target_section: SectionId::from_u32((e >> 32) as u32),
-                            offset: e as u32,
+                            target_section,
+                            offset: offset.get(),
                         });
                     }
                     // `edges` reserves one slot for every allocated-target
                     // relocation in this file, while this loop emits at most
                     // one edge for each such relocation.
-                    unsafe { *edges.get_unchecked_mut(n) = e };
+                    unsafe { *edges.get_unchecked_mut(n) = edge };
                     n += 1;
                 }
             }
@@ -677,7 +753,7 @@ fn precompute_impl<'link>(
                 cache_session,
                 obj.cache_record,
                 GcPreParts {
-                    edges: fp.edges.0,
+                    edges: edge_words(fp.edges.0),
                     offsets: fp.edges.1,
                     referenced: fp.referenced,
                     rank: fp.rank,
@@ -804,4 +880,37 @@ pub fn dense_idx(referenced: &[u64], rank: &[u32], sym: usize) -> u32 {
     let base = unsafe { *rank.get_unchecked(word) };
     let bits = unsafe { *referenced.get_unchecked(word) };
     base + (bits & ((1u64 << (sym % 64)) - 1)).count_ones()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gc_edge_variants_round_trip_without_growing() {
+        let global = GcEdge::global_symbol(SymbolId::from_u32(17));
+        assert_eq!(global.global_index(), Some(17));
+
+        let local = GcEdge::local(SectionId::from_u32(23));
+        assert_eq!(local.global_index(), None);
+        assert_eq!(local.local_section(), SectionId::from_u32(23));
+        assert_eq!(local.merge_parts(), None);
+
+        let merge = GcEdge::merge(SectionId::from_u32(29), MergeOffset(31));
+        assert_eq!(merge.local_section(), SectionId::from_u32(29));
+        assert_eq!(
+            merge.merge_parts(),
+            Some((SectionId::from_u32(29), MergeOffset(31)))
+        );
+        assert_eq!(edge_words(&[merge]), &[merge.word()]);
+    }
+
+    #[test]
+    fn oversized_merge_offset_has_an_explicit_marker() {
+        assert_eq!(
+            MergeOffset::from_relocation(i128::from(u32::MAX) + 1),
+            Some(MergeOffset::OVERFLOW)
+        );
+        assert_eq!(MergeOffset::from_relocation(-1), None);
+    }
 }
