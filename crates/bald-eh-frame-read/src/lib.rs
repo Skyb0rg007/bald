@@ -1,5 +1,6 @@
 //! Checked, zero-copy framing for `.eh_frame` records.
 
+use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,7 +148,7 @@ impl<'a> Iterator for Records<'a> {
             return None;
         }
         let start = self.offset;
-        let Some(initial_bytes) = self.bytes.get(start..start + 4) else {
+        let Some(initial) = read_u32_le(self.bytes, start) else {
             self.failed = true;
             if self.bytes[start..].iter().all(|&byte| byte == 0) {
                 return None;
@@ -157,21 +158,17 @@ impl<'a> Iterator for Records<'a> {
                 kind: ErrorKind::TruncatedLength,
             }));
         };
-        let initial = u32::from_le_bytes(initial_bytes.try_into().unwrap());
         if initial == 0 {
             self.offset += 4;
             return Some(Ok(Entry::Terminator { offset: start }));
         }
 
         let (format, length, id_offset) = if initial == u32::MAX {
-            let Some(length_bytes) = self.bytes.get(start + 4..start + 12) else {
+            let length_offset = start + 4;
+            let Some(length) = read_u64_le(self.bytes, length_offset) else {
                 return Some(self.fail(start, ErrorKind::TruncatedExtendedLength));
             };
-            (
-                Format::Dwarf64,
-                u64::from_le_bytes(length_bytes.try_into().unwrap()),
-                start + 12,
-            )
+            (Format::Dwarf64, length, length_offset + 8)
         } else if initial >= 0xffff_fff0 {
             return Some(self.fail(start, ErrorKind::ReservedInitialLength(initial)));
         } else {
@@ -194,10 +191,12 @@ impl<'a> Iterator for Records<'a> {
         let Some(bytes) = self.bytes.get(start..end) else {
             return Some(self.fail(start, ErrorKind::RecordOverrun { length }));
         };
-        let id_bytes = &self.bytes[id_offset..id_offset + id_size];
         let id = match format {
-            Format::Dwarf32 => u32::from_le_bytes(id_bytes.try_into().unwrap()) as u64,
-            Format::Dwarf64 => u64::from_le_bytes(id_bytes.try_into().unwrap()),
+            Format::Dwarf32 => read_u32_le(self.bytes, id_offset).map(u64::from),
+            Format::Dwarf64 => read_u64_le(self.bytes, id_offset),
+        };
+        let Some(id) = id else {
+            return Some(self.fail(start, ErrorKind::RecordOverrun { length }));
         };
         self.offset = end;
         Some(Ok(Entry::Record(Record {
@@ -283,6 +282,22 @@ mod tests {
             records(&[1, 2, 3]).next().unwrap(),
             Err(Error {
                 kind: ErrorKind::TruncatedLength,
+                ..
+            })
+        ));
+        let truncated_extended = u32::MAX.to_le_bytes();
+        assert!(matches!(
+            records(&truncated_extended).next().unwrap(),
+            Err(Error {
+                kind: ErrorKind::TruncatedExtendedLength,
+                ..
+            })
+        ));
+        let too_short = [2, 0, 0, 0, 0, 0];
+        assert!(matches!(
+            records(&too_short).next().unwrap(),
+            Err(Error {
+                kind: ErrorKind::RecordTooShort { .. },
                 ..
             })
         ));

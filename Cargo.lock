@@ -269,6 +269,9 @@ dependencies = [
 [[package]]
 name = "bald-eh-frame-read"
 version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+]
 
 [[package]]
 name = "bald-elf"

@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_binary_read::read_u32_le;
+use bald_binary_read::{read_i64_le, read_u32_le, read_u64_le};
 use bald_macho::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
 };
@@ -10,6 +10,16 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+#[inline]
+fn validated_relocation_u64(bytes: &[u8], offset: usize) -> u64 {
+    read_u64_le(bytes, offset).expect("Mach-O parser validated the relocation field bounds")
+}
+
+#[inline]
+fn validated_relocation_i64(bytes: &[u8], offset: usize) -> i64 {
+    read_i64_le(bytes, offset).expect("Mach-O parser validated the relocation field bounds")
+}
 
 pub fn image_digest(data: &[u8]) -> [u8; 32] {
     use rayon::prelude::*;
@@ -125,10 +135,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                 let auth = authed.then(|| {
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
-                    let f = b
-                        .get(at..at + 8)
-                        .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
-                        .unwrap_or(0);
+                    let f = validated_relocation_u64(b, at);
                     bald_macho_chained::decode_auth(f).0
                 });
                 if r.is_extern() {
@@ -238,10 +245,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                 let auth_and_addend = authed.then(|| {
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
-                    let f = b
-                        .get(at..at + 8)
-                        .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
-                        .unwrap_or(0);
+                    let f = validated_relocation_u64(b, at);
                     bald_macho_chained::decode_auth(f)
                 });
                 let symbol_id = SymbolId::from_raw(r.symbolnum());
@@ -267,10 +271,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                     None => {
                         let bytes = obj.section_bytes(sec);
                         let off = r.r_address as usize;
-                        bytes
-                            .get(off..off + 8)
-                            .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
-                            .unwrap_or(0)
+                        validated_relocation_i64(bytes, off)
                     }
                 };
                 let field_addr = out_addr + r.r_address as u64;
