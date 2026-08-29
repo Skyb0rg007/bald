@@ -10,7 +10,7 @@ use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SymbolSlot};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, GlobalSet, MERGE_SEC, Placement, PltSlotId};
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
@@ -35,7 +35,7 @@ pub struct DynamicSymbols<'a> {
     pub dynsym_name_offs: &'a [u32],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
     pub copies: &'a [(GlobalId, u64)],
-    pub plt_map: &'a FxHashMap<GlobalId, u32>,
+    pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub canonical_plts: &'a GlobalSet,
     pub copy_aliases: &'a [(u32, u32, u8, u64)],
     pub dynsym_sec: OutputSectionId,

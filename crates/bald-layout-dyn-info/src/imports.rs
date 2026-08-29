@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
-use bald_layout_types::{DynInfo, GlobalSet};
+use bald_layout_types::{DynInfo, GlobalSet, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::base::dynamic_metadata;
@@ -105,7 +105,7 @@ fn classify_shared(
                 String::from_utf8_lossy(name)
             );
         }
-        let index = info.plt_syms.len() as u32;
+        let index = PltSlotId::from_usize(info.plt_syms.len());
         info.plt_map.insert(global_index, index);
         info.plt_syms.push(global_index);
     } else if flags.abs_ref && is_import {
@@ -129,7 +129,7 @@ fn classify_executable(
         }
         info.copies.push((candidate.global_index, 0));
     } else {
-        let index = info.plt_syms.len() as u32;
+        let index = PltSlotId::from_usize(info.plt_syms.len());
         info.plt_map.insert(candidate.global_index, index);
         info.plt_syms.push(candidate.global_index);
         // Address-taking references need a process-wide canonical stub. GNU's

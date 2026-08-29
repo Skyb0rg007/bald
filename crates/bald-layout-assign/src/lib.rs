@@ -207,7 +207,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .get(&GotTarget::global(GlobalId::from_usize(global_index)))
                 {
                     global.value = SymbolValue::resolved(
-                        self.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE,
+                        self.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
                     );
                 }
                 if !self.prep.emit_symtab {
@@ -539,7 +539,7 @@ fn build_file_symbols<'link>(
                         ))
                     {
                         values[index] = SymbolValue::resolved(
-                            context.layout.synthetic.iplt_addr + slot as u64 * IPLT_ENTRY_SIZE,
+                            context.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
                         );
                     }
                 }

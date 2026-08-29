@@ -409,9 +409,34 @@ impl GotOffset {
 /// IFUNC canonical-address table: every referenced STT_GNU_IFUNC symbol gets
 /// a 16-byte .iplt stub jumping through a writable .igot slot, patched at
 /// startup by libc processing the R_X86_64_IRELATIVE records in .rela.iplt.
+macro_rules! slot_id {
+    ($name:ident, $too_many:literal) => {
+        #[repr(transparent)]
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $name(u32);
+
+        impl $name {
+            #[inline]
+            pub fn from_usize(index: usize) -> Self {
+                Self(u32::try_from(index).expect($too_many))
+            }
+
+            #[inline]
+            pub const fn byte_offset(self, entry_size: u64) -> u64 {
+                self.0 as u64 * entry_size
+            }
+        }
+
+        const _: [(); 4] = [(); std::mem::size_of::<$name>()];
+    };
+}
+
+slot_id!(IpltSlotId, "too many IPLT slots");
+slot_id!(PltSlotId, "too many PLT slots");
+
 #[derive(Default)]
 pub struct IpltTable {
-    pub slots: FxHashMap<GotTarget, u32>,
+    pub slots: FxHashMap<GotTarget, IpltSlotId>,
     pub keys: Vec<GotTarget>,
 }
 
@@ -427,9 +452,8 @@ pub struct IfuncSections {
 
 impl IpltTable {
     pub fn add(&mut self, key: GotTarget) {
-        let n = self.keys.len() as u32;
         if let std::collections::hash_map::Entry::Vacant(e) = self.slots.entry(key) {
-            e.insert(n);
+            e.insert(IpltSlotId::from_usize(self.keys.len()));
             self.keys.push(key);
         }
     }
@@ -492,7 +516,7 @@ pub struct DynInfo {
     pub relacount: u64,
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
     pub plt_syms: Vec<GlobalId>,
-    pub plt_map: FxHashMap<GlobalId, u32>,
+    pub plt_map: FxHashMap<GlobalId, PltSlotId>,
     /// gidx whose PLT entry an executable publishes as the symbol's dynamic
     /// value (the canonical-PLT protocol). Only imports whose *address* is
     /// taken qualify: to the loader an undefined symbol carrying a non-zero
@@ -709,9 +733,9 @@ impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
         let sections = self.plt?;
-        let entry = *self.plt_map.get(&gidx)? as u64;
+        let entry = *self.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + self.arch.plt0_size() + entry * PLT_ENTRY_SIZE)
+        Some(sec.addr + self.arch.plt0_size() + entry.byte_offset(PLT_ENTRY_SIZE))
     }
 }
 
@@ -945,5 +969,16 @@ mod placement_target_tests {
         assert_eq!(DROPPED.output_section(), None);
         assert_eq!(EH_FRAME_SEC.output_section(), None);
         assert_eq!(MERGE_SEC.output_section(), None);
+    }
+
+    #[test]
+    fn dynamic_stub_slots_keep_distinct_zero_cost_identities() {
+        let plt = PltSlotId::from_usize(3);
+        let iplt = IpltSlotId::from_usize(5);
+
+        assert_eq!(plt.byte_offset(PLT_ENTRY_SIZE), 48);
+        assert_eq!(iplt.byte_offset(IPLT_ENTRY_SIZE), 80);
+        assert_eq!(std::mem::size_of::<PltSlotId>(), 4);
+        assert_eq!(std::mem::size_of::<IpltSlotId>(), 4);
     }
 }

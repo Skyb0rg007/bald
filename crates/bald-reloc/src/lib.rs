@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement};
+use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget, Placement, PltSlotId};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
     scan_file_aarch64, scan_file_i386, scan_file_riscv64, target_of,
@@ -19,7 +19,7 @@ use bald_resolve_types::{Definition, Resolution};
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
     pub shared: bool,
-    pub plt_map: &'a rustc_hash::FxHashMap<GlobalId, u32>,
+    pub plt_map: &'a rustc_hash::FxHashMap<GlobalId, PltSlotId>,
     pub copies: &'a [(GlobalId, u64)],
 }
 /// Build the per-global flag array used by relocation scanning.
