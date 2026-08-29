@@ -8,7 +8,7 @@ mod inspect;
 mod manifest;
 mod stat_sweep;
 
-use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan, FastVerdict};
+use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan, FastRelinkMiss, FastVerdict};
 use bald_input_cache_format::Loaded;
 use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::PatchPlan;
@@ -16,18 +16,16 @@ use bald_input_cache_state::{CacheRef, args_identity};
 
 /// Prove whether the existing output can be reused or incrementally patched.
 /// The caller must explicitly commit either successful plan; every doubt
-/// returns `Full` without mutating the cache or output.
+/// returns `Full(reason)` without mutating the cache or output.
 pub fn fast_relink<'arg>(
     cache: CacheRef<'_>,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> FastVerdict {
-    use FastVerdict::Full;
-
     let Some(session) = cache else {
-        return Full;
+        return FastVerdict::Full(FastRelinkMiss::CacheDisabled);
     };
     let Some(loaded) = session.loaded() else {
-        return Full;
+        return FastVerdict::Full(FastRelinkMiss::CacheUnavailable);
     };
     let output = session.output_path();
     let (args_hash, rename_args_hash) = args_identity(cache);
@@ -36,11 +34,14 @@ pub fn fast_relink<'arg>(
         && args_hash != 0
         && rename_args_hash != 0
         && loaded.rename_args_hash == rename_args_hash;
-    if (!strict_args_match && !rename_args_match) || loaded.notes.is_empty() {
-        return Full;
+    if !strict_args_match && !rename_args_match {
+        return FastVerdict::Full(FastRelinkMiss::CommandChanged);
+    }
+    if loaded.notes.is_empty() {
+        return FastVerdict::Full(FastRelinkMiss::ManifestMissing);
     }
     if !output_is_current(loaded, output) {
-        return Full;
+        return FastVerdict::Full(FastRelinkMiss::OutputChanged);
     }
 
     let Some(manifest) = manifest::decode(
@@ -50,10 +51,10 @@ pub fn fast_relink<'arg>(
         rename_args_match,
         current_direct_inputs,
     ) else {
-        return Full;
+        return FastVerdict::Full(FastRelinkMiss::ManifestRejected);
     };
     let Some(candidates) = stat_sweep::sweep(&manifest) else {
-        return Full;
+        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
     };
     let Some(inspection) = inspect::inspect(
         loaded,
@@ -61,7 +62,7 @@ pub fn fast_relink<'arg>(
         manifest.files.len(),
         manifest.rename.is_some(),
     ) else {
-        return Full;
+        return FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
     };
     let cache = CacheUpdatePlan {
         repairs: inspection.repairs,

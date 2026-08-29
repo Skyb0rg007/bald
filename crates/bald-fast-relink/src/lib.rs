@@ -43,6 +43,11 @@ pub fn complete_fast_relink(
                 }
             }
         }
-        FastVerdict::Full => None,
+        FastVerdict::Full(reason) => {
+            if stats {
+                eprintln!("bald: fast relink fell back to full link: {reason}");
+            }
+            None
+        }
     }
 }

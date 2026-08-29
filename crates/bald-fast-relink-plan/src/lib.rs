@@ -3,13 +3,43 @@
 use bald_input_cache_patch::PatchPlan;
 
 pub enum FastVerdict {
-    /// Nothing usable: run the full link.
-    Full,
+    /// The proof declined at a specific stage: run the full link.
+    Full(FastRelinkMiss),
     /// The existing output is correct once these cache bookkeeping writes
     /// and the observable output-mtime bump are committed.
     Null(CacheUpdatePlan),
     /// Shape-preserving input drift can be applied to the existing output.
     Patch(FastPatchPlan),
+}
+
+/// Why the read-only fast-relink proof declined. These are compact stage
+/// outcomes rather than allocated diagnostics, so retaining the reason adds
+/// no filesystem work and no strings to the hot proof.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FastRelinkMiss {
+    CacheDisabled,
+    CacheUnavailable,
+    CommandChanged,
+    ManifestMissing,
+    OutputChanged,
+    ManifestRejected,
+    InputProofFailed,
+    PatchProofFailed,
+}
+
+impl std::fmt::Display for FastRelinkMiss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::CacheDisabled => "the cache is disabled for this link",
+            Self::CacheUnavailable => "no compatible cache is available",
+            Self::CommandChanged => "the command line changed",
+            Self::ManifestMissing => "the cache has no input manifest",
+            Self::OutputChanged => "the existing output changed outside the linker",
+            Self::ManifestRejected => "the cached input manifest is invalid or incompatible",
+            Self::InputProofFailed => "an input could not be proven unchanged or stable",
+            Self::PatchProofFailed => "changed inputs are not safely patchable",
+        })
+    }
 }
 
 pub struct FastPatchPlan {
