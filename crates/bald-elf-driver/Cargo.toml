@@ -38,6 +38,7 @@ bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
 bald-pool = { path = "../bald-pool" }
+bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-reloc = { path = "../bald-reloc" }
 bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }

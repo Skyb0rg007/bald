@@ -53,6 +53,7 @@ use bald_pool_topology::topology_worker_capacity;
 use bald_pool_topology::{
     automatic_worker_capacity, logical_per_core, performance_cores, pin_to_performance_cores,
 };
+use bald_process_lifetime::ProcessLifetime;
 
 /// A default two-stage ELF execution plan selected before input expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -539,9 +540,8 @@ where
     OP: FnOnce() -> R + Send,
     R: Send,
 {
-    let result = pool.install(operation);
-    std::mem::forget(pool);
-    result
+    let pool = ProcessLifetime::new(pool);
+    pool.install(operation)
 }
 
 #[cfg(test)]

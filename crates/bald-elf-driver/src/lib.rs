@@ -32,6 +32,7 @@ use bald_input_types as input_types;
 use bald_link_lto as lto;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_pool as pool;
+use bald_process_lifetime::ProcessLifetime;
 use bald_resolve_extract as resolve;
 use bald_route as route;
 use bald_timing::Timer;
@@ -350,8 +351,8 @@ fn link_full<'arg: 'link, 'link>(
         raw.len(),
         expanded.object_bytes,
     ) {
-        let pool = build_primed_route_pool(post_workers)?;
-        let result = pool.install(|| {
+        let pool = ProcessLifetime::new(build_primed_route_pool(post_workers)?);
+        pool.install(|| {
             let mut prepared = prepare_link_expanded(
                 input_context,
                 output_transaction,
@@ -379,9 +380,7 @@ fn link_full<'arg: 'link, 'link>(
                 layout_tuning,
                 prepared,
             )
-        });
-        std::mem::forget(pool);
-        result
+        })
     } else {
         let prepared = prepare_link_expanded(
             input_context,
@@ -484,7 +483,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             timer,
         ) {
             if let Some(post_pool) = precreated_post_pool.take() {
-                std::mem::forget(post_pool);
+                let _retained_pool = ProcessLifetime::new(post_pool);
             }
             return result;
         }
@@ -510,9 +509,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             // These are one-shot process resources. Teardown before the main
             // process notifies its caller would put an executor implementation
             // detail back on the null/patch critical path.
-            std::mem::forget(bootstrap_pool);
+            let _retained_bootstrap_pool = ProcessLifetime::new(bootstrap_pool);
             if let Some(post_pool) = precreated_post_pool.take() {
-                std::mem::forget(post_pool);
+                let _retained_post_pool = ProcessLifetime::new(post_pool);
             }
             return result;
         }
@@ -597,7 +596,8 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
-    let result = post_pool.install(|| {
+    let post_pool = ProcessLifetime::new(post_pool);
+    post_pool.install(|| {
         let mut prepared = prepare_link_expanded(
             input_context,
             output_transaction,
@@ -627,9 +627,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             layout_tuning,
             prepared,
         )
-    });
-    std::mem::forget(post_pool);
-    result
+    })
 }
 
 #[expect(

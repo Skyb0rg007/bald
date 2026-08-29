@@ -1,0 +1,4 @@
+[package]
+name = "bald-process-lifetime"
+version.workspace = true
+edition.workspace = true

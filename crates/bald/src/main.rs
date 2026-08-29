@@ -5,6 +5,7 @@ use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
+use bald_process_lifetime::ProcessLifetime;
 use bald_response::Arguments;
 use bald_route as route;
 use bald_subprocess as subprocess;
@@ -469,7 +470,7 @@ fn main() {
     // The CLI is a one-shot process. Retain the single owner so process exit
     // remains the bulk reclamation boundary; reusable callers can instead
     // drop their `LinkStorage` after all borrowed link data is gone.
-    std::mem::forget(link_storage);
+    let _retained_storage = ProcessLifetime::new(link_storage);
 }
 
 fn rollback_output_reporting(transaction: &OutputTransaction) {

@@ -17,6 +17,7 @@ use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_output as output;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
+use bald_process_lifetime::ProcessLifetime;
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_run::resolve_phase1;
 use bald_timing::Timer;
@@ -432,9 +433,8 @@ pub fn finish_link_expanded<'link>(
         })
     };
     if let Some(workers) = write_workers {
-        let pool = build_primed_route_pool(workers)?;
+        let pool = ProcessLifetime::new(build_primed_route_pool(workers)?);
         pool.install(write)?;
-        std::mem::forget(pool);
     } else {
         write()?;
     }
@@ -469,7 +469,7 @@ pub fn finish_link_expanded<'link>(
     // the fork parent is measurable. Embedded/reusable callers select normal
     // scoped storage instead and therefore destroy these structures here.
     if input_context.storage().is_one_shot() {
-        std::mem::forget((files, dsos, resolution, discarded, layout));
+        let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }
 
     Ok(())

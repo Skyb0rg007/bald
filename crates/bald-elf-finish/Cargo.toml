@@ -42,6 +42,7 @@ bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
+bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-reloc = { path = "../bald-reloc" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
