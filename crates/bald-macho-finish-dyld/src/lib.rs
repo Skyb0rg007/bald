@@ -8,7 +8,9 @@ use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_sym
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSegmentId, TlvpSlotId};
 use bald_macho_input::MachoObject;
-use bald_macho_link_util::{DirectBindInputs, RebaseInputs, collect_direct_binds, collect_rebases};
+use bald_macho_link_util::{
+    DirectBindInputs, NamedBind, RebaseInputs, collect_direct_binds, collect_rebases,
+};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_reloc_target::final_addr;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -238,7 +240,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 weak: weak_imports.contains(name),
             });
         }
-        for bind in collect_direct_binds(&DirectBindInputs {
+        for NamedBind { name, bind } in collect_direct_binds(&DirectBindInputs {
             out_sections: sections,
             placements,
             objects,
@@ -248,9 +250,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
             data_segments,
             weak_imports,
         })? {
-            let name = names
-                .find(&bind.name)
-                .expect("direct-bind symbol name was interned");
             push_import(name, &mut import_symbols, &mut seen_imports);
             binds.push(bind);
         }

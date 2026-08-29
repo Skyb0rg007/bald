@@ -183,7 +183,15 @@ pub struct DirectBindInputs<'a> {
     pub weak_imports: &'a FxHashSet<NameId>,
 }
 
-pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
+/// A direct dyld bind together with the interned identity of its symbol.
+/// Keeping the ID beside the byte-level bind avoids recovering identity from
+/// the serialized name in the finish phase.
+pub struct NamedBind {
+    pub name: NameId,
+    pub bind: Bind,
+}
+
+pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBind>> {
     let &DirectBindInputs {
         out_sections: out_secs,
         placements,
@@ -279,14 +287,17 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
                     OutputSegmentId::from_usize(text_seg_idx.index() + 1 + k),
                     sg.vmaddr,
                 );
-                binds.push(Bind {
-                    seg: bind_seg.0,
-                    seg_off: field_addr - bind_seg.1,
-                    dylib_ordinal: ord,
-                    name: obj.sym_name(&obj.symbols[symbol_id.index()]).to_vec(),
-                    addend,
-                    weak: weak.contains(&name),
-                    auth: auth_and_addend.map(|(auth, _)| auth),
+                binds.push(NamedBind {
+                    name,
+                    bind: Bind {
+                        seg: bind_seg.0,
+                        seg_off: field_addr - bind_seg.1,
+                        dylib_ordinal: ord,
+                        name: obj.sym_name(&obj.symbols[symbol_id.index()]).to_vec(),
+                        addend,
+                        weak: weak.contains(&name),
+                        auth: auth_and_addend.map(|(auth, _)| auth),
+                    },
                 });
             }
         }
