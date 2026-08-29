@@ -2518,6 +2518,7 @@ version = "0.1.0"
 dependencies = [
  "bald-coff",
  "bald-pe-write-plan",
+ "bald-pe-write-types",
 ]
 
 [[package]]
@@ -2563,6 +2564,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
  "bald-pe-write-sections",
+ "bald-pe-write-types",
  "rustc-hash",
 ]
 
@@ -2583,6 +2585,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-pe-write-plan",
+ "bald-pe-write-types",
  "rustc-hash",
 ]
 

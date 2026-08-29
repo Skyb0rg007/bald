@@ -11,10 +11,11 @@ use bald_pe_write_plan::{
     OutSec, Placement, TraditionalImportPlan, align_up, canonical, comdat_info, is_droppable,
     select_comdats,
 };
+use bald_pe_write_types::OutputSectionId;
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,
-    pub out_index: FxHashMap<&'a [u8], usize>,
+    pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
     pub traditional_import: Option<TraditionalImportPlan>,
 }
@@ -26,7 +27,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // Section/symbol names are borrowed from the objects (which outlive this
     // function), so the lookup maps key on those slices directly rather than
     // owning a copy of every key.
-    let mut out_index: FxHashMap<&'a [u8], usize> = FxHashMap::default();
+    let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
     // placements[obj][sec] = where input section landed.
     let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(objects.len());
     let comdat_info: Vec<_> = objects.iter().map(comdat_info).collect::<Result<_>>()?;
@@ -57,11 +58,12 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                         file_off: 0,
                         has_raw: false,
                     });
-                    out_index.insert(cn, outsecs.len() - 1);
-                    outsecs.len() - 1
+                    let output = OutputSectionId::from_usize(outsecs.len() - 1);
+                    out_index.insert(cn, output);
+                    output
                 }
             };
-            let os = &mut outsecs[idx];
+            let os = &mut outsecs[idx.index()];
             os.chars |= sh.characteristics & 0xFF00_0000;
             // Content flags: code / initialized / uninitialized.
             os.chars |= sh.characteristics
@@ -181,7 +183,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     );
     for (object, section, out) in contributions {
         let sh = &objects[object].sections[section];
-        let os = &mut outsecs[out];
+        let os = &mut outsecs[out.index()];
         let align = align_of_characteristics(sh.characteristics).max(1);
         let off = align_up(os.size, align);
         let size = if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
@@ -257,10 +259,11 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                         }
                     }
                 }
-                outsecs[idata_out].size = outsecs[idata_out]
-                    .size
-                    .checked_add(20)
-                    .context("traditional import layout exceeds 64 bits")?;
+                outsecs[idata_out.index()].size =
+                    outsecs[idata_out.index()]
+                        .size
+                        .checked_add(20)
+                        .context("traditional import layout exceeds 64 bits")?;
             } else if null_start
                 .is_some_and(|start| start < descriptors_end || null_end - start < 20)
             {

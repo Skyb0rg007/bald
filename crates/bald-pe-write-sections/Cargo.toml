@@ -8,3 +8,4 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }

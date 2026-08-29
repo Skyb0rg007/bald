@@ -43,12 +43,12 @@ pub fn collect_pdb_modules(
             }
             let input_section = sym.section_number as usize - 1;
             let out = placements[oi][input_section].out;
-            let section = out_to_pe_section[out];
+            let section = out_to_pe_section[out.index()];
             if section == 0 {
                 continue;
             }
             let offset = rva
-                .checked_sub(outsecs[out].rva)
+                .checked_sub(outsecs[out.index()].rva)
                 .and_then(|value| u32::try_from(value).ok())
                 .with_context(|| {
                     format!(
@@ -61,7 +61,8 @@ pub fn collect_pdb_modules(
                 name: String::from_utf8_lossy(name).into_owned(),
                 section,
                 offset,
-                function: sym.sym_type & 0x20 != 0 || outsecs[out].chars & IMAGE_SCN_CNT_CODE != 0,
+                function: sym.sym_type & 0x20 != 0
+                    || outsecs[out.index()].chars & IMAGE_SCN_CNT_CODE != 0,
             });
         }
 
@@ -126,10 +127,10 @@ fn relocate_debug_section(
             continue;
         };
         let at = reloc.virtual_address as usize;
-        let section_number = context.pe_section_numbers[target.out];
+        let section_number = context.pe_section_numbers[target.out.index()];
         let section_offset = target
             .rva
-            .checked_sub(context.output_sections[target.out].rva)
+            .checked_sub(context.output_sections[target.out.index()].rva)
             .context("debug relocation target precedes its PE section")?;
         match (object.header.machine, reloc.rtype) {
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECREL)

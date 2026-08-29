@@ -6,7 +6,7 @@
 //! import-library side outputs.
 
 use bald_pe_import as import;
-use bald_pe_write_types::ExportSymbol;
+use bald_pe_write_types::{ExportSymbol, OutputSectionId};
 
 use anyhow::{Context, Result, bail};
 use bald_coff::{
@@ -413,7 +413,7 @@ pub struct OutSec {
 }
 
 pub struct DebugPlan {
-    pub out: usize,
+    pub out: OutputSectionId,
     pub directory_off: u64,
     pub record_off: u64,
     pub record_size: u32,
@@ -427,7 +427,7 @@ pub struct DebugPlan {
 /// sections instead of Microsoft's compact short-import records.
 #[derive(Clone, Copy)]
 pub struct TraditionalImportPlan {
-    pub out: usize,
+    pub out: OutputSectionId,
     pub dir_off: u64,
     pub dir_size: u64,
     pub iat_off: u64,
@@ -443,7 +443,7 @@ pub struct LinkOutput {
 /// Where an input section landed: (out-section index, offset within it).
 #[derive(Clone, Copy, Default)]
 pub struct Placement {
-    pub out: usize,
+    pub out: OutputSectionId,
     pub off: u64,
     pub dropped: bool,
 }
@@ -452,7 +452,7 @@ pub struct Placement {
 pub struct Def {
     pub rva: u64,
     // A defined symbol's containing output section, for SECREL.
-    pub out: usize,
+    pub out: OutputSectionId,
 }
 
 /// A relocation target may be a section-backed definition or an absolute /
@@ -460,7 +460,7 @@ pub struct Def {
 #[derive(Clone, Copy)]
 pub struct RelocTarget {
     pub rva: u64,
-    pub out: Option<usize>,
+    pub out: Option<OutputSectionId>,
 }
 
 /// A COMDAT section's role: a selectable leader keyed by its leader symbol, or

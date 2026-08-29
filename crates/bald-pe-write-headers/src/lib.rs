@@ -5,6 +5,7 @@ use bald_coff::{
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
 use bald_pe_write_plan::OutSec;
+use bald_pe_write_types::OutputSectionId;
 
 // A tiny DOS stub: "MZ" header handled separately; this is the code + message.
 pub const DOS_STUB: &[u8] = &[
@@ -17,7 +18,7 @@ pub const DOS_STUB: &[u8] = &[
 pub struct HeaderInputs<'a> {
     pub options: HeaderOptions,
     pub output_sections: &'a [OutSec],
-    pub section_order: &'a [usize],
+    pub section_order: &'a [OutputSectionId],
     pub entry_rva: u64,
     pub image_end: u64,
     pub headers_size: u64,
@@ -90,7 +91,7 @@ impl Default for HeaderOptions {
 }
 
 struct EncodedSection {
-    output_index: usize,
+    output_index: OutputSectionId,
     virtual_size: u32,
     rva: u32,
     raw_size: u32,
@@ -199,9 +200,10 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), S
     let mut size_uninit = 0u64;
     let mut base_of_code = 0u64;
     for &index in order {
-        let os = outsecs.get(index).ok_or_else(|| {
+        let os = outsecs.get(index.index()).ok_or_else(|| {
             format!(
-                "PE section order references index {index}, but only {} sections exist",
+                "PE section order references index {}, but only {} sections exist",
+                index.index(),
                 outsecs.len()
             )
         })?;
@@ -334,7 +336,7 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), S
     // Section headers.
     let mut sh = opt + 240;
     for encoded in encoded_sections {
-        let os = &outsecs[encoded.output_index];
+        let os = &outsecs[encoded.output_index.index()];
         let mut nm = [0u8; 8];
         let n = os.name.len().min(8);
         nm[..n].copy_from_slice(&os.name[..n]);
@@ -379,7 +381,7 @@ mod tests {
     fn inputs<'a>(
         options: HeaderOptions,
         output_sections: &'a [OutSec],
-        section_order: &'a [usize],
+        section_order: &'a [OutputSectionId],
     ) -> HeaderInputs<'a> {
         HeaderInputs {
             options,
@@ -422,7 +424,7 @@ mod tests {
     #[test]
     fn rejects_unencodable_section_counts() {
         let options = HeaderOptions::default();
-        let order = vec![0usize; usize::from(u16::MAX) + 1];
+        let order = vec![OutputSectionId::default(); usize::from(u16::MAX) + 1];
         let error = write_headers(&mut [], &inputs(options, &[], &order)).unwrap_err();
         assert!(error.contains("section count"), "{error}");
     }
@@ -439,8 +441,11 @@ mod tests {
             file_off: 0x200,
             has_raw: true,
         }];
-        let error =
-            write_headers(&mut vec![0u8; 0x200], &inputs(options, &oversized, &[0])).unwrap_err();
+        let error = write_headers(
+            &mut vec![0u8; 0x200],
+            &inputs(options, &oversized, &[OutputSectionId::default()]),
+        )
+        .unwrap_err();
         assert!(error.contains("section virtual size"), "{error}");
 
         let sections: Vec<OutSec> = (0..2)
@@ -454,8 +459,18 @@ mod tests {
                 has_raw: true,
             })
             .collect();
-        let error =
-            write_headers(&mut vec![0u8; 0x200], &inputs(options, &sections, &[0, 1])).unwrap_err();
+        let error = write_headers(
+            &mut vec![0u8; 0x200],
+            &inputs(
+                options,
+                &sections,
+                &[
+                    OutputSectionId::from_usize(0),
+                    OutputSectionId::from_usize(1),
+                ],
+            ),
+        )
+        .unwrap_err();
         assert!(error.contains("code size"), "{error}");
     }
 

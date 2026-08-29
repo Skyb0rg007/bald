@@ -136,7 +136,10 @@ fn link_output<'a>(
             export_dir: export_directory,
             tls_dir: tls_directory,
             debug_dir: prepared.debug_plan.as_ref().map_or([0, 0], |debug| {
-                [prepared.outsecs[debug.out].rva + debug.directory_off, 28]
+                [
+                    prepared.outsecs[debug.out.index()].rva + debug.directory_off,
+                    28,
+                ]
             }),
         },
     )

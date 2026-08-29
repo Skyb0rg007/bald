@@ -17,6 +17,7 @@ use bald_pe_write_plan::{
     validate_options,
 };
 use bald_pe_write_sections::{SectionPlan, plan as plan_sections};
+use bald_pe_write_types::OutputSectionId;
 
 pub struct Prepared<'a> {
     pub file_align: u64,
@@ -24,17 +25,17 @@ pub struct Prepared<'a> {
     pub arm64: bool,
     pub thunk_size: u64,
     pub outsecs: Vec<OutSec>,
-    pub out_index: FxHashMap<&'a [u8], usize>,
+    pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
     pub traditional_import: Option<TraditionalImportPlan>,
     pub directive_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
-    pub ctor_list_out: Option<usize>,
-    pub dtor_list_out: Option<usize>,
+    pub ctor_list_out: Option<OutputSectionId>,
+    pub dtor_list_out: Option<OutputSectionId>,
     pub common_place: FxHashMap<&'a [u8], u64>,
-    pub common_out: Option<usize>,
+    pub common_out: Option<OutputSectionId>,
     pub forced_symbols: Vec<&'a [u8]>,
     pub forced_imports: FxHashSet<&'a [u8]>,
     pub thunk_syms: Vec<String>,
@@ -43,11 +44,11 @@ pub struct Prepared<'a> {
     pub export_requests: Vec<AssignedExport>,
     pub edata_plan: Option<export::Edata>,
     pub thunk_base: u64,
-    pub text_idx: Option<usize>,
-    pub edata_idx: Option<usize>,
+    pub text_idx: Option<OutputSectionId>,
+    pub edata_idx: Option<OutputSectionId>,
     pub debug_plan: Option<DebugPlan>,
-    pub arm64_range_thunks: FxHashMap<(usize, usize, usize), (usize, u64)>,
-    pub order: Vec<usize>,
+    pub arm64_range_thunks: FxHashMap<(usize, usize, usize), (OutputSectionId, u64)>,
+    pub order: Vec<OutputSectionId>,
 }
 
 #[derive(Clone, Copy)]
@@ -73,12 +74,12 @@ pub struct SyntheticOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub enum IdataSection {
-    Short(usize),
-    Mixed(usize),
+    Short(OutputSectionId),
+    Mixed(OutputSectionId),
 }
 
 impl IdataSection {
-    pub fn index(self) -> usize {
+    pub fn id(self) -> OutputSectionId {
         match self {
             Self::Short(index) | Self::Mixed(index) => index,
         }

@@ -9,19 +9,20 @@ use bald_coff_archive::ShortImport;
 use bald_pe_write_plan::{DebugPlan, OutSec, align_up, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;
+use bald_pe_write_types::OutputSectionId;
 
 use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::ImportPlan};
 
-type RangeThunks = FxHashMap<(usize, usize, usize), (usize, u64)>;
+type RangeThunks = FxHashMap<(usize, usize, usize), (OutputSectionId, u64)>;
 
 pub(super) struct SyntheticPlan {
     pub thunk_base: u64,
-    pub text_idx: Option<usize>,
+    pub text_idx: Option<OutputSectionId>,
     pub idata_section: Option<IdataSection>,
-    pub edata_idx: Option<usize>,
+    pub edata_idx: Option<OutputSectionId>,
     pub debug_plan: Option<DebugPlan>,
     pub arm64_range_thunks: RangeThunks,
-    pub order: Vec<usize>,
+    pub order: Vec<OutputSectionId>,
 }
 
 pub(super) fn plan<'a>(
@@ -70,7 +71,7 @@ fn reserve_import_thunks<'a>(
     sections: &mut SectionPlan<'a>,
     thunk_symbols: &[String],
     thunk_size: u64,
-) -> (u64, Option<usize>) {
+) -> (u64, Option<OutputSectionId>) {
     let mut text_idx = sections.out_index.get(b".text".as_slice()).copied();
     if thunk_symbols.is_empty() {
         return (0, text_idx);
@@ -86,9 +87,9 @@ fn reserve_import_thunks<'a>(
             true,
         )
     });
-    let base = align_up(sections.outsecs[index].size, 16);
-    sections.outsecs[index].size = base + thunk_symbols.len() as u64 * thunk_size;
-    sections.outsecs[index].has_raw = true;
+    let base = align_up(sections.outsecs[index.index()].size, 16);
+    sections.outsecs[index.index()].size = base + thunk_symbols.len() as u64 * thunk_size;
+    sections.outsecs[index.index()].has_raw = true;
     (base, text_idx)
 }
 
@@ -112,7 +113,10 @@ fn add_idata_section<'a>(
     })
 }
 
-fn add_edata_section<'a>(sections: &mut SectionPlan<'a>, exports: &ExportPlan) -> Option<usize> {
+fn add_edata_section<'a>(
+    sections: &mut SectionPlan<'a>,
+    exports: &ExportPlan,
+) -> Option<OutputSectionId> {
     exports.edata.as_ref().map(|edata| {
         add_output_section(
             sections,
@@ -150,14 +154,14 @@ fn add_debug_section<'a>(
             true,
         ),
     };
-    let directory_off = align_up(sections.outsecs[index].size, 4);
+    let directory_off = align_up(sections.outsecs[index.index()].size, 4);
     let record_off = directory_off + 28;
     let record_size = 24usize
         .checked_add(path.len())
         .and_then(|size| size.checked_add(1))
         .and_then(|size| u32::try_from(size).ok())
         .context("PDB path is too long for a CodeView record")?;
-    let output = &mut sections.outsecs[index];
+    let output = &mut sections.outsecs[index.index()];
     output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
     output.align = output.align.max(4);
     output.size = record_off + record_size as u64;
@@ -175,7 +179,7 @@ fn add_debug_section<'a>(
 fn reserve_arm64_range_thunks<'a>(
     objects: &[CoffObject<'_>],
     sections: &mut SectionPlan<'a>,
-    text_idx: &mut Option<usize>,
+    text_idx: &mut Option<OutputSectionId>,
     section_align: u64,
 ) -> Result<RangeThunks> {
     let mut sites = Vec::new();
@@ -230,12 +234,12 @@ fn reserve_arm64_range_thunks<'a>(
             true,
         )
     });
-    let base = align_up(sections.outsecs[index].size, 4);
+    let base = align_up(sections.outsecs[index.index()].size, 4);
     let mut thunks = FxHashMap::default();
     for (slot, (site, _)) in sites.into_iter().enumerate() {
         thunks.insert(site, (index, base + slot as u64 * 12));
     }
-    let output = &mut sections.outsecs[index];
+    let output = &mut sections.outsecs[index.index()];
     output.size = base
         .checked_add(thunk_bytes)
         .context("ARM64 range-extension thunk size overflow")?;
@@ -253,7 +257,7 @@ fn add_output_section<'a>(
     size: u64,
     has_raw: bool,
     index_by_name: bool,
-) -> usize {
+) -> OutputSectionId {
     sections.outsecs.push(OutSec {
         name: name.to_vec(),
         chars,
@@ -263,14 +267,14 @@ fn add_output_section<'a>(
         file_off: 0,
         has_raw,
     });
-    let index = sections.outsecs.len() - 1;
+    let index = OutputSectionId::from_usize(sections.outsecs.len() - 1);
     if index_by_name {
         sections.out_index.insert(name, index);
     }
     index
 }
 
-fn output_order(outsecs: &[OutSec]) -> Vec<usize> {
+fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     let order_key = |name: &[u8]| match name {
         b".text" => 0,
         b".rdata" | b".edata" => 1,
@@ -279,8 +283,9 @@ fn output_order(outsecs: &[OutSec]) -> Vec<usize> {
         _ => 3,
     };
     let mut order: Vec<_> = (0..outsecs.len())
-        .filter(|&index| outsecs[index].size > 0)
+        .map(OutputSectionId::from_usize)
+        .filter(|&index| outsecs[index.index()].size > 0)
         .collect();
-    order.sort_by_key(|&index| (order_key(&outsecs[index].name), index));
+    order.sort_by_key(|&index| (order_key(&outsecs[index.index()].name), index));
     order
 }

@@ -72,7 +72,7 @@ fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> 
     {
         let section = prepared
             .outsecs
-            .get(out)
+            .get(out.index())
             .context("PE constructor list references a missing output section")?;
         let range = output_range(file.len(), section.file_off, 8, "constructor-list sentinel")?;
         file[range].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -88,11 +88,11 @@ fn copy_sections(
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let placement = prepared.placements[object_index][section_index];
-            if placement.dropped || !prepared.outsecs[placement.out].has_raw {
+            if placement.dropped || !prepared.outsecs[placement.out.index()].has_raw {
                 continue;
             }
             let data = object.section_data(section);
-            let offset = prepared.outsecs[placement.out]
+            let offset = prepared.outsecs[placement.out.index()]
                 .file_off
                 .checked_add(placement.off)
                 .context("PE input-section file offset overflows u64")?;
@@ -109,7 +109,7 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
     };
     let section = prepared
         .outsecs
-        .get(debug.out)
+        .get(debug.out.index())
         .context("PE debug plan references a missing output section")?;
     let directory_offset = section
         .file_off
@@ -166,7 +166,7 @@ pub fn write_imports(
                 .context("PE import-thunk offset overflows u64")?;
             let text_section = prepared
                 .outsecs
-                .get(text)
+                .get(text.index())
                 .context("PE import thunks reference a missing text section")?;
             let file_offset = text_section
                 .file_off
@@ -187,7 +187,7 @@ pub fn write_imports(
         }
     }
     if let Some(idata_section) = prepared.idata_section {
-        let idata = idata_section.index();
+        let idata = idata_section.id().index();
         let at = usize::try_from(prepared.outsecs[idata].file_off)
             .context("PE import-table file offset exceeds usize")?;
         if matches!(idata_section, IdataSection::Mixed(_)) {
