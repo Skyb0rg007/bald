@@ -3,6 +3,9 @@ name = "bald-response"
 version.workspace = true
 edition.workspace = true
 
+[features]
+fuzzing = []
+
 [dependencies]
 anyhow.workspace = true
 libc.workspace = true

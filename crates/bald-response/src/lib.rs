@@ -90,6 +90,21 @@ impl Arguments {
         self.expanded.is_empty()
     }
 
+    /// Exercise response-token decoding without filesystem I/O.
+    ///
+    /// This is compiled only for the external cargo-fuzz package; ordinary
+    /// builds expose no extra API or code.
+    #[cfg(feature = "fuzzing")]
+    #[doc(hidden)]
+    pub fn fuzz_tokenize(text: &str) {
+        let mut arguments = Self {
+            buffers: vec![text.to_owned()],
+            decoded: Vec::new(),
+            expanded: Vec::new(),
+        };
+        let _ = arguments.tokenize_response(0);
+    }
+
     fn push_proc_cmdline(&mut self, data: Vec<u8>) -> Result<Vec<Span>> {
         // Validate the whole buffer once (one SIMD-friendly pass) rather than
         // once per argument. Splitting valid UTF-8 at ASCII NULs preserves it.

@@ -18,6 +18,14 @@ bald-input-load = { path = "../crates/bald-input-load" }
 bald-input-parse = { path = "../crates/bald-input-parse" }
 bald-input-scan = { path = "../crates/bald-input-scan" }
 bald-input-storage = { path = "../crates/bald-input-storage" }
+bald-args = { path = "../crates/bald-args" }
+bald-coff = { path = "../crates/bald-coff" }
+bald-coff-archive = { path = "../crates/bald-coff-archive" }
+bald-macho = { path = "../crates/bald-macho" }
+bald-macho-fat = { path = "../crates/bald-macho-fat" }
+bald-macho-input = { path = "../crates/bald-macho-input" }
+bald-response = { path = "../crates/bald-response", features = ["fuzzing"] }
+bald-script-parse = { path = "../crates/bald-script-parse" }
 
 # This is a separate cargo-fuzz workspace, so it does not inherit the root
 # workspace's performance patch automatically.
@@ -51,5 +59,35 @@ doc = false
 [[bin]]
 name = "cache_decoders"
 path = "fuzz_targets/cache_decoders.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "macho_input"
+path = "fuzz_targets/macho_input.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "coff_input"
+path = "fuzz_targets/coff_input.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "arguments"
+path = "fuzz_targets/arguments.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "response_file"
+path = "fuzz_targets/response_file.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "linker_script"
+path = "fuzz_targets/linker_script.rs"
 test = false
 doc = false
