@@ -460,7 +460,8 @@ fn apply_definitions_before<'link>(
         .peek()
         .is_some_and(|Reverse((position, _))| InputBoundary::At(*position) < before)
     {
-        let Reverse((_, global_index)) = schedule.definitions.pop().unwrap();
+        // SAFETY: the loop condition just observed the heap's first item.
+        let Reverse((_, global_index)) = unsafe { schedule.definitions.pop().unwrap_unchecked() };
         let global = &resolution.globals[global_index.index()];
         let event = if matches!(global.def, Definition::Common { .. }) {
             RegularEvent::CommonDefinition(global.name)

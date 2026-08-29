@@ -375,22 +375,23 @@ fn write_pie_relative(
             ) {
                 let symbol = &object.symbols[relocation.sym() as usize];
                 let effective_section = object.sym_real_shndx(relocation.sym() as usize);
-                let value = if symbol.sym_type() == STT_SECTION
-                    && effective_section.is_some_and(|index| {
-                        layout.placements[file_index][index as usize].out_sec == MERGE_SEC
-                    }) {
-                    let placement =
-                        &layout.placements[file_index][effective_section.unwrap() as usize];
-                    layout.merge[placement.offset as usize]
-                        .map_addr(
-                            layout.outsecs,
-                            symbol.st_value.wrapping_add(relocation.r_addend as u64),
-                        )
-                        .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
-                } else {
-                    layout.values[file_index][relocation.sym() as usize]
+                let value = match effective_section {
+                    Some(section_index)
+                        if symbol.sym_type() == STT_SECTION
+                            && layout.placements[file_index][section_index as usize].out_sec
+                                == MERGE_SEC =>
+                    {
+                        let placement = &layout.placements[file_index][section_index as usize];
+                        layout.merge[placement.offset as usize]
+                            .map_addr(
+                                layout.outsecs,
+                                symbol.st_value.wrapping_add(relocation.r_addend as u64),
+                            )
+                            .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+                    }
+                    _ => layout.values[file_index][relocation.sym() as usize]
                         .resolved_value()
-                        .wrapping_add(relocation.r_addend as u64)
+                        .wrapping_add(relocation.r_addend as u64),
                 };
                 if !relr_active {
                     put_reloc(
