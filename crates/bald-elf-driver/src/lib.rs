@@ -703,7 +703,11 @@ fn prepare_link_expanded<'link>(
     } else {
         lto::OutputKind::Executable
     };
-    let (raw, lto, excluded_lto_symbols) = lto::run(
+    let lto::RunOutput {
+        raw_inputs: raw,
+        plugin: lto,
+        excluded_symbols: excluded_lto_symbols,
+    } = lto::run(
         input_context,
         raw,
         lto::RunOptions {

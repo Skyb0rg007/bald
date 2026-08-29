@@ -145,6 +145,13 @@ struct AddedInputs {
     extra_library_paths: Vec<PathBuf>,
 }
 
+/// Inputs produced or requested by the plugin after compilation.
+pub struct GeneratedInputs {
+    pub objects: Vec<PathBuf>,
+    pub libraries: Vec<String>,
+    pub library_paths: Vec<PathBuf>,
+}
+
 type ClaimFileHook = unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int;
 type AllSymbolsReadHook = unsafe extern "C" fn() -> c_int;
 type CleanupHook = unsafe extern "C" fn() -> c_int;
@@ -812,10 +819,7 @@ impl<'link> LtoPlugin<'link> {
 
     /// Provide per-symbol resolutions and run the compilation. Returns the
     /// generated object files and any pass-through libraries.
-    pub fn finish(
-        &mut self,
-        resolutions: Vec<(usize, Vec<c_int>)>,
-    ) -> Result<(Vec<PathBuf>, Vec<String>, Vec<PathBuf>)> {
+    pub fn finish(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
         // Index by handle: every offered file consumed a handle, but only
         // claimed ones carry resolutions.
         let mut by_handle = vec![Vec::new(); self.claims.syms.len()];
@@ -841,11 +845,11 @@ impl<'link> LtoPlugin<'link> {
         if self.added_inputs.files.is_empty() {
             bail!("LTO plugin produced no object files");
         }
-        Ok((
-            std::mem::take(&mut self.added_inputs.files),
-            std::mem::take(&mut self.added_inputs.libraries),
-            std::mem::take(&mut self.added_inputs.extra_library_paths),
-        ))
+        Ok(GeneratedInputs {
+            objects: std::mem::take(&mut self.added_inputs.files),
+            libraries: std::mem::take(&mut self.added_inputs.libraries),
+            library_paths: std::mem::take(&mut self.added_inputs.extra_library_paths),
+        })
     }
 
     /// Preserve plugin-created temporaries if this value is dropped while an

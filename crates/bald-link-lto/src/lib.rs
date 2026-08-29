@@ -27,10 +27,10 @@ use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
 use bald_lto::{
-    InputFdPolicy, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPO_DYN,
-    LDPO_EXEC, LDPO_PIE, LDPO_REL, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF,
-    LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN, LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR,
-    LDPR_UNDEF, LtoPlugin, PluginSym,
+    GeneratedInputs, InputFdPolicy, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF,
+    LDPK_WEAKUNDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG,
+    LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_RESOLVED_DYN, LDPR_RESOLVED_EXEC,
+    LDPR_RESOLVED_IR, LDPR_UNDEF, LtoPlugin, PluginSym,
 };
 
 struct TemporaryFile(std::path::PathBuf);
@@ -370,12 +370,6 @@ struct ClaimedInputs<'link, 'names> {
     temporary_directory: Option<TemporaryDirectory>,
 }
 
-type PluginOutput = (
-    Vec<std::path::PathBuf>,
-    Vec<String>,
-    Vec<std::path::PathBuf>,
-);
-
 fn build_resolutions(
     claimed: &[(usize, Vec<PluginSym>)],
     regular_definitions: &FxHashSet<&[u8]>,
@@ -438,7 +432,7 @@ fn finish_plugin(
     final_executable: bool,
     shape: BackendShape,
     gcc_wrapper: Option<&mut GccLtoWrapper>,
-) -> Result<PluginOutput> {
+) -> Result<GeneratedInputs> {
     let BackendShape {
         claimed_units,
         claimed_bytes,
@@ -600,15 +594,17 @@ fn claim_inputs<'link: 'names, 'names>(
     })
 }
 
+pub struct RunOutput<'link> {
+    pub raw_inputs: Vec<RawInput<'link>>,
+    pub plugin: Option<LtoPlugin<'link>>,
+    pub excluded_symbols: ExcludedLtoSymbols,
+}
+
 pub fn run<'link: 'options, 'options>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
     options: RunOptions<'options>,
-) -> Result<(
-    Vec<RawInput<'link>>,
-    Option<LtoPlugin<'link>>,
-    ExcludedLtoSymbols,
-)> {
+) -> Result<RunOutput<'link>> {
     // A linker plugin should see only archive IR members selected by ordinary
     // symbol reachability. Offering every member makes GCC deserialize and
     // optimize code that a conventional archive scan never extracts (and can
@@ -631,7 +627,11 @@ pub fn run<'link: 'options, 'options>(
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
-        return Ok((raw, None, ExcludedLtoSymbols::default()));
+        return Ok(RunOutput {
+            raw_inputs: raw,
+            plugin: None,
+            excluded_symbols: ExcludedLtoSymbols::default(),
+        });
     }
     let setup = load_plugin(&raw, options.plugin)?;
     // Declare the scoped resources before the plugin so error-path drop order
@@ -664,7 +664,11 @@ pub fn run<'link: 'options, 'options>(
         // Fat LTO objects the plugin declined, or a false positive: nothing
         // to do. (The plugin is dropped; its onload state is torn down.)
         plugin.cleanup()?;
-        return Ok((kept, None, ExcludedLtoSymbols::default()));
+        return Ok(RunOutput {
+            raw_inputs: kept,
+            plugin: None,
+            excluded_symbols: ExcludedLtoSymbols::default(),
+        });
     }
 
     let resolutions = build_resolutions(
@@ -675,7 +679,11 @@ pub fn run<'link: 'options, 'options>(
         options.symbols.exports_all,
         options.symbols.dynamic_list,
     );
-    let (objs, libs, extra_paths) = finish_plugin(
+    let GeneratedInputs {
+        objects,
+        libraries,
+        library_paths,
+    } = finish_plugin(
         &mut plugin,
         resolutions,
         options.plugin.kind.is_final_executable(),
@@ -690,9 +698,9 @@ pub fn run<'link: 'options, 'options>(
     let out = integrate_generated(
         input_context,
         kept,
-        objs,
-        libs,
-        extra_paths,
+        objects,
+        libraries,
+        library_paths,
         options.plugin.kind,
         options.libraries,
     )?;
@@ -702,7 +710,11 @@ pub fn run<'link: 'options, 'options>(
     // directory immediately after finish() made that valid output disappear
     // before the mmap above.
     drop(temporary_directory);
-    Ok((out, Some(plugin), excluded_symbols))
+    Ok(RunOutput {
+        raw_inputs: out,
+        plugin: Some(plugin),
+        excluded_symbols,
+    })
 }
 
 struct LtoResolutionContext<'a> {
