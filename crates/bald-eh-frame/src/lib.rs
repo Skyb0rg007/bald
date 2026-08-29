@@ -60,21 +60,52 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let b = self.u8()?;
-            v |= ((b & 0x7f) as u64) << shift;
+            let payload = u64::from(b & 0x7f);
+            if shift == 63 && payload > 1 {
+                bail!("eh_frame: unsigned LEB128 exceeds u64");
+            }
+            v |= payload << shift;
             if b & 0x80 == 0 {
                 return Ok(v);
+            }
+            if shift == 63 {
+                bail!("eh_frame: unsigned LEB128 is too long");
             }
             shift += 7;
         }
     }
     fn sleb(&mut self) -> Result<i64> {
-        // Value unused; decode for stream position only.
-        self.uleb().map(|v| v as i64)
+        let mut value = 0i64;
+        let mut shift = 0;
+        loop {
+            let b = self.u8()?;
+            let payload = i64::from(b & 0x7f);
+            if shift == 63 && payload != 0 && payload != 0x7f {
+                bail!("eh_frame: signed LEB128 exceeds i64");
+            }
+            value |= payload << shift;
+            if b & 0x80 == 0 {
+                let consumed = shift + 7;
+                if consumed < 64 && b & 0x40 != 0 {
+                    value |= -1i64 << consumed;
+                }
+                return Ok(value);
+            }
+            if shift == 63 {
+                bail!("eh_frame: signed LEB128 is too long");
+            }
+            shift += 7;
+        }
     }
     fn skip(&mut self, n: usize) -> Result<()> {
         self.pos =
             bald_binary_read::range_end(self.data, self.pos, n).context("eh_frame: truncated")?;
         Ok(())
+    }
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
+        let start = self.pos;
+        self.skip(n)?;
+        Ok(&self.data[start..self.pos])
     }
     fn skip_cstr(&mut self) -> Result<&'a [u8]> {
         let start = self.pos;
@@ -95,7 +126,10 @@ impl<'a> Reader<'a> {
 /// Parse a CIE's augmentation data and return the FDE pointer encoding.
 fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
     // Skip length (4) + CIE id (4).
-    let mut r = Reader::new(&cie_bytes[8..]);
+    let body = cie_bytes
+        .get(8..)
+        .context("eh_frame: CIE is shorter than its header")?;
+    let mut r = Reader::new(body);
     let version = r.u8()?;
     if version != 1 && version != 3 {
         bail!("eh_frame: unsupported CIE version {version}");
@@ -110,17 +144,19 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
     }
     let mut fde_enc = DW_EH_PE_ABSPTR;
     if aug.first() == Some(&b'z') {
-        r.uleb()?; // augmentation data length
+        let augmentation_len = usize::try_from(r.uleb()?)
+            .context("eh_frame: augmentation data length exceeds usize")?;
+        let mut augmentation = Reader::new(r.bytes(augmentation_len)?);
         for &c in &aug[1..] {
             match c {
                 b'L' => {
-                    r.u8()?; // LSDA encoding
+                    augmentation.u8()?; // LSDA encoding
                 }
                 b'P' => {
-                    let enc = r.u8()?;
-                    r.skip_encoded_ptr(enc)?; // personality pointer
+                    let enc = augmentation.u8()?;
+                    augmentation.skip_encoded_ptr(enc)?; // personality pointer
                 }
-                b'R' => fde_enc = r.u8()?,
+                b'R' => fde_enc = augmentation.u8()?,
                 b'S' | b'B' | b'G' => {}
                 c => bail!(
                     "eh_frame: unsupported augmentation character {:?}",
@@ -274,14 +310,19 @@ fn parse_section<'link>(
         let record_len =
             u32::try_from(total).context(".eh_frame record length does not fit u32")?;
         let bytes = record.bytes();
-        let cie_ptr = record.id() as u32;
+        let cie_ptr = u32::try_from(record.id()).context(".eh_frame record id exceeds u32")?;
 
         if cie_ptr == 0 {
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
             for r in relas_in(relas, pos, end) {
                 let target = resolve_target(section.file(), obj, resolution, r.sym())?;
-                relocs.push(((r.r_offset - pos as u64) as u32, target, r.r_addend));
+                let record_offset = r
+                    .r_offset
+                    .checked_sub(u64::try_from(pos).context(".eh_frame offset exceeds u64")?)
+                    .and_then(|offset| u32::try_from(offset).ok())
+                    .context(".eh_frame relocation offset exceeds u32")?;
+                relocs.push((record_offset, target, r.r_addend));
             }
             let key_index = u32::try_from(keys.len()).context("too many CIE records")?;
             let key = CieKey { bytes, relocs };
@@ -296,15 +337,25 @@ fn parse_section<'link>(
             local_cies.insert(in_off, (bytes, None));
         } else {
             // FDE: find its CIE (cie_ptr counts back from the field at pos+4).
-            let cie_off = (pos as u64 + 4)
+            let cie_off = u64::try_from(pos)
+                .context("FDE offset exceeds u64")?
+                .checked_add(4)
+                .context("FDE CIE-pointer field offset overflows u64")?
                 .checked_sub(cie_ptr as u64)
                 .with_context(|| format!("FDE at {pos}: bad CIE pointer"))?;
+            let cie_off_u32 = u32::try_from(cie_off).context(".eh_frame CIE offset exceeds u32")?;
             let cie = local_cies
-                .get_mut(&(cie_off as u32))
+                .get_mut(&cie_off_u32)
                 .with_context(|| format!("FDE at {pos}: CIE not found at offset {cie_off}"))?;
 
             // Drop FDEs whose function landed in a discarded section.
-            let pc_rela = relas_in(relas, pos + 8, pos + 9).first().copied();
+            let pc_start = pos
+                .checked_add(8)
+                .context("FDE pc_begin offset overflows usize")?;
+            let pc_end = pc_start
+                .checked_add(1)
+                .context("FDE pc_begin range overflows usize")?;
+            let pc_rela = relas_in(relas, pc_start, pc_end).first().copied();
             if let Some(r) = pc_rela
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
@@ -329,7 +380,7 @@ fn parse_section<'link>(
             out.push(Rec {
                 in_off,
                 len: record_len,
-                payload: cie_off as u32,
+                payload: cie_off_u32,
                 pc_enc,
                 is_cie: false,
             });
@@ -413,5 +464,27 @@ mod tests {
     fn truncated_pc_begin_is_an_error() {
         let error = decode_pc_begin(&[0; 3], DW_EH_PE_UDATA4, 0).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
+    }
+
+    #[test]
+    fn rejects_leb128_values_wider_than_the_destination() {
+        let mut unsigned = [0x80; 10];
+        unsigned[9] = 0x02;
+        let error = Reader::new(&unsigned).uleb().unwrap_err();
+        assert!(error.to_string().contains("exceeds u64"), "{error}");
+
+        let mut signed = [0x80; 10];
+        signed[9] = 0x01;
+        let error = Reader::new(&signed).sleb().unwrap_err();
+        assert!(error.to_string().contains("exceeds i64"), "{error}");
+    }
+
+    #[test]
+    fn cie_augmentation_cannot_consume_instructions() {
+        let mut cie = vec![0; 8];
+        cie.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x7f, 16, 0, DW_EH_PE_PCREL]);
+
+        let error = parse_cie_fde_enc(&cie).unwrap_err();
+        assert!(error.to_string().contains("truncated"), "{error}");
     }
 }
