@@ -53,6 +53,10 @@ macro_rules! index_type {
 index_type!(FileId, "Index of a regular input file within one link.");
 index_type!(DsoId, "Index of a shared-object input within one link.");
 index_type!(SectionId, "Index of a section within one input file.");
+index_type!(
+    ComdatGroupId,
+    "Index of a decoded COMDAT group within one input file."
+);
 index_type!(SymbolId, "Index of a symbol within one input file.");
 index_type!(
     RelocationId,
@@ -71,6 +75,7 @@ index_type!(
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DsoId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SectionId>()];
+const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<ComdatGroupId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<RelocationId>()];
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
@@ -376,7 +381,7 @@ pub static COMDAT_OFFSETS_ZERO: [u32; NAME_SHARDS + 1] = [0; NAME_SHARDS + 1];
 #[derive(Clone, Copy)]
 pub struct ComdatGroup<'link> {
     pub confirm: u64,
-    pub content: &'link [u32],
+    pub members: &'link [SectionId],
     pub sig_len: u32,
     pub shard: u8,
 }
@@ -496,7 +501,7 @@ pub struct ObjectFile<'link> {
     /// Stable group indices partitioned by `ComdatGroup::shard`, plus shard
     /// boundaries. Built while the decoded descriptors are cache-hot so
     /// resolution does not need a separate two-pass permutation phase.
-    pub comdat_order: &'link [u32],
+    pub comdat_order: &'link [ComdatGroupId],
     pub comdat_offsets: &'link [u32; NAME_SHARDS + 1],
     /// (name length, deterministic route, keyed hash) per GLOBAL symbol
     /// (`symbols[first_global..]`),

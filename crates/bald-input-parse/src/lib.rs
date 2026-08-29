@@ -19,7 +19,8 @@ use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::{is_bitcode, validate_elf64_section_table};
 use bald_input_storage::{LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_zeroed};
 use bald_input_types::{
-    COMDAT_OFFSETS_ZERO, ComdatGroup, GsymMeta, NAME_SHARDS, ObjectFile, SectionNameLength,
+    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
+    SectionNameLength,
 };
 
 fn aligned_slice<'link, T: bytemuck::Pod>(
@@ -105,7 +106,7 @@ struct Headers<'link> {
 struct SectionScan<'link> {
     symtab: Option<&'link Shdr>,
     shndx_ext: Option<&'link Shdr>,
-    groups: Vec<u32>,
+    groups: Vec<SectionId>,
     has_relocations: bool,
     has_compressed: bool,
     has_lto: bool,
@@ -136,7 +137,7 @@ struct CacheLookup<'link> {
 
 struct ComdatTables<'link> {
     groups: &'link [ComdatGroup<'link>],
-    order: &'link [u32],
+    order: &'link [ComdatGroupId],
     offsets: &'link [u32; NAME_SHARDS + 1],
     signatures: &'link [GsymMeta],
 }
@@ -253,7 +254,7 @@ fn scan_sections<'link>(
             SHT_RELA => any_rela = true,
             SHT_LLVM_CALL_GRAPH_PROFILE => has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => has_deplibs = true,
-            SHT_GROUP => group_sections.push(i as u32),
+            SHT_GROUP => group_sections.push(SectionId::from_usize(i)),
             _ => {}
         }
         // Every section that carries file content must lie within the
@@ -573,7 +574,7 @@ fn parse_comdat_tables<'link>(
     let tables = {
         let empty = ComdatGroup {
             confirm: 0,
-            content: &[],
+            members: &[],
             sig_len: 0,
             shard: 0,
         };
@@ -583,7 +584,7 @@ fn parse_comdat_tables<'link>(
         let mut shard_counts = [0u32; NAME_SHARDS];
         let mut n = 0usize;
         for &gsec in &scan.groups {
-            let shdr = &headers.sections[gsec as usize];
+            let shdr = &headers.sections[gsec.index()];
             let count = (shdr.sh_size / 4) as usize;
             let content = aligned_slice::<u32>(
                 storage,
@@ -636,7 +637,7 @@ fn parse_comdat_tables<'link>(
             let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
             out[n] = ComdatGroup {
                 confirm,
-                content,
+                members: bytemuck::cast_slice(&content[1..]),
                 sig_len: sig.len() as u32,
                 shard,
             };
@@ -647,11 +648,11 @@ fn parse_comdat_tables<'link>(
         for sh in 0..NAME_SHARDS {
             offsets[sh + 1] = offsets[sh] + shard_counts[sh];
         }
-        let order = arena_slice_zeroed::<u32>(storage, n);
+        let order = arena_slice_zeroed::<ComdatGroupId>(storage, n);
         let mut cursor = offsets;
         for (gi, g) in out[..n].iter().enumerate() {
             let sh = g.shard as usize;
-            order[cursor[sh] as usize] = gi as u32;
+            order[cursor[sh] as usize] = ComdatGroupId::from_usize(gi);
             cursor[sh] += 1;
         }
         ComdatTables {

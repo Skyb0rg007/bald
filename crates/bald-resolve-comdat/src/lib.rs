@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_input_storage::{ArenaAlloc, LinkStorage, par_collect_ok};
-use bald_input_types::FileRef;
+use bald_input_types::{FileId, FileRef, SectionId};
 use bald_resolve_types::{NSHARDS, same_name};
 
 /// COMDAT group deduplication: for each GRP_COMDAT signature, the first file
@@ -36,7 +36,7 @@ pub fn dedup_comdats<'link>(
     // Parse already built each file's stable shard partition while its group
     // descriptors were hot; this phase only streams the selected ranges.
     // losers keep their content slice for the mask fill.
-    let losers: Vec<Vec<(u32, &'link [u32])>> = (0..NSHARDS)
+    let losers: Vec<Vec<LostGroup<'link>>> = (0..NSHARDS)
         .into_par_iter()
         .map(|sh| {
             // The occurrences routed to this shard bound the distinct
@@ -51,18 +51,22 @@ pub fn dedup_comdats<'link>(
                 .sum();
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
-            let mut lost: Vec<(u32, &'link [u32])> = Vec::new();
+            let mut lost = Vec::new();
             for (fi, obj) in files.iter().enumerate() {
+                let file = FileId::from_usize(fi);
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    let g = &files[fi].comdat_groups[gi as usize];
+                    let g = &obj.comdat_groups[gi.index()];
                     match table.entry(
                         g.confirm,
                         |e| same_name(e.0, e.1 as usize, g.confirm, g.sig_len as usize),
                         |e| e.0,
                     ) {
                         hashbrown::hash_table::Entry::Occupied(_) => {
-                            lost.push((fi as u32, g.content))
+                            lost.push(LostGroup {
+                                file,
+                                members: g.members,
+                            });
                         }
                         hashbrown::hash_table::Entry::Vacant(v) => {
                             v.insert((g.confirm, g.sig_len));
@@ -77,10 +81,10 @@ pub fn dedup_comdats<'link>(
     // Phase B: regroup losers per file (serial, small), then fill each
     // file's discard mask in parallel. Member indices are validated here,
     // for losing groups only — exactly the serial scan's behavior.
-    let mut per_file_lost: Vec<Vec<&'link [u32]>> = vec![Vec::new(); files.len()];
+    let mut per_file_lost: Vec<Vec<&'link [SectionId]>> = vec![Vec::new(); files.len()];
     for l in &losers {
-        for &(fi, content) in l {
-            per_file_lost[fi as usize].push(content);
+        for lost in l {
+            per_file_lost[lost.file.index()].push(lost.members);
         }
     }
     par_collect_ok(
@@ -93,9 +97,9 @@ pub fn dedup_comdats<'link>(
                     return Ok(None);
                 }
                 let mut mask = vec![false; obj.sections.len()];
-                for content in lost {
-                    for &member in &content[1..] {
-                        let m = member as usize;
+                for members in lost {
+                    for &member in *members {
+                        let m = member.index();
                         if m >= obj.sections.len() {
                             bail!("{}: group member section index out of range", obj.name);
                         }
@@ -108,8 +112,22 @@ pub fn dedup_comdats<'link>(
     .and_then(|masks| dedup_linkonce(files, masks))
 }
 
-type LinkonceSection<'link> = (u32, &'link [u8]);
-type FileLinkonceSections<'link> = (usize, Vec<LinkonceSection<'link>>);
+#[derive(Clone, Copy)]
+struct LostGroup<'link> {
+    file: FileId,
+    members: &'link [SectionId],
+}
+
+#[derive(Clone, Copy)]
+struct LinkonceSection<'link> {
+    section: SectionId,
+    name: &'link [u8],
+}
+
+struct FileLinkonceSections<'link> {
+    file: FileId,
+    sections: Vec<LinkonceSection<'link>>,
+}
 
 /// `.gnu.linkonce.*`: COMDAT before there were section groups.
 ///
@@ -146,22 +164,29 @@ fn dedup_linkonce<'link>(
                 .enumerate()
                 .filter_map(|(shndx, shdr)| {
                     let name = obj.section_name(shdr);
-                    name.starts_with(PREFIX).then_some((shndx as u32, name))
+                    name.starts_with(PREFIX).then_some(LinkonceSection {
+                        section: SectionId::from_usize(shndx),
+                        name,
+                    })
                 })
                 .collect();
-            (fi, hits)
+            FileLinkonceSections {
+                file: FileId::from_usize(fi),
+                sections: hits,
+            }
         })
         .collect();
     // Few objects, few sections each: the first occurrence in command-line
     // order owns the name, exactly as with a group signature.
     let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
-    for (fi, hits) in found {
-        for (shndx, name) in hits {
-            let shndx = shndx as usize;
+    for found in found {
+        let fi = found.file.index();
+        for hit in found.sections {
+            let shndx = hit.section.index();
             if masks[fi].as_ref().is_some_and(|m| m[shndx]) {
                 continue;
             }
-            if !seen.insert(name) {
+            if !seen.insert(hit.name) {
                 masks[fi].get_or_insert_with(|| vec![false; files[fi].sections.len()])[shndx] =
                     true;
             }
