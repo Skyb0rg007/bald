@@ -45,10 +45,11 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         bail!("dynamic-symbol hash count does not match .dynsym");
     }
     if let Some(hash_sec) = layout.hash_sec {
+        let nbucket_usize =
+            usize::try_from(nbucket).context("ELF hash bucket count exceeds usize")?;
         let required = 8usize
             .checked_add(
-                usize::try_from(nbucket)
-                    .context("ELF hash bucket count exceeds usize")?
+                nbucket_usize
                     .checked_mul(4)
                     .context("ELF hash bucket table overflows usize")?,
             )
@@ -63,7 +64,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         write32(out, h0, nbucket);
         write32(out, h0 + 4, nsym);
         let buckets = h0 + 8;
-        let chains = buckets + usize::try_from(nbucket).expect("validated bucket count") * 4;
+        let chains = buckets + nbucket_usize * 4;
         for (i, sym) in dynsyms.iter().enumerate().skip(1) {
             let elf_h = if layout.dynsym_hashes.is_empty() {
                 elf_hash(dynstr_name(sym.st_name)?)

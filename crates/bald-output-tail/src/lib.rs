@@ -64,6 +64,36 @@ pub struct TailRequest<'a, 'link> {
     pub mode: TailMode,
 }
 
+#[derive(Clone, Copy)]
+struct SectionNumbering {
+    output_count: usize,
+    symtab: u32,
+    strtab: u32,
+}
+
+impl SectionNumbering {
+    fn new(output_count: usize) -> Result<Self> {
+        let section_count = output_count
+            .checked_add(4)
+            .context("ELF section count overflows usize")?;
+        let section_count =
+            u32::try_from(section_count).context("ELF section count exceeds u32")?;
+        Ok(Self {
+            output_count,
+            symtab: section_count - 3,
+            strtab: section_count - 2,
+        })
+    }
+
+    #[inline]
+    fn output(self, index: usize) -> u32 {
+        debug_assert!(index < self.output_count);
+        // `new` proved that output_count + the four mandatory section
+        // headers fits u32, so every preceding output index does too.
+        index as u32 + 1
+    }
+}
+
 pub fn write_tail(
     request: TailRequest<'_, '_>,
     tail: &mut [u8],
@@ -295,12 +325,7 @@ pub fn write_tail(
                 bail!("output-section order contains an out-of-range index");
             }
         }
-        let section_count = layout
-            .order
-            .len()
-            .checked_add(4)
-            .context("ELF section count overflows usize")?;
-        u32::try_from(section_count).context("ELF section count exceeds u32")?;
+        let numbering = SectionNumbering::new(layout.order.len())?;
         let verneed_count =
             u32::try_from(layout.verneed_count).context("ELF version-need count exceeds u32")?;
         let verdef_count = u32::try_from(layout.verdef_count)
@@ -338,7 +363,7 @@ pub fn write_tail(
                 .order
                 .iter()
                 .position(|section| layout.outsecs[section.index()].name.as_ref() == name)
-                .map(|p| u32::try_from(p + 1).expect("validated ELF section count"))
+                .map(|p| numbering.output(p))
                 .unwrap_or(0)
         };
         let dynsym_shndx = shdr_index(b".dynsym");
@@ -346,14 +371,13 @@ pub fn write_tail(
 
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
-        let symtab_shndx =
-            u32::try_from(layout.order.len() + 1).expect("validated ELF section count");
+        let symtab_shndx = numbering.symtab;
         let shndx_of = |outsec: OutputSectionId| -> u32 {
             layout
                 .order
                 .iter()
                 .position(|&section| section == outsec)
-                .map(|p| u32::try_from(p + 1).expect("validated ELF section count"))
+                .map(|p| numbering.output(p))
                 .unwrap_or(0)
         };
         let emit_target: std::collections::BTreeMap<OutputSectionId, u32> = layout
@@ -438,8 +462,7 @@ pub fn write_tail(
                 sh_entsize,
             });
         }
-        let strtab_shndx =
-            u32::try_from(layout.order.len() + 2).expect("validated ELF section count");
+        let strtab_shndx = numbering.strtab;
         shdrs.push(Shdr {
             sh_name: symtab_name,
             sh_type: SHT_SYMTAB,
@@ -516,31 +539,37 @@ pub fn write_tail(
     } else {
         None
     };
-    Ok(digest_start.map(|tail_start| {
-        let r: Vec<DigestPartial> = tail[tail_start..]
-            .par_chunks(DIGEST_CHUNK)
-            .enumerate()
-            .map(|(k, chunk)| {
-                let chunk_index = tail_chunk
-                    .checked_add(k)
-                    .expect("tail chunk count is bounded by the tail slice");
-                let partial = digest_chunk_partial(chunk_index, chunk);
-                #[cfg(target_os = "linux")]
-                if streaming_write && !giant_write {
-                    let discard = chunk.len() & !4095;
-                    if discard != 0 {
-                        unsafe {
-                            libc::madvise(
-                                chunk.as_ptr() as *mut libc::c_void,
-                                discard,
-                                libc::MADV_DONTNEED,
-                            );
-                        }
+    let Some(tail_start) = digest_start else {
+        return Ok(None);
+    };
+    let digest_tail = &tail[tail_start..];
+    let digest_chunk_count = digest_tail.len().div_ceil(DIGEST_CHUNK);
+    tail_chunk
+        .checked_add(digest_chunk_count.saturating_sub(1))
+        .context("tail chunk count overflows usize")?;
+    let partials: Vec<DigestPartial> = digest_tail
+        .par_chunks(DIGEST_CHUNK)
+        .enumerate()
+        .map(|(k, chunk)| {
+            // The complete chunk range was checked once above, keeping
+            // this parallel hashing loop branch-free.
+            let chunk_index = tail_chunk + k;
+            let partial = digest_chunk_partial(chunk_index, chunk);
+            #[cfg(target_os = "linux")]
+            if streaming_write && !giant_write {
+                let discard = chunk.len() & !4095;
+                if discard != 0 {
+                    unsafe {
+                        libc::madvise(
+                            chunk.as_ptr() as *mut libc::c_void,
+                            discard,
+                            libc::MADV_DONTNEED,
+                        );
                     }
                 }
-                partial
-            })
-            .collect();
-        r
-    }))
+            }
+            partial
+        })
+        .collect();
+    Ok(Some(partials))
 }
