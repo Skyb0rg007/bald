@@ -345,16 +345,21 @@ fn lsda_indexes<'link>(files: &[FileRef<'link>]) -> Vec<(FxHashMap<&'link [u8], 
 }
 
 struct CandidateContext<'a> {
+    relocations: RelocationContext<'a>,
+    fde_indexes: &'a [Option<FxHashMap<SectionId, Vec<FdeRef>>>],
+    lsda_indexes: &'a [(FxHashMap<&'a [u8], SectionId>, bool)],
+}
+
+#[derive(Clone, Copy)]
+struct RelocationContext<'a> {
     files: &'a [FileRef<'a>],
     resolution: &'a Resolution<'a>,
     candidate_ids: &'a FxHashMap<InputSectionId, u32>,
-    fde_indexes: &'a [Option<FxHashMap<SectionId, Vec<FdeRef>>>],
-    lsda_indexes: &'a [(FxHashMap<&'a [u8], SectionId>, bool)],
     arch: Arch,
 }
 
 fn relocation_target(
-    context: &CandidateContext<'_>,
+    context: &RelocationContext<'_>,
     file: FileId,
     obj: &ObjectFile,
     rela: &Rela,
@@ -429,7 +434,7 @@ fn relocation_target(
 }
 
 fn hash_relocation_stream(
-    context: &CandidateContext<'_>,
+    context: &RelocationContext<'_>,
     file: FileId,
     obj: &ObjectFile,
     section: SectionId,
@@ -503,9 +508,10 @@ fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Op
 }
 
 fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> Option<Cand> {
+    let relocations = &context.relocations;
     let file = section.file();
     let input = section.section();
-    let obj = &context.files[file.index()];
+    let obj = &relocations.files[file.index()];
     let section_header = &obj.sections[input.index()];
     let name = obj.section_name(section_header);
     let (lsdas, has_bare_lsda) = &context.lsda_indexes[file.index()];
@@ -520,14 +526,14 @@ fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> O
     seed = h(seed, section_header.sh_flags & SHF_EXECINSTR);
     let mut targets = Vec::new();
     for stream in [Some(input), lsda].into_iter().flatten() {
-        hash_relocation_stream(context, file, obj, stream, &mut seed, &mut targets)?;
+        hash_relocation_stream(relocations, file, obj, stream, &mut seed, &mut targets)?;
     }
     let fdes = context.fde_indexes[file.index()]
         .as_ref()?
         .get(&input)
         .cloned()
         .unwrap_or_default();
-    hash_cfi(obj, &fdes, context.arch, &mut seed)?;
+    hash_cfi(obj, &fdes, relocations.arch, &mut seed)?;
     Some(Cand {
         section,
         lsda,
@@ -848,12 +854,14 @@ pub fn compute(
         files.par_iter().map(|obj| fde_index(obj)).collect();
     let lsda_indexes = lsda_indexes(files);
     let context = CandidateContext {
-        files,
-        resolution,
-        candidate_ids: &locations.ids,
+        relocations: RelocationContext {
+            files,
+            resolution,
+            candidate_ids: &locations.ids,
+            arch,
+        },
         fde_indexes: &fde_indexes,
         lsda_indexes: &lsda_indexes,
-        arch,
     };
     let candidates: Vec<Option<Cand>> = locations
         .order
