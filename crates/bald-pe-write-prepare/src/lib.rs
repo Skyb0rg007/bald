@@ -17,7 +17,7 @@ use bald_pe_write_plan::{
     validate_options,
 };
 use bald_pe_write_sections::{SectionPlan, plan as plan_sections};
-use bald_pe_write_types::OutputSectionId;
+use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
     pub file_align: u64,
@@ -47,7 +47,7 @@ pub struct Prepared<'a> {
     pub text_idx: Option<OutputSectionId>,
     pub edata_idx: Option<OutputSectionId>,
     pub debug_plan: Option<DebugPlan>,
-    pub arm64_range_thunks: FxHashMap<(usize, usize, usize), (OutputSectionId, u64)>,
+    pub arm64_range_thunks: FxHashMap<RelocationSite, (OutputSectionId, u64)>,
     pub order: Vec<OutputSectionId>,
 }
 

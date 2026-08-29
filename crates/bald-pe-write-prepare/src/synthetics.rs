@@ -9,11 +9,11 @@ use bald_coff_archive::ShortImport;
 use bald_pe_write_plan::{DebugPlan, OutSec, align_up, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;
-use bald_pe_write_types::OutputSectionId;
+use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::ImportPlan};
 
-type RangeThunks = FxHashMap<(usize, usize, usize), (OutputSectionId, u64)>;
+type RangeThunks = FxHashMap<RelocationSite, (OutputSectionId, u64)>;
 
 pub(super) struct SyntheticPlan {
     pub thunk_base: u64,
@@ -190,7 +190,10 @@ fn reserve_arm64_range_thunks<'a>(
             }
             for (relocation_index, relocation) in object.relocs(section).iter().enumerate() {
                 if let Some(bits) = arm64_branch_bits(relocation.rtype) {
-                    sites.push(((object_index, section_index, relocation_index), bits));
+                    sites.push((
+                        RelocationSite::from_indices(object_index, section_index, relocation_index),
+                        bits,
+                    ));
                 }
             }
         }

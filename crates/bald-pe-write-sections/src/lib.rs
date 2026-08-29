@@ -11,7 +11,7 @@ use bald_pe_write_plan::{
     OutSec, Placement, TraditionalImportPlan, align_up, canonical, comdat_info, is_droppable,
     select_comdats,
 };
-use bald_pe_write_types::OutputSectionId;
+use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,
@@ -32,7 +32,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(objects.len());
     let comdat_info: Vec<_> = objects.iter().map(comdat_info).collect::<Result<_>>()?;
     let comdat_kept = select_comdats(objects, &comdat_info)?;
-    let mut contributions = Vec::new(); // (object, input section, output section)
+    let mut contributions = Vec::new(); // (input section, output section)
 
     for (oi, o) in objects.iter().enumerate() {
         let mut pl = vec![Placement::default(); o.sections.len()];
@@ -77,7 +77,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 off: 0,
                 dropped: false,
             };
-            contributions.push((oi, si, idx));
+            contributions.push((InputSectionRef::from_indices(oi, si), idx));
         }
         placements.push(pl);
     }
@@ -162,26 +162,29 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // in the opposite command-line order. Use a stable sort so every block of
     // identical full section names remains contiguous while retaining input
     // order within that block, except for the GNU import groups above.
-    contributions.sort_by(
-        |&(a_object, a_section, a_out), &(b_object, b_section, b_out)| {
-            let a_name = objects[a_object].section_name(&objects[a_object].sections[a_section]);
-            let b_name = objects[b_object].section_name(&objects[b_object].sections[b_section]);
-            a_out
-                .cmp(&b_out)
-                .then_with(|| a_name.cmp(b_name))
-                .then_with(|| {
-                    if a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5")
-                    {
-                        import_group[a_object]
-                            .cmp(&import_group[b_object])
-                            .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
-        },
-    );
-    for (object, section, out) in contributions {
+    contributions.sort_by(|&(a_input, a_out), &(b_input, b_out)| {
+        let a_object = a_input.object().index();
+        let a_section = a_input.section().index();
+        let b_object = b_input.object().index();
+        let b_section = b_input.section().index();
+        let a_name = objects[a_object].section_name(&objects[a_object].sections[a_section]);
+        let b_name = objects[b_object].section_name(&objects[b_object].sections[b_section]);
+        a_out
+            .cmp(&b_out)
+            .then_with(|| a_name.cmp(b_name))
+            .then_with(|| {
+                if a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5") {
+                    import_group[a_object]
+                        .cmp(&import_group[b_object])
+                        .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+    });
+    for (input, out) in contributions {
+        let object = input.object().index();
+        let section = input.section().index();
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
         let align = align_of_characteristics(sh.characteristics).max(1);

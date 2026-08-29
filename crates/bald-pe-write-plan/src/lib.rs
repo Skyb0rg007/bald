@@ -6,7 +6,7 @@
 //! import-library side outputs.
 
 use bald_pe_import as import;
-use bald_pe_write_types::{ExportSymbol, OutputSectionId};
+use bald_pe_write_types::{ExportSymbol, InputSectionId, InputSectionRef, OutputSectionId};
 
 use anyhow::{Context, Result, bail};
 use bald_coff::{
@@ -472,7 +472,7 @@ pub enum Comdat<'a> {
         selection: u8,
     },
     Associative {
-        parent: usize,
+        parent: InputSectionId,
     },
     /// LLVM private-linkage data: a COMDAT with a local (rather than external)
     /// leader. Its identity is object-local, so it is always independently kept.
@@ -540,7 +540,9 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                     parent
                 );
             }
-            info[sidx] = Some(Comdat::Associative { parent: parent - 1 });
+            info[sidx] = Some(Comdat::Associative {
+                parent: InputSectionId::from_usize(parent - 1),
+            });
         } else if matches!(
             selection,
             IMAGE_COMDAT_SELECT_NODUPLICATES
@@ -620,7 +622,9 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 .strip_prefix(b".text$")
                 .is_some_and(|candidate_suffix| candidate_suffix == suffix)
         }) {
-            *role = Some(Comdat::Associative { parent });
+            *role = Some(Comdat::Associative {
+                parent: InputSectionId::from_usize(parent),
+            });
         }
     }
     for (section, (header, role)) in o.sections.iter().zip(&info).enumerate() {
@@ -636,10 +640,9 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
 }
 
 #[derive(Clone, Copy)]
-pub struct ComdatWinner {
-    pub object: usize,
-    pub section: usize,
-    pub selection: u8,
+struct ComdatWinner {
+    input: InputSectionRef,
+    selection: u8,
 }
 
 /// Select every leader before output placement. This is necessarily a
@@ -667,31 +670,32 @@ pub fn select_comdats(
                 continue;
             };
             let candidate = ComdatWinner {
-                object: object_index,
-                section: section_index,
+                input: InputSectionRef::from_indices(object_index, section_index),
                 selection: *selection,
             };
             let Some(previous) = winners.get_mut(key) else {
                 winners.insert(key, candidate);
                 continue;
             };
+            let previous_object = previous.input.object().index();
+            let previous_section = previous.input.section().index();
             if previous.selection != *selection {
                 bail!(
                     "conflicting COMDAT selection for `{}`: {} in {} and {} in {}",
                     String::from_utf8_lossy(key),
                     previous.selection,
-                    objects[previous.object].name,
+                    objects[previous_object].name,
                     selection,
                     object.name
                 );
             }
-            let old = &objects[previous.object].sections[previous.section];
+            let old = &objects[previous_object].sections[previous_section];
             let new = &object.sections[section_index];
             match *selection {
                 IMAGE_COMDAT_SELECT_NODUPLICATES => bail!(
                     "duplicate COMDAT `{}` in {} and {}",
                     String::from_utf8_lossy(key),
-                    objects[previous.object].name,
+                    objects[previous_object].name,
                     object.name
                 ),
                 IMAGE_COMDAT_SELECT_ANY => {}
@@ -700,7 +704,7 @@ pub fn select_comdats(
                         bail!(
                             "COMDAT `{}` has different sizes in {} ({}) and {} ({})",
                             String::from_utf8_lossy(key),
-                            objects[previous.object].name,
+                            objects[previous_object].name,
                             old.size_of_raw_data,
                             object.name,
                             new.size_of_raw_data
@@ -709,12 +713,12 @@ pub fn select_comdats(
                 }
                 IMAGE_COMDAT_SELECT_EXACT_MATCH => {
                     if old.size_of_raw_data != new.size_of_raw_data
-                        || object.section_data(new) != objects[previous.object].section_data(old)
+                        || object.section_data(new) != objects[previous_object].section_data(old)
                     {
                         bail!(
                             "COMDAT `{}` has different contents in {} and {}",
                             String::from_utf8_lossy(key),
-                            objects[previous.object].name,
+                            objects[previous_object].name,
                             object.name
                         );
                     }
@@ -730,7 +734,7 @@ pub fn select_comdats(
     }
 
     for winner in winners.values() {
-        kept[winner.object][winner.section] = true;
+        kept[winner.input.object().index()][winner.input.section().index()] = true;
     }
     for (object, input) in objects.iter().enumerate() {
         for (section, header) in input.sections.iter().enumerate() {
@@ -743,13 +747,15 @@ pub fn select_comdats(
     // 0 = unvisited, 1 = visiting, 2 = resolved. A recursive walk both
     // supports association chains and diagnoses the cycles forbidden by COFF.
     fn resolve_association(
-        object: usize,
-        section: usize,
+        input: InputSectionRef,
         objects: &[CoffObject],
         info: &[Vec<Option<Comdat>>],
         kept: &mut [Vec<bool>],
         state: &mut [Vec<u8>],
     ) -> Result<bool> {
+        let object_id = input.object();
+        let object = input.object().index();
+        let section = input.section().index();
         if state[object][section] == 2 {
             return Ok(kept[object][section]);
         }
@@ -762,16 +768,21 @@ pub fn select_comdats(
         }
         state[object][section] = 1;
         if let Some(Comdat::Associative { parent }) = info[object][section] {
-            if info[object][parent].is_none() {
+            if info[object][parent.index()].is_none() {
                 bail!(
                     "{}: associative COMDAT section {} targets non-COMDAT section {}",
                     objects[object].name,
                     section + 1,
-                    parent + 1
+                    parent.index() + 1
                 );
             }
-            kept[object][section] =
-                resolve_association(object, parent, objects, info, kept, state)?;
+            kept[object][section] = resolve_association(
+                InputSectionRef::new(object_id, parent),
+                objects,
+                info,
+                kept,
+                state,
+            )?;
         }
         state[object][section] = 2;
         Ok(kept[object][section])
@@ -781,7 +792,13 @@ pub fn select_comdats(
     for object in 0..objects.len() {
         for section in 0..info[object].len() {
             if matches!(info[object][section], Some(Comdat::Associative { .. })) {
-                resolve_association(object, section, objects, info, &mut kept, &mut state)?;
+                resolve_association(
+                    InputSectionRef::from_indices(object, section),
+                    objects,
+                    info,
+                    &mut kept,
+                    &mut state,
+                )?;
             }
         }
     }
