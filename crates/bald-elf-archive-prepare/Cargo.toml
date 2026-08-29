@@ -1,0 +1,23 @@
+[package]
+name = "bald-elf-archive-prepare"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
+bald-elf-driver-state = { path = "../bald-elf-driver-state" }
+bald-elf-reports = { path = "../bald-elf-reports" }
+bald-gc-pre = { path = "../bald-gc-pre" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-materialize = { path = "../bald-input-materialize" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
+bald-link-lto = { path = "../bald-link-lto" }
+bald-lto = { path = "../bald-lto" }
+bald-output-io = { path = "../bald-output-io" }
+bald-resolve-extract = { path = "../bald-resolve-extract" }
+bald-route = { path = "../bald-route" }
+bald-timing = { path = "../bald-timing" }
+rayon.workspace = true

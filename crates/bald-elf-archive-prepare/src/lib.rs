@@ -1,0 +1,423 @@
+//! Archive reachability, pipelined analysis, reporting, and materialization.
+
+use anyhow::Result;
+use bald_elf_driver_inputs::expand_undefined_globs;
+use bald_elf_driver_state::PreparedLink;
+use bald_elf_reports::{
+    ExtractionReports, loaded_unit_name, raw_unit_name, write_extraction_reports,
+};
+use bald_input_cache_state::CacheRecorder;
+use bald_input_materialize::{self as materialize, MaterializedInputs, PreParsed};
+use bald_input_storage::LinkStorage;
+use bald_input_types::{LazySym, LoadedFile, ObjectFile, RawInput};
+use bald_link_lto::ExcludedLtoSymbols;
+use bald_lto::LtoPlugin;
+use bald_output_io::{LayoutPrepopulate, OutputTransaction};
+use bald_resolve_extract::{self as resolve, WhyExtract};
+use bald_route::WorkloadRecord;
+use bald_timing::Timer;
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
+
+#[derive(Clone, Copy)]
+pub struct PipelineOptions {
+    pub merge: bool,
+    pub strip_debug: bool,
+    pub gc: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Roots<'a> {
+    pub undefined: &'a [String],
+    pub undefined_glob: &'a [String],
+    pub wrap: &'a [String],
+}
+
+#[derive(Clone, Copy)]
+pub struct PreparationOptions<'a> {
+    pub pipelines: PipelineOptions,
+    pub roots: Roots<'a>,
+    pub reports: ExtractionReports<'a>,
+}
+
+trait ArchivePopulation<'link>: Sized + Sync {
+    type Unit: Sync;
+
+    fn units(&self) -> &[Self::Unit];
+    fn lazy_bytes(unit: &Self::Unit) -> usize;
+    fn lazy_symbols(unit: &Self::Unit) -> Option<&'link [LazySym<'link>]>;
+    fn eager_object(unit: &Self::Unit) -> Option<&'link ObjectFile<'link>>;
+    fn unit_name(unit: &Self::Unit) -> &str;
+
+    fn select_live(
+        &self,
+        storage: &'link LinkStorage,
+        undefined: &[String],
+        wrap: &[String],
+        pre: Option<&PreParsed<'link>>,
+        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+        why: Option<&mut Vec<WhyExtract<'link>>>,
+    ) -> Result<Vec<bool>>;
+
+    fn observe_extraction(&self, record: &mut WorkloadRecord, live: &[bool]);
+
+    fn materialize(
+        self,
+        storage: &'link LinkStorage,
+        live: &[bool],
+        pre: Option<&PreParsed<'link>>,
+    ) -> Result<MaterializedInputs<'link>>;
+}
+
+struct RawArchivePopulation<'link>(Vec<RawInput<'link>>);
+
+impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
+    type Unit = RawInput<'link>;
+
+    fn units(&self) -> &[Self::Unit] {
+        &self.0
+    }
+
+    fn lazy_bytes(unit: &Self::Unit) -> usize {
+        match unit {
+            RawInput::Member(member) => member.data.len(),
+            _ => 0,
+        }
+    }
+
+    fn lazy_symbols(unit: &Self::Unit) -> Option<&'link [LazySym<'link>]> {
+        match unit {
+            RawInput::Member(member) => Some(member.syms),
+            RawInput::Lto(unit) => unit.syms,
+            _ => None,
+        }
+    }
+
+    fn eager_object(unit: &Self::Unit) -> Option<&'link ObjectFile<'link>> {
+        match unit {
+            RawInput::Object(object) => Some(object),
+            _ => None,
+        }
+    }
+
+    fn unit_name(unit: &Self::Unit) -> &str {
+        raw_unit_name(unit)
+    }
+
+    fn select_live(
+        &self,
+        storage: &'link LinkStorage,
+        undefined: &[String],
+        wrap: &[String],
+        pre: Option<&PreParsed<'link>>,
+        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+        why: Option<&mut Vec<WhyExtract<'link>>>,
+    ) -> Result<Vec<bool>> {
+        resolve::select_live_raw_pipelined(storage, &self.0, undefined, wrap, pre, on_parsed, why)
+    }
+
+    fn observe_extraction(&self, record: &mut WorkloadRecord, live: &[bool]) {
+        record.observe_raw_extraction(&self.0, live);
+    }
+
+    fn materialize(
+        self,
+        storage: &'link LinkStorage,
+        live: &[bool],
+        pre: Option<&PreParsed<'link>>,
+    ) -> Result<MaterializedInputs<'link>> {
+        materialize::materialize_selected_raw(storage, self.0, live, pre)
+    }
+}
+
+struct LoadedArchivePopulation<'link>(Vec<LoadedFile<'link>>);
+
+impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
+    type Unit = LoadedFile<'link>;
+
+    fn units(&self) -> &[Self::Unit] {
+        &self.0
+    }
+
+    fn lazy_bytes(unit: &Self::Unit) -> usize {
+        match unit {
+            LoadedFile::Lazy { data, .. } => data.len(),
+            _ => 0,
+        }
+    }
+
+    fn lazy_symbols(unit: &Self::Unit) -> Option<&'link [LazySym<'link>]> {
+        match unit {
+            LoadedFile::Lazy { syms, .. } => Some(*syms),
+            _ => None,
+        }
+    }
+
+    fn eager_object(unit: &Self::Unit) -> Option<&'link ObjectFile<'link>> {
+        match unit {
+            LoadedFile::Eager(object) => Some(object),
+            _ => None,
+        }
+    }
+
+    fn unit_name(unit: &Self::Unit) -> &str {
+        loaded_unit_name(unit)
+    }
+
+    fn select_live(
+        &self,
+        storage: &'link LinkStorage,
+        undefined: &[String],
+        wrap: &[String],
+        pre: Option<&PreParsed<'link>>,
+        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+        why: Option<&mut Vec<WhyExtract<'link>>>,
+    ) -> Result<Vec<bool>> {
+        resolve::select_live_pipelined(storage, &self.0, undefined, wrap, pre, on_parsed, why)
+    }
+
+    fn observe_extraction(&self, record: &mut WorkloadRecord, live: &[bool]) {
+        record.observe_extraction(&self.0, live);
+    }
+
+    fn materialize(
+        self,
+        storage: &'link LinkStorage,
+        live: &[bool],
+        pre: Option<&PreParsed<'link>>,
+    ) -> Result<MaterializedInputs<'link>> {
+        materialize::materialize_pre_indexed(storage, self.0, live, pre)
+    }
+}
+
+fn parse_pipelines<'link>(
+    units: usize,
+    lazy_bytes: usize,
+    options: PipelineOptions,
+) -> (
+    Option<PreParsed<'link>>,
+    Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
+    Option<bald_gc_pre::GcPipeline<'link>>,
+) {
+    let pre = (lazy_bytes >= (8 << 20)).then(|| PreParsed::new(units));
+    let merge = (pre.is_some() && options.merge)
+        .then(|| bald_layout_bin_merge_scan::MergePipeline::new(units, options.strip_debug));
+    let gc = (pre.is_some() && options.gc && rayon::current_num_threads() >= 8)
+        .then(|| bald_gc_pre::GcPipeline::new(units));
+    (pre, merge, gc)
+}
+
+// This phase lived directly in the driver before the crate split. Force the
+// private generic and its two boundary wrappers back into that caller so the
+// organizational boundary does not add calls or discard its PGO context.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "archive preparation keeps independent phase inputs and outputs explicit"
+)]
+#[inline(always)]
+fn prepare_population<'link, P: ArchivePopulation<'link>>(
+    storage: &'link LinkStorage,
+    cache: CacheRecorder<'link>,
+    output_transaction: &OutputTransaction,
+    options: PreparationOptions<'_>,
+    timer: &mut Timer,
+    population: P,
+    lto: Option<LtoPlugin<'link>>,
+    excluded_lto_symbols: ExcludedLtoSymbols,
+    mut route_record: Option<WorkloadRecord>,
+    layout_prepopulate: Option<LayoutPrepopulate>,
+) -> Result<PreparedLink<'link>> {
+    let lazy_bytes = population.units().iter().map(P::lazy_bytes).sum();
+    let (pre, merge_pipeline, gc_pipeline) =
+        parse_pipelines(population.units().len(), lazy_bytes, options.pipelines);
+    let analyze = |idx: usize, object: &'link ObjectFile<'link>| {
+        if let Some(pipeline) = merge_pipeline.as_ref() {
+            pipeline.fill(storage, cache.read(), idx, object);
+        }
+        if let Some(pipeline) = gc_pipeline.as_ref() {
+            pipeline.fill(storage, cache, idx, object);
+        }
+    };
+    let mut why_records = Vec::new();
+    let mut why = options
+        .reports
+        .why_extract
+        .is_some()
+        .then_some(&mut why_records);
+    let undefined = expand_undefined_globs(
+        options.roots.undefined,
+        options.roots.undefined_glob,
+        population.units().iter().filter_map(P::lazy_symbols),
+    );
+    // `take` makes the selector closure own a mutable slot rather than the
+    // borrow itself, so it can run beside the eager-object GC scan.
+    let mut select = || {
+        population.select_live(
+            storage,
+            &undefined,
+            options.roots.wrap,
+            pre.as_ref(),
+            (merge_pipeline.is_some() || gc_pipeline.is_some())
+                .then_some(&analyze as &(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)),
+            why.take(),
+        )
+    };
+    // Eager objects are already parsed. Their edge scan shares the extraction
+    // window, whose serial reachability drain would otherwise leave workers
+    // idle. Both population adapters expose only their eager object variant.
+    let live = if let Some(pipeline) = gc_pipeline.as_ref() {
+        rayon::join(select, || {
+            population
+                .units()
+                .par_iter()
+                .enumerate()
+                .for_each(|(idx, unit)| {
+                    if let Some(object) = P::eager_object(unit) {
+                        pipeline.fill(storage, cache, idx, object);
+                    }
+                })
+        })
+        .0?
+    } else {
+        select()?
+    };
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| population.observe_extraction(record, &live));
+    }
+    let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
+        let name_of = |index: u32| P::unit_name(&population.units()[index as usize]);
+        write_extraction_reports(
+            options.reports,
+            output_transaction,
+            &live,
+            &why_records,
+            population.units().len(),
+            &name_of,
+        )
+    })?;
+    timer.phase("extract");
+    let MaterializedInputs {
+        files,
+        dsos,
+        file_indices,
+        dso_indices,
+    } = population.materialize(storage, &live, pre.as_ref())?;
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_live(&files, &dsos));
+    }
+    Ok(PreparedLink {
+        undefined,
+        archive_counts,
+        excluded_lto_symbols,
+        files,
+        file_indices,
+        dsos,
+        dso_indices,
+        merge_pipeline,
+        gc_pipeline,
+        lto,
+        route_record,
+        layout_prepopulate,
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "raw archive preparation keeps independent phase inputs explicit"
+)]
+#[inline(always)]
+pub fn prepare_raw<'link>(
+    storage: &'link LinkStorage,
+    cache: CacheRecorder<'link>,
+    output_transaction: &OutputTransaction,
+    options: PreparationOptions<'_>,
+    timer: &mut Timer,
+    raw: Vec<RawInput<'link>>,
+    lto: Option<LtoPlugin<'link>>,
+    route_record: Option<WorkloadRecord>,
+    layout_prepopulate: Option<LayoutPrepopulate>,
+) -> Result<PreparedLink<'link>> {
+    prepare_population(
+        storage,
+        cache,
+        output_transaction,
+        options,
+        timer,
+        RawArchivePopulation(raw),
+        lto,
+        Default::default(),
+        route_record,
+        layout_prepopulate,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "materialized archive preparation keeps independent phase inputs explicit"
+)]
+#[inline(always)]
+pub fn prepare_loaded<'link>(
+    storage: &'link LinkStorage,
+    cache: CacheRecorder<'link>,
+    output_transaction: &OutputTransaction,
+    options: PreparationOptions<'_>,
+    timer: &mut Timer,
+    loaded: Vec<LoadedFile<'link>>,
+    lto: Option<LtoPlugin<'link>>,
+    excluded_lto_symbols: ExcludedLtoSymbols,
+    route_record: Option<WorkloadRecord>,
+    layout_prepopulate: Option<LayoutPrepopulate>,
+) -> Result<PreparedLink<'link>> {
+    prepare_population(
+        storage,
+        cache,
+        output_transaction,
+        options,
+        timer,
+        LoadedArchivePopulation(loaded),
+        lto,
+        excluded_lto_symbols,
+        route_record,
+        layout_prepopulate,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_input_types::{GsymMeta, MemberUnit};
+
+    #[test]
+    fn raw_and_loaded_adapters_expose_the_same_lazy_member() {
+        let symbols = [LazySym::Def(b"wanted")];
+        let metadata: [GsymMeta; 0] = [];
+        let member = MemberUnit {
+            name: "libsample.a(member.o)",
+            data: b"object bytes",
+            syms: &symbols,
+            meta: &metadata,
+        };
+        let raw = RawArchivePopulation(vec![RawInput::Member(&member)]);
+        let loaded = LoadedArchivePopulation(vec![LoadedFile::Lazy {
+            name: member.name,
+            data: member.data,
+            syms: member.syms,
+            meta: member.meta,
+        }]);
+
+        let raw_unit = &raw.units()[0];
+        let loaded_unit = &loaded.units()[0];
+        assert_eq!(
+            RawArchivePopulation::lazy_bytes(raw_unit),
+            LoadedArchivePopulation::lazy_bytes(loaded_unit)
+        );
+        let raw_symbols = RawArchivePopulation::lazy_symbols(raw_unit).unwrap();
+        let loaded_symbols = LoadedArchivePopulation::lazy_symbols(loaded_unit).unwrap();
+        assert!(std::ptr::eq(raw_symbols, loaded_symbols));
+        assert_eq!(
+            RawArchivePopulation::unit_name(raw_unit),
+            LoadedArchivePopulation::unit_name(loaded_unit)
+        );
+        assert!(RawArchivePopulation::eager_object(raw_unit).is_none());
+        assert!(LoadedArchivePopulation::eager_object(loaded_unit).is_none());
+    }
+}

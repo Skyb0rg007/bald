@@ -3,7 +3,7 @@
 use anyhow::Result;
 use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
-use bald_elf_driver_inputs::{append_dependent_libraries, expand_undefined_globs};
+use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::{PreparedLink, TwoStagePlan};
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
@@ -18,9 +18,7 @@ use bald_elf_memory::{
     late_sparse_prepopulate_mib, layout_prepopulate_input_bytes, layout_prepopulate_mib,
     layout_prepopulate_mib_for_shape, moderate_gc_prepopulate_mib_for_shape,
 };
-use bald_elf_reports::{
-    ExtractionReports, loaded_unit_name, raw_unit_name, write_extraction_reports,
-};
+use bald_elf_reports::ExtractionReports;
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
 use bald_fast_relink_probe::cached_fast_relink;
@@ -34,10 +32,8 @@ use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_pool as pool;
 use bald_pool_policy::AutomaticRoute;
 use bald_process_lifetime::ProcessLifetime;
-use bald_resolve_extract as resolve;
 use bald_route as route;
 use bald_timing::Timer;
-use rayon::prelude::*;
 
 fn two_stage_plan(
     requested_threads: Option<usize>,
@@ -631,159 +627,6 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "large-archive preparation keeps independent phase inputs explicit"
-)]
-fn prepare_large_raw_archive<'link>(
-    storage: &'link bald_input_storage::LinkStorage,
-    cache: input_cache::CacheRecorder<'link>,
-    output_transaction: &OutputTransaction,
-    options: ArchivePreparationOptions<'_>,
-    timer: &mut Timer,
-    raw: Vec<input_types::RawInput<'link>>,
-    lto: Option<bald_lto::LtoPlugin<'link>>,
-    mut route_record: Option<route::WorkloadRecord>,
-    layout_prepopulate: Option<LayoutPrepopulate>,
-) -> Result<PreparedLink<'link>> {
-    let lazy_bytes: usize = raw
-        .iter()
-        .filter_map(|unit| match unit {
-            input_types::RawInput::Member(member) => Some(member.data.len()),
-            _ => None,
-        })
-        .sum();
-    let (pre, merge_pipeline, gc_pipeline) =
-        parse_pipelines(raw.len(), lazy_bytes, options.pipelines);
-    let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
-        if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(storage, cache.read(), idx, obj);
-        }
-        if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(storage, cache, idx, obj);
-        }
-    };
-    let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
-    let mut why = options
-        .reports
-        .why_extract
-        .is_some()
-        .then_some(&mut why_records as &mut Vec<resolve::WhyExtract>);
-    // `take` so the closure captures a mutable slot rather than the borrow
-    // itself: the pipelines beside it are borrowed by the same closure and a
-    // `move` would swallow them too.
-    let undefined = expand_undefined_globs(
-        options.roots.undefined,
-        options.roots.undefined_glob,
-        raw.iter().filter_map(|u| match u {
-            input_types::RawInput::Member(m) => Some(m.syms),
-            input_types::RawInput::Lto(u) => u.syms,
-            _ => None,
-        }),
-    );
-    let mut select = || {
-        resolve::select_live_raw_pipelined(
-            storage,
-            &raw,
-            &undefined,
-            options.roots.wrap,
-            pre.as_ref(),
-            (merge_pipeline.is_some() || gc_pipeline.is_some()).then_some(
-                &analyze as &(dyn Fn(usize, &'link input_types::ObjectFile<'link>) + Sync),
-            ),
-            why.take(),
-        )
-    };
-    let live = if let Some(gp) = gc_pipeline.as_ref() {
-        rayon::join(select, || {
-            raw.par_iter().enumerate().for_each(|(idx, unit)| {
-                if let input_types::RawInput::Object(obj) = unit {
-                    gp.fill(storage, cache, idx, obj);
-                }
-            })
-        })
-        .0?
-    } else {
-        select()?
-    };
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_raw_extraction(&raw, &live));
-    }
-    let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
-        let name_of = |i: u32| raw_unit_name(&raw[i as usize]);
-        write_extraction_reports(
-            options.reports,
-            output_transaction,
-            &live,
-            &why_records,
-            raw.len(),
-            &name_of,
-        )
-    })?;
-    timer.phase("extract");
-    let input_materialize::MaterializedInputs {
-        files,
-        dsos,
-        file_indices,
-        dso_indices,
-    } = input_materialize::materialize_selected_raw(storage, raw, &live, pre.as_ref())?;
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_live(&files, &dsos));
-    }
-    Ok(PreparedLink {
-        undefined,
-        archive_counts,
-        excluded_lto_symbols: Default::default(),
-        files,
-        file_indices,
-        dsos,
-        dso_indices,
-        merge_pipeline,
-        gc_pipeline,
-        lto,
-        route_record,
-        layout_prepopulate,
-    })
-}
-
-#[derive(Clone, Copy)]
-struct ParsePipelineOptions {
-    merge: bool,
-    strip_debug: bool,
-    gc: bool,
-}
-
-#[derive(Clone, Copy)]
-struct ExtractionRoots<'a> {
-    undefined: &'a [String],
-    undefined_glob: &'a [String],
-    wrap: &'a [String],
-}
-
-#[derive(Clone, Copy)]
-struct ArchivePreparationOptions<'a> {
-    pipelines: ParsePipelineOptions,
-    roots: ExtractionRoots<'a>,
-    reports: ExtractionReports<'a>,
-}
-
-fn parse_pipelines<'link>(
-    units: usize,
-    lazy_bytes: usize,
-    options: ParsePipelineOptions,
-) -> (
-    Option<input_materialize::PreParsed<'link>>,
-    Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
-    Option<bald_gc_pre::GcPipeline<'link>>,
-) {
-    let pre = (lazy_bytes >= (8 << 20)).then(|| input_materialize::PreParsed::new(units));
-    let merge = (pre.is_some() && options.merge)
-        .then(|| bald_layout_bin_merge_scan::MergePipeline::new(units, options.strip_debug));
-    let gc = (pre.is_some() && options.gc && rayon::current_num_threads() >= 8)
-        .then(|| bald_gc_pre::GcPipeline::new(units));
-    (pre, merge, gc)
-}
-
 struct PrepareLinkPlan<'a> {
     runtime: LinkRuntime<'a>,
     input_estimate: InputEstimate,
@@ -904,13 +747,13 @@ fn prepare_link_expanded<'link>(
         timer.exclude(|| record.observe_post_lto(&raw));
     }
     timer.phase("lto");
-    let archive_options = ArchivePreparationOptions {
-        pipelines: ParsePipelineOptions {
+    let archive_options = bald_elf_archive_prepare::PreparationOptions {
+        pipelines: bald_elf_archive_prepare::PipelineOptions {
             merge: !args.common.relocatable,
             strip_debug: args.common.strip_debug || args.common.strip_all,
             gc: args.gc_sections && !args.common.relocatable,
         },
-        roots: ExtractionRoots {
+        roots: bald_elf_archive_prepare::Roots {
             undefined: &args.undefined,
             undefined_glob: &args.undefined_glob,
             wrap: &args.wrap,
@@ -938,7 +781,7 @@ fn prepare_link_expanded<'link>(
             .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
     {
         timer.phase("parse");
-        return prepare_large_raw_archive(
+        return bald_elf_archive_prepare::prepare_raw(
             input_context.storage(),
             input_context.cache_recorder(),
             output_transaction,
@@ -953,136 +796,18 @@ fn prepare_link_expanded<'link>(
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
 
-    // Phase 2: archive member extraction (reachability fixpoint over cheap
-    // symbol summaries), then full parse of extracted members only.
-    // Pipeline the extraction fixpoint against the parse of what it extracts:
-    // the drain is serial and leaves most of the pool idle, and every member
-    // it marks needs a full parse next.
-    // Only worth it when there is enough archive material that extraction
-    // could plausibly produce real parse work. The musl link has a
-    // 1342-member libc.a but pulls 0.04 MB out of it; allocating a slot per
-    // member and entering the drain's scope cost it +2.2% instructions for
-    // nothing. Same threshold the drain uses to start spawning.
-    let lazy_bytes: usize = loaded
-        .iter()
-        .filter_map(|f| match f {
-            input_types::LoadedFile::Lazy { data, .. } => Some(data.len()),
-            _ => None,
-        })
-        .sum();
-    let (pre, merge_pipeline, gc_pipeline) =
-        parse_pipelines(loaded.len(), lazy_bytes, archive_options.pipelines);
-    let analyze = |idx: usize, obj: &'link input_types::ObjectFile<'link>| {
-        if let Some(mp) = merge_pipeline.as_ref() {
-            mp.fill(
-                input_context.storage(),
-                input_context.cache_read(),
-                idx,
-                obj,
-            );
-        }
-        if let Some(gp) = gc_pipeline.as_ref() {
-            gp.fill(
-                input_context.storage(),
-                input_context.cache_recorder(),
-                idx,
-                obj,
-            );
-        }
-    };
-    let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
-    let mut why = archive_options
-        .reports
-        .why_extract
-        .is_some()
-        .then_some(&mut why_records as &mut Vec<resolve::WhyExtract>);
-    // `take` so the closure captures a mutable slot rather than the borrow
-    // itself: the pipelines beside it are borrowed by the same closure and a
-    // `move` would swallow them too.
-    let undefined = expand_undefined_globs(
-        archive_options.roots.undefined,
-        archive_options.roots.undefined_glob,
-        loaded.iter().filter_map(|f| match f {
-            input_types::LoadedFile::Lazy { syms, .. } => Some(*syms),
-            _ => None,
-        }),
-    );
-    let mut select = || {
-        resolve::select_live_pipelined(
-            input_context.storage(),
-            &loaded,
-            &undefined,
-            archive_options.roots.wrap,
-            pre.as_ref(),
-            (merge_pipeline.is_some() || gc_pipeline.is_some()).then_some(
-                &analyze as &(dyn Fn(usize, &'link input_types::ObjectFile<'link>) + Sync),
-            ),
-            why.take(),
-        )
-    };
-    // Eager objects are already parsed. Their edge scan can share the same
-    // extraction window; the archive fixpoint's symbol-table work and serial
-    // drain otherwise leave most of this pool idle.
-    let live = if let Some(gp) = gc_pipeline.as_ref() {
-        rayon::join(select, || {
-            loaded.par_iter().enumerate().for_each(|(idx, f)| {
-                if let input_types::LoadedFile::Eager(obj) = f {
-                    gp.fill(
-                        input_context.storage(),
-                        input_context.cache_recorder(),
-                        idx,
-                        obj,
-                    );
-                }
-            })
-        })
-        .0?
-    } else {
-        select()?
-    };
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_extraction(&loaded, &live));
-    }
-    let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
-        let name_of = |i: u32| loaded_unit_name(&loaded[i as usize]);
-        write_extraction_reports(
-            archive_options.reports,
-            output_transaction,
-            &live,
-            &why_records,
-            loaded.len(),
-            &name_of,
-        )
-    })?;
-    timer.phase("extract");
-    let input_materialize::MaterializedInputs {
-        files,
-        dsos,
-        file_indices,
-        dso_indices,
-    } = input_materialize::materialize_pre_indexed(
+    bald_elf_archive_prepare::prepare_loaded(
         input_context.storage(),
+        input_context.cache_recorder(),
+        output_transaction,
+        archive_options,
+        timer,
         loaded,
-        &live,
-        pre.as_ref(),
-    )?;
-    if let Some(record) = &mut route_record {
-        timer.exclude(|| record.observe_live(&files, &dsos));
-    }
-    Ok(PreparedLink {
-        undefined,
-        archive_counts,
-        excluded_lto_symbols,
-        files,
-        file_indices,
-        dsos,
-        dso_indices,
-        merge_pipeline,
-        gc_pipeline,
         lto,
+        excluded_lto_symbols,
         route_record,
         layout_prepopulate,
-    })
+    )
 }
 
 #[cfg(test)]

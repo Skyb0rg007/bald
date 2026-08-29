@@ -285,6 +285,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-archive-prepare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-driver-inputs",
+ "bald-elf-driver-state",
+ "bald-elf-reports",
+ "bald-gc-pre",
+ "bald-input-cache-state",
+ "bald-input-materialize",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-merge-scan",
+ "bald-link-lto",
+ "bald-lto",
+ "bald-output-io",
+ "bald-resolve-extract",
+ "bald-route",
+ "bald-timing",
+ "rayon",
+]
+
+[[package]]
 name = "bald-elf-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -316,6 +339,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-archive-prepare",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-estimate",
@@ -326,7 +350,6 @@ dependencies = [
  "bald-fast-relink",
  "bald-fast-relink-cache",
  "bald-fast-relink-probe",
- "bald-gc-pre",
  "bald-icf",
  "bald-input",
  "bald-input-cache-state",
@@ -335,18 +358,15 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout",
- "bald-layout-bin-merge-scan",
  "bald-layout-options",
  "bald-layout-types",
  "bald-link-lto",
- "bald-lto",
  "bald-output-io",
  "bald-output-rel",
  "bald-pool",
  "bald-pool-policy",
  "bald-process-lifetime",
  "bald-reloc",
- "bald-resolve-extract",
  "bald-route",
  "bald-timing",
  "bald-version-script",

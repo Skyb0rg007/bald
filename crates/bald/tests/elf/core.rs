@@ -617,6 +617,39 @@ fn archive_members_are_lazy() {
 }
 
 #[test]
+fn huge_archive_keeps_raw_members_lazy() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // The driver deliberately keeps archives this large in compact RawInput
+    // form through reachability. Repeating one member makes the route cheap to
+    // construct while still proving that exactly one of 8192 candidates is
+    // materialized and linked.
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int wanted(void); void _start(void) {{ exit(wanted()); }}"),
+        PLAIN,
+    );
+    let member = t.obj("only.c", "int wanted(void) { return 29; }", PLAIN);
+    let members = vec![member.as_path(); 8_192];
+    let archive = t.archive("libhuge.a", &members, "qcs");
+    let report = t.path("archive-stats.txt");
+    let report_arg = format!("--print-archive-stats={}", report.display());
+    let exe = t.link_ok(&[&report_arg]);
+
+    assert_eq!(run(&exe).status.code(), Some(29));
+    assert_eq!(
+        std::fs::read_to_string(report).unwrap(),
+        format!(
+            "members\textracted\tarchive\n8192\t1\t{}\n",
+            archive.display()
+        )
+    );
+}
+
+#[test]
 fn archive_circular_deps_without_groups() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
