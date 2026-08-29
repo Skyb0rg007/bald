@@ -103,7 +103,7 @@ pub fn prepare<'link>(
     let sections::Plan {
         output: out_secs,
         placements,
-    } = sections::merge(opts.order_file, &objects, &folds, live.as_ref());
+    } = sections::merge(opts.order_file, &objects, &folds, live.as_ref())?;
     phase("macho-merge");
     let symbols::Plan {
         globals,

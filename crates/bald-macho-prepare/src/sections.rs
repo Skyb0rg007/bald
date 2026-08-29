@@ -1,5 +1,6 @@
+use anyhow::{Context, Result};
 use bald_macho_atoms::Folds;
-use bald_macho_core::{MachoPlacements, OutSec, Placement, align_up};
+use bald_macho_core::{MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
@@ -15,7 +16,7 @@ pub fn merge(
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
-) -> Plan {
+) -> Result<Plan> {
     let visit = visit_order(order_file, objects);
     let mut output = Vec::new();
     let mut output_index = FxHashMap::default();
@@ -48,10 +49,16 @@ pub fn merge(
         out.align_pow2 = out.align_pow2.max(section.align_pow2);
         out.flags |= section.flags
             & (bald_macho::S_ATTR_PURE_INSTRUCTIONS | bald_macho::S_ATTR_SOME_INSTRUCTIONS);
-        out.size = align_up(out.size, 1u64 << section.align_pow2);
+        let alignment = 1u64
+            .checked_shl(section.align_pow2)
+            .context("Mach-O input-section alignment exponent is too large")?;
+        out.size = checked_align_up(out.size, alignment)?;
         let offset = out.size;
         out.parts.push((atom, offset));
-        out.size += section.size;
+        out.size = out
+            .size
+            .checked_add(section.size)
+            .context("merged Mach-O output section exceeds u64")?;
         placements.set(
             atom,
             Some(Placement {
@@ -63,7 +70,14 @@ pub fn merge(
     for (&atom, &representative) in folds {
         placements.set(atom, placements.get(representative));
     }
-    Plan { output, placements }
+    Ok(Plan { output, placements })
+}
+
+fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value & !(alignment - 1))
+        .context("merged Mach-O output section overflows while aligning")
 }
 
 fn should_skip(
@@ -127,4 +141,15 @@ fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<At
         .map(|(_, atom)| atom)
         .chain(rest)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merged_section_alignment_reports_overflow() {
+        assert_eq!(checked_align_up(0x1001, 0x1000).unwrap(), 0x2000);
+        assert!(checked_align_up(u64::MAX, 0x1000).is_err());
+    }
 }
