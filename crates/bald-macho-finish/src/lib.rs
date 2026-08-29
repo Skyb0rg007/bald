@@ -9,7 +9,7 @@ use bald_macho_finish_emit::{
     EmitConfig, EmitContext, EmitImage, EmitInput, EmitOptions, EmitOutput, EmitSymbols, emit,
 };
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
-use bald_macho_ids::{OutputSectionId, PersonalityId, TlvpSlotId};
+use bald_macho_ids::{DylibOrdinal, OutputSectionId, PersonalityId, TlvpSlotId};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -41,7 +41,7 @@ pub struct FinishLink<'a> {
 
 pub struct FinishDynamic<'a> {
     pub dylibs: &'a [MachoDylib],
-    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],

@@ -12,7 +12,7 @@ use bald_macho::{
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_ids::{
-    AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId, OutputSymbolId,
+    AtomId, DylibOrdinal, InputSectionId, InputSymbolId, ObjectId, OutputSectionId, OutputSymbolId,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -88,7 +88,7 @@ pub struct SymtabInputs<'a> {
     pub object_names: &'a ObjectNames,
     pub common_syms: &'a [(NameId, u64, u8)],
     pub import_syms: &'a [NameId],
-    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub dylib: bool,
     pub base: u64,
@@ -462,7 +462,7 @@ impl<'data> SymtabBuilder<'data> {
     fn write_imports(
         &mut self,
         imports: &[NameId],
-        import_ordinals: &FxHashMap<NameId, i64>,
+        import_ordinals: &FxHashMap<NameId, DylibOrdinal>,
         names: &NameTable,
     ) -> Result<FxHashMap<NameId, OutputSymbolId>> {
         let mut import_index = FxHashMap::default();
@@ -479,7 +479,12 @@ impl<'data> SymtabBuilder<'data> {
             u32::try_from(new_size).context("Mach-O string table exceeds 4 GiB")?;
             self.strtab.extend_from_slice(bytes);
             self.strtab.push(0);
-            let ordinal = match import_ordinals.get(&name).copied().unwrap_or(0) {
+            let ordinal = match import_ordinals
+                .get(&name)
+                .copied()
+                .unwrap_or(DylibOrdinal::SELF)
+                .raw()
+            {
                 value if value >= 1 => u16::try_from(value)
                     .context("Mach-O import ordinal exceeds the n_desc field")?,
                 _ => 0xfe,

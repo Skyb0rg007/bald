@@ -26,6 +26,8 @@
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
+use bald_macho_ids::DylibOrdinal;
+
 /// Rebase/bind targets are runtime offsets from the image base, not vmaddrs.
 pub const DYLD_CHAINED_PTR_64_OFFSET: u16 = 6;
 /// arm64e userland: the same chain walk, but every slot carries pointer
@@ -92,7 +94,7 @@ pub struct SegmentSpan {
 pub struct Import {
     pub name: Vec<u8>,
     /// 1-based `LC_LOAD_DYLIB` index, or a negative special ordinal.
-    pub lib_ordinal: i64,
+    pub lib_ordinal: DylibOrdinal,
     pub weak: bool,
 }
 
@@ -189,13 +191,13 @@ pub fn decode_auth(field: u64) -> (Auth, i64) {
 }
 
 /// Encode a validated signed ordinal in the format's low eight bits.
-fn ordinal8_bits(ordinal: i64) -> u8 {
-    ordinal.to_le_bytes()[0]
+fn ordinal8_bits(ordinal: DylibOrdinal) -> u8 {
+    ordinal.raw().to_le_bytes()[0]
 }
 
 /// Encode a validated signed ordinal in the format's low sixteen bits.
-fn ordinal16_bits(ordinal: i64) -> u16 {
-    let bytes = ordinal.to_le_bytes();
+fn ordinal16_bits(ordinal: DylibOrdinal) -> u16 {
+    let bytes = ordinal.raw().to_le_bytes();
     u16::from_le_bytes([bytes[0], bytes[1]])
 }
 
@@ -430,7 +432,7 @@ pub fn build(
     let compact_fields_fit = import_records.iter().all(|&(original, addend)| {
         let original = usize::try_from(original).expect("import index was validated above");
         let imp = &imports[original];
-        (-15..=240).contains(&imp.lib_ordinal)
+        (-15..=240).contains(&imp.lib_ordinal.raw())
             && name_offsets[original] <= 0x7f_ffff
             && i32::try_from(addend).is_ok()
     });
@@ -463,10 +465,10 @@ pub fn build(
                 import_recs.extend_from_slice(&addend.to_le_bytes());
             }
             DYLD_CHAINED_IMPORT_ADDEND64 => {
-                if !(-15..=65_520).contains(&imp.lib_ordinal) {
+                if !(-15..=65_520).contains(&imp.lib_ordinal.raw()) {
                     return Err(format!(
                         "dylib ordinal {} does not fit a chained import",
-                        imp.lib_ordinal
+                        imp.lib_ordinal.raw()
                     ));
                 }
                 let ord = u64::from(ordinal16_bits(imp.lib_ordinal));
@@ -624,7 +626,7 @@ mod tests {
         }];
         let imports = vec![Import {
             name: b"_printf".to_vec(),
-            lib_ordinal: 1,
+            lib_ordinal: DylibOrdinal::from_raw(1),
             weak: false,
         }];
         let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
@@ -701,7 +703,7 @@ mod tests {
         ];
         let imports = vec![Import {
             name: b"_x".to_vec(),
-            lib_ordinal: 1,
+            lib_ordinal: DylibOrdinal::from_raw(1),
             weak: false,
         }];
         build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
@@ -786,7 +788,7 @@ mod tests {
         }];
         let imports = vec![Import {
             name: b"_x".to_vec(),
-            lib_ordinal: 1,
+            lib_ordinal: DylibOrdinal::from_raw(1),
             weak: false,
         }];
         let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
@@ -822,7 +824,7 @@ mod tests {
             .collect();
         let imports = vec![Import {
             name: b"_target".to_vec(),
-            lib_ordinal: 1,
+            lib_ordinal: DylibOrdinal::from_raw(1),
             weak: false,
         }];
         let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
@@ -879,7 +881,7 @@ mod tests {
         }];
         let imports = vec![Import {
             name: b"_target".to_vec(),
-            lib_ordinal: 1,
+            lib_ordinal: DylibOrdinal::from_raw(1),
             weak: false,
         }];
         let blob = build(&mut image, &segs, &mut fixups, &imports, 0x4000, false).unwrap();
@@ -928,7 +930,7 @@ mod tests {
         }];
         let imports = vec![Import {
             name: b"_printf".to_vec(),
-            lib_ordinal: 1,
+            lib_ordinal: DylibOrdinal::from_raw(1),
             weak: false,
         }];
         let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
@@ -1117,9 +1119,9 @@ mod tests {
 
     #[test]
     fn signed_ordinals_keep_their_twos_complement_bits() {
-        assert_eq!(ordinal8_bits(-1), 0xff);
-        assert_eq!(ordinal8_bits(-15), 0xf1);
-        assert_eq!(ordinal16_bits(-1), 0xffff);
-        assert_eq!(ordinal16_bits(-15), 0xfff1);
+        assert_eq!(ordinal8_bits(DylibOrdinal::from_raw(-1)), 0xff);
+        assert_eq!(ordinal8_bits(DylibOrdinal::from_raw(-15)), 0xf1);
+        assert_eq!(ordinal16_bits(DylibOrdinal::from_raw(-1)), 0xffff);
+        assert_eq!(ordinal16_bits(DylibOrdinal::from_raw(-15)), 0xfff1);
     }
 }

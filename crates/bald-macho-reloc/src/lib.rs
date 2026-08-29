@@ -19,7 +19,7 @@ use bald_macho_core::{
     Arch, Def, Imports, MachoPlacements, OutSec, Placement, check_i32, is_tlvp_reloc, read_field,
     read32, write_field, write32,
 };
-use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{DylibOrdinal, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{addr_in_object, reloc_target, section_in_addr};
@@ -39,7 +39,7 @@ pub fn reloc_is_import(
     obj: &MachoObject,
     r: RelocationInfo,
     name: NameId,
-    imports: &FxHashMap<NameId, i64>,
+    imports: &FxHashMap<NameId, DylibOrdinal>,
 ) -> bool {
     import_ord(obj, r, name, imports).is_some()
 }
@@ -49,8 +49,8 @@ pub fn import_ord(
     obj: &MachoObject,
     r: RelocationInfo,
     name: NameId,
-    imports: &FxHashMap<NameId, i64>,
-) -> Option<i64> {
+    imports: &FxHashMap<NameId, DylibOrdinal>,
+) -> Option<DylibOrdinal> {
     if !r.is_extern() {
         return None;
     }

@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use bald_macho::N_WEAK_REF;
 use bald_macho_core::Def;
-use bald_macho_ids::{InputSymbolId, ObjectId};
+use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -19,7 +19,7 @@ pub struct ResolveInputs<'a> {
     pub base: u64,
     pub dylib: bool,
     pub weak_dylibs: &'a [bool],
-    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub names: &'a mut NameTable,
     pub object_names: &'a ObjectNames,
 }
@@ -169,7 +169,7 @@ fn resolve_aliases(
 fn weak_imports(
     objects: &[MachoObject],
     weak_dylibs: &[bool],
-    import_ordinal: &FxHashMap<NameId, i64>,
+    import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
     object_names: &ObjectNames,
 ) -> FxHashSet<NameId> {
     let mut strong = FxHashSet::default();
@@ -188,11 +188,11 @@ fn weak_imports(
         }
     }
     weak.retain(|name| !strong.contains(name));
-    let weak_ordinals: FxHashSet<i64> = weak_dylibs
+    let weak_ordinals: FxHashSet<DylibOrdinal> = weak_dylibs
         .iter()
         .enumerate()
         .filter(|(_, weak)| **weak)
-        .map(|(index, _)| (index + 1) as i64)
+        .map(|(index, _)| DylibOrdinal::from_load_command_index(index))
         .collect();
     for (name, ordinal) in import_ordinal {
         if weak_ordinals.contains(ordinal) {

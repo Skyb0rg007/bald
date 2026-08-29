@@ -4,7 +4,7 @@ use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
-use bald_macho_ids::{AtomId, TlvpSlotId};
+use bald_macho_ids::{AtomId, DylibOrdinal, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{DirectBindInputs, RebaseInputs, collect_direct_binds, collect_rebases};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -17,7 +17,7 @@ pub struct DyldContext<'a> {
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
-    pub import_ordinals: &'a FxHashMap<NameId, i64>,
+    pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
 }
 
@@ -69,7 +69,7 @@ pub struct DyldBlobs {
     pub chained: Vec<u8>,
     pub function_starts: Vec<u8>,
     pub import_symbols: Vec<NameId>,
-    pub import_ordinals: FxHashMap<NameId, i64>,
+    pub import_ordinals: FxHashMap<NameId, DylibOrdinal>,
 }
 
 pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
@@ -129,7 +129,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
         }
         (text_segment, base)
     };
-    let import_set: FxHashMap<NameId, i64> = imports
+    let import_set: FxHashMap<NameId, DylibOrdinal> = imports
         .names
         .iter()
         .map(|name| {
@@ -138,7 +138,9 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 import_ordinals
                     .get(name)
                     .copied()
-                    .unwrap_or(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64),
+                    .unwrap_or(DylibOrdinal::from_raw(i64::from(
+                        BIND_SPECIAL_DYLIB_FLAT_LOOKUP,
+                    ))),
             )
         })
         .collect();
@@ -211,7 +213,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 seg: segment,
                 seg_off: address - segment_base,
                 auth: None,
-                dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
+                dylib_ordinal: import_set.get(name).copied().unwrap_or(DylibOrdinal::SELF),
                 name: names[*name].to_vec(),
                 addend: 0,
                 weak: weak_imports.contains(name),
@@ -225,7 +227,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 seg: segment,
                 seg_off: address - segment_base,
                 auth: None,
-                dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
+                dylib_ordinal: import_set.get(name).copied().unwrap_or(DylibOrdinal::SELF),
                 name: names[*name].to_vec(),
                 addend: 0,
                 weak: weak_imports.contains(name),

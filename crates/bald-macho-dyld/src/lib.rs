@@ -12,6 +12,7 @@ use bald_macho::{
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use bald_macho_chained as chained;
+use bald_macho_ids::DylibOrdinal;
 
 pub fn uleb(out: &mut Vec<u8>, mut v: u64) {
     loop {
@@ -84,7 +85,7 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
 pub struct Bind {
     pub seg: u8,
     pub seg_off: u64,
-    pub dylib_ordinal: i64,
+    pub dylib_ordinal: DylibOrdinal,
     pub name: Vec<u8>,
     pub addend: i64,
     pub weak: bool,
@@ -99,17 +100,24 @@ pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
         return out;
     }
     out.push(BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER);
-    let mut cur_ord = i64::MIN;
+    let mut cur_ord = None;
     let mut cur_addend = 0i64;
     for b in binds {
-        if b.dylib_ordinal != cur_ord {
-            if b.dylib_ordinal >= 0 {
+        if Some(b.dylib_ordinal) != cur_ord {
+            if !b.dylib_ordinal.is_special() {
                 out.push(BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB);
-                uleb(&mut out, b.dylib_ordinal as u64);
+                uleb(
+                    &mut out,
+                    u64::try_from(b.dylib_ordinal.raw())
+                        .expect("non-special Mach-O dylib ordinal is nonnegative"),
+                );
             } else {
-                out.push(BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | ((b.dylib_ordinal as u8) & 0x0f));
+                out.push(
+                    BIND_OPCODE_SET_DYLIB_SPECIAL_IMM
+                        | (b.dylib_ordinal.raw().to_le_bytes()[0] & 0x0f),
+                );
             }
-            cur_ord = b.dylib_ordinal;
+            cur_ord = Some(b.dylib_ordinal);
         }
         let flags = if b.weak { 0x01 } else { 0x00 };
         out.push(BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM | flags);

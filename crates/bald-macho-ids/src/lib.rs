@@ -36,6 +36,45 @@ entity_id!(LocalGotSlotId, "too many local Mach-O GOT slots");
 entity_id!(TlvpSlotId, "too many Mach-O TLVP slots");
 entity_id!(PersonalityId, "too many Mach-O unwind personalities");
 
+/// A Mach-O dylib bind ordinal.
+///
+/// Positive values are one-based `LC_LOAD_DYLIB` indices, zero names the
+/// current image, and negative values select one of dyld's special namespaces.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DylibOrdinal(i64);
+
+impl DylibOrdinal {
+    pub const SELF: Self = Self(0);
+
+    #[inline]
+    pub const fn from_raw(raw: i64) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    pub fn from_load_command_index(index: usize) -> Self {
+        Self(
+            index
+                .checked_add(1)
+                .and_then(|ordinal| i64::try_from(ordinal).ok())
+                .expect("too many Mach-O dylib load commands"),
+        )
+    }
+
+    #[inline]
+    pub const fn raw(self) -> i64 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn is_special(self) -> bool {
+        self.0 < 0
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<DylibOrdinal>()];
+
 /// Zero-based index in an emitted Mach-O symbol table.
 ///
 /// The plus-one representation keeps `Option<OutputSymbolId>` four bytes.

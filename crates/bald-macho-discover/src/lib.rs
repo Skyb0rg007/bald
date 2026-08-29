@@ -4,7 +4,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
 use bald_macho_core::{Arch, Def, ImportRef, import_ref_kind, is_tlvp_reloc};
-use bald_macho_ids::{AtomId, InputSymbolId, LocalGotSlotId, ObjectId, PersonalityId, TlvpSlotId};
+use bald_macho_ids::{
+    AtomId, DylibOrdinal, InputSymbolId, LocalGotSlotId, ObjectId, PersonalityId, TlvpSlotId,
+};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 
@@ -17,7 +19,7 @@ pub struct DiscoveryInputs<'a> {
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub commons: &'a FxHashMap<NameId, (u64, u32)>,
-    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub flat_ok: bool,
 }
 
@@ -50,9 +52,11 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         flat_ok,
     } = inputs;
     let name_id = |name: &[u8]| names.find(name).expect("Mach-O names were interned");
-    let import_ord_of = |name: NameId| -> Option<i64> {
+    let import_ord_of = |name: NameId| -> Option<DylibOrdinal> {
         import_ordinal.get(&name).copied().or(if flat_ok {
-            Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)
+            Some(DylibOrdinal::from_raw(i64::from(
+                BIND_SPECIAL_DYLIB_FLAT_LOOKUP,
+            )))
         } else {
             None
         })

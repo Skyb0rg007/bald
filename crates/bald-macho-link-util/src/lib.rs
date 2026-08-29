@@ -5,7 +5,7 @@ use bald_macho::{
 };
 use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
-use bald_macho_ids::{AtomId, InputSymbolId};
+use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
@@ -55,7 +55,7 @@ pub struct RebaseInputs<'a> {
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
-    pub imports: &'a FxHashMap<NameId, i64>,
+    pub imports: &'a FxHashMap<NameId, DylibOrdinal>,
     pub text_segment_index: u8,
     pub data_segments: &'a [SegOut],
     pub image_base: u64,
@@ -173,7 +173,7 @@ pub struct DirectBindInputs<'a> {
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
-    pub imports: &'a FxHashMap<NameId, i64>,
+    pub imports: &'a FxHashMap<NameId, DylibOrdinal>,
     pub text_segment_index: u8,
     pub data_segments: &'a [SegOut],
     pub weak_imports: &'a FxHashSet<NameId>,

@@ -6,7 +6,7 @@ use anyhow::bail;
 
 use crate::addresses::ResolvedAddresses;
 use bald_macho_core::MachoPlacements;
-use bald_macho_ids::{OutputSectionId, TlvpSlotId};
+use bald_macho_ids::{DylibOrdinal, OutputSectionId, TlvpSlotId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
@@ -34,7 +34,7 @@ pub(super) struct ImageLink<'a> {
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub globals: &'a FxHashMap<NameId, Def>,
-    pub import_ordinal: &'a FxHashMap<NameId, i64>,
+    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
 }
 
 pub(super) struct ImageSynthetics<'a> {
@@ -342,7 +342,7 @@ fn write_tlvp(
     output: &mut [u8],
     section_and_address: (Option<OutputSectionId>, u64),
     names_and_definitions: (&[NameId], &[Option<Def>]),
-    imports_and_mode: (&FxHashMap<NameId, i64>, bool),
+    imports_and_mode: (&FxHashMap<NameId, DylibOrdinal>, bool),
     linked: &LinkView<'_>,
 ) -> TlvpFixups {
     let (section, section_address) = section_and_address;

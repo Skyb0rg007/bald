@@ -5,6 +5,7 @@ mod symbols;
 
 use anyhow::Result;
 use bald_macho_core::{Arch, Def, OutSec, OutputKind, TEXT_BASE, validate_architecture};
+use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,7 +22,7 @@ pub struct Prepared<'link> {
     pub weak_dylib: Vec<bool>,
     pub names: NameTable,
     pub object_names: ObjectNames,
-    pub import_ordinal: FxHashMap<NameId, i64>,
+    pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
     pub flat_ok: bool,
     pub objects: Vec<MachoObject<'link>>,
     pub dylibs: Vec<MachoDylib>,
