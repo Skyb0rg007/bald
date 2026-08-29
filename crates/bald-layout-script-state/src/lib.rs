@@ -5,7 +5,9 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_script_types::{ScriptDot, ScriptSecPlan, ScriptWrite};
+use bald_layout_script_types::{
+    MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
+};
 use bald_layout_types::{Placement, Segment};
 use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
@@ -250,8 +252,7 @@ pub type PassResult = (
     Option<(u64, u64, u64)>,
     // What replaying the script's section bodies produced this pass.
     Replayed,
-    // (name, origin, length, bytes spent) per MEMORY region.
-    Vec<(String, u64, u64, u64)>,
+    Vec<MemoryRegionUsage>,
     // ASSERTs that were false this pass. Only the settled pass's verdict
     // counts: an earlier one is reading addresses the walk has not finished
     // deciding, and the kernel's SRSO alias check is false on every pass but
@@ -263,7 +264,7 @@ pub type PassResult = (
 #[derive(Default)]
 pub struct Replayed {
     pub dots: Vec<ScriptDot>,
-    pub data: Vec<(u32, OutputSectionId, u64, u8)>,
+    pub data: Vec<ScriptDataSite>,
     pub fills: Vec<ScriptWrite>,
     /// (output section, offset) of the common symbols' block.
     pub commons_base: Option<(OutputSectionId, u64)>,

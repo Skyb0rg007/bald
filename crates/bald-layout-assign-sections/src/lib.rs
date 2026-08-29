@@ -18,7 +18,9 @@ use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans}
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
-use bald_layout_script_types::{OutSecs, ScriptDot, ScriptWrite};
+use bald_layout_script_types::{
+    MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
+};
 use bald_layout_types::{
     BASE_ADDR, Deletions, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo, ehdr_size, phdr_size,
 };
@@ -401,7 +403,7 @@ struct AssignedAddresses {
     script_writes: Vec<ScriptWrite>,
     script_syms: FxHashMap<Vec<u8>, u64>,
     script_phdrs: Option<Vec<Phdr>>,
-    script_regions: Vec<(String, u64, u64, u64)>,
+    script_regions: Vec<MemoryRegionUsage>,
     relro_addr: u64,
     relro_offset: u64,
     relro_size: u64,
@@ -413,7 +415,7 @@ fn assign_addresses(
     placements: &mut [&mut [Placement]],
     mut segments: Vec<Segment>,
     script_plan: Option<Plan>,
-    mut script_data: Vec<(u32, OutputSectionId, u64, u8)>,
+    mut script_data: Vec<ScriptDataSite>,
     mut script_fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
     let AddressInputs {

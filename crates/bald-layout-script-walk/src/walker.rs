@@ -8,7 +8,7 @@ use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Region, evaluate_memory_regions,
 };
-use bald_layout_script_types::ReplayOut;
+use bald_layout_script_types::{MemoryRegionUsage, ReplayOut};
 use bald_layout_types::Placement;
 use bald_script_expr::{AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -523,13 +523,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let spent = self
             .regions
             .iter()
-            .map(|region| {
-                (
-                    region.name.clone(),
-                    region.origin,
-                    region.length,
-                    region.cursor - region.origin,
-                )
+            .map(|region| MemoryRegionUsage {
+                name: region.name.clone(),
+                origin: region.origin,
+                length: region.length,
+                used: region.cursor - region.origin,
             })
             .collect();
         if !self.inputs.assign_addresses {

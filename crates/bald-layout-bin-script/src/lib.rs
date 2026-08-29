@@ -8,7 +8,7 @@ use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSectionId, align_up};
 use bald_layout_script_types::{
-    OutSecs, ReplayOut, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
+    OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
 };
 use bald_layout_types::Placement;
 use bald_script_expr::AssignId;
@@ -156,7 +156,8 @@ pub fn replay_script_section(
                 rel = to;
             }
             ScriptItem::Data { id, size } => {
-                out.data.push((id, plan.out_sec, rel, size));
+                out.data
+                    .push(ScriptDataSite::new(id, plan.out_sec, rel, size));
                 rel += size as u64;
             }
             ScriptItem::Symbol { id } => {

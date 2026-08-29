@@ -6,7 +6,7 @@ use bald_elf::{
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_script_expr::AssignId;
+use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 
 /// A run of bytes a linker script contributes to an output section: the
@@ -45,6 +45,49 @@ impl ScriptDot {
 
 const _: [(); 16] = [(); std::mem::size_of::<ScriptDot>()];
 
+/// Where one linker-script data command writes its bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptDataSite {
+    pub command: DataCommandId,
+    pub section: OutputSectionId,
+    pub offset: u64,
+    pub size: u8,
+}
+
+impl ScriptDataSite {
+    #[inline]
+    pub const fn new(
+        command: DataCommandId,
+        section: OutputSectionId,
+        offset: u64,
+        size: u8,
+    ) -> Self {
+        Self {
+            command,
+            section,
+            offset,
+            size,
+        }
+    }
+}
+
+const _: [(); std::mem::size_of::<(DataCommandId, OutputSectionId, u64, u8)>()] =
+    [(); std::mem::size_of::<ScriptDataSite>()];
+
+/// Capacity and consumption of one linker-script `MEMORY` region.
+#[repr(C)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryRegionUsage {
+    pub name: String,
+    pub origin: u64,
+    pub length: u64,
+    pub used: u64,
+}
+
+const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
+    [(); std::mem::size_of::<MemoryRegionUsage>()];
+
 /// One step of a script output section's body, in the order the script
 /// wrote it. Binning decides the order and the membership; the offsets come
 /// out of replaying this against the address the section is given, because
@@ -69,7 +112,7 @@ pub enum ScriptItem {
     /// `. += n`.
     Advance(u64),
     /// `BYTE`/`SHORT`/`LONG`/`QUAD`, by its id in the script.
-    Data { id: u32, size: u8 },
+    Data { id: DataCommandId, size: u8 },
     /// A symbol assignment, by its id in the script.
     Symbol { id: AssignId },
     /// `FILL(...)`: what padding is made of from here on.
@@ -96,8 +139,7 @@ pub struct ReplayOut {
     pub moved_back: Option<(AssignId, u64, u64)>,
     /// (assignment id, output section, offset).
     pub dots: Vec<ScriptDot>,
-    /// (data command id, output section, offset, size).
-    pub data: Vec<(u32, OutputSectionId, u64, u8)>,
+    pub data: Vec<ScriptDataSite>,
     /// Padding the section's fill pattern covers.
     pub fills: Vec<ScriptWrite>,
     /// Where the common symbols' block starts in the section.

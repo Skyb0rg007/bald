@@ -7,7 +7,7 @@ use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWriteGroup, OutputSection, OutputSectionId,
 };
-use bald_layout_script_types::{EhFrames, ScriptWrite};
+use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use bald_layout_types::{
     DynInfo, GnuProperty, GotTable, IfuncSections, IpltTable, OutputRelocationPlan, Placement,
     Segment, TlsInfo,
@@ -85,7 +85,7 @@ pub struct PreparedImage {
 pub struct PreparedScript {
     pub script_writes: Vec<ScriptWrite>,
     pub script_phdrs: Option<Vec<Phdr>>,
-    pub script_regions: Vec<(String, u64, u64, u64)>,
+    pub script_regions: Vec<MemoryRegionUsage>,
 }
 
 pub struct PreparedSymbols {

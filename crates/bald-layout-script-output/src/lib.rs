@@ -7,8 +7,9 @@ use bald_elf::{PT_LOAD, SHF_ALLOC};
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};
-use bald_layout_script_types::ScriptWrite;
+use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_layout_types::ehdr_size;
+use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, SecCommand, Sections};
 
 /// Inputs for building a linker-script-declared program header table.
@@ -178,7 +179,7 @@ pub fn data_writes(
     outsecs: &[OutputSection],
     syms: &FxHashMap<Vec<u8>, u64>,
     objsyms: &FxHashMap<Vec<u8>, ObjSym>,
-    sites: &[(u32, OutputSectionId, u64, u8)],
+    sites: &[ScriptDataSite],
     page: u64,
     headers_size: u64,
 ) -> Result<Vec<ScriptWrite>> {
@@ -189,7 +190,8 @@ pub fn data_writes(
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     // Data commands by id, in one pass over the script.
-    let mut by_id: FxHashMap<u32, &bald_script_sections::DataCommand> = FxHashMap::default();
+    let mut by_id: FxHashMap<DataCommandId, &bald_script_sections::DataCommand> =
+        FxHashMap::default();
     for cmd in &sc.commands {
         if let Command::Output(os) = cmd {
             for c in &os.body {
@@ -200,15 +202,17 @@ pub fn data_writes(
         }
     }
     let mut out = Vec::with_capacity(sites.len());
-    for &(id, osec, off, size) in sites {
-        let Some(d) = by_id.get(&id) else { continue };
+    for site in sites {
+        let Some(d) = by_id.get(&site.command) else {
+            continue;
+        };
         let env = LayoutEnv {
             sc,
             body: &FxHashMap::default(),
             // Addresses are final here, so a false ASSERT is fatal on the
             // spot.
             asserts: None,
-            dot: outsecs[osec.index()].addr + off,
+            dot: outsecs[site.section.index()].addr + site.offset,
             syms,
             outsecs,
             placed: &placed,
@@ -226,11 +230,11 @@ pub fn data_writes(
         let mut pattern = [0u8; 8];
         pattern.copy_from_slice(&value.to_le_bytes());
         out.push(ScriptWrite {
-            out_sec: osec,
-            offset: off,
-            len: size as u64,
+            out_sec: site.section,
+            offset: site.offset,
+            len: site.size as u64,
             pattern,
-            plen: size,
+            plen: site.size,
         });
     }
     Ok(out)

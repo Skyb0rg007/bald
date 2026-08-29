@@ -469,6 +469,25 @@ impl AssignId {
 
 const _: [(); 4] = [(); std::mem::size_of::<AssignId>()];
 
+/// Identity of one data command in linker-script document order.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DataCommandId(u32);
+
+impl DataCommandId {
+    #[inline]
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<DataCommandId>()];
+
 /// `symbol = expr;`, `. = expr;`, `PROVIDE(symbol = expr)`.
 #[derive(Debug, Clone)]
 pub struct Assign {

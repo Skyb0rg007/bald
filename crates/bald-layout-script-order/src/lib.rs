@@ -4,6 +4,7 @@ use bald_elf::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, S
 use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Replayed;
+use bald_layout_script_types::MemoryRegionUsage;
 use bald_layout_types::Segment;
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
@@ -36,7 +37,7 @@ pub struct Plan {
     pub replayed: Replayed,
     /// Each MEMORY region and how much of it the link spent, for
     /// `--print-memory-usage`.
-    pub regions: Vec<(String, u64, u64, u64)>,
+    pub regions: Vec<MemoryRegionUsage>,
 }
 
 /// Sort key per output section: script order, with orphans inserted after the

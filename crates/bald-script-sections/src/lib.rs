@@ -263,7 +263,7 @@ pub enum SecCommand {
 pub struct DataCommand {
     /// Position among the script's data commands, in document order:
     /// binning records where each one lands, layout evaluates it there.
-    pub id: u32,
+    pub id: bald_script_expr::DataCommandId,
     pub size: u8,
     pub expr: Expr,
 }

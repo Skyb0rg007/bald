@@ -6,6 +6,7 @@ use bald_elf_reports::{MapLayout, render_map, report_symbol_uses};
 use bald_input_load::InputContext;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
+use bald_layout_script_types::MemoryRegionUsage;
 use bald_layout_types::{DynInfo, Placement, Segment};
 use bald_output_io::OutputTransaction;
 use bald_resolve_types::Resolution;
@@ -69,7 +70,7 @@ pub struct PostLayoutChecks<'a, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct PostLayoutView<'a, 'link> {
-    pub script_regions: &'a [(String, u64, u64, u64)],
+    pub script_regions: &'a [MemoryRegionUsage],
     pub stack_exec: bool,
     pub segments: &'a [Segment],
     pub dynamic: Option<&'a DynInfo>,
@@ -131,24 +132,24 @@ fn report_requested_symbol_uses(files: &[FileRef<'_>], options: SymbolUseOptions
     }
 }
 
-fn print_memory_usage(regions: &[(String, u64, u64, u64)], requested: bool) {
+fn print_memory_usage(regions: &[MemoryRegionUsage], requested: bool) {
     if !requested || regions.is_empty() {
         return;
     }
     println!("Memory region         Used Size  Region Size  %age Used");
-    for (name, _, length, used) in regions {
-        let pct = if *length == 0 {
+    for region in regions {
+        let pct = if region.length == 0 {
             0.0
         } else {
-            *used as f64 * 100.0 / *length as f64
+            region.used as f64 * 100.0 / region.length as f64
         };
         // ld's exact columns, so a build script that greps this table does
         // not care which linker printed it.
         println!(
             "{:>17} {:>13} {:>12} {:>9.2}%",
-            format!("{name}:"),
-            human_size(*used),
-            human_size(*length),
+            format!("{}:", region.name),
+            human_size(region.used),
+            human_size(region.length),
             pct
         );
     }

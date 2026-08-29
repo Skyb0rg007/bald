@@ -1,4 +1,6 @@
-use bald_script_expr::{Assign, AssignId, BinOp, ConstEnv, ConstantKind, Expr, eval};
+use bald_script_expr::{
+    Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
+};
 use bald_script_parse_state::{Parser, section_flag};
 use bald_script_sections::{DataCommand, Fill, InputSpec, SecCommand, SortKind};
 use bald_version_script::Pattern;
@@ -78,7 +80,11 @@ impl<'a> ExprParser for Parser<'a> {
                     "LONG" => 4,
                     _ => 8,
                 };
-                return Ok(SecCommand::Data(DataCommand { id, size, expr }));
+                return Ok(SecCommand::Data(DataCommand {
+                    id: DataCommandId::from_u32(id),
+                    size,
+                    expr,
+                }));
             }
             "FILL" => {
                 self.expect("(")?;
