@@ -1,18 +1,26 @@
 use anyhow::{Context, Result};
 use bald_input_types as input;
-use bald_layout_types as layout;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_types::Placement;
 use bald_resolve_extract::{WhyExtract, WhyReferrer};
 use bald_resolve_types::{Definition, Resolution};
+
+#[derive(Clone, Copy)]
+pub struct MapLayout<'a, 'link> {
+    pub order: &'a [OutputSectionId],
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+}
 
 pub fn render_map(
     files: &[input::FileRef],
     resolution: &Resolution,
-    layout: &layout::Layout,
+    layout: MapLayout<'_, '_>,
 ) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
-    for &i in &layout.order {
+    for &i in layout.order {
         let osec = &layout.outsecs[i.index()];
         let name = String::from_utf8_lossy(&osec.name);
         let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
