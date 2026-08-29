@@ -161,6 +161,45 @@ where
     }
 }
 
+struct BuildOptions<'a> {
+    bin_core: bald_layout_bin_core::BinOptions<'a>,
+    bin_finish: bald_layout_bin::BinFinishOptions<'a>,
+    scan: bald_layout_dyn_scan::ScanOptions<'a>,
+    dynamic: bald_layout_dyn::DynamicOptions<'a>,
+    assign: bald_layout_assign::AssignOptions<'a>,
+    eh_frame_hdr: bool,
+}
+
+fn build_options<'a, 'opts>(opts: &'a Options<'opts>) -> BuildOptions<'a>
+where
+    'opts: 'a,
+{
+    let scan = bald_layout_dyn_scan::ScanOptions {
+        arch: opts.arch,
+        pie: opts.pie,
+        prepare: bald_layout_dyn_scan::ScanPrepareOptions {
+            shared: opts.shared,
+            export_dynamic: opts.export_dynamic,
+            version_script: opts.version_script,
+            dynamic_list: opts.dynamic_list,
+            dynamic_list_symbolic: opts.dynamic_list_symbolic,
+            dynamic_data: opts.dynamic_data,
+            no_undefined_version: opts.no_undefined_version,
+            bsymbolic: opts.bsymbolic,
+            exclude_libs: opts.exclude_libs,
+            excluded_lto_symbols: opts.excluded_lto_symbols,
+        },
+    };
+    BuildOptions {
+        bin_core: bin_options(opts),
+        bin_finish: bin_finish_options(opts),
+        scan,
+        dynamic: dynamic_options(opts, scan),
+        assign: assign_options(opts),
+        eh_frame_hdr: opts.eh_frame_hdr,
+    }
+}
+
 fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
     relax::RelaxLayout {
         outsecs: &layout.outsecs,
@@ -184,6 +223,53 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub folds: &'a [SectionFold],
 }
 
+#[derive(Clone, Copy)]
+struct BuildInputs<'a, 'link> {
+    storage: &'link LinkStorage,
+    output_transaction: &'a bald_output_io::OutputTransaction,
+    files: &'a [FileRef<'link>],
+    dsos: &'a [bald_dynamic::SharedObject<'link>],
+    discarded: &'a [Option<Vec<bool>>],
+    merge_roots: Option<&'a [MergeRoot]>,
+    folds: &'a [SectionFold],
+}
+
+#[derive(Clone, Copy)]
+struct RetryOptions {
+    arch: Arch,
+    relax: bool,
+    aarch64_branch_range: i64,
+}
+
+struct LayoutPlan<'a, 'link> {
+    build_inputs: BuildInputs<'a, 'link>,
+    build_options: BuildOptions<'a>,
+    retry: RetryOptions,
+}
+
+fn layout_plan<'a, 'opts, 'link>(inputs: LayoutInputs<'a, 'opts, 'link>) -> LayoutPlan<'a, 'link>
+where
+    'opts: 'a,
+{
+    LayoutPlan {
+        build_inputs: BuildInputs {
+            storage: inputs.storage,
+            output_transaction: inputs.output_transaction,
+            files: inputs.files,
+            dsos: inputs.dsos,
+            discarded: inputs.discarded,
+            merge_roots: inputs.merge_roots,
+            folds: inputs.folds,
+        },
+        build_options: build_options(inputs.options),
+        retry: RetryOptions {
+            arch: inputs.options.arch,
+            relax: inputs.options.relax,
+            aarch64_branch_range: inputs.options.aarch64_branch_range,
+        },
+    }
+}
+
 /// Layout entry. When `-z pack-relative-relocs` is set, relative dynamic
 /// relocations pack into `.relr.dyn` — whose encoded size depends on the
 /// addresses it encodes, which its own size shifts (it precedes every
@@ -201,20 +287,17 @@ pub fn compute<'link>(
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
 ) -> Result<Layout<'link>> {
-    let l0 = compute_inner(diagnostics, cache, &inputs, resolution, pre, 0)?;
-    let LayoutInputs {
-        files,
-        options: opts,
-        ..
-    } = inputs;
+    let pack_relative_relocs = inputs.options.pack_relative_relocs;
+    let plan = layout_plan(inputs);
+    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, 0)?;
     let Some(dynamic) = &l0.dynamic else {
         return Ok(l0);
     };
-    if !opts.pack_relative_relocs || dynamic.relr_dyn_sec.is_none() {
+    if !pack_relative_relocs || dynamic.relr_dyn_sec.is_none() {
         return Ok(l0);
     }
     let mut addrs = bald_reloc::relr_addresses(
-        files,
+        plan.build_inputs.files,
         resolution,
         bald_reloc::RelrLayout {
             outsecs: &l0.outsecs,
@@ -230,22 +313,19 @@ pub fn compute<'link>(
     let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
-    compute_inner(diagnostics, cache, &inputs, resolution, None, relr_bytes)
+    compute_inner(diagnostics, cache, &plan, resolution, None, relr_bytes)
 }
 
 fn compute_inner<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'link>,
-    inputs: &LayoutInputs<'_, '_, 'link>,
+    plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
-    let LayoutInputs {
-        files,
-        options: opts,
-        ..
-    } = *inputs;
+    let files = plan.build_inputs.files;
+    let retry = plan.retry;
     // Fast path: lay out once, with no relaxation or range-extension thunks.
     // The vast majority of links (and every x86-64 link) end here. Only this
     // first pass may consume precomputed layout work (built concurrently
@@ -254,19 +334,21 @@ fn compute_inner<'link>(
     let layout = build(
         diagnostics,
         cache,
-        inputs,
+        &plan.build_inputs,
+        &plan.build_options,
         resolution,
         None,
         &empty,
         pre,
         relr_size_hint,
     )?;
-    if opts.arch == Arch::Riscv64 {
-        return match opts.relax {
+    if retry.arch == Arch::Riscv64 {
+        return match retry.relax {
             true => relax_layout(
                 diagnostics,
                 cache,
-                inputs,
+                &plan.build_inputs,
+                &plan.build_options,
                 resolution,
                 layout,
                 relr_size_hint,
@@ -274,10 +356,10 @@ fn compute_inner<'link>(
             false => Ok(layout),
         };
     }
-    if opts.arch != Arch::Aarch64 {
+    if retry.arch != Arch::Aarch64 {
         return Ok(layout);
     }
-    let range = opts.aarch64_branch_range;
+    let range = retry.aarch64_branch_range;
     if veneer::scan(
         files,
         veneer::VeneerLayout {
@@ -314,7 +396,8 @@ fn compute_inner<'link>(
         let mut layout = build(
             diagnostics,
             cache,
-            inputs,
+            &plan.build_inputs,
+            &plan.build_options,
             resolution,
             Some(&islands),
             &empty,
@@ -364,17 +447,16 @@ fn compute_inner<'link>(
 fn relax_layout<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'link>,
-    inputs: &LayoutInputs<'_, '_, 'link>,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     unrelaxed: Layout<'link>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
     // ICF folding is not supported on RISC-V; keep re-layout passes explicitly
     // fold-free rather than relying on the caller's current architecture gate.
-    let inputs = LayoutInputs {
-        folds: &[],
-        ..*inputs
-    };
+    let mut inputs = *inputs;
+    inputs.folds = &[];
     let files = inputs.files;
     let mut dels = relax::plan(files, relax_state(&unrelaxed))?;
     if dels.is_empty() {
@@ -386,6 +468,7 @@ fn relax_layout<'link>(
             diagnostics,
             cache,
             &inputs,
+            options,
             resolution,
             None,
             &dels,
@@ -410,6 +493,7 @@ fn relax_layout<'link>(
         diagnostics,
         cache,
         &inputs,
+        options,
         resolution,
         None,
         &dels,
@@ -428,23 +512,29 @@ fn relax_layout<'link>(
 fn build<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRef<'link>,
-    inputs: &LayoutInputs<'_, '_, 'link>,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
-    let LayoutInputs {
+    let BuildInputs {
         storage,
         output_transaction,
         files,
         dsos,
         discarded,
-        options: opts,
         merge_roots,
         folds,
     } = *inputs;
+    let bin_core = options.bin_core;
+    let bin_finish = options.bin_finish;
+    let scan_options = options.scan;
+    let dynamic_options = options.dynamic;
+    let assign_options = options.assign;
+    let eh_frame_hdr = options.eh_frame_hdr;
     let bin_inputs = bald_layout_bin::BinInputs {
         storage,
         output_transaction,
@@ -452,29 +542,11 @@ fn build<'link>(
         cache,
         files,
         resolution,
-        core_options: bin_options(opts),
-        finish_options: bin_finish_options(opts),
+        core_options: bin_core,
+        finish_options: bin_finish,
         deletions,
         merge_roots,
     };
-    let bin_options = bin_options(opts);
-    let scan_options = bald_layout_dyn_scan::ScanOptions {
-        arch: opts.arch,
-        pie: opts.pie,
-        prepare: bald_layout_dyn_scan::ScanPrepareOptions {
-            shared: opts.shared,
-            export_dynamic: opts.export_dynamic,
-            version_script: opts.version_script,
-            dynamic_list: opts.dynamic_list,
-            dynamic_list_symbolic: opts.dynamic_list_symbolic,
-            dynamic_data: opts.dynamic_data,
-            no_undefined_version: opts.no_undefined_version,
-            bsymbolic: opts.bsymbolic,
-            exclude_libs: opts.exclude_libs,
-            excluded_lto_symbols: opts.excluded_lto_symbols,
-        },
-    };
-    let dynamic_options = dynamic_options(opts, scan_options);
     // The relocation scan reads only each placement's `out_sec` and the
     // output sections' flags — binning's serial tail (ctor re-sort, merge
     // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
@@ -497,21 +569,14 @@ fn build<'link>(
                         cache,
                         files,
                         discarded,
-                        bin_options,
+                        bin_core,
                         deletions,
                         Some(p),
                         prescan,
                     )
                 }
                 None => bald_layout_bin_core::bin_core(
-                    storage,
-                    cache,
-                    files,
-                    discarded,
-                    bin_options,
-                    deletions,
-                    None,
-                    None,
+                    storage, cache, files, discarded, bin_core, deletions, None, None,
                 ),
             },
             || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),
@@ -587,7 +652,7 @@ fn build<'link>(
         // segment that points at it, leaving .eh_frame itself in place: an
         // image that supplies its own unwinder does not need the index, and
         // the phdr count below is keyed on the same Option.
-        if opts.eh_frame_hdr {
+        if eh_frame_hdr {
             let hdr = bin
                 .outsecs
                 .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
@@ -616,7 +681,7 @@ fn build<'link>(
             storage,
             diagnostics,
             files,
-            options: assign_options(opts),
+            options: assign_options,
             deletions,
             folds,
             incremental_recording: bald_input_cache_state::incremental_enabled(cache),
