@@ -11,20 +11,22 @@ use std::path::Path;
 use bald_macho_commands::out_sec_number;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_finish::{
-    FinishConfig, FinishContext, FinishFixups, FinishImage, FinishInput, finish,
+    FinishConfig, FinishContext, FinishDynamic, FinishFixups, FinishImage, FinishInput, FinishLink,
+    FinishPolicies, finish,
 };
+use bald_macho_finish_emit::{EmitCommandOptions, EmitOptions, EmitSymbolOptions};
 use bald_macho_input::{MachoDylib, MachoObject};
-use bald_macho_layout::{ImageLayout, LayoutRequest, layout as layout_image};
-use bald_macho_prepare::{Prepared, prepare};
+use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout as layout_image};
+use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
 use bald_macho_core::{
     Arch, Def, Imports, MachoOpts, OutSec, align_up, write_objc_stub, write_stub, write32,
 };
 use bald_macho_reloc_target::final_addr;
 
-use addresses::AddressRequest;
+use addresses::{AddressImage, AddressImports, AddressOptions, AddressRequest, AddressSymbols};
 use bald_macho_link_synthetics::SyntheticRequest;
-use image::{BuiltImage, ImageRequest};
+use image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 
 pub struct LinkedImage {
     pub image: Vec<u8>,
@@ -63,7 +65,22 @@ pub fn link(
         commons,
         alias_common_targets,
         weak_imports,
-    } = prepare(opts, objects, dylibs, weak_dylibs, phase)?;
+    } = prepare(
+        PrepareOptions {
+            kind: opts.kind,
+            entry: opts.entry,
+            order_file: opts.order_file,
+            icf: opts.icf,
+            dead_strip: opts.dead_strip,
+            undefined_dynamic: opts.undefined_dynamic,
+            aliases: opts.aliases,
+            init: opts.init,
+        },
+        objects,
+        dylibs,
+        weak_dylibs,
+        phase,
+    )?;
     let mut globals = globals;
     let Discovery {
         stub_names,
@@ -91,7 +108,8 @@ pub fn link(
         flat_ok,
     });
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
-        opts,
+        sectcreate: opts.sectcreate,
+        has_init: opts.init.is_some(),
         out_secs: &mut out_secs,
         names: &names,
         tlvp_names: &tlvp_names,
@@ -121,7 +139,15 @@ pub fn link(
         linkedit_fileoff,
     } = layout_image(LayoutRequest {
         output,
-        opts,
+        options: LayoutOptions {
+            sectalign: opts.sectalign,
+            install_name: opts.install_name,
+            chained_fixups: opts.chained_fixups,
+            rpaths: opts.rpaths,
+            headerpad: opts.headerpad,
+            headerpad_max: opts.headerpad_max,
+            segprot: opts.segprot,
+        },
         objects: &objects,
         dylibs: &dylibs,
         out_secs: &mut out_secs,
@@ -134,24 +160,31 @@ pub fn link(
         has_dyld,
     });
     let addresses = addresses::resolve(AddressRequest {
-        opts,
-        dylib,
-        out_secs: &out_secs,
-        placements: &placements,
-        objects: &objects,
-        text_out: &text_out,
-        data_out: &data_out,
-        synthetic: &synthetic,
-        names: &names,
-        stub_names: &stub_names,
-        objc_stub_names: &objc_stub_names,
-        got_names: &got_names,
-        local_got_names: &local_got_names,
-        tlvp_names: &tlvp_names,
-        stub_size,
-        import_all,
-        alias_common_targets,
-        globals: &mut globals,
+        options: AddressOptions {
+            dylib,
+            entry: opts.entry,
+            stub_size,
+        },
+        image: AddressImage {
+            out_secs: &out_secs,
+            placements: &placements,
+            objects: &objects,
+            synthetic: &synthetic,
+        },
+        imports: AddressImports {
+            stub_names: &stub_names,
+            objc_stub_names: &objc_stub_names,
+            got_names: &got_names,
+            local_got_names: &local_got_names,
+            tlvp_names: &tlvp_names,
+            all: import_all,
+        },
+        symbols: AddressSymbols {
+            names: &names,
+            alias_common_targets,
+            globals: &mut globals,
+        },
+        section_order: (&text_out, &data_out),
     })?;
     let BuiltImage {
         output: image,
@@ -164,26 +197,33 @@ pub fn link(
         tlvp_rebases,
         tlvp_imports,
     } = image::build(ImageRequest {
-        arch,
-        page,
-        base,
-        opts,
-        objects: &objects,
-        placements: &placements,
-        names: &names,
-        globals: &globals,
-        import_ordinal: &import_ordinal,
-        flat_ok,
-        synthetic: &synthetic,
-        stub_names: &stub_names,
-        objc_stub_names: &objc_stub_names,
-        got_names: &got_names,
-        local_got_names: &local_got_names,
-        local_got_def: &local_got_def,
-        tlvp_names: &tlvp_names,
-        tlvp_local: &tlvp_local,
-        stub_size,
-        linkedit_fileoff,
+        options: ImageOptions {
+            arch,
+            page,
+            base,
+            init: opts.init,
+            sectcreate: opts.sectcreate,
+            stub_size,
+            linkedit_fileoff,
+            flat_ok,
+        },
+        link: ImageLink {
+            objects: &objects,
+            placements: &placements,
+            names: &names,
+            globals: &globals,
+            import_ordinal: &import_ordinal,
+        },
+        synthetics: ImageSynthetics {
+            synthetic: &synthetic,
+            stub_names: &stub_names,
+            objc_stub_names: &objc_stub_names,
+            got_names: &got_names,
+            local_got_names: &local_got_names,
+            local_got_def: &local_got_def,
+            tlvp_names: &tlvp_names,
+            tlvp_local: &tlvp_local,
+        },
         out_secs,
         addresses,
     })?;
@@ -191,22 +231,45 @@ pub fn link(
     let emitted = finish(FinishInput {
         context: FinishContext {
             output,
-            opts,
             phase,
-            names: &names,
-            object_names: &object_names,
-            objects: &objects,
-            dylibs: &dylibs,
-            placements: &placements,
-            folds: &folds,
-            globals: &globals,
-            import_ordinal: &import_ordinal,
-            weak_imports: &weak_imports,
-            local_got_names: &local_got_names,
-            tlvp_names: &tlvp_names,
-            pers_idx: &pers_idx,
-            stub_names: &stub_names,
-            got_names: &got_names,
+            link: FinishLink {
+                objects: &objects,
+                placements: &placements,
+                folds: &folds,
+                names: &names,
+                object_names: &object_names,
+                globals: &globals,
+            },
+            dynamic: FinishDynamic {
+                dylibs: &dylibs,
+                import_ordinal: &import_ordinal,
+                weak_imports: &weak_imports,
+                local_got_names: &local_got_names,
+                tlvp_names: &tlvp_names,
+                pers_idx: &pers_idx,
+                stub_names: &stub_names,
+                got_names: &got_names,
+            },
+            policies: FinishPolicies {
+                optimize_hints: opts.optimize_hints,
+                emit: EmitOptions {
+                    symbols: EmitSymbolOptions {
+                        discard_locals: opts.discard_locals,
+                        debug_map: !opts.strip_debug,
+                        exported: opts.exported_symbols,
+                        unexported: opts.unexported_symbols,
+                        aliases: opts.aliases,
+                    },
+                    commands: EmitCommandOptions {
+                        flat_namespace: opts.flat_namespace,
+                        compatibility_version: opts.compatibility_version,
+                        current_version: opts.current_version,
+                        platform_version: opts.platform_version,
+                        rpaths: opts.rpaths,
+                    },
+                    map: opts.emit_map,
+                },
+            },
         },
         config: FinishConfig {
             arch,

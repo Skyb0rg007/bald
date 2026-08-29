@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use bald_macho::N_WEAK_REF;
-use bald_macho_core::{Def, MachoOpts};
+use bald_macho_core::Def;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -13,7 +13,7 @@ pub struct Plan {
 }
 
 pub struct ResolveInputs<'a> {
-    pub opts: &'a MachoOpts<'a>,
+    pub aliases: &'a [(String, String)],
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
     pub dylib: bool,
@@ -25,7 +25,7 @@ pub struct ResolveInputs<'a> {
 
 pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
     let ResolveInputs {
-        opts,
+        aliases,
         objects,
         base,
         dylib,
@@ -45,7 +45,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
     });
     globals.entry(header).or_insert(Def::Common { addr: base });
     let commons = common_symbols(objects, &globals, object_names);
-    let alias_common_targets = resolve_aliases(opts, &commons, &mut globals, names)?;
+    let alias_common_targets = resolve_aliases(aliases, &commons, &mut globals, names)?;
     let weak_imports = weak_imports(objects, weak_dylibs, import_ordinal, object_names);
     Ok(Plan {
         globals,
@@ -115,14 +115,14 @@ fn common_symbols(
 }
 
 fn resolve_aliases(
-    opts: &MachoOpts<'_>,
+    aliases: &[(String, String)],
     commons: &FxHashMap<NameId, (u64, u32)>,
     globals: &mut FxHashMap<NameId, Def>,
     names: &mut NameTable,
 ) -> Result<FxHashMap<NameId, NameId>> {
     let mut common_targets = FxHashMap::default();
     let mut alias_names = FxHashSet::default();
-    for (_, alias) in opts.aliases {
+    for (_, alias) in aliases {
         let alias_id = names.intern(alias.as_bytes());
         if !alias_names.insert(alias_id)
             || globals.contains_key(&alias_id)
@@ -131,8 +131,7 @@ fn resolve_aliases(
             bail!("duplicate symbol: {alias}");
         }
     }
-    let mut pending: Vec<_> = opts
-        .aliases
+    let mut pending: Vec<_> = aliases
         .iter()
         .map(|(real, alias)| (real.as_str(), alias.as_str()))
         .collect();

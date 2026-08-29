@@ -1790,6 +1790,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-discover",
  "bald-macho-finish",
+ "bald-macho-finish-emit",
  "bald-macho-input",
  "bald-macho-layout",
  "bald-macho-link-synthetics",

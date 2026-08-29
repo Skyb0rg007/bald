@@ -1,12 +1,12 @@
 //! Final Mach-O image orchestration.
 
 use anyhow::Result;
-use bald_macho_core::{Arch, Def, Imports, MachoOpts, MachoPlacements, OutSec, SegOut};
+use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, SegOut};
 use bald_macho_finish_dyld::{
     DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, build as build_dyld,
 };
 use bald_macho_finish_emit::{
-    EmitConfig, EmitContext, EmitImage, EmitInput, EmitOutput, EmitSymbols, emit,
+    EmitConfig, EmitContext, EmitImage, EmitInput, EmitOptions, EmitOutput, EmitSymbols, emit,
 };
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
 use bald_macho_input::{MachoDylib, MachoObject};
@@ -23,15 +23,23 @@ pub struct FinishInput<'a> {
 
 pub struct FinishContext<'a> {
     pub output: &'a Path,
-    pub opts: &'a MachoOpts<'a>,
     pub phase: &'a mut dyn FnMut(&str),
+    pub link: FinishLink<'a>,
+    pub dynamic: FinishDynamic<'a>,
+    pub policies: FinishPolicies<'a>,
+}
+
+pub struct FinishLink<'a> {
     pub objects: &'a [MachoObject<'a>],
-    pub dylibs: &'a [MachoDylib],
     pub placements: &'a MachoPlacements,
     pub folds: &'a bald_macho_atoms::Folds,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
+}
+
+pub struct FinishDynamic<'a> {
+    pub dylibs: &'a [MachoDylib],
     pub import_ordinal: &'a FxHashMap<NameId, i64>,
     pub weak_imports: &'a FxHashSet<NameId>,
     pub local_got_names: &'a [NameId],
@@ -39,6 +47,11 @@ pub struct FinishContext<'a> {
     pub pers_idx: &'a FxHashMap<NameId, usize>,
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
+}
+
+pub struct FinishPolicies<'a> {
+    pub optimize_hints: bool,
+    pub emit: EmitOptions<'a>,
 }
 
 pub struct FinishConfig {
@@ -98,25 +111,25 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     relocate(RelocateInput {
         output: &mut image.out,
         sections: &image.out_secs,
-        placements: context.placements,
-        objects: context.objects,
-        folds: context.folds,
-        object_names: context.object_names,
-        globals: context.globals,
+        placements: context.link.placements,
+        objects: context.link.objects,
+        folds: context.link.folds,
+        object_names: context.link.object_names,
+        globals: context.link.globals,
         imports: &fixups.imports,
         arch: config.arch,
-        optimize_hints: context.opts.optimize_hints,
+        optimize_hints: context.policies.optimize_hints,
     })?;
     (context.phase)("macho-relocate");
 
     write_unwind(UnwindInput {
         output: &mut image.out,
         sections: &image.out_secs,
-        placements: context.placements,
-        objects: context.objects,
+        placements: context.link.placements,
+        objects: context.link.objects,
         imports: &fixups.imports,
-        object_names: context.object_names,
-        personality_indices: context.pers_idx,
+        object_names: context.link.object_names,
+        personality_indices: context.dynamic.pers_idx,
         unwind_section: fixups.unwind_sec,
         base: config.base,
     })?;
@@ -124,13 +137,13 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
 
     let dyld = build_dyld(DyldInput {
         context: DyldContext {
-            objects: context.objects,
-            placements: context.placements,
-            names: context.names,
-            object_names: context.object_names,
-            globals: context.globals,
-            import_ordinals: context.import_ordinal,
-            weak_imports: context.weak_imports,
+            objects: context.link.objects,
+            placements: context.link.placements,
+            names: context.link.names,
+            object_names: context.link.object_names,
+            globals: context.link.globals,
+            import_ordinals: context.dynamic.import_ordinal,
+            weak_imports: context.dynamic.weak_imports,
         },
         image: DyldImage {
             output: &mut image.out,
@@ -149,7 +162,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             local_got_rebases: &fixups.local_got_rebases,
             tlvp_rebases: &fixups.tlvp_rebases,
             tlvp_imports: &fixups.tlvp_imports,
-            got_names: context.got_names,
+            got_names: context.dynamic.got_names,
             got_addr: fixups.got_addr,
             tlvp_addr: fixups.tlvp_addr,
         },
@@ -159,9 +172,9 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             has_dyld: config.has_dyld,
             chained: config.chained,
             arm64e: config.arm64e,
-            aliases: context.opts.aliases,
-            exported_symbols: context.opts.exported_symbols,
-            unexported_symbols: context.opts.unexported_symbols,
+            aliases: context.policies.emit.symbols.aliases,
+            exported_symbols: context.policies.emit.symbols.exported,
+            unexported_symbols: context.policies.emit.symbols.unexported,
         },
     })?;
     (context.phase)("macho-blobs");
@@ -170,22 +183,22 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         EmitInput {
             context: EmitContext {
                 output: context.output,
-                options: context.opts,
-                objects: context.objects,
-                dylibs: context.dylibs,
-                placements: context.placements,
-                names: context.names,
-                object_names: context.object_names,
-                globals: context.globals,
+                options: context.policies.emit,
+                objects: context.link.objects,
+                dylibs: context.dynamic.dylibs,
+                placements: context.link.placements,
+                names: context.link.names,
+                object_names: context.link.object_names,
+                globals: context.link.globals,
             },
             symbols: EmitSymbols {
                 dyld,
                 common: &fixups.common_syms,
-                local_got_names: context.local_got_names,
-                tlvp_names: context.tlvp_names,
+                local_got_names: context.dynamic.local_got_names,
+                tlvp_names: context.dynamic.tlvp_names,
                 tlvp_imports: &fixups.tlvp_imports,
-                stub_names: context.stub_names,
-                got_names: context.got_names,
+                stub_names: context.dynamic.stub_names,
+                got_names: context.dynamic.got_names,
                 tlvp_section: fixups.tlvp_sec,
                 stubs_section: fixups.stubs_sec,
                 got_section: fixups.got_sec,

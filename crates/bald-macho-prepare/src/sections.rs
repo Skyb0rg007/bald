@@ -1,5 +1,5 @@
 use bald_macho_atoms::{AtomId, Folds};
-use bald_macho_core::{MachoOpts, MachoPlacements, OutSec, Placement, align_up};
+use bald_macho_core::{MachoPlacements, OutSec, Placement, align_up};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
 use rustc_hash::FxHashMap;
@@ -10,12 +10,12 @@ pub struct Plan {
 }
 
 pub fn merge(
-    opts: &MachoOpts<'_>,
+    order_file: Option<&[String]>,
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
 ) -> Plan {
-    let visit = visit_order(opts, objects);
+    let visit = visit_order(order_file, objects);
     let mut output = Vec::new();
     let mut output_index = FxHashMap::default();
     let mut placements =
@@ -78,7 +78,7 @@ fn should_skip(
         || live.is_some_and(|sections| !sections[atom.object().index()][atom.section().index()])
 }
 
-fn visit_order(opts: &MachoOpts<'_>, objects: &[MachoObject]) -> Vec<AtomId> {
+fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<AtomId> {
     let default = || {
         objects
             .iter()
@@ -88,7 +88,7 @@ fn visit_order(opts: &MachoOpts<'_>, objects: &[MachoObject]) -> Vec<AtomId> {
             })
             .collect()
     };
-    let Some(order) = opts.order_file else {
+    let Some(order) = order_file else {
         return default();
     };
     let rank: FxHashMap<&[u8], usize> = order

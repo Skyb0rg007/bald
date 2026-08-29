@@ -4,7 +4,7 @@ use bald_macho::{
 };
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
-    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, MachoOpts, OutSec, SYMTAB_CMD_SIZE, SegOut,
+    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, SYMTAB_CMD_SIZE, SegOut,
     X86_THREAD_STATE64_COUNT, align_u32, align_up, rpaths_size, seg_rank,
 };
 use bald_macho_input::{MachoDylib, MachoObject};
@@ -26,9 +26,20 @@ pub struct ImageLayout {
     pub linkedit_fileoff: u64,
 }
 
-pub struct LayoutRequest<'a, 'opts> {
+#[derive(Clone, Copy)]
+pub struct LayoutOptions<'a> {
+    pub sectalign: &'a [(String, String, u32)],
+    pub install_name: Option<&'a str>,
+    pub chained_fixups: bool,
+    pub rpaths: &'a [String],
+    pub headerpad: Option<u64>,
+    pub headerpad_max: bool,
+    pub segprot: &'a [(String, i32, i32)],
+}
+
+pub struct LayoutRequest<'a> {
     pub output: &'a Path,
-    pub opts: &'a MachoOpts<'opts>,
+    pub options: LayoutOptions<'a>,
     pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub out_secs: &'a mut [OutSec],
@@ -41,10 +52,10 @@ pub struct LayoutRequest<'a, 'opts> {
     pub has_dyld: bool,
 }
 
-pub fn layout(request: LayoutRequest<'_, '_>) -> ImageLayout {
+pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
     let LayoutRequest {
         output,
-        opts,
+        options: opts,
         objects,
         dylibs,
         out_secs,

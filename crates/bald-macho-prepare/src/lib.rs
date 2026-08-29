@@ -4,7 +4,7 @@ mod sections;
 mod symbols;
 
 use anyhow::Result;
-use bald_macho_core::{Arch, Def, MachoOpts, OutSec, OutputKind, TEXT_BASE, validate_architecture};
+use bald_macho_core::{Arch, Def, OutSec, OutputKind, TEXT_BASE, validate_architecture};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -35,8 +35,20 @@ pub struct Prepared<'link> {
     pub weak_imports: FxHashSet<NameId>,
 }
 
+#[derive(Clone, Copy)]
+pub struct PrepareOptions<'a> {
+    pub kind: OutputKind,
+    pub entry: &'a str,
+    pub order_file: Option<&'a [String]>,
+    pub icf: bald_macho_atoms::IcfMode,
+    pub dead_strip: bool,
+    pub undefined_dynamic: bool,
+    pub aliases: &'a [(String, String)],
+    pub init: Option<&'a str>,
+}
+
 pub fn prepare<'link>(
-    opts: &MachoOpts<'_>,
+    opts: PrepareOptions<'_>,
     mut objects: Vec<MachoObject<'link>>,
     dylibs: Vec<MachoDylib>,
     weak_dylibs: &[bool],
@@ -75,12 +87,22 @@ pub fn prepare<'link>(
     });
     let dylib_plan = dylibs::plan(dylibs, weak_dylibs, &mut names);
 
-    let atoms::Plan { folds, live } = atoms::plan(opts, &mut objects, dylib);
+    let atoms::Plan { folds, live } = atoms::plan(
+        atoms::AtomOptions {
+            icf: opts.icf,
+            dead_strip: opts.dead_strip,
+            entry: opts.entry,
+            init: opts.init,
+            aliases: opts.aliases,
+        },
+        &mut objects,
+        dylib,
+    );
     phase("macho-icf");
     let sections::Plan {
         output: out_secs,
         placements,
-    } = sections::merge(opts, &objects, &folds, live.as_ref());
+    } = sections::merge(opts.order_file, &objects, &folds, live.as_ref());
     phase("macho-merge");
     let symbols::Plan {
         globals,
@@ -88,7 +110,7 @@ pub fn prepare<'link>(
         alias_common_targets,
         weak_imports,
     } = symbols::resolve(symbols::ResolveInputs {
-        opts,
+        aliases: opts.aliases,
         objects: &objects,
         base,
         dylib,

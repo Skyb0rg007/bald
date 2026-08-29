@@ -5,7 +5,7 @@ use bald_macho::INDIRECT_SYMBOL_LOCAL;
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
-use bald_macho_core::{Arch, Def, MachoOpts, MachoPlacements, OutSec, SegOut, align_up};
+use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest};
@@ -17,13 +17,38 @@ use std::path::Path;
 
 pub struct EmitContext<'a> {
     pub output: &'a Path,
-    pub options: &'a MachoOpts<'a>,
+    pub options: EmitOptions<'a>,
     pub objects: &'a [MachoObject<'a>],
     pub dylibs: &'a [MachoDylib],
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
+}
+
+#[derive(Clone, Copy)]
+pub struct EmitOptions<'a> {
+    pub symbols: EmitSymbolOptions<'a>,
+    pub commands: EmitCommandOptions<'a>,
+    pub map: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct EmitSymbolOptions<'a> {
+    pub discard_locals: bool,
+    pub debug_map: bool,
+    pub exported: Option<&'a [String]>,
+    pub unexported: Option<&'a [String]>,
+    pub aliases: &'a [(String, String)],
+}
+
+#[derive(Clone, Copy)]
+pub struct EmitCommandOptions<'a> {
+    pub flat_namespace: bool,
+    pub compatibility_version: Option<u32>,
+    pub current_version: Option<u32>,
+    pub platform_version: (u32, u32, u32),
+    pub rpaths: &'a [String],
 }
 
 pub struct EmitSymbols<'a> {
@@ -163,14 +188,14 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
         globals,
         dylib,
         base,
-        discard_locals: options.discard_locals,
-        debug_map: !options.strip_debug,
-        exported: options.exported_symbols,
-        unexported: options.unexported_symbols,
-        aliases: options.aliases,
+        discard_locals: options.symbols.discard_locals,
+        debug_map: options.symbols.debug_map,
+        exported: options.symbols.exported,
+        unexported: options.symbols.unexported,
+        aliases: options.symbols.aliases,
     })?;
 
-    let map = options.emit_map.then(|| {
+    let map = options.map.then(|| {
         render_map(&MapInputs {
             output,
             arch,
@@ -240,10 +265,10 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
     let linkedit_vmaddr = data_vmaddr + data_vmsize;
     let commands = CommandInputs {
         header: CommandHeader {
-            flat_namespace: options.flat_namespace,
-            compatibility_version: options.compatibility_version,
-            current_version: options.current_version,
-            platform_version: options.platform_version,
+            flat_namespace: options.commands.flat_namespace,
+            compatibility_version: options.commands.compatibility_version,
+            current_version: options.commands.current_version,
+            platform_version: options.commands.platform_version,
             dylib,
             dynamic_exe: dynamic_executable,
             install_name: &install_name,
@@ -257,7 +282,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
                 .iter()
                 .map(|dylib| (dylib.compatibility_version, dylib.current_version))
                 .collect(),
-            rpaths: options.rpaths.to_vec(),
+            rpaths: options.commands.rpaths.to_vec(),
             chained,
             cputype: arch.cputype(),
             cpusubtype: arch.cpusubtype(),

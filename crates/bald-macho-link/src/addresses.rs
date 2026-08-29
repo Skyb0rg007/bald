@@ -1,27 +1,40 @@
-use super::{
-    Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Result, final_addr, out_sec_number,
-};
+use super::{Def, FxHashMap, Imports, MachoObject, OutSec, Result, final_addr, out_sec_number};
 
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
 pub(super) struct AddressRequest<'a> {
-    pub opts: &'a MachoOpts<'a>,
+    pub options: AddressOptions<'a>,
+    pub image: AddressImage<'a>,
+    pub imports: AddressImports<'a>,
+    pub symbols: AddressSymbols<'a>,
+    pub section_order: (&'a [usize], &'a [usize]),
+}
+
+pub(super) struct AddressOptions<'a> {
     pub dylib: bool,
+    pub entry: &'a str,
+    pub stub_size: usize,
+}
+
+pub(super) struct AddressImage<'a> {
     pub out_secs: &'a [OutSec],
     pub placements: &'a bald_macho_core::MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
-    pub text_out: &'a [usize],
-    pub data_out: &'a [usize],
     pub synthetic: &'a SyntheticSections,
-    pub names: &'a NameTable,
+}
+
+pub(super) struct AddressImports<'a> {
     pub stub_names: &'a [NameId],
     pub objc_stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
-    pub stub_size: usize,
-    pub import_all: rustc_hash::FxHashSet<NameId>,
+    pub all: rustc_hash::FxHashSet<NameId>,
+}
+
+pub(super) struct AddressSymbols<'a> {
+    pub names: &'a NameTable,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub globals: &'a mut FxHashMap<NameId, Def>,
 }
@@ -39,24 +52,35 @@ pub(super) struct ResolvedAddresses {
 
 pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let AddressRequest {
-        opts,
-        dylib,
-        out_secs,
-        placements,
-        objects,
-        text_out,
-        data_out,
-        synthetic,
-        names,
-        stub_names,
-        objc_stub_names,
-        got_names,
-        local_got_names,
-        tlvp_names,
-        stub_size,
-        import_all,
-        alias_common_targets,
-        globals,
+        options:
+            AddressOptions {
+                dylib,
+                entry,
+                stub_size,
+            },
+        image:
+            AddressImage {
+                out_secs,
+                placements,
+                objects,
+                synthetic,
+            },
+        imports:
+            AddressImports {
+                stub_names,
+                objc_stub_names,
+                got_names,
+                local_got_names,
+                tlvp_names,
+                all: import_all,
+            },
+        symbols:
+            AddressSymbols {
+                names,
+                alias_common_targets,
+                globals,
+            },
+        section_order: (text_out, data_out),
     } = request;
     let stubs = synthetic
         .stubs
@@ -116,9 +140,9 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
         0
     } else {
         let candidates = [
-            format!("_{}", opts.entry),
+            format!("_{entry}"),
             "_main".to_string(),
-            opts.entry.to_string(),
+            entry.to_string(),
             "main".to_string(),
         ];
         let definition = candidates
@@ -129,7 +153,7 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
                     .and_then(|name| globals.get(&name))
             })
             .copied()
-            .ok_or_else(|| anyhow::anyhow!("entry symbol `{}` (or _main) not found", opts.entry))?;
+            .ok_or_else(|| anyhow::anyhow!("entry symbol `{entry}` (or _main) not found"))?;
         final_addr(out_secs, placements, objects, definition)
     };
     Ok(ResolvedAddresses {

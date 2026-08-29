@@ -6,13 +6,14 @@ use bald_macho::{
     S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
     S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
-use bald_macho_core::{MachoOpts, OutSec, align_up};
+use bald_macho_core::{OutSec, align_up};
 use bald_macho_names::{NameId, NameTable};
 
 pub const OBJC_STUB_SIZE: usize = 32;
 
 pub struct SyntheticRequest<'a> {
-    pub opts: &'a MachoOpts<'a>,
+    pub sectcreate: &'a [(String, String, Vec<u8>)],
+    pub has_init: bool,
     pub out_secs: &'a mut Vec<OutSec>,
     pub names: &'a NameTable,
     pub tlvp_names: &'a [NameId],
@@ -46,7 +47,8 @@ pub struct SyntheticSections {
 
 pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let SyntheticRequest {
-        opts,
+        sectcreate: requested_sections,
+        has_init,
         out_secs,
         names,
         tlvp_names,
@@ -77,8 +79,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             parts: Vec::new(),
         },
     );
-    let sectcreate = opts
-        .sectcreate
+    let sectcreate = requested_sections
         .iter()
         .map(|(segment, section, data)| {
             out_secs.push(OutSec {
@@ -99,7 +100,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         .collect();
     let init = add_section_if(
         out_secs,
-        opts.init.is_some(),
+        has_init,
         OutSec {
             segname: "__TEXT".into(),
             sectname: "__init_offsets".into(),

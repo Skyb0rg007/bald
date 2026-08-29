@@ -1,5 +1,5 @@
 use super::{
-    Arch, Def, FxHashMap, Imports, MachoObject, MachoOpts, OutSec, Result, align_up, final_addr,
+    Arch, Def, FxHashMap, Imports, MachoObject, OutSec, Result, align_up, final_addr,
     write_objc_stub, write_stub, write32,
 };
 use anyhow::bail;
@@ -10,16 +10,33 @@ use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
 pub(super) struct ImageRequest<'a> {
+    pub options: ImageOptions<'a>,
+    pub link: ImageLink<'a>,
+    pub synthetics: ImageSynthetics<'a>,
+    pub out_secs: Vec<OutSec>,
+    pub addresses: ResolvedAddresses,
+}
+
+pub(super) struct ImageOptions<'a> {
     pub arch: Arch,
     pub page: u64,
     pub base: u64,
-    pub opts: &'a MachoOpts<'a>,
+    pub init: Option<&'a str>,
+    pub sectcreate: &'a [(String, String, Vec<u8>)],
+    pub stub_size: usize,
+    pub linkedit_fileoff: u64,
+    pub flat_ok: bool,
+}
+
+pub(super) struct ImageLink<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub import_ordinal: &'a FxHashMap<NameId, i64>,
-    pub flat_ok: bool,
+}
+
+pub(super) struct ImageSynthetics<'a> {
     pub synthetic: &'a SyntheticSections,
     pub stub_names: &'a [NameId],
     pub objc_stub_names: &'a [NameId],
@@ -28,10 +45,6 @@ pub(super) struct ImageRequest<'a> {
     pub local_got_def: &'a [Option<Def>],
     pub tlvp_names: &'a [NameId],
     pub tlvp_local: &'a [Option<Def>],
-    pub stub_size: usize,
-    pub linkedit_fileoff: u64,
-    pub out_secs: Vec<OutSec>,
-    pub addresses: ResolvedAddresses,
 }
 
 pub(super) struct BuiltImage {
@@ -62,26 +75,36 @@ impl LinkView<'_> {
 
 pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     let ImageRequest {
-        arch,
-        page,
-        base,
-        opts,
-        objects,
-        placements,
-        names,
-        globals,
-        import_ordinal,
-        flat_ok,
-        synthetic,
-        stub_names,
-        objc_stub_names,
-        got_names,
-        local_got_names,
-        local_got_def,
-        tlvp_names,
-        tlvp_local,
-        stub_size,
-        linkedit_fileoff,
+        options:
+            ImageOptions {
+                arch,
+                page,
+                base,
+                init,
+                sectcreate,
+                stub_size,
+                linkedit_fileoff,
+                flat_ok,
+            },
+        link:
+            ImageLink {
+                objects,
+                placements,
+                names,
+                globals,
+                import_ordinal,
+            },
+        synthetics:
+            ImageSynthetics {
+                synthetic,
+                stub_names,
+                objc_stub_names,
+                got_names,
+                local_got_names,
+                local_got_def,
+                tlvp_names,
+                tlvp_local,
+            },
         out_secs,
         addresses,
     } = request;
@@ -90,7 +113,7 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     }
     let mut output = vec![0u8; align_up(linkedit_fileoff, page) as usize];
     copy_sections(&mut output, objects, &out_secs);
-    for (&section, (_, _, data)) in synthetic.sectcreate.iter().zip(opts.sectcreate.iter()) {
+    for (&section, (_, _, data)) in synthetic.sectcreate.iter().zip(sectcreate) {
         let offset = out_secs[section].offset as usize;
         output[offset..offset + data.len()].copy_from_slice(data);
     }
@@ -101,7 +124,7 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         objects,
         out_secs: &out_secs,
     };
-    write_init(&mut output, opts.init, synthetic.init, base, &linked)?;
+    write_init(&mut output, init, synthetic.init, base, &linked)?;
     write_stubs(
         &mut output,
         arch,
