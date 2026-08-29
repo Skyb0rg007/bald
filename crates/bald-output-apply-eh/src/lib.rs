@@ -9,7 +9,8 @@ use bald_elf::{
     R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, rtype_name,
 };
 use bald_input_cache_state as cache;
-use bald_input_types::{FdeOutputSlot, FileRef, SymbolValue};
+use bald_input_cache_types::FdeOutputSlot;
+use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::EhFrames;
 use bald_output_apply_util::{write32, write64};

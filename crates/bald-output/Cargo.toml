@@ -18,6 +18,7 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-version-script = { path = "../bald-version-script" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

@@ -1,8 +1,8 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
+use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{
-    CacheRecordId, DynamicSymbolId, FdeOutputSlot, GsymMeta, SectionId, SectionNameLength,
-    SymbolSlot, SymbolTableId,
+    CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -211,8 +211,8 @@ pub struct Record<'link> {
     /// The file's mapped bytes, for the teardown child's fingerprinting.
     pub data: &'link [u8],
     /// Output placements of this file's copied sections, recorded by the
-    /// write phase: (shndx, out_off, size).
-    pub jobs: Vec<(SectionId, u64, u64)>,
+    /// write phase.
+    pub jobs: Vec<SectionCopyRecord>,
     /// (input symbol index, output symtab entry index), recorded by the
     /// write phase for the st_size drift repair.
     pub sym_slots: Vec<SymbolSlot<SymbolTableId>>,
@@ -526,7 +526,7 @@ pub fn build_id_record(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
 pub fn record_jobs(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
-    jobs: Vec<(SectionId, u64, u64)>,
+    jobs: Vec<SectionCopyRecord>,
 ) {
     if let (Some(session), Some(record)) = (cache.0, record) {
         session.with_record_mut(record, |record| record.jobs = jobs);

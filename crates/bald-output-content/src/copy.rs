@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
+use bald_input_cache_types::SectionCopyRecord;
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection, OutputSectionId};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
@@ -681,7 +682,7 @@ fn run_fresh(
                     addr: output_section.addr + placement.offset,
                 };
                 if record {
-                    file_jobs.push((
+                    file_jobs.push(SectionCopyRecord::new(
                         SectionId::from_usize_unchecked(section_index),
                         output_offset,
                         size,

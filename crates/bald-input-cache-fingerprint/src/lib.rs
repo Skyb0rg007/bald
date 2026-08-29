@@ -1,9 +1,8 @@
 use bald_elf::Arch;
 
 use bald_binary_read::{read_u16_le as rd_u16, read_u32_le as rd_u32, read_u64_le as rd_u64};
-use bald_input_types::{
-    DynamicSymbolId, FdeOutputSlot, SectionId, SymbolId, SymbolSlot, SymbolTableId,
-};
+use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
+use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
@@ -418,7 +417,7 @@ pub fn patch_blob_len(
 
 pub struct PatchBlobInputs<'a> {
     pub fingerprint: &'a Fingerprint,
-    pub jobs: &'a [(SectionId, u64, u64)],
+    pub jobs: &'a [SectionCopyRecord],
     pub symtab_slots: &'a [SymbolSlot<SymbolTableId>],
     pub dynsym_slots: &'a [SymbolSlot<DynamicSymbolId>],
     pub fde_slots: &'a [FdeOutputSlot],
@@ -531,10 +530,10 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
             off += 16;
         }
     }
-    for &(section, out_off, size) in jobs {
-        buf[off..off + 4].copy_from_slice(&section.get().to_le_bytes());
-        buf[off + 8..off + 16].copy_from_slice(&out_off.to_le_bytes());
-        buf[off + 16..off + 24].copy_from_slice(&size.to_le_bytes());
+    for job in jobs {
+        buf[off..off + 4].copy_from_slice(&job.section.get().to_le_bytes());
+        buf[off + 8..off + 16].copy_from_slice(&job.output_offset.to_le_bytes());
+        buf[off + 16..off + 24].copy_from_slice(&job.size.to_le_bytes());
         off += 24;
     }
     off = off.next_multiple_of(8);

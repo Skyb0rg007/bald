@@ -8,7 +8,8 @@ use bald_elf::{
 };
 use bald_elf_abi::{Sym, Sym32};
 use bald_input_cache_state as cache;
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, SymbolSlot};
+use bald_input_cache_types::SymbolSlot;
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
     CopyAlias, CopyRelocation, DROPPED, DynStringOffset, EH_FRAME_SEC, GlobalSet, MERGE_SEC,
