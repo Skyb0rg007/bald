@@ -1,7 +1,8 @@
 use bald_macho::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL,
-    CPU_TYPE_ARM64, LC_SEGMENT_64, MH_MAGIC_64, MH_OBJECT, MachHeader64, RelocationInfo, S_REGULAR,
-    S_ZEROFILL, Section64, SegmentCommand64,
+    CPU_TYPE_ARM64, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT,
+    N_INDR, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64,
+    SymtabCommand,
 };
 use bald_macho_input::parse_bytes;
 
@@ -66,6 +67,36 @@ fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
     bytes
 }
 
+fn object_with_symbol(symbol: Nlist64, strings: &[u8]) -> Vec<u8> {
+    const COMMAND_SIZE: u32 = std::mem::size_of::<SymtabCommand>() as u32;
+    const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;
+    const STRING_OFFSET: u32 = SYMBOL_OFFSET + std::mem::size_of::<Nlist64>() as u32;
+    let header = MachHeader64 {
+        magic: MH_MAGIC_64,
+        cputype: CPU_TYPE_ARM64,
+        cpusubtype: CPU_SUBTYPE_ARM64_ALL,
+        filetype: MH_OBJECT,
+        ncmds: 1,
+        sizeofcmds: COMMAND_SIZE,
+        flags: 0,
+        reserved: 0,
+    };
+    let command = SymtabCommand {
+        cmd: LC_SYMTAB,
+        cmdsize: COMMAND_SIZE,
+        symoff: SYMBOL_OFFSET,
+        nsyms: 1,
+        stroff: STRING_OFFSET,
+        strsize: strings.len() as u32,
+    };
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(bytemuck::bytes_of(&header));
+    bytes.extend_from_slice(bytemuck::bytes_of(&command));
+    bytes.extend_from_slice(bytemuck::bytes_of(&symbol));
+    bytes.extend_from_slice(strings);
+    bytes
+}
+
 #[test]
 fn complete_relocation_field_must_fit_in_section() {
     let valid = object_with_relocation(0, S_REGULAR);
@@ -125,4 +156,56 @@ fn paired_relocation_must_have_its_second_record() {
         .err()
         .expect("unpaired relocation must be rejected");
     assert!(error.to_string().contains("no following relocation"));
+}
+
+#[test]
+fn symbol_name_offsets_must_fit_the_string_table() {
+    let symbol = Nlist64 {
+        n_strx: 6,
+        n_type: N_EXT | N_ABS,
+        n_sect: 0,
+        n_desc: 0,
+        n_value: 0,
+    };
+    let bytes = object_with_symbol(symbol, b"\0name\0");
+    let error = parse_bytes("bad-name.o".into(), &bytes)
+        .err()
+        .expect("bad name offset must be rejected");
+    assert!(error.to_string().contains("name offset 6"));
+}
+
+#[test]
+fn symbol_string_table_must_be_terminated() {
+    let symbol = Nlist64 {
+        n_strx: 1,
+        n_type: N_EXT | N_ABS,
+        n_sect: 0,
+        n_desc: 0,
+        n_value: 0,
+    };
+    let bytes = object_with_symbol(symbol, b"\0name");
+    let error = parse_bytes("unterminated.o".into(), &bytes)
+        .err()
+        .expect("unterminated string table must be rejected");
+    assert!(
+        error
+            .to_string()
+            .contains("must begin and end with a NUL byte")
+    );
+}
+
+#[test]
+fn indirect_symbol_targets_must_fit_the_string_table() {
+    let symbol = Nlist64 {
+        n_strx: 1,
+        n_type: N_EXT | N_INDR,
+        n_sect: 0,
+        n_desc: 0,
+        n_value: 14,
+    };
+    let bytes = object_with_symbol(symbol, b"\0alias\0target\0");
+    let error = parse_bytes("bad-indirect.o".into(), &bytes)
+        .err()
+        .expect("bad indirect target must be rejected");
+    assert!(error.to_string().contains("target offset 14"));
 }

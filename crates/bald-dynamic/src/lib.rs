@@ -207,6 +207,7 @@ impl<'link> SharedObject<'link> {
                         .checked_add(strtab_hdr.sh_size as usize)
                         .and_then(|end| data.get(start..end))
                         .with_context(|| format!("{name}: dynstr out of range"))?;
+                    validate_elf_string_table(&name, strtab, ".dynstr")?;
                     // Pre-size to the dynsym count (libc etc. export thousands
                     // of symbols) so the maps don't grow-and-rehash repeatedly.
                     // `defs` also holds a "base@version" key per versioned symbol
@@ -330,11 +331,18 @@ impl<'link> SharedObject<'link> {
                     let strtab_hdr = sections
                         .get(shdr.sh_link as usize)
                         .with_context(|| format!("{name}: bad .dynamic strtab link"))?;
+                    if strtab_hdr.sh_type != SHT_STRTAB {
+                        let sh_type = strtab_hdr.sh_type;
+                        bail!(
+                            "{name}: .dynamic string table has type {sh_type} (expected SHT_STRTAB)"
+                        );
+                    }
                     let ds = strtab_hdr.sh_offset as usize;
                     let strtab = ds
                         .checked_add(strtab_hdr.sh_size as usize)
                         .and_then(|e| data.get(ds..e))
                         .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
+                    validate_elf_string_table(&name, strtab, ".dynamic string table")?;
                     for d in dyns {
                         match d.d_tag {
                             DT_SONAME => {
@@ -450,6 +458,7 @@ fn parse_verdef<'link>(
         .checked_add(strtab_hdr.sh_size as usize)
         .and_then(|e| data.get(vstart..e))
         .with_context(|| format!("{name}: verdef strtab out of range"))?;
+    validate_elf_string_table(name, strtab, "verdef string table")?;
     let base = vd_hdr.sh_offset as usize;
     let end = base
         .checked_add(vd_hdr.sh_size as usize)
@@ -461,20 +470,23 @@ fn parse_verdef<'link>(
     // definitions parsed before an out-of-section edge.
     while pos + std::mem::size_of::<Verdef>() <= end {
         let vd: &Verdef = &cast_slice(data, pos as u64, 1, "verdef")?[0];
-        let aux_off = pos.checked_add(vd.vd_aux as usize);
-        if let Some(aux_off) = aux_off
-            && aux_off
-                .checked_add(std::mem::size_of::<Verdaux>())
-                .is_some_and(|aux_end| aux_end <= end)
+        let aux_off = pos
+            .checked_add(vd.vd_aux as usize)
+            .with_context(|| format!("{name}: verdef vd_aux overflows"))?;
+        if aux_off
+            .checked_add(std::mem::size_of::<Verdaux>())
+            .is_none_or(|aux_end| aux_end > end)
         {
-            let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
-            let version_index = vd.vd_ndx;
-            let name_offset = aux.vda_name;
-            names.insert(
-                version_index,
-                c_str(strtab, name_offset as u64).unwrap_or(b""),
-            );
+            let offset = vd.vd_aux;
+            bail!("{name}: verdef vd_aux offset {offset} leaves its section");
         }
+        let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
+        let version_index = vd.vd_ndx;
+        let name_offset = aux.vda_name;
+        let version_name = c_str(strtab, name_offset as u64).with_context(|| {
+            format!("{name}: verdef name offset {name_offset} is outside its string table")
+        })?;
+        names.insert(version_index, version_name);
         if vd.vd_next == 0 {
             break;
         }
@@ -501,4 +513,11 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     }
     let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
     Some(&rest[..end])
+}
+
+fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
+    if table.first() != Some(&0) || table.last() != Some(&0) {
+        bail!("{name}: {what} must begin and end with a NUL byte");
+    }
+    Ok(())
 }

@@ -55,6 +55,13 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
+fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
+    if table.first() != Some(&0) || table.last() != Some(&0) {
+        bail!("{name}: {what} must begin and end with a NUL byte");
+    }
+    Ok(())
+}
+
 /// Marker in `sec_name_lens` for a section whose type makes its name
 /// irrelevant to the normal link. In particular, relocation-section names
 /// mirror their targets (`.rela.text.<long mangled name>`) but the relocation
@@ -195,7 +202,15 @@ fn parse_headers<'link>(
     } else {
         ehdr.e_shstrndx as usize
     };
+    let shstrtab_hdr = sections
+        .get(shstrndx)
+        .with_context(|| format!("{name}: section-name string-table index out of range"))?;
+    if shstrtab_hdr.sh_type != SHT_STRTAB {
+        let sh_type = shstrtab_hdr.sh_type;
+        bail!("{name}: section-name string table has type {sh_type} (expected SHT_STRTAB)");
+    }
     let shstrtab = section_data(data, sections, shstrndx, name)?;
+    validate_elf_string_table(name, shstrtab, "section-name string table")?;
     Ok(Headers {
         data,
         ehdr,
@@ -225,6 +240,12 @@ fn scan_sections<'link>(
     let mut has_cg_profile = false;
     let mut has_deplibs = false;
     for (i, shdr) in headers.sections.iter().enumerate() {
+        if shdr.sh_name as usize >= headers.shstrtab.len() {
+            let offset = shdr.sh_name;
+            bail!(
+                "{name}: section {i} name offset {offset} is outside the section-name string table"
+            );
+        }
         // `.gnu.lto_*` marks LTO intermediate representation. When the
         // caller asked for the probe (the expansion path, where a plugin
         // may claim the file), stop immediately — the bits are the
@@ -300,14 +321,27 @@ fn parse_symbol_tables<'link>(
     let mut shndx_ext: &'link [u32] = &[];
     let mut first_global = 0usize;
     if let Some(shdr) = scan.symtab {
+        if shdr.sh_entsize != size_of::<Sym>() as u64 {
+            let size = shdr.sh_entsize;
+            bail!(
+                "{name}: invalid symbol table entry size {size} (expected {})",
+                size_of::<Sym>()
+            );
+        }
+        if !shdr.sh_size.is_multiple_of(size_of::<Sym>() as u64) {
+            bail!("{name}: symbol table is not a whole number of entries");
+        }
         let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
         symbols =
             aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
                 .with_context(|| format!("{name}: bad symbol table"))?;
-        // sh_info is the index of the first global symbol; a malformed
-        // object can set it past the table, so clamp it. Every consumer
-        // slices `symbols[first_global..]`, which must stay in bounds.
-        first_global = (shdr.sh_info as usize).min(count);
+        // sh_info is the index of the first global symbol. Every consumer
+        // slices `symbols[first_global..]`, so reject rather than normalizing
+        // a malformed value into a different symbol partition.
+        first_global = shdr.sh_info as usize;
+        if first_global > count {
+            bail!("{name}: symbol table first-global index out of range");
+        }
         // Extended section indices (>64k sections): a u32 per symtab
         // entry; symbols whose st_shndx is SHN_XINDEX take their real
         // index from it. Loaded before validation so XINDEX entries can
@@ -327,36 +361,49 @@ fn parse_symbol_tables<'link>(
             }
             shndx_ext = tab;
         }
-        // A defined symbol's section index (st_shndx, or its extended
-        // entry for SHN_XINDEX) indexes the section (and hence per-file
-        // `placements`) table; an index past the section count is
-        // malformed and would panic downstream.
-        if let Some((i, bad)) = symbols.iter().enumerate().find(|(i, s)| {
-            if s.st_shndx == SHN_XINDEX {
-                shndx_ext
-                    .get(*i)
-                    .is_none_or(|&x| x as usize >= headers.sections.len())
-            } else {
-                s.st_shndx != SHN_UNDEF
-                    && s.st_shndx < SHN_LORESERVE
-                    && (s.st_shndx as usize) >= headers.sections.len()
-            }
-        }) {
-            let st_shndx = bad.st_shndx;
-            let section_index = if st_shndx == SHN_XINDEX {
-                shndx_ext
-                    .get(i)
-                    .map(u32::to_string)
-                    .unwrap_or_else(|| "<missing extended index>".to_owned())
-            } else {
-                st_shndx.to_string()
-            };
-            bail!(
-                "{name}: symbol {i} section index {section_index} exceeds {} sections",
-                headers.sections.len()
-            );
+        let strtab_hdr = headers
+            .sections
+            .get(shdr.sh_link as usize)
+            .with_context(|| format!("{name}: bad symbol-table string-table link"))?;
+        if strtab_hdr.sh_type != SHT_STRTAB {
+            let sh_type = strtab_hdr.sh_type;
+            bail!("{name}: symbol string table has type {sh_type} (expected SHT_STRTAB)");
         }
         strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
+        validate_elf_string_table(name, strtab, "symbol string table")?;
+
+        // Prove both compact indices in one pass. Name access and placement
+        // lookup downstream can then remain branch-free.
+        for (i, symbol) in symbols.iter().enumerate() {
+            if symbol.st_name as usize >= strtab.len() {
+                let offset = symbol.st_name;
+                bail!("{name}: symbol {i} name offset {offset} is outside its string table");
+            }
+            let section_out_of_range = if symbol.st_shndx == SHN_XINDEX {
+                shndx_ext
+                    .get(i)
+                    .is_none_or(|&index| index as usize >= headers.sections.len())
+            } else {
+                symbol.st_shndx != SHN_UNDEF
+                    && symbol.st_shndx < SHN_LORESERVE
+                    && symbol.st_shndx as usize >= headers.sections.len()
+            };
+            if section_out_of_range {
+                let st_shndx = symbol.st_shndx;
+                let section_index = if st_shndx == SHN_XINDEX {
+                    shndx_ext
+                        .get(i)
+                        .map(u32::to_string)
+                        .unwrap_or_else(|| "<missing extended index>".to_owned())
+                } else {
+                    st_shndx.to_string()
+                };
+                bail!(
+                    "{name}: symbol {i} section index {section_index} exceeds {} sections",
+                    headers.sections.len()
+                );
+            }
+        }
     }
     Ok(SymbolTables {
         symbols,

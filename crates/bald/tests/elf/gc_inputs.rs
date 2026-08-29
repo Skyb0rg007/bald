@@ -918,6 +918,7 @@ fn elf_table_contract_violations_are_rejected() {
     assert!(dynstr_index < shnum);
     let dynstr = shdr(dynstr_index);
     assert_eq!(u32_at(&good, dynstr + 4), 3);
+    let dynstr_offset = u64_at(&good, dynstr + 24) as usize;
     let dynstr_size = u64_at(&good, dynstr + 32);
     let dynsym_offset = u64_at(&good, dynsym + 24) as usize;
     let dynsym_size = u64_at(&good, dynsym + 32) as usize;
@@ -949,6 +950,14 @@ fn elf_table_contract_violations_are_rejected() {
     let mut bad = good.clone();
     put_u32(&mut bad, dynstr + 4, 1);
     variants.push(("dynsym sh_link type", bad, "dynsym string table has type"));
+
+    let mut bad = good.clone();
+    bad[dynstr_offset + dynstr_size as usize - 1] = b'x';
+    variants.push((
+        "unterminated dynstr",
+        bad,
+        ".dynstr must begin and end with a NUL byte",
+    ));
 
     let mut bad = good.clone();
     put_u64(&mut bad, soname + 8, dynstr_size);
@@ -1020,6 +1029,74 @@ fn elf_table_contract_violations_are_rejected() {
         assert!(
             !out.status.success() && stderr.contains("section header entry size"),
             "object e_shentsize={value} was not rejected correctly:\n{stderr}"
+        );
+    }
+
+    let object_shoff = u64_at(&object_good, 0x28) as usize;
+    let object_shentsize = u16_at(&object_good, 0x3a) as usize;
+    let object_shnum = u16_at(&object_good, 0x3c) as usize;
+    let object_shdr = |index: usize| object_shoff + index * object_shentsize;
+    let object_shstr_index = u16_at(&object_good, 0x3e) as usize;
+    let object_shstr = object_shdr(object_shstr_index);
+    let object_shstr_offset = u64_at(&object_good, object_shstr + 24) as usize;
+    let object_shstr_size = u64_at(&object_good, object_shstr + 32) as usize;
+    let object_symtab = (0..object_shnum)
+        .map(object_shdr)
+        .find(|&at| u32_at(&object_good, at + 4) == 2)
+        .expect("object SHT_SYMTAB");
+    let object_strtab = object_shdr(u32_at(&object_good, object_symtab + 40) as usize);
+    let object_strtab_offset = u64_at(&object_good, object_strtab + 24) as usize;
+    let object_strtab_size = u64_at(&object_good, object_strtab + 32) as usize;
+    let object_symtab_offset = u64_at(&object_good, object_symtab + 24) as usize;
+    let object_first_global = u32_at(&object_good, object_symtab + 44) as usize;
+    let mut object_variants: Vec<(&str, Vec<u8>, &str)> = Vec::new();
+
+    let mut bad = object_good.clone();
+    put_u32(
+        &mut bad,
+        object_shdr(1),
+        u32::try_from(object_shstr_size).unwrap(),
+    );
+    object_variants.push(("object section name", bad, "section 1 name offset"));
+
+    let mut bad = object_good.clone();
+    put_u32(
+        &mut bad,
+        object_symtab_offset + object_first_global * 24,
+        u32::try_from(object_strtab_size).unwrap(),
+    );
+    object_variants.push(("object symbol name", bad, "name offset"));
+
+    let mut bad = object_good.clone();
+    bad[object_shstr_offset + object_shstr_size - 1] = b'x';
+    object_variants.push((
+        "object unterminated shstrtab",
+        bad,
+        "section-name string table must begin and end with a NUL byte",
+    ));
+
+    let mut bad = object_good.clone();
+    bad[object_strtab_offset + object_strtab_size - 1] = b'x';
+    object_variants.push((
+        "object unterminated strtab",
+        bad,
+        "symbol string table must begin and end with a NUL byte",
+    ));
+
+    for (index, (label, bytes, diagnostic)) in object_variants.iter().enumerate() {
+        let path = t.path(&format!("bad-object-string-{index}.o"));
+        std::fs::write(&path, bytes).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(t.path(&format!("bad-object-string-{index}.out")))
+            .arg(&path)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && out.status.code() != Some(101) && stderr.contains(diagnostic),
+            "{label} was not cleanly rejected: status={:?}\nstderr={stderr}",
+            out.status
         );
     }
 
@@ -1142,7 +1219,11 @@ fn elf_version_graph_contract_violations_are_rejected() {
         .expect("versioned dynamic definition");
     let verdef_offset = u64_at(&good, verdef + 24) as usize;
     let verdef_size = u64_at(&good, verdef + 32) as u32;
+    let first_aux_offset = u32_at(&good, verdef_offset + 12);
+    assert_ne!(first_aux_offset, 0);
     assert_ne!(u32_at(&good, verdef_offset + 16), 0);
+    let verdef_strtab = shdr(u32_at(&good, verdef + 40) as usize);
+    let verdef_strtab_size = u64_at(&good, verdef_strtab + 32) as u32;
 
     let mut variants: Vec<(&str, Vec<u8>, &str)> = Vec::new();
     for value in [0u64, 4] {
@@ -1161,6 +1242,18 @@ fn elf_version_graph_contract_violations_are_rejected() {
     let mut bad = good.clone();
     put_u32(&mut bad, verdef_offset + 16, verdef_size + 64);
     variants.push(("out-of-section vd_next", bad, "vd_next offset"));
+
+    let mut bad = good.clone();
+    put_u32(&mut bad, verdef_offset + 12, verdef_size + 64);
+    variants.push(("out-of-section vd_aux", bad, "vd_aux offset"));
+
+    let mut bad = good.clone();
+    put_u32(
+        &mut bad,
+        verdef_offset + first_aux_offset as usize,
+        verdef_strtab_size,
+    );
+    variants.push(("out-of-range version name", bad, "verdef name offset"));
 
     let good_link = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--no-fork", "-o"])

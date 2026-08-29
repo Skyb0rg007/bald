@@ -1,16 +1,24 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf::{
-    ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_COMMON, SHN_UNDEF, SHN_XINDEX, SHT_SYMTAB, STB_WEAK,
-};
 #[cfg(test)]
-use bald_elf::{SHT_PROGBITS, SHT_STRTAB};
+use bald_elf::SHT_PROGBITS;
+use bald_elf::{
+    ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_COMMON, SHN_UNDEF, SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB,
+    STB_WEAK,
+};
 use bald_elf_abi::{Ehdr, Shdr, Sym, valid_section_header_entsize};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::assume_init_prefix;
+
+fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
+    if table.first() != Some(&0) || table.last() != Some(&0) {
+        bail!("{name}: {what} must begin and end with a NUL byte");
+    }
+    Ok(())
+}
 
 pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
@@ -246,16 +254,21 @@ fn scan_member_impl<'link>(
             .unwrap_or(0);
     }
 
-    // Section-name string table, for the `.gnu.lto_*` probe. Best-effort: a
-    // missing or broken table just means "not LTO", as in `is_lto_bytes`.
-    let shstr: &[u8] = if shstrndx < shnum {
-        let ssh = shdr(shstrndx);
-        let off = bald_binary_read::read_u64_le(ssh, 24).unwrap() as usize;
-        let size = bald_binary_read::read_u64_le(ssh, 32).unwrap() as usize;
-        bald_binary_read::slice(data, off, size).unwrap_or(&[])
-    } else {
-        &[]
-    };
+    // Archive extraction consumes section names before the full object
+    // parser runs. Prove the table here so a corrupt member cannot hide LTO
+    // metadata or alias an invalid name to the empty string.
+    if shstrndx >= shnum {
+        bail!("{name}: section-name string-table index out of range");
+    }
+    let ssh = shdr(shstrndx);
+    if bald_binary_read::read_u32_le(ssh, 4) != Some(SHT_STRTAB) {
+        bail!("{name}: section-name string table is not SHT_STRTAB");
+    }
+    let shstr_off = bald_binary_read::read_u64_le(ssh, 24).unwrap();
+    let shstr_size = bald_binary_read::read_u64_le(ssh, 32).unwrap();
+    let shstr = bald_binary_read::slice_u64(data, shstr_off, shstr_size)
+        .with_context(|| format!("{name}: bad section-name string table"))?;
+    validate_elf_string_table(name, shstr, "section-name string table")?;
 
     // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
     // find the symbol table. The summary is still collected for an LTO
@@ -267,19 +280,22 @@ fn scan_member_impl<'link>(
     for i in 0..shnum {
         let sh = shdr(i);
         let name_off = bald_binary_read::read_u32_le(sh, 0).unwrap() as usize;
-        if let Some(rest) = shstr.get(name_off..) {
-            if !lto && rest.starts_with(b".gnu.lto_") {
-                lto = true;
-            }
-            if prefer_lto_symbols
-                && lto_symtab.is_none()
-                && (rest.starts_with(b".gnu.lto_.symtab\0")
-                    || rest.starts_with(b".gnu.lto_.symtab."))
-            {
-                let off = bald_binary_read::read_u64_le(sh, 24).unwrap() as usize;
-                let size = bald_binary_read::read_u64_le(sh, 32).unwrap() as usize;
-                lto_symtab = bald_binary_read::slice(data, off, size);
-            }
+        if name_off >= shstr.len() {
+            bail!(
+                "{name}: section {i} name offset {name_off} is outside the section-name string table"
+            );
+        }
+        let rest = &shstr[name_off..];
+        if !lto && rest.starts_with(b".gnu.lto_") {
+            lto = true;
+        }
+        if prefer_lto_symbols
+            && lto_symtab.is_none()
+            && (rest.starts_with(b".gnu.lto_.symtab\0") || rest.starts_with(b".gnu.lto_.symtab."))
+        {
+            let off = bald_binary_read::read_u64_le(sh, 24).unwrap() as usize;
+            let size = bald_binary_read::read_u64_le(sh, 32).unwrap() as usize;
+            lto_symtab = bald_binary_read::slice(data, off, size);
         }
         if symtab_shndx.is_none() && bald_binary_read::read_u32_le(sh, 4) == Some(SHT_SYMTAB) {
             symtab_shndx = Some(i);
@@ -328,10 +344,14 @@ fn scan_member_impl<'link>(
             bail!("{name}: symbol table string-table index out of range");
         }
         let ssh = shdr(strtab_idx);
+        if bald_binary_read::read_u32_le(ssh, 4) != Some(SHT_STRTAB) {
+            bail!("{name}: symbol string table is not SHT_STRTAB");
+        }
         let str_off = bald_binary_read::read_u64_le(ssh, 24).unwrap() as usize;
         let str_size = bald_binary_read::read_u64_le(ssh, 32).unwrap() as usize;
         let strtab = bald_binary_read::slice(data, str_off, str_size)
             .with_context(|| format!("{name}: bad strtab"))?;
+        validate_elf_string_table(name, strtab, "symbol string table")?;
 
         // The symbol table is now known to lie within `data`, so slice it once
         // and read fields out of fixed-size arrays. `chunks_exact(24)` yields
@@ -346,6 +366,12 @@ fn scan_member_impl<'link>(
         for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
             let e: &[u8; 24] = e.try_into().unwrap();
             let st_name = bald_binary_read::read_u32_le(e, 0).unwrap();
+            if st_name as usize >= strtab.len() {
+                bail!(
+                    "{name}: global symbol {} name offset {st_name} is outside its string table",
+                    first_global + gi
+                );
+            }
             let st_info = e[4];
             let st_shndx = bald_binary_read::read_u16_le(e, 6).unwrap();
             // Find the NUL and build both hashes in the summary's first walk.
@@ -403,6 +429,7 @@ mod tests {
         data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
         data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
         data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
+        data[0x3e..0x40].copy_from_slice(&(2u16).to_le_bytes());
 
         let sym = SHOFF + 64;
         data[sym + 4..sym + 8].copy_from_slice(&SHT_SYMTAB.to_le_bytes());
@@ -469,6 +496,32 @@ mod tests {
     fn rejects_wrong_symbol_entry_size() {
         let data = elf_with_symtab(1, 24, 16);
         assert!(error_message(data).contains("invalid symbol table entry size"));
+    }
+
+    #[test]
+    fn rejects_section_name_offset_outside_string_table() {
+        let mut data = elf_with_symtab(1, 24, 24).to_vec();
+        let section = 64 + 64;
+        data[section..section + 4].copy_from_slice(&1u32.to_le_bytes());
+        let data = Box::leak(data.into_boxed_slice());
+        assert!(error_message(data).contains("section 1 name offset 1"));
+    }
+
+    #[test]
+    fn rejects_global_symbol_name_offset_outside_string_table() {
+        let mut data = elf_with_symtab(0, 24, 24).to_vec();
+        let symbol = 64 + 3 * 64;
+        data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
+        let data = Box::leak(data.into_boxed_slice());
+        assert!(error_message(data).contains("global symbol 0 name offset 1"));
+    }
+
+    #[test]
+    fn rejects_unterminated_elf_string_table() {
+        let mut data = elf_with_symtab(1, 24, 24).to_vec();
+        *data.last_mut().unwrap() = b'x';
+        let data = Box::leak(data.into_boxed_slice());
+        assert!(error_message(data).contains("must begin and end with a NUL byte"));
     }
 
     #[test]

@@ -17,11 +17,11 @@ use bald_macho::{
     LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, LOH_ARM64_ADRP_ADD,
     LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR,
     LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR,
-    LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, Nlist64,
-    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL, SECTION_TYPE,
-    Section64, SegmentCommand64, SymtabCommand, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
-    X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
-    X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
+    LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_INDR,
+    Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
+    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, X86_64_RELOC_BRANCH,
+    X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
+    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_ids::InputSectionId;
@@ -41,6 +41,13 @@ fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
 fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) -> Result<usize> {
     bald_binary_read::array_end(data, off, count, size)
         .with_context(|| format!("{what}: array out of range in Mach-O object"))
+}
+
+fn validate_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
+    if table.first() != Some(&0) || table.last() != Some(&0) {
+        bail!("{name}: {what} must begin and end with a NUL byte");
+    }
+    Ok(())
 }
 
 fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
@@ -399,17 +406,23 @@ pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<Macho
     if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| exports.is_empty()) {
         array_bounds(data, symoff, nsyms, 16, "dylib symbol table")?;
         let strtab_end = array_bounds(data, stroff, strsize, 1, "dylib string table")?;
+        let strtab = &data[stroff..strtab_end];
+        validate_string_table(name, strtab, "dylib string table")?;
         for i in 0..nsyms {
             let sym: Nlist64 = read_at(data, symoff + i * 16, "dylib symbol")?;
+            if sym.n_strx as usize >= strtab.len() {
+                let offset = sym.n_strx;
+                bail!("{name}: dylib symbol {i} name offset {offset} is outside its string table");
+            }
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
             }
-            let base = stroff + sym.n_strx as usize;
-            if base >= strtab_end {
-                continue;
+            if sym.n_strx == 0 {
+                bail!("{name}: exported dylib symbol {i} has an empty name");
             }
+            let base = stroff + sym.n_strx as usize;
             let rest = &data[base..strtab_end];
-            let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            let end = rest.iter().position(|&b| b == 0).unwrap();
             exports.push(rest[..end].to_vec());
         }
     }
@@ -530,6 +543,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     let mut symbols: Vec<Nlist64> = Vec::new();
     let mut strtab_off = 0usize;
     let mut strtab_len = 0usize;
+    let mut has_symtab = false;
 
     let mut off = 32usize; // past the header
     for _ in 0..hdr.ncmds {
@@ -698,6 +712,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 strtab_len = st.strsize as usize;
                 // The string table must lie within the file; sym_name indexes it.
                 array_bounds(data, strtab_off, strtab_len, 1, "string table")?;
+                has_symtab = true;
             }
             _ => {}
         }
@@ -711,9 +726,27 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     // without bounds checks, so a malformed object must be rejected now.
     let nsyms = u32::try_from(symbols.len()).context("too many Mach-O symbols")?;
     let nsects = u32::try_from(sections.len()).context("too many Mach-O sections")?;
+    if has_symtab {
+        let strtab_end = strtab_off + strtab_len;
+        validate_string_table(name.as_str(), &data[strtab_off..strtab_end], "string table")?;
+    }
     // A symbol defined in a section names it via n_sect (1-based); the layout
     // indexes `sections`/`placements` by n_sect-1, so it must be in range.
-    for sym in &symbols {
+    for (index, sym) in symbols.iter().enumerate() {
+        if sym.n_strx as usize >= strtab_len {
+            let offset = sym.n_strx;
+            bail!("{name}: symbol {index} name offset {offset} is outside its string table");
+        }
+        if sym.n_type_field() == N_INDR {
+            let target = usize::try_from(sym.n_value)
+                .with_context(|| format!("{name}: indirect symbol {index} target is too large"))?;
+            if target == 0 || target >= strtab_len {
+                bail!(
+                    "{name}: indirect symbol {index} target offset {} is outside its string table",
+                    sym.n_value
+                );
+            }
+        }
         if sym.is_defined_sect() && (sym.n_sect == 0 || sym.n_sect as u32 > nsects) {
             bail!("{name}: symbol section number {} out of range", sym.n_sect);
         }
@@ -778,7 +811,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             let rest = &data[base..strtab_end];
             // LC_SYMTAB's strsize is u32, so every position in its validated
             // string-table slice is representable without another check.
-            memchr::memchr(0, rest).unwrap_or(rest.len()) as u32
+            memchr::memchr(0, rest).unwrap() as u32
         })
         .collect();
 
