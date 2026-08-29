@@ -9,9 +9,11 @@ mod symbols;
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_pe_write_headers::{HeaderInputs, write_headers};
+use bald_pe_write_headers::{
+    CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, write_headers,
+};
 use bald_pe_write_plan::{LinkOutput, PeOptions};
-use bald_pe_write_prepare::prepare;
+use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare};
 
 pub fn link<'a>(
     objects: &'a [CoffObject<'a>],
@@ -34,9 +36,33 @@ fn link_output<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<LinkOutput> {
-    let mut prepared = prepare(objects, imports, opts)?;
+    let mut prepared = prepare(
+        objects,
+        imports,
+        PrepareOptions {
+            validation: bald_pe_write_plan::ValidationOptions {
+                machine: opts.machine,
+                file_alignment: opts.file_alignment,
+                section_alignment: opts.section_alignment,
+                stack_reserve: opts.stack_reserve,
+                stack_commit: opts.stack_commit,
+                heap_reserve: opts.heap_reserve,
+                heap_commit: opts.heap_commit,
+            },
+            exports: ExportOptions {
+                requests: &opts.exports,
+                all_symbols: opts.export_all_symbols,
+                dll_name: &opts.dll_name,
+            },
+            synthetics: SyntheticOptions {
+                machine: opts.machine,
+                section_alignment: opts.section_alignment,
+                pdb_path: opts.pdb_path.as_deref(),
+            },
+        },
+    )?;
     let image_layout = layout::place_sections(&mut prepared)?;
-    let symbols = symbols::resolve(objects, opts, &prepared)?;
+    let symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
     let import_addresses = symbols::import_addresses(&prepared);
     let mut file = image::build(objects, &prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
@@ -44,7 +70,10 @@ fn link_output<'a>(
     let base_relocations = relocations::apply(
         &mut file,
         objects,
-        opts,
+        relocations::RelocationOptions {
+            machine: opts.machine,
+            image_base: opts.image_base,
+        },
         &prepared,
         &symbols,
         &import_addresses,
@@ -69,13 +98,32 @@ fn link_output<'a>(
         None if opts.dll => 0,
         None => bail!("undefined entry symbol `{}`", opts.entry),
     };
-    let pdb = metadata::pdb(objects, opts, &prepared, &symbols, &section_numbers)?;
+    let pdb = metadata::pdb(objects, opts.machine, &prepared, &symbols, &section_numbers)?;
     let exports = metadata::exported_symbols(&prepared, &symbols);
 
     write_headers(
         &mut file,
         &HeaderInputs {
-            options: opts,
+            options: HeaderOptions {
+                coff: CoffOptions {
+                    machine: opts.machine,
+                    large_address_aware: opts.large_address_aware,
+                    dll: opts.dll,
+                },
+                optional: OptionalHeaderOptions {
+                    image_base: opts.image_base,
+                    subsystem: opts.subsystem,
+                    file_alignment: opts.file_alignment,
+                    section_alignment: opts.section_alignment,
+                    stack_reserve: opts.stack_reserve,
+                    stack_commit: opts.stack_commit,
+                    heap_reserve: opts.heap_reserve,
+                    heap_commit: opts.heap_commit,
+                    os_version: opts.os_version,
+                    image_version: opts.image_version,
+                    subsystem_version: opts.subsystem_version,
+                },
+            },
             output_sections: &prepared.outsecs,
             section_order: &prepared.order,
             entry_rva,

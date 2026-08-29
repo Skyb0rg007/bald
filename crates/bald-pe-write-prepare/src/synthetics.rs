@@ -6,11 +6,11 @@ use bald_coff::{
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
 use bald_coff_archive::ShortImport;
-use bald_pe_write_plan::{DebugPlan, OutSec, PeOptions, align_up, codeview_guid};
+use bald_pe_write_plan::{DebugPlan, OutSec, align_up, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;
 
-use crate::{IdataSection, exports::ExportPlan, imports::ImportPlan};
+use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::ImportPlan};
 
 type RangeThunks = FxHashMap<(usize, usize, usize), (usize, u64)>;
 
@@ -27,7 +27,7 @@ pub(super) struct SyntheticPlan {
 pub(super) fn plan<'a>(
     objects: &[CoffObject<'_>],
     source_imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: SyntheticOptions<'_>,
     sections: &mut SectionPlan<'a>,
     imports: &ImportPlan<'_>,
     exports: &ExportPlan,
@@ -130,9 +130,9 @@ fn add_debug_section<'a>(
     objects: &[CoffObject<'_>],
     imports: &[ShortImport],
     sections: &mut SectionPlan<'a>,
-    opts: &PeOptions,
+    opts: SyntheticOptions<'_>,
 ) -> Result<Option<DebugPlan>> {
-    let Some(path) = opts.pdb_path.as_deref() else {
+    let Some(path) = opts.pdb_path else {
         return Ok(None);
     };
     if path.as_bytes().contains(&0) {

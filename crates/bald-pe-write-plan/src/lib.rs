@@ -33,7 +33,7 @@ pub const IMAGE_REL_BASED_DIR64: u16 = 10;
 pub fn validate_options<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: ValidationOptions,
 ) -> Result<(u64, u64, bool, u64)> {
     if !matches!(
         opts.machine,
@@ -86,6 +86,17 @@ pub fn validate_options<'a>(
     let arm64 = opts.machine == IMAGE_FILE_MACHINE_ARM64;
     let thunk_size = if arm64 { 12 } else { 6 };
     Ok((file_align, sect_align, arm64, thunk_size))
+}
+
+#[derive(Clone, Copy)]
+pub struct ValidationOptions {
+    pub machine: u16,
+    pub file_alignment: u32,
+    pub section_alignment: u32,
+    pub stack_reserve: u64,
+    pub stack_commit: u64,
+    pub heap_reserve: u64,
+    pub heap_commit: u64,
 }
 
 pub struct PeOptions {

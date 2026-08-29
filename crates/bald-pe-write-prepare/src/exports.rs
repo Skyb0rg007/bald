@@ -3,7 +3,9 @@ use rustc_hash::FxHashMap;
 
 use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_export as export;
-use bald_pe_write_plan::{AssignedExport, ExportRequest, PeOptions, Placement, collect_exports};
+use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
+
+use crate::ExportOptions;
 
 pub(super) struct ExportPlan {
     pub requests: Vec<AssignedExport>,
@@ -13,10 +15,10 @@ pub(super) struct ExportPlan {
 pub(super) fn plan(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
-    opts: &PeOptions,
+    opts: ExportOptions<'_>,
 ) -> Result<ExportPlan> {
-    let mut requests = merge_requests(collect_exports(objects, &opts.exports)?)?;
-    if opts.export_all_symbols {
+    let mut requests = merge_requests(collect_exports(objects, opts.requests)?)?;
+    if opts.all_symbols {
         add_all_symbols(&mut requests, objects, placements);
     }
     let requests = assign_ordinals(requests)?;
@@ -32,7 +34,7 @@ pub(super) fn plan(
     let edata = if entries.is_empty() {
         None
     } else {
-        Some(export::plan(&entries, &opts.dll_name).map_err(anyhow::Error::msg)?)
+        Some(export::plan(&entries, opts.dll_name).map_err(anyhow::Error::msg)?)
     };
     Ok(ExportPlan { requests, edata })
 }

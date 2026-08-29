@@ -4,7 +4,7 @@ use bald_coff::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
-use bald_pe_write_plan::{OutSec, PeOptions};
+use bald_pe_write_plan::OutSec;
 
 // A tiny DOS stub: "MZ" header handled separately; this is the code + message.
 pub const DOS_STUB: &[u8] = &[
@@ -15,7 +15,7 @@ pub const DOS_STUB: &[u8] = &[
 ];
 
 pub struct HeaderInputs<'a> {
-    pub options: &'a PeOptions,
+    pub options: HeaderOptions,
     pub output_sections: &'a [OutSec],
     pub section_order: &'a [usize],
     pub entry_rva: u64,
@@ -33,6 +33,60 @@ pub struct HeaderInputs<'a> {
     pub tls_dir: [u64; 2],
     // [IMAGE_DEBUG_DIRECTORY rva, size]
     pub debug_dir: [u64; 2],
+}
+
+#[derive(Clone, Copy)]
+pub struct HeaderOptions {
+    pub coff: CoffOptions,
+    pub optional: OptionalHeaderOptions,
+}
+
+#[derive(Clone, Copy)]
+pub struct CoffOptions {
+    pub machine: u16,
+    pub large_address_aware: bool,
+    pub dll: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct OptionalHeaderOptions {
+    pub image_base: u64,
+    pub subsystem: u16,
+    pub file_alignment: u32,
+    pub section_alignment: u32,
+    pub stack_reserve: u64,
+    pub stack_commit: u64,
+    pub heap_reserve: u64,
+    pub heap_commit: u64,
+    pub os_version: (u16, u16),
+    pub image_version: (u16, u16),
+    pub subsystem_version: (u16, u16),
+}
+
+#[cfg(test)]
+impl Default for HeaderOptions {
+    fn default() -> Self {
+        Self {
+            coff: CoffOptions {
+                machine: bald_coff::IMAGE_FILE_MACHINE_AMD64,
+                large_address_aware: true,
+                dll: false,
+            },
+            optional: OptionalHeaderOptions {
+                image_base: 0x1_4000_0000,
+                subsystem: 3,
+                file_alignment: 0x200,
+                section_alignment: 0x1000,
+                stack_reserve: 0x10_0000,
+                stack_commit: 0x1000,
+                heap_reserve: 0x10_0000,
+                heap_commit: 0x1000,
+                os_version: (6, 0),
+                image_version: (0, 0),
+                subsystem_version: (6, 0),
+            },
+        }
+    }
 }
 
 struct EncodedSection {
@@ -93,7 +147,7 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), S
         tls_dir,
         debug_dir,
     } = inputs;
-    let file_align = u64::from(opts.file_alignment);
+    let file_align = u64::from(opts.optional.file_alignment);
     let put16 = |f: &mut [u8], o: usize, v: u16| f[o..o + 2].copy_from_slice(&v.to_le_bytes());
     let put32 = |f: &mut [u8], o: usize, v: u32| f[o..o + 4].copy_from_slice(&v.to_le_bytes());
     let put64 = |f: &mut [u8], o: usize, v: u64| f[o..o + 8].copy_from_slice(&v.to_le_bytes());
@@ -195,7 +249,7 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), S
 
     // PE signature + COFF file header.
     file[pe_off..pe_off + 4].copy_from_slice(b"PE\0\0");
-    put16(file, coff, opts.machine);
+    put16(file, coff, opts.coff.machine);
     put16(file, coff + 2, section_count);
     put32(file, coff + 4, 0); // TimeDateStamp
     put32(file, coff + 8, 0); // PointerToSymbolTable
@@ -203,10 +257,10 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), S
     put16(file, coff + 16, 240); // SizeOfOptionalHeader
     // Characteristics: EXECUTABLE_IMAGE, optional LARGE_ADDRESS_AWARE, plus DLL.
     let mut characteristics = 0x0002;
-    if opts.large_address_aware {
+    if opts.coff.large_address_aware {
         characteristics |= 0x0020;
     }
-    if opts.dll {
+    if opts.coff.dll {
         characteristics |= 0x2000; // IMAGE_FILE_DLL
     }
     put16(file, coff + 18, characteristics);
@@ -220,26 +274,26 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), S
     put32(file, opt + 12, encoded_size_uninit);
     put32(file, opt + 16, encoded_entry_rva);
     put32(file, opt + 20, encoded_base_of_code);
-    put64(file, opt + 24, opts.image_base);
-    put32(file, opt + 32, opts.section_alignment);
-    put32(file, opt + 36, opts.file_alignment);
-    put16(file, opt + 40, opts.os_version.0);
-    put16(file, opt + 42, opts.os_version.1);
-    put16(file, opt + 44, opts.image_version.0);
-    put16(file, opt + 46, opts.image_version.1);
-    put16(file, opt + 48, opts.subsystem_version.0);
-    put16(file, opt + 50, opts.subsystem_version.1);
+    put64(file, opt + 24, opts.optional.image_base);
+    put32(file, opt + 32, opts.optional.section_alignment);
+    put32(file, opt + 36, opts.optional.file_alignment);
+    put16(file, opt + 40, opts.optional.os_version.0);
+    put16(file, opt + 42, opts.optional.os_version.1);
+    put16(file, opt + 44, opts.optional.image_version.0);
+    put16(file, opt + 46, opts.optional.image_version.1);
+    put16(file, opt + 48, opts.optional.subsystem_version.0);
+    put16(file, opt + 50, opts.optional.subsystem_version.1);
     put32(file, opt + 52, 0); // Win32VersionValue
     put32(file, opt + 56, encoded_image_end); // SizeOfImage
     put32(file, opt + 60, encoded_headers_size); // SizeOfHeaders
     put32(file, opt + 64, 0); // CheckSum
-    put16(file, opt + 68, opts.subsystem);
+    put16(file, opt + 68, opts.optional.subsystem);
     // DllCharacteristics: HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT.
     put16(file, opt + 70, 0x0020 | 0x0040 | 0x0100);
-    put64(file, opt + 72, opts.stack_reserve);
-    put64(file, opt + 80, opts.stack_commit);
-    put64(file, opt + 88, opts.heap_reserve);
-    put64(file, opt + 96, opts.heap_commit);
+    put64(file, opt + 72, opts.optional.stack_reserve);
+    put64(file, opt + 80, opts.optional.stack_commit);
+    put64(file, opt + 88, opts.optional.heap_reserve);
+    put64(file, opt + 96, opts.optional.heap_commit);
     put32(file, opt + 104, 0); // LoaderFlags
     put32(file, opt + 108, 16); // NumberOfRvaAndSizes
     // Data directories (16 × 8 bytes) start at opt + 112; all zero except
@@ -323,7 +377,7 @@ mod tests {
     use super::*;
 
     fn inputs<'a>(
-        options: &'a PeOptions,
+        options: HeaderOptions,
         output_sections: &'a [OutSec],
         section_order: &'a [usize],
     ) -> HeaderInputs<'a> {
@@ -346,19 +400,19 @@ mod tests {
 
     #[test]
     fn writes_a_minimal_header() {
-        let options = PeOptions::default();
+        let options = HeaderOptions::default();
         let mut file = vec![0u8; 0x200];
-        write_headers(&mut file, &inputs(&options, &[], &[])).unwrap();
+        write_headers(&mut file, &inputs(options, &[], &[])).unwrap();
         assert_eq!(&file[..2], b"MZ");
         assert_eq!(&file[128..132], b"PE\0\0");
     }
 
     #[test]
     fn range_errors_do_not_partially_write_the_header() {
-        let options = PeOptions::default();
+        let options = HeaderOptions::default();
         let mut file = vec![0xa5; 0x200];
         let before = file.clone();
-        let mut header = inputs(&options, &[], &[]);
+        let mut header = inputs(options, &[], &[]);
         header.entry_rva = u64::from(u32::MAX) + 1;
         let error = write_headers(&mut file, &header).unwrap_err();
         assert!(error.contains("entry RVA"), "{error}");
@@ -367,15 +421,15 @@ mod tests {
 
     #[test]
     fn rejects_unencodable_section_counts() {
-        let options = PeOptions::default();
+        let options = HeaderOptions::default();
         let order = vec![0usize; usize::from(u16::MAX) + 1];
-        let error = write_headers(&mut [], &inputs(&options, &[], &order)).unwrap_err();
+        let error = write_headers(&mut [], &inputs(options, &[], &order)).unwrap_err();
         assert!(error.contains("section count"), "{error}");
     }
 
     #[test]
     fn rejects_unencodable_section_and_aggregate_sizes() {
-        let options = PeOptions::default();
+        let options = HeaderOptions::default();
         let oversized = [OutSec {
             name: b".text".to_vec(),
             chars: IMAGE_SCN_CNT_CODE,
@@ -386,7 +440,7 @@ mod tests {
             has_raw: true,
         }];
         let error =
-            write_headers(&mut vec![0u8; 0x200], &inputs(&options, &oversized, &[0])).unwrap_err();
+            write_headers(&mut vec![0u8; 0x200], &inputs(options, &oversized, &[0])).unwrap_err();
         assert!(error.contains("section virtual size"), "{error}");
 
         let sections: Vec<OutSec> = (0..2)
@@ -400,19 +454,19 @@ mod tests {
                 has_raw: true,
             })
             .collect();
-        let error = write_headers(&mut vec![0u8; 0x200], &inputs(&options, &sections, &[0, 1]))
-            .unwrap_err();
+        let error =
+            write_headers(&mut vec![0u8; 0x200], &inputs(options, &sections, &[0, 1])).unwrap_err();
         assert!(error.contains("code size"), "{error}");
     }
 
     #[test]
     fn rejects_short_output_and_oversized_directories() {
-        let options = PeOptions::default();
-        let error = write_headers(&mut [], &inputs(&options, &[], &[])).unwrap_err();
+        let options = HeaderOptions::default();
+        let error = write_headers(&mut [], &inputs(options, &[], &[])).unwrap_err();
         assert!(error.contains("headers require"), "{error}");
 
         let mut file = vec![0u8; 0x200];
-        let mut header = inputs(&options, &[], &[]);
+        let mut header = inputs(options, &[], &[]);
         header.debug_dir = [u64::from(u32::MAX) + 1, 28];
         let error = write_headers(&mut file, &header).unwrap_err();
         assert!(error.contains("debug directory RVA"), "{error}");

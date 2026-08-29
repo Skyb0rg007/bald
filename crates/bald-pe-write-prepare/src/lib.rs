@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_pe_export as export;
 use bald_pe_import as import;
 use bald_pe_write_plan::{
-    AssignedExport, DebugPlan, OutSec, PeOptions, Placement, TraditionalImportPlan,
+    AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
 use bald_pe_write_sections::{SectionPlan, plan as plan_sections};
@@ -51,6 +51,27 @@ pub struct Prepared<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub struct PrepareOptions<'a> {
+    pub validation: ValidationOptions,
+    pub exports: ExportOptions<'a>,
+    pub synthetics: SyntheticOptions<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ExportOptions<'a> {
+    pub requests: &'a [String],
+    pub all_symbols: bool,
+    pub dll_name: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct SyntheticOptions<'a> {
+    pub machine: u16,
+    pub section_alignment: u32,
+    pub pdb_path: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
 pub enum IdataSection {
     Short(usize),
     Mixed(usize),
@@ -67,10 +88,10 @@ impl IdataSection {
 pub fn prepare<'a>(
     objects: &'a [CoffObject<'a>],
     source_imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: PrepareOptions<'_>,
 ) -> Result<Prepared<'a>> {
     let (file_align, sect_align, arm64, thunk_size) =
-        validate_options(objects, source_imports, opts)?;
+        validate_options(objects, source_imports, opts.validation)?;
     let mut sections = plan_sections(objects)?;
     let symbols = symbols::plan(objects, &mut sections)?;
     let imports = imports::plan(
@@ -81,11 +102,11 @@ pub fn prepare<'a>(
         &symbols.alternate_by_source,
         &symbols.coff_weak_by_source,
     )?;
-    let exports = exports::plan(objects, &sections.placements, opts)?;
+    let exports = exports::plan(objects, &sections.placements, opts.exports)?;
     let synthetics = synthetics::plan(
         objects,
         source_imports,
-        opts,
+        opts.synthetics,
         &mut sections,
         &imports,
         &exports,
