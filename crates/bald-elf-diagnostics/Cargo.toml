@@ -7,21 +7,16 @@ edition.workspace = true
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-build = { path = "../bald-output-build" }
 bald-output-io = { path = "../bald-output-io" }
 bald-reloc = { path = "../bald-reloc" }
-bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true

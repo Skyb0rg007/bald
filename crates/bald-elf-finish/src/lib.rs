@@ -310,10 +310,9 @@ pub fn finish_link_expanded<'link>(
     )?;
     timer.phase("layout");
 
-    let debug_blobs = bald_elf_diagnostics::check_and_compress(
+    bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             input_context,
-            storage: input_context.storage(),
             diagnostics,
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
@@ -344,18 +343,57 @@ pub fn finish_link_expanded<'link>(
                     path: args.common.map_file.as_deref(),
                     print: args.print_map,
                 },
-                compression: bald_elf_diagnostics::CompressionOptions {
-                    debug: opts.compress_debug,
-                    sections: &opts.compress_sections,
-                },
             },
             files: &files,
             discarded: &discarded,
             dsos: &dsos,
             resolution: &resolution,
         },
-        &mut layout,
+        bald_elf_diagnostics::PostLayoutView {
+            script_regions: &layout.script_regions,
+            stack_exec: layout.stack_exec,
+            segments: &layout.segments,
+            dynamic: layout.dynamic.as_ref(),
+            map: bald_elf_reports::MapLayout {
+                order: &layout.order,
+                outsecs: &layout.outsecs,
+                placements: &layout.placements,
+            },
+        },
     )?;
+
+    // Debug compression is the only post-layout operation that mutates
+    // section geometry. Build blobs from an immutable snapshot, then expose
+    // only the three fields the commit step rewrites.
+    let debug_blobs =
+        if opts.compress_debug == Default::default() && opts.compress_sections.is_empty() {
+            Vec::new()
+        } else {
+            let blobs = bald_output_build::compress_sections(
+                input_context.storage(),
+                &files,
+                &resolution,
+                bald_output_build::CompressionLayout {
+                    jobs: bald_output_build::JobLayout {
+                        outsecs: &layout.outsecs,
+                        placements: &layout.placements,
+                        icf_folded: &layout.icf_folded,
+                        deletions: &layout.deletions,
+                    },
+                    relocation: bald_output_apply_types::RelocationLayout::from_layout(&layout),
+                    merge_inputs: &layout.merge_inputs,
+                },
+                opts.compress_debug,
+                &opts.compress_sections,
+            )?;
+            bald_output_build::apply_compressed_sections(
+                &blobs,
+                &mut layout.outsecs,
+                &layout.order,
+                &mut layout.file_data_end,
+            )?;
+            blobs
+        };
     timer.phase("compress-debug");
 
     // Phase 4: parallel copy + relocate into the output mmap.

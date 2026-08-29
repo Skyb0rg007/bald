@@ -6,11 +6,7 @@ use bald_elf_reports::{MapLayout, render_map, report_symbol_uses};
 use bald_input_load::InputContext;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DynInfo, Layout, Placement, Segment};
-use bald_output_apply_types::RelocationLayout;
-use bald_output_build::{
-    CompressionLayout, JobLayout, apply_compressed_sections, compress_sections,
-};
+use bald_layout_types::{DynInfo, Placement, Segment};
 use bald_output_io::OutputTransaction;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -50,12 +46,6 @@ pub struct MapOptions<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct CompressionOptions<'a> {
-    pub debug: bald_args_elf::DebugCompress,
-    pub sections: &'a [(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
-}
-
-#[derive(Clone, Copy)]
 pub struct PostLayoutOptions<'a> {
     pub symbol_uses: SymbolUseOptions<'a>,
     pub print_memory_usage: bool,
@@ -64,11 +54,9 @@ pub struct PostLayoutOptions<'a> {
     pub shared_objects: SharedObjectOptions<'a>,
     pub no_cross_refs: &'a [(bool, Vec<Vec<u8>>)],
     pub map: MapOptions<'a>,
-    pub compression: CompressionOptions<'a>,
 }
 
 pub struct PostLayoutChecks<'a, 'link> {
-    pub storage: &'link bald_input_storage::LinkStorage,
     pub input_context: &'a bald_input_load::InputContext<'link>,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub output_transaction: &'a bald_output_io::OutputTransaction,
@@ -79,13 +67,21 @@ pub struct PostLayoutChecks<'a, 'link> {
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
 }
 
-pub fn check_and_compress<'link>(
+#[derive(Clone, Copy)]
+pub struct PostLayoutView<'a, 'link> {
+    pub script_regions: &'a [(String, u64, u64, u64)],
+    pub stack_exec: bool,
+    pub segments: &'a [Segment],
+    pub dynamic: Option<&'a DynInfo>,
+    pub map: MapLayout<'a, 'link>,
+}
+
+pub fn check<'link>(
     checks: PostLayoutChecks<'_, 'link>,
-    layout: &mut Layout<'link>,
-) -> Result<Vec<(u32, Vec<u8>)>> {
+    layout: PostLayoutView<'_, 'link>,
+) -> Result<()> {
     let PostLayoutChecks {
         input_context,
-        storage,
         diagnostics,
         output_transaction,
         post_layout,
@@ -95,14 +91,14 @@ pub fn check_and_compress<'link>(
         resolution,
     } = checks;
     report_requested_symbol_uses(files, post_layout.symbol_uses);
-    print_memory_usage(&layout.script_regions, post_layout.print_memory_usage);
+    print_memory_usage(layout.script_regions, post_layout.print_memory_usage);
     check_exec_stack(
         files,
         layout.stack_exec,
         post_layout.exec_stack,
         diagnostics,
     )?;
-    check_rwx_segments(&layout.segments, post_layout.rwx_segments, diagnostics)?;
+    check_rwx_segments(layout.segments, post_layout.rwx_segments, diagnostics)?;
     report_link_warnings(files, discarded, diagnostics);
     check_shared_objects(
         input_context,
@@ -110,62 +106,22 @@ pub fn check_and_compress<'link>(
         post_layout.shared_objects,
         dsos,
         resolution,
-        layout.dynamic.as_ref(),
+        layout.dynamic,
     )?;
     check_cross_references(
         files,
         resolution,
-        &layout.placements,
-        &layout.outsecs,
+        layout.map.placements,
+        layout.map.outsecs,
         post_layout.no_cross_refs,
     )?;
-
-    // --compress-debug-sections=zlib: deflate the .debug_* sections into the
-    // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
-    // write. Empty (no-op) otherwise.
-    let debug_blobs = if post_layout.compression.debug == Default::default()
-        && post_layout.compression.sections.is_empty()
-    {
-        Vec::new()
-    } else {
-        let blobs = compress_sections(
-            storage,
-            files,
-            resolution,
-            CompressionLayout {
-                jobs: JobLayout {
-                    outsecs: &layout.outsecs,
-                    placements: &layout.placements,
-                    icf_folded: &layout.icf_folded,
-                    deletions: &layout.deletions,
-                },
-                relocation: RelocationLayout::from_layout(layout),
-                merge_inputs: &layout.merge_inputs,
-            },
-            post_layout.compression.debug,
-            post_layout.compression.sections,
-        )?;
-        apply_compressed_sections(
-            &blobs,
-            &mut layout.outsecs,
-            &layout.order,
-            &mut layout.file_data_end,
-        )?;
-        blobs
-    };
-
     write_map(
         files,
         resolution,
-        MapLayout {
-            order: &layout.order,
-            outsecs: &layout.outsecs,
-            placements: &layout.placements,
-        },
+        layout.map,
         post_layout.map,
         output_transaction,
-    )?;
-    Ok(debug_blobs)
+    )
 }
 
 fn report_requested_symbol_uses(files: &[FileRef<'_>], options: SymbolUseOptions<'_>) {

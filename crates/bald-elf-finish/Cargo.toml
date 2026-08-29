@@ -38,6 +38,8 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output = { path = "../bald-output" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-output-build = { path = "../bald-output-build" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
 bald-reloc = { path = "../bald-reloc" }
