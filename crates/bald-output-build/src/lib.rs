@@ -9,7 +9,7 @@ use bald_input_cache_state as cache;
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Deletions, Layout, Placement};
+use bald_layout_types::{Deletions, Placement};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, JobSpan, RelocationLayout};
 use bald_output_io::copy_bytes;
@@ -29,9 +29,9 @@ use bald_resolve_types::Resolution;
 /// deterministic — the whole link stays byte-identical across runs.
 const DEBUG_COMPRESS_LEVEL: u8 = 6;
 
-/// Compress job-assembled `.debug_*` output sections into the ELF
-/// `SHF_COMPRESSED` (zlib) format, mutating `layout` in place. Runs after
-/// `compute` and before `write`.
+/// Compress job-assembled `.debug_*` output sections into ELF
+/// `SHF_COMPRESSED` blobs. Runs after `compute` and before `write`; the caller
+/// commits the resulting section geometry with [`apply_compressed_sections`].
 ///
 /// For each such section it assembles the fully-relocated bytes the write
 /// phase would produce (the same copy + `apply_relocations`) into a scratch
@@ -47,12 +47,20 @@ const DEBUG_COMPRESS_LEVEL: u8 = 6;
 ///
 /// Returns the blobs keyed by output-section index for the writer to emit. On
 /// ANY assembly error a section is left raw: compression is an opt-in size
-/// optimization, never a correctness dependency.
+/// optimization, never a correctness dependency. This stage has immutable
+/// access only; failed assembly cannot partially mutate final layout state.
+#[derive(Clone, Copy)]
+pub struct CompressionLayout<'a, 'link> {
+    pub jobs: JobLayout<'a, 'link>,
+    pub relocation: RelocationLayout<'a, 'link>,
+    pub merge_inputs: &'a [InputSectionId],
+}
+
 pub fn compress_sections<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
-    layout: &mut Layout<'link>,
+    layout: CompressionLayout<'_, 'link>,
     debug: bald_args_elf::DebugCompress,
     rules: &[(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
 ) -> Result<Vec<(u32, Vec<u8>)>> {
@@ -73,23 +81,11 @@ pub fn compress_sections<'link>(
         }
         scheme
     };
-    let Ok((all_jobs, spans)) = build_jobs(
-        storage,
-        None,
-        files,
-        JobLayout {
-            outsecs: &layout.outsecs,
-            placements: &layout.placements,
-            icf_folded: &layout.icf_folded,
-            deletions: &layout.deletions,
-        },
-        false,
-        false,
-    ) else {
+    let Ok((all_jobs, spans)) = build_jobs(storage, None, files, layout.jobs, false, false) else {
         return Ok(Vec::new());
     };
     // Index the spans by output section so each candidate can find its jobs.
-    let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
+    let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.relocation.outsecs.len()];
     for &span in &spans {
         span_of[span.output_section.index()] = (span.start, span.len);
     }
@@ -97,12 +93,11 @@ pub fn compress_sections<'link>(
     // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
     // the merge path below to assemble their bytes.
     let merge_targets: std::collections::HashSet<OutputSectionId> =
-        layout.merge.iter().map(|fm| fm.outsec).collect();
-    let relocation_layout = RelocationLayout::from_layout(layout);
+        layout.relocation.merge.iter().map(|fm| fm.outsec).collect();
     let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
     // Phase 1: assemble each candidate's relocated content and deflate it.
     // Purely an immutable read of `layout`.
-    for (idx, osec) in layout.outsecs.iter().enumerate() {
+    for (idx, osec) in layout.relocation.outsecs.iter().enumerate() {
         // Allocated sections are out: a loader reads them as they are, and
         // compressing one would be a section the program cannot use.
         if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() {
@@ -167,7 +162,7 @@ pub fn compress_sections<'link>(
                 ok = false;
                 break;
             };
-            let relaxed = layout.deletions.relaxed(job.section, src);
+            let relaxed = layout.relocation.deletions.relaxed(job.section, src);
             let Some(dst) = scratch.get_mut(rel..end) else {
                 ok = false;
                 break;
@@ -177,7 +172,7 @@ pub fn compress_sections<'link>(
                 break;
             }
             copy_bytes(dst, &relaxed);
-            if apply_relocations(job, dst, obj, resolution, &relocation_layout, src).is_err() {
+            if apply_relocations(job, dst, obj, resolution, &layout.relocation, src).is_err() {
                 ok = false;
                 break;
             }
@@ -187,10 +182,14 @@ pub fn compress_sections<'link>(
         // strings carry no relocations), mirroring the writer's merge loop —
         // so the assembled buffer matches what `write` would have emitted.
         if ok && is_merge {
-            if layout.merge_inputs.len() != layout.merge.len() {
+            if layout.merge_inputs.len() != layout.relocation.merge.len() {
                 ok = false;
             }
-            for (&section, fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
+            for (&section, fm) in layout
+                .merge_inputs
+                .iter()
+                .zip(layout.relocation.merge.iter())
+            {
                 if !ok {
                     break;
                 }
@@ -268,14 +267,22 @@ pub fn compress_sections<'link>(
             ));
         }
     }
+    Ok(blobs)
+}
+
+pub fn apply_compressed_sections(
+    blobs: &[(u32, Vec<u8>)],
+    outsecs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    file_data_end: &mut u64,
+) -> Result<()> {
     if blobs.is_empty() {
-        return Ok(blobs);
+        return Ok(());
     }
     // Phase 2: rewrite the compressed sections' geometry.
-    for (idx, blob) in &blobs {
+    for (idx, blob) in blobs {
         let index = usize::try_from(*idx).context("output-section index exceeds address space")?;
-        let osec = layout
-            .outsecs
+        let osec = outsecs
             .get_mut(index)
             .context("internal error: compressed blob references missing output section")?;
         osec.flags |= SHF_COMPRESSED;
@@ -284,10 +291,9 @@ pub fn compress_sections<'link>(
     // Phase 3: re-flow the non-alloc file-offset suffix, mirroring the layout
     // pass. The first non-alloc section's offset is unchanged (nothing before
     // it shrank), so anchor the cursor there and re-place the rest.
-    let order = layout.order.clone();
     let mut cursor: Option<u64> = None;
-    for i in order {
-        let osec = &mut layout.outsecs[i.index()];
+    for &i in order {
+        let osec = &mut outsecs[i.index()];
         if osec.flags & SHF_ALLOC != 0 {
             continue;
         }
@@ -313,9 +319,9 @@ pub fn compress_sections<'link>(
         );
     }
     if let Some(c) = cursor {
-        layout.file_data_end = c;
+        *file_data_end = c;
     }
-    Ok(blobs)
+    Ok(())
 }
 
 /// Build the copy jobs, grouped by output section, ascending in file order

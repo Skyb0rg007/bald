@@ -1,7 +1,10 @@
 use anyhow::{Context, Result};
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{render_map, report_symbol_uses};
-use bald_output_build::compress_sections;
+use bald_output_apply_types::RelocationLayout;
+use bald_output_build::{
+    CompressionLayout, JobLayout, apply_compressed_sections, compress_sections,
+};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -248,14 +251,30 @@ pub fn check_and_compress<'link>(
     {
         Vec::new()
     } else {
-        compress_sections(
+        let blobs = compress_sections(
             storage,
             files,
             resolution,
-            layout,
+            CompressionLayout {
+                jobs: JobLayout {
+                    outsecs: &layout.outsecs,
+                    placements: &layout.placements,
+                    icf_folded: &layout.icf_folded,
+                    deletions: &layout.deletions,
+                },
+                relocation: RelocationLayout::from_layout(layout),
+                merge_inputs: &layout.merge_inputs,
+            },
             post_layout.compression.debug,
             post_layout.compression.sections,
-        )?
+        )?;
+        apply_compressed_sections(
+            &blobs,
+            &mut layout.outsecs,
+            &layout.order,
+            &mut layout.file_data_end,
+        )?;
+        blobs
     };
 
     if post_layout.map.path.is_some() || post_layout.map.print {

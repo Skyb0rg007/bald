@@ -17,6 +17,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-output-io = { path = "../bald-output-io" }
 bald-reloc = { path = "../bald-reloc" }
