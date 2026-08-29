@@ -19,7 +19,7 @@ use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
-use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, refresh_objsyms};
+use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms};
 use bald_layout_script_types::ScriptSecPlan;
 use bald_layout_types::{Placement, ehdr_size, phdr_size};
 use bald_script_expr::AssignId;
@@ -90,7 +90,7 @@ pub fn assign(
     // many segments fall out, and an expression may name a section the walk
     // has not placed yet. Each pass sees the last one's answers, and the
     // layout is finished when a pass reproduces its predecessor exactly.
-    let mut prev: FxHashMap<Vec<u8>, (u64, u64, u64)> = FxHashMap::default();
+    let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
     let mut prev_relro_len: Option<u64> = None;
     // A symbol an expression names can itself move between passes — the
@@ -187,7 +187,7 @@ pub fn assign(
         prev_relro_len = pass.relro.map(|bounds| bounds.content_end - bounds.start);
         prev = outsecs
             .iter()
-            .map(|o| (o.name.to_vec(), (o.addr, o.lma, o.size)))
+            .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
             .collect();
         last = Some(SettledState {
             segment_count,
@@ -225,9 +225,9 @@ pub fn symbols(
         .collect();
     // The walk takes `&mut` for the assigning path; in this mode it reads.
     // Addresses are already final here, so nothing is forward-referenced.
-    let placed: FxHashMap<Vec<u8>, (u64, u64, u64)> = outsecs
+    let placed: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
         .iter()
-        .map(|o| (o.name.to_vec(), (o.addr, o.lma, o.size)))
+        .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
         .collect();
     // An INSERT script's sections keep the offsets binning gave them: the
     // ordinary layout placed them, alignment and all.

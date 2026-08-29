@@ -12,6 +12,27 @@ use bald_layout_types::{Placement, Segment};
 use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
 
+/// One output section's addresses from the previous convergence pass.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SectionSnapshot {
+    address: u64,
+    load_address: u64,
+    size: u64,
+}
+
+impl SectionSnapshot {
+    pub const fn new(address: u64, load_address: u64, size: u64) -> Self {
+        Self {
+            address,
+            load_address,
+            size,
+        }
+    }
+}
+
+const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
+
 pub struct LayoutEnv<'a> {
     pub sc: &'a Sections,
     pub dot: u64,
@@ -29,13 +50,13 @@ pub struct LayoutEnv<'a> {
     pub outsecs: &'a [OutputSection],
     pub placed: &'a [bool],
     pub regions: &'a [Region],
-    /// Where each output section landed in the PREVIOUS pass, by name:
-    /// (address, load address, size). A script may refer to a section the
-    /// walk has not reached yet — `_data_load = LOADADDR(.data);` above the
+    /// Where each output section landed in the PREVIOUS pass, by name. A
+    /// script may refer to a section the walk has not reached yet —
+    /// `_data_load = LOADADDR(.data);` above the
     /// `.data` description is the standard firmware idiom — and the answer
     /// is the one the last pass produced, which is why the walk iterates to
     /// a fixed point.
-    pub prev: &'a FxHashMap<Vec<u8>, (u64, u64, u64)>,
+    pub prev: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
     /// Symbols the LINK defines, which a script may read as freely as the
     /// ones it assigns itself: `LONG(_start)` in a vector table, or
     /// `ASSERT(_end < 0x8000, ...)`. Section-relative ones are held as
@@ -178,7 +199,11 @@ impl Env for LayoutEnv<'_> {
             .zip(self.placed)
             .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
             .map(|(o, _)| (o.addr, o.size))
-            .or_else(|| self.prev.get(name.as_bytes()).map(|&(a, _, sz)| (a, sz)))
+            .or_else(|| {
+                self.prev
+                    .get(name.as_bytes())
+                    .map(|section| (section.address, section.size))
+            })
             // A forward reference on the first pass: zero now, the real
             // address on the next one. `assign` checked the name exists.
             .or(Some((0, 0)))
@@ -189,7 +214,11 @@ impl Env for LayoutEnv<'_> {
             .zip(self.placed)
             .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
             .map(|(o, _)| o.lma)
-            .or_else(|| self.prev.get(name.as_bytes()).map(|&(_, lma, _)| lma))
+            .or_else(|| {
+                self.prev
+                    .get(name.as_bytes())
+                    .map(|section| section.load_address)
+            })
             .or(Some(0))
     }
     fn note_relro_end(&self, raw: u64, rounded: u64) {
@@ -292,7 +321,7 @@ pub struct PassInputs<'a> {
     /// `order_keys`); -1 for "before the script's first section".
     pub anchors: &'a [i64],
     pub dots: &'a FxHashMap<AssignId, u64>,
-    pub previous_sections: &'a FxHashMap<Vec<u8>, (u64, u64, u64)>,
+    pub previous_sections: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
     pub previous_relro_len: Option<u64>,
     pub headers_size: u64,
     pub assign_addresses: bool,
