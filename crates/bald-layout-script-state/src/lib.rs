@@ -241,24 +241,29 @@ pub struct ScriptLayoutInputs<'a> {
     pub page: u64,
 }
 
-pub type LayoutPassState = (usize, Vec<(u64, u64)>, FxHashMap<Vec<u8>, u64>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelroBounds {
+    pub start: u64,
+    pub content_end: u64,
+    pub region_end: u64,
+}
 
-pub type PassResult = (
-    Vec<Segment>,
-    u64,
-    u64,
-    FxHashMap<Vec<u8>, u64>,
-    // (data segment start, RELRO content end, RELRO region end).
-    Option<(u64, u64, u64)>,
-    // What replaying the script's section bodies produced this pass.
-    Replayed,
-    Vec<MemoryRegionUsage>,
-    // ASSERTs that were false this pass. Only the settled pass's verdict
-    // counts: an earlier one is reading addresses the walk has not finished
-    // deciding, and the kernel's SRSO alias check is false on every pass but
-    // the last.
-    Vec<String>,
-);
+/// Everything one iteration of the linker-script layout walk decided.
+pub struct PassResult {
+    pub segments: Vec<Segment>,
+    pub file_offset: u64,
+    pub image_end: u64,
+    pub symbols: FxHashMap<Vec<u8>, u64>,
+    pub relro: Option<RelroBounds>,
+    /// What replaying the script's section bodies produced this pass.
+    pub replayed: Replayed,
+    pub regions: Vec<MemoryRegionUsage>,
+    /// ASSERTs that were false this pass. Only the settled pass's verdict
+    /// counts: an earlier one is reading addresses the walk has not finished
+    /// deciding, and the kernel's SRSO alias check is false on every pass but
+    /// the last.
+    pub assertion_failures: Vec<String>,
+}
 
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]

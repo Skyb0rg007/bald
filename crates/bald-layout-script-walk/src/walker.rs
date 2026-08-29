@@ -6,7 +6,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_order::align_up;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
-    Event, LayoutEnv, PassInputs, PassResult, Region, evaluate_memory_regions,
+    Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
 };
 use bald_layout_script_types::{MemoryRegionUsage, ReplayOut};
 use bald_layout_types::Placement;
@@ -531,16 +531,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             })
             .collect();
         if !self.inputs.assign_addresses {
-            return (
-                Vec::new(),
-                0,
-                0,
-                self.symbols,
-                None,
+            return PassResult {
+                segments: Vec::new(),
+                file_offset: 0,
+                image_end: 0,
+                symbols: self.symbols,
+                relro: None,
                 replayed,
-                spent,
-                self.assertion_failures.into_inner(),
-            );
+                regions: spent,
+                assertion_failures: self.assertion_failures.into_inner(),
+            };
         }
         let (segments, offset, image_end) = segments::layout(
             self.outsecs,
@@ -550,19 +550,23 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.inputs.layout.page,
         );
         let relro = match (self.data_segment.get(), self.relro_end.get()) {
-            (Some(start), Some((raw, end))) => Some((start, raw, end)),
+            (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
+                start,
+                content_end,
+                region_end,
+            }),
             _ => None,
         };
-        (
+        PassResult {
             segments,
-            offset,
+            file_offset: offset,
             image_end,
-            self.symbols,
+            symbols: self.symbols,
             relro,
             replayed,
-            spent,
-            self.assertion_failures.into_inner(),
-        )
+            regions: spent,
+            assertion_failures: self.assertion_failures.into_inner(),
+        }
     }
 }
 

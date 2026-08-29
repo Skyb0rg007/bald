@@ -19,10 +19,22 @@ use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
-use bald_layout_script_state::{LayoutPassState, PassInputs, ScriptLayoutInputs, refresh_objsyms};
+use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, refresh_objsyms};
 use bald_layout_script_types::ScriptSecPlan;
 use bald_layout_types::{Placement, ehdr_size, phdr_size};
 use bald_script_expr::AssignId;
+
+#[derive(PartialEq, Eq)]
+struct SectionAddress {
+    virtual_address: u64,
+    load_address: u64,
+}
+
+struct SettledState {
+    segment_count: usize,
+    sections: Vec<SectionAddress>,
+    symbols: FxHashMap<Vec<u8>, u64>,
+}
 
 /// Lay the image out under the script. `extras` is the number of program
 /// headers that are not LOAD segments; the LOAD count depends on the
@@ -79,7 +91,7 @@ pub fn assign(
     // has not placed yet. Each pass sees the last one's answers, and the
     // layout is finished when a pass reproduces its predecessor exactly.
     let mut prev: FxHashMap<Vec<u8>, (u64, u64, u64)> = FxHashMap::default();
-    let mut last: Option<LayoutPassState> = None;
+    let mut last: Option<SettledState> = None;
     let mut prev_relro_len: Option<u64> = None;
     // A symbol an expression names can itself move between passes — the
     // input section holding it is placed by the same walk — so each pass
@@ -90,37 +102,46 @@ pub fn assign(
         let objsyms = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
         let headers_size = ehdr_size(arch) + phnum * phdr_size(arch);
-        let (segments, file_off, image_end, symbols, relro, replayed, regions, failed) =
-            bald_layout_script_walk::one_pass(
-                outsecs,
-                placements,
-                &PassInputs {
-                    layout: ScriptLayoutInputs {
-                        sections: sc,
-                        order,
-                        script_dots,
-                        object_symbols: objsyms,
-                        provided_symbols: provided,
-                        base,
-                        page,
-                    },
-                    plans,
-                    anchors,
-                    dots: &dots,
-                    previous_sections: &prev,
-                    previous_relro_len: prev_relro_len,
-                    headers_size,
-                    assign_addresses: true,
+        let pass = bald_layout_script_walk::one_pass(
+            outsecs,
+            placements,
+            &PassInputs {
+                layout: ScriptLayoutInputs {
+                    sections: sc,
+                    order,
+                    script_dots,
+                    object_symbols: objsyms,
+                    provided_symbols: provided,
+                    base,
+                    page,
                 },
-            )?;
-        let shape: Vec<(u64, u64)> = outsecs.iter().map(|o| (o.addr, o.lma)).collect();
-        let settled = last.as_ref() == Some(&(segments.len(), shape.clone(), symbols.clone()))
-            && (declared.is_some() || segments.len() as u64 == nseg);
+                plans,
+                anchors,
+                dots: &dots,
+                previous_sections: &prev,
+                previous_relro_len: prev_relro_len,
+                headers_size,
+                assign_addresses: true,
+            },
+        )?;
+        let segment_count = pass.segments.len();
+        let sections: Vec<SectionAddress> = outsecs
+            .iter()
+            .map(|section| SectionAddress {
+                virtual_address: section.addr,
+                load_address: section.lma,
+            })
+            .collect();
+        let settled = last.as_ref().is_some_and(|previous| {
+            previous.segment_count == segment_count
+                && previous.sections == sections
+                && previous.symbols == pass.symbols
+        }) && (declared.is_some() || pass.segments.len() as u64 == nseg);
         if settled {
             // The addresses are final, so an ASSERT that is false now is
             // false about the image — on an earlier pass it was only false
             // about a guess.
-            if let Some(msg) = failed.first() {
+            if let Some(msg) = pass.assertion_failures.first() {
                 bail!("linker script assertion failed: {msg}");
             }
             // A script that packs sections of different permissions into one
@@ -134,7 +155,7 @@ pub fn assign(
                     sections: sc,
                     output_sections: outsecs,
                     order,
-                    symbols: &symbols,
+                    symbols: &pass.symbols,
                     object_symbols: objsyms,
                     headers_size,
                     page_size: page,
@@ -144,30 +165,35 @@ pub fn assign(
             };
             // A region with no contents is no region: nothing to protect,
             // and ld emits no PT_GNU_RELRO for it either.
-            let relro = relro
-                .filter(|&(start, raw, _)| raw > start)
-                .map(|(start, _, end)| (start, end - start));
+            let relro = pass
+                .relro
+                .filter(|bounds| bounds.content_end > bounds.start)
+                .map(|bounds| (bounds.start, bounds.region_end - bounds.start));
             return Ok(Plan {
-                segments,
+                segments: pass.segments,
                 phnum,
                 headers_size,
-                file_off,
-                image_end,
-                symbols,
+                file_off: pass.file_offset,
+                image_end: pass.image_end,
+                symbols: pass.symbols,
                 phdrs,
                 relro,
-                replayed,
-                regions,
+                replayed: pass.replayed,
+                regions: pass.regions,
             });
         }
-        nseg = segments.len() as u64;
+        nseg = pass.segments.len() as u64;
         // The CONTENT length, not the padded one.
-        prev_relro_len = relro.map(|(start, raw, _)| raw - start);
+        prev_relro_len = pass.relro.map(|bounds| bounds.content_end - bounds.start);
         prev = outsecs
             .iter()
             .map(|o| (o.name.to_vec(), (o.addr, o.lma, o.size)))
             .collect();
-        last = Some((segments.len(), shape, symbols));
+        last = Some(SettledState {
+            segment_count,
+            sections,
+            symbols: pass.symbols,
+        });
     }
     bail!(
         "the script's layout does not settle: an expression and the addresses \
@@ -205,7 +231,7 @@ pub fn symbols(
         .collect();
     // An INSERT script's sections keep the offsets binning gave them: the
     // ordinary layout placed them, alignment and all.
-    let (_, _, _, syms, _, _, _, failed) = bald_layout_script_walk::one_pass(
+    let pass = bald_layout_script_walk::one_pass(
         outsecs,
         placements,
         &PassInputs {
@@ -227,8 +253,8 @@ pub fn symbols(
             assign_addresses: false,
         },
     )?;
-    if let Some(msg) = failed.first() {
+    if let Some(msg) = pass.assertion_failures.first() {
         bail!("linker script assertion failed: {msg}");
     }
-    Ok(syms)
+    Ok(pass.symbols)
 }
