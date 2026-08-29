@@ -88,6 +88,18 @@ fn zerofill_sections_cannot_carry_relocations() {
 }
 
 #[test]
+fn local_relocation_section_ordinals_are_one_based() {
+    let mut bytes = object_with_relocation(0, S_REGULAR);
+    let info = bytes.len() - 4;
+    let r_info = u32::from_le_bytes(bytes[info..].try_into().unwrap());
+    bytes[info..].copy_from_slice(&(r_info & !0x00ff_ffff).to_le_bytes());
+    let error = parse_bytes("section-zero.o".into(), &bytes)
+        .err()
+        .expect("section ordinal zero must be rejected");
+    assert!(error.to_string().contains("section index 0 out of range"));
+}
+
+#[test]
 fn instruction_relocation_width_is_validated() {
     let mut bytes = object_with_relocation(4, S_REGULAR);
     let info = bytes.len() - 4;

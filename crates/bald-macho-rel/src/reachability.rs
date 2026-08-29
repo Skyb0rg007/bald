@@ -2,7 +2,7 @@ use rustc_hash::FxHashMap;
 
 use bald_macho::{ARM64_RELOC_ADDEND, S_ATTR_NO_DEAD_STRIP};
 use bald_macho_core::Arch;
-use bald_macho_ids::{AtomId, InputSymbolId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_ragged_table::RaggedTable;
 
@@ -114,10 +114,11 @@ fn carve_unwind_records(
                 {
                     continue;
                 }
-                let Some(target) = (relocation.symbolnum() as usize).checked_sub(1) else {
+                let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                else {
                     continue;
                 };
-                if dropped[object_index].get(target) != Some(&true) {
+                if dropped[object_index].get(target.index()) != Some(&true) {
                     continue;
                 }
                 let record = (relocation.r_address as u64 / CU_RECORD) as usize;
@@ -157,11 +158,12 @@ fn restore_referenced_atoms(
                 {
                     continue;
                 }
-                let Some(target) = (relocation.symbolnum() as usize).checked_sub(1) else {
+                let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                else {
                     continue;
                 };
-                if dropped[object_index].get(target) == Some(&true) {
-                    dropped[object_index][target] = false;
+                if dropped[object_index].get(target.index()) == Some(&true) {
+                    dropped[object_index][target.index()] = false;
                     changed = true;
                 }
             }
@@ -195,17 +197,17 @@ fn drop_unreferenced_lsdas(
                     continue;
                 }
                 let target = if relocation.is_extern() {
-                    let symbol = relocation.symbolnum() as usize;
+                    let symbol_id = SymbolId::from_raw(relocation.symbolnum());
                     object
                         .symbols
-                        .get(symbol)
+                        .get(symbol_id.index())
                         .filter(|symbol| symbol.is_defined_sect())
-                        .and_then(|_| object.sym_sect.get(symbol).map(|section| section.index()))
+                        .and_then(|_| object.sym_sect.get(symbol_id.index()).copied())
                 } else {
-                    (relocation.symbolnum() as usize).checked_sub(1)
+                    InputSectionId::from_macho_ordinal(relocation.symbolnum())
                 };
                 if let Some(referenced) =
-                    target.and_then(|target| referenced[object_index].get_mut(target))
+                    target.and_then(|target| referenced[object_index].get_mut(target.index()))
                 {
                     *referenced = true;
                 }

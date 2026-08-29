@@ -5,7 +5,7 @@ use bald_macho::{
 };
 use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
-use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, OutputSegmentId};
+use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
@@ -77,6 +77,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
     let data_vmaddr = image_base + text_vmsize;
     let mut rebases = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
+        let object_id = ObjectId::from_usize(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
             let Some(pl) = placements.get(AtomId::from_indices(oi, si)) else {
                 continue;
@@ -130,10 +131,12 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         .unwrap_or(0);
                     bald_macho_chained::decode_auth(f).0
                 });
-                let name =
-                    object_names.get(InputSymbolId::from_indices(oi, r.symbolnum() as usize));
-                if reloc_is_import(obj, *r, name, imports) {
-                    continue; // bound, not rebased
+                if r.is_extern() {
+                    let symbol_id = SymbolId::from_raw(r.symbolnum());
+                    let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                    if reloc_is_import(obj, *r, name, imports) {
+                        continue; // bound, not rebased
+                    }
                 }
                 let field_addr = out_addr + r.r_address as u64;
                 // __TEXT is mapped read-only, so dyld cannot slide anything
@@ -193,6 +196,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
     } = input;
     let mut binds = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
+        let object_id = ObjectId::from_usize(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
             let Some(pl) = placements.get(AtomId::from_indices(oi, si)) else {
                 continue;
@@ -218,6 +222,9 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
                 if (r.r_type() != ARM64_RELOC_UNSIGNED && !authed) || r.field_width() != 8 {
                     continue;
                 }
+                if !r.is_extern() {
+                    continue;
+                }
                 // Lifted from the INPUT's field: relocation has already
                 // replaced the output slot with the resolved address.
                 let auth_and_addend = authed.then(|| {
@@ -229,8 +236,8 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
                         .unwrap_or(0);
                     bald_macho_chained::decode_auth(f)
                 });
-                let name =
-                    object_names.get(InputSymbolId::from_indices(oi, r.symbolnum() as usize));
+                let symbol_id = SymbolId::from_raw(r.symbolnum());
+                let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                 let Some(ord) = import_ord(obj, *r, name, imports) else {
                     continue;
                 };
@@ -276,7 +283,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
                     seg: bind_seg.0,
                     seg_off: field_addr - bind_seg.1,
                     dylib_ordinal: ord,
-                    name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
+                    name: obj.sym_name(&obj.symbols[symbol_id.index()]).to_vec(),
                     addend,
                     weak: weak.contains(&name),
                     auth: auth_and_addend.map(|(auth, _)| auth),

@@ -6,6 +6,32 @@ use std::{
     process::Command,
 };
 
+/// A local relocation's `r_symbolnum` is a one-based section ordinal, not a
+/// symbol-table index. Rebase collection must not look it up as a symbol.
+#[test]
+fn local_pointer_relocation_is_not_treated_as_a_symbol() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc(
+        "local-pointer.S",
+        ".section __DATA,__data\n\
+         Lpointer: .quad Ltarget\n\
+         .section __TEXT,__text\n\
+         Ltarget: ret\n\
+         .globl _main\n\
+         _main: mov w0, #0\n ret\n",
+    );
+    let (_, output) = t.link(&[&object], &[]);
+    assert!(
+        output.status.success(),
+        "bald: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A 128-bit SIMD load's PAGEOFF12 immediate must be scaled by 16.
 ///
 /// The imm12 of an unsigned-offset LDR/STR counts access units, so the linker

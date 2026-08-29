@@ -36,7 +36,7 @@ use bald_macho::{
     X86_64_RELOC_SUBTRACTOR,
 };
 use bald_macho_atoms::{Folds, IcfMode, splittable};
-use bald_macho_ids::{AtomId, InputSectionId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 
@@ -67,12 +67,13 @@ fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
     if !r.is_extern() {
         // A section-based relocation names a 1-based section of this object;
         // the addend sits in the field, which the byte comparison covers.
-        let si = (r.symbolnum() as usize).checked_sub(1)?;
-        return Some(Target::Local(InputSectionId::from_usize(si), 0));
+        let section_id = InputSectionId::from_macho_ordinal(r.symbolnum())?;
+        return Some(Target::Local(section_id, 0));
     }
-    let sym = obj.symbols.get(r.symbolnum() as usize)?;
+    let symbol_id = SymbolId::from_raw(r.symbolnum());
+    let sym = obj.symbols.get(symbol_id.index())?;
     if sym.is_defined_sect() {
-        let section = *obj.sym_sect.get(r.symbolnum() as usize)?;
+        let section = *obj.sym_sect.get(symbol_id.index())?;
         let sec = obj.sections.get(section.index())?;
         Some(Target::Local(section, sym.n_value.saturating_sub(sec.addr)))
     } else {
@@ -297,19 +298,19 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             continue;
         };
         // Whether the atom holding a symbol survived.
-        let sym_live = |obj: &MachoObject, symnum: usize| -> bool {
+        let sym_live = |obj: &MachoObject, symbol_id: SymbolId| -> bool {
             // Only a symbol DEFINED here can be located in this object's
             // atoms; `sym_sect` means nothing for anything else, and reading
             // it anyway condemns frames whose function is alive elsewhere.
             // The unwinder does not tolerate that: __unwind_info sends it to
             // an FDE offset that is no longer an FDE.
-            let Some(sym) = obj.symbols.get(symnum) else {
+            let Some(sym) = obj.symbols.get(symbol_id.index()) else {
                 return true;
             };
             if !sym.is_defined_sect() {
                 return true;
             }
-            let Some(&ts) = obj.sym_sect.get(symnum) else {
+            let Some(&ts) = obj.sym_sect.get(symbol_id.index()) else {
                 return true;
             };
             is_live(AtomId::from_indices(oi, ts.index()))
@@ -388,9 +389,9 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 .find(|r| r.r_address as usize == start + 8 && r.r_type() != subtractor);
             if let Some(r) = func_rel {
                 if r.is_extern() {
-                    alive = sym_live(obj, r.symbolnum() as usize);
-                } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
-                    alive = is_live(AtomId::from_indices(oi, ts));
+                    alive = sym_live(obj, SymbolId::from_raw(r.symbolnum()));
+                } else if let Some(section_id) = InputSectionId::from_macho_ordinal(r.symbolnum()) {
+                    alive = is_live(AtomId::new(ObjectId::from_usize(oi), section_id));
                 }
             }
             keep.push(alive);

@@ -747,7 +747,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 // index, so the range check below does not apply to it. rustc
                 // emits these routinely — a real .rlib was the first input to
                 // hit it, with an addend of 1560 read as a section number.
-            } else if r.symbolnum() > nsects {
+            } else if r.symbolnum() == 0 || r.symbolnum() > nsects {
                 bail!(
                     "{name}: relocation section index {} out of range",
                     r.symbolnum()

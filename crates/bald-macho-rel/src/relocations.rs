@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 
 use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
 use bald_macho_core::Arch;
-use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
 use bald_ragged_table::RaggedTable;
@@ -93,17 +93,18 @@ fn rewrite_external(
     symbol_map: &RaggedTable<Option<OutputSymbolId>>,
     output: &mut OutSect,
 ) -> Result<()> {
-    let symbol = relocation.symbolnum() as usize;
+    let symbol_id = SymbolId::from_raw(relocation.symbolnum());
     let Some(new) = symbol_map[object_index.index()]
-        .get(symbol)
+        .get(symbol_id.index())
         .copied()
         .flatten()
     else {
         bail!(
-            "{}: relocation in ({},{}) names symbol {symbol}, which the merged object has no entry for",
+            "{}: relocation in ({},{}) names symbol {}, which the merged object has no entry for",
             object.name,
             section.segname,
             section.sectname,
+            symbol_id.raw(),
         );
     };
     let new = new.raw();
@@ -148,7 +149,7 @@ fn rewrite_section(
         self_delta,
         output_index,
     } = site;
-    let Some(target_section_index) = (relocation.symbolnum() as usize).checked_sub(1) else {
+    let Some(target_section_id) = InputSectionId::from_macho_ordinal(relocation.symbolnum()) else {
         bail!(
             "{}: section-based relocation in ({},{}) names section 0",
             object.name,
@@ -156,13 +157,13 @@ fn rewrite_section(
             section.sectname,
         );
     };
-    let Some(target_section) = object.sections.get(target_section_index) else {
+    let Some(target_section) = object.sections.get(target_section_id.index()) else {
         bail!(
             "{}: section-based relocation in ({},{}) names section {}, which does not exist",
             object.name,
             section.segname,
             section.sectname,
-            target_section_index + 1,
+            target_section_id.raw() + 1,
         );
     };
     if !field_is_plain_integer(arch, relocation_type) {
@@ -173,10 +174,10 @@ fn rewrite_section(
             section.sectname,
         );
     }
-    if live.carved_records.contains_key(&AtomId::new(
-        object_index,
-        InputSectionId::from_usize(target_section_index),
-    )) {
+    if live
+        .carved_records
+        .contains_key(&AtomId::new(object_index, target_section_id))
+    {
         bail!(
             "{}: a relocation in ({},{}) points into ({},{}), whose records -r removes individually",
             object.name,
@@ -186,7 +187,8 @@ fn rewrite_section(
             target_section.sectname,
         );
     }
-    let Some((target_output, target_offset)) = place[object_index.index()][target_section_index]
+    let Some((target_output, target_offset)) =
+        place[object_index.index()][target_section_id.index()]
     else {
         bail!(
             "{}: relocation in ({},{}) points into ({},{}), which -r drops",

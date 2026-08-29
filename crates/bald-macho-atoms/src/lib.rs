@@ -106,9 +106,10 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 if r.is_extern() {
                     continue;
                 }
-                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else {
+                let Some(target_section) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
                     continue;
                 };
+                let ts = target_section.index();
                 if ts < old.len() && !(r.r_type() == UNSIGNED_RELOC && r.length() == 3) {
                     keep_whole[ts] = true;
                 }
@@ -221,9 +222,10 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 if r.is_extern() {
                     continue; // a symbol index, which splitting does not move
                 }
-                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else {
+                let Some(target_section) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
                     continue;
                 };
+                let ts = target_section.index();
                 if ts >= old.len() || pieces[ts].is_empty() {
                     continue;
                 }

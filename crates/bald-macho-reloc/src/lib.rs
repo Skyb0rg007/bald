@@ -54,7 +54,8 @@ pub fn import_ord(
     if !r.is_extern() {
         return None;
     }
-    let sym = &obj.symbols[r.symbolnum() as usize];
+    let symbol_id = SymbolId::from_raw(r.symbolnum());
+    let sym = &obj.symbols[symbol_id.index()];
     if sym.is_defined_sect() {
         return None;
     }
@@ -535,16 +536,8 @@ pub fn apply_relocs_arm64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let from = reloc_target(out_secs, placements, objects, object_names, globals, obj, r)?;
-            let to = reloc_target(
-                out_secs,
-                placements,
-                objects,
-                object_names,
-                globals,
-                obj,
-                r2,
-            )?;
+            let from = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
+            let to = reloc_target(out_secs, placements, objects, object_names, globals, oi, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field, and dropping it is not a
             // rounding error — it is usually the whole distance. An FDE's
@@ -577,15 +570,11 @@ pub fn apply_relocs_arm64(
         // Dylib imports: a call goes through the symbol's stub, a GOT load
         // through its GOT slot, and a bare 64-bit pointer is bound by dyld at
         // load time (leave the field holding just the addend).
-        let import_name = if r.is_extern() {
-            let sym = &obj.symbols[r.symbolnum() as usize];
+        let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
+        let import_name = if let Some(symbol_id) = external_symbol_id {
+            let sym = &obj.symbols[symbol_id.index()];
             (!sym.is_defined_sect())
-                .then(|| {
-                    object_names.get(InputSymbolId::new(
-                        oi,
-                        SymbolId::from_usize(r.symbolnum() as usize),
-                    ))
-                })
+                .then(|| object_names.get(InputSymbolId::new(oi, symbol_id)))
                 .filter(|name| imports.names.contains(name))
         } else {
             None
@@ -606,13 +595,12 @@ pub fn apply_relocs_arm64(
             }
             _ => None,
         };
-        let objc_stub_target = if r.is_extern() && rtype == ARM64_RELOC_BRANCH26 {
+        let objc_stub_target = if let Some(symbol_id) = external_symbol_id
+            && rtype == ARM64_RELOC_BRANCH26
+        {
             imports
                 .objc_stub
-                .get(&object_names.get(InputSymbolId::new(
-                    oi,
-                    SymbolId::from_usize(r.symbolnum() as usize),
-                )))
+                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
                 .copied()
         } else {
             None
@@ -622,16 +610,15 @@ pub fn apply_relocs_arm64(
         // Without this the relocation resolved to the symbol itself, which is a
         // different thing entirely: the consumer indirects through what it is
         // given, so it read the symbol's first word instead of its address.
-        let local_got_target = if import_target.is_none() && r.is_extern() {
+        let local_got_target = if import_target.is_none()
+            && let Some(symbol_id) = external_symbol_id
+        {
             match rtype {
                 ARM64_RELOC_GOT_LOAD_PAGE21
                 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
                 | ARM64_RELOC_POINTER_TO_GOT => imports
                     .local_got
-                    .get(&object_names.get(InputSymbolId::new(
-                        oi,
-                        SymbolId::from_usize(r.symbolnum() as usize),
-                    )))
+                    .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
                     .copied(),
                 _ => None,
             }
@@ -640,13 +627,12 @@ pub fn apply_relocs_arm64(
         };
         // A TLVP reference resolves to the symbol's __thread_ptrs slot, then is
         // applied exactly like the corresponding GOT page/pageoff form.
-        let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype) {
+        let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype)
+            && let Some(symbol_id) = external_symbol_id
+        {
             imports
                 .tlv
-                .get(&object_names.get(InputSymbolId::new(
-                    oi,
-                    SymbolId::from_usize(r.symbolnum() as usize),
-                )))
+                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
                 .copied()
         } else {
             None
@@ -658,7 +644,7 @@ pub fn apply_relocs_arm64(
             .or(tlv_target)
         {
             Some(t) => t,
-            None => reloc_target(out_secs, placements, objects, object_names, globals, obj, r)?,
+            None => reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?,
         };
         let addend = pending_addend;
         pending_addend = 0;
@@ -673,8 +659,8 @@ pub fn apply_relocs_arm64(
         // common case wrong.
         let mut s = (target as i64 + addend) as u64;
         if addend != 0
-            && r.is_extern()
-            && let Some(sym) = obj.symbols.get(r.symbolnum() as usize)
+            && let Some(symbol_id) = external_symbol_id
+            && let Some(sym) = obj.symbols.get(symbol_id.index())
             && sym.is_defined_sect()
             && !(sym.is_weak_def() && sym.is_ext())
         {
@@ -727,8 +713,8 @@ pub fn apply_relocs_arm64(
                 // field rather than in a companion relocation.
                 let mut v = s.wrapping_add(implicit);
                 if implicit != 0
-                    && r.is_extern()
-                    && let Some(sym) = obj.symbols.get(r.symbolnum() as usize)
+                    && let Some(symbol_id) = external_symbol_id
+                    && let Some(sym) = obj.symbols.get(symbol_id.index())
                     && sym.is_defined_sect()
                     && !(sym.is_weak_def() && sym.is_ext())
                 {
@@ -849,16 +835,8 @@ pub fn apply_relocs_x86_64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let from = reloc_target(out_secs, placements, objects, object_names, globals, obj, r)?;
-            let to = reloc_target(
-                out_secs,
-                placements,
-                objects,
-                object_names,
-                globals,
-                obj,
-                r2,
-            )?;
+            let from = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
+            let to = reloc_target(out_secs, placements, objects, object_names, globals, oi, r2)?;
             let w = r.field_width();
             let addend = read_field(out, field, w) as i64;
             let value = to as i64 - from as i64 + addend;
@@ -869,15 +847,11 @@ pub fn apply_relocs_x86_64(
 
         // Imports: a call goes through a stub, a GOT load through a GOT slot,
         // a bare pointer is bound by dyld (left for the bind).
-        let import_name = if r.is_extern() {
-            let sym = &obj.symbols[r.symbolnum() as usize];
+        let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
+        let import_name = if let Some(symbol_id) = external_symbol_id {
+            let sym = &obj.symbols[symbol_id.index()];
             (!sym.is_defined_sect())
-                .then(|| {
-                    object_names.get(InputSymbolId::new(
-                        oi,
-                        SymbolId::from_usize(r.symbolnum() as usize),
-                    ))
-                })
+                .then(|| object_names.get(InputSymbolId::new(oi, symbol_id)))
                 .filter(|name| imports.names.contains(name))
         } else {
             None
@@ -895,32 +869,28 @@ pub fn apply_relocs_x86_64(
         // its local GOT slot (see Imports::local_got and the arm64 twin of
         // this in apply_relocs_arm64) — the C++ LSDA type table case.
         if import_target.is_none()
-            && r.is_extern()
+            && let Some(symbol_id) = external_symbol_id
             && matches!(rtype, X86_64_RELOC_GOT | X86_64_RELOC_GOT_LOAD)
         {
             import_target = imports
                 .local_got
-                .get(&object_names.get(InputSymbolId::new(
-                    oi,
-                    SymbolId::from_usize(r.symbolnum() as usize),
-                )))
+                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
                 .copied();
         }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
-        if rtype == X86_64_RELOC_TLV {
+        if rtype == X86_64_RELOC_TLV
+            && let Some(symbol_id) = external_symbol_id
+        {
             import_target = imports
                 .tlv
-                .get(&object_names.get(InputSymbolId::new(
-                    oi,
-                    SymbolId::from_usize(r.symbolnum() as usize),
-                )))
+                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
                 .copied();
         }
 
         match rtype {
             X86_64_RELOC_UNSIGNED => {
                 let w = r.field_width();
-                let s = reloc_target(out_secs, placements, objects, object_names, globals, obj, r)?;
+                let s = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
                 // Non-extern fields hold the target's in-object address; rebase.
                 let implicit = if r.is_extern() {
                     read_field(out, field, w) // extern: addend is in the field
@@ -952,7 +922,7 @@ pub fn apply_relocs_x86_64(
                     t as i64 + addend - next_pc_out
                 } else if r.is_extern() {
                     let s =
-                        reloc_target(out_secs, placements, objects, object_names, globals, obj, r)?;
+                        reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
                     s as i64 + addend - next_pc_out
                 } else {
                     // Non-extern: the field holds a relative displacement built
@@ -961,7 +931,7 @@ pub fn apply_relocs_x86_64(
                     let target_in = addend + next_pc_in;
                     let sec_base = section_in_addr(objects, oi, r) as i64;
                     let sec_out =
-                        reloc_target(out_secs, placements, objects, object_names, globals, obj, r)?
+                        reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?
                             as i64;
                     let target_out = sec_out + (target_in - sec_base);
                     target_out - next_pc_out

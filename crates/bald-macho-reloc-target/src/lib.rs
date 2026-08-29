@@ -58,8 +58,13 @@ pub fn section_in_addr(objects: &[MachoObject], oi: ObjectId, r: RelocationInfo)
     if r.is_extern() {
         return 0;
     }
-    let sect = (r.symbolnum() as usize).saturating_sub(1);
-    objects[oi.index()].sections.get(sect).map_or(0, |s| s.addr)
+    let Some(section_id) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
+        return 0;
+    };
+    objects[oi.index()]
+        .sections
+        .get(section_id.index())
+        .map_or(0, |s| s.addr)
 }
 
 pub fn reloc_target(
@@ -68,33 +73,29 @@ pub fn reloc_target(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     globals: &FxHashMap<NameId, Def>,
-    obj: &MachoObject,
+    oi: ObjectId,
     r: RelocationInfo,
 ) -> Result<u64> {
-    let oi = ObjectId::from_usize(objects.iter().position(|o| std::ptr::eq(o, obj)).unwrap());
+    let obj = &objects[oi.index()];
     if r.is_extern() {
-        let sym = &obj.symbols[r.symbolnum() as usize];
+        let symbol_id = SymbolId::from_raw(r.symbolnum());
+        let sym = &obj.symbols[symbol_id.index()];
         if sym.is_defined_sect() {
             if sym.is_weak_def()
                 && sym.is_ext()
-                && let Some(&def) = globals.get(&object_names.get(InputSymbolId::new(
-                    oi,
-                    SymbolId::from_usize(r.symbolnum() as usize),
-                )))
+                && let Some(&def) =
+                    globals.get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
             {
                 return Ok(final_addr(out_secs, placements, objects, def));
             }
             let def = Def::Section {
                 obj: oi,
-                sect: obj.sym_sect[r.symbolnum() as usize],
+                sect: obj.sym_sect[symbol_id.index()],
                 value: sym.n_value,
             };
             return Ok(final_addr(out_secs, placements, objects, def));
         }
-        let name = object_names.get(InputSymbolId::new(
-            oi,
-            SymbolId::from_usize(r.symbolnum() as usize),
-        ));
+        let name = object_names.get(InputSymbolId::new(oi, symbol_id));
         match globals.get(&name) {
             Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
             None => bail!(
@@ -104,7 +105,8 @@ pub fn reloc_target(
             ),
         }
     } else {
-        let sect = InputSectionId::from_usize((r.symbolnum() as usize).saturating_sub(1));
+        let sect = InputSectionId::from_macho_ordinal(r.symbolnum())
+            .ok_or_else(|| anyhow::anyhow!("{}: relocation has section ordinal zero", obj.name))?;
         section_out_addr(out_secs, placements, oi, sect)
             .ok_or_else(|| anyhow::anyhow!("{}: reloc to unplaced section", obj.name))
     }

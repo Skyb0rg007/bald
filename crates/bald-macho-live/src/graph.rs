@@ -1,7 +1,7 @@
 use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
-use bald_macho_ids::{AtomId, InputSectionId, ObjectId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_ragged_table::RaggedTable;
 use rustc_hash::FxHashMap;
@@ -100,11 +100,12 @@ fn add_section_dependencies(
 ) {
     for reloc in relocations {
         if reloc.is_extern() {
-            let Some(symbol) = object.symbols.get(reloc.symbolnum() as usize) else {
+            let symbol_id = SymbolId::from_raw(reloc.symbolnum());
+            let Some(symbol) = object.symbols.get(symbol_id.index()) else {
                 continue;
             };
             if symbol.is_defined_sect()
-                && let Some(&section) = object.sym_sect.get(reloc.symbolnum() as usize)
+                && let Some(&section) = object.sym_sect.get(symbol_id.index())
                 && section.index() < object.sections.len()
             {
                 dependencies.push(AtomId::new(object_index, section));
@@ -112,13 +113,10 @@ fn add_section_dependencies(
             if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
                 dependencies.extend(atoms.iter().copied());
             }
-        } else if let Some(section) = (reloc.symbolnum() as usize).checked_sub(1)
-            && section < object.sections.len()
+        } else if let Some(section_id) = InputSectionId::from_macho_ordinal(reloc.symbolnum())
+            && section_id.index() < object.sections.len()
         {
-            dependencies.push(AtomId::new(
-                object_index,
-                InputSectionId::from_usize(section),
-            ));
+            dependencies.push(AtomId::new(object_index, section_id));
         }
     }
 }
@@ -132,7 +130,8 @@ fn add_named_target(
     if !reloc.is_extern() {
         return;
     }
-    let Some(symbol) = object.symbols.get(reloc.symbolnum() as usize) else {
+    let symbol_id = SymbolId::from_raw(reloc.symbolnum());
+    let Some(symbol) = object.symbols.get(symbol_id.index()) else {
         return;
     };
     if let Some(atoms) = definitions.get(object.sym_name(symbol)) {

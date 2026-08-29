@@ -36,6 +36,25 @@ entity_id!(LocalGotSlotId, "too many local Mach-O GOT slots");
 entity_id!(TlvpSlotId, "too many Mach-O TLVP slots");
 entity_id!(PersonalityId, "too many Mach-O unwind personalities");
 
+impl SymbolId {
+    /// Decode the zero-based symbol-table index carried by an extern relocation.
+    #[inline]
+    pub const fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
+}
+
+impl InputSectionId {
+    /// Decode Mach-O's one-based section ordinal used by local relocations.
+    #[inline]
+    pub const fn from_macho_ordinal(ordinal: u32) -> Option<Self> {
+        match ordinal.checked_sub(1) {
+            Some(index) => Some(Self(index)),
+            None => None,
+        }
+    }
+}
+
 /// A Mach-O dylib bind ordinal.
 ///
 /// Positive values are one-based `LC_LOAD_DYLIB` indices, zero names the
@@ -209,5 +228,12 @@ mod tests {
         assert_eq!(atom.section().index(), 7);
         assert_eq!(symbol.symbol().index(), 7);
         assert_eq!(std::mem::size_of::<OutputSectionId>(), 4);
+    }
+
+    #[test]
+    fn macho_section_ordinals_are_one_based() {
+        assert_eq!(InputSectionId::from_macho_ordinal(0), None);
+        assert_eq!(InputSectionId::from_macho_ordinal(1).unwrap().index(), 0);
+        assert_eq!(InputSectionId::from_macho_ordinal(7).unwrap().index(), 6);
     }
 }

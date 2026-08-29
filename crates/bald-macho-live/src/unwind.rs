@@ -1,5 +1,5 @@
 use bald_macho::RelocationInfo;
-use bald_macho_ids::{AtomId, InputSectionId, ObjectId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_ragged_table::RaggedTable;
 
@@ -107,14 +107,13 @@ fn relocation_at(section: &MachoSection, address: u64) -> Option<&RelocationInfo
 
 fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> {
     if reloc.is_extern() {
-        let symbol = object.symbols.get(reloc.symbolnum() as usize)?;
+        let symbol_id = SymbolId::from_raw(reloc.symbolnum());
+        let symbol = object.symbols.get(symbol_id.index())?;
         if !symbol.is_defined_sect() {
             return None;
         }
-        object.sym_sect.get(reloc.symbolnum() as usize).copied()
+        object.sym_sect.get(symbol_id.index()).copied()
     } else {
-        (reloc.symbolnum() as usize)
-            .checked_sub(1)
-            .map(InputSectionId::from_usize)
+        InputSectionId::from_macho_ordinal(reloc.symbolnum())
     }
 }
