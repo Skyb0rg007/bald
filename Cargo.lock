@@ -1791,6 +1791,7 @@ dependencies = [
 name = "bald-macho-layout"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-ids",

@@ -159,7 +159,7 @@ pub fn link(
         bundle,
         dynamic_exe,
         has_dyld,
-    });
+    })?;
     let addresses = addresses::resolve(AddressRequest {
         options: AddressOptions {
             dylib,

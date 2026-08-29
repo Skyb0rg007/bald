@@ -14,8 +14,8 @@ use bald_macho::{
 use bald_macho_core::{
     ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
     DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, PAGEZERO_SIZE,
-    SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, put,
-    put_load_dylib_kind, put_rpath,
+    SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, command_string_size,
+    put, put_load_dylib_kind, put_rpath,
 };
 use bald_macho_ids::OutputSectionId;
 
@@ -176,16 +176,7 @@ pub fn write_header_and_commands(
 }
 
 fn validate_command_string(value: &str, header_size: u32, field: &str) -> Result<u32> {
-    let string_size =
-        u32::try_from(value.len()).with_context(|| format!("Mach-O {field} exceeds 4 GiB"))?;
-    let unaligned = header_size
-        .checked_add(string_size)
-        .and_then(|size| size.checked_add(1))
-        .with_context(|| format!("Mach-O {field} command size exceeds u32"))?;
-    unaligned
-        .checked_add(7)
-        .map(|size| size & !7)
-        .with_context(|| format!("Mach-O {field} command size exceeds u32"))
+    command_string_size(value, header_size, field)
 }
 
 fn build_mach_header(

@@ -2,7 +2,7 @@
 //! sections and placements, import tables, stub emission, and the
 //! byte-level read/write helpers every Mach-O crate shares.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
@@ -405,6 +405,25 @@ pub fn align_u32(v: u32, a: u32) -> u32 {
     (v + a - 1) & !(a - 1)
 }
 
+/// Size of a load command whose fixed header is followed by a NUL-terminated
+/// string and padding to eight bytes.
+///
+/// This is checked once while planning the command region and again at the
+/// writer boundary. The byte emitters can then stay simple without allowing
+/// an oversized user-provided path to wrap the command size.
+pub fn command_string_size(value: &str, header_size: u32, field: &str) -> Result<u32> {
+    let string_size =
+        u32::try_from(value.len()).with_context(|| format!("Mach-O {field} exceeds 4 GiB"))?;
+    let unaligned = header_size
+        .checked_add(string_size)
+        .and_then(|size| size.checked_add(1))
+        .with_context(|| format!("Mach-O {field} command size exceeds u32"))?;
+    unaligned
+        .checked_add(7)
+        .map(|size| size & !7)
+        .with_context(|| format!("Mach-O {field} command size exceeds u32"))
+}
+
 pub fn check_i32(v: i64) -> Result<()> {
     if (i32::MIN as i64..=i32::MAX as i64).contains(&v) {
         Ok(())
@@ -468,11 +487,13 @@ pub fn put_rpath(out: &mut [u8], off: &mut usize, path: &str) {
 }
 
 /// Byte size of the `LC_RPATH` commands for these paths.
-pub fn rpaths_size(paths: &[String]) -> u32 {
-    paths
-        .iter()
-        .map(|p| align_u32(12 + p.len() as u32 + 1, 8))
-        .sum()
+pub fn rpaths_size(paths: &[String]) -> Result<u32> {
+    paths.iter().try_fold(0u32, |total, path| {
+        let size = command_string_size(path, 12, "rpath")?;
+        total
+            .checked_add(size)
+            .context("Mach-O rpath load commands exceed u32")
+    })
 }
 
 /// Match the exact and trailing-`*` patterns accepted by Mach-O symbol-list
