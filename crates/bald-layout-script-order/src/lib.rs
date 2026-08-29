@@ -43,18 +43,44 @@ pub struct Plan {
 /// Sort key per output section: script order, with orphans inserted after the
 /// last script section they outrank. Non-allocated sections always sort last
 /// — address assignment relies on their being a strict suffix, whatever the
-/// script says.
-/// (non-alloc, anchor command, orphan?, rank, section index).
+/// script says. Field order is the sort precedence.
 ///
-/// The last element is the output section's index — the order its first
+/// `section` is the output section's index — the order its first
 /// input appeared in — because that is the order GNU ld keeps orphans in
 /// after their anchor. Sorting them by name instead put `.aaa` before
 /// `.zzz` where ld had written them the other way round.
-pub type OrderKey = (u8, i64, u8, u32, u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OrderKey {
+    non_alloc: u8,
+    anchor: i64,
+    orphan: u8,
+    rank: u32,
+    section: u32,
+}
+
+impl OrderKey {
+    fn new(non_alloc: u8, anchor: i64, orphan: u8, rank: u32, section: u32) -> Self {
+        Self {
+            non_alloc,
+            anchor,
+            orphan,
+            rank,
+            section,
+        }
+    }
+}
+
+struct ScriptSection<'a> {
+    command: i64,
+    rank: u32,
+    permissions: u32,
+    name: &'a [u8],
+    nobits: bool,
+}
 
 /// The anchor of each output section: the script command it follows.
 pub fn anchors(keys: &[OrderKey]) -> Vec<i64> {
-    keys.iter().map(|k| k.1).collect()
+    keys.iter().map(|key| key.anchor).collect()
 }
 
 /// Output sections the script never named, in section order.
@@ -94,7 +120,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
     // nothing are included: GNU ld places an orphan relative to the script's
     // text, not only to the sections that survived it, so an empty
     // `.rodata :` still says where read-only orphans belong.
-    let script_secs: Vec<(i64, u32, u32, &[u8], bool)> = sc
+    let script_secs: Vec<ScriptSection<'_>> = sc
         .commands
         .iter()
         .enumerate()
@@ -104,16 +130,22 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
         })
         .map(
             |(ci, name)| match outsecs.iter().find(|o| o.name.as_ref() == name) {
-                Some(o) => (ci, o.rank, o.perm(), name, o.is_nobits()),
+                Some(o) => ScriptSection {
+                    command: ci,
+                    rank: o.rank,
+                    permissions: o.perm(),
+                    name,
+                    nobits: o.is_nobits(),
+                },
                 None => {
                     let flags = flags_from_name(name);
-                    (
-                        ci,
-                        section_rank(name, flags, SHT_PROGBITS),
-                        perm_of(flags),
+                    ScriptSection {
+                        command: ci,
+                        rank: section_rank(name, flags, SHT_PROGBITS),
+                        permissions: perm_of(flags),
                         name,
-                        false,
-                    )
+                        nobits: false,
+                    }
                 }
             },
         )
@@ -124,8 +156,11 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
         .map(|(oi, o)| {
             let oi = oi as u32;
             let nonalloc = (o.flags & SHF_ALLOC == 0) as u8;
-            match script_secs.iter().find(|s| s.3 == o.name.as_ref()) {
-                Some(s) => (nonalloc, s.0, 0, 0, oi),
+            match script_secs
+                .iter()
+                .find(|section| section.name == o.name.as_ref())
+            {
+                Some(section) => OrderKey::new(nonalloc, section.command, 0, 0, oi),
                 // An orphan follows the last section of its own class — same
                 // permissions, no later rank — which is how GNU ld places
                 // one, and what keeps the segment count down: a read-only
@@ -155,13 +190,14 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
                         Some(b".rodata")
                     };
                     if let Some(anchor) = canonical
-                        && let Some(s) = script_secs.iter().find(|s| s.3 == anchor)
+                        && let Some(section) =
+                            script_secs.iter().find(|section| section.name == anchor)
                         // A section with contents still never goes behind a
                         // NOBITS one: the file would have to materialise
                         // everything in between.
-                        && !(!o.is_nobits() && s.4)
+                        && !(!o.is_nobits() && section.nobits)
                     {
-                        return (nonalloc, s.0, 1, o.rank, oi);
+                        return OrderKey::new(nonalloc, section.command, 1, o.rank, oi);
                     }
                     // A section with contents never goes after a NOBITS one
                     // of its own class: everything between them would have
@@ -171,20 +207,22 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
                     let contentful = !o.is_nobits();
                     let mut same = script_secs
                         .iter()
-                        .filter(|s| s.2 == perm && !(contentful && s.4))
+                        .filter(|section| {
+                            section.permissions == perm && !(contentful && section.nobits)
+                        })
                         .peekable();
-                    let first_of_class = same.peek().map(|s| s.0);
+                    let first_of_class = same.peek().map(|section| section.command);
                     let after = match first_of_class {
                         Some(first) => same
-                            .filter(|s| s.1 <= o.rank)
-                            .map(|s| s.0)
+                            .filter(|section| section.rank <= o.rank)
+                            .map(|section| section.command)
                             .max()
                             .unwrap_or(first - 1),
                         None => script_secs
                             .iter()
-                            .filter(|s| !(contentful && s.4))
-                            .filter(|s| s.1 <= o.rank)
-                            .map(|s| s.0)
+                            .filter(|section| !(contentful && section.nobits))
+                            .filter(|section| section.rank <= o.rank)
+                            .map(|section| section.command)
                             .max()
                             .unwrap_or(-1),
                     };
@@ -195,9 +233,9 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
                     let after = if script_secs.is_empty() {
                         after
                     } else {
-                        after.max(script_secs[0].0)
+                        after.max(script_secs[0].command)
                     };
-                    (nonalloc, after, 1, o.rank, oi)
+                    OrderKey::new(nonalloc, after, 1, o.rank, oi)
                 }
             }
         })
