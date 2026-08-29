@@ -224,7 +224,7 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> {
                 map.entry(SectionId::from_u32(target))
                     .or_default()
                     .push(FdeRef {
-                        eh_shndx: SectionId::from_usize(ei),
+                        eh_shndx: SectionId::from_usize_unchecked(ei),
                         off: pos_u32,
                         len: record_len,
                         cie_off,
@@ -318,10 +318,10 @@ fn collect_candidates(
                         && !dead.is_some_and(|d| d[*si])
                         // --keep-unique: named as something that must not
                         // share an address with an identical twin.
-                        && !keep_unique.contains(&InputSectionId::from_usize(fi, *si))
+                        && !keep_unique.contains(&InputSectionId::from_usize_unchecked(fi, *si))
                         && !sig.as_ref().is_some_and(|g| g[*si])
                 })
-                .map(|(si, _)| SectionId::from_usize(si))
+                .map(|(si, _)| SectionId::from_usize_unchecked(si))
                 .collect()
         })
         .collect();
@@ -329,7 +329,7 @@ fn collect_candidates(
     let mut order: Vec<InputSectionId> = Vec::new();
     for (fi, secs) in per_file.iter().enumerate() {
         for &si in secs {
-            let section = InputSectionId::new(FileId::from_usize(fi), si);
+            let section = InputSectionId::new(FileId::from_usize_unchecked(fi), si);
             cand_id.insert(section, CandidateId::from_usize(order.len()));
             order.push(section);
         }
@@ -352,7 +352,7 @@ fn lsda_indexes<'link>(files: &[FileRef<'link>]) -> Vec<(FxHashMap<&'link [u8], 
             for (si, section) in obj.sections.iter().enumerate() {
                 let name = obj.section_name(section);
                 if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
-                    map.insert(suffix, SectionId::from_usize(si));
+                    map.insert(suffix, SectionId::from_usize_unchecked(si));
                 } else if name == b".gcc_except_table" {
                     bare = true;
                 }

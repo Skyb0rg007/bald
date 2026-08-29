@@ -34,7 +34,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         place: p,
         ..
     } = input;
-    let target = InputSymbolId::new(job.section.file(), SymbolId::from_usize(sym_idx));
+    let target = InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx));
 
     match kind {
         Kind::GotPc32 => {

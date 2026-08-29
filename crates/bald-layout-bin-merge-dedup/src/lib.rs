@@ -38,8 +38,7 @@ pub struct MergeNameId(u32);
 impl MergeNameId {
     #[inline]
     pub fn from_usize(value: usize) -> Self {
-        debug_assert!(u32::try_from(value).is_ok());
-        Self(value as u32)
+        Self(u32::try_from(value).expect("merge-section name count exceeds u32"))
     }
 
     #[inline]
@@ -64,7 +63,7 @@ pub fn prescan_merge<'link>(
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
             if matches!(class, PreSec::Merge) {
-                merge_inputs.push(InputSectionId::from_usize(fi, shndx));
+                merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
             }
         }
     }
@@ -90,7 +89,7 @@ pub fn prescan_merge_pipelined<'link>(
     for (fi, pfile) in pre.per_file.iter().enumerate() {
         for (shndx, class) in pfile.active.iter() {
             if matches!(class, PreSec::Merge) {
-                merge_inputs.push(InputSectionId::from_usize(fi, shndx));
+                merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
             }
         }
     }

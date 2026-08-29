@@ -65,7 +65,7 @@ impl<'link> MergePipeline<'link> {
                     if !is_mergeable(shdr, data, !obj.relas_for(shndx)?.is_empty()) {
                         continue;
                     }
-                    let section = SectionId::from_usize(shndx);
+                    let section = SectionId::from_usize_unchecked(shndx);
                     out.push((
                         section,
                         scan_merge_section_obj::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(

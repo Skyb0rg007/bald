@@ -182,7 +182,7 @@ pub fn build_patch_file(
     let mut defer_symtab = false;
     let mut defer_eh = false;
     for (i, sec) in fp.secs.iter().enumerate() {
-        let section = SectionId::from_usize(i);
+        let section = SectionId::from_usize_unchecked(i);
         let size_drift = sec.size as u32 != pb.sizes[i];
         if sec.sechash == pb.sechash[i] && !size_drift {
             continue;
@@ -391,7 +391,7 @@ pub fn build_patch_file(
         let (so, sn) = (sec.off, sec.size);
         let mut writes: Vec<(u64, u64, u8)> = Vec::new();
         for k in 0..fp.sym_sizes.len() {
-            let input_symbol = SymbolId::from_usize(k);
+            let input_symbol = SymbolId::from_usize_unchecked(k);
             if fp.sym_sizes[k] == pb.sym_sizes[k] {
                 continue;
             }

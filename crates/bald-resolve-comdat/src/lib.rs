@@ -53,7 +53,7 @@ pub fn dedup_comdats<'link>(
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
             let mut lost = Vec::new();
             for (fi, obj) in files.iter().enumerate() {
-                let file = FileId::from_usize(fi);
+                let file = FileId::from_usize_unchecked(fi);
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
                 for &gi in &order[offsets[sh] as usize..offsets[sh + 1] as usize] {
                     let g = &obj.comdat_groups[gi.index()];
@@ -165,13 +165,13 @@ fn dedup_linkonce<'link>(
                 .filter_map(|(shndx, shdr)| {
                     let name = obj.section_name(shdr);
                     name.starts_with(PREFIX).then_some(LinkonceSection {
-                        section: SectionId::from_usize(shndx),
+                        section: SectionId::from_usize_unchecked(shndx),
                         name,
                     })
                 })
                 .collect();
             FileLinkonceSections {
-                file: FileId::from_usize(fi),
+                file: FileId::from_usize_unchecked(fi),
                 sections: hits,
             }
         })

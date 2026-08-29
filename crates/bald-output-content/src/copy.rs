@@ -564,8 +564,10 @@ fn validate_fresh_jobs(request: &CopyRequest<'_, '_>, output_len: usize) -> Resu
                     || section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
                     || (!icf_folded.is_empty()
-                        && icf_folded
-                            .contains(&InputSectionId::from_usize(file_index, section_index)))
+                        && icf_folded.contains(&InputSectionId::from_usize_unchecked(
+                            file_index,
+                            section_index,
+                        )))
                 {
                     continue;
                 }
@@ -576,7 +578,7 @@ fn validate_fresh_jobs(request: &CopyRequest<'_, '_>, output_len: usize) -> Resu
                 if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
                     continue;
                 }
-                let section_id = InputSectionId::from_usize(file_index, section_index);
+                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
                 let size = object
                     .section_geometry(section_index)
                     .0
@@ -638,7 +640,10 @@ fn run_fresh(
                     || (!writer.icf_folded.is_empty()
                         && writer
                             .icf_folded
-                            .contains(&InputSectionId::from_usize(file_index, section_index)))
+                            .contains(&InputSectionId::from_usize_unchecked(
+                                file_index,
+                                section_index,
+                            )))
                 {
                     continue;
                 }
@@ -651,15 +656,22 @@ fn run_fresh(
                     - writer
                         .layout
                         .deletions
-                        .total(InputSectionId::from_usize(file_index, section_index));
+                        .total(InputSectionId::from_usize_unchecked(
+                            file_index,
+                            section_index,
+                        ));
                 let job = Job {
-                    section: InputSectionId::from_usize(file_index, section_index),
+                    section: InputSectionId::from_usize_unchecked(file_index, section_index),
                     out_off: output_offset,
                     size,
                     addr: output_section.addr + placement.offset,
                 };
                 if record {
-                    file_jobs.push((SectionId::from_usize(section_index), output_offset, size));
+                    file_jobs.push((
+                        SectionId::from_usize_unchecked(section_index),
+                        output_offset,
+                        size,
+                    ));
                 }
                 writer.run(&job, None);
             }

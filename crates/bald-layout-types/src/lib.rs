@@ -727,7 +727,9 @@ impl GlobalSet {
             Self::Sparse(set) => Box::new(set.iter().copied()),
             Self::Dense(flags) => {
                 Box::new(flags.iter().enumerate().filter_map(|(index, &member)| {
-                    member.ne(&0).then_some(GlobalId::from_usize(index))
+                    member
+                        .ne(&0)
+                        .then_some(GlobalId::from_usize_unchecked(index))
                 }))
             }
         }

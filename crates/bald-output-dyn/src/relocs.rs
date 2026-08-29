@@ -366,7 +366,7 @@ fn write_pie_relative(
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[site.relocation().index()];
             let address = output_section.addr + placement.offset + relocation.r_offset;
-            let target = InputSymbolId::from_usize(file_index, relocation.sym() as usize);
+            let target = InputSymbolId::from_usize_unchecked(file_index, relocation.sym() as usize);
             if bald_reloc::base_relative_target_cached(
                 object,
                 resolution,
@@ -467,7 +467,7 @@ fn collect_non_pie_symbolic(
             let placement = &layout.placements[file_index][section_index];
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[site.relocation().index()];
-            let target = InputSymbolId::from_usize(file_index, relocation.sym() as usize);
+            let target = InputSymbolId::from_usize_unchecked(file_index, relocation.sym() as usize);
             let Some(global_index) =
                 bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
             else {

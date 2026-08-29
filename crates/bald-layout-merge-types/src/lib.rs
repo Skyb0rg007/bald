@@ -22,8 +22,7 @@ impl OutputSectionId {
 
     #[inline]
     pub fn from_usize(value: usize) -> Self {
-        debug_assert!(u32::try_from(value).is_ok());
-        Self(value as u32)
+        Self(u32::try_from(value).expect("output section count exceeds u32"))
     }
 
     #[inline]

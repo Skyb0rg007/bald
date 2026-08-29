@@ -230,7 +230,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     for i in 0..shnum {
         let sh = shdr(i);
         if rd_u32(sh, 4) == Some(2) {
-            symtab_idx = Some(SectionId::from_usize(i));
+            symtab_idx = Some(SectionId::from_usize_unchecked(i));
             let link = rd_u32(sh, 40)? as usize;
             if link < shnum {
                 let (_, _, o, n) = sec_range(link)?;
@@ -256,8 +256,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         if rd_u32(sh, 4) == Some(SHT_RELA_) {
             let info = rd_u32(sh, 44)? as usize;
             if info < shnum {
-                rela_for[info] = Some(SectionId::from_usize(i));
-                *target = Some(SectionId::from_usize(info));
+                rela_for[info] = Some(SectionId::from_usize_unchecked(i));
+                *target = Some(SectionId::from_usize_unchecked(info));
             }
         }
     }
@@ -321,7 +321,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             }
             if let Some((struct_hash, fdes)) = eh_records(&data[off..off + size]) {
                 eh = Some(EhFp {
-                    shndx: SectionId::from_usize(i),
+                    shndx: SectionId::from_usize_unchecked(i),
                     struct_hash,
                     fdes,
                 });

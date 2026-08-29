@@ -117,7 +117,7 @@ fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<Mer
                 continue;
             }
             roots.push(MergeRoot {
-                file: FileId::from_usize(fi),
+                file: FileId::from_usize_unchecked(fi),
                 source_section: merge_ref.source,
                 target_section: merge_ref.target_section,
                 offset: merge_ref.offset,
@@ -248,8 +248,10 @@ where
                     let i = w * 64 + b.trailing_zeros() as usize;
                     b &= b - 1;
                     if i < obj.symbols.len()
-                        && let Some(target) =
-                            target_of(FileId::from_usize(fi), SymbolId::from_usize(i))
+                        && let Some(target) = target_of(
+                            FileId::from_usize_unchecked(fi),
+                            SymbolId::from_usize_unchecked(i),
+                        )
                     {
                         t[di] = (((target.file().get() as u64) << 32)
                             | target.section().get() as u64)
@@ -570,7 +572,7 @@ pub fn gc_finish<'link>(
                         .filter_map(move |(si, shdr)| {
                             (shdr.sh_flags & SHF_ALLOC != 0
                                 && ssr.contains(&obj.section_name(shdr)))
-                            .then_some(InputSectionId::from_usize(fi, si))
+                            .then_some(InputSectionId::from_usize_unchecked(fi, si))
                         })
                 })
                 .collect::<Vec<_>>(),

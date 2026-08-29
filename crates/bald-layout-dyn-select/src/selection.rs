@@ -106,7 +106,7 @@ fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<DsoId> {
         .map(|(index, dso)| {
             *identity_by_soname
                 .entry(dso.soname.as_str())
-                .or_insert(DsoId::from_usize(index))
+                .or_insert(DsoId::from_usize_unchecked(index))
         })
         .collect()
 }
@@ -495,7 +495,7 @@ fn retain_direct_dso(
     identities: &[DsoId],
     state: &mut DemandState,
 ) {
-    state.used_dsos.insert(DsoId::from_usize(index));
+    state.used_dsos.insert(DsoId::from_usize_unchecked(index));
     let added = mark_available_dsos(dsos, identities, index, &mut state.available_dsos);
     state.unresolved.retain(|name, demand| {
         if dsos[index].defs.contains_key(*name) {
@@ -680,7 +680,7 @@ pub(super) fn retained_direct(
     let mut retained: Vec<DsoId> = Vec::new();
     for index in 0..dsos.len() {
         let identity = identities[index];
-        let dso = DsoId::from_usize(index);
+        let dso = DsoId::from_usize_unchecked(index);
         if used_dsos.contains(&dso)
             && !retained
                 .iter()
@@ -714,7 +714,7 @@ pub(super) fn loaded_closure(
                 .iter()
                 .position(|dso| dso.soname.as_bytes() == reference.name)
             {
-                pending.push_back(DsoId::from_usize(provider));
+                pending.push_back(DsoId::from_usize_unchecked(provider));
             }
         }
     }

@@ -28,8 +28,7 @@ macro_rules! entity_id {
         impl $name {
             #[inline]
             pub fn from_usize(index: usize) -> Self {
-                debug_assert!(u32::try_from(index).is_ok(), $too_many);
-                Self(index as u32)
+                Self(u32::try_from(index).expect($too_many))
             }
 
             #[inline]

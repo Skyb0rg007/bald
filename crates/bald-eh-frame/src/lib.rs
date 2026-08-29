@@ -167,7 +167,7 @@ pub fn collect<'link>(
     for (file_idx, pl) in placements.iter().enumerate() {
         for (shndx, placement) in pl.iter().enumerate() {
             if placement.out_sec == EH_FRAME_SEC {
-                sections.push(InputSectionId::from_usize(file_idx, shndx));
+                sections.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
             }
         }
     }

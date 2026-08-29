@@ -45,7 +45,7 @@ pub fn place_first(
             if let Some(output_section) = p.out_sec.output_section()
                 && let Some(list) = members.get_mut(&output_section)
             {
-                list.push((p.offset, InputSectionId::from_usize(fi, shndx)));
+                list.push((p.offset, InputSectionId::from_usize_unchecked(fi, shndx)));
             }
         }
     }
@@ -105,7 +105,7 @@ pub fn collect_call_graph(
                 _ => return None,
             }
         } else {
-            InputSymbolId::from_usize(file, sym)
+            InputSymbolId::from_usize_unchecked(file, sym)
         };
         let shndx = files[sym_ref.file.index()].sym_real_shndx(sym_ref.sym.index())?;
         Some(InputSectionId::new(

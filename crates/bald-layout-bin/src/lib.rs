@@ -258,7 +258,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
                 {
                     align = align.max(calign);
                     size = align_up(size, calign);
-                    common_offsets.push((GlobalId::from_usize(gidx), size));
+                    common_offsets.push((GlobalId::from_usize_unchecked(gidx), size));
                     size += csize;
                 }
             }
@@ -270,7 +270,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
                     let osec = &mut outsecs[bss.index()];
                     osec.align = osec.align.max(align);
                     osec.size = align_up(osec.size, align);
-                    common_offsets.push((GlobalId::from_usize(gidx), osec.size));
+                    common_offsets.push((GlobalId::from_usize_unchecked(gidx), osec.size));
                     osec.size += size;
                 }
             }

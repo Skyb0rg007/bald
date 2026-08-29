@@ -30,7 +30,7 @@ pub fn plan_sections(
                 continue;
             };
             let relas = obj.relas_for(shndx)?;
-            let count = match deletions.section(InputSectionId::from_usize(fi, shndx)) {
+            let count = match deletions.section(InputSectionId::from_usize_unchecked(fi, shndx)) {
                 None => relas.len(),
                 Some(section) => relas
                     .iter()

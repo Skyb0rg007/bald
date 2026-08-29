@@ -50,14 +50,14 @@ pub fn why_live(
                 _ => return None,
             }
         } else {
-            InputSymbolId::from_usize(fi, sym)
+            InputSymbolId::from_usize_unchecked(fi, sym)
         };
         let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
         Some(InputSectionId::from_u32(r.file.get(), shndx))
     };
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
-            let source = InputSectionId::from_usize(fi, si);
+            let source = InputSectionId::from_usize_unchecked(fi, si);
             if obj.sections[si].sh_flags & SHF_ALLOC == 0 || !live(source) {
                 continue;
             }

@@ -185,6 +185,7 @@ fn parse_headers<'link>(
     } else {
         ehdr.e_shnum as usize
     };
+    u32::try_from(shnum).with_context(|| format!("{name}: too many ELF sections"))?;
     let sections: &'link [Shdr] =
         aligned_slice::<Shdr>(storage, data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section header table"))?;
@@ -254,7 +255,7 @@ fn scan_sections<'link>(
             SHT_RELA => any_rela = true,
             SHT_LLVM_CALL_GRAPH_PROFILE => has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => has_deplibs = true,
-            SHT_GROUP => group_sections.push(SectionId::from_usize(i)),
+            SHT_GROUP => group_sections.push(SectionId::from_usize_unchecked(i)),
             _ => {}
         }
         // Every section that carries file content must lie within the
@@ -299,6 +300,7 @@ fn parse_symbol_tables<'link>(
     let mut first_global = 0usize;
     if let Some(shdr) = scan.symtab {
         let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
+        u32::try_from(count).with_context(|| format!("{name}: too many ELF symbols"))?;
         symbols =
             aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
                 .with_context(|| format!("{name}: bad symbol table"))?;
@@ -418,6 +420,8 @@ fn parse_relocations<'link>(
                 continue;
             }
             let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
+            u32::try_from(count)
+                .with_context(|| format!("{name}: too many relocations in one section"))?;
             let secrelas: &'link [Rela] =
                 aligned_slice::<Rela>(storage, headers.data, shdr.sh_offset, count, "relocations")
                     .with_context(|| format!("{name}: bad relocation section"))?;

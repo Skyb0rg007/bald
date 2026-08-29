@@ -415,7 +415,7 @@ pub fn build_jobs<'link>(
                     || (!layout.icf_folded.is_empty()
                         && layout
                             .icf_folded
-                            .contains(&InputSectionId::from_usize(file_idx, shndx)))
+                            .contains(&InputSectionId::from_usize_unchecked(file_idx, shndx)))
                 {
                     continue;
                 }
@@ -434,7 +434,7 @@ pub fn build_jobs<'link>(
                 let size = obj.section_geometry(shndx).0
                     - layout
                         .deletions
-                        .total(InputSectionId::from_usize(file_idx, shndx));
+                        .total(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 out[n].write(StagedJob {
                     shndx: u32::try_from(shndx).expect("prevalidated input-section index"),
                     // The routed outputs are below 4 GiB. Preserve the
@@ -450,7 +450,7 @@ pub fn build_jobs<'link>(
                 counts[output_section.index()] += 1;
                 n += 1;
                 if record {
-                    file_jobs.push((SectionId::from_usize(shndx), out_off, size));
+                    file_jobs.push((SectionId::from_usize_unchecked(shndx), out_off, size));
                 }
             }
             if record && !file_jobs.is_empty() {
@@ -645,11 +645,14 @@ fn validate_job_inputs(files: &[FileRef<'_>], layout: JobLayout<'_, '_>) -> Resu
                     || (!layout.icf_folded.is_empty()
                         && layout
                             .icf_folded
-                            .contains(&InputSectionId::from_usize(file_index, section_index)))
+                            .contains(&InputSectionId::from_usize_unchecked(
+                                file_index,
+                                section_index,
+                            )))
                 {
                     continue;
                 }
-                let section_id = InputSectionId::from_usize(file_index, section_index);
+                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
                 let size = object
                     .section_geometry(section_index)
                     .0

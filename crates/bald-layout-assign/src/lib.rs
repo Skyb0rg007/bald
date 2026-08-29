@@ -202,9 +202,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
                 if symbol.sym_type() == STT_GNU_IFUNC
-                    && let Some(&slot) = iplt
-                        .slots
-                        .get(&GotTarget::global(GlobalId::from_usize(global_index)))
+                    && let Some(&slot) =
+                        iplt.slots
+                            .get(&GotTarget::global(GlobalId::from_usize_unchecked(
+                                global_index,
+                            )))
                 {
                     global.value = SymbolValue::resolved(
                         self.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
@@ -302,7 +304,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // direct references, 0 (GLOB_DAT slot) otherwise.
                 global.value = SymbolValue::ZERO;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
-                    let global_id = GlobalId::from_usize(global_index);
+                    let global_id = GlobalId::from_usize_unchecked(global_index);
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
                         global.value = SymbolValue::resolved(address);
                     } else if let Some(copy) = dynamic
@@ -527,7 +529,7 @@ fn build_file_symbols<'link>(
                     values[index] = SymbolValue::resolved(
                         section_sym_value(
                             object,
-                            InputSymbolId::from_usize(file_index, index),
+                            InputSymbolId::from_usize_unchecked(file_index, index),
                             placed,
                             outsecs,
                             merge,
@@ -537,8 +539,8 @@ fn build_file_symbols<'link>(
                     );
                     if symbol_type == STT_GNU_IFUNC
                         && let Some(&slot) = iplt.slots.get(&GotTarget::local(
-                            FileId::from_usize(file_index),
-                            SymbolId::from_usize(index),
+                            FileId::from_usize_unchecked(file_index),
+                            SymbolId::from_usize_unchecked(index),
                         ))
                     {
                         values[index] = SymbolValue::resolved(

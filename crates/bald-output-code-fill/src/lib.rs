@@ -27,7 +27,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         files[fi].section_geometry(shndx).0
             - layout
                 .deletions
-                .total(InputSectionId::from_usize(fi, shndx))
+                .total(InputSectionId::from_usize_unchecked(fi, shndx))
     };
     // Reading each contribution's size touches its section header again,
     // which is the expensive half; the files are walked in parallel and

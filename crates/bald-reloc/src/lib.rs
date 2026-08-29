@@ -41,7 +41,7 @@ pub fn build_global_flags(
         .par_iter()
         .enumerate()
         .map(|(g, glob)| {
-            let preempt = preemptible.contains(&GlobalId::from_usize(g));
+            let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
             let mut f = 0u8;
             match glob.def {
                 Definition::Dynamic { .. } => f |= GF_DYNAMIC,
@@ -381,7 +381,7 @@ pub fn relr_addresses(
                     obj,
                     resolution,
                     layout.global_flags,
-                    InputSymbolId::from_usize(fi, rela.sym() as usize),
+                    InputSymbolId::from_usize_unchecked(fi, rela.sym() as usize),
                 ) {
                     addrs.push(osec.addr + pl.offset + rela.r_offset);
                 }

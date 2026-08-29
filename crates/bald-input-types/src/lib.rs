@@ -33,7 +33,20 @@ macro_rules! index_type {
 
             #[inline]
             pub fn from_usize(value: usize) -> Self {
-                debug_assert!(u32::try_from(value).is_ok());
+                Self(u32::try_from(value).expect(concat!(stringify!($name), " index exceeds u32")))
+            }
+
+            /// Construct after the owning collection's length has been
+            /// validated to fit this ID's `u32` representation.
+            ///
+            /// This is intentionally a safe, explicitly named unchecked
+            /// conversion: truncation cannot itself violate Rust's memory
+            /// safety, while the debug assertion catches broken phase
+            /// invariants without charging every hot-loop conversion in
+            /// release builds.
+            #[inline]
+            pub const fn from_usize_unchecked(value: usize) -> Self {
+                debug_assert!(value <= u32::MAX as usize);
                 Self(value as u32)
             }
 
@@ -171,6 +184,14 @@ impl InputSymbolId {
     pub fn from_usize(file: usize, sym: usize) -> Self {
         Self::new(FileId::from_usize(file), SymbolId::from_usize(sym))
     }
+
+    #[inline]
+    pub const fn from_usize_unchecked(file: usize, sym: usize) -> Self {
+        Self::new(
+            FileId::from_usize_unchecked(file),
+            SymbolId::from_usize_unchecked(sym),
+        )
+    }
 }
 
 const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSymbolId>()];
@@ -202,6 +223,14 @@ impl InputSectionId {
     #[inline]
     pub fn from_usize(file: usize, section: usize) -> Self {
         Self::new(FileId::from_usize(file), SectionId::from_usize(section))
+    }
+
+    #[inline]
+    pub const fn from_usize_unchecked(file: usize, section: usize) -> Self {
+        Self::new(
+            FileId::from_usize_unchecked(file),
+            SectionId::from_usize_unchecked(section),
+        )
     }
 
     #[inline]
@@ -249,6 +278,14 @@ impl SectionRelocationId {
         Self::new(
             SectionId::from_usize(section),
             RelocationId::from_usize(relocation),
+        )
+    }
+
+    #[inline]
+    pub const fn from_usize_unchecked(section: usize, relocation: usize) -> Self {
+        Self::new(
+            SectionId::from_usize_unchecked(section),
+            RelocationId::from_usize_unchecked(relocation),
         )
     }
 
@@ -766,6 +803,17 @@ impl<'link> ObjectFile<'link> {
     /// this is a plain slice index (and already aligned for 2-aligned members).
     pub fn relas_for(&self, idx: usize) -> Result<&'link [Rela]> {
         Ok(self.relas.get(idx).copied().unwrap_or(&[]))
+    }
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod tests {
+    use super::FileId;
+
+    #[test]
+    #[should_panic(expected = "FileId index exceeds u32")]
+    fn checked_id_construction_rejects_truncation() {
+        let _ = FileId::from_usize(u32::MAX as usize + 1);
     }
 }
 

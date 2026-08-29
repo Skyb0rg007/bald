@@ -258,10 +258,19 @@ pub fn resolve_mid<'link>(
         .map(|s| {
             // Exact occurrence count for THIS shard (hash imbalance made the
             // average-based capacity grow-and-rehash the unlucky shards).
-            let cap: usize = per_file
-                .iter()
-                .map(|(_, off)| (off[s + 1] - off[s]) as usize)
-                .sum();
+            let cap = per_file.iter().fold(0usize, |total, (_, off)| {
+                total
+                    .checked_add((off[s + 1] - off[s]) as usize)
+                    .expect("global-symbol occurrence count overflows usize")
+            });
+            // A file-global entry packs the shard-local GlobalId below the
+            // shard tag. The occurrence count is an upper bound on distinct
+            // names, so validating it once proves every `globals.len() as
+            // u32` in this shard without a branch per new symbol.
+            assert!(
+                cap <= LOCAL_MASK as usize + 1,
+                "too many global symbols in one resolution shard"
+            );
             // Distinct names run well under the occurrence count (a name
             // repeats across the objects that reference it — ~50% distinct
             // on mold-scale C++, less with more files), and hashbrown
@@ -365,8 +374,9 @@ pub fn resolve_mid<'link>(
                             if g.strong_ref.is_none() {
                                 // A strong declaration supersedes any weak
                                 // declaration's type, including with NOTYPE.
-                                g.strong_ref =
-                                    Some(StrongReference::File(FileId::from_usize(file_idx)));
+                                g.strong_ref = Some(StrongReference::File(
+                                    FileId::from_usize_unchecked(file_idx),
+                                ));
                                 g.undef_type = sym.sym_type();
                             } else if g.undef_type == STT_NOTYPE {
                                 g.undef_type = sym.sym_type();
@@ -472,7 +482,9 @@ pub fn resolve_mid<'link>(
                             ),
                             _ => {}
                         }
-                        g.def = Definition::Section(InputSymbolId::from_usize(file_idx, sym_idx));
+                        g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
+                            file_idx, sym_idx,
+                        ));
                         g.rank = rank;
                     }
                 }
@@ -567,12 +579,15 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
     // overrides every COMMON, which is harmless.
     let has_common = shard_out.iter().any(|out| out.saw_common);
     let mut shard_base = [0u32; NSHARDS];
-    let mut acc = 0u32;
+    let mut acc = 0usize;
     for (shard, out) in shard_out.iter().enumerate() {
-        shard_base[shard] = acc;
-        acc += out.globals.len() as u32;
+        shard_base[shard] = u32::try_from(acc).expect("global-symbol count exceeds u32");
+        acc = acc
+            .checked_add(out.globals.len())
+            .expect("global-symbol count overflows usize");
+        u32::try_from(acc).expect("global-symbol count exceeds u32");
     }
-    let mut globals = UninitVec::<Global<'link>>::new(acc as usize);
+    let mut globals = UninitVec::<Global<'link>>::new(acc);
     let globals_out = globals.writer();
     let merged_shards = shard_out
         .into_par_iter()
@@ -733,7 +748,7 @@ fn classify_undefined<'link>(
         for (index, dso) in inputs.dsos.iter().enumerate() {
             if let Some(definition) = dso.defs.get(name) {
                 return Some(Definition::Dynamic {
-                    source: DynamicSource::provider(DsoId::from_usize(index)),
+                    source: DynamicSource::provider(DsoId::from_usize_unchecked(index)),
                     sym_type: definition.import_type(),
                     size: definition.size,
                     weak,
@@ -763,7 +778,7 @@ fn classify_undefined<'link>(
     let mut start_stop_defined = Vec::new();
     let mut strong_dynamic_references = Vec::new();
     for (index, global) in globals.iter_mut().enumerate() {
-        let index = GlobalId::from_usize(index);
+        let index = GlobalId::from_usize_unchecked(index);
         if global.rank != RANK_UNDEF {
             continue;
         }

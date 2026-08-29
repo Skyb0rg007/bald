@@ -389,10 +389,10 @@ fn prepass_file<'link>(
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
             if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
-                priority_secs.push(SectionId::from_usize(shndx));
+                priority_secs.push(SectionId::from_usize_unchecked(shndx));
             }
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                link_order_secs.push(SectionId::from_usize(shndx));
+                link_order_secs.push(SectionId::from_usize_unchecked(shndx));
             }
             let ni = match onames
                 .iter()
@@ -509,17 +509,17 @@ pub fn pack_file<'link>(
         match p {
             PreSec::Merge => {
                 classes[shndx] = SecClass::Merge;
-                merge_buf[merge_n] = SectionId::from_usize(shndx);
+                merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
                 merge_n += 1;
             }
             PreSec::Property => {
                 classes[shndx] = SecClass::Property;
-                special_buf[special_n] = SectionId::from_usize(shndx);
+                special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
                 special_n += 1;
             }
             PreSec::RiscvAttrs => {
                 classes[shndx] = SecClass::RiscvAttrs;
-                special_buf[special_n] = SectionId::from_usize(shndx);
+                special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
                 special_n += 1;
             }
             PreSec::EhFrame => {
@@ -545,7 +545,10 @@ pub fn pack_file<'link>(
                 let shdr = &obj.sections[shndx];
                 let (sec_size, align) = obj.section_geometry(shndx);
                 let sec_size = sec_size
-                    - deletions.total(InputSectionId::new(file, SectionId::from_usize(shndx)));
+                    - deletions.total(InputSectionId::new(
+                        file,
+                        SectionId::from_usize_unchecked(shndx),
+                    ));
                 if !align.is_power_of_two() {
                     bail!(
                         "{}: section alignment {} is not a power of two",
@@ -717,19 +720,19 @@ pub fn classify_file<'link>(
             )
         {
             classes[shndx] = SecClass::Merge;
-            merge_buf[merge_n] = SectionId::from_usize(shndx);
+            merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
             merge_n += 1;
             continue;
         }
         if in_name == b".note.gnu.property" {
             classes[shndx] = SecClass::Property;
-            special_buf[special_n] = SectionId::from_usize(shndx);
+            special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
             special_n += 1;
             continue;
         }
         if in_name == b".riscv.attributes" {
             classes[shndx] = SecClass::RiscvAttrs;
-            special_buf[special_n] = SectionId::from_usize(shndx);
+            special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
             special_n += 1;
             continue;
         }
@@ -748,14 +751,17 @@ pub fn classify_file<'link>(
             _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
         };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
-            priority_secs.push(SectionId::from_usize(shndx));
+            priority_secs.push(SectionId::from_usize_unchecked(shndx));
         }
         if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-            link_order_secs.push(SectionId::from_usize(shndx));
+            link_order_secs.push(SectionId::from_usize_unchecked(shndx));
         }
         let (sec_size, align) = obj.section_geometry(shndx);
-        let sec_size =
-            sec_size - deletions.total(InputSectionId::new(file, SectionId::from_usize(shndx)));
+        let sec_size = sec_size
+            - deletions.total(InputSectionId::new(
+                file,
+                SectionId::from_usize_unchecked(shndx),
+            ));
         if !align.is_power_of_two() {
             bail!(
                 "{}: section alignment {} is not a power of two",

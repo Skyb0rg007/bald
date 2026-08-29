@@ -355,7 +355,7 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
                 rebase.sort_unstable();
                 rebase.dedup();
                 out.insert(
-                    InputSectionId::from_usize(file_idx, shndx),
+                    InputSectionId::from_usize_unchecked(file_idx, shndx),
                     bald_layout_types::SectionDels::with_rebase(dels, rebase),
                 );
             }

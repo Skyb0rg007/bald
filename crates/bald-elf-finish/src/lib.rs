@@ -1,7 +1,7 @@
 mod post_resolution;
 mod resolution;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_inputs::load_just_symbols;
@@ -44,6 +44,11 @@ pub fn finish_link_expanded<'link>(
         route_record,
         mut layout_prepopulate,
     } = prepared;
+    // Every downstream FileId/DsoId conversion is deliberately unchecked in
+    // hot loops. Establish their shared collection bounds once, after archive
+    // extraction has finalized both lists and before any parallel link phase.
+    u32::try_from(files.len()).context("too many regular input files")?;
+    u32::try_from(dsos.len()).context("too many shared-object inputs")?;
     let total_file_bytes = files.iter().fold(0u64, |total, obj| {
         total.saturating_add(obj.data.len() as u64)
     });

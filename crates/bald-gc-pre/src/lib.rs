@@ -87,7 +87,7 @@ pub fn script_keep_roots(
                         sc.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
                         Some(bald_script_sections::Place::Into { keep: true, .. })
                     )
-                    .then_some(InputSectionId::from_usize(fi, si))
+                    .then_some(InputSectionId::from_usize_unchecked(fi, si))
                 })
         })
         .collect()
@@ -187,7 +187,7 @@ fn extract_merge_refs(edges: &[u64], offsets: &[u32]) -> Vec<MergeRef> {
         for &e in &edges[lo..hi] {
             if e & EDGE_GLOBAL == 0 && e > u32::MAX as u64 {
                 refs.push(MergeRef {
-                    source: SectionId::from_usize(source),
+                    source: SectionId::from_usize_unchecked(source),
                     target_section: SectionId::from_u32((e >> 32) as u32),
                     offset: e as u32,
                 });
@@ -407,7 +407,7 @@ fn precompute_impl<'link>(
                         let off = u32::try_from(off).unwrap_or(u32::MAX);
                         let e = ((target_section as u64) << 32) | off as u64;
                         merge_refs.push(MergeRef {
-                            source: SectionId::from_usize(si),
+                            source: SectionId::from_usize_unchecked(si),
                             target_section: SectionId::from_u32(target_section),
                             offset: off,
                         });
@@ -564,7 +564,7 @@ fn precompute_impl<'link>(
                     filt_stamps[h] = si;
                     if e & EDGE_GLOBAL == 0 && e > u32::MAX as u64 {
                         merge_refs.push(MergeRef {
-                            source: SectionId::from_usize(si),
+                            source: SectionId::from_usize_unchecked(si),
                             target_section: SectionId::from_u32((e >> 32) as u32),
                             offset: e as u32,
                         });
@@ -655,11 +655,9 @@ fn precompute_impl<'link>(
                 (start + FDE_GROUP).min(nfde) as u32,
             ));
         }
-        pre.pinned.extend(
-            fp.pinned
-                .iter()
-                .map(|&si| InputSectionId::new(FileId::from_usize(fi), SectionId::from_u32(si))),
-        );
+        pre.pinned.extend(fp.pinned.iter().map(|&si| {
+            InputSectionId::new(FileId::from_usize_unchecked(fi), SectionId::from_u32(si))
+        }));
         pre.collectable.push(fp.collectable);
         pre.merge_refs.push(fp.merge_refs);
     }
@@ -716,7 +714,7 @@ pub fn precompute_pipelined<'link>(
         }
         out.fde_groups.append(&mut pre.fde_groups);
         for root in &mut pre.pinned {
-            *root = InputSectionId::new(FileId::from_usize(fi), root.section());
+            *root = InputSectionId::new(FileId::from_usize_unchecked(fi), root.section());
         }
         out.pinned.append(&mut pre.pinned);
         out.collectable.extend(pre.collectable);

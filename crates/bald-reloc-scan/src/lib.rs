@@ -312,7 +312,7 @@ pub fn scan_file_aarch64(
         }
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             if rela.rtype() == R_AARCH64_ABS64 {
-                abs64.push(SectionRelocationId::from_usize(shndx, ri));
+                abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
             // Resolve this relocation's global index once — parse validated
             // rela.sym() < symbols.len() for alloc-target relocations — then
@@ -320,7 +320,7 @@ pub fn scan_file_aarch64(
             // classifications below, instead of each wrapper recomputing it.
             // Mirrors the fused x86 scan.
             let si = rela.sym() as usize;
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize(si));
+            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
@@ -524,10 +524,10 @@ pub fn scan_file_i386(
             // An absolute address baked into allocated data: base-relative in
             // a PIC image (R_386_RELATIVE), symbolic when it names an import.
             if alloc && rtype == R_386_32 {
-                abs64.push(SectionRelocationId::from_usize(shndx, ri));
+                abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
             let si = rela.sym() as usize;
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize(si));
+            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
@@ -652,13 +652,13 @@ pub fn scan_file_riscv64(
         let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             if alloc && rela.rtype() == R_RISCV_64 {
-                abs64.push(SectionRelocationId::from_usize(shndx, ri));
+                abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
             // Resolve the global index once and reuse it across the dynamic /
             // interposable / GOT-target classifications, as scan_file_aarch64
             // does (parse validated rela.sym() < symbols.len()).
             let si = rela.sym() as usize;
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize(si));
+            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
             if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {

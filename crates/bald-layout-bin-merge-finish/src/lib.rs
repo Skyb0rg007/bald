@@ -203,7 +203,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         for rela in obj.relas_for(source)? {
             let input_sym = rela.sym() as usize;
             let target = if input_sym < obj.first_global {
-                Some(InputSymbolId::from_usize(fi, input_sym))
+                Some(InputSymbolId::from_usize_unchecked(fi, input_sym))
             } else {
                 let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
                 else {

@@ -199,7 +199,7 @@ pub fn section_sym_value(
     Ok(osec.addr
         + p.offset
         + deletions.remap(
-            InputSectionId::new(origin.file, SectionId::from_usize(shndx)),
+            InputSectionId::new(origin.file, SectionId::from_usize_unchecked(shndx)),
             sym.st_value,
         ))
 }

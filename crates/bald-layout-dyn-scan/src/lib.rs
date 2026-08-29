@@ -157,7 +157,7 @@ pub fn scan_prepare(
                 if g.name.contains(&b'@') {
                     has_symver.store(true, Ordering::Relaxed);
                 }
-                Some(GlobalId::from_usize(gidx))
+                Some(GlobalId::from_usize_unchecked(gidx))
             };
             exports = if resolution.globals.len() >= 4_096 {
                 resolution
@@ -197,7 +197,7 @@ pub fn scan_prepare(
                 // base name; version scripts match that base too.
                 let (base, symver) = split_symver(g.name);
                 Some((
-                    GlobalId::from_usize(gidx),
+                    GlobalId::from_usize_unchecked(gidx),
                     vs.classify(base)?,
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
@@ -522,13 +522,18 @@ pub fn scan_pre(
     };
     let per_file_got: Vec<ScanResult> =
         par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
-            scan_file(&scan_context, FileId::from_usize(file_idx), obj, {
-                let (addr, len) = placements[file_idx];
-                // SAFETY: the caller guarantees the slices stay alive for
-                // the call and that any concurrent mutation touches only
-                // the `offset` field (the scan reads only `out_sec`).
-                unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
-            })
+            scan_file(
+                &scan_context,
+                FileId::from_usize_unchecked(file_idx),
+                obj,
+                {
+                    let (addr, len) = placements[file_idx];
+                    // SAFETY: the caller guarantees the slices stay alive for
+                    // the call and that any concurrent mutation touches only
+                    // the `offset` field (the scan reads only `out_sec`).
+                    unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
+                },
+            )
         }))?;
 
     Ok(ScanPre {

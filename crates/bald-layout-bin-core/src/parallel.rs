@@ -61,7 +61,7 @@ pub(super) fn bin<'link>(
             let pf = p.per_file[fi];
             pack_file(
                 storage,
-                FileId::from_usize(fi),
+                FileId::from_usize_unchecked(fi),
                 obj,
                 script,
                 pf,
@@ -73,7 +73,7 @@ pub(super) fn bin<'link>(
         None => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             classify_file(
                 storage,
-                FileId::from_usize(fi),
+                FileId::from_usize_unchecked(fi),
                 obj,
                 discarded[fi].as_deref(),
                 strip_debug,
@@ -91,7 +91,7 @@ pub(super) fn bin<'link>(
     // draining the workers through a serial stretch was measured idle
     // time on every -g link.
     for (fi, fb) in file_bins.iter().enumerate() {
-        let file = FileId::from_usize(fi);
+        let file = FileId::from_usize_unchecked(fi);
         for &shndx in fb.merge_secs {
             merge_inputs.push(InputSectionId::new(file, shndx));
         }
@@ -159,10 +159,11 @@ pub(super) fn bin<'link>(
                 let shndx = shndx.index();
                 match fb.classes[shndx] {
                     SecClass::Property => {
-                        property_inputs.push(InputSectionId::from_usize(fi, shndx));
+                        property_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
                     }
                     SecClass::RiscvAttrs => {
-                        riscv_attribute_inputs.push(InputSectionId::from_usize(fi, shndx));
+                        riscv_attribute_inputs
+                            .push(InputSectionId::from_usize_unchecked(fi, shndx));
                     }
                     _ => {}
                 }
@@ -290,8 +291,8 @@ pub(super) fn bin<'link>(
                         let c = &fb.chunks.as_slice()[chunk as usize];
                         let shdr = &obj.sections[shndx];
                         let (sec_size, align) = obj.section_geometry(shndx);
-                        let sec_size =
-                            sec_size - deletions.total(InputSectionId::from_usize(fi, shndx));
+                        let sec_size = sec_size
+                            - deletions.total(InputSectionId::from_usize_unchecked(fi, shndx));
                         let advance = if opts.incremental
                             && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name)
                         {
@@ -303,7 +304,7 @@ pub(super) fn bin<'link>(
                             out_sec,
                             rank: c.rank,
                             name: obj.section_name(shdr),
-                            section: InputSectionId::from_usize(fi, shndx),
+                            section: InputSectionId::from_usize_unchecked(fi, shndx),
                             align,
                             advance,
                         });

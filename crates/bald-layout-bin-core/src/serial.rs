@@ -161,7 +161,7 @@ pub(super) fn bin<'link>(
                     !obj.relas_for(shndx)?.is_empty(),
                 )
             {
-                merge_inputs.push(InputSectionId::from_usize(file_idx, shndx));
+                merge_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: MERGE_SEC,
                     offset: 0,
@@ -172,7 +172,7 @@ pub(super) fn bin<'link>(
             // merge (AND for feature bits, OR for ISA sets) into one
             // synthetic note built below.
             if in_name == b".note.gnu.property" {
-                property_inputs.push(InputSectionId::from_usize(file_idx, shndx));
+                property_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,
@@ -180,7 +180,7 @@ pub(super) fn bin<'link>(
                 continue;
             }
             if in_name == b".riscv.attributes" {
-                riscv_attribute_inputs.push(InputSectionId::from_usize(file_idx, shndx));
+                riscv_attribute_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,
@@ -233,11 +233,11 @@ pub(super) fn bin<'link>(
                 // each priority section distinct in `-r` output for exactly
                 // this reason. Only the final link may collapse them.
                 if !relocatable && script.is_none() {
-                    priority_inputs.push(InputSectionId::from_usize(file_idx, shndx));
+                    priority_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 }
             }
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                link_order_inputs.push(InputSectionId::from_usize(file_idx, shndx));
+                link_order_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
             }
             // Bare `--unique`: an orphan input section gets an output
             // section to itself. Under a SECTIONS command an orphan is what
@@ -282,7 +282,8 @@ pub(super) fn bin<'link>(
             let (sec_size, align) = obj.section_geometry(shndx);
             // riscv relaxation removes bytes from this section; its output is
             // that much shorter (zero for every non-relaxed section).
-            let sec_size = sec_size - deletions.total(InputSectionId::from_usize(file_idx, shndx));
+            let sec_size =
+                sec_size - deletions.total(InputSectionId::from_usize_unchecked(file_idx, shndx));
             if !align.is_power_of_two() {
                 bail!(
                     "{}: section alignment {} is not a power of two",
@@ -309,7 +310,7 @@ pub(super) fn bin<'link>(
                     out_sec: idx,
                     rank,
                     name: in_name,
-                    section: InputSectionId::from_usize(file_idx, shndx),
+                    section: InputSectionId::from_usize_unchecked(file_idx, shndx),
                     align,
                     advance,
                 });

@@ -137,7 +137,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 // Relaxation moved this section's bytes about: a surviving
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.
-                let sec_dels = deletions.section(InputSectionId::from_usize(fi, shndx));
+                let sec_dels = deletions.section(InputSectionId::from_usize_unchecked(fi, shndx));
                 for rela in obj.relas_for(shndx)? {
                     if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
                         continue;

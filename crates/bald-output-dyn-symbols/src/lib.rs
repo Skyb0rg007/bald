@@ -54,6 +54,10 @@ pub fn write_symbols<'link>(
     interp_path: &str,
 ) -> Result<Vec<Sym>> {
     let output_ranges = validate_output_ranges(out.len(), &layout, &dynamic, interp_path.len())?;
+    // The null entry shifts every real dynamic-symbol ID by one. Validate the
+    // final maximum once so recording below can narrow the current length
+    // without a branch for every emitted symbol.
+    u32::try_from(dynamic.dynsyms.len()).context("too many dynamic symbols")?;
 
     // Output section index (in the section header table) per outsec.
     let mut sec_shndx = vec![0u16; layout.outsecs.len()];
@@ -212,7 +216,7 @@ pub fn write_symbols<'link>(
                 .context("internal error: dynamic-symbol cache slot references missing input file")?
                 .push(SymbolSlot::new(
                     r.sym,
-                    DynamicSymbolId::from_usize(dynsyms.len()),
+                    DynamicSymbolId::from_usize_unchecked(dynsyms.len()),
                 ));
         }
         dynsyms.push(Sym {

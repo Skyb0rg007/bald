@@ -564,10 +564,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             );
         }
         if class & RC_ABS64 != 0 {
-            demands.absolute.push(SectionRelocationId::from_usize(
-                cursor.section_index,
-                cursor.index,
-            ));
+            demands
+                .absolute
+                .push(SectionRelocationId::from_usize_unchecked(
+                    cursor.section_index,
+                    cursor.index,
+                ));
         }
         if class & (RC_FULL | RC_PIE_ABS) == 0 {
             self.scan_fast(relocation, class, demands)?;
