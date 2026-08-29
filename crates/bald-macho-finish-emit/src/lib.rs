@@ -7,7 +7,7 @@ use bald_macho_commands::{
 };
 use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
-use bald_macho_ids::OutputSectionId;
+use bald_macho_ids::{OutputSectionId, OutputSymbolId};
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest};
 use bald_macho_map::{MapInputs, render_map};
@@ -368,7 +368,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
 }
 
 struct IndirectInputs<'a> {
-    import_index: &'a FxHashMap<NameId, u32>,
+    import_index: &'a FxHashMap<NameId, OutputSymbolId>,
     stub_names: &'a [NameId],
     got_names: &'a [NameId],
     local_got_names: &'a [NameId],
@@ -395,18 +395,20 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
     if stubs_section.is_some() {
         for name in stub_names {
             indirect.push(
-                *import_index
+                import_index
                     .get(name)
-                    .context("Mach-O stub has no symbol-table import index")?,
+                    .context("Mach-O stub has no symbol-table import index")?
+                    .raw(),
             );
         }
     }
     if got_section.is_some() {
         for name in got_names {
             indirect.push(
-                *import_index
+                import_index
                     .get(name)
-                    .context("Mach-O GOT entry has no symbol-table import index")?,
+                    .context("Mach-O GOT entry has no symbol-table import index")?
+                    .raw(),
             );
         }
         indirect.extend(std::iter::repeat_n(
@@ -421,7 +423,7 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
             .collect();
         for index in 0..tlvp_names.len() {
             match imported.get(&index).and_then(|name| import_index.get(name)) {
-                Some(&symbol) => indirect.push(symbol),
+                Some(&symbol) => indirect.push(symbol.raw()),
                 None => indirect.push(INDIRECT_SYMBOL_LOCAL),
             }
         }

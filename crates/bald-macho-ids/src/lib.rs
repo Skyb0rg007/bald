@@ -26,6 +26,42 @@ entity_id!(ObjectId, "too many Mach-O objects");
 entity_id!(InputSectionId, "too many sections in a Mach-O object");
 entity_id!(SymbolId, "too many symbols in a Mach-O object");
 entity_id!(OutputSectionId, "too many Mach-O output sections");
+entity_id!(GlobalId, "too many merged Mach-O globals");
+
+/// Zero-based index in an emitted Mach-O symbol table.
+///
+/// The plus-one representation keeps `Option<OutputSymbolId>` four bytes.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct OutputSymbolId(std::num::NonZeroU32);
+
+impl OutputSymbolId {
+    #[inline]
+    pub fn from_index(index: usize) -> Self {
+        Self::try_from_index(index).expect("too many Mach-O output symbols")
+    }
+
+    #[inline]
+    pub fn try_from_index(index: usize) -> Option<Self> {
+        u32::try_from(index)
+            .ok()?
+            .checked_add(1)
+            .and_then(std::num::NonZeroU32::new)
+            .map(Self)
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0.get() - 1
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.raw() as usize
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<OutputSymbolId>>()];
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AtomId {

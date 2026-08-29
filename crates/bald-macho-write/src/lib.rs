@@ -11,7 +11,9 @@ use bald_macho::{
 };
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
-use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
+use bald_macho_ids::{
+    AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId, OutputSymbolId,
+};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 
@@ -106,7 +108,7 @@ pub struct SymtabInputs<'a> {
 pub struct BuiltSymtab {
     pub nlists: Vec<Nlist64>,
     pub strtab: Vec<u8>,
-    pub import_index: FxHashMap<NameId, u32>,
+    pub import_index: FxHashMap<NameId, OutputSymbolId>,
     pub nlocal: u32,
     pub ndef: u32,
 }
@@ -462,7 +464,7 @@ impl<'data> SymtabBuilder<'data> {
         imports: &[NameId],
         import_ordinals: &FxHashMap<NameId, i64>,
         names: &NameTable,
-    ) -> Result<FxHashMap<NameId, u32>> {
+    ) -> Result<FxHashMap<NameId, OutputSymbolId>> {
         let mut import_index = FxHashMap::default();
         for &name in imports {
             let bytes = &names[name];
@@ -484,7 +486,8 @@ impl<'data> SymtabBuilder<'data> {
             };
             import_index.insert(
                 name,
-                u32::try_from(self.nlists.len()).context("too many Mach-O symbols")?,
+                OutputSymbolId::try_from_index(self.nlists.len())
+                    .context("too many Mach-O symbols")?,
             );
             self.nlists.push(Nlist64 {
                 n_strx,

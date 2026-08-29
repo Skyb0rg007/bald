@@ -2,38 +2,14 @@
 
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
-use std::num::NonZeroU32;
 
 use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
-use bald_macho_ids::{AtomId, InputSymbolId, OutputSectionId};
+use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSectionId, OutputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
 use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;
-
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OutputSymbolId(NonZeroU32);
-
-const _: [(); 4] = [(); std::mem::size_of::<Option<OutputSymbolId>>()];
-
-impl OutputSymbolId {
-    #[inline]
-    fn from_index(index: usize) -> Self {
-        let index = u32::try_from(index).expect("too many Mach-O output symbols");
-        let encoded = index
-            .checked_add(1)
-            .and_then(NonZeroU32::new)
-            .expect("Mach-O output symbol index overflow");
-        Self(encoded)
-    }
-
-    #[inline]
-    pub const fn raw(self) -> u32 {
-        self.0.get() - 1
-    }
-}
 
 struct Global {
     name: Vec<u8>,
@@ -45,7 +21,7 @@ struct Global {
 
 pub struct MergedGlobals<'a> {
     globals: Vec<Global>,
-    global_of: FxHashMap<&'a [u8], usize>,
+    global_of: FxHashMap<&'a [u8], GlobalId>,
     demoted: Vec<InputSymbolId>,
 }
 
@@ -58,7 +34,7 @@ impl MergedGlobals<'_> {
 pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
     // --- Merge external symbols. -------------------------------------------
     let mut globals: Vec<Global> = Vec::new();
-    let mut global_of: FxHashMap<&[u8], usize> = FxHashMap::default();
+    let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();
     // Weak definitions that LOST the merge — every reference now goes to the
     // winner, so nothing names their bodies. Which atoms those bodies are is
     // decided below; most are then left out of the output entirely.
@@ -82,11 +58,12 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
                         common: None,
                         weak_ref: true,
                     });
-                    global_of.insert(name, globals.len() - 1);
-                    globals.len() - 1
+                    let global = GlobalId::from_usize(globals.len() - 1);
+                    global_of.insert(name, global);
+                    global
                 }
             };
-            let g = &mut globals[gi];
+            let g = &mut globals[gi.index()];
             if sym.is_common() {
                 let align = sym.comm_align();
                 g.common = Some(match g.common {
@@ -330,7 +307,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
                 continue;
             }
             if let Some(&gi) = global_of.get(name) {
-                sym_map[oi][si] = Some(OutputSymbolId::from_index(first_global + gi));
+                sym_map[oi][si] = Some(OutputSymbolId::from_index(first_global + gi.index()));
             }
         }
     }
