@@ -15,7 +15,6 @@ use bald_layout_types::Deletions;
 
 #[derive(Clone, Copy)]
 pub struct BinOptions<'a> {
-    pub bin_path: bald_layout_options::BinPath,
     pub strip_debug: bool,
     pub execstack: Option<bool>,
     pub relocatable: bool,
@@ -44,11 +43,7 @@ pub fn bin_core<'link>(
     prescanned: Option<Prescanned<'link>>,
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
-    let parallel = match opts.bin_path {
-        bald_layout_options::BinPath::Serial => false,
-        bald_layout_options::BinPath::Parallel => true,
-        bald_layout_options::BinPath::Automatic => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
-    };
+    let parallel = total_sections >= PARALLEL_BIN_SECTION_CUTOFF;
     if !opts.relocatable && parallel && opts.unique.is_none() {
         parallel::bin(
             storage, cache, files, discarded, opts, deletions, pre, prescanned,

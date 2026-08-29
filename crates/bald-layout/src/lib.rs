@@ -26,7 +26,6 @@ where
     'opts: 'a,
 {
     bald_layout_bin_core::BinOptions {
-        bin_path: opts.bin_path,
         strip_debug: opts.strip_debug,
         execstack: opts.execstack,
         relocatable: opts.relocatable,

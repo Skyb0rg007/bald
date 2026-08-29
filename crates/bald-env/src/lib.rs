@@ -52,13 +52,6 @@ impl<const N: usize> Drop for ScopedVariables<N> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BinPath {
-    Automatic,
-    Serial,
-    Parallel,
-}
-
 #[derive(Debug, Eq, PartialEq)]
 pub enum CacheMode {
     Default,
@@ -90,28 +83,14 @@ fn cache_mode_value(value: Option<OsString>) -> CacheMode {
     }
 }
 
-fn bin_path() -> BinPath {
-    bin_path_value(std::env::var("BALD_BIN_PATH").ok().as_deref())
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LayoutConfig {
-    pub bin_path: BinPath,
     pub aarch64_branch_range: i64,
 }
 
 pub fn layout() -> LayoutConfig {
     LayoutConfig {
-        bin_path: bin_path(),
         aarch64_branch_range: aarch64_branch_range(),
-    }
-}
-
-fn bin_path_value(value: Option<&str>) -> BinPath {
-    match value {
-        Some("serial") => BinPath::Serial,
-        Some("parallel") => BinPath::Parallel,
-        _ => BinPath::Automatic,
     }
 }
 
@@ -143,15 +122,13 @@ pub fn workers() -> WorkerConfig {
 }
 
 fn aarch64_branch_range() -> i64 {
-    parse("BALD_AARCH64_BRANCH_RANGE").unwrap_or(1 << 27)
+    parse("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE").unwrap_or(1 << 27)
 }
 
 #[derive(Debug, Default)]
 pub struct RouteConfig {
     directory: Option<PathBuf>,
-    pool_lifecycle: Option<OsString>,
     workload_id: Option<String>,
-    bootstrap_threads: Option<usize>,
 }
 
 impl RouteConfig {
@@ -159,16 +136,8 @@ impl RouteConfig {
         self.directory.as_deref()
     }
 
-    pub fn pool_lifecycle(&self) -> Option<&OsStr> {
-        self.pool_lifecycle.as_deref()
-    }
-
     pub fn workload_id(&self) -> Option<&str> {
         self.workload_id.as_deref()
-    }
-
-    pub fn bootstrap_threads(&self) -> Option<usize> {
-        self.bootstrap_threads
     }
 }
 
@@ -181,9 +150,7 @@ pub fn route() -> RouteConfig {
     }
     RouteConfig {
         directory,
-        pool_lifecycle: std::env::var_os("BALD_ROUTE_POOL_LIFECYCLE"),
         workload_id: nonempty_string("BALD_ROUTE_WORKLOAD_ID"),
-        bootstrap_threads: parse("BALD_ROUTE_BOOTSTRAP_THREADS").filter(|&value: &usize| value > 0),
     }
 }
 
@@ -220,13 +187,6 @@ mod tests {
     use super::*;
 
     static ENVIRONMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[test]
-    fn bin_path_rejects_unknown_values() {
-        assert_eq!(bin_path_value(Some("serial")), BinPath::Serial);
-        assert_eq!(bin_path_value(Some("parallel")), BinPath::Parallel);
-        assert_eq!(bin_path_value(Some("typo")), BinPath::Automatic);
-    }
 
     #[test]
     fn cache_mode_distinguishes_disable_from_shared_path() {

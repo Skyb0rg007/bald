@@ -275,12 +275,9 @@ pub fn classify_all<'link>(
     discarded: &[Option<Vec<bool>>],
     strip_debug: bool,
     script: Option<&bald_script_sections::Sections>,
-    bin_path: bald_layout_options::BinPath,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
-    if total_sections < PARALLEL_BIN_SECTION_CUTOFF
-        && bin_path != bald_layout_options::BinPath::Parallel
-    {
+    if total_sections < PARALLEL_BIN_SECTION_CUTOFF {
         return Ok(None);
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {

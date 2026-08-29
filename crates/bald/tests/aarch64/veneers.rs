@@ -59,7 +59,7 @@ fn link_with_range(exe: &Path, objs: &[&Path], range: u64) -> std::process::Outp
         .args(["--no-fork", "-e", "_start", "-o"])
         .arg(exe)
         .args(objs)
-        .env("BALD_AARCH64_BRANCH_RANGE", range.to_string())
+        .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string())
         .output()
         .unwrap()
 }

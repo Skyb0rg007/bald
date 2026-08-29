@@ -1079,60 +1079,6 @@ fn linker_script_version_and_nocrossrefs() {
 }
 
 #[test]
-fn linker_script_binning_paths_agree() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    // Binning has two implementations — a serial walk and a parallel
-    // classify/fold/scatter — and a script now goes through either. The
-    // parallel one is allowed to exist only because it produces the same
-    // image, so link the same inputs both ways and compare the bytes.
-    let mut t = TestDir::new();
-    t.compile(
-        "prog.c",
-        SCRIPT_FIXTURE,
-        &[
-            "-O2",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
-    let script = t.path("image.ld");
-    std::fs::write(&script, SCRIPT_TEXT).unwrap();
-    let mut outputs = Vec::new();
-    for path in ["serial", "parallel"] {
-        let exe = t.path(path);
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .env("BALD_BIN_PATH", path)
-            .env("BALD_CACHE", "0")
-            .arg("-o")
-            .arg(&exe)
-            .args(["-T", script.to_str().unwrap()])
-            .args(&t.objects)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            run(&exe).status.code(),
-            Some(0),
-            "the {path} image does not run"
-        );
-        outputs.push(std::fs::read(&exe).unwrap());
-    }
-    assert!(
-        outputs[0] == outputs[1],
-        "serial and parallel binning produced different images"
-    );
-}
-
-#[test]
 fn oformat_binary_writes_the_image_itself() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

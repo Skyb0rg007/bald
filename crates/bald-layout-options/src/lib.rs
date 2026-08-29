@@ -2,24 +2,15 @@
 
 use bald_elf::Arch;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BinPath {
-    Automatic,
-    Serial,
-    Parallel,
-}
-
 /// Non-command-line layout controls snapshotted at process entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Tuning {
-    pub bin_path: BinPath,
     pub aarch64_branch_range: i64,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
         Self {
-            bin_path: BinPath::Automatic,
             aarch64_branch_range: 1 << 27,
         }
     }
@@ -27,7 +18,6 @@ impl Default for Tuning {
 
 /// Output-shaping options passed to layout (mostly derived from CLI flags).
 pub struct Options<'a> {
-    pub bin_path: BinPath,
     pub aarch64_branch_range: i64,
     /// Target architecture, inferred from the input objects.
     pub arch: Arch,

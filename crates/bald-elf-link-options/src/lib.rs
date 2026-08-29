@@ -110,7 +110,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // decode the STB_/STT_ values that extension uses.
     let gnu_osabi = files.iter().any(|f| f.gnu_osabi);
     let opts = Options {
-        bin_path: tuning.bin_path,
         aarch64_branch_range: tuning.aarch64_branch_range,
         arch,
         e_flags,

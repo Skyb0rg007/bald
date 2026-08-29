@@ -39,28 +39,19 @@ use rayon::prelude::*;
 
 fn two_stage_plan(
     requested_threads: Option<usize>,
-    runtime: LinkRuntime<'_>,
-    forced_bootstrap_workers: Option<usize>,
+    workers: bald_env::WorkerConfig,
     automatic_route: Option<pool::AutomaticRoute>,
-) -> Result<Option<TwoStagePlan>> {
-    if let Some(bootstrap_workers) = forced_bootstrap_workers {
-        return Ok(Some(TwoStagePlan {
-            bootstrap_workers,
-            post_workers: pool::threads(runtime.workers, requested_threads),
-            lifecycle: runtime.route.pool_lifecycle()?,
-            late_post: None,
-        }));
-    }
-    Ok(automatic_route.map(|plan| TwoStagePlan {
+) -> Option<TwoStagePlan> {
+    automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
         post_workers: plan.post_workers,
-        lifecycle: if pool::allows_automatic_route(runtime.workers, requested_threads) {
+        lifecycle: if pool::allows_automatic_route(workers, requested_threads) {
             route::PoolLifecycle::Precreated
         } else {
             route::PoolLifecycle::Fresh
         },
         late_post: plan.late_post,
-    }))
+    })
 }
 
 /// Invocation-level values used by worker and workload-routing decisions.
@@ -77,7 +68,6 @@ pub struct LinkExecution<'a> {
     pub layout_tuning: bald_layout_options::Tuning,
     pub defer_pool: bool,
     pub input_estimate: Option<InputEstimate>,
-    pub route_bootstrap_workers: Option<usize>,
     pub automatic_route: Option<pool::AutomaticRoute>,
 }
 
@@ -94,7 +84,6 @@ pub fn link<'arg: 'link, 'link>(
         layout_tuning,
         defer_pool,
         input_estimate,
-        route_bootstrap_workers,
         automatic_route,
     } = execution;
     let automatic_route_deferred = input_estimate.is_none();
@@ -121,18 +110,12 @@ pub fn link<'arg: 'link, 'link>(
     // retained post pool for the parallel stat proof and defers the four-worker
     // expansion pool until a `Full` verdict. Repeated null/patch links then
     // avoid an unused pool; every full link clears the hint so ordinary
-    // edit-and-relink work retains its established ordering. Missing caches,
-    // first warm checks, and forced experiments also retain that ordering.
+    // edit-and-relink work retains its established ordering. Missing caches
+    // and first warm checks also retain that ordering.
     if let Some(estimate) = input_estimate
-        && let Some(plan) = two_stage_plan(
-            args.common.threads,
-            runtime,
-            route_bootstrap_workers,
-            automatic_route,
-        )?
+        && let Some(plan) = two_stage_plan(args.common.threads, runtime.workers, automatic_route)
     {
         let defer_bootstrap = automatic_route.is_some()
-            && route_bootstrap_workers.is_none()
             && pool::allows_automatic_route(runtime.workers, args.common.threads)
             && recent_fast_relink(input_context.cache());
         let fast_relink_check = if defer_bootstrap {
@@ -182,14 +165,10 @@ pub fn link<'arg: 'link, 'link>(
     let input_estimate = input_estimate.unwrap_or_else(|| {
         input_bytes_estimate(
             &args.common.inputs,
-            route_bootstrap_workers.is_none()
-                && pool::allows_automatic_route(runtime.workers, args.common.threads),
+            pool::allows_automatic_route(runtime.workers, args.common.threads),
         )
     });
-    let automatic_route = if automatic_route_deferred
-        && route_bootstrap_workers.is_none()
-        && !input_estimate.small_dynamic_link
-    {
+    let automatic_route = if automatic_route_deferred && !input_estimate.small_dynamic_link {
         pool::automatic_route(
             runtime.workers,
             args.common.threads,
@@ -199,12 +178,7 @@ pub fn link<'arg: 'link, 'link>(
     } else {
         automatic_route
     };
-    if let Some(plan) = two_stage_plan(
-        args.common.threads,
-        runtime,
-        route_bootstrap_workers,
-        automatic_route,
-    )? {
+    if let Some(plan) = two_stage_plan(args.common.threads, runtime.workers, automatic_route) {
         return link_full_two_stage(
             input_context,
             diagnostics,
@@ -433,13 +407,12 @@ fn link_full<'arg: 'link, 'link>(
     }
 }
 
-/// Two-stage ELF execution for the normal automatic router and forced sweeps.
+/// Two-stage ELF execution for the automatic router.
 ///
 /// The bootstrap pool is dropped before post-expand work begins when the
 /// route changes width. A route whose bootstrap and post widths match retains
 /// that pool instead of rebuilding an identical executor. Automatic links use
-/// a retained precreated post pool. Forced measurement sweeps may additionally
-/// select fresh or prewarmed controls. Every lifecycle prices its construction
+/// a retained precreated post pool. Every lifecycle prices its construction
 /// in total time. The active post pool is leaked after the write, matching
 /// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
 /// path.

@@ -132,29 +132,6 @@ impl Config {
     pub fn enabled(&self) -> bool {
         self.environment.directory().is_some()
     }
-
-    /// Fixed first-stage width for opt-in workload-routing experiments.
-    pub fn bootstrap_threads(&self) -> Option<usize> {
-        self.environment.bootstrap_threads()
-    }
-
-    /// Post-expand pool lifecycle for the opt-in two-stage experiment.
-    ///
-    /// This variable has no effect unless workload capture and the fixed
-    /// bootstrap control are both enabled. An invalid experimental control is
-    /// a hard error instead of silently contaminating a labelled batch.
-    pub fn pool_lifecycle(&self) -> anyhow::Result<PoolLifecycle> {
-        match self.environment.pool_lifecycle() {
-            None => Ok(PoolLifecycle::Fresh),
-            Some(value) if value == "fresh" => Ok(PoolLifecycle::Fresh),
-            Some(value) if value == "prewarmed" => Ok(PoolLifecycle::Prewarmed),
-            Some(value) if value == "precreated" => Ok(PoolLifecycle::Precreated),
-            Some(value) => anyhow::bail!(
-                "BALD_ROUTE_POOL_LIFECYCLE must be 'fresh', 'prewarmed', or 'precreated', got {:?}",
-                value
-            ),
-        }
-    }
 }
 
 #[derive(Default)]

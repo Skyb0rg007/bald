@@ -232,9 +232,8 @@ fn main() {
     // 2.34 ms serial.
     const POOL_BEFORE_CHECK: usize = 48;
     let defer_pool = parsed.common.inputs.len() < POOL_BEFORE_CHECK;
-    // The forced two-stage control remains an ELF-only measurement facility.
-    // Normal ELF links with no explicit width may independently select the
-    // automatic route. Mach-O and COFF retain their established single pool.
+    // ELF links with no explicit width may select the automatic two-stage
+    // route. Mach-O and COFF retain their established single pool.
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
@@ -243,11 +242,6 @@ fn main() {
     let layout_tuning = if elf_input {
         let environment = bald_env::layout();
         bald_layout_options::Tuning {
-            bin_path: match environment.bin_path {
-                bald_env::BinPath::Automatic => bald_layout_options::BinPath::Automatic,
-                bald_env::BinPath::Serial => bald_layout_options::BinPath::Serial,
-                bald_env::BinPath::Parallel => bald_layout_options::BinPath::Parallel,
-            },
             aarch64_branch_range: environment.aarch64_branch_range,
         }
     } else {
@@ -260,14 +254,8 @@ fn main() {
     let fixed_macho_pool = input_format == InputFormat::Macho
         && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
             || pool::threads(worker_environment, parsed.common.threads) <= 4);
-    let route_bootstrap_workers = route_config
-        .enabled()
-        .then(|| route_config.bootstrap_threads())
-        .flatten()
-        .filter(|_| elf_input);
-    let allow_archive_rescue = elf_input
-        && route_bootstrap_workers.is_none()
-        && pool::allows_automatic_route(worker_environment, parsed.common.threads);
+    let allow_archive_rescue =
+        elf_input && pool::allows_automatic_route(worker_environment, parsed.common.threads);
     let input_estimate = if defer_pool || fixed_macho_pool {
         None
     } else {
@@ -277,7 +265,7 @@ fn main() {
         ))
     };
     let automatic_route = input_estimate.and_then(|estimate| {
-        (elf_input && route_bootstrap_workers.is_none())
+        elf_input
             .then(|| {
                 (!estimate.small_dynamic_link)
                     .then(|| {
@@ -302,9 +290,7 @@ fn main() {
     });
     let initial_pool = if fixed_macho_pool && !defer_pool {
         pool::build(worker_environment, parsed.common.threads).map(Some)
-    } else if let Some(estimate) =
-        input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
-    {
+    } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
         pool::build_sized(
             worker_environment,
             parsed.common.threads,
@@ -356,7 +342,6 @@ fn main() {
         layout_tuning,
         defer_pool,
         input_estimate,
-        route_bootstrap_workers,
         automatic_route,
     };
     let link_result = match initial_pool {
