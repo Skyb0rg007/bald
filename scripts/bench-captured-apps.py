@@ -60,8 +60,18 @@ def parse_args() -> argparse.Namespace:
         "--capture-root",
         type=Path,
         action="append",
-        required=True,
+        default=[],
         help="capture population root (repeat to combine populations)",
+    )
+    parser.add_argument(
+        "--capture-root-list",
+        type=Path,
+        action="append",
+        default=[],
+        help=(
+            "file containing one capture population root per line; blank "
+            "lines and # comments are ignored (repeatable)"
+        ),
     )
     parser.add_argument("--linker-a", type=Path, required=True,
                         help="directory containing linker A as ld")
@@ -112,7 +122,37 @@ def parse_args() -> argparse.Namespace:
     result = parser.parse_args()
     if result.runs < 1:
         parser.error("--runs must be positive")
+    try:
+        result.capture_root = capture_roots(
+            result.capture_root, result.capture_root_list
+        )
+    except OSError as error:
+        parser.error(str(error))
+    if not result.capture_root:
+        parser.error("one of --capture-root or --capture-root-list is required")
     return result
+
+
+def capture_roots(direct: list[Path], root_lists: list[Path]) -> list[Path]:
+    """Expand root-list files and de-duplicate roots without reordering them."""
+    candidates = list(direct)
+    for root_list in root_lists:
+        base = root_list.resolve().parent
+        for raw_line in root_list.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            root = Path(line).expanduser()
+            candidates.append(root if root.is_absolute() else base / root)
+
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(resolved)
+    return roots
 
 
 def load_capture(path: Path) -> dict[str, Any]:

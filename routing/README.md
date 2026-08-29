@@ -4,6 +4,29 @@ This directory contains the **small, reviewable control plane** for routing
 experiments. It must not contain cloned corpora, compiler outputs, raw timing
 runs, or packed datasets.
 
+## Broad application corpus
+
+Production routing checks use the external captured-application corpus, not
+just the small scorecard. The current durable corpus contains 144 final links
+from 133 projects across 15 capture populations (135 non-LTO and nine full-LTO
+links). Keep those machine-local population paths in a one-path-per-line file;
+blank lines and `#` comments are allowed. The entire population can then be
+selected without copying a long list of arguments:
+
+```sh
+python3 scripts/bench-captured-apps.py \
+  --capture-root-list /home/user/reference/bald-captured-apps/capture-roots.txt \
+  --linker-a /path/to/control-driver \
+  --linker-b /path/to/candidate-driver \
+  --name-a control --name-b candidate --runs 9 \
+  --json /path/to/report.json
+```
+
+Adding applications is useful when they add a missing workload stratum. It is
+not permission to retune thresholds against the opened corpus: routing changes
+still need repository-level train/validation separation and a frozen holdout
+protocol. Cross-machine validation remains a separate evidence gap.
+
 The first completed two-stage pilot and its then-current no-ship conclusion
 are in [`PILOT-2026-08-08.md`](PILOT-2026-08-08.md). The follow-up large-link
 wave establishes useful wider bands and records the next executor experiment

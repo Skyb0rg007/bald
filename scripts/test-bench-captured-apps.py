@@ -154,6 +154,19 @@ def main() -> None:
         temporary = Path(temporary_text)
         first = temporary / "first"
         second = temporary / "second"
+        roots_file = temporary / "capture-roots.txt"
+        roots_file.write_text(
+            f"# durable corpus populations\n{first}\nsecond\n{first}\n\n",
+            encoding="utf-8",
+        )
+        assert BENCHMARK.capture_roots([], [roots_file]) == [
+            first.resolve(),
+            second.resolve(),
+        ]
+        assert BENCHMARK.capture_roots([second], [roots_file]) == [
+            second.resolve(),
+            first.resolve(),
+        ]
         first_capture = add_capture(
             first,
             project="001-example",
