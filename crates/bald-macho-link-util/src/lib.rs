@@ -5,7 +5,7 @@ use bald_macho::{
 };
 use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
-use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId};
+use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, OutputSegmentId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
@@ -56,7 +56,7 @@ pub struct RebaseInputs<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
     pub imports: &'a FxHashMap<NameId, DylibOrdinal>,
-    pub text_segment_index: u8,
+    pub text_segment_index: OutputSegmentId,
     pub data_segments: &'a [SegOut],
     pub image_base: u64,
     pub text_vmsize: u64,
@@ -154,7 +154,8 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                 else {
                     continue;
                 };
-                let (seg, seg_base) = (text_segment_index + 1 + k as u8, sg.vmaddr);
+                let seg = OutputSegmentId::from_usize(text_segment_index.index() + 1 + k);
+                let seg_base = sg.vmaddr;
                 rebases.push(Rebase {
                     seg,
                     seg_off: field_addr - seg_base,
@@ -174,7 +175,7 @@ pub struct DirectBindInputs<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
     pub imports: &'a FxHashMap<NameId, DylibOrdinal>,
-    pub text_segment_index: u8,
+    pub text_segment_index: OutputSegmentId,
     pub data_segments: &'a [SegOut],
     pub weak_imports: &'a FxHashSet<NameId>,
 }
@@ -267,7 +268,10 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
                 else {
                     continue;
                 };
-                let bind_seg = (text_seg_idx + 1 + k as u8, sg.vmaddr);
+                let bind_seg = (
+                    OutputSegmentId::from_usize(text_seg_idx.index() + 1 + k),
+                    sg.vmaddr,
+                );
                 binds.push(Bind {
                     seg: bind_seg.0,
                     seg_off: field_addr - bind_seg.1,

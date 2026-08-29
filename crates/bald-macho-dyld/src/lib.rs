@@ -12,7 +12,7 @@ use bald_macho::{
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use bald_macho_chained as chained;
-use bald_macho_ids::DylibOrdinal;
+use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 
 pub fn uleb(out: &mut Vec<u8>, mut v: u64) {
     loop {
@@ -44,7 +44,7 @@ pub fn sleb(out: &mut Vec<u8>, mut v: i64) {
 #[derive(Clone)]
 pub struct Rebase {
     /// Output segment index (0-based, in load-command emission order).
-    pub seg: u8,
+    pub seg: OutputSegmentId,
     /// Offset of the pointer within that segment.
     pub seg_off: u64,
     /// arm64e: how dyld must sign the pointer it writes here.
@@ -60,13 +60,13 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
     }
     rebases.sort_by_key(|r| (r.seg, r.seg_off));
     out.push(REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
-    let mut cur_seg = u8::MAX;
+    let mut cur_seg = None;
     let mut cur_off = 0u64;
     for r in &rebases {
-        if r.seg != cur_seg || r.seg_off != cur_off {
-            out.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | r.seg);
+        if Some(r.seg) != cur_seg || r.seg_off != cur_off {
+            out.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | r.seg.raw());
             uleb(&mut out, r.seg_off);
-            cur_seg = r.seg;
+            cur_seg = Some(r.seg);
             cur_off = r.seg_off;
         }
         // One 8-byte pointer; DO_REBASE advances the location by a pointer.
@@ -83,7 +83,7 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
 /// One imported symbol to bind at a pointer location.
 #[derive(Clone)]
 pub struct Bind {
-    pub seg: u8,
+    pub seg: OutputSegmentId,
     pub seg_off: u64,
     pub dylib_ordinal: DylibOrdinal,
     pub name: Vec<u8>,
@@ -128,7 +128,7 @@ pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
             sleb(&mut out, b.addend);
             cur_addend = b.addend;
         }
-        out.push(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | b.seg);
+        out.push(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | b.seg.raw());
         uleb(&mut out, b.seg_off);
         out.push(BIND_OPCODE_DO_BIND);
     }

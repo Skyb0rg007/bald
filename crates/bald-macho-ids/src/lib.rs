@@ -75,6 +75,30 @@ impl DylibOrdinal {
 
 const _: [(); 8] = [(); std::mem::size_of::<DylibOrdinal>()];
 
+/// Zero-based output segment index in Mach-O load-command order.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct OutputSegmentId(u8);
+
+impl OutputSegmentId {
+    #[inline]
+    pub fn from_usize(index: usize) -> Self {
+        Self(u8::try_from(index).expect("too many Mach-O output segments"))
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); 1] = [(); std::mem::size_of::<OutputSegmentId>()];
+
 /// Zero-based index in an emitted Mach-O symbol table.
 ///
 /// The plus-one representation keeps `Option<OutputSymbolId>` four bytes.

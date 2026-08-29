@@ -4,7 +4,7 @@ use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
-use bald_macho_ids::{AtomId, DylibOrdinal, TlvpSlotId};
+use bald_macho_ids::{AtomId, DylibOrdinal, OutputSegmentId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{DirectBindInputs, RebaseInputs, collect_direct_binds, collect_rebases};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -120,11 +120,14 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
             },
     } = input;
 
-    let text_segment = if dylib { 0u8 } else { 1 };
-    let segment_of = |address: u64| -> (u8, u64) {
+    let text_segment = OutputSegmentId::from_usize(if dylib { 0 } else { 1 });
+    let segment_of = |address: u64| -> (OutputSegmentId, u64) {
         for (index, segment) in data_segments.iter().enumerate() {
             if address >= segment.vmaddr && address < segment.vmaddr + segment.vmsize {
-                return (text_segment + 1 + index as u8, segment.vmaddr);
+                return (
+                    OutputSegmentId::from_usize(text_segment.index() + 1 + index),
+                    segment.vmaddr,
+                );
             }
         }
         (text_segment, base)
@@ -410,7 +413,7 @@ struct ChainedInput<'a> {
     binds: &'a [Bind],
     rebases: &'a [Rebase],
     data_segments: &'a [SegOut],
-    text_segment: u8,
+    text_segment: OutputSegmentId,
     base: u64,
     data_fileoff: u64,
     data_vmaddr: u64,
@@ -441,8 +444,8 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
     let mut imports = Vec::new();
     let mut import_indices: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     let mut fixups = Vec::new();
-    let segment_address = |segment: u8| -> (u64, u64) {
-        let index = (segment as usize).saturating_sub(text_segment as usize + 1);
+    let segment_address = |segment: OutputSegmentId| -> (u64, u64) {
+        let index = segment.index().saturating_sub(text_segment.index() + 1);
         data_segments
             .get(index)
             .map(|segment| (segment.vmaddr, segment.fileoff))
