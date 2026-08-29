@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true
 rustc-hash.workspace = true
@@ -20,9 +21,12 @@ bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-assign = { path = "../bald-layout-assign" }
+bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
 bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
+bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
 bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc = { path = "../bald-reloc" }

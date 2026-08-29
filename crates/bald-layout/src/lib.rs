@@ -19,6 +19,148 @@ use bald_layout_types::{Deletions, Layout};
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
 
+/// Translate the root linker configuration at the orchestration boundary;
+/// binning itself never receives the unrelated layout options.
+pub fn bin_options<'a, 'opts>(opts: &'a Options<'opts>) -> bald_layout_bin_core::BinOptions<'a>
+where
+    'opts: 'a,
+{
+    bald_layout_bin_core::BinOptions {
+        bin_path: opts.bin_path,
+        strip_debug: opts.strip_debug,
+        execstack: opts.execstack,
+        relocatable: opts.relocatable,
+        script: opts.script,
+        unique: opts.unique.as_ref(),
+        unique_orphans: opts.unique_orphans,
+        incremental: opts.incremental,
+        page_size: opts.page_size,
+    }
+}
+
+pub fn bin_finish_options<'opts>(
+    opts: &Options<'opts>,
+) -> bald_layout_bin::BinFinishOptions<'opts> {
+    bald_layout_bin::BinFinishOptions {
+        relocatable: opts.relocatable,
+        script: opts.script,
+        build_id: opts.build_id,
+        symbol_order: opts.symbol_order,
+        warn_symbol_ordering: opts.warn_symbol_ordering,
+        call_graph_profile_sort: opts.call_graph_profile_sort,
+        call_graph_order: opts.call_graph_order,
+        print_symbol_order: opts.print_symbol_order,
+        section_order: opts.section_order,
+        gc_sections: opts.gc_sections,
+        force_common: opts.force_common,
+        package_metadata: opts.package_metadata,
+        memtag_mode: opts.memtag_mode,
+    }
+}
+
+fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
+    bald_layout_assign::AssignOptions {
+        sections: bald_layout_assign_sections::SectionOptions {
+            arch: opts.arch,
+            pie: opts.pie,
+            relro: opts.relro,
+            shared: opts.shared,
+            page_size: opts.page_size,
+            image_base: opts.image_base,
+            emit_relocs: opts.emit_relocs,
+            script: opts.script,
+            orphan_handling: opts.orphan_handling,
+            magic: opts.magic,
+            rosegment: opts.rosegment,
+            section_start: opts.section_start,
+            execute_only: opts.execute_only,
+            spare_program_headers: opts.spare_program_headers,
+            now: opts.now,
+            check_sections: opts.check_sections,
+        },
+        finish: bald_layout_assign_finish::FinishOptions {
+            arch: opts.arch,
+            entry: opts.entry,
+            pie: opts.pie,
+            shared: opts.shared,
+            e_flags: opts.e_flags,
+            gnu_osabi: opts.gnu_osabi,
+            no_section_headers: opts.no_section_headers,
+            stack_size: opts.stack_size,
+            build_id: opts.build_id,
+            android_relr_tags: opts.android_relr_tags,
+            gnu_unique: opts.gnu_unique,
+            memtag_mode: opts.memtag_mode,
+            memtag_heap: opts.memtag_heap,
+            memtag_stack: opts.memtag_stack,
+            package_metadata: opts.package_metadata,
+        },
+        relax_gp: opts.relax_gp,
+        strip_all: opts.strip_all,
+        emit_relocs: opts.emit_relocs,
+        discard_locals: opts.discard_locals,
+        retain_symbols: opts.retain_symbols,
+    }
+}
+
+fn dynamic_options<'a, 'opts>(
+    opts: &'a Options<'opts>,
+    scan: bald_layout_dyn_scan::ScanOptions<'a>,
+) -> bald_layout_dyn::DynamicOptions<'a>
+where
+    'opts: 'a,
+{
+    bald_layout_dyn::DynamicOptions {
+        scan,
+        selection: bald_layout_dyn_select::SelectionOptions {
+            order: bald_layout_dyn_select::InputOrder {
+                positional: opts.positional_input_order,
+                file_positions: opts.file_input_indices,
+                dso_positions: opts.dso_input_indices,
+            },
+            unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                shared: opts.shared,
+                no_undefined: opts.no_undefined,
+                unresolved: opts.unresolved,
+                allow_shlib_undefined: opts.allow_shlib_undefined,
+            },
+        },
+        info: bald_layout_dyn_info::DynInfoOptions {
+            arch: opts.arch,
+            shared: opts.shared,
+            export_dynamic: opts.export_dynamic,
+            hash_style: opts.hash_style,
+            soname: opts.soname,
+            output_basename: opts.output_basename,
+            rpath: opts.rpath,
+            audit: opts.audit.as_deref(),
+            depaudit: opts.depaudit.as_deref(),
+            filter: opts.filter,
+            auxiliary: opts.auxiliary,
+            version_script: opts.version_script,
+        },
+        output: bald_layout_dyn::DynamicOutputOptions {
+            arch: opts.arch,
+            shared: opts.shared,
+            pie: opts.pie,
+            interp: opts.interp,
+            hash_style: opts.hash_style,
+            android_relr_tags: opts.android_relr_tags,
+            init: opts.init,
+            fini: opts.fini,
+            bind_now: opts.now && opts.relro,
+            symbolic: opts.shared
+                && opts.bsymbolic == bald_args_elf::Bsymbolic::All
+                && opts.dynamic_list.is_none(),
+            dt_flags_1: opts.dt_flags_1,
+            dt_flags: opts.dt_flags,
+            spare_dynamic_tags: opts.spare_dynamic_tags,
+        },
+        script: opts.script,
+        pack_relative_relocs: opts.pack_relative_relocs,
+    }
+}
+
 fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
     relax::RelaxLayout {
         outsecs: &layout.outsecs,
@@ -310,11 +452,12 @@ fn build<'link>(
         cache,
         files,
         resolution,
-        options: opts,
+        core_options: bin_options(opts),
+        finish_options: bin_finish_options(opts),
         deletions,
         merge_roots,
     };
-    let bin_options = bald_layout_bin_core::options(opts);
+    let bin_options = bin_options(opts);
     let scan_options = bald_layout_dyn_scan::ScanOptions {
         arch: opts.arch,
         pie: opts.pie,
@@ -331,6 +474,7 @@ fn build<'link>(
             excluded_lto_symbols: opts.excluded_lto_symbols,
         },
     };
+    let dynamic_options = dynamic_options(opts, scan_options);
     // The relocation scan reads only each placement's `out_sec` and the
     // output sections' flags — binning's serial tail (ctor re-sort, merge
     // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
@@ -418,7 +562,7 @@ fn build<'link>(
                 resolution,
                 &mut bin.outsecs,
                 &bin.placements,
-                opts,
+                dynamic_options,
                 relr_size_hint,
                 shape_pre,
             )
@@ -472,7 +616,7 @@ fn build<'link>(
             storage,
             diagnostics,
             files,
-            options: opts,
+            options: assign_options(opts),
             deletions,
             folds,
             incremental_recording: bald_input_cache_state::incremental_enabled(cache),

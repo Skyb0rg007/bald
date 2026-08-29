@@ -13,7 +13,6 @@ use bald_layout_assign_state::{
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
-use bald_layout_options::Options;
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
@@ -24,6 +23,28 @@ use bald_layout_types::{
     BASE_ADDR, Deletions, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo, ehdr_size, phdr_size,
 };
 use bald_resolve_types::{Definition, Resolution};
+
+/// Address-assignment policy, snapshotted from the root linker options before
+/// entering this crate.
+#[derive(Clone, Copy)]
+pub struct SectionOptions<'a> {
+    pub arch: Arch,
+    pub pie: bool,
+    pub relro: bool,
+    pub shared: bool,
+    pub page_size: u64,
+    pub image_base: Option<u64>,
+    pub emit_relocs: bool,
+    pub script: Option<&'a bald_script_sections::Sections>,
+    pub orphan_handling: bald_args_elf::OrphanHandling,
+    pub magic: bald_args_elf::Magic,
+    pub rosegment: bool,
+    pub section_start: &'a [(String, u64)],
+    pub execute_only: bool,
+    pub spare_program_headers: u64,
+    pub now: bool,
+    pub check_sections: bool,
+}
 
 fn is_relro(name: &[u8], now: bool) -> bool {
     matches!(
@@ -642,17 +663,17 @@ pub fn prepare<'link>(
     resolution: &Resolution<'link>,
     bin: Bin<'link>,
     shape: DynShape,
-    opts: &Options,
+    opts: SectionOptions<'_>,
     deletions: &Deletions,
 ) -> Result<Prepared<'link>> {
-    let Options {
+    let SectionOptions {
         arch,
         pie,
         relro,
         shared,
         page_size,
         ..
-    } = *opts;
+    } = opts;
     let pic = pie || shared;
     // An explicit -Ttext-segment overrides.
     // Default load address for a fixed-position (non-PIC) image. GNU ld uses

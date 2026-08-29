@@ -36,26 +36,44 @@ use bald_layout_bin_names::{output_name, output_name_from};
 use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
-use bald_layout_options::Options;
 use bald_layout_script_types::ScriptItem;
 use bald_layout_types::Deletions;
 use bald_resolve_types::{Definition, Resolution};
 
+/// Binning policy needed only by the serial finishing pass.
 #[derive(Clone, Copy)]
-pub struct BinInputs<'a, 'opts, 'link> {
+pub struct BinFinishOptions<'a> {
+    pub relocatable: bool,
+    pub script: Option<&'a bald_script_sections::Sections>,
+    pub build_id: Option<&'a bald_args_elf::BuildId>,
+    pub symbol_order: &'a [Vec<u8>],
+    pub warn_symbol_ordering: bool,
+    pub call_graph_profile_sort: bool,
+    pub call_graph_order: &'a [(String, String, u64)],
+    pub print_symbol_order: Option<&'a std::path::Path>,
+    pub section_order: bald_args_elf::SectionOrder,
+    pub gc_sections: bool,
+    pub force_common: bool,
+    pub package_metadata: Option<&'a str>,
+    pub memtag_mode: Option<bald_args_elf::MemtagMode>,
+}
+
+#[derive(Clone, Copy)]
+pub struct BinInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRef<'link>,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
-    pub options: &'a Options<'opts>,
+    pub core_options: bald_layout_bin_core::BinOptions<'a>,
+    pub finish_options: BinFinishOptions<'a>,
     pub deletions: &'a Deletions,
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
 
 pub fn bin_sections<'link>(
-    inputs: BinInputs<'_, '_, 'link>,
+    inputs: BinInputs<'_, 'link>,
     discarded: &[Option<Vec<bool>>],
     pre: Option<PreClass<'link>>,
 ) -> Result<Bin<'link>> {
@@ -64,7 +82,7 @@ pub fn bin_sections<'link>(
         inputs.cache,
         inputs.files,
         discarded,
-        bald_layout_bin_core::options(inputs.options),
+        inputs.core_options,
         inputs.deletions,
         pre,
         None,
@@ -74,14 +92,11 @@ pub fn bin_sections<'link>(
 
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
-pub fn bin_finish<'link>(
-    inputs: BinInputs<'_, '_, 'link>,
-    core: BinCore<'link>,
-) -> Result<Bin<'link>> {
+pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     finish_bin(inputs, core)
 }
 
-fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
+fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     let BinInputs {
         storage,
         output_transaction,
@@ -89,7 +104,8 @@ fn finish_bin<'link>(inputs: BinInputs<'_, '_, 'link>, core: BinCore<'link>) -> 
         cache,
         files,
         resolution,
-        options: opts,
+        core_options: _,
+        finish_options: opts,
         deletions,
         merge_roots,
     } = inputs;

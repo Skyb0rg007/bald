@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
+use bald_elf::Arch;
 use bald_elf_abi::Sym;
 use bald_input_types::{FileRef, InputSymbolId, SectionFold, SymbolValue};
 use bald_layout_assign_state::{
@@ -10,16 +11,36 @@ use bald_layout_assign_state::{
     PreparedSynthetic,
 };
 use bald_layout_assign_symbols::section_sym_value;
-use bald_layout_options::Options;
 use bald_layout_types::{
     Deletions, GotTarget, Layout, OutputRelocationSection, SymChunk, SymtabPlan,
 };
 use bald_resolve_types::Resolution;
 
-pub struct FinishInputs<'a, 'opts, 'link> {
+/// Final ELF metadata policy. Keeping this value local to final assembly
+/// prevents symbol-assignment code from depending on the root option bag.
+#[derive(Clone, Copy)]
+pub struct FinishOptions<'a> {
+    pub arch: Arch,
+    pub entry: &'a str,
+    pub pie: bool,
+    pub shared: bool,
+    pub e_flags: u32,
+    pub gnu_osabi: bool,
+    pub no_section_headers: bool,
+    pub stack_size: Option<u64>,
+    pub build_id: Option<&'a bald_args_elf::BuildId>,
+    pub android_relr_tags: bool,
+    pub gnu_unique: bool,
+    pub memtag_mode: Option<bald_args_elf::MemtagMode>,
+    pub memtag_heap: bool,
+    pub memtag_stack: bool,
+    pub package_metadata: Option<&'a str>,
+}
+
+pub struct FinishInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
-    pub opts: &'a Options<'opts>,
+    pub options: FinishOptions<'a>,
     pub deletions: &'a Deletions,
     pub folds: &'a [SectionFold],
     pub prepared: PreparedLayout<'link>,
@@ -33,11 +54,11 @@ pub struct FinishInputs<'a, 'opts, 'link> {
     pub gp_addr: Option<u64>,
 }
 
-pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link>> {
+pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     let FinishInputs {
         files,
         resolution,
-        opts,
+        options: opts,
         deletions,
         folds,
         prepared,
@@ -113,13 +134,13 @@ pub fn finish<'link>(inputs: FinishInputs<'_, '_, 'link>) -> Result<Layout<'link
                 script_regions,
             },
     } = prepared;
-    let Options {
+    let FinishOptions {
         arch,
         entry,
         pie,
         shared,
         ..
-    } = *opts;
+    } = opts;
     let pic = pie || shared;
     let symtab = SymtabPlan {
         local_chunks,

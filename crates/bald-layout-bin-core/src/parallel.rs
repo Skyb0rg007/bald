@@ -30,7 +30,7 @@ pub(super) fn bin<'link>(
     cache: bald_input_cache_state::CacheRef<'link>,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    opts: BinOptions<'_, '_>,
+    opts: BinOptions<'_>,
     deletions: &Deletions,
     pre: Option<PreClass<'link>>,
     prescanned_in: Option<Prescanned<'link>>,

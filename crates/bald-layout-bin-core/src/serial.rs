@@ -25,7 +25,7 @@ pub(super) fn bin<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    opts: BinOptions<'_, '_>,
+    opts: BinOptions<'_>,
     deletions: &Deletions,
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.strip_debug;

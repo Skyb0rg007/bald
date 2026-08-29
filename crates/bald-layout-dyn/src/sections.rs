@@ -13,7 +13,7 @@ use bald_layout_types::{
 };
 use bald_resolve_types::{Definition, Resolution};
 
-use crate::relocations::DynamicRelocCounts;
+use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 
 #[derive(Clone, Copy)]
 pub(super) struct IfuncRouting {
@@ -40,23 +40,6 @@ pub(super) struct DynamicSectionPlan {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct DynamicSectionOptions<'a> {
-    pub arch: Arch,
-    pub shared: bool,
-    pub pie: bool,
-    pub interp: &'a str,
-    pub hash_style: bald_args_elf::HashStyle,
-    pub android_relr_tags: bool,
-    pub init: Option<&'a str>,
-    pub fini: Option<&'a str>,
-    pub bind_now: bool,
-    pub symbolic: bool,
-    pub dt_flags_1: u64,
-    pub dt_flags: u64,
-    pub spare_dynamic_tags: u64,
-}
-
-#[derive(Clone, Copy)]
 struct DynamicRelocationPlan {
     count: u64,
     relr_size: Option<u64>,
@@ -71,7 +54,7 @@ pub(super) fn configure_dynamic_sections(
     got: &GotTable,
     iplt: &IpltTable,
     plan: DynamicSectionPlan,
-    opts: DynamicSectionOptions<'_>,
+    opts: DynamicOutputOptions<'_>,
 ) {
     let nsym = (info.dynsyms.len() + info.copy_aliases.len()) as u64 + 1;
     let word = opts.arch.word_size();

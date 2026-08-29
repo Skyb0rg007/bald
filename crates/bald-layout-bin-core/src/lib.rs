@@ -11,36 +11,19 @@ use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
-use bald_layout_options::Options;
 use bald_layout_types::Deletions;
 
 #[derive(Clone, Copy)]
-pub struct BinOptions<'a, 'opts> {
+pub struct BinOptions<'a> {
     pub bin_path: bald_layout_options::BinPath,
     pub strip_debug: bool,
     pub execstack: Option<bool>,
     pub relocatable: bool,
-    pub script: Option<&'opts bald_script_sections::Sections>,
+    pub script: Option<&'a bald_script_sections::Sections>,
     pub unique: Option<&'a bald_version_script::Pattern>,
     pub unique_orphans: bool,
     pub incremental: bool,
     pub page_size: u64,
-}
-
-/// Snapshot the binning controls at the boundary where the general linker
-/// configuration enters this subsystem.
-pub fn options<'a, 'opts>(opts: &'a Options<'opts>) -> BinOptions<'a, 'opts> {
-    BinOptions {
-        bin_path: opts.bin_path,
-        strip_debug: opts.strip_debug,
-        execstack: opts.execstack,
-        relocatable: opts.relocatable,
-        script: opts.script,
-        unique: opts.unique.as_ref(),
-        unique_orphans: opts.unique_orphans,
-        incremental: opts.incremental,
-        page_size: opts.page_size,
-    }
 }
 
 /// Classify input sections, fold them into output sections, and scatter their
@@ -55,7 +38,7 @@ pub fn bin_core<'link>(
     cache: bald_input_cache_state::CacheRef<'link>,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    opts: BinOptions<'_, '_>,
+    opts: BinOptions<'_>,
     deletions: &Deletions,
     pre: Option<PreClass<'link>>,
     prescanned: Option<Prescanned<'link>>,

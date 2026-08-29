@@ -39,6 +39,12 @@ pub struct MapOptions<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub struct CompressionOptions<'a> {
+    pub debug: bald_args_elf::DebugCompress,
+    pub sections: &'a [(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
+}
+
+#[derive(Clone, Copy)]
 pub struct PostLayoutOptions<'a> {
     pub symbol_uses: SymbolUseOptions<'a>,
     pub print_memory_usage: bool,
@@ -47,9 +53,10 @@ pub struct PostLayoutOptions<'a> {
     pub shared_objects: SharedObjectOptions<'a>,
     pub no_cross_refs: &'a [(bool, Vec<Vec<u8>>)],
     pub map: MapOptions<'a>,
+    pub compression: CompressionOptions<'a>,
 }
 
-pub struct PostLayoutChecks<'a, 'opts, 'link> {
+pub struct PostLayoutChecks<'a, 'link> {
     pub storage: &'link bald_input_storage::LinkStorage,
     pub input_context: &'a bald_input_load::InputContext<'link>,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
@@ -59,11 +66,10 @@ pub struct PostLayoutChecks<'a, 'opts, 'link> {
     pub discarded: &'a [Option<Vec<bool>>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
-    pub options: &'a bald_layout_options::Options<'opts>,
 }
 
 pub fn check_and_compress<'link>(
-    checks: PostLayoutChecks<'_, '_, 'link>,
+    checks: PostLayoutChecks<'_, 'link>,
     layout: &mut bald_layout_types::Layout<'link>,
 ) -> Result<Vec<(u32, Vec<u8>)>> {
     let PostLayoutChecks {
@@ -76,7 +82,6 @@ pub fn check_and_compress<'link>(
         discarded,
         dsos,
         resolution,
-        options: opts,
     } = checks;
     // -y/--trace-symbol and --cref: who defines a name and who reaches for
     // it. Both are one walk over the input symbol tables, taken only when
@@ -238,19 +243,20 @@ pub fn check_and_compress<'link>(
     // --compress-debug-sections=zlib: deflate the .debug_* sections into the
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.
-    let debug_blobs =
-        if opts.compress_debug == Default::default() && opts.compress_sections.is_empty() {
-            Vec::new()
-        } else {
-            compress_sections(
-                storage,
-                files,
-                resolution,
-                layout,
-                opts.compress_debug,
-                &opts.compress_sections,
-            )?
-        };
+    let debug_blobs = if post_layout.compression.debug == Default::default()
+        && post_layout.compression.sections.is_empty()
+    {
+        Vec::new()
+    } else {
+        compress_sections(
+            storage,
+            files,
+            resolution,
+            layout,
+            post_layout.compression.debug,
+            post_layout.compression.sections,
+        )?
+    };
 
     if post_layout.map.path.is_some() || post_layout.map.print {
         let map = render_map(files, resolution, layout);

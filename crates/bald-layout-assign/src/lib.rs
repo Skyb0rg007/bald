@@ -11,9 +11,9 @@ use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, SectionFold, SymbolId, SymbolValue,
 };
-use bald_layout_assign_finish::{FinishInputs, finish};
+use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
-use bald_layout_assign_sections::prepare;
+use bald_layout_assign_sections::{SectionOptions, prepare};
 use bald_layout_assign_state::{Prepared, PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::{GlobalPrep, GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
@@ -21,18 +21,28 @@ use bald_layout_assign_symbols::{
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
-use bald_layout_options::Options;
 use bald_layout_types::{
     DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, Layout, MERGE_SEC, SymChunk,
 };
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
-pub struct AssignInputs<'a, 'opts, 'link> {
+pub struct AssignOptions<'a> {
+    pub sections: SectionOptions<'a>,
+    pub finish: FinishOptions<'a>,
+    pub relax_gp: bool,
+    pub strip_all: bool,
+    pub emit_relocs: bool,
+    pub discard_locals: bool,
+    pub retain_symbols: Option<&'a [Vec<u8>]>,
+}
+
+#[derive(Clone, Copy)]
+pub struct AssignInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub files: &'a [FileRef<'link>],
-    pub options: &'a Options<'opts>,
+    pub options: AssignOptions<'a>,
     pub deletions: &'a Deletions,
     pub folds: &'a [SectionFold],
     pub incremental_recording: bool,
@@ -52,24 +62,32 @@ enum GlobalRecords<'link> {
     Fast(Vec<Option<FastGlobalOut<'link>>>),
 }
 
-struct GlobalResolveContext<'a, 'opts, 'link> {
+struct GlobalResolveContext<'a, 'link> {
     files: &'a [FileRef<'link>],
     layout: &'a PreparedLayout<'link>,
     symbols: &'a PreparedSymbols,
     prep: &'a GlobalPrep,
-    opts: &'a Options<'opts>,
+    gnu_unique: bool,
+    emit_relocs: bool,
     deletions: &'a Deletions,
     by_addr: Vec<(u64, u64, u16)>,
     absolute_syms: FxHashSet<Vec<u8>>,
 }
 
-impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
+#[derive(Clone, Copy)]
+struct GlobalResolvePolicy<'a> {
+    script: Option<&'a bald_script_sections::Sections>,
+    gnu_unique: bool,
+    emit_relocs: bool,
+}
+
+impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     fn new(
         files: &'a [FileRef<'link>],
         layout: &'a PreparedLayout<'link>,
         symbols: &'a PreparedSymbols,
         prep: &'a GlobalPrep,
-        opts: &'a Options<'opts>,
+        policy: GlobalResolvePolicy<'_>,
         deletions: &'a Deletions,
     ) -> Self {
         // Which output section an address falls in, as a section-header index:
@@ -90,7 +108,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
             .map(|(o, section)| (o.addr, o.addr + o.size, prep.sec_shndx[section.index()]))
             .collect();
         by_addr.sort_unstable();
-        let absolute_syms = opts
+        let absolute_syms = policy
             .script
             .map(|script| {
                 script
@@ -105,7 +123,8 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
             layout,
             symbols,
             prep,
-            opts,
+            gnu_unique: policy.gnu_unique,
+            emit_relocs: policy.emit_relocs,
             deletions,
             by_addr,
             absolute_syms,
@@ -216,7 +235,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                     Some((
                         Sym {
                             st_name: 0,
-                            st_info: plain_binding(symbol.st_info, self.opts.gnu_unique),
+                            st_info: plain_binding(symbol.st_info, self.gnu_unique),
                             st_other: global.visibility(),
                             st_shndx: shndx,
                             st_value: if symbol.sym_type() == STT_TLS {
@@ -261,7 +280,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
             Definition::WeakUndef => {
                 global.value = SymbolValue::ZERO;
                 // A kept relocation against it needs a name.
-                (self.prep.emit_symtab && self.opts.emit_relocs).then_some((
+                (self.prep.emit_symtab && self.emit_relocs).then_some((
                     Sym {
                         st_name: 0,
                         st_info: (STB_WEAK << 4) | STT_NOTYPE,
@@ -296,7 +315,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 // link — it is in .dynsym, where the loader looks. Under
                 // --emit-relocs it has to be: a relocation the link keeps has
                 // to name the symbol it was against.
-                (self.prep.emit_symtab && self.opts.emit_relocs).then_some((
+                (self.prep.emit_symtab && self.emit_relocs).then_some((
                     Sym {
                         st_name: 0,
                         st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
@@ -393,7 +412,7 @@ impl<'a, 'opts, 'link> GlobalResolveContext<'a, 'opts, 'link> {
                 return Ok(Some((
                     Sym {
                         st_name: 0,
-                        st_info: plain_binding(symbol.st_info, self.opts.gnu_unique),
+                        st_info: plain_binding(symbol.st_info, self.gnu_unique),
                         st_other: global.visibility(),
                         st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
                         st_value: if symbol.sym_type() == STT_TLS {
@@ -444,19 +463,20 @@ fn filter_global_records(
     }
 }
 
-struct FileSymbolContext<'a, 'opts, 'link, 'retain> {
+struct FileSymbolContext<'a, 'link, 'retain> {
     storage: &'link LinkStorage,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: &'a PreparedLayout<'link>,
     prep: &'a GlobalPrep,
-    opts: &'a Options<'opts>,
+    discard_locals: bool,
+    gnu_unique: bool,
     deletions: &'a Deletions,
     retain: Option<&'a FxHashSet<&'retain [u8]>>,
 }
 
 fn build_file_symbols<'link>(
-    context: &FileSymbolContext<'_, '_, 'link, '_>,
+    context: &FileSymbolContext<'_, 'link, '_>,
 ) -> Vec<FileSymbols<'link>> {
     let placements = &context.layout.sections.placements;
     let outsecs = &context.layout.sections.outsecs;
@@ -472,7 +492,7 @@ fn build_file_symbols<'link>(
             let values = arena_slice_zeroed::<SymbolValue>(context.storage, object.symbols.len());
             let merge_flags = arena_slice_uninit::<bool>(context.storage, object.symbols.len());
             let local_capacity = object.first_global.min(object.symbols.len());
-            let local_symbols = if context.prep.emit_symtab && !context.opts.discard_locals {
+            let local_symbols = if context.prep.emit_symtab && !context.discard_locals {
                 arena_slice_uninit::<(Sym, &'link [u8])>(context.storage, local_capacity)
             } else {
                 &mut []
@@ -524,7 +544,7 @@ fn build_file_symbols<'link>(
                     }
                 }
                 if !context.prep.emit_symtab
-                    || context.opts.discard_locals
+                    || context.discard_locals
                     || symbol_type == STT_SECTION
                     || undefined
                     || dropped
@@ -557,7 +577,7 @@ fn build_file_symbols<'link>(
                 local_symbols[local_count].write((
                     Sym {
                         st_name: 0,
-                        st_info: plain_binding(symbol.st_info, context.opts.gnu_unique),
+                        st_info: plain_binding(symbol.st_info, context.gnu_unique),
                         st_other: 0,
                         st_shndx: shndx,
                         st_value: if symbol_type == STT_TLS {
@@ -621,7 +641,7 @@ fn build_file_symbols<'link>(
 }
 
 pub fn assign_addresses<'link>(
-    inputs: AssignInputs<'_, '_, 'link>,
+    inputs: AssignInputs<'_, 'link>,
     resolution: &mut Resolution<'link>,
     bin: Bin<'link>,
     shape: DynShape,
@@ -630,7 +650,7 @@ pub fn assign_addresses<'link>(
         storage,
         diagnostics,
         files,
-        options: opts,
+        options,
         deletions,
         folds,
         incremental_recording,
@@ -639,13 +659,25 @@ pub fn assign_addresses<'link>(
         mut layout,
         symbols,
         emit_reloc_secs,
-    } = prepare(diagnostics, files, resolution, bin, shape, opts, deletions)?;
+    } = prepare(
+        diagnostics,
+        files,
+        resolution,
+        bin,
+        shape,
+        options.sections,
+        deletions,
+    )?;
     let prep = prepare_globals(GlobalPrepRequest {
         vaddr: symbols.vaddr,
         base: layout.image.base,
         outsecs: &layout.sections.outsecs,
         by_name: &symbols.by_name,
-        opts,
+        arch: options.sections.arch,
+        relax_gp: options.relax_gp,
+        shared: options.sections.shared,
+        strip_all: options.strip_all,
+        emit_relocs: options.emit_relocs,
         resolution,
         dyn_info: &mut layout.synthetic.dyn_info,
         common_sec: symbols.common_sec,
@@ -660,8 +692,18 @@ pub fn assign_addresses<'link>(
     // scatters across cores. On large links (100k+ globals) it is a serial
     // hotspot otherwise. The optional output record is a by-product of the
     // same pass, replacing collect_symtab's second walk.
-    let resolve_context =
-        GlobalResolveContext::new(files, &layout, &symbols, &prep, opts, deletions);
+    let resolve_context = GlobalResolveContext::new(
+        files,
+        &layout,
+        &symbols,
+        &prep,
+        GlobalResolvePolicy {
+            script: options.sections.script,
+            gnu_unique: options.finish.gnu_unique,
+            emit_relocs: options.emit_relocs,
+        },
+        deletions,
+    );
     // Giant generated symbol tables bypass machinery their regular section
     // definitions prove they cannot need.
     let fast_regular_globals = prep.emit_symtab
@@ -703,7 +745,7 @@ pub fn assign_addresses<'link>(
     drop(resolve_context);
 
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
-    let retain_set: Option<FxHashSet<&[u8]>> = opts
+    let retain_set: Option<FxHashSet<&[u8]>> = options
         .retain_symbols
         .map(|names| names.iter().map(Vec::as_slice).collect());
     if let Some(retain) = &retain_set {
@@ -712,7 +754,7 @@ pub fn assign_addresses<'link>(
         // relocations need for the same reason. Locals need no rescue — a
         // dropped local's relocation is described by its section and an
         // offset within it, exactly as a compiler temporary's already is.
-        let needed = if opts.emit_relocs {
+        let needed = if options.emit_relocs {
             relocation_globals(files, &layout.sections.placements, resolution)?
         } else {
             Vec::new()
@@ -725,7 +767,8 @@ pub fn assign_addresses<'link>(
         resolution,
         layout: &layout,
         prep: &prep,
-        opts,
+        discard_locals: options.discard_locals,
+        gnu_unique: options.finish.gnu_unique,
         deletions,
         retain: retain_set.as_ref(),
     };
@@ -794,7 +837,7 @@ pub fn assign_addresses<'link>(
     finish(FinishInputs {
         files,
         resolution,
-        opts,
+        options: options.finish,
         deletions,
         folds,
         prepared: layout,

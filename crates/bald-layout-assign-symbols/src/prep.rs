@@ -3,7 +3,6 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_options::Options;
 use bald_layout_types::{DynInfo, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -21,12 +20,16 @@ pub struct GlobalPrep {
     pub tls_vaddr: u64,
 }
 
-pub struct GlobalPrepRequest<'a, 'opts, 'link> {
+pub struct GlobalPrepRequest<'a, 'link> {
     pub vaddr: u64,
     pub base: u64,
     pub outsecs: &'a [OutputSection],
     pub by_name: &'a FxHashMap<Vec<u8>, OutputSectionId>,
-    pub opts: &'a Options<'opts>,
+    pub arch: Arch,
+    pub relax_gp: bool,
+    pub shared: bool,
+    pub strip_all: bool,
+    pub emit_relocs: bool,
     pub resolution: &'a mut Resolution<'link>,
     pub dyn_info: &'a mut Option<DynInfo>,
     pub common_sec: Option<OutputSectionId>,
@@ -37,13 +40,17 @@ pub struct GlobalPrepRequest<'a, 'opts, 'link> {
     pub incremental_recording: bool,
 }
 
-pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
+pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let GlobalPrepRequest {
         vaddr,
         base,
         outsecs,
         by_name,
-        opts,
+        arch,
+        relax_gp,
+        shared,
+        strip_all,
+        emit_relocs,
         resolution,
         dyn_info,
         common_sec,
@@ -53,7 +60,6 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
         tls,
         incremental_recording,
     } = request;
-    let arch = opts.arch;
     // --- Compute values for globals.
     let image_end = vaddr;
     let file_backed_end = outsecs
@@ -93,8 +99,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     // (A PIE is fine — its own startup sets gp, and the library's data and
     // gp move together.)
     let gp_addr = (arch == Arch::Riscv64
-        && opts.relax_gp
-        && !opts.shared
+        && relax_gp
+        && !shared
         && resolution
             .lookup(b"__global_pointer$")
             .is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
@@ -128,11 +134,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_, '_>) -> GlobalPrep {
     // symbol records are emitted below while the value-assignment passes
     // already have each symbol and placement hot; the writer no longer needs
     // to rescan both tables before it can size the output mapping.
-    let emit_symtab = !opts.strip_all;
+    let emit_symtab = !strip_all;
     // The per-local input indices: the incremental patcher needs them to
     // repair a symbol in place, and --emit-relocs needs them to rewrite a
     // relocation against the output's symbol table.
-    let record_origins = emit_symtab && (incremental_recording || opts.emit_relocs);
+    let record_origins = emit_symtab && (incremental_recording || emit_relocs);
     let mut sec_shndx = Vec::new();
     if emit_symtab {
         sec_shndx.resize(outsecs.len(), 0u16);
