@@ -97,6 +97,7 @@ pub fn finish_link_expanded<'link>(
         },
     );
     let discarded = discarded?;
+    let phase1 = phase1?;
     let gc_work = gc_work?;
     // With neither section GC nor ICF, COMDAT dedup above is the last pass
     // that can discard ordinary input sections. Price that exact live set now

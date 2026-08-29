@@ -1,6 +1,6 @@
 //! Parallel final ELF symbol resolution.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -44,7 +44,7 @@ pub fn resolve_phase1<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     wrap: &[String],
-) -> Phase1<'link> {
+) -> Result<Phase1<'link>> {
     let name_hash_keys = storage.name_hash().keys();
     // --wrap: redirect *undefined references* only. `sym` -> `__wrap_sym`,
     // `__real_sym` -> `sym`. Definitions keep their own names, so the
@@ -53,6 +53,19 @@ pub fn resolve_phase1<'link>(
     // lifetime.
     let wrap_rename = build_wrap_rename(storage, wrap);
 
+    // Establish representation bounds before the parallel counting/scatter.
+    // The workers can then keep their compact plain-item iterator instead of
+    // paying Result collection machinery for every input file.
+    u32::try_from(files.len()).context("regular input-file count exceeds u32")?;
+    for obj in files {
+        u32::try_from(obj.symbols.len())
+            .with_context(|| format!("{}: symbol count exceeds u32", obj.name))?;
+        let global_count = obj.symbols.len() - obj.first_global.min(obj.symbols.len());
+        if obj.gsym_meta_all().len() != global_count {
+            bail!("{}: global-symbol metadata count is inconsistent", obj.name);
+        }
+    }
+
     let per_file = files
         .par_iter()
         .map(|obj| {
@@ -60,7 +73,6 @@ pub fn resolve_phase1<'link>(
             let n = obj.symbols.len() - fg;
             if wrap_rename.is_empty() {
                 let metas = obj.gsym_meta_all();
-                assert_eq!(metas.len(), n, "missing global-symbol metadata");
                 let mut counts = [0u32; NSHARDS];
                 for m in metas {
                     counts[shard_of_hash(m.h)] += 1;
@@ -86,7 +98,6 @@ pub fn resolve_phase1<'link>(
             // counting; the ordinary rows still scatter directly from
             // `metas`, so this path also needs no all-symbol scratch table.
             let metas = obj.gsym_meta_all();
-            assert_eq!(metas.len(), n, "missing global-symbol metadata");
             let mut wrapped = Vec::new();
             let mut counts = [0u32; NSHARDS];
             for (i, m) in metas.iter().enumerate() {
@@ -124,10 +135,11 @@ pub fn resolve_phase1<'link>(
             let mut next_wrapped = wrapped.iter().peekable();
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
-                let (occ, hash) = match next_wrapped.peek() {
-                    Some((wsym, _, _, _)) if *wsym == sym => {
-                        let (_, _, hash, confirm) = next_wrapped.next().unwrap();
-                        (Occ::wrapped(sym, *confirm), *hash)
+                let (occ, hash) = match next_wrapped.peek().copied() {
+                    Some(&(wsym, _, hash, confirm)) if wsym == sym => {
+                        // `peek` just proved that advancing yields this row.
+                        let _ = next_wrapped.next();
+                        (Occ::wrapped(sym, confirm), hash)
                     }
                     _ => (Occ::original(sym, m.len, m.c), m.h),
                 };
@@ -142,7 +154,7 @@ pub fn resolve_phase1<'link>(
         })
         .collect::<Vec<_>>();
     let (per_file, wrapped) = per_file.into_iter().unzip();
-    Phase1 { per_file, wrapped }
+    Ok(Phase1 { per_file, wrapped })
 }
 
 /// Per-shard phase-2 output, held between `resolve_mid` and
@@ -297,9 +309,14 @@ pub fn resolve_mid<'link>(
                     let name: &'link [u8] = match occ.original_name_len() {
                         None => {
                             let w = &wrapped[file_idx];
-                            w[w.binary_search_by_key(&occ.sym, |e| e.0)
-                                .expect("wrapped occurrence missing from side table")]
-                            .1
+                            // SAFETY: phase 1 creates an `Occ::wrapped` and its
+                            // side-table row together from the same sorted
+                            // source row. Neither collection is mutated after
+                            // phase 1, so the matching row remains present.
+                            let index = unsafe {
+                                w.binary_search_by_key(&occ.sym, |e| e.0).unwrap_unchecked()
+                            };
+                            w[index].1
                         }
                         Some(0) => b"",
                         Some(name_len) => {
@@ -569,7 +586,7 @@ struct MergedResolution<'link> {
 /// Concatenate the shard-local tables and rebase every encoded global index.
 /// Keeping this mechanical merge separate leaves `resolve_finish` responsible
 /// only for the semantic classification stages that follow it.
-fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
+fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
     let ResolveMid {
         name_hash_keys,
         shard_out,
@@ -582,11 +599,11 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
     let mut shard_base = [0u32; NSHARDS];
     let mut acc = 0usize;
     for (shard, out) in shard_out.iter().enumerate() {
-        shard_base[shard] = u32::try_from(acc).expect("global-symbol count exceeds u32");
+        shard_base[shard] = u32::try_from(acc).context("global-symbol count exceeds u32")?;
         acc = acc
             .checked_add(out.globals.len())
-            .expect("global-symbol count overflows usize");
-        u32::try_from(acc).expect("global-symbol count exceeds u32");
+            .context("global-symbol count overflows usize")?;
+        u32::try_from(acc).context("global-symbol count exceeds u32")?;
     }
     let mut globals = UninitVec::<Global<'link>>::new(acc);
     let globals_out = globals.writer();
@@ -662,7 +679,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
         .into_iter()
         .map(bytemuck::cast_slice_mut)
         .collect();
-    MergedResolution {
+    Ok(MergedResolution {
         name_hash_keys,
         globals,
         file_globals,
@@ -670,7 +687,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> MergedResolution<'link> {
         errors,
         positional_history,
         has_common,
-    }
+    })
 }
 
 /// Install definitions supplied outside object symbol tables before ordinary
@@ -1004,7 +1021,7 @@ pub fn resolve_finish<'link>(
         mut errors,
         positional_history,
         has_common,
-    } = merge_mid(mid);
+    } = merge_mid(mid)?;
     inject_explicit_definitions(
         &mut shards,
         &mut globals,
