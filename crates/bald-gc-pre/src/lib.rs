@@ -177,6 +177,12 @@ impl<'link> GcPipeline<'link> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GcEdge(u64);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GcEdgeTarget {
+    Global(usize),
+    Local(SectionId),
+}
+
 impl GcEdge {
     const GLOBAL_BIT: u64 = 1 << 63;
 
@@ -191,8 +197,16 @@ impl GcEdge {
     }
 
     #[inline]
-    pub fn global_index(self) -> Option<usize> {
+    fn global_index(self) -> Option<usize> {
         (self.0 & Self::GLOBAL_BIT != 0).then_some((self.0 & !Self::GLOBAL_BIT) as usize)
+    }
+
+    #[inline]
+    pub fn target(self) -> GcEdgeTarget {
+        match self.global_index() {
+            Some(index) => GcEdgeTarget::Global(index),
+            None => GcEdgeTarget::Local(self.local_section()),
+        }
     }
 
     #[inline]
@@ -209,7 +223,7 @@ impl GcEdge {
     }
 
     #[inline]
-    pub fn local_section(self) -> SectionId {
+    fn local_section(self) -> SectionId {
         debug_assert!(self.global_index().is_none());
         if self.0 > u64::from(u32::MAX) {
             SectionId::from_u32((self.0 >> 32) as u32)
@@ -448,7 +462,7 @@ fn precompute_impl<'link>(
         // indices later consumed through GC's invariant-backed hot paths.
         if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
             || gc_edges(p.edges).iter().any(|&edge| {
-                edge.global_index().is_none() && edge.local_section().index() >= obj.sections.len()
+                matches!(edge.target(), GcEdgeTarget::Local(section) if section.index() >= obj.sections.len())
             })
             || p.offsets.last().copied()? as usize != p.edges.len()
             || p.offsets.windows(2).any(|w| w[0] > w[1])
@@ -889,15 +903,14 @@ mod tests {
     #[test]
     fn gc_edge_variants_round_trip_without_growing() {
         let global = GcEdge::global_symbol(SymbolId::from_u32(17));
-        assert_eq!(global.global_index(), Some(17));
+        assert_eq!(global.target(), GcEdgeTarget::Global(17));
 
         let local = GcEdge::local(SectionId::from_u32(23));
-        assert_eq!(local.global_index(), None);
-        assert_eq!(local.local_section(), SectionId::from_u32(23));
+        assert_eq!(local.target(), GcEdgeTarget::Local(SectionId::from_u32(23)));
         assert_eq!(local.merge_parts(), None);
 
         let merge = GcEdge::merge(SectionId::from_u32(29), MergeOffset(31));
-        assert_eq!(merge.local_section(), SectionId::from_u32(29));
+        assert_eq!(merge.target(), GcEdgeTarget::Local(SectionId::from_u32(29)));
         assert_eq!(
             merge.merge_parts(),
             Some((SectionId::from_u32(29), MergeOffset(31)))

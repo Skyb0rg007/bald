@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 
 use bald_elf::SHF_ALLOC;
-use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
+use bald_gc_pre::{GcEdgeTarget, GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed};
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -360,15 +360,16 @@ fn expand_pre(
         unsafe { *offsets.get_unchecked(input.index() + 1) } as usize,
     );
     for &edge in &edges[lo..hi] {
-        let t = if let Some(index) = edge.global_index() {
-            let file_targets = unsafe { targets.get_unchecked(file.index()) };
-            match file_targets.get(index).and_then(|target| target.section()) {
-                Some(section) => section,
-                _ => continue,
+        let t = match edge.target() {
+            GcEdgeTarget::Global(index) => {
+                let file_targets = unsafe { targets.get_unchecked(file.index()) };
+                match file_targets.get(index).and_then(|target| target.section()) {
+                    Some(section) => section,
+                    _ => continue,
+                }
             }
-        } else {
             // Direct edges are section indices in the file being walked.
-            InputSectionId::new(file, edge.local_section())
+            GcEdgeTarget::Local(section) => InputSectionId::new(file, section),
         };
         if live.mark(t) {
             out.push(t);
