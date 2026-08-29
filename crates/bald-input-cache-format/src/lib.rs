@@ -445,6 +445,10 @@ const NOTES_HEADER_LEN: usize = 16;
 const NOTE_RECORD_HEADER_LEN: usize = 32;
 const PATH_RECORD_HEADER_LEN: usize = 8;
 
+fn align8(value: usize) -> Option<usize> {
+    value.checked_add(7).map(|value| value & !7)
+}
+
 pub struct CacheNoteRecord<'a> {
     pub path: &'a str,
     pub size: u64,
@@ -467,16 +471,22 @@ where
 {
     let mut len = NOTES_HEADER_LEN;
     for path in notes {
-        len = len.checked_add(NOTE_RECORD_HEADER_LEN + path.as_ref().len())?;
-        len = len.next_multiple_of(8);
+        len = len
+            .checked_add(NOTE_RECORD_HEADER_LEN)?
+            .checked_add(path.as_ref().len())?;
+        len = align8(len)?;
     }
     for path in misses {
-        len = len.checked_add(PATH_RECORD_HEADER_LEN + path.as_ref().len())?;
-        len = len.next_multiple_of(8);
+        len = len
+            .checked_add(PATH_RECORD_HEADER_LEN)?
+            .checked_add(path.as_ref().len())?;
+        len = align8(len)?;
     }
     for path in direct_inputs {
-        len = len.checked_add(PATH_RECORD_HEADER_LEN + path.as_ref().len())?;
-        len = len.next_multiple_of(8);
+        len = len
+            .checked_add(PATH_RECORD_HEADER_LEN)?
+            .checked_add(path.as_ref().len())?;
+        len = align8(len)?;
     }
     Some(len)
 }
@@ -489,65 +499,58 @@ pub fn encode_cache_notes<'a, N, M, D, MP, DP>(
     mut misses: M,
     mut direct_inputs: D,
     data: &mut [u8],
-) where
+) -> Option<()>
+where
     N: ExactSizeIterator<Item = CacheNoteRecord<'a>>,
     M: ExactSizeIterator<Item = MP>,
     D: ExactSizeIterator<Item = DP>,
     MP: AsRef<str>,
     DP: AsRef<str>,
 {
-    put_u32(
-        data,
-        0,
-        u32::try_from(notes.len()).expect("too many cache notes"),
-    );
-    put_u32(
-        data,
-        4,
-        u32::try_from(misses.len()).expect("too many cache misses"),
-    );
-    put_u32(
-        data,
-        8,
-        u32::try_from(direct_inputs.len()).expect("too many direct inputs"),
-    );
+    let note_count = u32::try_from(notes.len()).ok()?;
+    let miss_count = u32::try_from(misses.len()).ok()?;
+    let direct_count = u32::try_from(direct_inputs.len()).ok()?;
+    data.get(..NOTES_HEADER_LEN)?;
+    put_u32(data, 0, note_count);
+    put_u32(data, 4, miss_count);
+    put_u32(data, 8, direct_count);
     let mut offset = NOTES_HEADER_LEN;
     for note in &mut notes {
-        put_u32(
-            data,
-            offset,
-            u32::try_from(note.path.len()).expect("cache-note path is too long"),
-        );
+        let path_len = u32::try_from(note.path.len()).ok()?;
+        let record_end = offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
+        data.get(offset..record_end)?;
+        put_u32(data, offset, path_len);
         put_u64(data, offset + 8, note.size);
         put_u64(data, offset + 16, note.mtime_ns);
         put_u64(data, offset + 24, note.content_hash);
-        offset += NOTE_RECORD_HEADER_LEN;
-        data[offset..offset + note.path.len()].copy_from_slice(note.path.as_bytes());
-        offset = (offset + note.path.len()).next_multiple_of(8);
+        let path_end = record_end.checked_add(note.path.len())?;
+        data.get_mut(record_end..path_end)?
+            .copy_from_slice(note.path.as_bytes());
+        offset = align8(path_end)?;
     }
     for path in &mut misses {
         let path = path.as_ref();
-        put_u32(
-            data,
-            offset,
-            u32::try_from(path.len()).expect("cached input path is too long"),
-        );
-        offset += PATH_RECORD_HEADER_LEN;
-        data[offset..offset + path.len()].copy_from_slice(path.as_bytes());
-        offset = (offset + path.len()).next_multiple_of(8);
+        let path_len = u32::try_from(path.len()).ok()?;
+        let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
+        data.get(offset..record_end)?;
+        put_u32(data, offset, path_len);
+        let path_end = record_end.checked_add(path.len())?;
+        data.get_mut(record_end..path_end)?
+            .copy_from_slice(path.as_bytes());
+        offset = align8(path_end)?;
     }
     for path in &mut direct_inputs {
         let path = path.as_ref();
-        put_u32(
-            data,
-            offset,
-            u32::try_from(path.len()).expect("cached input path is too long"),
-        );
-        offset += PATH_RECORD_HEADER_LEN;
-        data[offset..offset + path.len()].copy_from_slice(path.as_bytes());
-        offset = (offset + path.len()).next_multiple_of(8);
+        let path_len = u32::try_from(path.len()).ok()?;
+        let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
+        data.get(offset..record_end)?;
+        put_u32(data, offset, path_len);
+        let path_end = record_end.checked_add(path.len())?;
+        data.get_mut(record_end..path_end)?
+            .copy_from_slice(path.as_bytes());
+        offset = align8(path_end)?;
     }
-    debug_assert_eq!(offset, data.len());
+    (offset == data.len()).then_some(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -973,7 +976,8 @@ mod wire_format_tests {
             ["missing.a"].into_iter(),
             ["direct.o"].into_iter(),
             &mut data,
-        );
+        )
+        .unwrap();
 
         let file_offset = 1_000;
         let (mut cursor, counts) = CacheNotesCursor::new(&data, file_offset).unwrap();

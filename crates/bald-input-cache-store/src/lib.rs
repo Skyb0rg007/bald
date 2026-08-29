@@ -253,7 +253,8 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
     let count = records.len();
     let incremental = incremental_enabled(cache);
     let (symtab_off, has_dynsym, dynsym_off) = output_symbol_tables(cache);
-    let paths_off = CacheHeader::data_offset(count).expect("cache entry table size overflow");
+    let paths_off = CacheHeader::data_offset(count)
+        .ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
     let paths_len: usize = records.iter().map(|r| r.path.len()).sum();
     let mut meta_off = (paths_off + paths_len).next_multiple_of(align_of::<GsymMeta>());
     // Patch-support fingerprints, one per record (None when the object is
@@ -291,7 +292,7 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
         misses.iter().map(String::as_str),
         direct_inputs.iter().copied(),
     )
-    .expect("cache notes size overflow");
+    .ok_or_else(|| std::io::Error::other("cache notes size overflow"))?;
     let total = notes_off + notes_len;
     let mut buf = vec![0u8; total];
     let (osz, omt, oino, odev) = out_stat.unwrap_or((0, 0, 0, 0));
@@ -327,9 +328,10 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
         misses.iter().map(String::as_str),
         direct_inputs.iter().copied(),
         &mut buf[notes_off..notes_off + notes_len],
-    );
+    )
+    .ok_or_else(|| std::io::Error::other("cache notes exceed their wire representation"))?;
     let mut path_cursor = paths_off;
-    for (i, r) in records.iter().enumerate() {
+    for (i, (r, fingerprint)) in records.iter().zip(&fingerprints).enumerate() {
         let (moff, soff, sloff, gpoff, gplen, msoff, mslen, pboff, pblen) = entry_meta_offs[i];
         CacheEntryRecord {
             path_offset: path_cursor,
@@ -354,7 +356,9 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
             patch_len: pblen,
         }
         .encode_at(&mut buf, i)
-        .expect("cache entry fields exceed their wire representation");
+        .ok_or_else(|| {
+            std::io::Error::other("cache entry fields exceed their wire representation")
+        })?;
         buf[path_cursor..path_cursor + r.path.len()].copy_from_slice(r.path.as_bytes());
         path_cursor += r.path.len();
         let mb: &[u8] = bytemuck::cast_slice(r.meta);
@@ -369,10 +373,10 @@ fn try_persist(cache: CacheRef<'_>) -> std::io::Result<()> {
         if mslen > 0 {
             mergescan_encode_into(&r.mergescan, &mut buf[msoff..msoff + mslen]);
         }
-        if pblen > 0 {
+        if let Some(fingerprint) = fingerprint {
             encode_patch_blob(
                 &PatchBlobInputs {
-                    fingerprint: fingerprints[i].as_ref().unwrap(),
+                    fingerprint,
                     jobs: &r.jobs,
                     symtab_slots: &r.sym_slots,
                     dynsym_slots: &r.dynsym_slots,

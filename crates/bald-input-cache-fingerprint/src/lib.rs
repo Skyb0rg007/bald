@@ -359,8 +359,8 @@ pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> usize {
     }
     fp.secs
         .iter()
-        .filter(|s| s.eligible && s.rela.is_some())
-        .map(|s| s.rela.unwrap().1.next_multiple_of(8))
+        .filter_map(|section| section.rela.filter(|_| section.eligible))
+        .map(|(_, len)| len.next_multiple_of(8))
         .sum()
 }
 

@@ -742,7 +742,10 @@ pub fn assign_addresses<'link>(
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
                 }
             });
-        if let Some(error) = val_err.into_inner().unwrap() {
+        let validation_error = val_err
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(error) = validation_error {
             return Err(error);
         }
         GlobalRecords::General(Vec::new())
