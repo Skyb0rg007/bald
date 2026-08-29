@@ -111,24 +111,21 @@ fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Res
     else {
         return Ok(());
     };
-    let tls: Vec<(u64, u64)> = sections
+    let tls_span = sections
         .iter()
-        .filter(|section| {
+        .filter_map(|section| {
             matches!(
                 section.flags & SECTION_TYPE,
                 S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
             )
+            .then_some((section.addr, section.addr + section.size))
         })
-        .map(|section| (section.addr, section.size))
-        .collect();
-    let Some(tls_base) = tls.iter().map(|&(address, _)| address).min() else {
+        .reduce(|(left_base, left_end), (right_base, right_end)| {
+            (left_base.min(right_base), left_end.max(right_end))
+        });
+    let Some((tls_base, tls_end)) = tls_span else {
         return Ok(());
     };
-    let tls_end = tls
-        .iter()
-        .map(|&(address, size)| address + size)
-        .max()
-        .unwrap();
     if let Some(section) = sections.iter().find(|section| {
         section.size > 0
             && !matches!(

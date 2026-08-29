@@ -73,7 +73,10 @@ where
             }
         })
         .collect();
-    if let Some(e) = err.into_inner().unwrap() {
+    let error = err
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(e) = error {
         return Err(e);
     }
     Ok(records)
