@@ -149,7 +149,11 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     write_local_got(
         &mut output,
         synthetic.got,
-        (got_names, local_got_names, local_got_def),
+        LocalGotEntries {
+            imported_names: got_names,
+            local_names: local_got_names,
+            local_definitions: local_got_def,
+        },
         addresses.local_got,
         &linked,
         &mut local_got_rebases,
@@ -311,28 +315,35 @@ fn write_objc(
     Ok(rebases)
 }
 
-type LocalGotNames<'a> = (&'a [NameId], &'a [NameId], &'a [Option<Def>]);
+#[derive(Clone, Copy)]
+struct LocalGotEntries<'a> {
+    imported_names: &'a [NameId],
+    local_names: &'a [NameId],
+    local_definitions: &'a [Option<Def>],
+}
+
+const _: [(); size_of::<LocalGotEntries<'static>>()] =
+    [(); size_of::<(&'static [NameId], &'static [NameId], &'static [Option<Def>])>()];
 
 fn write_local_got(
     output: &mut [u8],
     section: Option<OutputSectionId>,
-    names_and_definitions: LocalGotNames<'_>,
+    entries: LocalGotEntries<'_>,
     local_base: u64,
     linked: &LinkView<'_>,
     rebases: &mut Vec<u64>,
 ) {
-    let (import_names, local_names, local_definitions) = names_and_definitions;
     let Some(section) = section else {
         return;
     };
     let base_offset =
-        linked.out_secs[section.index()].offset as u64 + (import_names.len() * 8) as u64;
-    for (index, name) in local_names.iter().enumerate() {
+        linked.out_secs[section.index()].offset as u64 + (entries.imported_names.len() * 8) as u64;
+    for (index, name) in entries.local_names.iter().enumerate() {
         let Some(definition) = linked
             .globals
             .get(name)
             .copied()
-            .or(local_definitions[index])
+            .or(entries.local_definitions[index])
         else {
             continue;
         };
