@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
-bald-env = { path = "../bald-env" }
 bald-gcc-lto-policy = { path = "../bald-gcc-lto-policy" }
 libc.workspace = true
 memmap2.workspace = true

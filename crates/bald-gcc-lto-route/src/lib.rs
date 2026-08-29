@@ -1,12 +1,8 @@
 //! GCC LTO partition and LTRANS process routing.
 
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
-use bald_env::{
-    GCC_MAKE_CRITICAL_CPUS_ENV as GCC_MAKE_CRITICAL_CPUS,
-    GCC_MAKE_OTHER_CPUS_ENV as GCC_MAKE_OTHER_CPUS, GCC_MAKE_REAL_ENV as GCC_MAKE_REAL,
-    GCC_MAKE_WRAPPER_ENV as GCC_MAKE_WRAPPER,
-};
 use bald_gcc_lto_policy::{PRODUCTION as POLICY, Workload};
 
 #[doc(hidden)]
@@ -16,6 +12,9 @@ pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str =
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
 #[cfg(not(target_os = "linux"))]
 const CPU_SET_CAPACITY: usize = 1024;
+const LTO_WRAPPER_NAME: &str = "lto-wrapper";
+const MAKE_ROUTE_ENV: &str = "BALD_INTERNAL_GCC_MAKE_ROUTE";
+const LTRANS_ROUTE_NAME: &str = "ltrans-route";
 
 /// Give GCC's balanced LTO partitioner enough pieces to occupy a many-core
 /// host. GCC's default minimum partition size (10,000 estimated instructions)
@@ -94,27 +93,209 @@ pub fn route_gcc_lto_tunables(
     })
 }
 
+/// Per-link executable proxy used as GCC's `lto-wrapper`.
+///
+/// GCC communicates compiler options through inherited environment variables
+/// rather than its linker-plugin ABI. The proxy lets the linker leave its own
+/// process environment untouched: GCC launches this executable, which applies
+/// the requested values only to the real wrapper's `exec` environment.
+pub struct GccLtoWrapper {
+    directory: PathBuf,
+    proxy: PathBuf,
+    real_wrapper: PathBuf,
+    bald_executable: PathBuf,
+    collect_gcc_options: Option<String>,
+    glibc_tunables: Option<String>,
+    ltrans_route: bool,
+}
+
+impl GccLtoWrapper {
+    pub fn create(real_wrapper: &Path) -> std::io::Result<Self> {
+        #[cfg(not(unix))]
+        {
+            let _ = real_wrapper;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "GCC LTO wrapper proxies require Unix exec semantics",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+            use std::sync::atomic::{AtomicU32, Ordering};
+
+            static NEXT_DIRECTORY: AtomicU32 = AtomicU32::new(0);
+            let mut directory = None;
+            for _ in 0..64 {
+                let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+                let candidate = std::env::temp_dir().join(format!(
+                    "bald-gcc-lto-wrapper-{}-{sequence}",
+                    std::process::id()
+                ));
+                let mut builder = std::fs::DirBuilder::new();
+                builder.mode(0o700);
+                match builder.create(&candidate) {
+                    Ok(()) => {
+                        directory = Some(candidate);
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            let directory = directory.ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "cannot allocate a unique GCC LTO wrapper directory",
+                )
+            })?;
+            let setup = (|| {
+                let bald_executable = std::env::current_exe()?;
+                let real_wrapper = std::fs::canonicalize(real_wrapper)?;
+                let proxy = directory.join(LTO_WRAPPER_NAME);
+                let collect_gcc_options = match std::env::var_os("COLLECT_GCC_OPTIONS") {
+                    None => Some("'-flto'".to_string()),
+                    Some(value) => value.into_string().ok(),
+                };
+                let wrapper = Self {
+                    directory: directory.clone(),
+                    proxy,
+                    real_wrapper,
+                    bald_executable,
+                    collect_gcc_options,
+                    glibc_tunables: None,
+                    ltrans_route: false,
+                };
+                wrapper.write_script()?;
+                std::fs::set_permissions(&wrapper.proxy, std::fs::Permissions::from_mode(0o700))?;
+                Ok(wrapper)
+            })();
+            if setup.is_err() {
+                let _cleanup_result = std::fs::remove_dir_all(&directory);
+            }
+            setup
+        }
+    }
+
+    pub fn plugin_path(&self) -> &Path {
+        &self.proxy
+    }
+
+    pub fn collect_gcc_options(&self) -> Option<&str> {
+        self.collect_gcc_options.as_deref()
+    }
+
+    pub fn set_collect_gcc_options(&mut self, options: String) -> std::io::Result<()> {
+        self.collect_gcc_options = Some(options);
+        self.write_script()
+    }
+
+    pub fn set_glibc_tunables(&mut self, tunables: String) -> std::io::Result<()> {
+        self.glibc_tunables = Some(tunables);
+        self.write_script()
+    }
+
+    /// Configure the optional multi-LLC LTRANS route for the proxy's child.
+    /// An unsupported host or user-supplied MAKE leaves the proxy untouched.
+    pub fn configure_ltrans_route(
+        &mut self,
+        options_routed: bool,
+        final_executable: bool,
+        claimed_units: usize,
+        claimed_bytes: usize,
+    ) -> std::io::Result<()> {
+        let Some((critical_cpus, other_cpus)) = gcc_ltrans_route(
+            options_routed,
+            final_executable,
+            claimed_units,
+            claimed_bytes,
+        ) else {
+            return Ok(());
+        };
+        std::fs::write(
+            self.directory.join(LTRANS_ROUTE_NAME),
+            format!("{critical_cpus}\n{other_cpus}\n"),
+        )?;
+        self.ltrans_route = true;
+        self.write_script()
+    }
+
+    #[cfg(unix)]
+    fn write_script(&self) -> std::io::Result<()> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+
+        fn quoted(output: &mut Vec<u8>, value: &OsStr) {
+            output.push(b'\'');
+            for &byte in value.as_bytes() {
+                if byte == b'\'' {
+                    output.extend_from_slice(b"'\\''");
+                } else {
+                    output.push(byte);
+                }
+            }
+            output.push(b'\'');
+        }
+
+        fn assign(output: &mut Vec<u8>, name: &str, value: &OsStr) {
+            output.extend_from_slice(name.as_bytes());
+            output.push(b'=');
+            quoted(output, value);
+            output.push(b'\n');
+            output.extend_from_slice(b"export ");
+            output.extend_from_slice(name.as_bytes());
+            output.push(b'\n');
+        }
+
+        let mut script = b"#!/bin/sh\nif [ \"${COLLECT_GCC+x}\" != x ]; then\n  COLLECT_GCC=gcc\n  export COLLECT_GCC\nfi\n".to_vec();
+        if let Some(options) = &self.collect_gcc_options {
+            assign(&mut script, "COLLECT_GCC_OPTIONS", OsStr::new(options));
+        }
+        if let Some(tunables) = &self.glibc_tunables {
+            assign(&mut script, "GLIBC_TUNABLES", OsStr::new(tunables));
+        }
+        if self.ltrans_route {
+            assign(
+                &mut script,
+                MAKE_ROUTE_ENV,
+                self.directory.join(LTRANS_ROUTE_NAME).as_os_str(),
+            );
+            assign(&mut script, "MAKE", self.bald_executable.as_os_str());
+        }
+        script.extend_from_slice(b"exec ");
+        quoted(&mut script, self.real_wrapper.as_os_str());
+        script.extend_from_slice(b" \"$@\"\n");
+        std::fs::write(&self.proxy, script)
+    }
+
+    #[cfg(not(unix))]
+    fn write_script(&self) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "GCC LTO wrapper scripts require Unix",
+        ))
+    }
+}
+
+impl Drop for GccLtoWrapper {
+    fn drop(&mut self) {
+        let _cleanup_result = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
 /// GCC orders the prerequisites in its generated LTRANS makefile by its cost
 /// estimate. On a multi-CCD processor the first (and usually critical-path)
 /// compiler can lose hundreds of milliseconds while sharing an LLC with the
 /// other LTRANS processes. For the already-routed, very large links, reserve
 /// one LLC for that first compiler and let the remaining workers use every
-/// other LLC. Bald itself rewrites GCC's temporary makefile before execing the
-/// real make, so this needs no installed helper and preserves the compiler
-/// argv.
-pub struct GccLtransRoute {
-    _environment: bald_env::ScopedVariables<5>,
-}
-
-pub fn install_gcc_ltrans_route(
-    is_gcc_plugin: bool,
+/// other LLC.
+fn gcc_ltrans_route(
     options_routed: bool,
     final_executable: bool,
     claimed_units: usize,
     claimed_bytes: usize,
-) -> Option<GccLtransRoute> {
+) -> Option<(String, String)> {
     if !cfg!(target_os = "linux")
-        || !is_gcc_plugin
         || !options_routed
         || !final_executable
         || !POLICY.heavy_volume(claimed_units, claimed_bytes)
@@ -136,34 +317,7 @@ pub fn install_gcc_ltrans_route(
         return None;
     }
     let (critical_cpus, other_cpus) = gcc_ltrans_cpu_sets()?;
-    let real_make = std::ffi::OsString::from("/usr/bin/make");
-    let wrapper = std::env::current_exe().ok()?;
-    if std::path::Path::new(&real_make) == wrapper {
-        return None;
-    }
-    // SAFETY: this runs immediately before the serial plugin finish call;
-    // Bald's idle Rayon workers do not inspect or mutate the environment.
-    let environment = unsafe {
-        bald_env::ScopedVariables::capture([
-            "MAKE",
-            GCC_MAKE_WRAPPER,
-            GCC_MAKE_REAL,
-            GCC_MAKE_CRITICAL_CPUS,
-            GCC_MAKE_OTHER_CPUS,
-        ])
-    };
-    // SAFETY: this runs immediately before the serial plugin finish call;
-    // Bald's idle Rayon workers do not inspect or mutate the environment.
-    unsafe {
-        std::env::set_var(GCC_MAKE_WRAPPER, "1");
-        std::env::set_var(GCC_MAKE_REAL, real_make);
-        std::env::set_var(GCC_MAKE_CRITICAL_CPUS, critical_cpus);
-        std::env::set_var(GCC_MAKE_OTHER_CPUS, other_cpus);
-        std::env::set_var("MAKE", wrapper);
-    }
-    Some(GccLtransRoute {
-        _environment: environment,
-    })
+    Some((critical_cpus, other_cpus))
 }
 
 #[cfg(target_os = "linux")]
@@ -228,66 +382,101 @@ fn format_cpu_list(cpus: &[usize]) -> String {
         .join(",")
 }
 
-/// Early dispatch used when lto-wrapper invokes `MAKE`. It must run before
-/// argument parsing or pool creation: in wrapper mode Bald edits GCC's
-/// generated temporary makefile and immediately execs the real make.
-pub fn maybe_run_gcc_make_wrapper() -> Result<(), GccMakeWrapperError> {
-    #[cfg(target_os = "linux")]
-    if let Some(config) = bald_env::gcc_make_wrapper() {
-        return run_gcc_make_wrapper(config);
-    }
-    Ok(())
+/// Dispatch the optional GCC MAKE helper before argument parsing or pool
+/// creation. The marker exists only in the LTO wrapper's child environment;
+/// the parent linker never installs it.
+pub fn maybe_run_gcc_make_wrapper() -> Result<(), GccWrapperError> {
+    let Some(route) = std::env::var_os(MAKE_ROUTE_ENV) else {
+        return Ok(());
+    };
+    run_gcc_make_wrapper(Path::new(&route))
 }
 
 #[derive(Debug)]
-pub enum GccMakeWrapperError {
+pub enum GccWrapperError {
     MissingRealMake,
+    ReadConfig {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     Exec {
-        executable: std::ffi::OsString,
+        executable: PathBuf,
         source: std::io::Error,
     },
 }
 
-impl GccMakeWrapperError {
+impl GccWrapperError {
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::MissingRealMake => 126,
+            Self::MissingRealMake | Self::ReadConfig { .. } => 126,
             Self::Exec { .. } => 127,
         }
     }
 }
 
-impl std::fmt::Display for GccMakeWrapperError {
+impl std::fmt::Display for GccWrapperError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MissingRealMake => formatter.write_str("missing internal make path"),
+            Self::ReadConfig { path, source } => {
+                write!(
+                    formatter,
+                    "cannot read GCC LTO wrapper configuration {}: {source}",
+                    path.display()
+                )
+            }
             Self::Exec { executable, source } => {
-                write!(formatter, "cannot exec make {executable:?}: {source}")
+                write!(formatter, "cannot exec {executable:?}: {source}")
             }
         }
     }
 }
 
-impl std::error::Error for GccMakeWrapperError {
+impl std::error::Error for GccWrapperError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::MissingRealMake => None,
-            Self::Exec { source, .. } => Some(source),
+            Self::ReadConfig { source, .. } | Self::Exec { source, .. } => Some(source),
         }
     }
 }
 
-#[cfg(target_os = "linux")]
-fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> Result<(), GccMakeWrapperError> {
-    use std::os::unix::process::CommandExt;
+#[cfg(unix)]
+fn exec(command: &mut std::process::Command, executable: PathBuf) -> Result<(), GccWrapperError> {
+    use std::os::unix::process::CommandExt as _;
 
+    let source = command.exec();
+    Err(GccWrapperError::Exec { executable, source })
+}
+
+#[cfg(not(unix))]
+fn exec(_command: &mut std::process::Command, executable: PathBuf) -> Result<(), GccWrapperError> {
+    Err(GccWrapperError::Exec {
+        executable,
+        source: std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "GCC wrapper exec requires Unix",
+        ),
+    })
+}
+
+fn run_gcc_make_wrapper(route_path: &Path) -> Result<(), GccWrapperError> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let route =
+        std::fs::read_to_string(route_path).map_err(|source| GccWrapperError::ReadConfig {
+            path: route_path.to_owned(),
+            source,
+        })?;
+    let cpu_sets = {
+        let mut lines = route.lines();
+        lines.next().zip(lines.next())
+    };
     if let Some(makefile) = argv
         .windows(2)
         .find(|pair| pair[0] == "-f")
-        .map(|pair| std::path::PathBuf::from(&pair[1]))
+        .map(|pair| PathBuf::from(&pair[1]))
         && let Ok(contents) = std::fs::read_to_string(&makefile)
-        && let Some((critical, others)) = config.cpu_sets()
+        && let Some((critical, others)) = cpu_sets
         && gcc_ltrans_makefile_has_cache_pressure(&contents)
         && let Some(routed) = route_gcc_ltrans_makefile(&contents, critical, others)
     {
@@ -301,19 +490,16 @@ fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> Result<(), GccMakeW
             );
         }
     }
-    let real = config.real().ok_or(GccMakeWrapperError::MissingRealMake)?;
-    let source = std::process::Command::new(real)
+    let real = PathBuf::from("/usr/bin/make");
+    if !real.is_file() {
+        return Err(GccWrapperError::MissingRealMake);
+    }
+    let mut command = std::process::Command::new(&real);
+    command
         .args(argv)
-        .env("MAKE", real)
-        .env_remove(GCC_MAKE_WRAPPER)
-        .env_remove(GCC_MAKE_REAL)
-        .env_remove(GCC_MAKE_CRITICAL_CPUS)
-        .env_remove(GCC_MAKE_OTHER_CPUS)
-        .exec();
-    Err(GccMakeWrapperError::Exec {
-        executable: real.to_owned(),
-        source,
-    })
+        .env("MAKE", &real)
+        .env_remove(MAKE_ROUTE_ENV);
+    exec(&mut command, real)
 }
 
 /// A long LTRANS tail is not enough to justify taking a complete LLC away
@@ -481,4 +667,43 @@ pub fn route_gcc_relocatable_options(options: &str, has_regular: bool) -> Option
         return None;
     }
     Some(format!("{options} '-flinker-output=nolto-rel'"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GccLtoWrapper;
+
+    #[cfg(unix)]
+    #[test]
+    fn lto_wrapper_applies_quoted_values_only_to_its_child() {
+        let mut wrapper = GccLtoWrapper::create(std::path::Path::new("/usr/bin/env")).unwrap();
+        let options = "'-flto=auto' 'define=a'\\''b' '$HOME' `literal`";
+        let tunables = "glibc.cpu.hwcaps=-AVX512F:quoted='yes'";
+        wrapper
+            .set_collect_gcc_options(options.to_string())
+            .unwrap();
+        wrapper.set_glibc_tunables(tunables.to_string()).unwrap();
+        let directory = wrapper.directory.clone();
+        let output = std::process::Command::new(wrapper.plugin_path())
+            .env_remove("COLLECT_GCC")
+            .env_remove("COLLECT_GCC_OPTIONS")
+            .env_remove("GLIBC_TUNABLES")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let environment = String::from_utf8(output.stdout).unwrap();
+        assert!(environment.lines().any(|line| line == "COLLECT_GCC=gcc"));
+        assert!(
+            environment
+                .lines()
+                .any(|line| line == format!("COLLECT_GCC_OPTIONS={options}"))
+        );
+        assert!(
+            environment
+                .lines()
+                .any(|line| line == format!("GLIBC_TUNABLES={tunables}"))
+        );
+        drop(wrapper);
+        assert!(!directory.exists());
+    }
 }

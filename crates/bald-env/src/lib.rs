@@ -1,66 +1,16 @@
 //! Typed environment configuration read at process-entry boundaries.
 //!
 //! Bald snapshots ordinary controls at process entry and passes those values
-//! through the linker. Compiler-plugin handshakes that inherently require
-//! process environment changes use scoped snapshots from this crate.
+//! through the linker.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-pub const GCC_MAKE_WRAPPER_ENV: &str = "BALD_INTERNAL_GCC_MAKE_WRAPPER";
-pub const GCC_MAKE_REAL_ENV: &str = "BALD_INTERNAL_GCC_MAKE_REAL";
-pub const GCC_MAKE_CRITICAL_CPUS_ENV: &str = "BALD_INTERNAL_GCC_CRITICAL_CPUS";
-pub const GCC_MAKE_OTHER_CPUS_ENV: &str = "BALD_INTERNAL_GCC_OTHER_CPUS";
-
-/// Exact inherited values of a fixed set of environment variables.
-/// Dropping the snapshot restores every value, including absence and
-/// non-Unicode contents.
-#[must_use = "dropping the snapshot immediately restores the captured variables"]
-pub struct ScopedVariables<const N: usize> {
-    saved: [(&'static str, Option<OsString>); N],
-}
-
-impl<const N: usize> ScopedVariables<N> {
-    /// Capture variables before a serial section mutates the process
-    /// environment.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure no other thread accesses the environment while
-    /// this capture or its eventual restoration runs. The same requirement
-    /// applies to any mutations performed between those operations.
-    pub unsafe fn capture(names: [&'static str; N]) -> Self {
-        Self {
-            saved: names.map(|name| (name, std::env::var_os(name))),
-        }
-    }
-}
-
-impl<const N: usize> Drop for ScopedVariables<N> {
-    fn drop(&mut self) {
-        // SAFETY: constructing the snapshot requires exclusive environment
-        // access for its entire lifetime, including this restoration.
-        unsafe {
-            for (name, value) in &self.saved {
-                if let Some(value) = value {
-                    std::env::set_var(name, value);
-                } else {
-                    std::env::remove_var(name);
-                }
-            }
-        }
-    }
-}
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum CacheMode {
     Default,
     Disabled,
     Path(PathBuf),
-}
-
-fn present(name: &str) -> bool {
-    std::env::var_os(name).is_some()
 }
 
 fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -154,39 +104,9 @@ pub fn route() -> RouteConfig {
     }
 }
 
-pub struct GccMakeWrapper {
-    real: Option<OsString>,
-    cpu_sets: Option<(String, String)>,
-}
-
-impl GccMakeWrapper {
-    pub fn real(&self) -> Option<&OsStr> {
-        self.real.as_deref()
-    }
-
-    pub fn cpu_sets(&self) -> Option<(&str, &str)> {
-        self.cpu_sets
-            .as_ref()
-            .map(|(critical, other)| (critical.as_str(), other.as_str()))
-    }
-}
-
-/// Snapshot the GCC subprocess handshake without touching ordinary linker
-/// controls. `None` means this is a normal linker invocation.
-pub fn gcc_make_wrapper() -> Option<GccMakeWrapper> {
-    present(GCC_MAKE_WRAPPER_ENV).then(|| GccMakeWrapper {
-        real: std::env::var_os(GCC_MAKE_REAL_ENV),
-        cpu_sets: std::env::var(GCC_MAKE_CRITICAL_CPUS_ENV)
-            .ok()
-            .zip(std::env::var(GCC_MAKE_OTHER_CPUS_ENV).ok()),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    static ENVIRONMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn cache_mode_distinguishes_disable_from_shared_path() {
@@ -198,31 +118,6 @@ mod tests {
         assert_eq!(
             cache_mode_value(Some(OsString::from("/tmp/shared.cache"))),
             CacheMode::Path(PathBuf::from("/tmp/shared.cache"))
-        );
-    }
-
-    #[test]
-    fn scoped_variables_restore_values_and_absence() {
-        const NAME: &str = "BALD_INTERNAL_SCOPED_VARIABLE_TEST";
-        let _lock = ENVIRONMENT.lock().unwrap();
-        // SAFETY: this test serializes its environment mutations, and the
-        // variable is private to this test.
-        let _original = unsafe { ScopedVariables::capture([NAME]) };
-        unsafe { std::env::remove_var(NAME) };
-        {
-            let _missing = unsafe { ScopedVariables::capture([NAME]) };
-            unsafe { std::env::set_var(NAME, "temporary") };
-        }
-        assert_eq!(std::env::var_os(NAME), None);
-
-        unsafe { std::env::set_var(NAME, std::ffi::OsStr::new("inherited")) };
-        {
-            let _inherited = unsafe { ScopedVariables::capture([NAME]) };
-            unsafe { std::env::set_var(NAME, "replacement") };
-        }
-        assert_eq!(
-            std::env::var_os(NAME).as_deref(),
-            Some(OsStr::new("inherited"))
         );
     }
 }

@@ -17,8 +17,7 @@ use bald_gcc_lto_route::{
     GCC_LTO_ROUTE_GLIBC_TUNABLES, gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile,
 };
 use bald_gcc_lto_route::{
-    install_gcc_ltrans_route, route_gcc_lto_options, route_gcc_lto_tunables,
-    route_gcc_relocatable_options,
+    GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
 };
 use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
@@ -196,7 +195,7 @@ struct PluginSetup<'link> {
     plugin: LtoPlugin<'link>,
     gcc: bool,
     resolution_file: Option<TemporaryFile>,
-    gcc_environment: Option<bald_env::ScopedVariables<3>>,
+    gcc_wrapper: Option<GccLtoWrapper>,
 }
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
@@ -217,28 +216,37 @@ fn load_plugin<'link>(
         .is_some_and(|file| file.contains("lto_plugin"));
     let mut options = config.arguments.to_vec();
     let mut resolution_file = None;
-    let mut gcc_environment = None;
+    let mut gcc_wrapper = None;
     if gcc {
-        // SAFETY: plugin setup and finish form one serial handshake. The
-        // process does not inspect or mutate these compiler variables from
-        // another thread while the returned guard is alive.
-        gcc_environment = Some(unsafe {
-            bald_env::ScopedVariables::capture([
-                "COLLECT_GCC",
-                "COLLECT_GCC_OPTIONS",
-                "GLIBC_TUNABLES",
-            ])
+        let wrapper_option = options
+            .iter()
+            .position(|option| option.ends_with("lto-wrapper"));
+        let explicit_wrapper =
+            wrapper_option.map(|index| std::path::PathBuf::from(&options[index]));
+        let real_wrapper = explicit_wrapper.or_else(|| {
+            std::path::Path::new(&plugin_path)
+                .parent()
+                .map(|directory| directory.join("lto-wrapper"))
         });
-        let have_wrapper = options.iter().any(|option| option.ends_with("lto-wrapper"));
+        let Some(real_wrapper) = real_wrapper.filter(|path| path.is_file()) else {
+            bail!("GCC LTO plugin {plugin_path} has no usable lto-wrapper");
+        };
+        let wrapper = GccLtoWrapper::create(&real_wrapper).with_context(|| {
+            format!(
+                "cannot create child environment proxy for {}",
+                real_wrapper.display()
+            )
+        })?;
+        let proxy = wrapper.plugin_path().display().to_string();
+        if let Some(index) = wrapper_option {
+            options[index] = proxy;
+        } else {
+            options.insert(0, proxy);
+        }
+        gcc_wrapper = Some(wrapper);
         let have_resolution = options
             .iter()
             .any(|option| option.starts_with("-fresolution="));
-        if !have_wrapper && let Some(directory) = std::path::Path::new(&plugin_path).parent() {
-            let wrapper = directory.join("lto-wrapper");
-            if wrapper.exists() {
-                options.insert(0, wrapper.display().to_string());
-            }
-        }
         if !have_resolution {
             let path = std::env::temp_dir().join(format!("bald-lto-{}.res", std::process::id()));
             let file = TemporaryFile::create(&path).with_context(|| {
@@ -250,21 +258,13 @@ fn load_plugin<'link>(
             options.push(format!("-fresolution={}", file.path().display()));
             resolution_file = Some(file);
         }
-        // SAFETY: plugin setup is serial and no other thread reads the env.
-        unsafe {
-            if std::env::var_os("COLLECT_GCC").is_none() {
-                std::env::set_var("COLLECT_GCC", "gcc");
-            }
-            if std::env::var_os("COLLECT_GCC_OPTIONS").is_none() {
-                std::env::set_var("COLLECT_GCC_OPTIONS", "'-flto'");
-            }
-        }
         let has_regular = raw
             .iter()
             .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
         if config.kind.is_relocatable()
-            && let Ok(current) = std::env::var("COLLECT_GCC_OPTIONS")
-            && let Some(routed) = route_gcc_relocatable_options(&current, has_regular)
+            && let Some(wrapper) = &mut gcc_wrapper
+            && let Some(current) = wrapper.collect_gcc_options()
+            && let Some(routed) = route_gcc_relocatable_options(current, has_regular)
         {
             if !options
                 .iter()
@@ -272,8 +272,9 @@ fn load_plugin<'link>(
             {
                 options.push("-linker-output-known".to_string());
             }
-            // SAFETY: plugin setup is serial; the wrapper inherits this value.
-            unsafe { std::env::set_var("COLLECT_GCC_OPTIONS", routed) };
+            wrapper
+                .set_collect_gcc_options(routed)
+                .context("cannot configure GCC relocatable LTO wrapper")?;
         }
     }
     let fd_policy = if gcc {
@@ -295,7 +296,7 @@ fn load_plugin<'link>(
         plugin,
         gcc,
         resolution_file,
-        gcc_environment,
+        gcc_wrapper,
     })
 }
 
@@ -427,7 +428,6 @@ fn build_resolutions(
 }
 
 struct BackendShape {
-    gcc: bool,
     claimed_units: usize,
     claimed_bytes: usize,
 }
@@ -437,43 +437,42 @@ fn finish_plugin(
     resolutions: Vec<(usize, Vec<c_int>)>,
     final_executable: bool,
     shape: BackendShape,
+    gcc_wrapper: Option<&mut GccLtoWrapper>,
 ) -> Result<PluginOutput> {
     let BackendShape {
-        gcc,
         claimed_units,
         claimed_bytes,
     } = shape;
     let mut options_routed = false;
-    if gcc
-        && final_executable
-        && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
-    {
-        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        if let Some(routed) = route_gcc_lto_options(&options, cpus, claimed_units, claimed_bytes) {
-            options_routed = true;
-            // SAFETY: this serial handshake owns its scope; idle Rayon workers
-            // do not read the environment before wrapper inheritance.
-            unsafe {
-                std::env::set_var("COLLECT_GCC_OPTIONS", routed);
+    if let Some(wrapper) = gcc_wrapper {
+        if final_executable && let Some(options) = wrapper.collect_gcc_options() {
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            if let Some(routed) = route_gcc_lto_options(options, cpus, claimed_units, claimed_bytes)
+            {
+                options_routed = true;
+                wrapper
+                    .set_collect_gcc_options(routed)
+                    .context("cannot configure GCC LTO child options")?;
                 if let Some(tunables) = route_gcc_lto_tunables(
                     std::env::var_os("GLIBC_TUNABLES").as_deref(),
                     claimed_bytes,
                 ) {
-                    std::env::set_var("GLIBC_TUNABLES", tunables);
+                    wrapper
+                        .set_glibc_tunables(tunables)
+                        .context("cannot configure GCC LTO child allocator")?;
                 }
             }
         }
+        wrapper
+            .configure_ltrans_route(
+                options_routed,
+                final_executable,
+                claimed_units,
+                claimed_bytes,
+            )
+            .context("cannot configure GCC LTRANS child routing")?;
     }
-    let ltrans_route = install_gcc_ltrans_route(
-        gcc,
-        options_routed,
-        final_executable,
-        claimed_units,
-        claimed_bytes,
-    );
-    let output = plugin.finish(resolutions);
-    drop(ltrans_route);
-    output
+    plugin.finish(resolutions)
 }
 
 /// Offer IR to the plugin while collecting the regular and dynamic symbol
@@ -636,9 +635,9 @@ pub fn run<'link: 'options, 'options>(
     }
     let setup = load_plugin(&raw, options.plugin)?;
     // Declare the scoped resources before the plugin so error-path drop order
-    // tears the plugin down while its compiler environment and resolution file
-    // are still available. Successful finish drops them explicitly below.
-    let gcc_environment = setup.gcc_environment;
+    // tears the plugin down while its child proxy and resolution file are
+    // still available. Successful finish drops them explicitly below.
+    let mut gcc_wrapper = setup.gcc_wrapper;
     let resolution_file = setup.resolution_file;
     let is_gcc_plugin = setup.gcc;
     let mut plugin = setup.plugin;
@@ -681,12 +680,12 @@ pub fn run<'link: 'options, 'options>(
         resolutions,
         options.plugin.kind.is_final_executable(),
         BackendShape {
-            gcc: is_gcc_plugin,
             claimed_units: claimed.len(),
             claimed_bytes,
         },
+        gcc_wrapper.as_mut(),
     )?;
-    drop(gcc_environment);
+    drop(gcc_wrapper);
     drop(resolution_file);
     let out = integrate_generated(
         input_context,
