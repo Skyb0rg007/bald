@@ -27,6 +27,7 @@ pub struct DiscoveryInputs<'a> {
 pub struct Discovery {
     pub stub_names: Vec<NameId>,
     pub objc_stub_names: Vec<NameId>,
+    pub objc_msg_send: Option<NameId>,
     pub got_names: Vec<NameId>,
     pub import_all: FxHashSet<NameId>,
     pub local_got_names: Vec<NameId>,
@@ -52,7 +53,6 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         import_ordinal,
         flat_ok,
     } = inputs;
-    let name_id = |name: &[u8]| names.find(name).expect("Mach-O names were interned");
     let import_ord_of = |name: NameId| -> Option<DylibOrdinal> {
         import_ordinal.get(&name).copied().or(if flat_ok {
             Some(DylibOrdinal::from_raw(i64::from(
@@ -74,6 +74,9 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut seen_objc_stubs: FxHashSet<NameId> = FxHashSet::default();
     let mut got_names: Vec<NameId> = Vec::new();
     let mut seen_got: FxHashSet<NameId> = FxHashSet::default();
+    let objc_msg_send = names
+        .find(b"_objc_msgSend")
+        .filter(|&name| import_ord_of(name).is_some());
     // Every referenced import (any ref kind), for the apply pass to recognize.
     let mut import_all: rustc_hash::FxHashSet<NameId> = rustc_hash::FxHashSet::default();
     let add_got = |name: NameId, got_names: &mut Vec<NameId>, seen_got: &mut FxHashSet<NameId>| {
@@ -115,12 +118,11 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     if arch == Arch::Arm64
                         && r.r_type() == ARM64_RELOC_BRANCH26
                         && names[name].starts_with(b"_objc_msgSend$")
-                        && import_ord_of(name_id(b"_objc_msgSend")).is_some()
+                        && let Some(msg_send) = objc_msg_send
                     {
                         if seen_objc_stubs.insert(name) {
                             objc_stub_names.push(name);
                         }
-                        let msg_send = name_id(b"_objc_msgSend");
                         import_all.insert(msg_send);
                         add_got(msg_send, &mut got_names, &mut seen_got);
                         continue;
@@ -408,6 +410,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     Discovery {
         stub_names,
         objc_stub_names,
+        objc_msg_send,
         got_names,
         import_all,
         local_got_names,

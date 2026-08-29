@@ -2,7 +2,7 @@ use super::{
     Arch, Def, FxHashMap, Imports, MachoObject, OutSec, Result, align_up, final_addr,
     write_objc_stub, write_stub, write32,
 };
-use anyhow::bail;
+use anyhow::{Context, bail};
 
 use crate::addresses::ResolvedAddresses;
 use bald_macho_core::MachoPlacements;
@@ -41,6 +41,7 @@ pub(super) struct ImageSynthetics<'a> {
     pub synthetic: &'a SyntheticSections,
     pub stub_names: &'a [NameId],
     pub objc_stub_names: &'a [NameId],
+    pub objc_msg_send: Option<NameId>,
     pub got_names: &'a [NameId],
     pub local_got_names: &'a [NameId],
     pub local_got_def: &'a [Option<Def>],
@@ -100,6 +101,7 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
                 synthetic,
                 stub_names,
                 objc_stub_names,
+                objc_msg_send,
                 got_names,
                 local_got_names,
                 local_got_def,
@@ -139,11 +141,11 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         &mut output,
         synthetic,
         objc_stub_names,
+        objc_msg_send,
         names,
-        addresses.objc_stubs,
         &addresses.imports,
         &out_secs,
-    );
+    )?;
     write_local_got(
         &mut output,
         synthetic.got,
@@ -254,18 +256,28 @@ fn write_objc(
     output: &mut [u8],
     synthetic: &SyntheticSections,
     names: &[NameId],
+    objc_msg_send: Option<NameId>,
     name_table: &NameTable,
-    stubs_address: u64,
     imports: &Imports,
     out_secs: &[OutSec],
-) -> Vec<u64> {
+) -> Result<Vec<u64>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
     let (Some(methname), Some(stubs), Some(selrefs)) = (
         synthetic.objc_methname,
         synthetic.objc_stubs,
         synthetic.objc_selrefs,
     ) else {
-        return Vec::new();
+        bail!("Objective-C stubs are missing their synthetic sections");
     };
+    let stubs_address = out_secs[stubs.index()].addr + synthetic.objc_stubs_base;
+    let objc_msg_send = objc_msg_send.context("Objective-C stubs are missing _objc_msgSend")?;
+    let msg_send_got = imports
+        .got
+        .get(&objc_msg_send)
+        .copied()
+        .context("Objective-C stubs are missing the _objc_msgSend GOT slot")?;
     let mut rebases = Vec::with_capacity(names.len());
     let mut meth_offset = 0usize;
     for (index, &name) in names.iter().enumerate() {
@@ -292,13 +304,11 @@ fn write_objc(
             stub_field,
             stub_address,
             selref_address,
-            imports.got[&name_table
-                .find(b"_objc_msgSend")
-                .expect("message-send name was interned")],
+            msg_send_got,
         );
         meth_offset += selector.len() + 1;
     }
-    rebases
+    Ok(rebases)
 }
 
 type LocalGotNames<'a> = (&'a [NameId], &'a [NameId], &'a [Option<Def>]);

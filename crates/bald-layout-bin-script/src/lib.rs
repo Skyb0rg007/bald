@@ -221,10 +221,15 @@ pub fn apply_script_order(
         }
     }
     let bucket = |c: &Contrib<'_>| -> usize {
-        if c.rank.is_orphan() {
-            nspecs + orphan_slot[c.out_sec.index()].unwrap().get() - 1
-        } else {
-            c.rank.spec().unwrap() as usize
+        match c.rank.spec() {
+            Some(spec) => spec as usize,
+            None => {
+                // SAFETY: the immediately preceding pass assigns a non-zero
+                // slot to every orphan output section represented in
+                // `contribs`; neither collection changes before this closure
+                // is used.
+                nspecs + unsafe { orphan_slot[c.out_sec.index()].unwrap_unchecked() }.get() - 1
+            }
         }
     };
     let nbuckets = nspecs + nslots;

@@ -85,6 +85,7 @@ pub fn link(
     let Discovery {
         stub_names,
         objc_stub_names,
+        objc_msg_send,
         got_names,
         import_all,
         local_got_names,
@@ -218,6 +219,7 @@ pub fn link(
             synthetic: &synthetic,
             stub_names: &stub_names,
             objc_stub_names: &objc_stub_names,
+            objc_msg_send,
             got_names: &got_names,
             local_got_names: &local_got_names,
             local_got_def: &local_got_def,

@@ -46,7 +46,6 @@ pub(super) struct ResolvedAddresses {
     pub section_order: Vec<OutputSectionId>,
     pub entry: u64,
     pub stubs: u64,
-    pub objc_stubs: u64,
     pub local_got: u64,
     pub tlvp: u64,
 }
@@ -166,7 +165,6 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
         section_order,
         entry,
         stubs,
-        objc_stubs,
         local_got,
         tlvp,
     })
