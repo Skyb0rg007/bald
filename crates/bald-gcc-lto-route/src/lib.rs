@@ -1,5 +1,7 @@
 //! GCC LTO partition and LTRANS process routing.
 
+use std::fmt::Write as _;
+
 use bald_env::{
     GCC_MAKE_CRITICAL_CPUS_ENV as GCC_MAKE_CRITICAL_CPUS,
     GCC_MAKE_OTHER_CPUS_ENV as GCC_MAKE_OTHER_CPUS, GCC_MAKE_REAL_ENV as GCC_MAKE_REAL,
@@ -56,7 +58,7 @@ pub fn route_gcc_lto_options(
     let minimum = route.minimum_partition;
     let mut routed = format!("{options} '--param=lto-min-partition={minimum}'");
     if let Some(workers) = route.worker_limit {
-        routed.push_str(&format!(" '-flto={workers}'"));
+        write!(&mut routed, " '-flto={workers}'").expect("writing to a String cannot fail");
     }
     Some(routed)
 }
