@@ -12,7 +12,7 @@ pub type LiveSections = RaggedTable<bool>;
 
 pub fn compute(
     objects: &[MachoObject],
-    root_candidates: &[Vec<u8>],
+    root_candidates: &[&[u8]],
     keep_all_globals: bool,
 ) -> LiveSections {
     let definitions = graph::definitions(objects);

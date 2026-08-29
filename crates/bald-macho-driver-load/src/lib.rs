@@ -12,6 +12,7 @@ use bald_macho as macho;
 use bald_macho_core::Arch;
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_input as macho_input;
+use bald_macho_names::{NameId, NameTable};
 use rayon::prelude::*;
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
@@ -188,16 +189,18 @@ fn macho_target_cputype(
 /// A member is only consulted for symbols still undefined after the real
 /// objects, so an archive that happens to also define something a dylib
 /// exports does not get dragged in by that alone.
-fn macho_archive_symbols(o: &macho_input::MachoObject) -> archive_extract::Symbols<Vec<u8>> {
+fn macho_archive_symbols<'a>(
+    o: &'a macho_input::MachoObject<'_>,
+) -> archive_extract::Symbols<&'a [u8]> {
     let mut symbols = archive_extract::Symbols::default();
     for s in &o.symbols {
         if s.is_stab() || !s.is_ext() {
             continue;
         }
         if s.is_defined_sect() || s.is_common() {
-            symbols.defined.push(o.sym_name(s).to_vec());
+            symbols.defined.push(o.sym_name(s));
         } else if s.is_undef() {
-            symbols.undefined.push(o.sym_name(s).to_vec());
+            symbols.undefined.push(o.sym_name(s));
         }
     }
     symbols
@@ -218,44 +221,47 @@ fn extract_archive_members<'link>(
     // them — is never pulled in, and the link dies with "entry symbol not
     // found" while the definition sits unexamined in an archive on the
     // command line.
-    link_roots: &[String],
+    link_roots: &[&[u8]],
 ) -> Result<()> {
     if members.is_empty() {
         return Ok(());
     }
-    // symbol -> index of the first member defining it. A common symbol counts:
-    // it satisfies a reference just as a section definition does.
-    let mut defines: rustc_hash::FxHashMap<Vec<u8>, usize> = Default::default();
-    for (i, m) in members.iter().enumerate() {
-        for s in &m.symbols {
-            if s.is_stab() || !s.is_ext() || !(s.is_defined_sect() || s.is_common()) {
-                continue;
+    let pulled = {
+        // Every name below is a view into an input mapping retained for the
+        // link. Archive selection only needs the views for this scope, so do
+        // not allocate an owned byte vector for every symbol table entry.
+        // symbol -> index of the first member defining it. A common symbol
+        // counts: it satisfies a reference just as a section definition does.
+        let mut defines: rustc_hash::FxHashMap<&[u8], usize> = Default::default();
+        for (i, m) in members.iter().enumerate() {
+            for s in &m.symbols {
+                if s.is_stab() || !s.is_ext() || !(s.is_defined_sect() || s.is_common()) {
+                    continue;
+                }
+                defines.entry(m.sym_name(s)).or_insert(i);
             }
-            defines.entry(m.sym_name(s).to_vec()).or_insert(i);
         }
-    }
 
-    let mut eager = archive_extract::Symbols::default();
-    for name in link_roots {
-        eager.undefined.push(name.as_bytes().to_vec());
-    }
-    for o in objects.iter() {
-        let symbols = macho_archive_symbols(o);
-        eager.defined.extend(symbols.defined);
-        eager.undefined.extend(symbols.undefined);
-    }
-
-    let defined = eager.defined.into_iter().collect();
-    let pulled = archive_extract::extract(defined, eager.undefined, &defines, |i, reason| {
-        if why_load {
-            println!(
-                "'{}' caused load of {}",
-                String::from_utf8_lossy(reason),
-                members[i].name
-            );
+        let mut eager = archive_extract::Symbols::default();
+        eager.undefined.extend(link_roots.iter().copied());
+        for o in objects.iter() {
+            let symbols = macho_archive_symbols(o);
+            eager.defined.extend(symbols.defined);
+            eager.undefined.extend(symbols.undefined);
         }
-        Ok(macho_archive_symbols(&members[i]))
-    })?;
+
+        let defined = eager.defined.into_iter().collect();
+        archive_extract::extract(defined, eager.undefined, &defines, |i, reason| {
+            if why_load {
+                println!(
+                    "'{}' caused load of {}",
+                    String::from_utf8_lossy(reason),
+                    members[i].name
+                );
+            }
+            Ok(macho_archive_symbols(&members[i]))
+        })?
+    };
     for (i, m) in members.into_iter().enumerate() {
         if pulled.contains(&i) {
             objects.push(m);
@@ -335,7 +341,14 @@ pub fn load<'link>(
     phase("parse");
     run_lto(input_context.storage(), &mut state, &request, phase)?;
 
-    let roots = archive_link_roots(&request);
+    let entry_root = (!(request.shared || request.options.bundle || request.relocatable))
+        .then(|| format!("_{}", request.entry));
+    let roots = archive_link_roots(
+        entry_root.as_deref(),
+        request.entry,
+        request.init,
+        &request.options.aliases,
+    );
     extract_archive_members(
         &mut state.objects,
         state.archive_members,
@@ -604,7 +617,7 @@ fn run_lto<'link>(
     }
 
     let preserve = lto_preserve_set(state, request, &lto)?;
-    let object = lto.compile(&state.bitcode, &preserve)?;
+    let object = lto.compile(&state.bitcode, preserve.iter())?;
     let generated = storage.retain(object).as_slice();
     state
         .objects
@@ -621,37 +634,33 @@ fn select_bitcode_archive_members(
     if state.bitcode_members.is_empty() {
         return Ok(());
     }
-    let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = state
-        .objects
-        .iter()
-        .flat_map(|object| {
-            object
-                .symbols
-                .iter()
-                .filter(|symbol| {
-                    !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
-                })
-                .map(|symbol| object.sym_name(symbol).to_vec())
-        })
-        .collect();
-    if let Some(init) = request.init {
-        wanted.insert(init.as_bytes().to_vec());
+    let mut names = NameTable::default();
+    let mut wanted = rustc_hash::FxHashSet::default();
+    for object in &state.objects {
+        for symbol in &object.symbols {
+            if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common() {
+                wanted.insert(names.intern(object.sym_name(symbol)));
+            }
+        }
     }
-    wanted.extend(
-        request
-            .options
-            .aliases
-            .iter()
-            .map(|(real, _)| real.as_bytes().to_vec()),
-    );
+    if let Some(init) = request.init {
+        wanted.insert(names.intern(init.as_bytes()));
+    }
+    for (real, _) in &request.options.aliases {
+        wanted.insert(names.intern(real.as_bytes()));
+    }
     for module in &state.bitcode {
-        wanted.extend(lto.module_symbols(module)?.undefined);
+        lto.visit_module_symbols(module, |kind, name| {
+            if kind == bald_macho_lto::ModuleSymbolKind::Undefined {
+                wanted.insert(names.intern(name));
+            }
+        })?;
     }
 
-    let symbols: Vec<bald_macho_lto::ModuleSymbols> = state
+    let symbols: Vec<LtoModuleSymbols> = state
         .bitcode_members
         .iter()
-        .map(|(_, module)| lto.module_symbols(module))
+        .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
         .collect::<Result<_>>()?;
     let mut selected = vec![false; state.bitcode_members.len()];
     loop {
@@ -662,7 +671,7 @@ fn select_bitcode_archive_members(
             }
             selected[index] = true;
             progress = true;
-            wanted.extend(symbols.undefined.iter().cloned());
+            wanted.extend(symbols.undefined.iter().copied());
         }
         if !progress {
             break;
@@ -676,59 +685,95 @@ fn select_bitcode_archive_members(
     Ok(())
 }
 
+struct LtoPreserveSet {
+    names: NameTable,
+    ids: Vec<NameId>,
+}
+
+impl LtoPreserveSet {
+    fn iter(&self) -> impl Iterator<Item = &[u8]> {
+        self.ids.iter().map(|&id| self.names.get(id))
+    }
+}
+
+#[derive(Default)]
+struct LtoModuleSymbols {
+    defined: Vec<NameId>,
+    undefined: Vec<NameId>,
+}
+
+fn intern_lto_module_symbols(
+    names: &mut NameTable,
+    lto: &bald_macho_lto::Session,
+    module: &[u8],
+) -> Result<LtoModuleSymbols> {
+    let mut symbols = LtoModuleSymbols::default();
+    lto.visit_module_symbols(module, |kind, name| {
+        let name = names.intern(name);
+        match kind {
+            bald_macho_lto::ModuleSymbolKind::Defined => symbols.defined.push(name),
+            bald_macho_lto::ModuleSymbolKind::Undefined => symbols.undefined.push(name),
+        }
+    })?;
+    Ok(symbols)
+}
+
 fn lto_preserve_set(
     state: &LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
     lto: &bald_macho_lto::Session,
-) -> Result<Vec<Vec<u8>>> {
-    let mut preserve: Vec<Vec<u8>> = state
-        .objects
-        .iter()
-        .flat_map(|object| {
-            object
-                .symbols
-                .iter()
-                .filter(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.is_undef())
-                .map(|symbol| object.sym_name(symbol).to_vec())
-        })
-        .collect();
-    preserve.push(format!("_{}", request.entry).into_bytes());
-    preserve.push(b"_main".to_vec());
-    if let Some(init) = request.init {
-        preserve.push(init.as_bytes().to_vec());
-    }
-    preserve.extend(
-        request
-            .options
-            .aliases
-            .iter()
-            .map(|(real, _)| real.as_bytes().to_vec()),
-    );
-    if request.shared {
-        for module in &state.bitcode {
-            preserve.extend(lto.module_defined_symbols(module)?);
+) -> Result<LtoPreserveSet> {
+    let mut names = NameTable::default();
+    let mut preserve = Vec::new();
+    for object in &state.objects {
+        for symbol in &object.symbols {
+            if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
+                preserve.push(names.intern(object.sym_name(symbol)));
+            }
         }
     }
-    preserve.sort_unstable();
+    preserve.push(names.intern(format!("_{}", request.entry).as_bytes()));
+    preserve.push(names.intern(b"_main"));
+    if let Some(init) = request.init {
+        preserve.push(names.intern(init.as_bytes()));
+    }
+    for (real, _) in &request.options.aliases {
+        preserve.push(names.intern(real.as_bytes()));
+    }
+    if request.shared {
+        for module in &state.bitcode {
+            lto.visit_module_symbols(module, |kind, name| {
+                if kind == bald_macho_lto::ModuleSymbolKind::Defined {
+                    preserve.push(names.intern(name));
+                }
+            })?;
+        }
+    }
+    preserve.sort_unstable_by(|&left, &right| names.get(left).cmp(names.get(right)));
     preserve.dedup();
-    Ok(preserve)
+    Ok(LtoPreserveSet {
+        names,
+        ids: preserve,
+    })
 }
 
-fn archive_link_roots(request: &LoadRequest<'_, '_>) -> Vec<String> {
-    let mut roots = if request.shared || request.options.bundle || request.relocatable {
-        Vec::new()
-    } else {
-        vec![
-            format!("_{}", request.entry),
-            "_main".to_string(),
-            request.entry.to_string(),
-            "main".to_string(),
-        ]
-    };
-    if let Some(init) = request.init {
-        roots.push(init.to_string());
+fn archive_link_roots<'a>(
+    prefixed_entry: Option<&'a str>,
+    entry: &'a str,
+    init: Option<&'a str>,
+    aliases: &'a [(String, String)],
+) -> Vec<&'a [u8]> {
+    let mut roots = Vec::new();
+    if let Some(prefixed_entry) = prefixed_entry {
+        roots.extend([
+            prefixed_entry.as_bytes(),
+            b"_main".as_slice(),
+            entry.as_bytes(),
+            b"main".as_slice(),
+        ]);
     }
-    roots.extend(request.options.aliases.iter().map(|(real, _)| real.clone()));
+    roots.extend(init.map(str::as_bytes));
+    roots.extend(aliases.iter().map(|(real, _)| real.as_bytes()));
     roots
 }
 

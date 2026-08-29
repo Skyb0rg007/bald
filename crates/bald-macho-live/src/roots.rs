@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 pub fn collect(
     objects: &[MachoObject],
-    candidates: &[Vec<u8>],
+    candidates: &[&[u8]],
     keep_all_globals: bool,
     definitions: &FxHashMap<&[u8], Vec<AtomId>>,
 ) -> Vec<AtomId> {
@@ -32,7 +32,7 @@ pub fn collect(
         }
     }
     for candidate in candidates {
-        if let Some(atoms) = definitions.get(candidate.as_slice()) {
+        if let Some(atoms) = definitions.get(*candidate) {
             roots.extend(atoms.iter().copied());
         }
     }

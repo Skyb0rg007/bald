@@ -1657,6 +1657,7 @@ dependencies = [
  "bald-macho-fat",
  "bald-macho-input",
  "bald-macho-lto",
+ "bald-macho-names",
  "rayon",
  "rustc-hash",
 ]

@@ -31,23 +31,17 @@ pub fn plan(opts: AtomOptions<'_>, objects: &mut [MachoObject], dylib: bool) -> 
         }
     }
     let live = opts.dead_strip.then(|| {
-        let mut roots: Vec<Vec<u8>> = [
-            format!("_{}", opts.entry),
-            "_main".to_string(),
-            opts.entry.to_string(),
-            "main".to_string(),
-        ]
-        .iter()
-        .map(|name| name.as_bytes().to_vec())
-        .collect();
+        let prefixed_entry = format!("_{}", opts.entry);
+        let mut roots: Vec<&[u8]> = vec![
+            prefixed_entry.as_bytes(),
+            b"_main",
+            opts.entry.as_bytes(),
+            b"main",
+        ];
         if let Some(init) = opts.init {
-            roots.push(init.as_bytes().to_vec());
+            roots.push(init.as_bytes());
         }
-        roots.extend(
-            opts.aliases
-                .iter()
-                .map(|(real, _)| real.as_bytes().to_vec()),
-        );
+        roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
         bald_macho_live::compute(objects, &roots, dylib)
     });
     if let Some(live) = &live {
