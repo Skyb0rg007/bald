@@ -349,10 +349,10 @@ pub struct ElfArgs {
     /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
     /// library path.
     pub script_sections: Option<std::sync::Arc<bald_script_sections::Sections>>,
-    /// `OUTPUT_FORMAT(...)` from a `-T` script: the target it was written
-    /// for. Checked against the architecture the objects turn out to be,
-    /// so a script for another machine is refused rather than half-applied.
-    pub script_format: Option<String>,
+    /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)` constraints from every
+    /// `-T` script. Each is checked against the architecture the objects turn
+    /// out to be, so a later script cannot silently weaken an earlier one.
+    pub script_targets: Vec<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
     /// `--why-live=<glob>`: for each matching symbol that survived

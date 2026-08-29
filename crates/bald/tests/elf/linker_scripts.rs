@@ -632,6 +632,14 @@ fn linker_script_errors_name_what_they_cannot_do() {
         ),
         ("SECTIONS { .t : { *(.text) }", "unterminated"),
         ("MEMORY { r : ORIGIN = 0 }", "LENGTH"),
+        (
+            "MEMORY { r (rz) : ORIGIN = 0, LENGTH = 1K }",
+            "unknown MEMORY attribute `z`",
+        ),
+        (
+            "TARGET(binary) INPUT(payload.bin)",
+            "TARGET is not implemented",
+        ),
         ("SECTIONS { . = DATA_SEGMENT_ALIGN(1); }", "expected `,`"),
         ("frobnicate { }", "unknown script command"),
     ] {
@@ -679,6 +687,11 @@ fn linker_script_layout_errors_name_the_script_construct() {
              SECTIONS { .text : { *(.text) } > flash }",
             "memory region `flash` LENGTH",
         ),
+        (
+            "MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 64K }\n\
+             SECTIONS { .text : { *(.text) } .data : { LONG(1) } }",
+            "no memory region specified for loadable section `.data`",
+        ),
         ("SECTIONS { .t : { *(.text) } :nosuchphdr }", "nosuchphdr"),
         (
             "SECTIONS { .extra 0x50000 : { *(.rodata) } } INSERT AFTER .data;",
@@ -694,6 +707,73 @@ fn linker_script_layout_errors_name_the_script_construct() {
             err.contains(needle),
             "`{script}`\nwanted `{needle}`, got: {err}"
         );
+    }
+}
+
+#[test]
+fn memory_attributes_place_unassigned_output_sections() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "regions.s",
+        ".text\n.globl _start\n_start:\n ret\n\
+         .section .rodata,\"a\"\n.quad 0x1111\n\
+         .data\n.quad 0x2222\n\
+         .bss\n.zero 32\n",
+        &[],
+    );
+    let script = t.path("regions.ld");
+    std::fs::write(
+        &script,
+        "MEMORY {
+           rom (rx)  : ORIGIN = 0x10000, LENGTH = 64K
+           ram (w!x) : ORIGIN = 0x30000, LENGTH = 64K
+         }
+         SECTIONS { .text : { *(.text) } }
+        ",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let sections = section_table(&exe);
+    let address = |name: &str| {
+        sections
+            .iter()
+            .find(|section| section.0 == name)
+            .unwrap_or_else(|| panic!("missing {name}: {sections:?}"))
+            .1
+    };
+    assert!((0x10000..0x20000).contains(&address(".text")));
+    assert!((0x10000..0x20000).contains(&address(".rodata")));
+    assert!((0x30000..0x40000).contains(&address(".data")));
+    assert!((0x30000..0x40000).contains(&address(".bss")));
+
+    if let Some(ld) = system_ld() {
+        let reference = t.path("regions-gnu");
+        let output = Command::new(ld)
+            .arg("-o")
+            .arg(&reference)
+            .arg("-T")
+            .arg(&script)
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "GNU ld rejected the comparison script: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let reference_sections = section_table(&reference);
+        for name in [".text", ".rodata", ".data", ".bss"] {
+            let expected = reference_sections
+                .iter()
+                .find(|section| section.0 == name)
+                .unwrap_or_else(|| panic!("GNU ld omitted {name}: {reference_sections:?}"))
+                .1;
+            assert_eq!(address(name), expected, "{name} MEMORY placement");
+        }
     }
 }
 
@@ -888,7 +968,7 @@ fn linker_script_top_level_commands_are_applied() {
     std::fs::write(
         &script,
         format!(
-            "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT(\"{}\")\nSTARTUP({})\nEXTERN(_start)\n\
+            "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT_ARCH(i386:x86-64)\nOUTPUT(\"{}\")\nSTARTUP({})\nEXTERN(_start)\n\
              SECTIONS {{\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : {{ *(.text) }}\n\
              .rodata : {{ *(.rodata) }}\n  .data : {{ *(.data) }}\n  .bss : {{ *(.bss) }}\n}}\n",
             out.display(),
@@ -913,7 +993,7 @@ fn linker_script_top_level_commands_are_applied() {
     let wrong = t.path("wrong.ld");
     std::fs::write(
         &wrong,
-        "OUTPUT_FORMAT(\"elf64-littleaarch64\")\nSECTIONS { .text : { *(.text) } }\n",
+        "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT_ARCH(aarch64)\nSECTIONS { .text : { *(.text) } }\n",
     )
     .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_bald"))

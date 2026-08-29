@@ -509,6 +509,11 @@ fn link<'arg: 'link, 'link>(
         common: &args.common,
         elf: &args.elf,
     };
+    if !args.elf.script_targets.is_empty() && input_format != InputFormat::Elf {
+        anyhow::bail!(
+            "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
+        );
+    }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
     // deferred pool has to be entered before handing either one off.
     // A SECTIONS command is an ELF layout: the Mach-O and PE backends have

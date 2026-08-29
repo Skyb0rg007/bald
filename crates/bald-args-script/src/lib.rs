@@ -57,7 +57,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
-    pub format: &'a mut Option<String>,
+    pub targets: &'a mut Vec<String>,
     pub output: &'a mut Option<String>,
     pub startup: &'a mut Option<String>,
     pub externs: &'a mut Vec<String>,
@@ -179,9 +179,7 @@ pub fn load_linker_script(
     for dir in script.search_dirs {
         state.lib_dirs.push(PathBuf::from(dir));
     }
-    if let Some(f) = script.output_format {
-        state.format.get_or_insert(f);
-    }
+    state.targets.extend(script.target_constraints);
     if let Some(o) = script.output {
         state.output.get_or_insert(o);
     }

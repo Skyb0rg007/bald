@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use anyhow::{Result, bail};
-use bald_elf::{SHF_TLS, SHT_NOBITS};
+use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_order::align_up;
 use bald_layout_script_output::{match_cmd, region_fits};
@@ -211,22 +211,42 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let vma_region;
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
         {
-            if let Some(address) = &output.addr {
+            let fixed_address = output.has_fixed_addr();
+            let explicit_region = output
+                .region
+                .as_deref()
+                .map(|name| region_index(script, &self.regions, name))
+                .transpose()?;
+            let implicit_region = if explicit_region.is_none() && !fixed_address {
+                self.implicit_region(section)?
+            } else {
+                None
+            };
+            if explicit_region.is_none()
+                && implicit_region.is_none()
+                && !fixed_address
+                && !(output.overlay.is_some() && self.overlay.group == output.overlay)
+                && script.has_implicit_regions()
+                && self.outsecs[section].flags & SHF_ALLOC != 0
+            {
+                self.no_implicit_region(section)?;
+            }
+            if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
                 self.dot = self.eval(address, self.dot)?;
-                vma_region = output
-                    .region
-                    .as_deref()
-                    .map(|name| region_index(script, &self.regions, name))
-                    .transpose()?;
+                vma_region = explicit_region;
             } else if output.overlay.is_some() && self.overlay.group == output.overlay {
                 self.dot = self.overlay.vma;
                 vma_region = None;
-            } else if let Some(name) = &output.region {
-                let index = region_index(script, &self.regions, name)?;
+            } else if let Some(index) = explicit_region.or(implicit_region) {
                 self.dot = self.regions[index].cursor;
                 vma_region = Some(index);
             } else {
                 vma_region = self.current_region;
+            }
+            // `.name ALIGN(n) :` is an alignment relative to the selected
+            // region's cursor, not a fixed address that bypasses MEMORY.
+            if !fixed_address && let Some(address) = &output.addr {
+                self.dot = self.eval(address, self.dot)?;
             }
             for expression in output.alignments() {
                 declared_align = declared_align.max(self.eval(expression, self.dot)?.max(1));
@@ -234,12 +254,45 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             align = align.max(declared_align);
             self.outsecs[section].align = align;
         } else {
-            vma_region = self.current_region;
+            let implicit_region = self.implicit_region(section)?;
+            if implicit_region.is_none()
+                && script.has_implicit_regions()
+                && self.outsecs[section].flags & SHF_ALLOC != 0
+            {
+                self.no_implicit_region(section)?;
+            }
+            vma_region = implicit_region.or(self.current_region);
+            if let Some(index) = vma_region {
+                self.dot = self.regions[index].cursor;
+            }
         }
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;
         self.placed[section] = true;
         Ok((declared_align, vma_region))
+    }
+
+    fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
+        let output = &self.outsecs[section];
+        if output.flags & SHF_ALLOC == 0 {
+            return Ok(None);
+        }
+        let Some(name) = self.inputs.layout.sections.implicit_region(
+            output.flags & SHF_WRITE != 0,
+            true,
+            output.flags & SHF_EXECINSTR != 0,
+            output.sh_type != SHT_NOBITS,
+        ) else {
+            return Ok(None);
+        };
+        region_index(self.inputs.layout.sections, &self.regions, name).map(Some)
+    }
+
+    fn no_implicit_region(&self, section: usize) -> Result<()> {
+        anyhow::bail!(
+            "linker script: no memory region specified for loadable section `{}`",
+            String::from_utf8_lossy(&self.outsecs[section].name)
+        )
     }
 
     fn replay_body(&mut self, section: usize) -> Result<()> {

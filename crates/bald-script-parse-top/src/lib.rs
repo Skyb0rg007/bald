@@ -1,7 +1,9 @@
 use bald_script_expr::{Assign, BinOp, Expr};
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, phdr_type};
-use bald_script_sections::{Command, Insert, MemoryRegion, OutputSection, PhdrDecl, SecCommand};
+use bald_script_sections::{
+    Command, Insert, MemoryAttributes, MemoryRegion, OutputSection, PhdrDecl, SecCommand,
+};
 use bald_script_types::{NoCrossRefs, ScriptInput};
 
 pub trait TopParser {
@@ -71,9 +73,20 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.inhibit_common = true;
                     self.eat(";");
                 }
-                // Informational: the architecture comes from the objects,
-                // and a mismatch shows up there.
-                "OUTPUT_ARCH" | "TARGET" => self.skip_parens()?,
+                // The architecture still comes from the objects, but the
+                // script's declaration constrains it. Applying a script for
+                // another target is a semantic error, not information to
+                // discard.
+                "OUTPUT_ARCH" => parse_output_arch(self, acc)?,
+                // TARGET changes how subsequent script inputs are decoded.
+                // Bald cannot scope that policy to a script yet, so accepting
+                // it would silently read a different input language.
+                "TARGET" => {
+                    return Err(
+                        "TARGET is not implemented: it changes the input format of following linker-script files"
+                            .to_string(),
+                    );
+                }
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
                     parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?
                 }
@@ -590,17 +603,38 @@ fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>, String> {
 
 // The output format the script expects. bald takes the real one from the
 // input objects, but the caller uses the first spelling to reject a script
-// written for another target. The remaining alternatives are accepted and
-// ignored, matching the previous top-level parser behavior.
+// written for another target. The remaining alternatives select the same
+// architecture for other endiannesses, which bald does not target.
 fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
     parser.expect("(")?;
     let first = parser.word()?;
-    acc.script.output_format.get_or_insert(first);
+    acc.script.target_constraints.push(first);
     while !parser.eat(")") {
         if !parser.eat(",") {
             parser.word()?;
         }
     }
+    Ok(())
+}
+
+fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    parser.expect("(")?;
+    parser.skip_ws();
+    let start = parser.pos;
+    while parser.pos < parser.src.len() && parser.src[parser.pos] != b')' {
+        parser.pos += 1;
+    }
+    if parser.pos == parser.src.len() {
+        return Err("unterminated OUTPUT_ARCH".to_string());
+    }
+    let value = String::from_utf8_lossy(&parser.src[start..parser.pos])
+        .trim()
+        .to_string();
+    parser.expect(")")?;
+    if value.is_empty() {
+        return Err("OUTPUT_ARCH requires an architecture".to_string());
+    }
+    acc.script.target_constraints.push(value);
     Ok(())
 }
 
@@ -649,17 +683,31 @@ fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
             continue;
         }
         let name = parser.word()?;
-        // Region attributes only steer orphan sections into regions, which
-        // bald places by its own rules; read and drop them.
-        if parser.peek() == Some(b'(') {
-            parser.skip_parens()?;
-        }
+        let attributes = if parser.peek() == Some(b'(') {
+            Some(parse_memory_attributes(parser)?)
+        } else {
+            None
+        };
         parser.expect(":")?;
-        acc.regions.push(parse_memory_region(parser, name)?);
+        acc.regions
+            .push(parse_memory_region(parser, name, attributes)?);
     }
 }
 
-fn parse_memory_region(parser: &mut Parser<'_>, name: String) -> Result<MemoryRegion, String> {
+fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes, String> {
+    parser.expect("(")?;
+    let mut text = String::new();
+    while !parser.eat(")") {
+        text.push_str(&parser.word()?);
+    }
+    MemoryAttributes::parse(&text)
+}
+
+fn parse_memory_region(
+    parser: &mut Parser<'_>,
+    name: String,
+    attributes: Option<MemoryAttributes>,
+) -> Result<MemoryRegion, String> {
     let mut origin = None;
     let mut length = None;
     loop {
@@ -691,6 +739,7 @@ fn parse_memory_region(parser: &mut Parser<'_>, name: String) -> Result<MemoryRe
     };
     Ok(MemoryRegion {
         name,
+        attributes,
         origin,
         length,
     })

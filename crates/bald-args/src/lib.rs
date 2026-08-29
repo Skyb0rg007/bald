@@ -414,7 +414,7 @@ fn build_elf_args(
     } = diagnostics;
     let ScriptState {
         script_sections,
-        script_format,
+        script_targets,
         startup_file: _,
         output_from_script: _,
         script_entry: _,
@@ -511,7 +511,7 @@ fn build_elf_args(
         print_map,
         max_page_size: z.max_page_size,
         script_sections: script_sections.map(std::sync::Arc::new),
-        script_format,
+        script_targets,
         force_common,
         unique_orphans,
         relax,

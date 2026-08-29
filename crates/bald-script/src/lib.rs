@@ -302,6 +302,14 @@ mod tests {
                 "INSERT",
             ),
             ("MEMORY { ram : ORIGIN = 0 }", "LENGTH"),
+            (
+                "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",
+                "unknown MEMORY attribute `z`",
+            ),
+            (
+                "TARGET(binary) INPUT(payload.bin)",
+                "TARGET is not implemented",
+            ),
             ("SECTIONS { .t : { *(.text) }", "unterminated"),
             ("frobnicate { }", "unknown script command"),
         ] {
@@ -430,11 +438,34 @@ mod tests {
         let sec = s.sections.unwrap();
         assert_eq!(sec.regions().len(), 2);
         assert_eq!(sec.regions()[1].name, "ram");
+        // Unassigned executable/read-only sections select the first `rx`
+        // region; writable initialized and NOBITS sections skip it and select
+        // `rwx`. These filters used to be parsed and discarded.
+        assert_eq!(sec.implicit_region(false, true, true, true), Some("flash"));
+        assert_eq!(sec.implicit_region(false, true, false, true), Some("flash"));
+        assert_eq!(sec.implicit_region(true, true, false, true), Some("ram"));
+        assert_eq!(sec.implicit_region(true, true, false, false), Some("ram"));
         let data = sec.output(b".data").unwrap();
         assert_eq!(data.region.as_deref(), Some("ram"));
         assert_eq!(data.lma_region.as_deref(), Some("flash"));
         assert_eq!(sec.output(b".fixed").unwrap().at, Some(Expr::Num(0x1000)));
         assert!(sec.output(b".bss").unwrap().noload);
+    }
+
+    #[test]
+    fn negated_memory_attributes_exclude_executable_sections() {
+        let s = parse(
+            "MEMORY {
+               ram (w!x) : ORIGIN = 0x20000, LENGTH = 64K
+               rom (rx)  : ORIGIN = 0x10000, LENGTH = 64K
+             }
+             SECTIONS { .text : { *(.text) } }",
+        );
+        let sec = s.sections.unwrap();
+        assert_eq!(sec.implicit_region(false, true, true, true), Some("rom"));
+        assert_eq!(sec.implicit_region(true, true, false, true), Some("ram"));
+        assert_eq!(sec.implicit_region(true, true, false, false), Some("ram"));
+        assert_eq!(sec.implicit_region(true, true, true, true), Some("rom"));
     }
 
     #[test]

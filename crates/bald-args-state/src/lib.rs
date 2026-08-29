@@ -205,7 +205,7 @@ pub struct DiagnosticsState {
 #[derive(Default)]
 pub struct ScriptState {
     pub script_sections: Option<bald_script_sections::Sections>,
-    pub script_format: Option<String>,
+    pub script_targets: Vec<String>,
     pub startup_file: Option<String>,
     pub output_from_script: Option<String>,
     pub script_entry: Option<String>,

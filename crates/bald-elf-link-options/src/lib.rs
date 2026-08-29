@@ -66,18 +66,19 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             arch
         );
     }
-    // A script's OUTPUT_FORMAT names the target it was written for. bald
-    // takes the real one from the objects, so a mismatch means the script
-    // belongs to another link — and applying its addresses anyway would
-    // produce an image nobody asked for.
-    if let Some(want) = &args.script_format {
+    // A script's OUTPUT_FORMAT/OUTPUT_ARCH names the target it was written
+    // for. bald takes the real one from the objects, so every declaration
+    // must agree; a later included script cannot erase an earlier mismatch.
+    for want in &args.script_targets {
         let ok = match arch {
             bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
             bald_elf::Arch::Riscv64 => want.contains("riscv"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
-            bald_elf::Arch::X86 => want.contains("i386"),
+            bald_elf::Arch::X86 => {
+                want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
+            }
         };
         if !ok {
             anyhow::bail!("the linker script is written for {want}, but this link is {arch:?}");

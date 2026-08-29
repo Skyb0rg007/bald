@@ -24,8 +24,10 @@ pub type IncludeLoader<'a> = dyn Fn(&str) -> Result<String, String> + 'a;
 pub struct Script {
     /// `ENTRY(symbol)`.
     pub entry: Option<String>,
-    /// `OUTPUT_FORMAT(...)`: the format the script was written for.
-    pub output_format: Option<String>,
+    /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)`: target constraints the
+    /// eventual input architecture must satisfy. Keep every declaration — a
+    /// later included script cannot silently weaken an earlier constraint.
+    pub target_constraints: Vec<String>,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<String>,
     /// `STARTUP(file)`: an input file, placed before every other.
