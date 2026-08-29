@@ -13,7 +13,7 @@ use bald_macho::{
     to_name16,
 };
 use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, align_up};
-use bald_macho_ids::OutputSectionId;
+use bald_macho_ids::{InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 
 /// One merged output section.
@@ -189,7 +189,7 @@ pub fn append_debug_map(
         // function needs its SIZE too, as a second N_FUN with an empty name.
         // After atom splitting the atom IS the section, so its size is the
         // function's — no gap-to-the-next-symbol guess needed.
-        let mut by_sect: FxHashMap<usize, Vec<(u64, usize)>> = FxHashMap::default();
+        let mut by_sect: FxHashMap<InputSectionId, Vec<(u64, usize)>> = FxHashMap::default();
         for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
@@ -199,17 +199,18 @@ pub fn append_debug_map(
                 continue;
             }
             by_sect
-                .entry(obj.sym_sect[syi] as usize)
+                .entry(obj.sym_sect[syi])
                 .or_default()
                 .push((sym.n_value, syi));
         }
-        let mut sects: Vec<usize> = by_sect.keys().copied().collect();
+        let mut sects: Vec<InputSectionId> = by_sect.keys().copied().collect();
         sects.sort_unstable();
-        for si in sects {
+        for section_id in sects {
+            let si = section_id.index();
             let Some(in_sec) = obj.sections.get(si) else {
                 continue;
             };
-            let mut group = by_sect.remove(&si).unwrap_or_default();
+            let mut group = by_sect.remove(&section_id).unwrap_or_default();
             group.sort_unstable();
             let is_code = in_sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
             for (k, &(value, syi)) in group.iter().enumerate() {

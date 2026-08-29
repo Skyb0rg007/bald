@@ -257,7 +257,8 @@ impl<'data> SymtabBuilder<'data> {
             n_value: 0,
         });
 
-        let mut symbols_by_section: FxHashMap<usize, Vec<(u64, usize)>> = FxHashMap::default();
+        let mut symbols_by_section: FxHashMap<InputSectionId, Vec<(u64, usize)>> =
+            FxHashMap::default();
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
                 continue;
@@ -267,12 +268,12 @@ impl<'data> SymtabBuilder<'data> {
                 continue;
             }
             symbols_by_section
-                .entry(object.sym_sect[symbol_index] as usize)
+                .entry(object.sym_sect[symbol_index])
                 .or_default()
                 .push((symbol.n_value, symbol_index));
         }
 
-        let mut sections: Vec<usize> = symbols_by_section.keys().copied().collect();
+        let mut sections: Vec<InputSectionId> = symbols_by_section.keys().copied().collect();
         sections.sort_unstable();
         for section_index in sections {
             let symbols = symbols_by_section
@@ -289,9 +290,10 @@ impl<'data> SymtabBuilder<'data> {
         input: &SymtabInputs<'data>,
         object_index: usize,
         object: &'data MachoObject,
-        section_index: usize,
+        section_id: InputSectionId,
         mut symbols: Vec<(u64, usize)>,
     ) -> Result<()> {
+        let section_index = section_id.index();
         let Some(input_section) = object.sections.get(section_index) else {
             return Ok(());
         };
@@ -337,7 +339,8 @@ impl<'data> SymtabBuilder<'data> {
                 if (symbol.is_ext() && is_exported(input, name)) || is_temporary_name(name) {
                     continue;
                 }
-                let section_index = object.sym_sect[symbol_index] as usize;
+                let section_id = object.sym_sect[symbol_index];
+                let section_index = section_id.index();
                 let Some(placement) = input
                     .placements
                     .get(AtomId::from_indices(object_index, section_index))
@@ -365,7 +368,8 @@ impl<'data> SymtabBuilder<'data> {
                 if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
                     continue;
                 }
-                let section_index = object.sym_sect[symbol_index] as usize;
+                let section_id = object.sym_sect[symbol_index];
+                let section_index = section_id.index();
                 if symbol.is_weak_def()
                     && !matches!(
                         input
@@ -375,7 +379,7 @@ impl<'data> SymtabBuilder<'data> {
                                 .get(InputSymbolId::from_indices(object_index, symbol_index))),
                         Some(&Def::Section { obj, sect, value })
                             if obj == ObjectId::from_usize(object_index)
-                                && sect == InputSectionId::from_usize(section_index)
+                                && sect == section_id
                                 && value == symbol.n_value
                     )
                 {

@@ -72,12 +72,9 @@ fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
     }
     let sym = obj.symbols.get(r.symbolnum() as usize)?;
     if sym.is_defined_sect() {
-        let si = *obj.sym_sect.get(r.symbolnum() as usize)? as usize;
-        let sec = obj.sections.get(si)?;
-        Some(Target::Local(
-            InputSectionId::from_usize(si),
-            sym.n_value.saturating_sub(sec.addr),
-        ))
+        let section = *obj.sym_sect.get(r.symbolnum() as usize)?;
+        let sec = obj.sections.get(section.index())?;
+        Some(Target::Local(section, sym.n_value.saturating_sub(sec.addr)))
     } else {
         Some(Target::Name(hash_bytes(
             0xcbf2_9ce4_8422_2325,
@@ -315,7 +312,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             let Some(&ts) = obj.sym_sect.get(symnum) else {
                 return true;
             };
-            is_live(AtomId::from_indices(oi, ts as usize))
+            is_live(AtomId::from_indices(oi, ts.index()))
         };
         let bytes: Vec<u8> = {
             let sec = &obj.sections[si];

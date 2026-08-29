@@ -1,7 +1,7 @@
 //! Mach-O atom splitting and ICF mode types.
 
 use bald_macho::{ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, S_ATTR_PURE_INSTRUCTIONS};
-use bald_macho_ids::AtomId;
+use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 
@@ -142,7 +142,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
             }
-            let si = obj.sym_sect[syi] as usize;
+            let si = obj.sym_sect[syi].index();
             let Some(sec) = old.get(si) else { continue };
             if !can_split(sec) || keep_whole[si] {
                 continue;
@@ -324,7 +324,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
             }
-            let si = obj.sym_sect[syi] as usize;
+            let si = obj.sym_sect[syi].index();
             let Some(ps) = pieces.get(si) else { continue };
             if ps.is_empty() {
                 continue;
@@ -339,7 +339,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 .or_else(|| ps.last())
                 .map(|&(_, _, i)| i)
                 .unwrap_or(0);
-            obj.sym_sect[syi] = idx as u32;
+            obj.sym_sect[syi] = InputSectionId::from_usize(idx);
         }
         obj.sections = new_secs;
     }

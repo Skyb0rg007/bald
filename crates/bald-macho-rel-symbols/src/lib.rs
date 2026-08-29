@@ -187,7 +187,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
 
     // Where a defined symbol lands: its output section number and value.
     let located = |oi: usize, si: usize, sym: &Nlist64| -> Option<(u8, u64)> {
-        let isect = *objects[oi].sym_sect.get(si)? as usize;
+        let isect = objects[oi].sym_sect.get(si)?.index();
         let sec = objects[oi].sections.get(isect)?;
         let (idx, off) = (*place[oi].get(isect)?)?;
         // The symbol's offset inside its input section, which the assembler

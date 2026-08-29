@@ -25,9 +25,9 @@ pub fn collect(
             }
             let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
             let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
-            let section = object.sym_sect[symbol_index] as usize;
-            if (pinned || exported) && section < object.sections.len() {
-                roots.push(AtomId::from_indices(object_index, section));
+            let section = object.sym_sect[symbol_index];
+            if (pinned || exported) && section.index() < object.sections.len() {
+                roots.push(AtomId::from_indices(object_index, section.index()));
             }
         }
     }

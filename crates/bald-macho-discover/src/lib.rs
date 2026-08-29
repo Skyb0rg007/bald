@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
 use bald_macho_core::{Arch, Def, ImportRef, import_ref_kind, is_tlvp_reloc};
-use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId};
+use bald_macho_ids::{AtomId, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 
@@ -233,7 +233,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 }
                 let def = sym.is_defined_sect().then(|| Def::Section {
                     obj: ObjectId::from_usize(oi),
-                    sect: InputSectionId::from_usize(obj.sym_sect[r.symbolnum() as usize] as usize),
+                    sect: obj.sym_sect[r.symbolnum() as usize],
                     value: sym.n_value,
                 });
                 match local_got_idx.get(&name) {
@@ -284,10 +284,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     if !sym.is_defined_sect() {
                         return true;
                     }
-                    obj.sym_sect
-                        .get(r.symbolnum() as usize)
-                        .copied()
-                        .unwrap_or(0) as usize
+                    let Some(section) = obj.sym_sect.get(r.symbolnum() as usize) else {
+                        return true;
+                    };
+                    section.index()
                 } else {
                     match (r.symbolnum() as usize).checked_sub(1) {
                         Some(v) => v,
@@ -345,9 +345,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                             local_got_names.push(name);
                             local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
                                 obj: ObjectId::from_usize(oi),
-                                sect: InputSectionId::from_usize(
-                                    obj.sym_sect[r.symbolnum() as usize] as usize,
-                                ),
+                                sect: obj.sym_sect[r.symbolnum() as usize],
                                 value: sym.n_value,
                             }));
                         }
@@ -382,9 +380,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                             .get(InputSymbolId::from_indices(oi, r.symbolnum() as usize));
                         let def = sym.is_defined_sect().then(|| Def::Section {
                             obj: ObjectId::from_usize(oi),
-                            sect: InputSectionId::from_usize(
-                                obj.sym_sect[r.symbolnum() as usize] as usize,
-                            ),
+                            sect: obj.sym_sect[r.symbolnum() as usize],
                             value: sym.n_value,
                         });
                         match tlvp_idx.get(&name) {

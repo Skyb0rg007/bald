@@ -18,12 +18,12 @@ pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
             if symbol.is_stab() || !symbol.is_defined_sect() {
                 continue;
             }
-            let section = object.sym_sect[symbol_index] as usize;
-            if section < object.sections.len() {
+            let section = object.sym_sect[symbol_index];
+            if section.index() < object.sections.len() {
                 definitions
                     .entry(object.sym_name(symbol))
                     .or_insert_with(Vec::new)
-                    .push(AtomId::from_indices(object_index, section));
+                    .push(AtomId::new(ObjectId::from_usize(object_index), section));
             }
         }
     }
@@ -105,12 +105,9 @@ fn add_section_dependencies(
             };
             if symbol.is_defined_sect()
                 && let Some(&section) = object.sym_sect.get(reloc.symbolnum() as usize)
-                && (section as usize) < object.sections.len()
+                && section.index() < object.sections.len()
             {
-                dependencies.push(AtomId::new(
-                    object_index,
-                    InputSectionId::from_usize(section as usize),
-                ));
+                dependencies.push(AtomId::new(object_index, section));
             }
             if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
                 dependencies.extend(atoms.iter().copied());

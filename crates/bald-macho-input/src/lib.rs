@@ -24,6 +24,7 @@ use bald_macho::{
     X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
 use bald_macho_fat::{fat_slice, is_fat};
+use bald_macho_ids::InputSectionId;
 
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object
 /// can point any load-command field anywhere, so every structured read from the
@@ -202,7 +203,7 @@ pub struct MachoObject<'link> {
     /// on-disk field cannot count that high — it would wrap and point symbols
     /// at unrelated atoms. This is the linker's own numbering, and the only
     /// one anything downstream should use.
-    pub sym_sect: Vec<u32>,
+    pub sym_sect: Vec<InputSectionId>,
     /// Symbol string table (the LC_SYMTAB stroff blob).
     pub strtab_off: usize,
     pub strtab_len: usize,
@@ -779,7 +780,7 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         optimization_hints,
         sym_sect: symbols
             .iter()
-            .map(|s| (s.n_sect as u32).saturating_sub(1))
+            .map(|symbol| InputSectionId::from_usize(usize::from(symbol.n_sect.saturating_sub(1))))
             .collect(),
         sections,
         symbols,

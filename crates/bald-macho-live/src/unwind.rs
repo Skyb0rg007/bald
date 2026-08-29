@@ -110,10 +110,7 @@ fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> 
         if !symbol.is_defined_sect() {
             return None;
         }
-        object
-            .sym_sect
-            .get(reloc.symbolnum() as usize)
-            .map(|&section| InputSectionId::from_usize(section as usize))
+        object.sym_sect.get(reloc.symbolnum() as usize).copied()
     } else {
         (reloc.symbolnum() as usize)
             .checked_sub(1)

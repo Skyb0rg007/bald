@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use bald_macho::N_WEAK_REF;
 use bald_macho_core::Def;
-use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId};
+use bald_macho_ids::{InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -71,7 +71,7 @@ fn defined_symbols(
             let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
             let definition = Def::Section {
                 obj: ObjectId::from_usize(object_index),
-                sect: InputSectionId::from_usize(object.sym_sect[symbol_index] as usize),
+                sect: object.sym_sect[symbol_index],
                 value: symbol.n_value,
             };
             match globals.get(&name) {

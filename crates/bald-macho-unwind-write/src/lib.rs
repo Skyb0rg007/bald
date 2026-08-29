@@ -35,9 +35,7 @@ impl CuResolver<'_> {
             if sym.is_defined_sect() {
                 let def = Def::Section {
                     obj: self.object_index,
-                    sect: InputSectionId::from_usize(
-                        usize::try_from(*obj.sym_sect.get(symbol)?).ok()?,
-                    ),
+                    sect: *obj.sym_sect.get(symbol)?,
                     value: sym.n_value,
                 };
                 final_addr(self.out_secs, self.placements, self.objects, def)

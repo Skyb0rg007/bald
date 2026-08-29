@@ -69,7 +69,7 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> Ragged
             if let Some(count) = object
                 .sym_sect
                 .get(symbol_index)
-                .and_then(|&section| definitions[object_index].get_mut(section as usize))
+                .and_then(|&section| definitions[object_index].get_mut(section.index()))
             {
                 *count += 1;
             }
@@ -81,7 +81,7 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> Ragged
         if let Some(count) = objects[object_index]
             .sym_sect
             .get(symbol_index)
-            .and_then(|&section| lost[object_index].get_mut(section as usize))
+            .and_then(|&section| lost[object_index].get_mut(section.index()))
         {
             *count += 1;
         }
@@ -200,7 +200,7 @@ fn drop_unreferenced_lsdas(
                         .symbols
                         .get(symbol)
                         .filter(|symbol| symbol.is_defined_sect())
-                        .and_then(|_| object.sym_sect.get(symbol).map(|&section| section as usize))
+                        .and_then(|_| object.sym_sect.get(symbol).map(|section| section.index()))
                 } else {
                     (relocation.symbolnum() as usize).checked_sub(1)
                 };
@@ -230,7 +230,10 @@ fn drop_unreferenced_lsdas(
                     !symbol.is_stab()
                         && symbol.is_ext()
                         && symbol.is_defined_sect()
-                        && object.sym_sect.get(symbol_index) == Some(&(section_index as u32))
+                        && object
+                            .sym_sect
+                            .get(symbol_index)
+                            .is_some_and(|section| section.index() == section_index)
                 });
             if !exported {
                 dropped[object_index][section_index] = true;

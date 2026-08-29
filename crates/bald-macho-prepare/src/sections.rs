@@ -1,6 +1,6 @@
 use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoPlacements, OutSec, Placement, align_up};
-use bald_macho_ids::{AtomId, OutputSectionId};
+use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
 use rustc_hash::FxHashMap;
@@ -101,19 +101,19 @@ fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<At
     let mut ranked = Vec::new();
     let mut rest = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
-        let mut best = FxHashMap::default();
+        let mut best: FxHashMap<InputSectionId, usize> = FxHashMap::default();
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
                 continue;
             }
             if let Some(&symbol_rank) = rank.get(object.sym_name(symbol)) {
-                let section = object.sym_sect[symbol_index] as usize;
+                let section = object.sym_sect[symbol_index];
                 let current = best.entry(section).or_insert(symbol_rank);
                 *current = (*current).min(symbol_rank);
             }
         }
         for section in 0..object.sections.len() {
-            match best.get(&section) {
+            match best.get(&InputSectionId::from_usize(section)) {
                 Some(&section_rank) => {
                     ranked.push((section_rank, AtomId::from_indices(object_index, section)))
                 }

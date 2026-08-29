@@ -86,7 +86,7 @@ pub fn reloc_target(
             }
             let def = Def::Section {
                 obj: oi,
-                sect: InputSectionId::from_usize(obj.sym_sect[r.symbolnum() as usize] as usize),
+                sect: obj.sym_sect[r.symbolnum() as usize],
                 value: sym.n_value,
             };
             return Ok(final_addr(out_secs, placements, objects, def));

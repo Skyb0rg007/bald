@@ -84,7 +84,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             if name.is_empty() || name.starts_with(b"l") || name.starts_with(b"L") {
                 continue;
             }
-            let isect = obj.sym_sect[syi] as usize;
+            let isect = obj.sym_sect[syi].index();
             let (Some(sec), Some(pl)) = (
                 obj.sections.get(isect),
                 placements.get(AtomId::from_indices(oi, isect)),

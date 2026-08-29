@@ -296,7 +296,7 @@ fn build_function_starts(
             if symbol.is_stab() || !symbol.is_defined_sect() {
                 continue;
             }
-            let section_index = object.sym_sect[symbol_index] as usize;
+            let section_index = object.sym_sect[symbol_index].index();
             let Some(placement) = placements.get(AtomId::from_indices(object_index, section_index))
             else {
                 continue;
@@ -348,7 +348,7 @@ fn collect_exports(input: &ExportInputs<'_>) -> Vec<Export> {
             {
                 continue;
             }
-            let section_index = object.sym_sect[symbol_index] as usize;
+            let section_index = object.sym_sect[symbol_index].index();
             let Some(placement) = placements.get(AtomId::from_indices(object_index, section_index))
             else {
                 continue;
