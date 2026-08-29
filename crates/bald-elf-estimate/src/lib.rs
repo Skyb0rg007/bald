@@ -1,5 +1,5 @@
 use bald_args_common::{Input, InputKind};
-use bald_pool as pool;
+use bald_pool_policy::PRODUCTION as POOL_POLICY;
 
 /// Rough total size of the link's inputs, for sizing the worker pool, or
 /// `None` when there are too many to price without paying for the stats.
@@ -57,8 +57,10 @@ pub fn archive_rescue_estimate(
 
     // The rescue sits behind the complete production table. In particular,
     // it must not turn the measured moderate 4 -> 8 band into 4 -> 12.
-    if pool::declines_archive_rescue(inputs, Some(current_bytes))
-        || inputs < 16
+    if POOL_POLICY.declines_archive_rescue(bald_pool_policy::Workload {
+        command_inputs: inputs,
+        estimated_bytes: Some(current_bytes),
+    }) || inputs < 16
         || head_inputs == 0
         || head_bytes < (head_inputs as u64).saturating_mul(MIN_HEAD_MEAN_BYTES)
     {
@@ -75,7 +77,9 @@ pub fn archive_rescue_estimate(
             total.saturating_add(price_input(index))
         })
     };
-    (endpoint_bytes >= pool::SMT_LINK_BYTES).then_some(endpoint_bytes)
+    POOL_POLICY
+        .is_byte_large(endpoint_bytes)
+        .then_some(endpoint_bytes)
 }
 
 pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> InputEstimate {
@@ -149,7 +153,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         priced += 1;
         // Decided — the byte-large SMT class cannot be undone by any
         // remaining input, so further metadata probes cannot affect sizing.
-        if total >= pool::SMT_LINK_BYTES && !small_dynamic_link {
+        if POOL_POLICY.is_byte_large(total) && !small_dynamic_link {
             return InputEstimate {
                 bytes: Some(total),
                 prefer_known_len: total > priced as u64 * bald_input_load::SMALL_READ_LIMIT,

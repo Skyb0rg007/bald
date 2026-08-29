@@ -32,6 +32,7 @@ use bald_input_types as input_types;
 use bald_link_lto as lto;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_pool as pool;
+use bald_pool_policy::AutomaticRoute;
 use bald_process_lifetime::ProcessLifetime;
 use bald_resolve_extract as resolve;
 use bald_route as route;
@@ -41,7 +42,7 @@ use rayon::prelude::*;
 fn two_stage_plan(
     requested_threads: Option<usize>,
     workers: bald_env::WorkerConfig,
-    automatic_route: Option<pool::AutomaticRoute>,
+    automatic_route: Option<AutomaticRoute>,
 ) -> Option<TwoStagePlan> {
     automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
@@ -69,7 +70,7 @@ pub struct LinkExecution<'a> {
     pub layout_tuning: bald_layout_options::Tuning,
     pub defer_pool: bool,
     pub input_estimate: Option<InputEstimate>,
-    pub automatic_route: Option<pool::AutomaticRoute>,
+    pub automatic_route: Option<AutomaticRoute>,
 }
 
 pub fn link<'arg: 'link, 'link>(

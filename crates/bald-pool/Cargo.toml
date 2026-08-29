@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-env = { path = "../bald-env" }
+bald-pool-policy = { path = "../bald-pool-policy" }
 bald-pool-topology = { path = "../bald-pool-topology" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
 rayon.workspace = true

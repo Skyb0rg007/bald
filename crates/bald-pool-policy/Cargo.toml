@@ -1,0 +1,5 @@
+[package]
+name = "bald-pool-policy"
+version.workspace = true
+edition.workspace = true
+

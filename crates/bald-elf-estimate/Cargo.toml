@@ -6,4 +6,4 @@ edition.workspace = true
 [dependencies]
 bald-args-common = { path = "../bald-args-common" }
 bald-input-load = { path = "../bald-input-load" }
-bald-pool = { path = "../bald-pool" }
+bald-pool-policy = { path = "../bald-pool-policy" }

@@ -11,5 +11,5 @@ bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
-bald-pool = { path = "../bald-pool" }
+bald-pool-policy = { path = "../bald-pool-policy" }
 bald-route = { path = "../bald-route" }

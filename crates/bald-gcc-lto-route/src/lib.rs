@@ -5,22 +5,11 @@ use bald_env::{
     GCC_MAKE_OTHER_CPUS_ENV as GCC_MAKE_OTHER_CPUS, GCC_MAKE_REAL_ENV as GCC_MAKE_REAL,
     GCC_MAKE_WRAPPER_ENV as GCC_MAKE_WRAPPER,
 };
+use bald_gcc_lto_policy::{PRODUCTION as POLICY, Workload};
 
-const GCC_LTO_ROUTE_MIN_CPUS: usize = 32;
-const GCC_LTO_ROUTE_MIN_UNITS: usize = 8;
-const GCC_LTO_ROUTE_MIN_BYTES: usize = 256 * 1024;
-const GCC_LTO_ROUTE_LARGE_BYTES: usize = 16 * 1024 * 1024;
-const GCC_LTO_ROUTE_FEW_UNITS: usize = 16;
-const GCC_LTO_ROUTE_MID_UNITS: usize = 96;
-const GCC_LTO_ROUTE_HEAVY_BYTES: usize = 128 * 1024 * 1024;
-const GCC_LTO_ROUTE_HEAVY_UNITS: usize = 128;
-const GCC_LTO_ROUTE_MAX_HEAVY_WORKERS: usize = 48;
 #[doc(hidden)]
 pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str =
     "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
-#[doc(hidden)]
-pub const GCC_LTRANS_CACHE_PRESSURE_SECTION_BYTES: usize = 384 * 1024;
-const GCC_LTRANS_CACHE_PRESSURE_SECTIONS: usize = 2;
 #[cfg(target_os = "linux")]
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
 #[cfg(not(target_os = "linux"))]
@@ -48,12 +37,11 @@ pub fn route_gcc_lto_options(
     claimed_units: usize,
     claimed_bytes: usize,
 ) -> Option<String> {
-    if cpus < GCC_LTO_ROUTE_MIN_CPUS
-        || claimed_units < GCC_LTO_ROUTE_MIN_UNITS
-        || claimed_bytes < GCC_LTO_ROUTE_MIN_BYTES
-    {
-        return None;
-    }
+    let route = POLICY.partition_route(Workload {
+        cpus,
+        claimed_units,
+        claimed_bytes,
+    })?;
     let lto_mode = options
         .split_ascii_whitespace()
         .map(|option| option.trim_matches('\''))
@@ -65,23 +53,10 @@ pub fn route_gcc_lto_options(
     {
         return None;
     }
-    let minimum = if claimed_bytes >= GCC_LTO_ROUTE_LARGE_BYTES {
-        if claimed_units <= GCC_LTO_ROUTE_FEW_UNITS {
-            6_000
-        } else if claimed_units <= GCC_LTO_ROUTE_MID_UNITS {
-            4_000
-        } else {
-            2_000
-        }
-    } else {
-        2_000
-    };
+    let minimum = route.minimum_partition;
     let mut routed = format!("{options} '--param=lto-min-partition={minimum}'");
-    if cpus > GCC_LTO_ROUTE_MAX_HEAVY_WORKERS
-        && claimed_units >= GCC_LTO_ROUTE_HEAVY_UNITS
-        && claimed_bytes >= GCC_LTO_ROUTE_HEAVY_BYTES
-    {
-        routed.push_str(" '-flto=48'");
+    if let Some(workers) = route.worker_limit {
+        routed.push_str(&format!(" '-flto={workers}'"));
     }
     Some(routed)
 }
@@ -97,7 +72,7 @@ pub fn route_gcc_lto_tunables(
     current: Option<&std::ffi::OsStr>,
     claimed_bytes: usize,
 ) -> Option<String> {
-    if !cfg!(target_os = "linux") || claimed_bytes < GCC_LTO_ROUTE_LARGE_BYTES {
+    if !cfg!(target_os = "linux") || !POLICY.uses_large_allocations(claimed_bytes) {
         return None;
     }
     let current = match current {
@@ -140,13 +115,16 @@ pub fn install_gcc_ltrans_route(
         || !is_gcc_plugin
         || !options_routed
         || !final_executable
-        || claimed_units < GCC_LTO_ROUTE_HEAVY_UNITS
-        || claimed_bytes < GCC_LTO_ROUTE_HEAVY_BYTES
+        || !POLICY.heavy_volume(claimed_units, claimed_bytes)
     {
         return None;
     }
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-    if cpus <= GCC_LTO_ROUTE_MAX_HEAVY_WORKERS {
+    if !POLICY.heavy_ltrans(Workload {
+        cpus,
+        claimed_units,
+        claimed_bytes,
+    }) {
         return None;
     }
     if std::env::var_os("MAKE").is_some()
@@ -417,10 +395,10 @@ pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
             let size = usize::try_from(read_u64(header, 32)?).ok()?;
             if name.starts_with(b".gnu.lto_")
                 && !name.starts_with(b".gnu.lto_.")
-                && size >= GCC_LTRANS_CACHE_PRESSURE_SECTION_BYTES
+                && POLICY.cache_pressure_section(size)
             {
                 large_payloads += 1;
-                if large_payloads >= GCC_LTRANS_CACHE_PRESSURE_SECTIONS {
+                if POLICY.enough_cache_pressure_sections(large_payloads) {
                     return Some(true);
                 }
             }

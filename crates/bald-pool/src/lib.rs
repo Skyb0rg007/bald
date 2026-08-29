@@ -48,44 +48,13 @@
 //! Overridable, in precedence order: `--threads=N` / `--no-threads`, then
 //! `RAYON_NUM_THREADS`, then this policy.
 
-#[cfg(test)]
-use bald_pool_topology::topology_worker_capacity;
+use bald_pool_policy::{
+    AutomaticRoute, ExpandedWorkload, PRODUCTION, SinglePoolWorkload, Workload,
+};
 use bald_pool_topology::{
     automatic_worker_capacity, logical_per_core, performance_cores, pin_to_performance_cores,
 };
 use bald_process_lifetime::ProcessLifetime;
-
-/// A default two-stage ELF execution plan selected before input expansion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AutomaticRoute {
-    pub bootstrap_workers: usize,
-    pub post_workers: usize,
-    pub late_post: Option<LatePostRoute>,
-}
-
-/// A post-expand refinement whose input is already produced by expansion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LatePostRoute {
-    pub min_command_inputs: usize,
-    pub min_expanded_units: usize,
-    pub min_expanded_bytes: u64,
-    pub volume_only_bytes: u64,
-    pub workers: usize,
-}
-
-impl LatePostRoute {
-    pub fn applies(
-        self,
-        command_inputs: usize,
-        expanded_units: usize,
-        expanded_bytes: u64,
-    ) -> bool {
-        expanded_units >= self.min_expanded_units
-            && ((command_inputs >= self.min_command_inputs
-                && expanded_bytes >= self.min_expanded_bytes)
-                || expanded_bytes >= self.volume_only_bytes)
-    }
-}
 
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
 ///
@@ -109,110 +78,20 @@ pub fn explicit_wide_route(
     inputs: usize,
     bytes: Option<u64>,
 ) -> Option<AutomaticRoute> {
-    const MIN_INPUTS: usize = 64;
-    const MODERATE_FAN_IN_INPUTS: usize = 300;
-    const LARGE_FAN_IN_INPUTS: usize = 512;
-    const WIDE_POOL: usize = 32;
-    const MODERATE_WIDE_POOL: usize = 64;
-
-    let byte_large = bytes.is_some_and(|value| value >= SMT_LINK_BYTES);
-    if inputs < MIN_INPUTS {
-        return None;
-    }
-    let requested_workers =
-        requested.or_else(|| environment.threads().filter(|&value| value > 0))?;
-    let transition_floor = if inputs < LARGE_FAN_IN_INPUTS {
-        MODERATE_WIDE_POOL
-    } else {
-        WIDE_POOL
-    };
-    if requested_workers <= transition_floor {
-        return None;
-    }
-    let post_workers = if inputs < LARGE_FAN_IN_INPUTS {
-        ROUTE_WIDE_WORKERS.min(requested_workers)
-    } else {
-        requested_workers
-    };
-    let bootstrap_workers = if inputs < MODERATE_FAN_IN_INPUTS {
-        ROUTE_NARROW_WORKERS
-    } else if inputs < LARGE_FAN_IN_INPUTS {
-        if byte_large {
-            ROUTE_WIDE_WORKERS
-        } else {
-            ROUTE_BOOTSTRAP_WORKERS
-        }
-    } else {
-        let byte_light = bytes
-            .is_some_and(|value| value < (inputs as u64).saturating_mul(SMT_MIN_BYTES_PER_INPUT));
-        if byte_light {
-            ROUTE_NARROW_WORKERS
-        } else {
-            SMT_DEFAULT_MAX_WORKERS
-        }
-    }
-    .min(post_workers);
-    (bootstrap_workers < requested_workers).then_some(AutomaticRoute {
-        bootstrap_workers,
-        post_workers,
-        late_post: None,
-    })
+    let requested_workers = requested.or_else(|| environment.threads().filter(|&value| value > 0));
+    PRODUCTION.explicit_wide_route(
+        requested_workers,
+        Workload {
+            command_inputs: inputs,
+            estimated_bytes: bytes,
+        },
+    )
 }
 
-const ROUTE_BOOTSTRAP_WORKERS: usize = 4;
-const ROUTE_NARROW_WORKERS: usize = 8;
-const ROUTE_WIDE_WORKERS: usize = 12;
-const DENSE_FAN_IN_WORKERS: usize = 16;
-const ROUTE_EXPANDED_WORKERS: usize = 16;
-const ROUTE_MIN_LATE_COMMAND_INPUTS: usize = 336;
-const ROUTE_MIN_EXPANDED_UNITS: usize = 1_024;
-const ROUTE_MIN_EXPANDED_BYTES: u64 = 64 << 20;
-const ROUTE_VOLUME_ONLY_BYTES: u64 = 256 << 20;
-// The lower edge is the smallest default-vs-default training point that
-// actually won (the 301-input W5 link), not an interpolation toward the
-// 201-input small-link check. Stop before 500: larger byte-light mold and
-// tiny-object links need the established expansion pool and regressed when a
-// four-worker bootstrap was imposed.
-const ROUTE_MIN_MODERATE_INPUTS: usize = 300;
-const ROUTE_MAX_MODERATE_INPUTS: usize = 500;
-// Byte-large 300-499-input repository links consistently prefer one
-// twelve-worker pool to paying for a separate four-worker expansion pool.
-// Lower-count links retain the established two-stage path: the targeted
-// single-eight extension failed its frozen independent-project gate.
-// A single large archive says little about how much of it will be selected.
-// Require a modest command fan-in before the byte estimate alone replaces the
-// single-pool policy; this keeps the measured three-input musl link on its
-// established path while admitting the 33-input CMake holdout.
-//
-// Command fan-in is admitted only in the measured moderate band above. The
-// internal routing sweep selected eight workers more broadly, but that compared
-// routed actions with each other. A subsequent production comparison found a
-// regression in the 293-input bat holdout and in larger mold workloads.
-const ROUTE_MIN_BYTE_INPUTS: usize = 16;
-
 pub fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize> {
-    let byte_large = bytes.is_some_and(|value| value >= SMT_LINK_BYTES);
-    // Hundreds of substantial direct inputs are already a parallel expansion
-    // queue; forcing that queue through the four-worker bootstrap only leaves
-    // the precreated post pool contending in the background. Current Rust
-    // compiler-driver links in this class consistently prefer one 16-worker
-    // pool, so let `automatic_single_workers` size them instead.
-    if dense_fan_in(inputs, bytes) {
-        return None;
-    }
-    let single_wide =
-        byte_large && (ROUTE_MIN_MODERATE_INPUTS..ROUTE_MAX_MODERATE_INPUTS).contains(&inputs);
-    if single_wide {
-        return None;
-    }
-    let moderate_fan_in = (ROUTE_MIN_MODERATE_INPUTS..ROUTE_MAX_MODERATE_INPUTS).contains(&inputs);
-    if !moderate_fan_in && !(byte_large && inputs >= ROUTE_MIN_BYTE_INPUTS) {
-        return None;
-    }
-    Some(if byte_large {
-        ROUTE_WIDE_WORKERS
-    } else {
-        ROUTE_NARROW_WORKERS
+    PRODUCTION.automatic_post_workers(Workload {
+        command_inputs: inputs,
+        estimated_bytes: bytes,
     })
 }
 
@@ -222,9 +101,10 @@ pub fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize
 /// route appears in `automatic_post_workers`; the byte-large single-pool action
 /// does not, so the complete moderate range is checked explicitly.
 pub fn declines_archive_rescue(inputs: usize, bytes: Option<u64>) -> bool {
-    (ROUTE_MIN_MODERATE_INPUTS..ROUTE_MAX_MODERATE_INPUTS).contains(&inputs)
-        || dense_fan_in(inputs, bytes)
-        || automatic_post_workers(inputs, bytes).is_some()
+    PRODUCTION.declines_archive_rescue(Workload {
+        command_inputs: inputs,
+        estimated_bytes: bytes,
+    })
 }
 
 fn automatic_route_for_capacity(
@@ -232,30 +112,13 @@ fn automatic_route_for_capacity(
     bytes: Option<u64>,
     capacity: usize,
 ) -> Option<AutomaticRoute> {
-    // The two useful actions must both exist on the host. Smaller machines
-    // retain the established single-pool policy, which has its own topology
-    // and heterogeneous-core handling and has not been validated for a pool
-    // replacement on those hosts.
-    if capacity < ROUTE_WIDE_WORKERS {
-        return None;
-    }
-    let post_workers = automatic_post_workers(inputs, bytes)?;
-    Some(AutomaticRoute {
-        bootstrap_workers: ROUTE_BOOTSTRAP_WORKERS.min(capacity),
-        post_workers: post_workers.min(capacity),
-        // Moderate byte-light commands can hide substantial archive work
-        // behind a cheap pre-expansion estimate. Keep the established
-        // precreated eight-worker pool for the small side, then permit a
-        // fresh wider pool when expansion proves both breadth and volume.
-        late_post: (post_workers == ROUTE_NARROW_WORKERS && capacity >= ROUTE_EXPANDED_WORKERS)
-            .then_some(LatePostRoute {
-                min_command_inputs: ROUTE_MIN_LATE_COMMAND_INPUTS,
-                min_expanded_units: ROUTE_MIN_EXPANDED_UNITS,
-                min_expanded_bytes: ROUTE_MIN_EXPANDED_BYTES,
-                volume_only_bytes: ROUTE_VOLUME_ONLY_BYTES,
-                workers: ROUTE_EXPANDED_WORKERS,
-            }),
-    })
+    PRODUCTION.automatic_route(
+        Workload {
+            command_inputs: inputs,
+            estimated_bytes: bytes,
+        },
+        capacity,
+    )
 }
 
 /// Select the normal automatic ELF route when no explicit width overrides it.
@@ -344,24 +207,6 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
 /// Those shapes are kept at four and eight workers respectively. Byte-large
 /// links retain the full pool.
 ///
-/// Bytes only break the tie for a handful of inputs, where the count says
-/// "small" but one `--whole-archive` library could say otherwise.
-pub const SMALL_LINK_BYTES: u64 = 8 << 20;
-/// Above this input estimate, long parallel phases can profitably use a
-/// bounded number of SMT siblings in addition to the physical-core pool.
-pub const SMT_LINK_BYTES: u64 = 24 << 20;
-const SMT_MIN_INPUTS: usize = 512;
-const SMT_MIN_BYTES_PER_INPUT: u64 = 4096;
-const MIN_POOL: usize = 4;
-const INPUTS_PER_THREAD: usize = 16;
-// Cold output faulting and the large-link working sets saturate before a
-// many-core SMT host reaches one worker per physical core. On 48C/96T,
-// W6/W8 bottom out across 16-24 workers and regress sharply at 40-56; the
-// earlier 16C/32T sweep found the same 16-24 plateau. Keep non-SMT machines
-// uncapped: this is specifically a sibling/short-phase ceiling, not a claim
-// that more than 24 independent cores can never help.
-const SMT_DEFAULT_MAX_WORKERS: usize = 24;
-
 /// Refine an underpriced archive-heavy link once expansion reveals its exact
 /// unit stream. A command can name only small archive files while those
 /// archives expand to hundreds of substantial objects; the pre-expansion
@@ -395,86 +240,18 @@ fn expanded_refinement_workers_for_capacity(
     bytes: u64,
     capacity: usize,
 ) -> Option<usize> {
-    const MIN_COMMAND_INPUTS: usize = 96;
-    const MIN_EXPANDED_UNITS: usize = 512;
-    const MIN_EXPANDED_BYTES: u64 = 64 << 20;
-    const REFINED_WORKERS: usize = 16;
-    if !allows_automatic_route(environment, requested)
-        || current > MIN_POOL
-        || command_inputs < MIN_COMMAND_INPUTS
-        || units < MIN_EXPANDED_UNITS
-        || bytes < MIN_EXPANDED_BYTES
-    {
+    if !allows_automatic_route(environment, requested) {
         return None;
     }
-    let workers = REFINED_WORKERS.min(capacity);
-    (workers > current).then_some(workers)
-}
-
-#[inline]
-fn dense_fan_in(inputs: usize, bytes: Option<u64>) -> bool {
-    inputs >= SMT_MIN_INPUTS
-        && bytes
-            .is_some_and(|value| value >= (inputs as u64).saturating_mul(SMT_MIN_BYTES_PER_INPUT))
-}
-
-#[inline]
-fn cap_default_workers(workers: usize, siblings: usize) -> usize {
-    if siblings > 1 {
-        workers.min(SMT_DEFAULT_MAX_WORKERS)
-    } else {
-        workers
-    }
-}
-
-fn automatic_single_workers(
-    inputs: usize,
-    bytes: Option<u64>,
-    full: usize,
-    two_direct_files: bool,
-    small_dynamic_link: bool,
-) -> usize {
-    // Count first: every other command declines without consulting extra
-    // estimator state. The exact-two leaf then needs no archive probe and
-    // never trusts nominal `-l` pricing.
-    if inputs == 2 && two_direct_files && bytes.is_some_and(|value| value < SMALL_LINK_BYTES / 2) {
-        return 2.min(full);
-    }
-    if small_dynamic_link {
-        return MIN_POOL.min(full);
-    }
-    let mut workers = (inputs / INPUTS_PER_THREAD).max(MIN_POOL).min(full);
-    if dense_fan_in(inputs, bytes) {
-        return DENSE_FAN_IN_WORKERS.min(full);
-    }
-    if bytes.is_some_and(|value| value >= SMT_LINK_BYTES)
-        && (ROUTE_MIN_MODERATE_INPUTS..ROUTE_MAX_MODERATE_INPUTS).contains(&inputs)
-    {
-        return ROUTE_WIDE_WORKERS.min(full);
-    }
-    if bytes.is_some_and(|value| value >= SMALL_LINK_BYTES) {
-        return full;
-    }
-
-    // The old count ramp turns upward above the 201-input synthetic boundary,
-    // but current exact-profile measurements put that load, Toybox, and the
-    // fresh NeoMutt repository link at four workers. Restrict the correction
-    // to byte-light commands and stop before the validated moderate route.
-    if inputs < ROUTE_MIN_MODERATE_INPUTS && bytes.is_some_and(|value| value < SMALL_LINK_BYTES / 2)
-    {
-        return MIN_POOL.min(full);
-    }
-
-    // The existing SMT density floor identifies W1's thousands of tiny
-    // objects as too light for sibling workers. Apply the same signal to its
-    // physical-core width and cap it at the established narrow action.
-    if inputs >= SMT_MIN_INPUTS
-        && bytes
-            .is_some_and(|value| value < (inputs as u64).saturating_mul(SMT_MIN_BYTES_PER_INPUT))
-    {
-        workers = workers.min(ROUTE_NARROW_WORKERS);
-    }
-    workers
+    PRODUCTION.expanded_refinement(
+        current,
+        ExpandedWorkload {
+            command_inputs,
+            units,
+            bytes,
+        },
+        capacity,
+    )
 }
 
 pub fn build_sized(
@@ -498,21 +275,28 @@ pub fn build_sized(
     // The density gate deliberately excludes W1's 2000 ultra-tiny objects
     // (1.5 KiB each), where extra workers only amplify open/fault contention,
     // while admitting W6/W8's 715 relocation-heavy objects (~6 KiB each).
-    let smt_worthy = bytes.is_some_and(|b| {
-        b >= SMT_LINK_BYTES
-            || (inputs >= SMT_MIN_INPUTS
-                && b >= (inputs as u64).saturating_mul(SMT_MIN_BYTES_PER_INPUT))
-    });
+    let workload = Workload {
+        command_inputs: inputs,
+        estimated_bytes: bytes,
+    };
+    let smt_worthy = PRODUCTION.smt_worthy(workload);
     if !explicit && smt_worthy && logical_per_core() > 1 {
         let logical = std::thread::available_parallelism().map_or(full, |n| n.get());
         full = (full + (full / 2).min(8)).min(logical);
     }
-    if !explicit && full > SMT_DEFAULT_MAX_WORKERS {
-        full = cap_default_workers(full, logical_per_core());
+    if !explicit {
+        full = PRODUCTION.cap_default_workers(full, logical_per_core());
     }
     let mut n = full;
     if !explicit {
-        n = automatic_single_workers(inputs, bytes, full, two_direct_files, small_dynamic_link);
+        n = PRODUCTION.single_workers(
+            SinglePoolWorkload {
+                workload,
+                two_direct_files,
+                small_dynamic_link,
+            },
+            full,
+        );
     }
     build_n(n)
 }
@@ -542,387 +326,4 @@ where
 {
     let pool = ProcessLifetime::new(pool);
     pool.install(operation)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn explicit_wide_route(
-        requested: Option<usize>,
-        inputs: usize,
-        bytes: Option<u64>,
-    ) -> Option<AutomaticRoute> {
-        super::explicit_wide_route(bald_env::WorkerConfig::default(), requested, inputs, bytes)
-    }
-
-    fn expanded_refinement_workers_for_capacity(
-        requested: Option<usize>,
-        current: usize,
-        command_inputs: usize,
-        units: usize,
-        bytes: u64,
-        capacity: usize,
-    ) -> Option<usize> {
-        super::expanded_refinement_workers_for_capacity(
-            bald_env::WorkerConfig::default(),
-            requested,
-            current,
-            command_inputs,
-            units,
-            bytes,
-            capacity,
-        )
-    }
-
-    #[test]
-    fn explicit_wide_route_bounds_oversubscribed_phases() {
-        assert_eq!(
-            explicit_wide_route(Some(96), 81, Some(24 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            explicit_wide_route(Some(96), 301, Some(5 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            explicit_wide_route(Some(96), 321, Some(29 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 12,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            explicit_wide_route(Some(96), 715, Some(5 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 24,
-                post_workers: 96,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            explicit_wide_route(Some(96), 2_000, Some(3 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 96,
-                late_post: None,
-            })
-        );
-        assert_eq!(explicit_wide_route(Some(32), 715, Some(5 << 20)), None);
-        assert_eq!(explicit_wide_route(Some(64), 301, Some(5 << 20)), None);
-        assert_eq!(explicit_wide_route(Some(96), 63, Some(24 << 20)), None);
-        assert_eq!(
-            explicit_wide_route(Some(96), 81, Some(20 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            explicit_wide_route(Some(96), 299, Some(5 << 20)),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-    }
-
-    #[test]
-    fn automatic_route_preserves_small_and_small_host_policies() {
-        assert_eq!(automatic_route_for_capacity(299, Some(20 << 20), 48), None);
-        assert_eq!(
-            automatic_route_for_capacity(3, Some(SMT_LINK_BYTES), 48),
-            None
-        );
-        assert_eq!(automatic_route_for_capacity(500, Some(1), 48), None);
-        assert_eq!(automatic_route_for_capacity(2_000, Some(4 << 20), 48), None);
-        assert_eq!(automatic_route_for_capacity(299, Some(12 << 20), 48), None);
-        assert_eq!(automatic_route_for_capacity(300, Some(32 << 20), 8), None);
-        assert_eq!(automatic_route_for_capacity(300, Some(32 << 20), 11), None);
-    }
-
-    #[test]
-    fn automatic_route_uses_the_production_gated_actions() {
-        assert_eq!(
-            automatic_route_for_capacity(300, Some(12 << 20), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 8,
-                late_post: Some(LatePostRoute {
-                    min_command_inputs: 336,
-                    min_expanded_units: 1_024,
-                    min_expanded_bytes: 64 << 20,
-                    volume_only_bytes: 256 << 20,
-                    workers: 16,
-                }),
-            })
-        );
-        assert_eq!(
-            automatic_route_for_capacity(499, None, 12),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 8,
-                late_post: None,
-            })
-        );
-        assert!(declines_archive_rescue(300, Some(12 << 20)));
-        assert!(declines_archive_rescue(499, Some(SMT_LINK_BYTES)));
-        assert!(!declines_archive_rescue(299, Some(12 << 20)));
-        assert_eq!(
-            automatic_route_for_capacity(16, Some(SMT_LINK_BYTES), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            automatic_route_for_capacity(96, Some(SMT_LINK_BYTES), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(automatic_route_for_capacity(192, Some(16 << 20), 48), None);
-        assert_eq!(automatic_route_for_capacity(299, Some(16 << 20), 48), None);
-        assert_eq!(
-            automatic_route_for_capacity(192, Some(SMT_LINK_BYTES), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            automatic_route_for_capacity(299, Some(SMT_LINK_BYTES), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            automatic_route_for_capacity(499, Some(SMT_LINK_BYTES), 48),
-            None
-        );
-        assert_eq!(
-            automatic_route_for_capacity(500, Some(SMT_LINK_BYTES), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            automatic_route_for_capacity(511, Some(SMT_LINK_BYTES), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 12,
-                late_post: None,
-            })
-        );
-        assert_eq!(
-            automatic_route_for_capacity(512, Some(SMT_LINK_BYTES), 48),
-            None
-        );
-        assert!(declines_archive_rescue(512, Some(SMT_LINK_BYTES)));
-    }
-
-    #[test]
-    fn expanded_refinement_recovers_underpriced_archive_links() {
-        assert_eq!(
-            expanded_refinement_workers_for_capacity(None, 4, 161, 1_235, 149 << 20, 48),
-            Some(16)
-        );
-        assert_eq!(
-            expanded_refinement_workers_for_capacity(None, 4, 95, 1_235, 149 << 20, 48),
-            None
-        );
-        assert_eq!(
-            expanded_refinement_workers_for_capacity(None, 4, 161, 511, 149 << 20, 48),
-            None
-        );
-        assert_eq!(
-            expanded_refinement_workers_for_capacity(None, 4, 161, 1_235, 63 << 20, 48),
-            None
-        );
-        assert_eq!(
-            expanded_refinement_workers_for_capacity(None, 8, 161, 1_235, 149 << 20, 48),
-            None
-        );
-        assert_eq!(
-            expanded_refinement_workers_for_capacity(Some(4), 4, 161, 1_235, 149 << 20, 48),
-            None
-        );
-    }
-
-    #[test]
-    fn automatic_capacity_excludes_efficiency_cores() {
-        assert_eq!(topology_worker_capacity(10, Some(4), 1), 4);
-        assert_eq!(topology_worker_capacity(32, Some(8), 2), 16);
-        assert_eq!(topology_worker_capacity(48, None, 2), 48);
-    }
-
-    #[test]
-    fn moderate_byte_light_route_refines_only_when_the_wide_action_exists() {
-        assert_eq!(
-            automatic_route_for_capacity(300, Some(12 << 20), 48),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 8,
-                late_post: Some(LatePostRoute {
-                    min_command_inputs: 336,
-                    min_expanded_units: 1_024,
-                    min_expanded_bytes: 64 << 20,
-                    volume_only_bytes: 256 << 20,
-                    workers: 16,
-                }),
-            })
-        );
-        let late = automatic_route_for_capacity(300, Some(12 << 20), 48)
-            .unwrap()
-            .late_post
-            .unwrap();
-        assert!(!late.applies(335, 1_024, 64 << 20));
-        assert!(!late.applies(336, 1_023, 64 << 20));
-        assert!(!late.applies(336, 1_024, (64 << 20) - 1));
-        assert!(late.applies(336, 1_024, 64 << 20));
-        assert!(!late.applies(300, 1_023, 256 << 20));
-        assert!(late.applies(300, 1_024, 256 << 20));
-        assert_eq!(
-            automatic_route_for_capacity(300, Some(12 << 20), 15),
-            Some(AutomaticRoute {
-                bootstrap_workers: 4,
-                post_workers: 8,
-                late_post: None,
-            })
-        );
-    }
-
-    #[test]
-    fn automatic_single_pool_keeps_byte_light_shapes_narrow() {
-        assert_eq!(
-            automatic_single_workers(201, Some(271_551), 2, false, false),
-            2
-        );
-        assert_eq!(
-            automatic_single_workers(94, Some(4_141_734), 24, false, false),
-            4
-        );
-        assert_eq!(
-            automatic_single_workers(201, Some(271_551), 24, false, false),
-            4
-        );
-        assert_eq!(
-            automatic_single_workers(219, Some(2_118_387), 24, false, false),
-            4
-        );
-        assert_eq!(
-            automatic_single_workers(2_001, Some(3_149_574), 24, false, false),
-            8
-        );
-
-        // Nginx and Vim sit above the byte-light guard. Dense fan-in links
-        // use a bounded single pool; the sparser byte-large bat shape retains
-        // its established width.
-        assert_eq!(
-            automatic_single_workers(129, Some(4_810_281), 24, false, false),
-            8
-        );
-        assert_eq!(
-            automatic_single_workers(137, Some(5_600_149), 24, false, false),
-            8
-        );
-        assert_eq!(
-            automatic_single_workers(715, Some(5 << 20), 32, false, false),
-            16
-        );
-        assert_eq!(
-            automatic_single_workers(512, Some(2 << 20), 32, false, false),
-            16
-        );
-        assert_eq!(
-            automatic_single_workers(511, Some(2 << 20), 32, false, false),
-            31
-        );
-        assert_eq!(
-            automatic_single_workers(293, Some(12 << 20), 24, false, false),
-            24
-        );
-
-        // The validated upper moderate lifecycle correction retains twelve
-        // useful workers but avoids a separate expansion pool. The byte-light
-        // band retains its established precreated 4 -> 8 route because the
-        // single-eight candidate did not obtain an independent verdict.
-        assert_eq!(
-            automatic_single_workers(191, Some(16 << 20), 56, false, false),
-            56
-        );
-        assert_eq!(
-            automatic_single_workers(192, Some(16 << 20), 56, false, false),
-            56
-        );
-        assert_eq!(
-            automatic_single_workers(299, Some(16 << 20), 56, false, false),
-            56
-        );
-        assert_eq!(
-            automatic_single_workers(300, Some(16 << 20), 56, false, false),
-            56
-        );
-        assert_eq!(
-            automatic_single_workers(499, Some(SMT_LINK_BYTES), 56, false, false),
-            12
-        );
-        assert_eq!(
-            automatic_single_workers(500, Some(SMT_LINK_BYTES), 56, false, false),
-            56
-        );
-        assert_eq!(
-            automatic_single_workers(300, Some(SMT_LINK_BYTES), 8, false, false),
-            8
-        );
-
-        // Nominal dynamic-library pricing must not turn a tiny concrete
-        // object set into a full-machine pool.
-        assert_eq!(
-            automatic_single_workers(23, Some(19 << 20), 24, false, true),
-            4
-        );
-    }
-
-    #[test]
-    fn automatic_single_pool_uses_two_only_for_two_fully_priced_small_files() {
-        assert_eq!(automatic_single_workers(1, Some(1), 24, true, false), 4);
-        assert_eq!(
-            automatic_single_workers(2, Some(SMALL_LINK_BYTES / 2 - 1), 24, true, false),
-            2
-        );
-        assert_eq!(automatic_single_workers(3, Some(1), 24, true, false), 4);
-        assert_eq!(automatic_single_workers(2, Some(1), 24, false, false), 4);
-        assert_eq!(
-            automatic_single_workers(2, Some(SMALL_LINK_BYTES / 2), 24, true, false),
-            4
-        );
-        assert_eq!(automatic_single_workers(2, Some(1), 1, true, false), 1);
-    }
-
-    #[test]
-    fn automatic_smt_width_has_a_bounded_ceiling() {
-        assert_eq!(cap_default_workers(56, 2), 24);
-        assert_eq!(cap_default_workers(24, 2), 24);
-        assert_eq!(cap_default_workers(56, 1), 56);
-    }
 }

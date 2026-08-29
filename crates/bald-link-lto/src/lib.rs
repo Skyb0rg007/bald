@@ -14,8 +14,7 @@ use std::ffi::c_int;
 use bald_args_common::{Input, InputKind};
 #[cfg(test)]
 use bald_gcc_lto_route::{
-    GCC_LTO_ROUTE_GLIBC_TUNABLES, GCC_LTRANS_CACHE_PRESSURE_SECTION_BYTES,
-    gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile,
+    GCC_LTO_ROUTE_GLIBC_TUNABLES, gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile,
 };
 use bald_gcc_lto_route::{
     install_gcc_ltrans_route, route_gcc_lto_options, route_gcc_lto_tunables,
@@ -847,11 +846,7 @@ mod tests {
         for (index, name) in [(2usize, first_name), (3, second_name)] {
             let header = section_offset + index * 64;
             put_u32(&mut data, header, name);
-            put_u64(
-                &mut data,
-                header + 32,
-                GCC_LTRANS_CACHE_PRESSURE_SECTION_BYTES as u64,
-            );
+            put_u64(&mut data, header + 32, (512 << 10) as u64);
         }
         data
     }

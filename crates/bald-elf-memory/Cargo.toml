@@ -10,5 +10,5 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-input-types = { path = "../bald-input-types" }
 bald-output-io = { path = "../bald-output-io" }
-bald-pool = { path = "../bald-pool" }
+bald-pool-policy = { path = "../bald-pool-policy" }
 rayon.workspace = true

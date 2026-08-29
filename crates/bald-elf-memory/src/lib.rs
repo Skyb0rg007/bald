@@ -3,7 +3,7 @@ use bald_args_common::{Input, InputKind};
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_types::FileRef;
 use bald_output_io::LayoutPrepopulate;
-use bald_pool as pool;
+use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
 #[inline]
@@ -16,7 +16,7 @@ pub fn compact_wide_arena(
         && input_count <= 64
         && estimate
             .bytes
-            .is_some_and(|bytes| bytes < pool::SMALL_LINK_BYTES)
+            .is_some_and(|bytes| POOL_POLICY.is_small_link(bytes))
 }
 
 pub fn start_layout_prepopulate(

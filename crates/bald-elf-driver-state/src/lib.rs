@@ -1,6 +1,7 @@
 use bald_input_types as input;
 use bald_link_lto as lto;
 use bald_output_io::LayoutPrepopulate;
+use bald_pool_policy::LatePostRoute;
 use bald_route as route;
 
 #[derive(Clone, Copy)]
@@ -8,7 +9,7 @@ pub struct TwoStagePlan {
     pub bootstrap_workers: usize,
     pub post_workers: usize,
     pub lifecycle: route::PoolLifecycle,
-    pub late_post: Option<bald_pool::LatePostRoute>,
+    pub late_post: Option<LatePostRoute>,
 }
 
 pub struct PreparedLink<'link> {

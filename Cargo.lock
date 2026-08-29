@@ -343,6 +343,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-rel",
  "bald-pool",
+ "bald-pool-policy",
  "bald-process-lifetime",
  "bald-reloc",
  "bald-resolve-extract",
@@ -387,7 +388,7 @@ dependencies = [
  "bald-link-lto",
  "bald-lto",
  "bald-output-io",
- "bald-pool",
+ "bald-pool-policy",
  "bald-route",
 ]
 
@@ -397,7 +398,7 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-input-load",
- "bald-pool",
+ "bald-pool-policy",
 ]
 
 [[package]]
@@ -473,7 +474,7 @@ dependencies = [
  "bald-elf-estimate",
  "bald-input-types",
  "bald-output-io",
- "bald-pool",
+ "bald-pool-policy",
  "rayon",
 ]
 
@@ -617,11 +618,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-gcc-lto-policy"
+version = "0.1.0"
+
+[[package]]
 name = "bald-gcc-lto-route"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-env",
+ "bald-gcc-lto-policy",
  "libc",
  "memmap2",
 ]
@@ -2610,10 +2616,15 @@ name = "bald-pool"
 version = "0.1.0"
 dependencies = [
  "bald-env",
+ "bald-pool-policy",
  "bald-pool-topology",
  "bald-process-lifetime",
  "rayon",
 ]
+
+[[package]]
+name = "bald-pool-policy"
+version = "0.1.0"
 
 [[package]]
 name = "bald-pool-topology"
