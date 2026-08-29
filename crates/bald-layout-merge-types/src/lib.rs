@@ -174,7 +174,33 @@ impl MergeWrite {
 
 pub struct MergeWriteGroup {
     pub outsec: OutputSectionId,
-    pub writes: Vec<MergeWrite>,
+    writes: Vec<MergeWrite>,
+}
+
+impl MergeWriteGroup {
+    /// Preserve non-emptiness in the type boundary consumed by parallel
+    /// output writing.
+    pub fn new(outsec: OutputSectionId, writes: Vec<MergeWrite>) -> Option<Self> {
+        (!writes.is_empty()).then_some(Self { outsec, writes })
+    }
+
+    #[inline]
+    pub fn writes(&self) -> &[MergeWrite] {
+        &self.writes
+    }
+
+    #[inline]
+    pub fn first_and_last(&self) -> (&MergeWrite, &MergeWrite) {
+        debug_assert!(!self.writes.is_empty());
+        // SAFETY: the only constructor rejects empty write lists, and the
+        // list is immutable after construction.
+        unsafe {
+            (
+                self.writes.get_unchecked(0),
+                self.writes.get_unchecked(self.writes.len() - 1),
+            )
+        }
+    }
 }
 
 /// Bucket granularity for `FragMap`'s lookup accelerator (64-byte windows).

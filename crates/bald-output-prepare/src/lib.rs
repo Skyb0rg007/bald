@@ -32,7 +32,7 @@ pub struct OpenPlanRequest<'a, 'link> {
     pub job_layout: JobLayout<'a, 'link>,
     pub file_data_end: u64,
     pub prepared_output: Option<LayoutPrepopulate>,
-    pub ordered_chunk_bytes: Option<u64>,
+    pub ordered_chunk_bytes: Option<usize>,
     pub streaming_write: bool,
     pub giant_write: bool,
 }
@@ -98,48 +98,47 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     };
     let mut job_gaps = Vec::with_capacity(jobs.len());
     for &span in &spans {
-        let start = usize::try_from(span.start).context("copy-job span exceeds address space")?;
-        let end = start
-            .checked_add(usize::try_from(span.len).context("copy-job span exceeds address space")?)
-            .context("copy-job span overflows")?;
+        let range = span.range();
         let section_jobs = jobs
-            .get_mut(start..end)
+            .get_mut(range)
             .context("internal error: copy-job span exceeds the job table")?;
         if section_jobs
             .windows(2)
-            .any(|pair| pair[0].out_off > pair[1].out_off)
+            .any(|pair| pair[0].output.start() > pair[1].output.start())
         {
-            section_jobs.sort_unstable_by_key(|job| job.out_off);
+            section_jobs.sort_unstable_by_key(|job| job.output.start());
         }
         if reused {
             let output = &job_layout.outsecs[span.output_section.index()];
-            let mut previous_end = output.offset;
+            let mut previous_end = usize::try_from(output.offset)
+                .context("output-section offset exceeds address space")?;
+            let output_end = output
+                .offset
+                .checked_add(output.size)
+                .and_then(|end| usize::try_from(end).ok())
+                .context("output-section end exceeds address space")?;
             for job in section_jobs.iter() {
                 let leading = job
-                    .out_off
+                    .output
+                    .start()
                     .checked_sub(previous_end)
                     .context("internal error: reused copy jobs overlap")?;
-                job_gaps.push(JobGap {
-                    leading: u32::try_from(leading)
+                job_gaps.push(JobGap::new(
+                    u32::try_from(leading)
                         .context("reused output gap exceeds the supported 4 GiB limit")?,
-                    trailing: 0,
-                });
-                previous_end = job
-                    .out_off
-                    .checked_add(job.size)
-                    .context("internal error: copy-job range overflows")?;
+                    0,
+                ));
+                previous_end = job.output.end();
             }
             if let Some(last) = job_gaps.last_mut() {
-                let output_end = output
-                    .offset
-                    .checked_add(output.size)
-                    .context("internal error: output-section range overflows")?;
-                last.trailing = u32::try_from(
-                    output_end
-                        .checked_sub(previous_end)
-                        .context("internal error: copy job exceeds its output section")?,
-                )
-                .context("reused output gap exceeds the supported 4 GiB limit")?;
+                last.set_trailing(
+                    u32::try_from(
+                        output_end
+                            .checked_sub(previous_end)
+                            .context("internal error: copy job exceeds its output section")?,
+                    )
+                    .context("reused output gap exceeds the supported 4 GiB limit")?,
+                );
             }
         }
     }
@@ -298,8 +297,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     if reused {
         const ZERO_CHUNK: usize = 2 << 20;
-        let pieces: Vec<(usize, usize)> = upfront_ranges
-            .expect("reused output ranges were prevalidated")
+        let ranges = upfront_ranges
+            .context("internal error: reused output is missing its validated clear ranges")?;
+        let pieces: Vec<(usize, usize)> = ranges
             .into_iter()
             .flat_map(|(start, end)| {
                 (start..end)

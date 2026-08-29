@@ -77,9 +77,7 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
 #[inline]
 fn retained_merge_output_bytes(groups: &[MergeWriteGroup]) -> u64 {
     groups.iter().fold(0u64, |bytes, group| {
-        let Some((first, last)) = group.writes.first().zip(group.writes.last()) else {
-            return bytes;
-        };
+        let (first, last) = group.first_and_last();
         let span = last
             .out_off
             .saturating_add(last.len)
@@ -185,7 +183,7 @@ pub struct WriteRequest<'a, 'link> {
     /// output-section index. Empty unless --compress-debug-sections=zlib. The
     /// matching sections carry SHF_COMPRESSED in `layout` (sized to the blob),
     /// and `build_jobs` skips them, so nothing else writes those bytes.
-    pub debug_blobs: &'a [(u32, Vec<u8>)],
+    pub debug_blobs: &'a [(OutputSectionId, Vec<u8>)],
     pub prepared_output: Option<LayoutPrepopulate>,
 }
 
@@ -264,7 +262,7 @@ struct ContentWritePlan<'a> {
     jobs: &'a [Job],
     spans: &'a [JobSpan],
     job_gaps: &'a [JobGap],
-    debug_blobs: &'a [(u32, Vec<u8>)],
+    debug_blobs: &'a [(OutputSectionId, Vec<u8>)],
 }
 
 struct TailWritePlan<'a, 'link> {
@@ -278,7 +276,7 @@ struct ParallelWriteMode {
     reused: bool,
     prepared_covers_output: bool,
     retained_merge_bytes: u64,
-    ordered_chunk_bytes: Option<u64>,
+    ordered_chunk_bytes: Option<usize>,
     streaming_write: bool,
     giant_write: bool,
 }

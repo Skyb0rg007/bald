@@ -8,12 +8,62 @@ use bald_layout_types::{
 };
 use rustc_hash::FxHashMap;
 
+/// A native-address-space output range prepared before copy workers start.
+///
+/// Both components use the native address width, so consumers never narrow
+/// layout values in a hot loop. Keeping the length preserves the compact
+/// start-plus-length representation used by the copy machinery.
+#[derive(Clone, Copy)]
+pub struct OutputRange {
+    start: usize,
+    len: usize,
+}
+
+impl OutputRange {
+    #[inline(always)]
+    pub fn new(start: usize, len: usize) -> Option<Self> {
+        start.checked_add(len).map(|_| Self { start, len })
+    }
+
+    /// Construct a range whose ordering and output bounds were proven by an
+    /// earlier phase.
+    ///
+    /// # Safety
+    ///
+    /// `start + len` must not overflow, and the complete range must belong to
+    /// the output image used by every consumer of the returned value.
+    #[inline(always)]
+    pub const unsafe fn new_unchecked(start: usize, len: usize) -> Self {
+        Self { start, len }
+    }
+
+    #[inline(always)]
+    pub const fn start(self) -> usize {
+        self.start
+    }
+
+    #[inline(always)]
+    pub const fn end(self) -> usize {
+        self.start + self.len
+    }
+
+    #[inline(always)]
+    pub const fn len(self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    pub const fn is_empty(self) -> bool {
+        self.len == 0
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<OutputRange>()];
+
 #[derive(Clone, Copy)]
 pub struct Job {
     pub section: InputSectionId,
-    /// Absolute file offset in the output.
-    pub out_off: u64,
-    pub size: u64,
+    pub output: OutputRange,
     /// Virtual address of this input section's placement.
     pub addr: u64,
 }
@@ -24,8 +74,25 @@ const _: [(); 32] = [(); std::mem::size_of::<Job>()];
 #[derive(Clone, Copy)]
 pub struct JobSpan {
     pub output_section: OutputSectionId,
-    pub start: u32,
-    pub len: u32,
+    start: u32,
+    len: u32,
+}
+
+impl JobSpan {
+    #[inline]
+    pub const fn new(output_section: OutputSectionId, start: u32, len: u32) -> Self {
+        Self {
+            output_section,
+            start,
+            len,
+        }
+    }
+
+    #[inline]
+    pub fn range(self) -> std::ops::Range<usize> {
+        let start = self.start as usize;
+        start..start + self.len as usize
+    }
 }
 
 const _: [(); 12] = [(); std::mem::size_of::<JobSpan>()];
@@ -34,8 +101,30 @@ const _: [(); 12] = [(); std::mem::size_of::<JobSpan>()];
 /// existing output file.
 #[derive(Clone, Copy)]
 pub struct JobGap {
-    pub leading: u32,
-    pub trailing: u32,
+    leading: u32,
+    trailing: u32,
+}
+
+impl JobGap {
+    #[inline]
+    pub const fn new(leading: u32, trailing: u32) -> Self {
+        Self { leading, trailing }
+    }
+
+    #[inline]
+    pub const fn leading(self) -> usize {
+        self.leading as usize
+    }
+
+    #[inline]
+    pub const fn trailing(self) -> usize {
+        self.trailing as usize
+    }
+
+    #[inline]
+    pub fn set_trailing(&mut self, trailing: u32) {
+        self.trailing = trailing;
+    }
 }
 
 const _: [(); 8] = [(); std::mem::size_of::<JobGap>()];

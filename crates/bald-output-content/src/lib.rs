@@ -15,7 +15,7 @@ use bald_resolve_types::Resolution;
 
 pub struct ContentRequest<'a, 'link> {
     pub copy: CopyRequest<'a, 'link>,
-    pub debug_blobs: &'a [(u32, Vec<u8>)],
+    pub debug_blobs: &'a [(OutputSectionId, Vec<u8>)],
 }
 
 pub struct CopyRequest<'a, 'link> {
@@ -120,7 +120,7 @@ pub struct CopyPlan<'a> {
     pub jobs: &'a [Job],
     pub spans: &'a [JobSpan],
     pub job_gaps: &'a [JobGap],
-    pub ordered_chunk_bytes: Option<u64>,
+    pub ordered_chunk_bytes: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -157,7 +157,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             }
         },
         || -> Result<()> {
-            let overlapped_merge = copy::run(&copy, &copy_error, output_view)?;
+            let copy_run = copy::run(&copy, &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
                 merge::write_discovered(
@@ -167,13 +167,14 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                     copy.inputs.layout.relocation.merge,
                     copy.inputs.layout.relocation.outsecs,
                 )?;
-            } else if !overlapped_merge {
+            } else if !copy_run.overlapped_merge() {
                 copy::write_retained_merge(
                     copy.inputs.layout.merge_writes,
                     copy.inputs.layout.relocation.outsecs,
                     output_view,
                     copy.early_digest,
                     false,
+                    copy_run,
                 );
             }
             let layout = copy.inputs.layout;

@@ -528,7 +528,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             for write in &mut writes {
                 write.out_off += base;
             }
-            merge_writes.push(MergeWriteGroup { outsec, writes });
+            if let Some(group) = MergeWriteGroup::new(outsec, writes) {
+                merge_writes.push(group);
+            }
         }
     }
 
@@ -593,8 +595,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         }
                     }
                 }
-                if !writes.is_empty() {
-                    merge_writes.push(MergeWriteGroup { outsec, writes });
+                if let Some(group) = MergeWriteGroup::new(outsec, writes) {
+                    merge_writes.push(group);
                 }
             }
         }

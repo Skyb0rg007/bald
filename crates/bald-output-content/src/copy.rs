@@ -7,7 +7,7 @@ use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection, OutputSectionId};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::apply_relocations;
-use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
+use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
 use bald_output_io::copy_bytes;
 use bald_output_patch::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
@@ -19,6 +19,32 @@ use crate::{CopyRequest, EarlyDigest};
 
 const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
 
+/// Capability produced after the copy preflight has proved that every
+/// layout-derived range fits the mapped output. It is used only to construct
+/// native ranges for fresh jobs and merge writes that are intentionally not
+/// materialized in the retained copy plan.
+#[derive(Clone, Copy)]
+pub(super) struct ValidatedOutput {
+    pub(super) len: usize,
+}
+
+impl ValidatedOutput {
+    #[inline]
+    fn range(self, start: u64, len: u64) -> OutputRange {
+        let end = start + len;
+        debug_assert!(end <= self.len as u64);
+        // SAFETY: the fresh-job/merge preflight proved this exact layout range
+        // is ordered and lies inside the mapped output.
+        unsafe { OutputRange::new_unchecked(start as usize, len as usize) }
+    }
+
+    #[inline]
+    pub(super) fn offset(self, offset: u64) -> usize {
+        debug_assert!(offset <= self.len as u64);
+        offset as usize
+    }
+}
+
 struct JobWriter<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
@@ -26,32 +52,22 @@ struct JobWriter<'a, 'link> {
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     error: &'a Mutex<Option<anyhow::Error>>,
     output: SharedMut<'a, u8>,
+    validated: ValidatedOutput,
 }
 
 impl JobWriter<'_, '_> {
     fn run(&self, job: &Job, gap: Option<JobGap>) {
-        let start = usize::try_from(job.out_off).expect("prevalidated output offset");
-        let size = usize::try_from(job.size).expect("prevalidated output size");
-        let end = start + size;
+        let start = job.output.start();
+        let end = job.output.end();
         if let Some(gap) = gap {
             // SAFETY: validated jobs and their recorded gaps form disjoint,
             // in-bounds ranges, and this worker owns this job.
             unsafe {
-                if gap.leading > 0 {
-                    self.output
-                        .range(
-                            start - usize::try_from(gap.leading).expect("prevalidated leading gap")
-                                ..start,
-                        )
-                        .fill(0);
+                if gap.leading() > 0 {
+                    self.output.range(start - gap.leading()..start).fill(0);
                 }
-                if gap.trailing > 0 {
-                    self.output
-                        .range(
-                            end..end
-                                + usize::try_from(gap.trailing).expect("prevalidated trailing gap"),
-                        )
-                        .fill(0);
+                if gap.trailing() > 0 {
+                    self.output.range(end..end + gap.trailing()).fill(0);
                 }
             }
         }
@@ -90,6 +106,7 @@ struct MergeWriter<'a> {
     outsecs: &'a [OutputSection],
     output: SharedMut<'a, u8>,
     early_digest: Option<EarlyDigest<'a>>,
+    validated: ValidatedOutput,
 }
 
 impl MergeWriter<'_> {
@@ -100,31 +117,26 @@ impl MergeWriter<'_> {
             if output_section.flags & SHF_COMPRESSED != 0 {
                 return;
             }
-            let base = usize::try_from(output_section.offset).expect("prevalidated merge offset");
+            let base = self.validated.offset(output_section.offset);
             let write_chunk = |writes: &[MergeWrite]| {
                 for write in writes {
-                    let start = base
-                        + usize::try_from(write.out_off).expect("prevalidated merge write offset");
-                    let len = usize::try_from(write.len).expect("prevalidated merge write length");
+                    let start = base + write.out_off as usize;
+                    let len = write.len as usize;
                     // SAFETY: dedup assigned each retained merge write a
                     // distinct in-bounds fragment range.
                     let destination = unsafe { self.output.range(start..start + len) };
                     copy_bytes(destination, write.bytes());
                 }
             };
-            if let Some(chunk) = split_chunk.filter(|&size| group.writes.len() > size * 2) {
-                group.writes.par_chunks(chunk).for_each(write_chunk);
+            if let Some(chunk) = split_chunk.filter(|&size| group.writes().len() > size * 2) {
+                group.writes().par_chunks(chunk).for_each(write_chunk);
             } else {
-                write_chunk(&group.writes);
+                write_chunk(group.writes());
             }
             if let Some(digest) = self.early_digest {
-                let first = &group.writes[0];
-                let last = group.writes.last().expect("merge write group is nonempty");
-                let first_byte =
-                    base + usize::try_from(first.out_off).expect("prevalidated merge write offset");
-                let end_byte = base
-                    + usize::try_from(last.out_off).expect("prevalidated merge write offset")
-                    + usize::try_from(last.len).expect("prevalidated merge write length");
+                let (first, last) = group.first_and_last();
+                let first_byte = base + first.out_off as usize;
+                let end_byte = base + last.out_off as usize + last.len as usize;
                 let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
                 let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
                 hash_and_discard_chunks(
@@ -146,19 +158,18 @@ struct OrderedCopy<'a, 'writer, 'link> {
 }
 
 impl OrderedCopy<'_, '_, '_> {
-    fn run(self, chunk_bytes: u64, overlap_merge: bool) {
+    fn run(self, chunk_bytes: usize, overlap_merge: bool) {
         let mut pieces = Vec::<(usize, usize, usize)>::new();
         let mut span_piece_counts = Vec::with_capacity(self.spans.len());
         for (span_index, span) in self.spans.iter().enumerate() {
-            let mut first = usize::try_from(span.start).expect("prevalidated job span start");
-            let end = first + usize::try_from(span.len).expect("prevalidated job span length");
+            let range = span.range();
+            let mut first = range.start;
+            let end = range.end;
             let mut count = 0usize;
             while first < end {
-                let base = self.jobs[first].out_off;
+                let base = self.jobs[first].output.start();
                 let mut next = first + 1;
-                while next < end
-                    && self.jobs[next].out_off + self.jobs[next].size - base <= chunk_bytes
-                {
+                while next < end && self.jobs[next].output.end() - base <= chunk_bytes {
                     next += 1;
                 }
                 pieces.push((span_index, first, next));
@@ -196,10 +207,8 @@ impl OrderedCopy<'_, '_, '_> {
         end: usize,
         pieces_left: &[std::sync::atomic::AtomicUsize],
     ) {
-        let first_byte =
-            usize::try_from(self.jobs[start].out_off).expect("prevalidated output offset");
-        let end_byte = usize::try_from(self.jobs[end - 1].out_off + self.jobs[end - 1].size)
-            .expect("prevalidated output end");
+        let first_byte = self.jobs[start].output.start();
+        let end_byte = self.jobs[end - 1].output.end();
         let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
         let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
         hash_and_discard_chunks(
@@ -214,12 +223,16 @@ impl OrderedCopy<'_, '_, '_> {
             return;
         }
         let output_section = &self.merge.outsecs[self.spans[span_index].output_section.index()];
-        let first_chunk = usize::try_from(output_section.offset)
-            .expect("prevalidated output-section offset")
+        let first_chunk = self
+            .writer
+            .validated
+            .offset(output_section.offset)
             .div_ceil(DIGEST_CHUNK)
             .max(1);
-        let end_chunk = (usize::try_from(output_section.offset + output_section.size)
-            .expect("prevalidated output-section end")
+        let end_chunk = (self
+            .writer
+            .validated
+            .offset(output_section.offset + output_section.size)
             / DIGEST_CHUNK)
             .min(digest.boundary_chunk);
         hash_missing_chunks(
@@ -231,11 +244,23 @@ impl OrderedCopy<'_, '_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CopyRun {
+    overlap_merge: bool,
+    validated: ValidatedOutput,
+}
+
+impl CopyRun {
+    pub(super) const fn overlapped_merge(self) -> bool {
+        self.overlap_merge
+    }
+}
+
 pub(super) fn run(
     request: &CopyRequest<'_, '_>,
     copy_error: &Mutex<Option<anyhow::Error>>,
     output: SharedMut<'_, u8>,
-) -> Result<bool> {
+) -> Result<CopyRun> {
     let output_len = output.len();
     validate_jobs(
         request.plan.jobs,
@@ -264,6 +289,7 @@ pub(super) fn run(
     } else if request.plan.ordered_chunk_bytes.is_none() {
         validate_fresh_jobs(request, output_len)?;
     }
+    let validated = ValidatedOutput { len: output_len };
     let overlap_merge =
         should_overlap_merge(request.inputs.layout.merge_writes, request.mode, output_len);
     let layout = request.inputs.layout;
@@ -274,12 +300,14 @@ pub(super) fn run(
         icf_folded: layout.icf_folded,
         error: copy_error,
         output,
+        validated,
     };
     let merge = MergeWriter {
         groups: request.inputs.layout.merge_writes,
         outsecs: request.inputs.layout.relocation.outsecs,
         output,
         early_digest: request.early_digest,
+        validated,
     };
     if request.mode.reused {
         request
@@ -309,7 +337,10 @@ pub(super) fn run(
             request.inputs.layout.code_fill(),
         );
     }
-    Ok(overlap_merge)
+    Ok(CopyRun {
+        overlap_merge,
+        validated,
+    })
 }
 
 pub(super) fn write_retained_merge(
@@ -318,12 +349,14 @@ pub(super) fn write_retained_merge(
     output: SharedMut<'_, u8>,
     early_digest: Option<EarlyDigest<'_>>,
     split: bool,
+    proof: CopyRun,
 ) {
     MergeWriter {
         groups,
         outsecs,
         output,
         early_digest,
+        validated: proof.validated,
     }
     .write(split);
 }
@@ -334,16 +367,12 @@ fn validate_jobs(
     deletions: &bald_layout_types::Deletions,
     output_len: usize,
 ) -> Result<()> {
-    let output_len = u64::try_from(output_len).context("output image exceeds 64-bit offsets")?;
-    let mut consumed = 0u64;
+    let mut consumed = 0usize;
     for job in jobs {
-        let Some(end) = job.out_off.checked_add(job.size) else {
-            bail!("internal error: copy job output range overflows");
-        };
-        if job.out_off < consumed || end > output_len {
+        if job.output.start() < consumed || job.output.end() > output_len {
             bail!("internal error: overlapping output ranges");
         }
-        consumed = end;
+        consumed = job.output.end();
     }
     jobs.par_iter().try_for_each(|job| -> Result<()> {
         let object = files.get(job.section.file().index()).with_context(|| {
@@ -358,10 +387,12 @@ fn validate_jobs(
         let copied_size = source_size
             .checked_sub(deletions.total(job.section))
             .context("internal error: relaxed bytes exceed input section size")?;
-        if copied_size != job.size {
+        let copied_size =
+            usize::try_from(copied_size).context("copy-job size exceeds address space")?;
+        if copied_size != job.output.len() {
             bail!(
                 "internal error: copy job size {} does not match input section size {copied_size}",
-                job.size
+                job.output.len()
             );
         }
         Ok(())
@@ -380,16 +411,11 @@ fn validate_spans(
         }
         bail!("internal error: job spans exist without copy jobs");
     }
-    let output_len = u64::try_from(output_len).context("output image exceeds 64-bit offsets")?;
     let mut next_job = 0usize;
     let mut seen = vec![false; outsecs.len()];
     for span in spans {
-        let start = usize::try_from(span.start).context("job span start exceeds address space")?;
-        let len = usize::try_from(span.len).context("job span length exceeds address space")?;
-        let end = start
-            .checked_add(len)
-            .context("internal error: job span range overflows")?;
-        if len == 0 || start != next_job || end > jobs.len() {
+        let range = span.range();
+        if range.is_empty() || range.start != next_job || range.end > jobs.len() {
             bail!("internal error: job spans do not partition the copy jobs");
         }
         let section_index = span.output_section.index();
@@ -399,23 +425,22 @@ fn validate_spans(
         if std::mem::replace(&mut seen[section_index], true) {
             bail!("internal error: duplicate copy-job output-section span");
         }
+        let section_start = usize::try_from(output_section.offset)
+            .context("output-section offset exceeds address space")?;
         let section_end = output_section
             .offset
             .checked_add(output_section.size)
-            .context("internal error: output-section range overflows")?;
+            .and_then(|end| usize::try_from(end).ok())
+            .context("output-section end exceeds address space")?;
         if section_end > output_len {
             bail!("internal error: output section extends past the output image");
         }
-        for job in &jobs[start..end] {
-            let job_end = job
-                .out_off
-                .checked_add(job.size)
-                .context("internal error: copy-job range overflows")?;
-            if job.out_off < output_section.offset || job_end > section_end {
+        for job in &jobs[range.clone()] {
+            if job.output.start() < section_start || job.output.end() > section_end {
                 bail!("internal error: copy job extends outside its output section");
             }
         }
-        next_job = end;
+        next_job = range.end;
     }
     if next_job != jobs.len() {
         bail!("internal error: job spans do not cover every copy job");
@@ -433,41 +458,30 @@ fn validate_reused_gaps(
         bail!("internal error: reused copy jobs and gap records differ in length");
     }
     for span in spans {
-        let start = usize::try_from(span.start).context("job span start exceeds address space")?;
-        let end = start
-            .checked_add(
-                usize::try_from(span.len).context("job span length exceeds address space")?,
-            )
-            .context("internal error: job span range overflows")?;
+        let range = span.range();
         let output_section = &outsecs[span.output_section.index()];
         let section_end = output_section
             .offset
             .checked_add(output_section.size)
             .context("internal error: output-section range overflows")?;
         let mut previous_end = output_section.offset;
-        for (offset, job) in jobs[start..end].iter().enumerate() {
-            let gap = gaps[start + offset];
-            let leading = job
-                .out_off
+        for (offset, job) in jobs[range.clone()].iter().enumerate() {
+            let gap = gaps[range.start + offset];
+            let job_start = u64::try_from(job.output.start())
+                .context("copy-job offset exceeds 64-bit output offsets")?;
+            let job_end = u64::try_from(job.output.end())
+                .context("copy-job end exceeds 64-bit output offsets")?;
+            let leading = job_start
                 .checked_sub(previous_end)
                 .context("internal error: reused copy-job ranges overlap")?;
-            let expected_leading = u32::try_from(leading)
-                .context("reused output gap exceeds the supported 4 GiB limit")?;
-            let job_end = job
-                .out_off
-                .checked_add(job.size)
-                .context("internal error: copy-job range overflows")?;
-            let expected_trailing = if offset + 1 == end - start {
-                u32::try_from(
-                    section_end
-                        .checked_sub(job_end)
-                        .context("internal error: reused copy job exceeds its output section")?,
-                )
-                .context("reused output gap exceeds the supported 4 GiB limit")?
+            let expected_trailing = if offset + 1 == range.len() {
+                section_end
+                    .checked_sub(job_end)
+                    .context("internal error: reused copy job exceeds its output section")?
             } else {
                 0
             };
-            if gap.leading != expected_leading || gap.trailing != expected_trailing {
+            if gap.leading() as u64 != leading || gap.trailing() as u64 != expected_trailing {
                 bail!("internal error: reused copy-job gap metadata is inconsistent");
             }
             previous_end = job_end;
@@ -501,11 +515,9 @@ fn validate_retained_merge(
             if section_end > output_len {
                 bail!("internal error: merge output section extends past the output image");
             }
-            let Some(first) = group.writes.first() else {
-                bail!("internal error: retained merge write group is empty");
-            };
+            let (first, _) = group.first_and_last();
             let mut previous_end = 0u64;
-            for write in &group.writes {
+            for write in group.writes() {
                 let start = u64::from(write.out_off);
                 let end = start
                     .checked_add(u64::from(write.len))
@@ -612,7 +624,10 @@ fn should_overlap_merge(
     mode: crate::CopyMode,
     output_len: usize,
 ) -> bool {
-    let retained_writes = groups.iter().map(|group| group.writes.len()).sum::<usize>();
+    let retained_writes = groups
+        .iter()
+        .map(|group| group.writes().len())
+        .sum::<usize>();
     let large = !mode.reused
         && mode.prepared_covers_output
         && mode.retained_merge_bytes >= MERGE_OVERLAP_MIN_BYTES;
@@ -662,8 +677,7 @@ fn run_fresh(
                         ));
                 let job = Job {
                     section: InputSectionId::from_usize_unchecked(file_index, section_index),
-                    out_off: output_offset,
-                    size,
+                    output: writer.validated.range(output_offset, size),
                     addr: output_section.addr + placement.offset,
                 };
                 if record {

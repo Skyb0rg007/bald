@@ -39,7 +39,7 @@ pub struct NoteLayout<'a> {
 
 pub fn write(
     out: &mut [u8],
-    debug_blobs: &[(u32, Vec<u8>)],
+    debug_blobs: &[(OutputSectionId, Vec<u8>)],
     outsecs: &[OutputSection],
     iplt: Option<IpltLayout<'_>>,
     veneers: VeneerLayout<'_>,
@@ -54,12 +54,16 @@ pub fn write(
     Ok(())
 }
 
-fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[(u32, Vec<u8>)]) {
+fn write_debug_blobs(
+    out: &mut [u8],
+    outsecs: &[OutputSection],
+    debug_blobs: &[(OutputSectionId, Vec<u8>)],
+) {
     // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
     for (idx, blob) in debug_blobs {
-        let off = outsecs[*idx as usize].offset as usize;
+        let off = outsecs[idx.index()].offset as usize;
         copy_bytes(&mut out[off..off + blob.len()], blob);
     }
 }
