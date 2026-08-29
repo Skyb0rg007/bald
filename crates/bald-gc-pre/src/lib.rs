@@ -645,9 +645,9 @@ fn precompute_impl<'link>(
             file_fdes.push((func, &fp.fdes[i + 2..i + 2 + nl]));
             i += 2 + nl;
         }
-        pre.fdes.push(file_fdes);
         const FDE_GROUP: usize = 4096;
-        let nfde = pre.fdes.last().unwrap().len();
+        let nfde = file_fdes.len();
+        pre.fdes.push(file_fdes);
         for start in (0..nfde).step_by(FDE_GROUP) {
             pre.fde_groups.push((
                 fi as u32,

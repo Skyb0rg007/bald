@@ -335,8 +335,8 @@ pub fn scan_file_aarch64(
             match rela.rtype() {
                 // ABS64 against a DSO import: a symbolic dynamic relocation
                 // (loader binds it; process-wide pointer equality).
-                R_AARCH64_ABS64 if dso.is_some() => {
-                    imports.push((dso.unwrap(), ImportKind::AbsRef));
+                R_AARCH64_ABS64 if let Some(dso) = dso => {
+                    imports.push((dso, ImportKind::AbsRef));
                 }
                 // Non-PIC code forms a symbol's address with adrp/add, a
                 // MOVW sequence or a direct load, and against a DSO import
@@ -360,10 +360,10 @@ pub fn scan_file_aarch64(
                 | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
                 | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
                 | R_AARCH64_MOVW_UABS_G3
-                    if !shared && dso.is_some() =>
+                    if !shared && let Some(dso) = dso =>
                 {
-                    imports.push((dso.unwrap(), ImportKind::AbsRef));
-                    imports.push((dso.unwrap(), ImportKind::Direct));
+                    imports.push((dso, ImportKind::AbsRef));
+                    imports.push((dso, ImportKind::Direct));
                 }
                 R_AARCH64_NONE
                 | R_AARCH64_ABS64 | R_AARCH64_ABS32 | R_AARCH64_ABS16
@@ -668,8 +668,8 @@ pub fn scan_file_riscv64(
             match rela.rtype() {
                 // A 64-bit data pointer to a DSO import: a symbolic dynamic
                 // relocation (loader binds it; process-wide pointer equality).
-                R_RISCV_64 if alloc && dso.is_some() => {
-                    imports.push((dso.unwrap(), ImportKind::AbsRef));
+                R_RISCV_64 if alloc && let Some(dso) = dso => {
+                    imports.push((dso, ImportKind::AbsRef));
                 }
                 // GOT-relative address load: the code reads the symbol's
                 // address from a GOT slot (auipc to the slot's page, then a
@@ -722,10 +722,12 @@ pub fn scan_file_riscv64(
                 // entry, AbsRef publishes the stub as the process-wide
                 // address.
                 R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32
-                    if alloc && !shared && dso.is_some() =>
+                    if alloc
+                        && !shared
+                        && let Some(dso) = dso =>
                 {
-                    imports.push((dso.unwrap(), ImportKind::AbsRef));
-                    imports.push((dso.unwrap(), ImportKind::Direct));
+                    imports.push((dso, ImportKind::AbsRef));
+                    imports.push((dso, ImportKind::Direct));
                 }
                 R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32
                 | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I

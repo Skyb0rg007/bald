@@ -101,7 +101,9 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
                 }
                 current = Some((s, 0));
             }
-            let (_, at) = current.as_mut().unwrap();
+            // SAFETY: `current` is initialized above whenever its section
+            // differs, including on the first iteration.
+            let (_, at) = unsafe { current.as_mut().unwrap_unchecked() };
             if off > *at {
                 fills.push((s, *at, off - *at));
             }

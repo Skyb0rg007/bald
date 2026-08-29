@@ -729,14 +729,11 @@ fn targets_equal(files: &[FileRef], classes: &[u64], left: &Target, right: &Targ
 
 fn candidates_equal(
     files: &[FileRef],
-    candidates: &[Option<Cand>],
     classes: &[u64],
     arch: Arch,
-    left_index: CandidateId,
-    right_index: CandidateId,
+    left: &Cand,
+    right: &Cand,
 ) -> bool {
-    let left = candidates[left_index.index()].as_ref().unwrap();
-    let right = candidates[right_index.index()].as_ref().unwrap();
     let left_object = &files[left.section.file().index()];
     let right_object = &files[right.section.file().index()];
     let left_section = &left_object.sections[left.section.section().index()];
@@ -820,13 +817,13 @@ fn collect_folds(
     classes: &[u64],
     arch: Arch,
 ) -> Folds {
-    let mut groups: FxHashMap<u64, Vec<CandidateId>> = FxHashMap::default();
+    let mut groups: FxHashMap<u64, Vec<(CandidateId, &Cand)>> = FxHashMap::default();
     for (index, candidate) in candidates.iter().enumerate() {
-        if candidate.is_some() {
+        if let Some(candidate) = candidate {
             groups
                 .entry(classes[index])
                 .or_default()
-                .push(CandidateId::from_usize(index));
+                .push((CandidateId::from_usize(index), candidate));
         }
     }
     let mut ordered_groups: Vec<_> = groups.iter().collect();
@@ -837,13 +834,13 @@ fn collect_folds(
             continue;
         }
         let mut members = members.clone();
-        members.sort_by_key(|&index| order[index.index()]);
-        let representative = members[0];
-        for &index in &members[1..] {
-            if candidates_equal(files, candidates, classes, arch, representative, index) {
+        members.sort_by_key(|&(index, _)| order[index.index()]);
+        let (representative_index, representative) = members[0];
+        for &(index, candidate) in &members[1..] {
+            if candidates_equal(files, classes, arch, representative, candidate) {
                 folds.push(SectionFold::new(
                     order[index.index()],
-                    order[representative.index()],
+                    order[representative_index.index()],
                 ));
             }
         }
