@@ -76,7 +76,16 @@ pub fn place_first(
     }
 }
 
-pub type CallGraphEdge = (InputSectionId, InputSectionId, u64);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallGraphEdge {
+    pub from: InputSectionId,
+    pub to: InputSectionId,
+    pub weight: u64,
+}
+
+const _: [(); std::mem::size_of::<(InputSectionId, InputSectionId, u64)>()] =
+    [(); std::mem::size_of::<CallGraphEdge>()];
 
 /// The call graph over input SECTIONS, aggregated from every source the link
 /// was given.
@@ -203,8 +212,16 @@ pub fn collect_call_graph(
     }
     // Deterministic order in, deterministic order out: the clustering reads
     // the edges in sequence and its merges depend on it.
-    let mut out: Vec<CallGraphEdge> = edges.into_iter().map(|((f, t), w)| (f, t, w)).collect();
-    out.sort_unstable_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+    let mut out: Vec<CallGraphEdge> = edges
+        .into_iter()
+        .map(|((from, to), weight)| CallGraphEdge { from, to, weight })
+        .collect();
+    out.sort_unstable_by(|a, b| {
+        b.weight
+            .cmp(&a.weight)
+            .then(a.from.cmp(&b.from))
+            .then(a.to.cmp(&b.to))
+    });
     out
 }
 
