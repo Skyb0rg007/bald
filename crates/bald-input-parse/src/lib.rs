@@ -70,22 +70,12 @@ fn section_name_is_lazy(sh_type: u32) -> bool {
     )
 }
 
-fn object_parse<'link>(
-    storage: &'link LinkStorage,
-    name: &'link str,
-    data: &'link [u8],
-) -> Result<&'link mut ObjectFile<'link>> {
-    validate_elf64_section_table(name, data)?;
-    // The probe is off, so `parse_impl` never returns None.
-    Ok(object_parse_impl(storage, None, name, data, false, false, None, None)?.unwrap())
-}
-
 /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
 /// soon as a `.gnu.lto_*` section name is seen — the caller hands the
 /// raw bytes to the linker plugin instead of linking them.
 /// Returns the object already arena-boxed: constructing in place spares
-/// each caller two ~150-byte `ObjectFile` moves through the
-/// `Result<Option<Self>>` rewraps (measured per-file on the profile).
+/// each caller two ~150-byte `ObjectFile` moves through result rewraps
+/// (measured per-file on the profile).
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
     cache: CacheRef<'link>,
@@ -140,6 +130,18 @@ struct ComdatTables<'link> {
     order: &'link [ComdatGroupId],
     offsets: &'link [u32; NAME_SHARDS + 1],
     signatures: &'link [GsymMeta],
+}
+
+enum ObjectParse<'link> {
+    Object(&'link mut ObjectFile<'link>),
+    Lto,
+}
+
+fn require_object<'link>(parsed: ObjectParse<'link>) -> Result<&'link mut ObjectFile<'link>> {
+    match parsed {
+        ObjectParse::Object(object) => Ok(object),
+        ObjectParse::Lto => bail!("object parsing unexpectedly stopped at the LTO probe"),
+    }
 }
 
 fn parse_headers<'link>(
@@ -701,7 +703,7 @@ fn object_parse_impl<'link>(
     allow_slim_lto: bool,
     cache_key: Option<Key<'link>>,
     prehashed_globals: Option<&'link [GsymMeta]>,
-) -> Result<Option<&'link mut ObjectFile<'link>>> {
+) -> Result<ObjectParse<'link>> {
     let name_hash_keys = storage.name_hash().keys();
     let options = ParseOptions {
         cache: cache_session,
@@ -712,7 +714,7 @@ fn object_parse_impl<'link>(
     };
     let headers = parse_headers(storage, name, data)?;
     let Some(scan) = scan_sections(name, headers, options)? else {
-        return Ok(None);
+        return Ok(ObjectParse::Lto);
     };
     let symbols = parse_symbol_tables(storage, name, headers, &scan)?;
     reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
@@ -758,7 +760,7 @@ fn object_parse_impl<'link>(
         );
     }
 
-    Ok(Some(arena_box(
+    Ok(ObjectParse::Object(arena_box(
         storage,
         ObjectFile {
             name,
@@ -884,7 +886,7 @@ pub fn parse_object_or_lto<'link>(
         return Ok(None);
     }
     validate_elf64_section_table(name, data)?;
-    object_parse_impl(
+    let parsed = object_parse_impl(
         storage,
         cache_session,
         name,
@@ -894,7 +896,11 @@ pub fn parse_object_or_lto<'link>(
         cache_key,
         None,
     )
-    .with_context(|| format!("failed to parse {name}"))
+    .with_context(|| format!("failed to parse {name}"))?;
+    Ok(match parsed {
+        ObjectParse::Object(object) => Some(object),
+        ObjectParse::Lto => None,
+    })
 }
 
 pub fn parse_object<'link>(
@@ -912,10 +918,14 @@ pub fn parse_object<'link>(
              -flto / with -ffat-lto-objects"
         );
     }
+    validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    object_parse(storage, name, data).with_context(|| format!("failed to parse {name}"))
+    require_object(object_parse_impl(
+        storage, None, name, data, false, false, None, None,
+    )?)
+    .with_context(|| format!("failed to parse {name}"))
 }
 
 /// Parse the slim LTO object emitted by GCC's plugin for a relocatable link.
@@ -928,8 +938,10 @@ pub fn parse_relocatable_lto_object<'link>(
     data: &'link [u8],
 ) -> Result<&'link mut ObjectFile<'link>> {
     validate_elf64_section_table(name, data)?;
-    object_parse_impl(storage, None, name, data, false, true, None, None)?
-        .with_context(|| format!("failed to parse relocatable LTO output {name}"))
+    require_object(object_parse_impl(
+        storage, None, name, data, false, true, None, None,
+    )?)
+    .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
 
 pub fn parse_object_prehashed<'link>(
@@ -952,6 +964,15 @@ pub fn parse_object_prehashed<'link>(
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    object_parse_impl(storage, None, name, data, false, false, None, Some(globals))?
-        .with_context(|| format!("failed to parse {name}"))
+    require_object(object_parse_impl(
+        storage,
+        None,
+        name,
+        data,
+        false,
+        false,
+        None,
+        Some(globals),
+    )?)
+    .with_context(|| format!("failed to parse {name}"))
 }
