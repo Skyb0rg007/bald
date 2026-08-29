@@ -46,20 +46,16 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
     }
 }
 
-/// Per-file relocation scan results: GOT slots, IFUNC targets, imports.
-/// (GOT demands, ifunc targets, imports, abs64 sites). The last is every
-/// absolute-64 data relocation in this file's scanned (placed, allocated)
-/// sections as (section index, relocation index) — collected here because
-/// the scan already streams every one of those relocations, so the
-/// RELATIVE/symbolic counting pass at layout and BOTH dynamic-relocation
-/// emission passes at write walk this short list instead of re-streaming
-/// every relocation in the link (three full passes on a PIE link).
-pub type ScanResult = (
-    Vec<GotEntry>,
-    Vec<GotTarget>,
-    Vec<(GlobalId, ImportKind)>,
-    Vec<SectionRelocationId>,
-);
+/// Per-file demands discovered while streaming allocated relocations.
+pub struct ScanResult {
+    pub got: Vec<GotEntry>,
+    pub ifunc_targets: Vec<GotTarget>,
+    pub imports: Vec<(GlobalId, ImportKind)>,
+    /// Every absolute data relocation in this file's scanned sections.
+    /// Collecting these here lets layout and both emission passes walk this
+    /// short list instead of re-streaming every relocation in the link.
+    pub absolute_sites: Vec<SectionRelocationId>,
+}
 
 /// Link-wide state shared by every per-file relocation scan.
 #[derive(Clone, Copy)]
@@ -477,7 +473,12 @@ pub fn scan_file_aarch64(
         let mut seen = rustc_hash::FxHashSet::default();
         itargets.retain(|t| seen.insert(*t));
     }
-    Ok((keys, itargets, imports, abs64))
+    Ok(ScanResult {
+        got: keys,
+        ifunc_targets: itargets,
+        imports,
+        absolute_sites: abs64,
+    })
 }
 
 /// riscv64 relocation scan: collect GOT slots and imports, and validate that
@@ -615,7 +616,12 @@ pub fn scan_file_i386(
         let mut seen = rustc_hash::FxHashSet::default();
         itargets.retain(|t| seen.insert(*t));
     }
-    Ok((keys, itargets, imports, abs64))
+    Ok(ScanResult {
+        got: keys,
+        ifunc_targets: itargets,
+        imports,
+        absolute_sites: abs64,
+    })
 }
 
 #[doc(hidden)]
@@ -770,7 +776,12 @@ pub fn scan_file_riscv64(
         let mut seen = rustc_hash::FxHashSet::default();
         itargets.retain(|t| seen.insert(*t));
     }
-    Ok((keys, itargets, imports, abs64))
+    Ok(ScanResult {
+        got: keys,
+        ifunc_targets: itargets,
+        imports,
+        absolute_sites: abs64,
+    })
 }
 
 /// Per-global flag bits, precomputed once after resolve so the per-

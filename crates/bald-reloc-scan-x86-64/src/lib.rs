@@ -166,7 +166,12 @@ impl Demands {
         dedup(&mut self.got);
         dedup(&mut self.imports);
         dedup(&mut self.ifuncs);
-        (self.got, self.ifuncs, self.imports, self.absolute)
+        ScanResult {
+            got: self.got,
+            ifunc_targets: self.ifuncs,
+            imports: self.imports,
+            absolute_sites: self.absolute,
+        }
     }
 }
 
