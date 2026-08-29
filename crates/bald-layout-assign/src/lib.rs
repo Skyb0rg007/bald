@@ -48,14 +48,38 @@ pub struct AssignInputs<'a, 'link> {
     pub incremental_recording: bool,
 }
 
-type GlobalOut<'link> = (Sym, &'link [u8], Option<InputSymbolId>);
-type FastGlobalOut<'link> = (Sym, &'link [u8]);
-type FileSymbols<'link> = (
-    &'link [SymbolValue],
-    &'link [bool],
-    &'link [(Sym, &'link [u8])],
-    &'link [u32],
-);
+#[derive(Clone, Copy)]
+struct GlobalOut<'link> {
+    symbol: Sym,
+    name: &'link [u8],
+    origin: Option<InputSymbolId>,
+}
+
+const _: [(); std::mem::size_of::<(Sym, &'static [u8], Option<InputSymbolId>)>()] =
+    [(); std::mem::size_of::<GlobalOut<'static>>()];
+
+#[derive(Clone, Copy)]
+struct FastGlobalOut<'link> {
+    symbol: Sym,
+    name: &'link [u8],
+}
+
+const _: [(); std::mem::size_of::<(Sym, &'static [u8])>()] =
+    [(); std::mem::size_of::<FastGlobalOut<'static>>()];
+
+struct FileSymbols<'link> {
+    values: &'link [SymbolValue],
+    merge_flags: &'link [bool],
+    local_symbols: &'link [(Sym, &'link [u8])],
+    local_indices: &'link [u32],
+}
+
+const _: [(); std::mem::size_of::<(
+    &'static [SymbolValue],
+    &'static [bool],
+    &'static [(Sym, &'static [u8])],
+    &'static [u32],
+)>()] = [(); std::mem::size_of::<FileSymbols<'static>>()];
 
 enum GlobalRecords<'link> {
     General(Vec<Option<GlobalOut<'link>>>),
@@ -234,8 +258,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             self.prep.sec_shndx[placement.out_sec.output_index()]
                         }
                     };
-                    Some((
-                        Sym {
+                    Some(GlobalOut {
+                        symbol: Sym {
                             st_name: 0,
                             st_info: plain_binding(symbol.st_info, self.gnu_unique),
                             st_other: global.visibility(),
@@ -247,13 +271,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             },
                             st_size: symbol.st_size,
                         },
-                        global.name,
-                        Some(reference),
-                    ))
+                        name: global.name,
+                        origin: Some(reference),
+                    })
                 }
             }
-            Definition::Common { size, .. } => self.prep.emit_symtab.then_some((
-                Sym {
+            Definition::Common { size, .. } => self.prep.emit_symtab.then_some(GlobalOut {
+                symbol: Sym {
                     st_name: 0,
                     st_info: (STB_GLOBAL << 4) | STT_OBJECT,
                     st_other: global.visibility(),
@@ -261,13 +285,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     st_value: global.value.resolved_value(),
                     st_size: size,
                 },
-                global.name,
-                None,
-            )),
+                name: global.name,
+                origin: None,
+            }),
             Definition::Absolute(value) => {
                 global.value = SymbolValue::resolved(value);
-                self.prep.emit_symtab.then_some((
-                    Sym {
+                self.prep.emit_symtab.then_some(GlobalOut {
+                    symbol: Sym {
                         st_name: 0,
                         st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
                         st_other: global.visibility(),
@@ -275,15 +299,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_value: value,
                         st_size: 0,
                     },
-                    global.name,
-                    None,
-                ))
+                    name: global.name,
+                    origin: None,
+                })
             }
             Definition::WeakUndef => {
                 global.value = SymbolValue::ZERO;
                 // A kept relocation against it needs a name.
-                (self.prep.emit_symtab && self.emit_relocs).then_some((
-                    Sym {
+                (self.prep.emit_symtab && self.emit_relocs).then_some(GlobalOut {
+                    symbol: Sym {
                         st_name: 0,
                         st_info: (STB_WEAK << 4) | STT_NOTYPE,
                         st_other: 0,
@@ -291,9 +315,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_value: 0,
                         st_size: 0,
                     },
-                    global.name,
-                    None,
-                ))
+                    name: global.name,
+                    origin: None,
+                })
             }
             Definition::DeferredUndef => {
                 global.value = SymbolValue::deferred_undefined();
@@ -320,8 +344,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // link — it is in .dynsym, where the loader looks. Under
                 // --emit-relocs it has to be: a relocation the link keeps has
                 // to name the symbol it was against.
-                (self.prep.emit_symtab && self.emit_relocs).then_some((
-                    Sym {
+                (self.prep.emit_symtab && self.emit_relocs).then_some(GlobalOut {
+                    symbol: Sym {
                         st_name: 0,
                         st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
                         st_other: 0,
@@ -329,9 +353,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_value: 0,
                         st_size: 0,
                     },
-                    global.name,
-                    None,
-                ))
+                    name: global.name,
+                    origin: None,
+                })
             }
             Definition::LinkerDefined => {
                 // A script assignment outranks the built-in meaning of a
@@ -368,26 +392,24 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     }
                 };
                 global.value = SymbolValue::resolved(value);
-                self.prep.emit_symtab.then(|| {
-                    (
-                        Sym {
-                            st_name: 0,
-                            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: global.visibility(),
-                            // A linker-defined symbol belongs to the section
-                            // its value falls in. It is absolute only when
-                            // nothing contains it or the script says so.
-                            st_shndx: if self.absolute_syms.contains(global.name) {
-                                SHN_ABS
-                            } else {
-                                self.section_of_value(value).unwrap_or(SHN_ABS)
-                            },
-                            st_value: value,
-                            st_size: 0,
+                self.prep.emit_symtab.then(|| GlobalOut {
+                    symbol: Sym {
+                        st_name: 0,
+                        st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                        st_other: global.visibility(),
+                        // A linker-defined symbol belongs to the section
+                        // its value falls in. It is absolute only when
+                        // nothing contains it or the script says so.
+                        st_shndx: if self.absolute_syms.contains(global.name) {
+                            SHN_ABS
+                        } else {
+                            self.section_of_value(value).unwrap_or(SHN_ABS)
                         },
-                        global.name,
-                        None,
-                    )
+                        st_value: value,
+                        st_size: 0,
+                    },
+                    name: global.name,
+                    origin: None,
                 })
             }
         };
@@ -414,8 +436,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     + placement.offset
                     + symbol.st_value;
                 global.value = SymbolValue::resolved(value);
-                return Ok(Some((
-                    Sym {
+                return Ok(Some(FastGlobalOut {
+                    symbol: Sym {
                         st_name: 0,
                         st_info: plain_binding(symbol.st_info, self.gnu_unique),
                         st_other: global.visibility(),
@@ -427,12 +449,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         },
                         st_size: symbol.st_size,
                     },
-                    global.name,
-                )));
+                    name: global.name,
+                }));
             }
         }
-        self.resolve_general(global_index, global)
-            .map(|record| record.map(|(symbol, name, _)| (symbol, name)))
+        self.resolve_general(global_index, global).map(|record| {
+            record.map(|record| FastGlobalOut {
+                symbol: record.symbol,
+                name: record.name,
+            })
+        })
     }
 }
 
@@ -449,7 +475,7 @@ fn filter_global_records(
             for (index, record) in records.iter_mut().enumerate() {
                 if record
                     .as_ref()
-                    .is_some_and(|(symbol, name, _)| !keep(index, symbol, name))
+                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
                 {
                     *record = None;
                 }
@@ -459,7 +485,7 @@ fn filter_global_records(
             for (index, record) in records.iter_mut().enumerate() {
                 if record
                     .as_ref()
-                    .is_some_and(|(symbol, name)| !keep(index, symbol, name))
+                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
                 {
                     *record = None;
                 }
@@ -631,16 +657,16 @@ fn build_file_symbols<'link>(
             let merge_flags = unsafe {
                 std::slice::from_raw_parts(merge_flags.as_ptr().cast::<bool>(), merge_flags.len())
             };
-            (
-                &*values,
+            FileSymbols {
+                values,
                 merge_flags,
                 local_symbols,
-                if context.prep.record_origins {
+                local_indices: if context.prep.record_origins {
                     &local_indices[..local_count]
                 } else {
                     &[]
                 },
-            )
+            }
         })
         .collect()
 }
@@ -791,13 +817,12 @@ pub fn assign_addresses<'link>(
             match &global_records {
                 GlobalRecords::General(records) => {
                     compact_global_records(records, prep.record_origins, |record| {
-                        let (symbol, name, origin) = record;
-                        ((symbol, name), origin)
+                        ((record.symbol, record.name), record.origin)
                     })
                 }
-                GlobalRecords::Fast(records) => {
-                    compact_global_records(records, false, |record| (record, None))
-                }
+                GlobalRecords::Fast(records) => compact_global_records(records, false, |record| {
+                    ((record.symbol, record.name), None)
+                }),
             }
         },
         || build_file_symbols(&file_symbol_context),
@@ -807,12 +832,12 @@ pub fn assign_addresses<'link>(
     let mut local_chunks: Vec<SymChunk<'link>> =
         Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     let mut local_idxs = Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
-    for (vals, mflags, locals, idxs) in per_file {
-        values.push(vals);
-        merge_sym.push(mflags);
+    for file in per_file {
+        values.push(file.values);
+        merge_sym.push(file.merge_flags);
         if prep.emit_symtab {
-            local_chunks.push(locals);
-            local_idxs.push(idxs);
+            local_chunks.push(file.local_symbols);
+            local_idxs.push(file.local_indices);
         }
     }
     let global_present: Vec<bool> = match &global_records {
