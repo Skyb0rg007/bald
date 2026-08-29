@@ -17,9 +17,9 @@ use bald_input_storage::{
 };
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::{
-    FragScan, FragStage, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LARGE_MERGE_SHARDS_MIN_BYTES,
-    LargeScan, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
-    ScannedSectionsAny, shard_of,
+    FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS,
+    LARGE_MERGE_SHARDS_MIN_BYTES, LargeScan, MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
+    ScanSec, ScannedSections, ScannedSectionsAny, shard_of,
 };
 use bald_layout_bin_names::{is_placed, name_irrelevant_type, output_name};
 use bald_parallel_write::assume_init_prefix;
@@ -140,7 +140,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
                 .add(pos)
                 .write(std::mem::MaybeUninit::new(FragScan {
                     h,
-                    fi: fi as u32,
+                    fi: FragmentId::from_usize_unchecked(fi),
                     in_off,
                     len,
                 }));
@@ -214,7 +214,7 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
             }
             let mut seen = vec![0u64; frags.len().div_ceil(64)];
             for e in frags {
-                let fi = e.fi as usize;
+                let fi = e.fi.index();
                 if fi >= frags.len() || e.in_off as u64 + e.len as u64 > section_len {
                     return None;
                 }
@@ -553,8 +553,22 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     struct WholeEntry {
         h: u64,
-        si: u32,
-        scan: u32,
+        si: MergeInputId,
+        scan: UniqueScanId,
+    }
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct UniqueScanId(u32);
+    impl UniqueScanId {
+        #[inline]
+        fn from_usize(index: usize) -> Self {
+            Self(u32::try_from(index).expect("too many unique merge-section scans"))
+        }
+
+        #[inline(always)]
+        const fn index(self) -> usize {
+            self.0 as usize
+        }
     }
 
     // Most compiler-generated merge sections are exact whole-section
@@ -589,7 +603,9 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         }))?;
         return Ok(ScannedSections {
             sections,
-            representatives: (0..merge_inputs.len() as u32).collect(),
+            representatives: (0..merge_inputs.len())
+                .map(MergeInputId::from_usize)
+                .collect(),
         });
     }
 
@@ -619,7 +635,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
             let (rep, scan) = match whole.entry(
                 key.h,
                 |e| {
-                    let old = &keys[e.si as usize];
+                    let old = &keys[e.si.index()];
                     old.h == key.h
                         && old.strings == key.strings
                         && old.entsize == key.entsize
@@ -636,8 +652,8 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
             ) {
                 hashbrown::hash_table::Entry::Occupied(e) => (e.get().si, e.get().scan),
                 hashbrown::hash_table::Entry::Vacant(e) => {
-                    let si = si as u32;
-                    let scan = unique.len() as u32;
+                    let si = MergeInputId::from_usize(si);
+                    let scan = UniqueScanId::from_usize(unique.len());
                     e.insert(WholeEntry { h: key.h, si, scan });
                     unique.push(si);
                     (si, scan)
@@ -650,7 +666,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     };
     let unique_scans: Vec<(ScanSec<'link, OFFSETS>, bool)> =
         par_collect_ok(unique.par_iter().map(|&si| {
-            let section = merge_inputs[si as usize];
+            let section = merge_inputs[si.index()];
             scan_merge_section_obj::<SHARDS, OFFSETS>(
                 storage,
                 cache_session,
@@ -663,7 +679,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         .zip(scan_indices)
         .enumerate()
         .map(|(si, (&rep, scan))| {
-            if si != rep as usize {
+            if si != rep.index() {
                 let section = merge_inputs[si];
                 if let Some(sec) = cached_merge_scan::<OFFSETS>(
                     cache_session,
@@ -673,7 +689,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                     return (sec, true);
                 }
             }
-            unique_scans[scan as usize]
+            unique_scans[scan.index()]
         })
         .collect();
     Ok(ScannedSections {
@@ -722,7 +738,9 @@ fn scan_merge_sections_large_pipelined<'link>(
     ))?;
     Ok(ScannedSections {
         sections,
-        representatives: (0..merge_inputs.len() as u32).collect(),
+        representatives: (0..merge_inputs.len())
+            .map(MergeInputId::from_usize)
+            .collect(),
     })
 }
 

@@ -11,9 +11,9 @@ use bald_input_storage::{LinkStorage, arena_slice_sparse_prefault};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_core::{
-    DedupEntry, DedupScans, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS,
-    SMALL_MERGE_SHARDS, ScanSec, ScannedSections, ScannedSectionsAny, dedup_fragment_slice,
-    dedup_fragment_slice_long,
+    DedupEntry, DedupScans, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, MergeInputId,
+    SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections, ScannedSectionsAny,
+    dedup_fragment_slice, dedup_fragment_slice_long,
 };
 use bald_layout_bin_merge_scan::{
     MergePipeline, scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
@@ -191,14 +191,14 @@ pub struct PreDedupN<'link, const OFFSETS: usize> {
     pub name_align: Vec<u64>,
     /// Name index per merge input.
     pub sec_ni: Vec<MergeNameId>,
-    pub representatives: Vec<u32>,
+    pub representatives: Vec<MergeInputId>,
     /// Dense fragment tables owned by whole-section representatives.
     pub frag_tables: Vec<&'link mut [MergeFrag]>,
     /// Fragment-table identity for every merge input; aliases name their
     /// representative's table directly.
     pub frag_table_of: Vec<FragTableId>,
     /// Representative input section owning each dense fragment table.
-    pub frag_table_sections: Vec<u32>,
+    pub frag_table_sections: Vec<MergeInputId>,
     pub shards: Vec<ShardDedup>,
     pub many_merge_frags: bool,
     /// Use the two-level u16/u32 fragment radix for the giant duplicate-heavy
@@ -302,19 +302,19 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let mut frag_table_of = Vec::with_capacity(nsec);
     let mut frag_table_sections = Vec::new();
     for (si, &representative) in representatives.iter().enumerate() {
-        let table = if representative as usize == si {
+        let table = if representative.index() == si {
             let table = FragTableId(frag_table_sections.len() as u32);
-            frag_table_sections.push(si as u32);
+            frag_table_sections.push(MergeInputId::from_usize(si));
             table
         } else {
-            frag_table_of[representative as usize]
+            frag_table_of[representative.index()]
         };
         frag_table_of.push(table);
     }
     let mut frag_tables: Vec<&'link mut [std::mem::MaybeUninit<MergeFrag>]> = frag_table_sections
         .par_iter()
         .map(|&si| {
-            let si = si as usize;
+            let si = si.index();
             // The shard writers below scatter by content hash. Prefault the
             // destination sequentially without filling values that every
             // fragment write will replace.
@@ -331,7 +331,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         .collect();
     let mut representative_frags_by_name = vec![0usize; nnames];
     for (si, scan) in scanned.iter().enumerate() {
-        if representatives[si] as usize == si {
+        if representatives[si].index() == si {
             representative_frags_by_name[sec_ni[si].index()] += scan.0.len();
         }
     }
@@ -350,7 +350,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         let representative_bytes: u64 = merge_inputs
             .iter()
             .enumerate()
-            .filter(|&(si, _)| representatives[si] as usize == si)
+            .filter(|&(si, _)| representatives[si].index() == si)
             .map(|(_, &section)| {
                 files[section.file().index()].sections[section.section().index()].sh_size
             })
@@ -403,7 +403,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                     .collect::<Vec<_>>()
             });
             for (si, &(scan, offsets)) in scanned.iter().enumerate() {
-                if representatives[si] as usize != si {
+                if representatives[si].index() != si {
                     continue;
                 }
                 let own = &scan[offsets[sh] as usize..offsets[sh + 1] as usize];

@@ -2,6 +2,7 @@
 
 use core::mem::size_of;
 use std::hash::Hasher;
+use std::num::NonZeroU32;
 
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
@@ -24,6 +25,55 @@ pub const LARGE_MERGE_OFFSETS: usize = LARGE_MERGE_SHARDS + 1;
 pub const LARGE_MERGE_SHARDS_MIN_BYTES: u64 = 8 << 20;
 pub const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
 
+/// Index of one fragment within an input merge section.
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FragmentId(u32);
+
+impl FragmentId {
+    /// Construct after the containing section's fragment count has been
+    /// proven to fit the compact scan representation.
+    #[inline(always)]
+    pub const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index <= u32::MAX as usize);
+        Self(index as u32)
+    }
+
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+const _: [(); 4] = [(); size_of::<FragmentId>()];
+
+/// Index of one input section within an SHF_MERGE pass. The non-zero
+/// encoding keeps `Option<MergeInputId>` compact for the per-file section
+/// lookup used by merge GC.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MergeInputId(NonZeroU32);
+
+impl MergeInputId {
+    #[inline]
+    pub fn from_usize(index: usize) -> Self {
+        let index = u32::try_from(index).expect("too many merge inputs");
+        let encoded = index
+            .checked_add(1)
+            .and_then(NonZeroU32::new)
+            .expect("merge input index overflow");
+        Self(encoded)
+    }
+
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
+
+const _: [(); 4] = [(); size_of::<MergeInputId>()];
+const _: [(); 4] = [(); size_of::<Option<MergeInputId>>()];
+
 #[inline]
 pub fn shard_of<const SHARDS: usize>(h: u64) -> usize {
     (h >> 32) as usize & (SHARDS - 1)
@@ -35,7 +85,7 @@ pub fn shard_of<const SHARDS: usize>(h: u64) -> usize {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FragScan {
     pub h: u64,
-    pub fi: u32,
+    pub fi: FragmentId,
     pub in_off: u32,
     pub len: u32,
 }
@@ -210,11 +260,11 @@ pub fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
-        debug_assert!((fi as usize) < output.len());
+        debug_assert!(fi.index() < output.len());
         // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
             output.write(
-                fi as usize,
+                fi.index(),
                 MergeFrag {
                     in_off,
                     out_off: out as u32,
@@ -294,11 +344,11 @@ pub fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
-        debug_assert!((fi as usize) < output.len());
+        debug_assert!(fi.index() < output.len());
         // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
             output.write(
-                fi as usize,
+                fi.index(),
                 MergeFrag {
                     in_off,
                     out_off: out as u32,
@@ -318,12 +368,12 @@ pub struct ScannedSections<'link, const OFFSETS: usize> {
     pub sections: Vec<(ScanSec<'link, OFFSETS>, bool)>,
     /// First byte-identical section with the same output name and fragment
     /// grammar. A representative points to itself.
-    pub representatives: Vec<u32>,
+    pub representatives: Vec<MergeInputId>,
 }
 
 pub struct DedupScans<'link, const OFFSETS: usize> {
     pub sections: Vec<ScanSec<'link, OFFSETS>>,
-    pub representatives: Vec<u32>,
+    pub representatives: Vec<MergeInputId>,
 }
 
 pub enum ScannedSectionsAny<'link> {
