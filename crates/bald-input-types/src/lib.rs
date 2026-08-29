@@ -44,7 +44,7 @@ macro_rules! index_type {
             /// safety, while the debug assertion catches broken phase
             /// invariants without charging every hot-loop conversion in
             /// release builds.
-            #[inline]
+            #[inline(always)]
             pub const fn from_usize_unchecked(value: usize) -> Self {
                 debug_assert!(value <= u32::MAX as usize);
                 Self(value as u32)
@@ -185,7 +185,7 @@ impl InputSymbolId {
         Self::new(FileId::from_usize(file), SymbolId::from_usize(sym))
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn from_usize_unchecked(file: usize, sym: usize) -> Self {
         Self::new(
             FileId::from_usize_unchecked(file),
@@ -225,7 +225,7 @@ impl InputSectionId {
         Self::new(FileId::from_usize(file), SectionId::from_usize(section))
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn from_usize_unchecked(file: usize, section: usize) -> Self {
         Self::new(
             FileId::from_usize_unchecked(file),
@@ -281,7 +281,7 @@ impl SectionRelocationId {
         )
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn from_usize_unchecked(section: usize, relocation: usize) -> Self {
         Self::new(
             SectionId::from_usize_unchecked(section),

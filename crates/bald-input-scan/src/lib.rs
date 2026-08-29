@@ -149,6 +149,18 @@ pub fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
         && data[4] == ELFCLASS64
         && data[5] == ELFDATA2LSB
     {
+        // Every typed parser ID is backed by u32. Once the whole object fits
+        // below u32::MAX ELF64 symbols, the parser's existing section-range
+        // checks also prove that its section, symbol, and relocation tables
+        // fit their IDs. Keep this one cold-gate comparison outside the hot
+        // parser instead of checking every table and every ID construction.
+        const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
+        if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
+            bail!(
+                "{name}: ELF object exceeds the supported {}-byte size limit",
+                MAX_ID_BACKED_OBJECT_SIZE
+            );
+        }
         let shoff = bald_binary_read::read_u64_le(data, 0x28).unwrap();
         let shentsize = bald_binary_read::read_u16_le(data, 0x3a).unwrap();
         if !valid_section_header_entsize(shoff, shentsize) {

@@ -258,11 +258,12 @@ pub fn resolve_mid<'link>(
         .map(|s| {
             // Exact occurrence count for THIS shard (hash imbalance made the
             // average-based capacity grow-and-rehash the unlucky shards).
-            let cap = per_file.iter().fold(0usize, |total, (_, off)| {
-                total
-                    .checked_add((off[s + 1] - off[s]) as usize)
-                    .expect("global-symbol occurrence count overflows usize")
-            });
+            // The final input count and every per-file offset are u32-bounded,
+            // so their sum cannot overflow usize on Bald's 64-bit hosts.
+            let cap: usize = per_file
+                .iter()
+                .map(|(_, off)| (off[s + 1] - off[s]) as usize)
+                .sum();
             // A file-global entry packs the shard-local GlobalId below the
             // shard tag. The occurrence count is an upper bound on distinct
             // names, so validating it once proves every `globals.len() as
