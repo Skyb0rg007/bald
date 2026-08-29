@@ -67,7 +67,9 @@ pub fn plan(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
     let mut functions = vec![None; function_count];
     for entry in exports {
         let index = usize::from(entry.ordinal - base_ordinal);
-        debug_assert!(functions[index].is_none());
+        if functions[index].is_some() {
+            return Err(format!("duplicate PE export ordinal {}", entry.ordinal));
+        }
         functions[index] = Some(FunctionPlan {
             name: entry.name.clone(),
             forwarder: entry.forwarder.clone(),
@@ -177,56 +179,29 @@ pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<Ve
         u32::try_from(value).map_err(|_| format!("PE export {field} RVA {value:#x} exceeds u32"))
     };
 
-    range(ed.dir_off, 40, "directory")?;
-    encoded_rva(ed.dllname_off, "DLL name")?;
-    encoded_rva(ed.eat_off, "address table")?;
-    encoded_rva(ed.nameptr_off, "name-pointer table")?;
-    encoded_rva(ed.ord_off, "ordinal table")?;
-    range(ed.eat_off, ed.functions.len() * 4, "address table")?;
-    range(ed.nameptr_off, ed.names.len() * 4, "name-pointer table")?;
-    range(ed.ord_off, ed.names.len() * 2, "ordinal table")?;
-    for function in ed.functions.iter().flatten() {
-        if let Some(forwarder) = &function.forwarder {
-            encoded_rva(function.forwarder_off, "forwarder")?;
-            range(
-                function.forwarder_off,
-                forwarder
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| "PE export forwarder range overflows usize".to_string())?,
-                "forwarder",
-            )?;
-        } else {
-            let symbol_rva = rva_of.get(&function.name).ok_or_else(|| {
-                format!("PE export `{}` has no resolved target RVA", function.name)
-            })?;
-            u32::try_from(*symbol_rva).map_err(|_| {
-                format!(
-                    "PE export `{}` target RVA {symbol_rva:#x} exceeds u32",
-                    function.name
-                )
-            })?;
-        }
-    }
-    for name in &ed.names {
-        encoded_rva(name.name_off, "name")?;
-        range(
-            name.name_off,
-            name.name
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| "PE export name range overflows usize".to_string())?,
-            "name",
-        )?;
-    }
-    range(
-        ed.dllname_off,
-        ed.dllname
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| "PE export DLL-name range overflows usize".to_string())?,
-        "DLL name",
-    )?;
+    let directory = range(ed.dir_off, 40, "directory")?;
+    let dllname_rva = encoded_rva(ed.dllname_off, "DLL name")?;
+    let eat_rva = encoded_rva(ed.eat_off, "address table")?;
+    let nameptr_rva = encoded_rva(ed.nameptr_off, "name-pointer table")?;
+    let ordinal_rva = encoded_rva(ed.ord_off, "ordinal table")?;
+    let eat_width = ed
+        .functions
+        .len()
+        .checked_mul(4)
+        .ok_or_else(|| "PE export-address table range overflows usize".to_string())?;
+    let nameptr_width = ed
+        .names
+        .len()
+        .checked_mul(4)
+        .ok_or_else(|| "PE export-name table range overflows usize".to_string())?;
+    let ordinal_width = ed
+        .names
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| "PE export-ordinal table range overflows usize".to_string())?;
+    let eat = range(ed.eat_off, eat_width, "address table")?;
+    let nameptr = range(ed.nameptr_off, nameptr_width, "name-pointer table")?;
+    let ordinal = range(ed.ord_off, ordinal_width, "ordinal table")?;
 
     let mut buf = vec![0u8; size];
     let put16 = |b: &mut [u8], o: usize, v: u16| {
@@ -235,70 +210,61 @@ pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<Ve
     let put32 = |b: &mut [u8], o: usize, v: u32| {
         b[o..o + 4].copy_from_slice(&v.to_le_bytes());
     };
-    let dir = usize::try_from(ed.dir_off).expect("export-directory offset was validated");
 
     // IMAGE_EXPORT_DIRECTORY.
-    put32(
-        &mut buf,
-        dir + 12,
-        encoded_rva(ed.dllname_off, "DLL name").expect("DLL-name RVA was validated"),
-    ); // Name
-    put32(&mut buf, dir + 16, u32::from(ed.base_ordinal)); // Base ordinal
-    put32(&mut buf, dir + 20, function_count); // NumberOfFunctions
-    put32(&mut buf, dir + 24, name_count); // NumberOfNames
-    put32(
-        &mut buf,
-        dir + 28,
-        encoded_rva(ed.eat_off, "address table").expect("address-table RVA was validated"),
-    ); // AddressOfFunctions
-    put32(
-        &mut buf,
-        dir + 32,
-        encoded_rva(ed.nameptr_off, "name-pointer table")
-            .expect("name-pointer-table RVA was validated"),
-    ); // AddressOfNames
-    put32(
-        &mut buf,
-        dir + 36,
-        encoded_rva(ed.ord_off, "ordinal table").expect("ordinal-table RVA was validated"),
-    ); // AddressOfNameOrdinals
+    put32(&mut buf, directory + 12, dllname_rva); // Name
+    put32(&mut buf, directory + 16, u32::from(ed.base_ordinal)); // Base ordinal
+    put32(&mut buf, directory + 20, function_count); // NumberOfFunctions
+    put32(&mut buf, directory + 24, name_count); // NumberOfNames
+    put32(&mut buf, directory + 28, eat_rva); // AddressOfFunctions
+    put32(&mut buf, directory + 32, nameptr_rva); // AddressOfNames
+    put32(&mut buf, directory + 36, ordinal_rva); // AddressOfNameOrdinals
 
     for (i, function) in ed.functions.iter().enumerate() {
         let sym_rva = match function {
             Some(function) if function.forwarder.is_some() => {
-                encoded_rva(function.forwarder_off, "forwarder")
-                    .expect("forwarder RVA was validated")
+                encoded_rva(function.forwarder_off, "forwarder")?
             }
-            Some(function) => {
-                u32::try_from(rva_of[&function.name]).expect("export target RVA was validated")
-            }
+            Some(function) => u32::try_from(*rva_of.get(&function.name).ok_or_else(|| {
+                format!("PE export `{}` has no resolved target RVA", function.name)
+            })?)
+            .map_err(|_| format!("PE export `{}` target RVA exceeds u32", function.name))?,
             None => 0,
         };
-        let eat = usize::try_from(ed.eat_off).expect("address-table offset was validated");
         put32(&mut buf, eat + i * 4, sym_rva);
     }
     for (i, name) in ed.names.iter().enumerate() {
-        let nameptr =
-            usize::try_from(ed.nameptr_off).expect("name-pointer-table offset was validated");
         put32(
             &mut buf,
             nameptr + i * 4,
-            encoded_rva(name.name_off, "name").expect("name RVA was validated"),
+            encoded_rva(name.name_off, "name")?,
         );
-        let ord = usize::try_from(ed.ord_off).expect("ordinal-table offset was validated");
-        put16(&mut buf, ord + i * 2, name.ordinal_index);
-        let no = usize::try_from(name.name_off).expect("name offset was validated");
-        buf[no..no + name.name.len()].copy_from_slice(name.name.as_bytes());
+        put16(&mut buf, ordinal + i * 2, name.ordinal_index);
+        let name_width = name
+            .name
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| "PE export name range overflows usize".to_string())?;
+        let name_offset = range(name.name_off, name_width, "name")?;
+        buf[name_offset..name_offset + name.name.len()].copy_from_slice(name.name.as_bytes());
     }
     for function in ed.functions.iter().flatten() {
         if let Some(forwarder) = &function.forwarder {
-            let at =
-                usize::try_from(function.forwarder_off).expect("forwarder offset was validated");
-            buf[at..at + forwarder.len()].copy_from_slice(forwarder.as_bytes());
+            let width = forwarder
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| "PE export forwarder range overflows usize".to_string())?;
+            let offset = range(function.forwarder_off, width, "forwarder")?;
+            buf[offset..offset + forwarder.len()].copy_from_slice(forwarder.as_bytes());
         }
     }
-    let no = usize::try_from(ed.dllname_off).expect("DLL-name offset was validated");
-    buf[no..no + ed.dllname.len()].copy_from_slice(ed.dllname.as_bytes());
+    let dllname_width = ed
+        .dllname
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| "PE export DLL-name range overflows usize".to_string())?;
+    let dllname = range(ed.dllname_off, dllname_width, "DLL name")?;
+    buf[dllname..dllname + ed.dllname.len()].copy_from_slice(ed.dllname.as_bytes());
     Ok(buf)
 }
 
@@ -381,5 +347,25 @@ mod tests {
         rvas.insert("ordinal_only".to_string(), 0x2000);
         let bytes = write(&plan, 0x3000, &rvas).unwrap();
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 0);
+    }
+
+    #[test]
+    fn duplicate_ordinals_are_rejected_during_planning() {
+        let entries = [
+            Entry {
+                name: "first".to_string(),
+                ordinal: 4,
+                noname: false,
+                forwarder: None,
+            },
+            Entry {
+                name: "second".to_string(),
+                ordinal: 4,
+                noname: false,
+                forwarder: None,
+            },
+        ];
+        let error = plan(&entries, "sample.dll").err().unwrap();
+        assert!(error.contains("duplicate PE export ordinal 4"), "{error}");
     }
 }

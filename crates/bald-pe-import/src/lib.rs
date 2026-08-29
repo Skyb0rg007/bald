@@ -70,11 +70,11 @@ fn group(needed: &[Needed]) -> (Vec<String>, FxHashMap<String, Vec<Needed>>) {
     let mut order: Vec<String> = Vec::new();
     let mut by_dll: FxHashMap<String, Vec<Needed>> = FxHashMap::default();
     for n in needed {
-        by_dll.entry(n.dll.clone()).or_insert_with(|| {
+        let imports = by_dll.entry(n.dll.clone()).or_insert_with(|| {
             order.push(n.dll.clone());
             Vec::new()
         });
-        by_dll.get_mut(&n.dll).unwrap().push(n.clone());
+        imports.push(n.clone());
     }
     order.sort();
     for v in by_dll.values_mut() {
@@ -96,7 +96,9 @@ fn plan_at(
     let mut slot_off: FxHashMap<String, u64> = FxHashMap::default();
     let mut dlls: Vec<DllPlan> = Vec::new();
     for dll in order {
-        let imps = &by_dll[dll];
+        let imps = by_dll
+            .get(dll)
+            .ok_or_else(|| format!("internal error: missing import group for {dll}"))?;
         let dll_ilt_off = ilt_cur;
         let dll_iat_off = iat_cur;
         ilt_cur = add(ilt_cur, bytes_for(imps.len(), 1, 8)?)?;
@@ -188,7 +190,10 @@ pub fn plan(needed: &[Needed]) -> Result<Idata, String> {
         .ok_or_else(|| "PE import-directory size overflows u64".to_string())?;
     let ilt_off = dir_size;
     let ilt_size = order.iter().try_fold(0u64, |size, dll| {
-        add(size, bytes_for(by_dll[dll].len(), 1, 8)?)
+        let imports = by_dll
+            .get(dll)
+            .ok_or_else(|| format!("internal error: missing import group for {dll}"))?;
+        add(size, bytes_for(imports.len(), 1, 8)?)
     })?;
     let iat_off = add(ilt_off, ilt_size)?;
     plan_at(&order, &by_dll, dir_off, dir_size, ilt_off, iat_off)
@@ -216,8 +221,140 @@ pub fn write(idata: &Idata, rva: u64) -> Result<Vec<u8>, String> {
     let size = usize::try_from(idata.size)
         .map_err(|_| format!("PE import-table size {:#x} exceeds usize", idata.size))?;
     let mut buf = vec![0u8; size];
-    write_into(idata, rva, &mut buf)?;
+    // This buffer is private until success, so writes can be applied while
+    // they are validated; a later error simply discards it.
+    visit_writes(idata, rva, size, |write| {
+        apply_validated_write(&mut buf, write)
+    })?;
     Ok(buf)
+}
+
+enum ValidatedWrite<'a> {
+    U16(usize, u16),
+    U32(usize, u32),
+    U64(usize, u64),
+    Bytes(usize, &'a [u8]),
+}
+
+fn checked_range(
+    offset: u64,
+    width: usize,
+    planned_size: usize,
+    field: &str,
+) -> Result<usize, String> {
+    let start = usize::try_from(offset)
+        .map_err(|_| format!("PE import {field} offset {offset:#x} exceeds usize"))?;
+    let end = start
+        .checked_add(width)
+        .ok_or_else(|| format!("PE import {field} range overflows usize"))?;
+    if end > planned_size {
+        return Err(format!(
+            "PE import {field} range {start:#x}..{end:#x} exceeds the {planned_size:#x}-byte table"
+        ));
+    }
+    Ok(start)
+}
+
+fn encoded_rva(rva: u64, offset: u64, field: &str) -> Result<u32, String> {
+    let value = rva
+        .checked_add(offset)
+        .ok_or_else(|| format!("PE import {field} RVA overflows u64"))?;
+    u32::try_from(value).map_err(|_| format!("PE import {field} RVA {value:#x} exceeds u32"))
+}
+
+fn visit_writes<'a>(
+    idata: &'a Idata,
+    rva: u64,
+    planned_size: usize,
+    mut visit: impl FnMut(ValidatedWrite<'a>),
+) -> Result<(), String> {
+    for (index, dll) in idata.dlls.iter().enumerate() {
+        let descriptor = add(
+            idata.dir_off,
+            u64::try_from(index)
+                .ok()
+                .and_then(|index| index.checked_mul(20))
+                .ok_or_else(|| "PE import descriptor offset overflows u64".to_string())?,
+        )?;
+        let descriptor = checked_range(descriptor, 20, planned_size, "descriptor")?;
+        for write in [
+            ValidatedWrite::U32(descriptor, encoded_rva(rva, dll.ilt_off, "lookup table")?),
+            ValidatedWrite::U32(descriptor + 4, 0),
+            ValidatedWrite::U32(descriptor + 8, 0),
+            ValidatedWrite::U32(
+                descriptor + 12,
+                encoded_rva(rva, dll.name_rva_off, "DLL name")?,
+            ),
+            ValidatedWrite::U32(
+                descriptor + 16,
+                encoded_rva(rva, dll.iat_off, "address table")?,
+            ),
+        ] {
+            visit(write);
+        }
+
+        for (import_index, import) in dll.imports.iter().enumerate() {
+            let entry_offset = u64::try_from(import_index)
+                .ok()
+                .and_then(|index| index.checked_mul(8))
+                .ok_or_else(|| "PE import entry offset overflows u64".to_string())?;
+            let ilt = checked_range(
+                add(dll.ilt_off, entry_offset)?,
+                8,
+                planned_size,
+                "lookup entry",
+            )?;
+            let iat = checked_range(
+                add(dll.iat_off, entry_offset)?,
+                8,
+                planned_size,
+                "address entry",
+            )?;
+            let entry = if import.by_ordinal {
+                (1u64 << 63) | u64::from(import.hint)
+            } else {
+                u64::from(encoded_rva(rva, import.hint_name_off, "hint/name")?)
+            };
+            visit(ValidatedWrite::U64(ilt, entry));
+            visit(ValidatedWrite::U64(iat, entry));
+            if !import.by_ordinal {
+                let width = import
+                    .name
+                    .len()
+                    .checked_add(3)
+                    .ok_or_else(|| "PE import name range overflows usize".to_string())?;
+                let offset = checked_range(import.hint_name_off, width, planned_size, "hint/name")?;
+                visit(ValidatedWrite::U16(offset, import.hint));
+                visit(ValidatedWrite::Bytes(offset + 2, import.name.as_bytes()));
+            }
+        }
+        let name_width = dll
+            .name
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| "PE DLL name range overflows usize".to_string())?;
+        let name_offset = checked_range(dll.name_rva_off, name_width, planned_size, "DLL name")?;
+        visit(ValidatedWrite::Bytes(name_offset, dll.name.as_bytes()));
+    }
+    Ok(())
+}
+
+#[inline]
+fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
+    match write {
+        ValidatedWrite::U16(offset, value) => {
+            buf[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        ValidatedWrite::U32(offset, value) => {
+            buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        ValidatedWrite::U64(offset, value) => {
+            buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        ValidatedWrite::Bytes(offset, bytes) => {
+            buf[offset..offset + bytes.len()].copy_from_slice(bytes);
+        }
+    }
 }
 
 /// Overlay a planned import table onto an existing output section. This is
@@ -233,122 +370,13 @@ pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> Result<(), String>
         ));
     }
 
-    let range = |offset: u64, width: usize, field: &str| -> Result<usize, String> {
-        let start = usize::try_from(offset)
-            .map_err(|_| format!("PE import {field} offset {offset:#x} exceeds usize"))?;
-        let end = start
-            .checked_add(width)
-            .ok_or_else(|| format!("PE import {field} range overflows usize"))?;
-        if end > planned_size {
-            return Err(format!(
-                "PE import {field} range {start:#x}..{end:#x} exceeds the {planned_size:#x}-byte table"
-            ));
-        }
-        Ok(start)
-    };
-    let encoded_rva = |offset: u64, field: &str| -> Result<u32, String> {
-        let value = rva
-            .checked_add(offset)
-            .ok_or_else(|| format!("PE import {field} RVA overflows u64"))?;
-        u32::try_from(value).map_err(|_| format!("PE import {field} RVA {value:#x} exceeds u32"))
-    };
-
-    // Validate the complete private plan before changing a mixed `.idata`.
-    for (index, dll) in idata.dlls.iter().enumerate() {
-        let descriptor = add(
-            idata.dir_off,
-            u64::try_from(index)
-                .ok()
-                .and_then(|index| index.checked_mul(20))
-                .ok_or_else(|| "PE import descriptor offset overflows u64".to_string())?,
-        )?;
-        range(descriptor, 20, "descriptor")?;
-        encoded_rva(dll.ilt_off, "lookup table")?;
-        encoded_rva(dll.name_rva_off, "DLL name")?;
-        encoded_rva(dll.iat_off, "address table")?;
-        range(dll.name_rva_off, dll.name.len() + 1, "DLL name")?;
-        for (import_index, import) in dll.imports.iter().enumerate() {
-            let entry_offset = u64::try_from(import_index)
-                .ok()
-                .and_then(|index| index.checked_mul(8))
-                .ok_or_else(|| "PE import entry offset overflows u64".to_string())?;
-            range(add(dll.ilt_off, entry_offset)?, 8, "lookup entry")?;
-            range(add(dll.iat_off, entry_offset)?, 8, "address entry")?;
-            if !import.by_ordinal {
-                encoded_rva(import.hint_name_off, "hint/name")?;
-                range(
-                    import.hint_name_off,
-                    import
-                        .name
-                        .len()
-                        .checked_add(3)
-                        .ok_or_else(|| "PE import name range overflows usize".to_string())?,
-                    "hint/name",
-                )?;
-            }
-        }
-    }
-
-    let put32 = |b: &mut [u8], o: usize, v: u32| {
-        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
-    };
-    let put64 = |b: &mut [u8], o: usize, v: u64| {
-        b[o..o + 8].copy_from_slice(&v.to_le_bytes());
-    };
-
-    // Import directory descriptors.
-    for (i, d) in idata.dlls.iter().enumerate() {
-        let base =
-            usize::try_from(idata.dir_off).expect("descriptor offset was validated") + i * 20;
-        put32(
-            buf,
-            base,
-            encoded_rva(d.ilt_off, "lookup table").expect("lookup-table RVA was validated"),
-        ); // OriginalFirstThunk
-        put32(buf, base + 4, 0); // TimeDateStamp
-        put32(buf, base + 8, 0); // ForwarderChain
-        put32(
-            buf,
-            base + 12,
-            encoded_rva(d.name_rva_off, "DLL name").expect("DLL-name RVA was validated"),
-        ); // Name
-        put32(
-            buf,
-            base + 16,
-            encoded_rva(d.iat_off, "address table").expect("address-table RVA was validated"),
-        ); // FirstThunk (IAT)
-    }
-    // (the trailing null descriptor stays zero)
-
-    // ILT + IAT entries (both start as hint/name-entry RVAs; loader rewrites
-    // the IAT), and the hint/name entries themselves.
-    for d in &idata.dlls {
-        for (k, import) in d.imports.iter().enumerate() {
-            let entry = if import.by_ordinal {
-                (1u64 << 63) | u64::from(import.hint)
-            } else {
-                u64::from(
-                    encoded_rva(import.hint_name_off, "hint/name")
-                        .expect("hint/name RVA was validated"),
-                )
-            };
-            let entry_offset = k * 8;
-            let ilt = usize::try_from(d.ilt_off).expect("lookup-table offset was validated");
-            let iat = usize::try_from(d.iat_off).expect("address-table offset was validated");
-            put64(buf, ilt + entry_offset, entry);
-            put64(buf, iat + entry_offset, entry);
-            if import.by_ordinal {
-                continue;
-            }
-            let offset =
-                usize::try_from(import.hint_name_off).expect("hint/name offset was validated");
-            buf[offset..offset + 2].copy_from_slice(&import.hint.to_le_bytes());
-            let name = offset + 2;
-            buf[name..name + import.name.len()].copy_from_slice(import.name.as_bytes());
-        }
-        // DLL name.
-        let no = usize::try_from(d.name_rva_off).expect("DLL-name offset was validated");
-        buf[no..no + d.name.len()].copy_from_slice(d.name.as_bytes());
+    // Mixed `.idata` may already contain traditional contributions, so compile
+    // every fallible offset/RVA first and mutate only after the whole plan is
+    // known to fit.
+    let mut writes = Vec::new();
+    visit_writes(idata, rva, planned_size, |write| writes.push(write))?;
+    for write in writes {
+        apply_validated_write(buf, write);
     }
     Ok(())
 }
