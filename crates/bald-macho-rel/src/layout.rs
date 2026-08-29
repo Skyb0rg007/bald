@@ -25,9 +25,18 @@ pub(super) struct LayoutPlan {
 
 pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<LayoutPlan> {
     let folds = bald_macho_icf::fold_literals(objects);
-    let (mut out, place, segment_order) = bin_sections(objects, live, &folds)?;
-    let (order, out_number, max_align, filesize, vmsize) =
-        assign_addresses(&mut out, &segment_order)?;
+    let Binned {
+        mut out,
+        place,
+        segment_order,
+    } = bin_sections(objects, live, &folds)?;
+    let Assigned {
+        order,
+        out_number,
+        max_align,
+        filesize,
+        vmsize,
+    } = assign_addresses(&mut out, &segment_order)?;
     copy_contents(objects, live, &place, &mut out)?;
     Ok(LayoutPlan {
         out,
@@ -40,7 +49,11 @@ pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<Layou
     })
 }
 
-type Binned = (Vec<OutSect>, Placements, FxHashMap<String, usize>);
+struct Binned {
+    out: Vec<OutSect>,
+    place: Placements,
+    segment_order: FxHashMap<String, usize>,
+}
 
 fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     value
@@ -123,10 +136,20 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
             place[object_index][section_index] = Some((output_index, offset));
         }
     }
-    Ok((out, place, segment_order))
+    Ok(Binned {
+        out,
+        place,
+        segment_order,
+    })
 }
 
-type Assigned = (Vec<OutputSectionId>, Vec<u32>, u32, u64, u64);
+struct Assigned {
+    order: Vec<OutputSectionId>,
+    out_number: Vec<u32>,
+    max_align: u32,
+    filesize: u64,
+    vmsize: u64,
+}
 
 fn assign_addresses(
     out: &mut [OutSect],
@@ -184,7 +207,13 @@ fn assign_addresses(
         })
         .transpose()?
         .unwrap_or(0);
-    Ok((order, out_number, max_align, filesize, address))
+    Ok(Assigned {
+        order,
+        out_number,
+        max_align,
+        filesize,
+        vmsize: address,
+    })
 }
 
 fn copy_contents(
