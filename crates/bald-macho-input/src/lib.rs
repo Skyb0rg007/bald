@@ -370,7 +370,10 @@ pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<Macho
                 if di.export_size > 0 {
                     let s = di.export_off as usize;
                     let e = array_bounds(data, s, di.export_size as usize, 1, "export trie")?;
-                    decode_export_trie(&data[s..e], &mut exports);
+                    exports.extend(
+                        decode_export_trie(&data[s..e])
+                            .with_context(|| format!("{name}: malformed export trie"))?,
+                    );
                 }
             }
             LC_SYMTAB => {
@@ -417,79 +420,83 @@ pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<Macho
 }
 
 /// Walk an export trie, collecting the full exported symbol names.
-fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
-    fn read_uleb(blob: &[u8], pos: &mut usize) -> u64 {
-        let mut v = 0u64;
-        let mut shift = 0;
-        while *pos < blob.len() {
-            let b = blob[*pos];
+fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
+    fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
+        let mut value = 0u64;
+        let mut shift = 0u32;
+        loop {
+            let byte = *blob.get(*pos).context("truncated ULEB")?;
             *pos += 1;
-            v |= ((b & 0x7f) as u64) << shift;
-            if b & 0x80 == 0 {
-                break;
+            let payload = u64::from(byte & 0x7f);
+            if shift > 63 || (shift == 63 && payload > 1) {
+                bail!("overflowing ULEB");
+            }
+            value |= payload << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
             }
             shift += 7;
         }
-        v
     }
+
     fn walk(
         blob: &[u8],
         node: usize,
-        prefix: &[u8],
+        prefix: &mut Vec<u8>,
         out: &mut Vec<Vec<u8>>,
-        depth: u32,
-        budget: &mut u32,
-    ) {
-        // A malformed trie can have child offsets pointing backward, so bound
-        // both depth and total nodes visited — without the budget a high-fanout
-        // cyclic trie expands exponentially (a hang, not a crash).
-        if node >= blob.len() || depth > 4096 || *budget == 0 {
-            return;
+        visited: &mut [bool],
+        depth: usize,
+    ) -> Result<()> {
+        if depth > 4096 {
+            bail!("export trie exceeds maximum depth");
         }
-        *budget -= 1;
-        let mut pos = node;
-        let Ok(term_size) = usize::try_from(read_uleb(blob, &mut pos)) else {
-            return;
+        let Some(was_visited) = visited.get_mut(node) else {
+            bail!("export-trie child offset {node:#x} is out of range");
         };
-        let Some(after_term) = pos
+        if *was_visited {
+            bail!("export trie contains a cycle or shared child at {node:#x}");
+        }
+        *was_visited = true;
+
+        let mut pos = node;
+        let term_size = usize::try_from(read_uleb(blob, &mut pos)?)
+            .context("export-trie terminal size exceeds memory")?;
+        let after_term = pos
             .checked_add(term_size)
             .filter(|&after_term| after_term <= blob.len())
-        else {
-            return;
-        };
+            .context("export-trie terminal extends past end of data")?;
         if term_size > 0 {
             // A full name ends here (skip re-exports for now, which carry a
             // different flags encoding; a plain export is enough for imports).
             out.push(prefix.to_vec());
         }
-        if after_term >= blob.len() {
-            return;
-        }
         let mut p = after_term;
-        let child_count = blob[p];
+        let child_count = *blob
+            .get(p)
+            .context("export-trie node is missing its child count")?;
         p += 1;
         for _ in 0..child_count {
             // Edge substring (NUL-terminated), then child node offset (ULEB).
             let start = p;
-            while p < blob.len() && blob[p] != 0 {
-                p += 1;
-            }
-            if p == blob.len() {
-                return;
-            }
-            let edge = &blob[start..p];
+            let edge_len =
+                memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
+            p = start + edge_len;
+            let prefix_len = prefix.len();
+            prefix.extend_from_slice(&blob[start..p]);
             p += 1; // skip NUL
-            let Ok(child) = usize::try_from(read_uleb(blob, &mut p)) else {
-                return;
-            };
-            let mut np = prefix.to_vec();
-            np.extend_from_slice(edge);
-            walk(blob, child, &np, out, depth + 1, budget);
+            let child = usize::try_from(read_uleb(blob, &mut p)?)
+                .context("export-trie child offset exceeds memory")?;
+            walk(blob, child, prefix, out, visited, depth + 1)?;
+            prefix.truncate(prefix_len);
         }
+        Ok(())
     }
-    // At most this many trie nodes are visited across the whole walk.
-    let mut budget = 1_000_000u32;
-    walk(blob, 0, &[], out, 0, &mut budget);
+
+    let mut out = Vec::new();
+    let mut prefix = Vec::new();
+    let mut visited = vec![false; blob.len()];
+    walk(blob, 0, &mut prefix, &mut out, &mut visited, 0)?;
+    Ok(out)
 }
 
 // NOTE: there is no `parse(path)` here on purpose. Mapping policy — mmap
@@ -1113,4 +1120,36 @@ pub fn parse_tbd_text<const EXPORTS: bool>(
         compatibility_version: tbd_compat.unwrap_or(0x1_0000),
         current_version: tbd_current.unwrap_or(0x1_0000),
     })
+}
+
+#[cfg(test)]
+mod export_trie_tests {
+    use super::decode_export_trie;
+
+    #[test]
+    fn decodes_export_names() {
+        // Root: one `_foo` edge to a terminal leaf at offset 8.
+        let blob = [0, 1, b'_', b'f', b'o', b'o', 0, 8, 2, 0, 1, 0];
+        assert_eq!(decode_export_trie(&blob).unwrap(), [b"_foo".to_vec()]);
+    }
+
+    #[test]
+    fn rejects_truncated_uleb() {
+        assert!(decode_export_trie(&[0x80]).is_err());
+    }
+
+    #[test]
+    fn rejects_overflowing_uleb() {
+        assert!(decode_export_trie(&[0x81; 11]).is_err());
+    }
+
+    #[test]
+    fn rejects_unterminated_edge() {
+        assert!(decode_export_trie(&[0, 1, b'x']).is_err());
+    }
+
+    #[test]
+    fn rejects_cycles() {
+        assert!(decode_export_trie(&[0, 1, b'x', 0, 0]).is_err());
+    }
 }
