@@ -74,14 +74,18 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let b = self.u8()?;
-            value |= u64::from(b & 0x7f) << shift;
+            let payload = u64::from(b & 0x7f);
+            if shift == 63 && payload > 1 {
+                bail!("malformed DWARF: unsigned LEB128 exceeds u64");
+            }
+            value |= payload << shift;
             if b & 0x80 == 0 {
                 return Ok(value);
             }
-            shift += 7;
-            if shift > 63 {
+            if shift == 63 {
                 bail!("malformed DWARF: unsigned LEB128 too long");
             }
+            shift += 7;
         }
     }
     fn sleb(&mut self) -> Result<i64> {
@@ -89,17 +93,22 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let b = self.u8()?;
-            value |= i64::from(b & 0x7f) << shift;
-            shift += 7;
+            let payload = i64::from(b & 0x7f);
+            if shift == 63 && payload != 0 && payload != 0x7f {
+                bail!("malformed DWARF: signed LEB128 exceeds i64");
+            }
+            value |= payload << shift;
             if b & 0x80 == 0 {
-                if shift < 64 && b & 0x40 != 0 {
-                    value |= -1i64 << shift;
+                let consumed = shift + 7;
+                if consumed < 64 && b & 0x40 != 0 {
+                    value |= -1i64 << consumed;
                 }
                 return Ok(value);
             }
-            if shift > 70 {
+            if shift == 63 {
                 bail!("malformed DWARF: signed LEB128 too long");
             }
+            shift += 7;
         }
     }
     fn cstr(&mut self) -> Result<&'a [u8]> {
@@ -331,6 +340,8 @@ struct Unit {
     type_offset: u64,
     /// Where the root DIE starts.
     die_offset: usize,
+    /// Exclusive end of this unit in its containing section.
+    end_offset: usize,
 }
 
 const DW_UT_TYPE: u8 = 0x02;
@@ -340,7 +351,7 @@ const DW_UT_SPLIT_TYPE: u8 = 0x06;
 fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
     let mut out = Vec::new();
     let mut p = 0usize;
-    while p + 4 <= section.len() {
+    while section.len().saturating_sub(p) >= 4 {
         let start = p;
         let mut r = Reader::at(section, p)?;
         let mut offset_size = 4u8;
@@ -354,6 +365,19 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
         if unit_length == 0 {
             break;
         }
+        let length_field_size = if offset_size == 8 { 12usize } else { 4 };
+        let unit_length_usize =
+            usize::try_from(unit_length).context("DWARF unit length exceeds usize")?;
+        let total_length = length_field_size
+            .checked_add(unit_length_usize)
+            .context("DWARF unit length overflows usize")?;
+        let end = start
+            .checked_add(total_length)
+            .context("DWARF unit range overflows usize")?;
+        let bounded = section
+            .get(..end)
+            .context("malformed DWARF: unit extends past the end of its section")?;
+        r = Reader::at(bounded, r.bytes.position())?;
         let version = r.u16()?;
         let mut type_signature = None;
         let mut type_offset = 0;
@@ -390,18 +414,6 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
                 };
             }
         }
-        let length_field_size = if offset_size == 8 { 12usize } else { 4 };
-        let unit_length_usize =
-            usize::try_from(unit_length).context("DWARF unit length exceeds usize")?;
-        let total_length = length_field_size
-            .checked_add(unit_length_usize)
-            .context("DWARF unit length overflows usize")?;
-        let end = start
-            .checked_add(total_length)
-            .context("DWARF unit range overflows usize")?;
-        if end > section.len() {
-            bail!("malformed DWARF: unit extends past the end of its section");
-        }
         if r.bytes.position() > end {
             bail!("malformed DWARF: unit header exceeds its declared length");
         }
@@ -415,6 +427,7 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
             type_signature,
             type_offset,
             die_offset: r.bytes.position(),
+            end_offset: end,
         });
         p = end;
     }
@@ -428,7 +441,10 @@ fn unit_ranges(
     unit: &Unit,
 ) -> Result<Vec<(u64, u64)>> {
     let abbrevs = parse_abbrevs(sections.abbrev, unit.abbrev_offset)?;
-    let mut r = Reader::at(section, unit.die_offset)?;
+    let unit_section = section
+        .get(..unit.end_offset)
+        .context("malformed DWARF: unit end is outside its section")?;
+    let mut r = Reader::at(unit_section, unit.die_offset)?;
     let code = r.uleb()?;
     if code == 0 {
         return Ok(Vec::new());
@@ -692,7 +708,7 @@ struct Pub<'a> {
 fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
     let mut out = Vec::new();
     let mut p = 0usize;
-    while p + 14 <= section.len() {
+    while section.len().saturating_sub(p) >= 14 {
         let start = p;
         let mut r = Reader::at(section, p)?;
         let mut offset_size = 4usize;
@@ -700,6 +716,8 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         if unit_length == 0xffff_ffff {
             offset_size = 8;
             unit_length = r.u64()?;
+        } else if unit_length >= 0xffff_fff0 {
+            bail!("malformed DWARF: reserved pubnames unit length");
         }
         if unit_length == 0 {
             break;
@@ -714,6 +732,10 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         if end > section.len() {
             bail!("malformed DWARF: pubnames unit extends past the end of its section");
         }
+        let bounded = section
+            .get(..end)
+            .context("malformed DWARF: pubnames unit extends past the end of its section")?;
+        r = Reader::at(bounded, r.bytes.position())?;
         let _version = r.u16()?;
         let unit_offset = if offset_size == 8 {
             r.u64()?
@@ -728,13 +750,15 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
         if r.bytes.position() > end {
             bail!("malformed DWARF: pubnames header exceeds its declared length");
         }
-        while r.bytes.position() < end.min(section.len()) {
+        let mut terminated = false;
+        while r.bytes.position() < end {
             let die = if offset_size == 8 {
                 r.u64()?
             } else {
                 u64::from(r.u32()?)
             };
             if die == 0 {
+                terminated = true;
                 break;
             }
             let flags = r.u8()?;
@@ -746,6 +770,9 @@ fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
                     unit_offset,
                 });
             }
+        }
+        if !terminated {
+            bail!("malformed DWARF: pubnames unit has no terminator");
         }
         p = end;
         if p <= start {
@@ -1038,6 +1065,19 @@ mod tests {
     }
 
     #[test]
+    fn rejects_leb128_values_wider_than_the_destination() {
+        let mut unsigned = [0x80; 10];
+        unsigned[9] = 0x02;
+        let error = Reader::new(&unsigned).uleb().unwrap_err();
+        assert!(error.to_string().contains("exceeds u64"), "{error}");
+
+        let mut signed = [0x80; 10];
+        signed[9] = 0x01;
+        let error = Reader::new(&signed).sleb().unwrap_err();
+        assert!(error.to_string().contains("exceeds i64"), "{error}");
+    }
+
+    #[test]
     fn rejects_unit_ranges_outside_the_section() {
         let mut truncated = Vec::new();
         truncated.extend_from_slice(&20u32.to_le_bytes());
@@ -1062,7 +1102,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("header exceeds")
+                .contains("section ends")
         );
     }
 
@@ -1072,5 +1112,42 @@ mod tests {
         ranges.extend_from_slice(&1u64.to_le_bytes());
         ranges.extend_from_slice(&2u64.to_le_bytes());
         assert!(read_ranges(&ranges, 0, u64::MAX, 8).is_err());
+    }
+
+    #[test]
+    fn root_die_cannot_read_past_its_declared_unit() {
+        let abbrev = [1, 0x11, 0, DW_AT_LOW_PC as u8, DW_FORM_ADDR as u8, 0, 0, 0];
+        let mut info = Vec::new();
+        info.extend_from_slice(&8u32.to_le_bytes());
+        info.extend_from_slice(&4u16.to_le_bytes());
+        info.extend_from_slice(&0u32.to_le_bytes());
+        info.push(8);
+        info.push(1);
+        let units = units(&info, false).unwrap();
+        info.extend_from_slice(&0x1234u64.to_le_bytes());
+        let sections = DebugSections {
+            info: &info,
+            abbrev: &abbrev,
+            ..DebugSections::default()
+        };
+
+        let error = unit_ranges(&sections, sections.info, &units[0]).unwrap_err();
+        assert!(error.to_string().contains("section ends"), "{error}");
+    }
+
+    #[test]
+    fn pubnames_strings_cannot_read_past_their_declared_unit() {
+        let mut pubs = Vec::new();
+        pubs.extend_from_slice(&16u32.to_le_bytes());
+        pubs.extend_from_slice(&2u16.to_le_bytes());
+        pubs.extend_from_slice(&0u32.to_le_bytes());
+        pubs.extend_from_slice(&8u32.to_le_bytes());
+        pubs.extend_from_slice(&1u32.to_le_bytes());
+        pubs.push(0);
+        pubs.push(b'x');
+        pubs.push(0);
+
+        let error = read_pubs(&pubs).err().expect("pubnames must be rejected");
+        assert!(error.to_string().contains("section ends"), "{error}");
     }
 }
