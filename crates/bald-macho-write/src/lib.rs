@@ -22,8 +22,18 @@ use bald_macho_names::{NameId, NameTable, ObjectNames};
 #[derive(Default)]
 struct InternedNames {
     primary: FxHashMap<u64, u64>,
-    collisions: Vec<(u64, u32, u32)>,
+    collisions: Vec<NameCollision>,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NameCollision {
+    hash: u64,
+    offset: u32,
+    len: u32,
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<NameCollision>()];
 
 fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> Result<u32> {
     if name.is_empty() {
@@ -49,12 +59,13 @@ fn intern_hashed(
         if strtab[start..start + len] == *name {
             return Ok(offset);
         }
-        for &(collision_hash, offset, len) in &names.collisions {
-            let start =
-                usize::try_from(offset).context("Mach-O string-table offset exceeds usize")?;
-            let len = usize::try_from(len).context("Mach-O symbol-name length exceeds usize")?;
-            if collision_hash == hash && strtab[start..start + len] == *name {
-                return Ok(offset);
+        for collision in &names.collisions {
+            let start = usize::try_from(collision.offset)
+                .context("Mach-O string-table offset exceeds usize")?;
+            let len = usize::try_from(collision.len)
+                .context("Mach-O symbol-name length exceeds usize")?;
+            if collision.hash == hash && strtab[start..start + len] == *name {
+                return Ok(collision.offset);
             }
         }
     }
@@ -74,7 +85,11 @@ fn intern_hashed(
             slot.insert(packed);
         }
         std::collections::hash_map::Entry::Occupied(_) => {
-            names.collisions.push((hash, offset, name_len));
+            names.collisions.push(NameCollision {
+                hash,
+                offset,
+                len: name_len,
+            });
         }
     }
     Ok(offset)
