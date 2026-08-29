@@ -296,10 +296,13 @@ pub fn link(
             unwind_sec: synthetic.unwind,
             stubs_sec: synthetic.stubs,
             got_sec: synthetic.got,
-            got_addr: synthetic.got.map(|index| out_secs[index].addr).unwrap_or(0),
+            got_addr: synthetic
+                .got
+                .map(|index| out_secs[index.index()].addr)
+                .unwrap_or(0),
             tlvp_addr: synthetic
                 .tlvp
-                .map(|index| out_secs[index].addr)
+                .map(|index| out_secs[index.index()].addr)
                 .unwrap_or(0),
         },
         image: FinishImage {

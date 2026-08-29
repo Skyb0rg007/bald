@@ -8,5 +8,6 @@ rustc-hash.workspace = true
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-ragged-table = { path = "../bald-ragged-table" }

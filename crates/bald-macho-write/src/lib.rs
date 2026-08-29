@@ -11,6 +11,7 @@ use bald_macho::{
 };
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 
@@ -78,7 +79,7 @@ fn intern_hashed(
 
 pub struct SymtabInputs<'a> {
     pub out_secs: &'a [OutSec],
-    pub sec_order: &'a [usize],
+    pub sec_order: &'a [OutputSectionId],
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub names: &'a NameTable,
@@ -121,7 +122,7 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         .out_secs
         .iter()
         .position(|section| section.segname == "__TEXT" && section.sectname == "__text")
-        .map(|index| output_section_number(input, index))
+        .map(|index| output_section_number(input, OutputSectionId::from_usize(index)))
         .transpose()?
         .unwrap_or(1);
     let header_is_local = !is_exported(input, header_name);
@@ -294,10 +295,9 @@ impl<'data> SymtabBuilder<'data> {
         let Some(input_section) = object.sections.get(section_index) else {
             return Ok(());
         };
-        let Some(placement) = input.placements[object_index]
-            .get(section_index)
-            .copied()
-            .flatten()
+        let Some(placement) = input
+            .placements
+            .get(AtomId::from_indices(object_index, section_index))
         else {
             return Ok(());
         };
@@ -306,7 +306,7 @@ impl<'data> SymtabBuilder<'data> {
         for (position, &(value, symbol_index)) in symbols.iter().enumerate() {
             let symbol = &object.symbols[symbol_index];
             let name = object.sym_name(symbol);
-            let address = input.out_secs[placement.out_sec].addr
+            let address = input.out_secs[placement.out_sec.index()].addr
                 + placement.offset
                 + (value - input_section.addr);
             let output_section = output_section_number(input, placement.out_sec)?;
@@ -338,15 +338,14 @@ impl<'data> SymtabBuilder<'data> {
                     continue;
                 }
                 let section_index = object.sym_sect[symbol_index] as usize;
-                let Some(placement) = input.placements[object_index]
-                    .get(section_index)
-                    .copied()
-                    .flatten()
+                let Some(placement) = input
+                    .placements
+                    .get(AtomId::from_indices(object_index, section_index))
                 else {
                     continue;
                 };
                 let input_section = &object.sections[section_index];
-                let address = input.out_secs[placement.out_sec].addr
+                let address = input.out_secs[placement.out_sec.index()].addr
                     + placement.offset
                     + (symbol.n_value - input_section.addr);
                 self.push_symbol(
@@ -371,24 +370,25 @@ impl<'data> SymtabBuilder<'data> {
                     && !matches!(
                         input
                             .globals
-                            .get(&input.object_names.get(object_index, symbol_index)),
+                            .get(&input
+                                .object_names
+                                .get(InputSymbolId::from_indices(object_index, symbol_index))),
                         Some(&Def::Section { obj, sect, value })
-                            if obj == object_index
-                                && sect == section_index
+                            if obj == ObjectId::from_usize(object_index)
+                                && sect == InputSectionId::from_usize(section_index)
                                 && value == symbol.n_value
                     )
                 {
                     continue;
                 }
-                let Some(placement) = input.placements[object_index]
-                    .get(section_index)
-                    .copied()
-                    .flatten()
+                let Some(placement) = input
+                    .placements
+                    .get(AtomId::from_indices(object_index, section_index))
                 else {
                     continue;
                 };
                 let input_section = &object.sections[section_index];
-                let address = input.out_secs[placement.out_sec].addr
+                let address = input.out_secs[placement.out_sec.index()].addr
                     + placement.offset
                     + (symbol.n_value - input_section.addr);
                 let name = object.sym_name(symbol);
@@ -494,7 +494,7 @@ impl<'data> SymtabBuilder<'data> {
     }
 }
 
-fn output_section_number(input: &SymtabInputs<'_>, output_section: usize) -> Result<u8> {
+fn output_section_number(input: &SymtabInputs<'_>, output_section: OutputSectionId) -> Result<u8> {
     u8::try_from(out_sec_number(input.sec_order, output_section))
         .context("Mach-O section number exceeds u8")
 }
@@ -529,16 +529,15 @@ fn translate_input_address(
         if value < section.addr || (value >= end && section.size != 0) {
             continue;
         }
-        let Some(placement) = input.placements[object_index]
-            .get(section_index)
-            .copied()
-            .flatten()
+        let Some(placement) = input
+            .placements
+            .get(AtomId::from_indices(object_index, section_index))
         else {
             return Ok(None);
         };
         let output = input
             .out_secs
-            .get(placement.out_sec)
+            .get(placement.out_sec.index())
             .context("Mach-O placement references a missing output section")?;
         let address = output
             .addr

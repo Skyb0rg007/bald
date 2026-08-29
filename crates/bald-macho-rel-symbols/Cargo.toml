@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-rel-support = { path = "../bald-macho-rel-support" }
 bald-ragged-table = { path = "../bald-ragged-table" }

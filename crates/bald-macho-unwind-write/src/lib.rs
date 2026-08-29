@@ -9,6 +9,7 @@ use bald_macho::{
     UNWIND_MODE_DWARF, UNWIND_MODE_MASK, UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT,
 };
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec};
+use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
@@ -17,7 +18,7 @@ struct CuResolver<'a> {
     out_secs: &'a [OutSec],
     placements: &'a MachoPlacements,
     objects: &'a [MachoObject<'a>],
-    object_index: usize,
+    object_index: ObjectId,
     bytes: &'a [u8],
     relocations: &'a FxHashMap<i64, RelocationInfo>,
     base: u64,
@@ -25,7 +26,7 @@ struct CuResolver<'a> {
 
 impl CuResolver<'_> {
     fn resolve(&self, field_off: usize) -> Option<u64> {
-        let obj = &self.objects[self.object_index];
+        let obj = &self.objects[self.object_index.index()];
         let field_off_i64 = i64::try_from(field_off).ok()?;
         let r = *self.relocations.get(&field_off_i64)?;
         let addr = if r.is_extern() {
@@ -34,7 +35,9 @@ impl CuResolver<'_> {
             if sym.is_defined_sect() {
                 let def = Def::Section {
                     obj: self.object_index,
-                    sect: usize::try_from(*obj.sym_sect.get(symbol)?).ok()?,
+                    sect: InputSectionId::from_usize(
+                        usize::try_from(*obj.sym_sect.get(symbol)?).ok()?,
+                    ),
                     value: sym.n_value,
                 };
                 final_addr(self.out_secs, self.placements, self.objects, def)
@@ -47,8 +50,9 @@ impl CuResolver<'_> {
             // Non-extern: the field holds the in-object address; rebase it into the
             // referenced section's output location.
             let field_val = read_u64_le(self.bytes, field_off)?;
-            let sect = usize::try_from(r.symbolnum()).ok()?.checked_sub(1)?;
-            let in_sec = obj.sections.get(sect)?;
+            let sect =
+                InputSectionId::from_usize(usize::try_from(r.symbolnum()).ok()?.checked_sub(1)?);
+            let in_sec = obj.sections.get(sect.index())?;
             let out = section_out_addr(self.out_secs, self.placements, self.object_index, sect)?;
             out.checked_add(field_val.checked_sub(in_sec.addr)?)?
         };
@@ -58,7 +62,7 @@ impl CuResolver<'_> {
 
 /// Inputs needed to synthesize the final `__unwind_info` section.
 pub struct UnwindInfoInputs<'a> {
-    pub unwind_sec: usize,
+    pub unwind_sec: OutputSectionId,
     pub out_secs: &'a [OutSec],
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
@@ -123,7 +127,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                 out_secs,
                 placements,
                 objects,
-                object_index: oi,
+                object_index: ObjectId::from_usize(oi),
                 bytes: cu,
                 relocations: &reloc_at,
                 base,
@@ -160,7 +164,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                 if let Some(r) = reloc_at.get(&personality_field).filter(|r| r.is_extern()) {
                     let symbol = usize::try_from(r.symbolnum())
                         .context("Mach-O compact-unwind symbol index exceeds usize")?;
-                    let name = object_names.get(oi, symbol);
+                    let name = object_names.get(InputSymbolId::from_indices(oi, symbol));
                     if let Some(&pi) = pers_idx.get(&name) {
                         let pi = u32::try_from(pi)
                             .context("Mach-O compact-unwind personality index exceeds u32")?
@@ -231,7 +235,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
     entries.dedup_by_key(|e| e.func_off);
     let blob = encode(&entries, &personalities, end_off)?;
     let section = out_secs
-        .get(unwind_sec)
+        .get(unwind_sec.index())
         .context("Mach-O unwind output-section index is out of range")?;
     let off =
         usize::try_from(section.offset).context("Mach-O unwind output offset exceeds usize")?;

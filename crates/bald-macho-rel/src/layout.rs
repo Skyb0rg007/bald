@@ -2,8 +2,9 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_macho::SECTION_TYPE;
-use bald_macho_atoms::{AtomId, Folds};
+use bald_macho_atoms::Folds;
 use bald_macho_core::align_up;
+use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::OutSect;
 use bald_ragged_table::RaggedTable;
@@ -11,12 +12,12 @@ use bald_ragged_table::RaggedTable;
 use crate::reachability::Reachability;
 
 const CU_RECORD: usize = 32;
-pub(super) type Placements = RaggedTable<Option<(usize, u64)>>;
+pub(super) type Placements = RaggedTable<Option<(OutputSectionId, u64)>>;
 
 pub(super) struct LayoutPlan {
     pub out: Vec<OutSect>,
     pub place: Placements,
-    pub order: Vec<usize>,
+    pub order: Vec<OutputSectionId>,
     pub out_number: Vec<u32>,
     pub max_align: u32,
     pub filesize: u64,
@@ -71,11 +72,12 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
                         bytes: Vec::new(),
                         relocs: Vec::new(),
                     });
-                    by_name.insert(key, out.len() - 1);
-                    out.len() - 1
+                    let output = OutputSectionId::from_usize(out.len() - 1);
+                    by_name.insert(key, output);
+                    output
                 }
             };
-            let output = &mut out[output_index];
+            let output = &mut out[output_index.index()];
             if output.flags & SECTION_TYPE != section.flags & SECTION_TYPE {
                 bail!(
                     "{}: section ({},{}) has type {:#x}, but an earlier input gave it {:#x}",
@@ -113,14 +115,15 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
     Ok((out, place, segment_order))
 }
 
-type Assigned = (Vec<usize>, Vec<u32>, u32, u64, u64);
+type Assigned = (Vec<OutputSectionId>, Vec<u32>, u32, u64, u64);
 
 fn assign_addresses(
     out: &mut [OutSect],
     segment_order: &FxHashMap<String, usize>,
 ) -> Result<Assigned> {
-    let mut order: Vec<_> = (0..out.len()).collect();
+    let mut order: Vec<_> = (0..out.len()).map(OutputSectionId::from_usize).collect();
     order.sort_by_key(|&index| {
+        let index = index.index();
         (
             out[index].zerofill,
             bald_macho_core::seg_rank(&out[index].segname),
@@ -136,12 +139,12 @@ fn assign_addresses(
     }
     let mut out_number = vec![0; out.len()];
     for (number, &index) in order.iter().enumerate() {
-        out_number[index] = number as u32 + 1;
+        out_number[index.index()] = number as u32 + 1;
     }
     let mut address = 0;
     let mut max_align = 3;
     for &index in &order {
-        let section = &mut out[index];
+        let section = &mut out[index.index()];
         address = align_up(address, 1u64 << section.align_pow2);
         section.addr = address;
         address += section.size;
@@ -153,8 +156,8 @@ fn assign_addresses(
     let filesize = order
         .iter()
         .rev()
-        .find(|&&index| !out[index].zerofill)
-        .map(|&index| out[index].addr + out[index].size)
+        .find(|&&index| !out[index.index()].zerofill)
+        .map(|&index| out[index.index()].addr + out[index.index()].size)
         .unwrap_or(0);
     Ok((order, out_number, max_align, filesize, address))
 }
@@ -171,13 +174,13 @@ fn copy_contents(
             let Some((output_index, offset)) = place[object_index][section_index] else {
                 continue;
             };
-            if out[output_index].zerofill {
+            if out[output_index.index()].zerofill {
                 continue;
             }
             let bytes = object.section_bytes(section);
             let destination = offset as usize;
             let Some(removed) = live.carved_records.get(&atom) else {
-                out[output_index].bytes[destination..destination + bytes.len()]
+                out[output_index.index()].bytes[destination..destination + bytes.len()]
                     .copy_from_slice(bytes);
                 continue;
             };
@@ -190,7 +193,7 @@ fn copy_contents(
                 let Some(bytes) = bytes.get(start..start + CU_RECORD) else {
                     continue;
                 };
-                out[output_index].bytes[write..write + bytes.len()].copy_from_slice(bytes);
+                out[output_index.index()].bytes[write..write + bytes.len()].copy_from_slice(bytes);
                 write += bytes.len();
             }
         }

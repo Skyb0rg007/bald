@@ -12,6 +12,7 @@ use bald_macho::{
     LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
     X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
 
 pub const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const TEXT_BASE: u64 = 0x1_0000_0000;
@@ -187,8 +188,8 @@ pub struct SegOut {
     pub initprot: i32,
     /// segment_command_64.flags, e.g. SG_READ_ONLY for __DATA_CONST.
     pub flags: u32,
-    /// Indices into `out_secs`, in emission order.
-    pub members: Vec<usize>,
+    /// Identities within `out_secs`, in emission order.
+    pub members: Vec<OutputSectionId>,
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).
@@ -207,24 +208,55 @@ pub struct OutSec {
     pub reserved1: u32,
     pub reserved2: u32,
     /// (object index, input section index, offset within this out section).
-    pub parts: Vec<(bald_macho_atoms::AtomId, u64)>,
+    pub parts: Vec<(AtomId, u64)>,
 }
 
 /// Where an input section landed: output section index and byte offset.
 #[derive(Clone, Copy)]
 pub struct Placement {
-    pub out_sec: usize,
+    pub out_sec: OutputSectionId,
     pub offset: u64,
 }
 
 /// Flat per-object placement table for one Mach-O link.
-pub type MachoPlacements = bald_ragged_table::RaggedTable<Option<Placement>>;
+///
+/// The wrapper prevents callers from accidentally swapping object and section
+/// indices while retaining the same ragged storage and lookup cost.
+pub struct MachoPlacements {
+    entries: bald_ragged_table::RaggedTable<Option<Placement>>,
+}
+
+impl MachoPlacements {
+    pub fn new(section_counts: impl IntoIterator<Item = usize>) -> Self {
+        Self {
+            entries: bald_ragged_table::RaggedTable::filled(section_counts, None),
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, atom: AtomId) -> Option<Placement> {
+        self.entries
+            .get(atom.object().index())?
+            .get(atom.section().index())
+            .copied()
+            .flatten()
+    }
+
+    #[inline]
+    pub fn set(&mut self, atom: AtomId, placement: Option<Placement>) {
+        self.entries[atom.object().index()][atom.section().index()] = placement;
+    }
+}
 
 /// A resolved global definition.
 #[derive(Clone, Copy)]
 pub enum Def {
     /// Defined in an object's section: (object, input section, in-object value).
-    Section { obj: usize, sect: usize, value: u64 },
+    Section {
+        obj: ObjectId,
+        sect: InputSectionId,
+        value: u64,
+    },
     /// A common (tentative) symbol, allocated in __common at this final address.
     Common { addr: u64 },
 }

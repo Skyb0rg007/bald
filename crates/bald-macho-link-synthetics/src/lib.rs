@@ -7,6 +7,7 @@ use bald_macho::{
     S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
 use bald_macho_core::{OutSec, align_up};
+use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 
 pub const OBJC_STUB_SIZE: usize = 32;
@@ -29,19 +30,19 @@ pub struct SyntheticRequest<'a> {
 }
 
 pub struct SyntheticSections {
-    pub tlvp: Option<usize>,
-    pub sectcreate: Vec<usize>,
-    pub init: Option<usize>,
-    pub unwind: Option<usize>,
-    pub objc_methname: Option<usize>,
+    pub tlvp: Option<OutputSectionId>,
+    pub sectcreate: Vec<OutputSectionId>,
+    pub init: Option<OutputSectionId>,
+    pub unwind: Option<OutputSectionId>,
+    pub objc_methname: Option<OutputSectionId>,
     pub objc_methname_base: u64,
-    pub objc_stubs: Option<usize>,
+    pub objc_stubs: Option<OutputSectionId>,
     pub objc_stubs_base: u64,
-    pub objc_selrefs: Option<usize>,
+    pub objc_selrefs: Option<OutputSectionId>,
     pub objc_selrefs_base: u64,
-    pub stubs: Option<usize>,
-    pub got: Option<usize>,
-    pub common: Option<usize>,
+    pub stubs: Option<OutputSectionId>,
+    pub got: Option<OutputSectionId>,
+    pub common: Option<OutputSectionId>,
     pub common_layout: Vec<(NameId, u64)>,
 }
 
@@ -95,7 +96,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
                 reserved2: 0,
                 parts: Vec::new(),
             });
-            out_secs.len() - 1
+            OutputSectionId::from_usize(out_secs.len() - 1)
         })
         .collect();
     let init = add_section_if(
@@ -226,10 +227,14 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     })
 }
 
-fn add_section_if(out_secs: &mut Vec<OutSec>, condition: bool, section: OutSec) -> Option<usize> {
+fn add_section_if(
+    out_secs: &mut Vec<OutSec>,
+    condition: bool,
+    section: OutSec,
+) -> Option<OutputSectionId> {
     condition.then(|| {
         out_secs.push(section);
-        out_secs.len() - 1
+        OutputSectionId::from_usize(out_secs.len() - 1)
     })
 }
 
@@ -240,7 +245,7 @@ fn append_objc(
     flags: u32,
     align_pow2: u32,
     size: u64,
-) -> (Option<usize>, u64) {
+) -> (Option<OutputSectionId>, u64) {
     if let Some(index) = out_secs
         .iter()
         .position(|item| item.segname == segment && item.sectname == section)
@@ -249,7 +254,7 @@ fn append_objc(
         out_secs[index].size += size;
         out_secs[index].flags |= flags;
         out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
-        return (Some(index), base);
+        return (Some(OutputSectionId::from_usize(index)), base);
     }
     out_secs.push(OutSec {
         segname: segment.into(),
@@ -264,14 +269,14 @@ fn append_objc(
         reserved2: 0,
         parts: Vec::new(),
     });
-    (Some(out_secs.len() - 1), 0)
+    (Some(OutputSectionId::from_usize(out_secs.len() - 1)), 0)
 }
 
 fn add_common(
     out_secs: &mut Vec<OutSec>,
     commons: &FxHashMap<NameId, (u64, u32)>,
     names: &NameTable,
-) -> (Option<usize>, Vec<(NameId, u64)>) {
+) -> (Option<OutputSectionId>, Vec<(NameId, u64)>) {
     if commons.is_empty() {
         return (None, Vec::new());
     }
@@ -300,5 +305,8 @@ fn add_common(
         reserved2: 0,
         parts: Vec::new(),
     });
-    (Some(out_secs.len() - 1), layout)
+    (
+        Some(OutputSectionId::from_usize(out_secs.len() - 1)),
+        layout,
+    )
 }

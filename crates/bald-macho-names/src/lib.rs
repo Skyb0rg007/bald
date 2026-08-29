@@ -5,6 +5,8 @@ use rustc_hash::FxHasher;
 use std::hash::Hasher;
 use std::ops::Index;
 
+use bald_macho_ids::{InputSymbolId, ObjectId};
+
 /// Identity of one symbol name within a Mach-O link.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -71,13 +73,16 @@ impl ObjectNames {
     }
 
     #[inline]
-    pub fn get(&self, object: usize, symbol: usize) -> NameId {
+    pub fn get(&self, symbol: InputSymbolId) -> NameId {
+        let object = symbol.object().index();
+        let symbol = symbol.symbol().index();
         debug_assert!(symbol < self.starts[object + 1] - self.starts[object]);
         self.names[self.starts[object] + symbol]
     }
 
     #[inline]
-    pub fn object(&self, object: usize) -> &[NameId] {
+    pub fn object(&self, object: ObjectId) -> &[NameId] {
+        let object = object.index();
         &self.names[self.starts[object]..self.starts[object + 1]]
     }
 }
@@ -168,9 +173,12 @@ mod tests {
         object_names.push(NameId::from_usize(9));
         object_names.finish();
         assert_eq!(
-            object_names.object(0),
+            object_names.object(ObjectId::from_usize(0)),
             &[NameId::from_usize(4), NameId::from_usize(7)]
         );
-        assert_eq!(object_names.get(1, 0), NameId::from_usize(9));
+        assert_eq!(
+            object_names.get(InputSymbolId::from_indices(1, 0)),
+            NameId::from_usize(9)
+        );
     }
 }

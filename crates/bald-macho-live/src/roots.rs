@@ -1,5 +1,5 @@
 use bald_macho::{N_NO_DEAD_STRIP, S_ATTR_NO_DEAD_STRIP};
-use bald_macho_atoms::AtomId;
+use bald_macho_ids::AtomId;
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 

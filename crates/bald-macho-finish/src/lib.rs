@@ -9,6 +9,7 @@ use bald_macho_finish_emit::{
     EmitConfig, EmitContext, EmitImage, EmitInput, EmitOptions, EmitOutput, EmitSymbols, emit,
 };
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
+use bald_macho_ids::OutputSectionId;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -76,10 +77,10 @@ pub struct FinishFixups {
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
     pub tlvp_imports: Vec<(usize, NameId)>,
-    pub tlvp_sec: Option<usize>,
-    pub unwind_sec: Option<usize>,
-    pub stubs_sec: Option<usize>,
-    pub got_sec: Option<usize>,
+    pub tlvp_sec: Option<OutputSectionId>,
+    pub unwind_sec: Option<OutputSectionId>,
+    pub stubs_sec: Option<OutputSectionId>,
+    pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     pub tlvp_addr: u64,
 }
@@ -87,9 +88,9 @@ pub struct FinishFixups {
 pub struct FinishImage {
     pub out: Vec<u8>,
     pub out_secs: Vec<OutSec>,
-    pub text_out: Vec<usize>,
-    pub data_out: Vec<usize>,
-    pub sec_order: Vec<usize>,
+    pub text_out: Vec<OutputSectionId>,
+    pub data_out: Vec<OutputSectionId>,
+    pub sec_order: Vec<OutputSectionId>,
     pub entry_addr: u64,
     pub text_filesize: u64,
     pub text_vmsize: u64,

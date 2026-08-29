@@ -45,7 +45,7 @@ pub fn plan(opts: AtomOptions<'_>, objects: &mut [MachoObject], dylib: bool) -> 
         bald_macho_live::compute(objects, &roots, dylib)
     });
     if let Some(live) = &live {
-        bald_macho_icf::prune_eh_frame(objects, live);
+        bald_macho_icf::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
     }
     Plan { folds, live }
 }

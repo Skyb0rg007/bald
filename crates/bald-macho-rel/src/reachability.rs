@@ -1,8 +1,8 @@
 use rustc_hash::FxHashMap;
 
 use bald_macho::{ARM64_RELOC_ADDEND, S_ATTR_NO_DEAD_STRIP};
-use bald_macho_atoms::{AtomId, InputSymbolId};
 use bald_macho_core::Arch;
+use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_ragged_table::RaggedTable;
 

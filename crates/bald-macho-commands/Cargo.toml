@@ -8,3 +8,4 @@ anyhow.workspace = true
 bytemuck.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }

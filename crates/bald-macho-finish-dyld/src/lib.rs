@@ -4,6 +4,7 @@ use anyhow::Result;
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
+use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{DirectBindInputs, RebaseInputs, collect_direct_binds, collect_rebases};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -296,20 +297,17 @@ fn build_function_starts(
                 continue;
             }
             let section_index = object.sym_sect[symbol_index] as usize;
-            let Some(placement) = placements[object_index]
-                .get(section_index)
-                .copied()
-                .flatten()
+            let Some(placement) = placements.get(AtomId::from_indices(object_index, section_index))
             else {
                 continue;
             };
-            if sections[placement.out_sec].flags & S_ATTR_PURE_INSTRUCTIONS == 0
+            if sections[placement.out_sec.index()].flags & S_ATTR_PURE_INSTRUCTIONS == 0
                 || object.sym_name(symbol).starts_with(b"L")
             {
                 continue;
             }
             let input_section = &object.sections[section_index];
-            let address = sections[placement.out_sec].addr
+            let address = sections[placement.out_sec.index()].addr
                 + placement.offset
                 + (symbol.n_value - input_section.addr);
             starts.push(address - base);
@@ -351,15 +349,12 @@ fn collect_exports(input: &ExportInputs<'_>) -> Vec<Export> {
                 continue;
             }
             let section_index = object.sym_sect[symbol_index] as usize;
-            let Some(placement) = placements[object_index]
-                .get(section_index)
-                .copied()
-                .flatten()
+            let Some(placement) = placements.get(AtomId::from_indices(object_index, section_index))
             else {
                 continue;
             };
             let input_section = &object.sections[section_index];
-            let address = sections[placement.out_sec].addr
+            let address = sections[placement.out_sec.index()].addr
                 + placement.offset
                 + (symbol.n_value - input_section.addr);
             exports.push(Export {

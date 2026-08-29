@@ -5,6 +5,7 @@ use bald_macho::{
 };
 use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
+use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
@@ -77,10 +78,10 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
     let mut rebases = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements[oi][si] else {
+            let Some(pl) = placements.get(AtomId::from_indices(oi, si)) else {
                 continue;
             };
-            if out_sections[pl.out_sec].zerofill {
+            if out_sections[pl.out_sec.index()].zerofill {
                 continue;
             }
             // A thread-local descriptor holds { thunk, key, offset }: the thunk
@@ -105,12 +106,12 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
             // in __debug_info, __debug_line or an __apple_* accelerator table;
             // the real data sections were intact.
             if matches!(
-                out_sections[pl.out_sec].segname.as_str(),
+                out_sections[pl.out_sec.index()].segname.as_str(),
                 "__DWARF" | "__LLVM"
             ) {
                 continue;
             }
-            let out_addr = out_sections[pl.out_sec].addr + pl.offset;
+            let out_addr = out_sections[pl.out_sec.index()].addr + pl.offset;
             for r in &sec.relocs {
                 // An authenticated pointer is an 8-byte data pointer too;
                 // what differs is that dyld signs it.
@@ -129,7 +130,8 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         .unwrap_or(0);
                     bald_macho_chained::decode_auth(f).0
                 });
-                let name = object_names.get(oi, r.symbolnum() as usize);
+                let name =
+                    object_names.get(InputSymbolId::from_indices(oi, r.symbolnum() as usize));
                 if reloc_is_import(obj, *r, name, imports) {
                     continue; // bound, not rebased
                 }
@@ -191,20 +193,23 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
     let mut binds = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements[oi][si] else {
+            let Some(pl) = placements.get(AtomId::from_indices(oi, si)) else {
                 continue;
             };
-            if out_secs[pl.out_sec].zerofill {
+            if out_secs[pl.out_sec.index()].zerofill {
                 continue;
             }
             // Debug data is never fixed up at load time — same reason as in
             // collect_rebases, and the accelerator tables reach undefined
             // symbols, so they generate BINDS rather than rebases. Both kinds
             // land on the same badly-aligned chains.
-            if matches!(out_secs[pl.out_sec].segname.as_str(), "__DWARF" | "__LLVM") {
+            if matches!(
+                out_secs[pl.out_sec.index()].segname.as_str(),
+                "__DWARF" | "__LLVM"
+            ) {
                 continue;
             }
-            let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+            let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
             for r in &sec.relocs {
                 // An authenticated pointer is an 8-byte data pointer too;
                 // what differs is that dyld signs it.
@@ -223,7 +228,8 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<Bind>> {
                         .unwrap_or(0);
                     bald_macho_chained::decode_auth(f)
                 });
-                let name = object_names.get(oi, r.symbolnum() as usize);
+                let name =
+                    object_names.get(InputSymbolId::from_indices(oi, r.symbolnum() as usize));
                 let Some(ord) = import_ord(obj, *r, name, imports) else {
                     continue;
                 };

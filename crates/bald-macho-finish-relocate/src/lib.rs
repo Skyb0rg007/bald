@@ -4,8 +4,8 @@ use anyhow::{Context, Result, bail};
 use bald_macho::{
     S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
 };
-use bald_macho_atoms::AtomId;
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{
@@ -46,21 +46,26 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         use rayon::prelude::*;
         let view = bald_parallel_write::SharedMut::new(output);
         let view = &view;
-        let mut jobs: Vec<(usize, usize, Placement)> = Vec::new();
+        let mut jobs: Vec<(ObjectId, InputSectionId, Placement)> = Vec::new();
         for (object_index, object) in objects.iter().enumerate() {
             for (section_index, section) in object.sections.iter().enumerate() {
-                let Some(placement) = placements[object_index][section_index] else {
+                let atom = AtomId::from_indices(object_index, section_index);
+                let Some(placement) = placements.get(atom) else {
                     continue;
                 };
-                if sections[placement.out_sec].zerofill || section.relocs.is_empty() {
+                if sections[placement.out_sec.index()].zerofill || section.relocs.is_empty() {
                     continue;
                 }
                 // A folded atom shares its representative's bytes and must not
                 // schedule a second writer for that range.
-                if folds.contains_key(&AtomId::from_indices(object_index, section_index)) {
+                if folds.contains_key(&atom) {
                     continue;
                 }
-                jobs.push((object_index, section_index, placement));
+                jobs.push((
+                    ObjectId::from_usize(object_index),
+                    InputSectionId::from_usize(section_index),
+                    placement,
+                ));
             }
         }
         let context = RelocContext {
@@ -168,7 +173,7 @@ pub struct UnwindInput<'a> {
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,
     pub personality_indices: &'a FxHashMap<NameId, usize>,
-    pub unwind_section: Option<usize>,
+    pub unwind_section: Option<OutputSectionId>,
     pub base: u64,
 }
 

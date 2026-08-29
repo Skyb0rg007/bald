@@ -1,5 +1,6 @@
-use bald_macho_atoms::{AtomId, Folds};
+use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoPlacements, OutSec, Placement, align_up};
+use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
 use rustc_hash::FxHashMap;
@@ -18,8 +19,7 @@ pub fn merge(
     let visit = visit_order(order_file, objects);
     let mut output = Vec::new();
     let mut output_index = FxHashMap::default();
-    let mut placements =
-        MachoPlacements::filled(objects.iter().map(|object| object.sections.len()), None);
+    let mut placements = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
     for atom in visit {
         let object_index = atom.object().index();
         let section_index = atom.section().index();
@@ -52,14 +52,16 @@ pub fn merge(
         let offset = out.size;
         out.parts.push((atom, offset));
         out.size += section.size;
-        placements[object_index][section_index] = Some(Placement {
-            out_sec: index,
-            offset,
-        });
+        placements.set(
+            atom,
+            Some(Placement {
+                out_sec: OutputSectionId::from_usize(index),
+                offset,
+            }),
+        );
     }
     for (&atom, &representative) in folds {
-        placements[atom.object().index()][atom.section().index()] =
-            placements[representative.object().index()][representative.section().index()];
+        placements.set(atom, placements.get(representative));
     }
     Plan { output, placements }
 }
@@ -75,7 +77,7 @@ fn should_skip(
         || section.segname == "__LLVM"
         || section.segname == "__DWARF"
         || folds.contains_key(&atom)
-        || live.is_some_and(|sections| !sections[atom.object().index()][atom.section().index()])
+        || live.is_some_and(|sections| sections.get(atom) != Some(true))
 }
 
 fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<AtomId> {

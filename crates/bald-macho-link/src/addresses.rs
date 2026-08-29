@@ -1,5 +1,6 @@
 use super::{Def, FxHashMap, Imports, MachoObject, OutSec, Result, final_addr, out_sec_number};
 
+use bald_macho_ids::OutputSectionId;
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
@@ -8,7 +9,7 @@ pub(super) struct AddressRequest<'a> {
     pub image: AddressImage<'a>,
     pub imports: AddressImports<'a>,
     pub symbols: AddressSymbols<'a>,
-    pub section_order: (&'a [usize], &'a [usize]),
+    pub section_order: (&'a [OutputSectionId], &'a [OutputSectionId]),
 }
 
 pub(super) struct AddressOptions<'a> {
@@ -42,7 +43,7 @@ pub(super) struct AddressSymbols<'a> {
 pub(super) struct ResolvedAddresses {
     pub imports: Imports,
     pub common_symbols: Vec<(NameId, u64, u8)>,
-    pub section_order: Vec<usize>,
+    pub section_order: Vec<OutputSectionId>,
     pub entry: u64,
     pub stubs: u64,
     pub objc_stubs: u64,
@@ -84,13 +85,16 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
     } = request;
     let stubs = synthetic
         .stubs
-        .map(|index| out_secs[index].addr)
+        .map(|index| out_secs[index.index()].addr)
         .unwrap_or(0);
     let objc_stubs = synthetic
         .objc_stubs
-        .map(|index| out_secs[index].addr + synthetic.objc_stubs_base)
+        .map(|index| out_secs[index.index()].addr + synthetic.objc_stubs_base)
         .unwrap_or(0);
-    let got = synthetic.got.map(|index| out_secs[index].addr).unwrap_or(0);
+    let got = synthetic
+        .got
+        .map(|index| out_secs[index.index()].addr)
+        .unwrap_or(0);
     let mut imports = Imports::default();
     for (index, name) in stub_names.iter().enumerate() {
         imports
@@ -113,7 +117,7 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
     }
     let tlvp = synthetic
         .tlvp
-        .map(|index| out_secs[index].addr)
+        .map(|index| out_secs[index.index()].addr)
         .unwrap_or(0);
     for (index, name) in tlvp_names.iter().enumerate() {
         imports.tlv.insert(*name, tlvp + (index * 8) as u64);
@@ -122,7 +126,7 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
     let section_order = text_out.iter().chain(data_out).copied().collect::<Vec<_>>();
     let mut common_symbols = Vec::new();
     if let Some(section) = synthetic.common {
-        let base = out_secs[section].addr;
+        let base = out_secs[section.index()].addr;
         let section_number = out_sec_number(&section_order, section) as u8;
         for &(name, offset) in &synthetic.common_layout {
             let address = base + offset;

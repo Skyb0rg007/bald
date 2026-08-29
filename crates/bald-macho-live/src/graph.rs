@@ -1,7 +1,7 @@
 use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
-use bald_macho_atoms::{AtomId, ObjectId, SectionId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_ragged_table::RaggedTable;
 use rustc_hash::FxHashMap;
@@ -48,7 +48,7 @@ pub fn build(objects: &[MachoObject], definitions: &Definitions<'_>) -> Edges {
                 }
                 _ => add_section_dependencies(
                     object,
-                    object_index,
+                    ObjectId::from_usize(object_index),
                     definitions,
                     &section.relocs,
                     dependencies,
@@ -93,12 +93,11 @@ fn add_compact_unwind_dependencies(
 
 fn add_section_dependencies(
     object: &MachoObject,
-    object_index: usize,
+    object_index: ObjectId,
     definitions: &Definitions<'_>,
     relocations: &[RelocationInfo],
     dependencies: &mut Vec<AtomId>,
 ) {
-    let object_id = ObjectId::from_usize(object_index);
     for reloc in relocations {
         if reloc.is_extern() {
             let Some(symbol) = object.symbols.get(reloc.symbolnum() as usize) else {
@@ -109,8 +108,8 @@ fn add_section_dependencies(
                 && (section as usize) < object.sections.len()
             {
                 dependencies.push(AtomId::new(
-                    object_id,
-                    SectionId::from_usize(section as usize),
+                    object_index,
+                    InputSectionId::from_usize(section as usize),
                 ));
             }
             if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
@@ -119,7 +118,10 @@ fn add_section_dependencies(
         } else if let Some(section) = (reloc.symbolnum() as usize).checked_sub(1)
             && section < object.sections.len()
         {
-            dependencies.push(AtomId::new(object_id, SectionId::from_usize(section)));
+            dependencies.push(AtomId::new(
+                object_index,
+                InputSectionId::from_usize(section),
+            ));
         }
     }
 }

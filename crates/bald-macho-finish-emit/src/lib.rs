@@ -7,6 +7,7 @@ use bald_macho_commands::{
 };
 use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
+use bald_macho_ids::OutputSectionId;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest};
 use bald_macho_map::{MapInputs, render_map};
@@ -59,17 +60,17 @@ pub struct EmitSymbols<'a> {
     pub tlvp_imports: &'a [(usize, NameId)],
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
-    pub tlvp_section: Option<usize>,
-    pub stubs_section: Option<usize>,
-    pub got_section: Option<usize>,
+    pub tlvp_section: Option<OutputSectionId>,
+    pub stubs_section: Option<OutputSectionId>,
+    pub got_section: Option<OutputSectionId>,
 }
 
 pub struct EmitImage {
     pub output: Vec<u8>,
     pub sections: Vec<OutSec>,
-    pub text_sections: Vec<usize>,
-    pub data_sections: Vec<usize>,
-    pub section_order: Vec<usize>,
+    pub text_sections: Vec<OutputSectionId>,
+    pub data_sections: Vec<OutputSectionId>,
+    pub section_order: Vec<OutputSectionId>,
     pub data_segments: Vec<SegOut>,
     pub entry_addr: u64,
     pub text_filesize: u64,
@@ -373,9 +374,9 @@ struct IndirectInputs<'a> {
     local_got_names: &'a [NameId],
     tlvp_names: &'a [NameId],
     tlvp_imports: &'a [(usize, NameId)],
-    stubs_section: Option<usize>,
-    got_section: Option<usize>,
-    tlvp_section: Option<usize>,
+    stubs_section: Option<OutputSectionId>,
+    got_section: Option<OutputSectionId>,
+    tlvp_section: Option<OutputSectionId>,
 }
 
 fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
@@ -430,16 +431,16 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
 
 fn assign_indirect_starts(
     sections: &mut [OutSec],
-    stubs: Option<usize>,
-    got: Option<usize>,
-    tlvp: Option<usize>,
+    stubs: Option<OutputSectionId>,
+    got: Option<OutputSectionId>,
+    tlvp: Option<OutputSectionId>,
     stub_count: usize,
     got_count: usize,
 ) -> Result<()> {
     let mut cursor = 0u32;
     if let Some(section) = stubs {
         sections
-            .get_mut(section)
+            .get_mut(section.index())
             .context("Mach-O stubs reference a missing output section")?
             .reserved1 = cursor;
         cursor = cursor
@@ -448,7 +449,7 @@ fn assign_indirect_starts(
     }
     if let Some(section) = got {
         sections
-            .get_mut(section)
+            .get_mut(section.index())
             .context("Mach-O GOT references a missing output section")?
             .reserved1 = cursor;
         cursor = cursor
@@ -457,7 +458,7 @@ fn assign_indirect_starts(
     }
     if let Some(section) = tlvp {
         sections
-            .get_mut(section)
+            .get_mut(section.index())
             .context("Mach-O TLVP table references a missing output section")?
             .reserved1 = cursor;
     }
@@ -675,7 +676,7 @@ mod tests {
         }];
         let error = assign_indirect_starts(
             &mut sections,
-            Some(0),
+            Some(OutputSectionId::from_usize(0)),
             None,
             None,
             usize::try_from(u64::from(u32::MAX) + 1).unwrap(),

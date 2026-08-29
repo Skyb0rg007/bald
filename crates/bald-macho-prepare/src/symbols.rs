@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use bald_macho::N_WEAK_REF;
 use bald_macho_core::Def;
+use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -67,10 +68,10 @@ fn defined_symbols(
                 continue;
             }
             let name_bytes = object.sym_name(symbol);
-            let name = object_names.get(object_index, symbol_index);
+            let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
             let definition = Def::Section {
-                obj: object_index,
-                sect: object.sym_sect[symbol_index] as usize,
+                obj: ObjectId::from_usize(object_index),
+                sect: InputSectionId::from_usize(object.sym_sect[symbol_index] as usize),
                 value: symbol.n_value,
             };
             match globals.get(&name) {
@@ -102,7 +103,7 @@ fn common_symbols(
             if !symbol.is_common() {
                 continue;
             }
-            let name = object_names.get(object_index, symbol_index);
+            let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
             if globals.contains_key(&name) {
                 continue;
             }
@@ -178,7 +179,7 @@ fn weak_imports(
             if symbol.is_stab() || !symbol.is_ext() || !symbol.is_undef() {
                 continue;
             }
-            let name = object_names.get(object_index, symbol_index);
+            let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
             if symbol.n_desc & N_WEAK_REF != 0 {
                 weak.insert(name);
             } else {

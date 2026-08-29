@@ -13,6 +13,7 @@ use bald_macho::{
     to_name16,
 };
 use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, align_up};
+use bald_macho_ids::OutputSectionId;
 use bald_macho_input::MachoObject;
 
 /// One merged output section.
@@ -283,7 +284,7 @@ pub struct OutputSpec<'a> {
     pub arch: Arch,
     pub platform_version: (u32, u32, u32),
     pub out: &'a mut [OutSect],
-    pub order: &'a [usize],
+    pub order: &'a [OutputSectionId],
     pub max_align: u32,
     pub filesize: u64,
     pub vmsize: u64,
@@ -334,9 +335,9 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     let header_end = 32 + sizeofcmds as u64;
     let data_start = align_up(header_end, 1u64 << max_align);
     for &i in order {
-        if !out[i].zerofill {
-            let off = data_start + out[i].addr;
-            out[i].offset = u32::try_from(off).map_err(|_| {
+        if !out[i.index()].zerofill {
+            let off = data_start + out[i.index()].addr;
+            out[i.index()].offset = u32::try_from(off).map_err(|_| {
                 anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets")
             })?;
         }
@@ -345,13 +346,13 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     cursor = align_up(cursor, 8);
     let mut reloff = vec![0u32; out.len()];
     for &i in order {
-        if out[i].relocs.is_empty() {
+        if out[i.index()].relocs.is_empty() {
             continue;
         }
-        reloff[i] = u32::try_from(cursor).map_err(|_| {
+        reloff[i.index()] = u32::try_from(cursor).map_err(|_| {
             anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets")
         })?;
-        cursor += out[i].relocs.len() as u64 * 8;
+        cursor += out[i.index()].relocs.len() as u64 * 8;
     }
     let symoff = align_up(cursor, 8);
     let stroff = symoff + syms.len() as u64 * 16;
@@ -404,7 +405,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     };
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&seg));
     for &i in order {
-        let s = &out[i];
+        let s = &out[i.index()];
         let sect = Section64 {
             sectname: to_name16(&s.sectname),
             segname: to_name16(&s.segname),
@@ -412,7 +413,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             size: s.size,
             offset: s.offset,
             align: s.align_pow2,
-            reloff: reloff[i],
+            reloff: reloff[i.index()],
             nreloc: s.relocs.len() as u32,
             flags: s.flags,
             // reserved1/2 index the indirect symbol table for stub and
@@ -462,7 +463,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
 
     // Contents, relocations, symbols, strings.
     for &i in order {
-        let s = &out[i];
+        let s = &out[i.index()];
         if !s.zerofill {
             let o = s.offset as usize;
             buf[o..o + s.bytes.len()].copy_from_slice(&s.bytes);
@@ -471,7 +472,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         // bytes but its `nreloc`/`reloff` were still counted above, so
         // skipping it here would leave a header pointing at zeros.
         if !s.relocs.is_empty() {
-            let r = reloff[i] as usize;
+            let r = reloff[i.index()] as usize;
             let bytes: &[u8] = bytemuck::cast_slice(&s.relocs);
             buf[r..r + bytes.len()].copy_from_slice(bytes);
         }

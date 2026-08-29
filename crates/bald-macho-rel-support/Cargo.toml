@@ -11,4 +11,4 @@ bald-macho = { path = "../bald-macho" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-input = { path = "../bald-macho-input" }
-
+bald-macho-ids = { path = "../bald-macho-ids" }

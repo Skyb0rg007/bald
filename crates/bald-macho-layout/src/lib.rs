@@ -7,12 +7,13 @@ use bald_macho_core::{
     LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, SYMTAB_CMD_SIZE, SegOut,
     X86_THREAD_STATE64_COUNT, align_u32, align_up, rpaths_size, seg_rank,
 };
+use bald_macho_ids::OutputSectionId;
 use bald_macho_input::{MachoDylib, MachoObject};
 use std::path::Path;
 
 pub struct ImageLayout {
-    pub text_out: Vec<usize>,
-    pub data_out: Vec<usize>,
+    pub text_out: Vec<OutputSectionId>,
+    pub data_out: Vec<OutputSectionId>,
     pub install_name: String,
     pub sizeofcmds: u32,
     pub arm64e: bool,
@@ -93,9 +94,11 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
     // Grouping keeps the invariant the file-size computation relies on: every
     // zerofill section still follows every non-zerofill one, because the only
     // zerofill section in the thread-local group is its last member.
-    let mut order: Vec<usize> = (0..out_secs.len()).collect();
+    let mut order: Vec<OutputSectionId> = (0..out_secs.len())
+        .map(OutputSectionId::from_usize)
+        .collect();
     order.sort_by_key(|&i| {
-        let s = &out_secs[i];
+        let s = &out_secs[i.index()];
         let is_code = s.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
         let ty = s.flags & SECTION_TYPE;
         let tls_data = matches!(ty, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL);
@@ -120,10 +123,10 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
     // __TEXT begins at the image base and holds the header + load commands at
     // its front; sections follow. We size the load commands first (their sizes
     // do not depend on addresses), so we know how far into __TEXT code starts.
-    let text_out: Vec<usize> = order
+    let text_out: Vec<OutputSectionId> = order
         .iter()
         .copied()
-        .filter(|&i| out_secs[i].segname == "__TEXT")
+        .filter(|&i| out_secs[i.index()].segname == "__TEXT")
         .collect();
     // Everything that is not __TEXT, grouped into the segments it will be
     // emitted as, in address order. Today that is __DATA_CONST then __DATA;
@@ -152,7 +155,7 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
     let data_seg_names: Vec<String> = {
         let mut names: Vec<String> = Vec::new();
         for &i in &order {
-            let n = &out_secs[i].segname;
+            let n = &out_secs[i.index()].segname;
             if n != "__TEXT" && !names.iter().any(|x| x == n) {
                 names.push(n.clone());
             }
@@ -160,17 +163,17 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
         names.sort_by_key(|n| seg_rank(n));
         names
     };
-    let data_groups: Vec<Vec<usize>> = data_seg_names
+    let data_groups: Vec<Vec<OutputSectionId>> = data_seg_names
         .iter()
         .map(|n| {
             order
                 .iter()
                 .copied()
-                .filter(|&i| &out_secs[i].segname == n)
+                .filter(|&i| &out_secs[i.index()].segname == n)
                 .collect()
         })
         .collect();
-    let data_out: Vec<usize> = data_groups.iter().flatten().copied().collect();
+    let data_out: Vec<OutputSectionId> = data_groups.iter().flatten().copied().collect();
 
     // Load-command sizing. The set is fixed per output kind (their sizes do
     // not depend on addresses), so we can size them before laying out.
@@ -271,6 +274,7 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
     // __TEXT layout: sections begin after the header+commands.
     let mut addr = base + header_and_cmds;
     for &i in &text_out {
+        let i = i.index();
         let align = 1u64 << out_secs[i].align_pow2;
         addr = align_up(addr, align);
         out_secs[i].addr = addr;
@@ -288,6 +292,7 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
         addr = seg_start;
         let mut filesz = 0u64;
         for &i in g {
+            let i = i.index();
             let align = 1u64 << out_secs[i].align_pow2;
             addr = align_up(addr, align);
             out_secs[i].addr = addr;
@@ -302,10 +307,12 @@ pub fn layout(request: LayoutRequest<'_>) -> ImageLayout {
 
     // File offsets: __TEXT at 0, __DATA right after, __LINKEDIT after __DATA.
     for &i in &text_out {
+        let i = i.index();
         out_secs[i].offset = (out_secs[i].addr - base) as u32;
     }
     let data_fileoff = text_filesize;
     for &i in &data_out {
+        let i = i.index();
         if out_secs[i].zerofill {
             out_secs[i].offset = 0;
         } else {

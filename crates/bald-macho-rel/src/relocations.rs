@@ -1,8 +1,8 @@
 use anyhow::{Result, bail};
 
 use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
-use bald_macho_atoms::AtomId;
 use bald_macho_core::Arch;
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
 use bald_macho_rel_symbols::OutputSymbolId;
@@ -32,7 +32,7 @@ pub(super) fn rewrite(
                     continue;
                 };
                 let address = base + within;
-                let self_delta = (out[output_index].addr + address)
+                let self_delta = (out[output_index.index()].addr + address)
                     .wrapping_sub(section.addr.wrapping_add(relocation.r_address as u64));
                 let Ok(r_address) = i32::try_from(address) else {
                     bail!(
@@ -43,7 +43,7 @@ pub(super) fn rewrite(
                 };
                 let relocation_type = relocation.r_type();
                 if arch == Arch::Arm64 && relocation_type == ARM64_RELOC_ADDEND {
-                    out[output_index].relocs.push(RelocationInfo {
+                    out[output_index.index()].relocs.push(RelocationInfo {
                         r_address,
                         r_info: relocation.r_info,
                     });
@@ -52,19 +52,19 @@ pub(super) fn rewrite(
                 if relocation.is_extern() {
                     rewrite_external(
                         object,
-                        object_index,
+                        ObjectId::from_usize(object_index),
                         section,
                         relocation,
                         r_address,
                         symbol_map,
-                        &mut out[output_index],
+                        &mut out[output_index.index()],
                     )?;
                     continue;
                 }
                 rewrite_section(
                     SectionRelocation {
                         object,
-                        object_index,
+                        object_index: ObjectId::from_usize(object_index),
                         section,
                         relocation,
                         relocation_type,
@@ -87,7 +87,7 @@ pub(super) fn rewrite(
 
 fn rewrite_external(
     object: &MachoObject,
-    object_index: usize,
+    object_index: ObjectId,
     section: &MachoSection,
     relocation: &RelocationInfo,
     r_address: i32,
@@ -95,7 +95,11 @@ fn rewrite_external(
     output: &mut OutSect,
 ) -> Result<()> {
     let symbol = relocation.symbolnum() as usize;
-    let Some(new) = symbol_map[object_index].get(symbol).copied().flatten() else {
+    let Some(new) = symbol_map[object_index.index()]
+        .get(symbol)
+        .copied()
+        .flatten()
+    else {
         bail!(
             "{}: relocation in ({},{}) names symbol {symbol}, which the merged object has no entry for",
             object.name,
@@ -116,14 +120,14 @@ fn rewrite_external(
 
 struct SectionRelocation<'a> {
     object: &'a MachoObject<'a>,
-    object_index: usize,
+    object_index: ObjectId,
     section: &'a MachoSection,
     relocation: &'a RelocationInfo,
     relocation_type: u8,
     r_address: i32,
     address: u64,
     self_delta: u64,
-    output_index: usize,
+    output_index: OutputSectionId,
 }
 
 fn rewrite_section(
@@ -170,10 +174,10 @@ fn rewrite_section(
             section.sectname,
         );
     }
-    if live
-        .carved_records
-        .contains_key(&AtomId::from_indices(object_index, target_section_index))
-    {
+    if live.carved_records.contains_key(&AtomId::new(
+        object_index,
+        InputSectionId::from_usize(target_section_index),
+    )) {
         bail!(
             "{}: a relocation in ({},{}) points into ({},{}), whose records -r removes individually",
             object.name,
@@ -183,7 +187,8 @@ fn rewrite_section(
             target_section.sectname,
         );
     }
-    let Some((target_output, target_offset)) = place[object_index][target_section_index] else {
+    let Some((target_output, target_offset)) = place[object_index.index()][target_section_index]
+    else {
         bail!(
             "{}: relocation in ({},{}) points into ({},{}), which -r drops",
             object.name,
@@ -193,10 +198,11 @@ fn rewrite_section(
             target_section.sectname,
         );
     };
-    let target_delta = (out[target_output].addr + target_offset).wrapping_sub(target_section.addr);
+    let target_delta =
+        (out[target_output.index()].addr + target_offset).wrapping_sub(target_section.addr);
     let field = address as usize;
     let width = relocation.field_width();
-    if out[output_index].zerofill || field + width > out[output_index].bytes.len() {
+    if out[output_index.index()].zerofill || field + width > out[output_index.index()].bytes.len() {
         bail!(
             "{}: relocation at {:#x} in ({},{}) is outside the section",
             object.name,
@@ -205,7 +211,7 @@ fn rewrite_section(
             section.sectname,
         );
     }
-    let mut value = bald_macho_core::read_field(&out[output_index].bytes, field, width);
+    let mut value = bald_macho_core::read_field(&out[output_index.index()].bytes, field, width);
     if is_subtractor(arch, relocation_type) {
         value = value.wrapping_sub(target_delta);
     } else {
@@ -214,10 +220,10 @@ fn rewrite_section(
     if relocation.pcrel() {
         value = value.wrapping_sub(self_delta);
     }
-    bald_macho_core::write_field(&mut out[output_index].bytes, field, width, value);
-    out[output_index].relocs.push(RelocationInfo {
+    bald_macho_core::write_field(&mut out[output_index.index()].bytes, field, width, value);
+    out[output_index.index()].relocs.push(RelocationInfo {
         r_address,
-        r_info: (relocation.r_info & 0xff00_0000) | out_number[target_output],
+        r_info: (relocation.r_info & 0xff00_0000) | out_number[target_output.index()],
     });
     Ok(())
 }

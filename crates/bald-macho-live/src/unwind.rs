@@ -1,5 +1,5 @@
 use bald_macho::RelocationInfo;
-use bald_macho_atoms::{AtomId, ObjectId, SectionId};
+use bald_macho_ids::{AtomId, InputSectionId, ObjectId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_ragged_table::RaggedTable;
 
@@ -24,8 +24,7 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec
                 let lsda =
                     relocation_at(section, offset + 24).and_then(|reloc| atom(object, reloc));
                 if let (Some(function), Some(lsda)) = (function, lsda) {
-                    edges[object_index][function]
-                        .push(AtomId::new(object_id, SectionId::from_usize(lsda)));
+                    edges[object_index][function.index()].push(AtomId::new(object_id, lsda));
                 }
             }
         }
@@ -67,11 +66,10 @@ fn index_eh_frame(
                 for &other in &references[1..] {
                     if object
                         .sections
-                        .get(other)
+                        .get(other.index())
                         .is_some_and(|section| section.sectname == "__gcc_except_tab")
                     {
-                        edges[object_index][function]
-                            .push(AtomId::new(object_id, SectionId::from_usize(other)));
+                        edges[object_index][function.index()].push(AtomId::new(object_id, other));
                     }
                 }
             }
@@ -85,7 +83,7 @@ fn frame_references(
     start: usize,
     end: usize,
     subtractor: u8,
-) -> Vec<usize> {
+) -> Vec<InputSectionId> {
     let mut references: Vec<_> = section
         .relocs
         .iter()
@@ -106,7 +104,7 @@ fn relocation_at(section: &MachoSection, address: u64) -> Option<&RelocationInfo
         .find(|reloc| reloc.r_address as u64 == address)
 }
 
-fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<usize> {
+fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> {
     if reloc.is_extern() {
         let symbol = object.symbols.get(reloc.symbolnum() as usize)?;
         if !symbol.is_defined_sect() {
@@ -115,8 +113,10 @@ fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<usize> {
         object
             .sym_sect
             .get(reloc.symbolnum() as usize)
-            .map(|&section| section as usize)
+            .map(|&section| InputSectionId::from_usize(section as usize))
     } else {
-        (reloc.symbolnum() as usize).checked_sub(1)
+        (reloc.symbolnum() as usize)
+            .checked_sub(1)
+            .map(InputSectionId::from_usize)
     }
 }

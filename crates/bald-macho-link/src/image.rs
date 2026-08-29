@@ -6,6 +6,7 @@ use anyhow::bail;
 
 use crate::addresses::ResolvedAddresses;
 use bald_macho_core::MachoPlacements;
+use bald_macho_ids::OutputSectionId;
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
 use bald_macho_names::{NameId, NameTable};
 
@@ -52,7 +53,7 @@ pub(super) struct BuiltImage {
     pub out_secs: Vec<OutSec>,
     pub imports: Imports,
     pub common_symbols: Vec<(NameId, u64, u8)>,
-    pub section_order: Vec<usize>,
+    pub section_order: Vec<OutputSectionId>,
     pub entry: u64,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
@@ -114,7 +115,7 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
     let mut output = vec![0u8; align_up(linkedit_fileoff, page) as usize];
     copy_sections(&mut output, objects, &out_secs);
     for (&section, (_, _, data)) in synthetic.sectcreate.iter().zip(sectcreate) {
-        let offset = out_secs[section].offset as usize;
+        let offset = out_secs[section.index()].offset as usize;
         output[offset..offset + data.len()].copy_from_slice(data);
     }
     let linked = LinkView {
@@ -193,7 +194,7 @@ fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]
 fn write_init(
     output: &mut [u8],
     init_name: Option<&str>,
-    section: Option<usize>,
+    section: Option<OutputSectionId>,
     base: u64,
     linked: &LinkView<'_>,
 ) -> Result<()> {
@@ -205,11 +206,14 @@ fn write_init(
         .find(name.as_bytes())
         .and_then(|name| linked.globals.get(&name))
     {
-        Some(&Def::Section { obj, sect, value }) => linked.placements[obj][sect].map(|placement| {
-            linked.out_secs[placement.out_sec].addr
-                + placement.offset
-                + (value - linked.objects[obj].sections[sect].addr)
-        }),
+        Some(&Def::Section { obj, sect, value }) => linked
+            .placements
+            .get(bald_macho_ids::AtomId::new(obj, sect))
+            .map(|placement| {
+                linked.out_secs[placement.out_sec.index()].addr
+                    + placement.offset
+                    + (value - linked.objects[obj.index()].sections[sect.index()].addr)
+            }),
         Some(&Def::Common { addr }) => Some(addr),
         None => None,
     };
@@ -218,7 +222,7 @@ fn write_init(
     };
     write32(
         output,
-        linked.out_secs[section].offset as usize,
+        linked.out_secs[section.index()].offset as usize,
         (address - base) as u32,
     );
     Ok(())
@@ -227,7 +231,7 @@ fn write_init(
 fn write_stubs(
     output: &mut [u8],
     arch: Arch,
-    section_and_address: (Option<usize>, u64),
+    section_and_address: (Option<OutputSectionId>, u64),
     stub_size: usize,
     names: &[NameId],
     imports: &Imports,
@@ -237,7 +241,7 @@ fn write_stubs(
     let Some(section) = section else {
         return;
     };
-    let base_offset = out_secs[section].offset as u64;
+    let base_offset = out_secs[section.index()].offset as u64;
     for (index, name) in names.iter().enumerate() {
         let stub_address = stubs_address + (index * stub_size) as u64;
         let slot = imports.got[name];
@@ -266,20 +270,21 @@ fn write_objc(
     let mut meth_offset = 0usize;
     for (index, &name) in names.iter().enumerate() {
         let selector = &name_table[name][b"_objc_msgSend$".len()..];
-        let meth_field = out_secs[methname].offset as usize
+        let meth_field = out_secs[methname.index()].offset as usize
             + synthetic.objc_methname_base as usize
             + meth_offset;
         output[meth_field..meth_field + selector.len()].copy_from_slice(selector);
         let meth_address =
-            out_secs[methname].addr + synthetic.objc_methname_base + meth_offset as u64;
+            out_secs[methname.index()].addr + synthetic.objc_methname_base + meth_offset as u64;
         let selref_address =
-            out_secs[selrefs].addr + synthetic.objc_selrefs_base + (index * 8) as u64;
-        let selref_field =
-            out_secs[selrefs].offset as usize + synthetic.objc_selrefs_base as usize + index * 8;
+            out_secs[selrefs.index()].addr + synthetic.objc_selrefs_base + (index * 8) as u64;
+        let selref_field = out_secs[selrefs.index()].offset as usize
+            + synthetic.objc_selrefs_base as usize
+            + index * 8;
         output[selref_field..selref_field + 8].copy_from_slice(&meth_address.to_le_bytes());
         rebases.push(selref_address);
         let stub_address = stubs_address + (index * OBJC_STUB_SIZE) as u64;
-        let stub_field = out_secs[stubs].offset as usize
+        let stub_field = out_secs[stubs.index()].offset as usize
             + synthetic.objc_stubs_base as usize
             + index * OBJC_STUB_SIZE;
         write_objc_stub(
@@ -300,7 +305,7 @@ type LocalGotNames<'a> = (&'a [NameId], &'a [NameId], &'a [Option<Def>]);
 
 fn write_local_got(
     output: &mut [u8],
-    section: Option<usize>,
+    section: Option<OutputSectionId>,
     names_and_definitions: LocalGotNames<'_>,
     local_base: u64,
     linked: &LinkView<'_>,
@@ -310,7 +315,8 @@ fn write_local_got(
     let Some(section) = section else {
         return;
     };
-    let base_offset = linked.out_secs[section].offset as u64 + (import_names.len() * 8) as u64;
+    let base_offset =
+        linked.out_secs[section.index()].offset as u64 + (import_names.len() * 8) as u64;
     for (index, name) in local_names.iter().enumerate() {
         let Some(definition) = linked
             .globals
@@ -334,7 +340,7 @@ struct TlvpFixups {
 
 fn write_tlvp(
     output: &mut [u8],
-    section_and_address: (Option<usize>, u64),
+    section_and_address: (Option<OutputSectionId>, u64),
     names_and_definitions: (&[NameId], &[Option<Def>]),
     imports_and_mode: (&FxHashMap<NameId, i64>, bool),
     linked: &LinkView<'_>,
@@ -348,7 +354,7 @@ fn write_tlvp(
             imports: Vec::new(),
         };
     };
-    let base_offset = linked.out_secs[section].offset as u64;
+    let base_offset = linked.out_secs[section.index()].offset as u64;
     let mut rebases = Vec::new();
     let mut imports = Vec::new();
     for (index, name) in names.iter().enumerate() {

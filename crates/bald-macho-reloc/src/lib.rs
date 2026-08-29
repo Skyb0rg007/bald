@@ -19,6 +19,7 @@ use bald_macho_core::{
     Arch, Def, Imports, MachoPlacements, OutSec, Placement, check_i32, is_tlvp_reloc, read_field,
     read32, write_field, write32,
 };
+use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{addr_in_object, reloc_target, section_in_addr};
@@ -65,13 +66,13 @@ fn loh_location(
     out_secs: &[OutSec],
     placements: &MachoPlacements,
     objects: &[MachoObject],
-    oi: usize,
+    oi: ObjectId,
     address: u64,
-) -> Option<(usize, u64, usize)> {
+) -> Option<(usize, u64, InputSectionId)> {
     if address & 3 != 0 {
         return None;
     }
-    let obj = objects.get(oi)?;
+    let obj = objects.get(oi.index())?;
     let address_end = address.checked_add(4)?;
     let (si, sec) = obj.sections.iter().enumerate().find(|(_, sec)| {
         sec.is_code()
@@ -81,8 +82,11 @@ fn loh_location(
                 .checked_add(sec.size)
                 .is_some_and(|section_end| address_end <= section_end)
     })?;
-    let placement = placements.get(oi)?.get(si).copied().flatten()?;
-    let output = out_secs.get(placement.out_sec)?;
+    let placement = placements.get(bald_macho_ids::AtomId::new(
+        oi,
+        InputSectionId::from_usize(si),
+    ))?;
+    let output = out_secs.get(placement.out_sec.index())?;
     if output.zerofill {
         return None;
     }
@@ -98,7 +102,7 @@ fn loh_location(
         .addr
         .checked_add(placement.offset)?
         .checked_add(offset)?;
-    Some((field, pc, si))
+    Some((field, pc, InputSectionId::from_usize(si)))
 }
 
 fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
@@ -402,6 +406,7 @@ pub fn apply_optimization_hints_arm64(
 ) -> usize {
     let mut applied = 0usize;
     for (oi, object) in objects.iter().enumerate() {
+        let oi = ObjectId::from_usize(oi);
         for hint in &object.optimization_hints {
             let Some((first_field, first_pc, first_section)) =
                 loh_location(out.len(), out_secs, placements, objects, oi, hint.args[0])
@@ -479,8 +484,8 @@ pub fn apply_optimization_hints_arm64(
 pub fn apply_relocs_arm64(
     out: &mut [u8],
     context: &RelocContext<'_>,
-    oi: usize,
-    si: usize,
+    oi: ObjectId,
+    si: InputSectionId,
     pl: Placement,
 ) -> Result<()> {
     let out_secs = context.out_secs;
@@ -489,11 +494,11 @@ pub fn apply_relocs_arm64(
     let object_names = context.object_names;
     let globals = context.globals;
     let imports = context.imports;
-    let obj = &objects[oi];
-    let sec = &obj.sections[si];
+    let obj = &objects[oi.index()];
+    let sec = &obj.sections[si.index()];
     let in_addr = sec.addr;
-    let out_base = out_secs[pl.out_sec].offset as u64 + pl.offset;
-    let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+    let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
+    let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
 
     // ARM64_RELOC_ADDEND carries an explicit addend for the *next* relocation.
     let mut pending_addend: i64 = 0;
@@ -575,7 +580,12 @@ pub fn apply_relocs_arm64(
         let import_name = if r.is_extern() {
             let sym = &obj.symbols[r.symbolnum() as usize];
             (!sym.is_defined_sect())
-                .then(|| object_names.get(oi, r.symbolnum() as usize))
+                .then(|| {
+                    object_names.get(InputSymbolId::new(
+                        oi,
+                        SymbolId::from_usize(r.symbolnum() as usize),
+                    ))
+                })
                 .filter(|name| imports.names.contains(name))
         } else {
             None
@@ -599,7 +609,10 @@ pub fn apply_relocs_arm64(
         let objc_stub_target = if r.is_extern() && rtype == ARM64_RELOC_BRANCH26 {
             imports
                 .objc_stub
-                .get(&object_names.get(oi, r.symbolnum() as usize))
+                .get(&object_names.get(InputSymbolId::new(
+                    oi,
+                    SymbolId::from_usize(r.symbolnum() as usize),
+                )))
                 .copied()
         } else {
             None
@@ -615,7 +628,10 @@ pub fn apply_relocs_arm64(
                 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
                 | ARM64_RELOC_POINTER_TO_GOT => imports
                     .local_got
-                    .get(&object_names.get(oi, r.symbolnum() as usize))
+                    .get(&object_names.get(InputSymbolId::new(
+                        oi,
+                        SymbolId::from_usize(r.symbolnum() as usize),
+                    )))
                     .copied(),
                 _ => None,
             }
@@ -627,7 +643,10 @@ pub fn apply_relocs_arm64(
         let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype) {
             imports
                 .tlv
-                .get(&object_names.get(oi, r.symbolnum() as usize))
+                .get(&object_names.get(InputSymbolId::new(
+                    oi,
+                    SymbolId::from_usize(r.symbolnum() as usize),
+                )))
                 .copied()
         } else {
             None
@@ -802,8 +821,8 @@ pub fn apply_relocs_arm64(
 pub fn apply_relocs_x86_64(
     out: &mut [u8],
     context: &RelocContext<'_>,
-    oi: usize,
-    si: usize,
+    oi: ObjectId,
+    si: InputSectionId,
     pl: Placement,
 ) -> Result<()> {
     let out_secs = context.out_secs;
@@ -812,10 +831,10 @@ pub fn apply_relocs_x86_64(
     let object_names = context.object_names;
     let globals = context.globals;
     let imports = context.imports;
-    let obj = &objects[oi];
-    let sec = &obj.sections[si];
-    let out_base = out_secs[pl.out_sec].offset as u64 + pl.offset;
-    let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+    let obj = &objects[oi.index()];
+    let sec = &obj.sections[si.index()];
+    let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
+    let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
     // File order, for the pairing reason documented in apply_relocs_arm64.
     let relocs: Vec<RelocationInfo> = sec.relocs.clone();
 
@@ -853,7 +872,12 @@ pub fn apply_relocs_x86_64(
         let import_name = if r.is_extern() {
             let sym = &obj.symbols[r.symbolnum() as usize];
             (!sym.is_defined_sect())
-                .then(|| object_names.get(oi, r.symbolnum() as usize))
+                .then(|| {
+                    object_names.get(InputSymbolId::new(
+                        oi,
+                        SymbolId::from_usize(r.symbolnum() as usize),
+                    ))
+                })
                 .filter(|name| imports.names.contains(name))
         } else {
             None
@@ -876,14 +900,20 @@ pub fn apply_relocs_x86_64(
         {
             import_target = imports
                 .local_got
-                .get(&object_names.get(oi, r.symbolnum() as usize))
+                .get(&object_names.get(InputSymbolId::new(
+                    oi,
+                    SymbolId::from_usize(r.symbolnum() as usize),
+                )))
                 .copied();
         }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
         if rtype == X86_64_RELOC_TLV {
             import_target = imports
                 .tlv
-                .get(&object_names.get(oi, r.symbolnum() as usize))
+                .get(&object_names.get(InputSymbolId::new(
+                    oi,
+                    SymbolId::from_usize(r.symbolnum() as usize),
+                )))
                 .copied();
         }
 

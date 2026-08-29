@@ -35,7 +35,8 @@ use bald_macho::{
     ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo,
     X86_64_RELOC_SUBTRACTOR,
 };
-use bald_macho_atoms::{AtomId, Folds, IcfMode, SectionId, splittable};
+use bald_macho_atoms::{Folds, IcfMode, splittable};
+use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 
@@ -59,7 +60,7 @@ enum Target {
     /// Something defined in this object: (section, offset into it). Whether
     /// two of these match depends on whether the sections turn out to be
     /// equivalent, which is what the fixpoint decides.
-    Local(SectionId, u64),
+    Local(InputSectionId, u64),
 }
 
 fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
@@ -67,14 +68,14 @@ fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
         // A section-based relocation names a 1-based section of this object;
         // the addend sits in the field, which the byte comparison covers.
         let si = (r.symbolnum() as usize).checked_sub(1)?;
-        return Some(Target::Local(SectionId::from_usize(si), 0));
+        return Some(Target::Local(InputSectionId::from_usize(si), 0));
     }
     let sym = obj.symbols.get(r.symbolnum() as usize)?;
     if sym.is_defined_sect() {
         let si = *obj.sym_sect.get(r.symbolnum() as usize)? as usize;
         let sec = obj.sections.get(si)?;
         Some(Target::Local(
-            SectionId::from_usize(si),
+            InputSectionId::from_usize(si),
             sym.n_value.saturating_sub(sec.addr),
         ))
     } else {
@@ -293,7 +294,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
 /// CIEs are always kept. There are two of them in a 60 KB section, so
 /// deciding which are still referenced is not worth the risk of getting it
 /// wrong.
-pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_ragged_table::RaggedTable<bool>) {
+pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> bool + Copy) {
     for (oi, obj) in objects.iter_mut().enumerate() {
         let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
             continue;
@@ -314,7 +315,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_ragged_table::Rag
             let Some(&ts) = obj.sym_sect.get(symnum) else {
                 return true;
             };
-            live[oi].get(ts as usize).copied().unwrap_or(true)
+            is_live(AtomId::from_indices(oi, ts as usize))
         };
         let bytes: Vec<u8> = {
             let sec = &obj.sections[si];
@@ -392,7 +393,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &bald_ragged_table::Rag
                 if r.is_extern() {
                     alive = sym_live(obj, r.symbolnum() as usize);
                 } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
-                    alive = live[oi].get(ts).copied().unwrap_or(true);
+                    alive = is_live(AtomId::from_indices(oi, ts));
                 }
             }
             keep.push(alive);

@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use std::num::NonZeroU32;
 
 use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
-use bald_macho_atoms::{AtomId, InputSymbolId};
+use bald_macho_ids::{AtomId, InputSymbolId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
 use bald_ragged_table::RaggedTable;
@@ -139,7 +139,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
 pub struct SymbolInputs<'a, 'names> {
     pub objects: &'a [MachoObject<'a>],
     pub merged: &'a MergedGlobals<'names>,
-    pub place: &'a RaggedTable<Option<(usize, u64)>>,
+    pub place: &'a RaggedTable<Option<(OutputSectionId, u64)>>,
     pub out: &'a [OutSect],
     pub out_number: &'a [u32],
     pub carve: &'a FxHashMap<AtomId, Vec<bool>>,
@@ -193,7 +193,10 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> SymbolPlan {
         // The symbol's offset inside its input section, which the assembler
         // recorded as an address in the object's own space.
         let within = carved_off(oi, isect, sym.n_value.wrapping_sub(sec.addr))?;
-        Some((out_number[idx] as u8, out[idx].addr + off + within))
+        Some((
+            out_number[idx.index()] as u8,
+            out[idx.index()].addr + off + within,
+        ))
     };
 
     append_debug_map(objects, &mut strtab, &mut syms, located);

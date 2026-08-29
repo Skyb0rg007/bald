@@ -17,6 +17,7 @@ use bald_macho_core::{
     SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, put,
     put_load_dylib_kind, put_rpath,
 };
+use bald_macho_ids::OutputSectionId;
 
 /// 1-based output section number, given the section indices in the order the
 /// segments emit them (`text_out` then `data_out`).
@@ -27,7 +28,7 @@ use bald_macho_core::{
 /// emitted first within their segment. Deriving the number from `out_secs`
 /// order gave every symbol `n_sect = 1` — nominally __TEXT,__stubs — so `nm`
 /// typed them `S` instead of `T` and lldb could not resolve a single name.
-pub fn out_sec_number(order: &[usize], target: usize) -> usize {
+pub fn out_sec_number(order: &[OutputSectionId], target: OutputSectionId) -> usize {
     order.iter().position(|&i| i == target).map_or(0, |p| p + 1)
 }
 
@@ -114,8 +115,8 @@ pub fn write_header_and_commands(
     out: &mut [u8],
     commands: &CommandInputs,
     out_secs: &[OutSec],
-    text_out: &[usize],
-    _data_out: &[usize],
+    text_out: &[OutputSectionId],
+    _data_out: &[OutputSectionId],
 ) -> Result<()> {
     let CommandInputs {
         header,
@@ -272,7 +273,7 @@ fn write_segment_commands(
     header: &CommandHeader<'_>,
     segments: &CommandSegments,
     out_secs: &[OutSec],
-    text_out: &[usize],
+    text_out: &[OutputSectionId],
 ) -> Result<()> {
     if !header.dylib {
         let page_zero = SegmentCommand64 {
@@ -615,7 +616,7 @@ pub struct SegmentInputs<'a> {
     pub maxprot: i32,
     pub initprot: i32,
     pub flags: u32,
-    pub members: &'a [usize],
+    pub members: &'a [OutputSectionId],
 }
 
 /// Write one segment command followed by its section records.
@@ -658,8 +659,8 @@ pub fn write_segment_with_sects(
     *off += 72;
     for &i in members {
         let os = out_secs
-            .get(i)
-            .with_context(|| format!("Mach-O segment references missing section {i}"))?;
+            .get(i.index())
+            .with_context(|| format!("Mach-O segment references missing section {}", i.index()))?;
         let sc = Section64 {
             sectname: to_name16(&os.sectname),
             segname: to_name16(&os.segname),
