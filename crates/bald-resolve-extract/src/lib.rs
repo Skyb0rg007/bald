@@ -2,6 +2,7 @@
 
 mod engine;
 
+use anyhow::Result;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 
@@ -17,7 +18,7 @@ pub fn select_live<'link>(
     files: &[LoadedFile<'link>],
     undefined: &[String],
     wrap: &[String],
-) -> Vec<bool> {
+) -> Result<Vec<bool>> {
     select_live_pipelined(storage, files, undefined, wrap, None, None, None)
 }
 
@@ -105,16 +106,16 @@ pub fn select_live_raw<'link>(
     files: &[RawInput<'link>],
     undefined: &[String],
     wrap: &[String],
-) -> Option<Vec<bool>> {
+) -> Result<Option<Vec<bool>>> {
     if files
         .iter()
         .any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none()))
     {
-        return None;
+        return Ok(None);
     }
-    Some(engine::select_live_inputs(
+    Ok(Some(engine::select_live_inputs(
         storage, files, undefined, wrap, None, None, None,
-    ))
+    )?))
 }
 
 /// Select ordinary archive members directly from the expansion table while
@@ -127,7 +128,7 @@ pub fn select_live_raw_pipelined<'link>(
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
-) -> Vec<bool> {
+) -> Result<Vec<bool>> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
     engine::select_live_inputs(storage, files, undefined, wrap, pre, on_parsed, why)
 }
@@ -142,6 +143,6 @@ pub fn select_live_pipelined<'link>(
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
-) -> Vec<bool> {
+) -> Result<Vec<bool>> {
     engine::select_live_inputs(storage, files, undefined, wrap, pre, on_parsed, why)
 }

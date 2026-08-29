@@ -1,3 +1,4 @@
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::num::NonZeroU32;
 
@@ -27,14 +28,13 @@ type Cause<'link> = (&'link [u8], WhyReferrer);
 struct MemberIndex(NonZeroU32);
 
 impl MemberIndex {
-    #[inline]
-    fn from_usize(index: usize) -> Self {
-        let encoded = u32::try_from(index)
-            .ok()
-            .and_then(|value| value.checked_add(1))
-            .and_then(NonZeroU32::new)
-            .expect("too many linker inputs");
-        Self(encoded)
+    /// Construct after `select_live_inputs` has bounded the owning file list.
+    #[inline(always)]
+    fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index < u32::MAX as usize);
+        // SAFETY: the phase-entry check proves `index + 1` is in
+        // `1..=u32::MAX`, so the compact optional representation is non-zero.
+        Self(unsafe { NonZeroU32::new_unchecked(index as u32 + 1) })
     }
 
     #[inline]
@@ -106,11 +106,16 @@ impl LazyTable {
 
     #[inline]
     fn raise_state(&mut self, hash: u64, confirm: u64, name_len: usize, state: u8) {
-        let entry = self.shards[(hash as usize) & self.shard_mask]
-            .find_mut(confirm, |entry| {
-                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-            })
-            .expect("definition from lazy member missing from lazy table");
+        // SAFETY: eager seeds are recorded only after `LazyTable::find`
+        // succeeds, while member seeds come from the same lazy summaries that
+        // built this table. The table is not structurally mutated afterward.
+        let entry = unsafe {
+            self.shards[(hash as usize) & self.shard_mask]
+                .find_mut(confirm, |entry| {
+                    same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
+                })
+                .unwrap_unchecked()
+        };
         entry.state = entry.state.max(state);
     }
 }
@@ -153,7 +158,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
-) -> Vec<bool> {
+) -> Result<Vec<bool>> {
+    u32::try_from(files.len()).context("linker input count exceeds u32")?;
     let name_hash_keys = storage.name_hash().keys();
     let want_why = why.is_some();
     let live: Vec<bool> = files
@@ -166,7 +172,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         })
         .collect();
     if live.iter().all(|is_live| *is_live) {
-        return live;
+        return Ok(live);
     }
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
@@ -202,7 +208,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         },
         &mut worklist,
     );
-    worklist.live
+    Ok(worklist.live)
 }
 
 fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
@@ -294,15 +300,17 @@ fn build_lazy_table<'link, T: ExtractionInput<'link>>(
                         hashbrown::hash_table::Entry::Occupied(mut occupied) => {
                             let entry = occupied.get_mut();
                             if real && entry.real_member.is_none() {
-                                entry.real_member = Some(MemberIndex::from_usize(file_index));
+                                entry.real_member =
+                                    Some(MemberIndex::from_usize_unchecked(file_index));
                             }
                         }
                         hashbrown::hash_table::Entry::Vacant(vacant) => {
                             vacant.insert(LazyEntry {
                                 confirm: meta.c,
                                 name_len: meta.len,
-                                any_member: MemberIndex::from_usize(file_index),
-                                real_member: real.then(|| MemberIndex::from_usize(file_index)),
+                                any_member: MemberIndex::from_usize_unchecked(file_index),
+                                real_member: real
+                                    .then(|| MemberIndex::from_usize_unchecked(file_index)),
                                 state: NO_DEF,
                             });
                         }

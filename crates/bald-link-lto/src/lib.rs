@@ -172,15 +172,15 @@ fn select_archive_ir<'link>(
     raw: Vec<RawInput<'link>>,
     undefined: &[String],
     wrap: &[String],
-) -> (Vec<RawInput<'link>>, Option<Vec<bool>>) {
+) -> Result<(Vec<RawInput<'link>>, Option<Vec<bool>>)> {
     if !raw
         .iter()
         .any(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
     {
-        return (raw, None);
+        return Ok((raw, None));
     }
-    let Some(live) = bald_resolve_extract::select_live_raw(storage, &raw, undefined, wrap) else {
-        return (raw, None);
+    let Some(live) = bald_resolve_extract::select_live_raw(storage, &raw, undefined, wrap)? else {
+        return Ok((raw, None));
     };
     let mut kept = Vec::with_capacity(raw.len());
     let mut kept_live = Vec::with_capacity(raw.len());
@@ -190,7 +190,7 @@ fn select_archive_ir<'link>(
             kept_live.push(live);
         }
     }
-    (kept, Some(kept_live))
+    Ok((kept, Some(kept_live)))
 }
 
 struct PluginSetup<'link> {
@@ -628,7 +628,7 @@ pub fn run<'link: 'options, 'options>(
         raw,
         options.symbols.undefined,
         options.symbols.wrap,
-    );
+    )?;
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();

@@ -726,9 +726,9 @@ fn prepare_large_raw_archive<'link>(
                 }
             })
         })
-        .0
+        .0?
     } else {
-        select()
+        select()?
     };
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_raw_extraction(&raw, &live));
@@ -1045,9 +1045,9 @@ fn prepare_link_expanded<'link>(
                 }
             })
         })
-        .0
+        .0?
     } else {
-        select()
+        select()?
     };
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_extraction(&loaded, &live));
