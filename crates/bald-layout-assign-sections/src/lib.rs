@@ -18,7 +18,7 @@ use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans}
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
-use bald_layout_script_types::{OutSecs, ScriptWrite};
+use bald_layout_script_types::{OutSecs, ScriptDot, ScriptWrite};
 use bald_layout_types::{
     BASE_ADDR, Deletions, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo, ehdr_size, phdr_size,
 };
@@ -385,7 +385,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     now: bool,
     resolution: &'a Resolution<'link>,
     order: &'a [OutputSectionId],
-    script_dots: &'a [(u32, OutputSectionId, u64)],
+    script_dots: &'a [ScriptDot],
     script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
     base: u64,
     page: u64,

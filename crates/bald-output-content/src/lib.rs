@@ -6,7 +6,7 @@ mod merge;
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWriteGroup, OutputSectionId};
-use bald_layout_types::Layout;
+use bald_layout_types::{Layout, Veneer};
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_patch::DigestPartial;
 use bald_output_synthetic::{IpltLayout, NoteLayout, VeneerLayout, write as write_synthetic};
@@ -42,7 +42,7 @@ pub struct ContentLayout<'a, 'link> {
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     merge_inputs: &'a [InputSectionId],
     merge_writes: &'a [MergeWriteGroup],
-    veneers: &'a [(u64, u64)],
+    veneers: &'a [Veneer],
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
     notes: NoteLayout<'a>,

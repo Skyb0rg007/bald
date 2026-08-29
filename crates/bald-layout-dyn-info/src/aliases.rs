@@ -5,7 +5,9 @@ use bald_elf::STT_OBJECT;
 use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::{CopyAlias, CopyRelocation, CopyRelocationId, DynStringOffset};
+use bald_layout_types::{
+    CopyAlias, CopyRelocation, CopyRelocationId, DynStringOffset, DynamicSymbolHash,
+};
 use bald_resolve_types::Resolution;
 
 use crate::base::dynamic_metadata;
@@ -17,7 +19,7 @@ pub(super) struct Aliases<'link> {
 
 pub(super) struct AliasTables<'a> {
     pub dynstr: &'a mut Vec<u8>,
-    pub hashes: &'a mut Vec<(u32, u32)>,
+    pub hashes: &'a mut Vec<DynamicSymbolHash>,
 }
 
 #[derive(Clone, Copy)]
@@ -65,7 +67,7 @@ pub(super) fn build_copy_aliases<'link>(
             if policy.cache_hashes {
                 tables
                     .hashes
-                    .push(dynamic_symbol_hashes(name, policy.hash_style));
+                    .push(dynamic_symbol_hashes(name, policy.hash_style).into());
             }
             tables.dynstr.extend_from_slice(name);
             tables.dynstr.push(0);

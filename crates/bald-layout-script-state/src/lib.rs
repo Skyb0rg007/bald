@@ -5,9 +5,9 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_script_types::{ScriptSecPlan, ScriptWrite};
+use bald_layout_script_types::{ScriptDot, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::{Placement, Segment};
-use bald_script_expr::Env;
+use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
 
 pub struct LayoutEnv<'a> {
@@ -228,7 +228,7 @@ impl Env for LayoutEnv<'_> {
 pub struct ScriptLayoutInputs<'a> {
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
-    pub script_dots: &'a [(u32, OutputSectionId, u64)],
+    pub script_dots: &'a [ScriptDot],
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     // The PROVIDE names that took effect: something referenced them and
     // nothing else defined them. A PROVIDE nobody needs is never evaluated,
@@ -262,7 +262,7 @@ pub type PassResult = (
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]
 pub struct Replayed {
-    pub dots: Vec<(u32, OutputSectionId, u64)>,
+    pub dots: Vec<ScriptDot>,
     pub data: Vec<(u32, OutputSectionId, u64, u8)>,
     pub fills: Vec<ScriptWrite>,
     /// (output section, offset) of the common symbols' block.
@@ -285,7 +285,7 @@ pub struct PassInputs<'a> {
     /// Per output section, the script command an orphan sits after (see
     /// `order_keys`); -1 for "before the script's first section".
     pub anchors: &'a [i64],
-    pub dots: &'a FxHashMap<u32, u64>,
+    pub dots: &'a FxHashMap<AssignId, u64>,
     pub previous_sections: &'a FxHashMap<Vec<u8>, (u64, u64, u64)>,
     pub previous_relro_len: Option<u64>,
     pub headers_size: u64,

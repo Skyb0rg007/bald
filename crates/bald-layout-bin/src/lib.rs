@@ -30,7 +30,7 @@ use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
 use bald_layout_script_types::ScriptItem;
-use bald_layout_types::Deletions;
+use bald_layout_types::{Deletions, GnuProperty};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Binning policy needed only by the serial finishing pass.
@@ -289,7 +289,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     // Feature bits like CET's IBT/SHSTK are guarantees about every byte of
     // code in the image, so AND-class properties survive only when *every*
     // input object supplies them; OR-class (ISA needed/used) accumulate.
-    let gnu_properties: Vec<(u32, u32)> = {
+    let gnu_properties: Vec<GnuProperty> = {
         // (value, distinct-file count, last file counted) per AND property.
         let mut and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
             FxHashMap::default();
@@ -304,26 +304,31 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
             )
             .expect("encoded file index is non-zero");
             let data = files[section.file().index()].section_bytes(section.section().index())?;
-            for (pr_type, value) in parse_gnu_properties(data) {
-                if is_and_property(pr_type) {
-                    let e = and_props.entry(pr_type).or_insert((u32::MAX, 0, None));
+            for (kind, value) in parse_gnu_properties(data) {
+                if is_and_property(kind) {
+                    let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
                     e.0 &= value;
                     if e.2 != Some(fi) {
                         e.1 += 1;
                         e.2 = Some(fi);
                     }
-                } else if is_or_property(pr_type) {
-                    *or_props.entry(pr_type).or_insert(0) |= value;
+                } else if is_or_property(kind) {
+                    *or_props.entry(kind).or_insert(0) |= value;
                 }
             }
         }
-        let mut props: Vec<(u32, u32)> = and_props
+        let mut props: Vec<GnuProperty> = and_props
             .into_iter()
             // An object without the property contributes all-zeroes; only
             // properties present in every input object survive the AND.
             .filter(|&(_, (v, n, _))| n == files.len() && v != 0)
-            .map(|(t, (v, ..))| (t, v))
-            .chain(or_props.into_iter().filter(|&(_, v)| v != 0))
+            .map(|(kind, (value, ..))| GnuProperty::new(kind, value))
+            .chain(
+                or_props
+                    .into_iter()
+                    .filter(|&(_, value)| value != 0)
+                    .map(|(kind, value)| GnuProperty::new(kind, value)),
+            )
             .collect();
         props.sort_unstable(); // the gABI requires ascending pr_type order
         props

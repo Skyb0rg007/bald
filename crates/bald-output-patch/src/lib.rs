@@ -10,7 +10,7 @@ use bald_elf::{
 };
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
+use bald_layout_types::{NoteSegment, Segment, TlsInfo, ehdr_size, phdr_size, shdr_size};
 use bald_output_patch_validate::{
     ValidatedPatchOperation, ValidatedWrite, patched_exec_ranges, validate_patch_plan,
 };
@@ -45,7 +45,7 @@ pub struct ElfHeaderLayout<'a> {
     pub load_align: u64,
     pub relro: Option<RelroSegment>,
     pub gnu_property_sec: Option<OutputSectionId>,
-    pub note_segments: &'a [(u64, u64, u64, u64)],
+    pub note_segments: &'a [NoteSegment],
     pub eh_hdr_sec: Option<OutputSectionId>,
     pub tls: Option<TlsInfo>,
     pub stack_exec: bool,
@@ -209,16 +209,16 @@ pub fn write_elf_headers(
             p_align: 8,
         });
     }
-    for &(offset, addr, size, align) in layout.note_segments {
+    for segment in layout.note_segments {
         phdrs.push(Phdr {
             p_type: PT_NOTE,
             p_flags: PF_R,
-            p_offset: offset,
-            p_vaddr: addr,
-            p_paddr: addr,
-            p_filesz: size,
-            p_memsz: size,
-            p_align: align,
+            p_offset: segment.offset,
+            p_vaddr: segment.address,
+            p_paddr: segment.address,
+            p_filesz: segment.size,
+            p_memsz: segment.size,
+            p_align: segment.align,
         });
     }
     if let Some(hdr_sec) = layout.eh_hdr_sec {

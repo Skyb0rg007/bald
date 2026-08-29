@@ -26,7 +26,7 @@ use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement, Veneer};
 use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
@@ -222,7 +222,7 @@ pub fn route(
 /// a violation is reported rather than silently emitting a broken branch.
 pub fn finalize(
     text_addr: u64,
-    veneers: &mut Vec<(u64, u64)>,
+    veneers: &mut Vec<Veneer>,
     veneer_route: &mut FxHashMap<u64, u64>,
     positions: &[u64],
     counts: &[usize],
@@ -243,7 +243,7 @@ pub fn finalize(
     }
     for m in &slots {
         for (&target, &addr) in m {
-            veneers.push((addr, target));
+            veneers.push(Veneer::new(addr, target));
         }
     }
     for &(site, i, target) in &route.routes {

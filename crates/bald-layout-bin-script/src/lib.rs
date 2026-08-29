@@ -7,8 +7,11 @@ use std::num::NonZeroUsize;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSectionId, align_up};
-use bald_layout_script_types::{OutSecs, ReplayOut, ScriptItem, ScriptSecPlan, ScriptWrite};
+use bald_layout_script_types::{
+    OutSecs, ReplayOut, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
+};
 use bald_layout_types::Placement;
+use bald_script_expr::AssignId;
 
 /// One input section's contribution to a script-placed output section. The
 /// walk records these in input order; `apply_script_order` groups them by
@@ -91,7 +94,7 @@ pub fn replay_script_section(
     // the symbols in it are worth. Binning's provisional replay passes
     // nothing and leaves the counter where it was; the pass that has real
     // addresses answers, and the layout fixpoint settles the result.
-    mut set_dot: Option<&mut dyn FnMut(u32, u64) -> Option<u64>>,
+    mut set_dot: Option<&mut dyn FnMut(AssignId, u64) -> Option<u64>>,
 ) -> ReplayOut {
     let mut out = ReplayOut::default();
     let mut rel = 0u64;
@@ -157,7 +160,7 @@ pub fn replay_script_section(
                 rel += size as u64;
             }
             ScriptItem::Symbol { id } => {
-                out.dots.push((id, plan.out_sec, rel));
+                out.dots.push(ScriptDot::new(id, plan.out_sec, rel));
                 // Tell layout where it lands as we pass it, so a later
                 // `. = <expr>` in the same body can read the symbol — the
                 // kernel's `.data` sizes the init stack that way.

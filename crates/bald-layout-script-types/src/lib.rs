@@ -6,6 +6,7 @@ use bald_elf::{
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_script_expr::AssignId;
 use rustc_hash::FxHashMap;
 
 /// A run of bytes a linker script contributes to an output section: the
@@ -21,6 +22,28 @@ pub struct ScriptWrite {
     pub pattern: [u8; 8],
     pub plen: u8,
 }
+
+/// Where one linker-script assignment landed in an output section.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptDot {
+    pub assignment: AssignId,
+    pub section: OutputSectionId,
+    pub offset: u64,
+}
+
+impl ScriptDot {
+    #[inline]
+    pub const fn new(assignment: AssignId, section: OutputSectionId, offset: u64) -> Self {
+        Self {
+            assignment,
+            section,
+            offset,
+        }
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<ScriptDot>()];
 
 /// One step of a script output section's body, in the order the script
 /// wrote it. Binning decides the order and the membership; the offsets come
@@ -42,13 +65,13 @@ pub enum ScriptItem {
     /// way. The expression is evaluated by layout, which is the only place
     /// that knows what the symbols in it are worth, so the item carries only
     /// the assignment's id.
-    SetDot { id: u32 },
+    SetDot { id: AssignId },
     /// `. += n`.
     Advance(u64),
     /// `BYTE`/`SHORT`/`LONG`/`QUAD`, by its id in the script.
     Data { id: u32, size: u8 },
     /// A symbol assignment, by its id in the script.
-    Symbol { id: u32 },
+    Symbol { id: AssignId },
     /// `FILL(...)`: what padding is made of from here on.
     Fill { pattern: [u8; 8], plen: u8 },
     /// The common symbols allocated in this section (`*(COMMON)`).
@@ -70,9 +93,9 @@ pub struct ReplayOut {
     /// A `. = <expr>` that tried to move the counter backwards, as
     /// (assignment id, from, to). ld refuses this and so does layout; the
     /// replay only reports it.
-    pub moved_back: Option<(u32, u64, u64)>,
+    pub moved_back: Option<(AssignId, u64, u64)>,
     /// (assignment id, output section, offset).
-    pub dots: Vec<(u32, OutputSectionId, u64)>,
+    pub dots: Vec<ScriptDot>,
     /// (data command id, output section, offset, size).
     pub data: Vec<(u32, OutputSectionId, u64, u8)>,
     /// Padding the section's fill pattern covers.

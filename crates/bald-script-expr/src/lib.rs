@@ -450,13 +450,32 @@ impl Expr {
     }
 }
 
+/// Identity of one assignment in linker-script document order.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssignId(u32);
+
+impl AssignId {
+    #[inline]
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<AssignId>()];
+
 /// `symbol = expr;`, `. = expr;`, `PROVIDE(symbol = expr)`.
 #[derive(Debug, Clone)]
 pub struct Assign {
     /// Position among all the script's assignments, in document order. The
     /// binning pass records what `.` was worth at each assignment inside an
     /// output section body, keyed by this; layout reads it back.
-    pub id: u32,
+    pub id: AssignId,
     /// The assigned name; `.` means the location counter.
     pub name: String,
     pub expr: Expr,

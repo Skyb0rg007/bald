@@ -9,7 +9,8 @@ use bald_layout_merge_types::{
 };
 use bald_layout_script_types::{EhFrames, ScriptWrite};
 use bald_layout_types::{
-    DynInfo, GotTable, IfuncSections, IpltTable, OutputRelocationPlan, Placement, Segment, TlsInfo,
+    DynInfo, GnuProperty, GotTable, IfuncSections, IpltTable, OutputRelocationPlan, Placement,
+    Segment, TlsInfo,
 };
 
 pub struct Prepared<'link> {
@@ -38,7 +39,7 @@ pub struct PreparedSections<'link> {
 }
 
 pub struct PreparedMetadata {
-    pub gnu_properties: Vec<(u32, u32)>,
+    pub gnu_properties: Vec<GnuProperty>,
     pub gnu_property_sec: Option<OutputSectionId>,
     pub riscv_attributes: Option<Vec<u8>>,
     pub riscv_attributes_sec: Option<OutputSectionId>,

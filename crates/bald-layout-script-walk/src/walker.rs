@@ -10,7 +10,7 @@ use bald_layout_script_state::{
 };
 use bald_layout_script_types::ReplayOut;
 use bald_layout_types::Placement;
-use bald_script_expr::Expr;
+use bald_script_expr::{AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashMap;
 
@@ -30,10 +30,10 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
     placements: &'out mut [&'link mut [Placement]],
     inputs: &'pass PassInputs<'script>,
-    body_assignments: FxHashMap<u32, BodyAssignment<'script>>,
+    body_assignments: FxHashMap<AssignId, BodyAssignment<'script>>,
     symbols: FxHashMap<Vec<u8>, u64>,
     replay: Vec<ReplayOut>,
-    local_dots: FxHashMap<u32, u64>,
+    local_dots: FxHashMap<AssignId, u64>,
     commons_base: Option<(OutputSectionId, u64)>,
     relro_end: Cell<Option<(u64, u64)>>,
     data_segment: Cell<Option<u64>>,
@@ -318,7 +318,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let data_segment = &self.data_segment;
         let output;
         {
-            let mut set_dot = |id: u32, dot: u64| -> Option<u64> {
+            let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
                 let (name, expression) = body_assignments.get(&id)?;
                 let environment = LayoutEnv {
                     sc: inputs.layout.sections,
@@ -370,7 +370,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         self.outsecs[section].size = output.size;
         self.local_dots
-            .extend(output.dots.iter().map(|&(id, _, offset)| (id, offset)));
+            .extend(output.dots.iter().map(|dot| (dot.assignment, dot.offset)));
         if let Some(base) = output.commons_base {
             self.commons_base = Some((OutputSectionId::from_usize(section), base));
         }

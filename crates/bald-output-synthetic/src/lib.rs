@@ -6,7 +6,7 @@ use bald_elf::{
 };
 use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::IfuncSections;
+use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
 use bald_output_build::align_up;
 use bald_output_io::copy_bytes;
@@ -24,13 +24,13 @@ pub struct IpltLayout<'a> {
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'a> {
     pub outsecs: &'a [OutputSection],
-    pub veneers: &'a [(u64, u64)],
+    pub veneers: &'a [Veneer],
 }
 
 #[derive(Clone, Copy)]
 pub struct NoteLayout<'a> {
     pub outsecs: &'a [OutputSection],
-    pub gnu_property: Option<(OutputSectionId, &'a [(u32, u32)])>,
+    pub gnu_property: Option<(OutputSectionId, &'a [GnuProperty])>,
     pub riscv_attributes: Option<(OutputSectionId, &'a [u8])>,
     pub package: Option<(OutputSectionId, &'a str)>,
     pub memtag: Option<(OutputSectionId, u32)>,
@@ -174,7 +174,8 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
-    for &(addr, target) in layout.veneers {
+    for veneer in layout.veneers {
+        let (addr, target) = (veneer.address, veneer.target);
         let Some(sec) = layout
             .outsecs
             .iter()
@@ -201,11 +202,11 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
         write32(out, o + 4, properties.len() as u32 * 16); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (i, &(pr_type, value)) in properties.iter().enumerate() {
+        for (i, property) in properties.iter().enumerate() {
             let p = o + 16 + i * 16;
-            write32(out, p, pr_type);
+            write32(out, p, property.kind);
             write32(out, p + 4, 4); // pr_datasz
-            write32(out, p + 8, value); // + 4 bytes of pad to 8
+            write32(out, p + 8, property.value); // + 4 bytes of pad to 8
         }
     }
     if let Some((sec, attributes)) = layout.riscv_attributes {

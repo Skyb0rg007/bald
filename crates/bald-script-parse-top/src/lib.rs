@@ -1,4 +1,4 @@
-use bald_script_expr::{Assign, BinOp, Expr};
+use bald_script_expr::{Assign, AssignId, BinOp, Expr};
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_state::{Acc, Parser, phdr_type};
 use bald_script_sections::{
@@ -413,7 +413,7 @@ impl<'a> TopParser for Parser<'a> {
                 let id = self.st.next_assign_id;
                 self.st.next_assign_id += 1;
                 out.push(Command::Assign(Assign {
-                    id,
+                    id: AssignId::from_u32(id),
                     name: format!("{prefix}{ident}"),
                     expr,
                     provide: true,

@@ -4,12 +4,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_elf::HashStyle;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
-use bald_layout_types::{CopyRelocation, DynStringOffset, DynsymMap, GlobalSet};
+use bald_layout_types::{CopyRelocation, DynStringOffset, DynamicSymbolHash, DynsymMap, GlobalSet};
 use bald_resolve_types::Resolution;
 
 pub(super) struct BuiltSymbols {
     pub dynsyms: Vec<GlobalId>,
-    pub hashes: Vec<(u32, u32)>,
+    pub hashes: Vec<DynamicSymbolHash>,
     pub map: DynsymMap,
     pub dynstr: Vec<u8>,
     pub name_offsets: Vec<DynStringOffset>,
@@ -155,7 +155,7 @@ fn build_large(
                 unsafe { output.range(offset.index()..offset.index() + name.len() + 1) };
             destination[..name.len()].copy_from_slice(name);
             destination[name.len()] = 0;
-            dynamic_symbol_hashes(name, policy.hash_style)
+            dynamic_symbol_hashes(name, policy.hash_style).into()
         })
         .collect();
     let first_index = symbols.dynsyms.len() as u32 + 1;
@@ -203,7 +203,7 @@ fn insert_participating(
         let name = split_symver(resolution.globals[global.index()].name).0;
         name_offsets.push(DynStringOffset::from_usize(symbols.dynstr.len()));
         if cached_hashes {
-            hashes.push(dynamic_symbol_hashes(name, hash_style));
+            hashes.push(dynamic_symbol_hashes(name, hash_style).into());
         }
         symbols.dynstr.extend_from_slice(name);
         symbols.dynstr.push(0);

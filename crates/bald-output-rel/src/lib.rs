@@ -565,7 +565,7 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
             b"GNU\0",
             "GNU property name",
         )?;
-        for (index, &(property_type, value)) in bin.gnu_properties.iter().enumerate() {
+        for (index, property) in bin.gnu_properties.iter().enumerate() {
             let property_offset = add(
                 add(offset, 16, "GNU property entry offset")?,
                 byte_size(index, 16, "GNU property entry offset")?,
@@ -574,7 +574,7 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
             copy_output(
                 out,
                 property_offset,
-                &property_type.to_le_bytes(),
+                &property.kind.to_le_bytes(),
                 "GNU property type",
             )?;
             copy_output(
@@ -586,7 +586,7 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
             copy_output(
                 out,
                 add(property_offset, 8, "GNU property value offset")?,
-                &value.to_le_bytes(),
+                &property.value.to_le_bytes(),
                 "GNU property value",
             )?;
         }

@@ -12,7 +12,7 @@ use bald_layout_assign_state::{
 };
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_types::{
-    Deletions, GotTarget, Layout, OutputRelocationSection, SymChunk, SymtabPlan,
+    Deletions, GotTarget, Layout, NoteSegment, OutputRelocationSection, SymChunk, SymtabPlan,
 };
 use bald_resolve_types::Resolution;
 
@@ -191,12 +191,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
 
     // Now that every section has an address, each run of notes becomes the
     // segment that makes it reachable.
-    let note_segs: Vec<(u64, u64, u64, u64)> = note_groups
+    let note_segs: Vec<NoteSegment> = note_groups
         .iter()
         .map(|&(first, last)| {
             let start = &outsecs[order[first].index()];
             let end = &outsecs[order[last].index()];
-            (
+            NoteSegment::new(
                 start.offset,
                 start.addr,
                 end.addr + end.size - start.addr,

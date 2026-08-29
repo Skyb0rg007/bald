@@ -5,7 +5,7 @@ use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
 use bald_elf_abi::Sym;
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{VerDef, VerNeed};
+use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};
 use bald_output_apply_util::write32;
 
 #[derive(Clone, Copy)]
@@ -13,7 +13,7 @@ pub struct HashLayout<'a> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub dynstr: &'a [u8],
-    pub dynsym_hashes: &'a [(u32, u32)],
+    pub dynsym_hashes: &'a [DynamicSymbolHash],
     pub hash_sec: Option<OutputSectionId>,
     pub gnu_hash_sec: Option<OutputSectionId>,
     pub gnu_hash_symoffset: DynamicSymbolId,
@@ -69,7 +69,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             let elf_h = if layout.dynsym_hashes.is_empty() {
                 elf_hash(dynstr_name(sym.st_name)?)
             } else {
-                layout.dynsym_hashes[i - 1].0
+                layout.dynsym_hashes[i - 1].elf
             };
             let bucket =
                 usize::try_from(elf_h % nbucket).context("ELF hash bucket index exceeds usize")?;
@@ -138,7 +138,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
                     .dynsym_hashes
                     .get(hash_index)
                     .context("GNU hash export range exceeds precomputed hashes")?
-                    .1
+                    .gnu
             };
             bloom |= 1u64 << (u64::from(h) % bits);
             bloom |= 1u64 << (u64::from(h >> shift) % bits);

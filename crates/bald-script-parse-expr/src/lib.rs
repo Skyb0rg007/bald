@@ -1,4 +1,4 @@
-use bald_script_expr::{Assign, BinOp, ConstEnv, ConstantKind, Expr, eval};
+use bald_script_expr::{Assign, AssignId, BinOp, ConstEnv, ConstantKind, Expr, eval};
 use bald_script_parse_state::{Parser, section_flag};
 use bald_script_sections::{DataCommand, Fill, InputSpec, SecCommand, SortKind};
 use bald_version_script::Pattern;
@@ -50,7 +50,7 @@ impl<'a> ExprParser for Parser<'a> {
                 let id = self.st.next_assign_id;
                 self.st.next_assign_id += 1;
                 return Ok(SecCommand::Assign(Assign {
-                    id,
+                    id: AssignId::from_u32(id),
                     name: ".".into(),
                     expr: Expr::Bin(
                         BinOp::Add,
@@ -301,7 +301,7 @@ impl<'a> ExprParser for Parser<'a> {
         let id = self.st.next_assign_id;
         self.st.next_assign_id += 1;
         Ok(Some(Assign {
-            id,
+            id: AssignId::from_u32(id),
             name,
             expr,
             provide,

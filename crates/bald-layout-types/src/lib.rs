@@ -556,6 +556,88 @@ pub enum ImportKind {
     AbsRef,
 }
 
+/// Precomputed loader hashes for one non-null dynamic symbol.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DynamicSymbolHash {
+    pub elf: u32,
+    pub gnu: u32,
+}
+
+impl DynamicSymbolHash {
+    #[inline]
+    pub const fn new(elf: u32, gnu: u32) -> Self {
+        Self { elf, gnu }
+    }
+}
+
+impl From<(u32, u32)> for DynamicSymbolHash {
+    #[inline]
+    fn from((elf, gnu): (u32, u32)) -> Self {
+        Self::new(elf, gnu)
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
+
+/// One merged 4-byte GNU program property.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GnuProperty {
+    pub kind: u32,
+    pub value: u32,
+}
+
+impl GnuProperty {
+    #[inline]
+    pub const fn new(kind: u32, value: u32) -> Self {
+        Self { kind, value }
+    }
+}
+
+const _: [(); 8] = [(); std::mem::size_of::<GnuProperty>()];
+
+/// One AArch64 range-extension veneer and its final branch target.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Veneer {
+    pub address: u64,
+    pub target: u64,
+}
+
+impl Veneer {
+    #[inline]
+    pub const fn new(address: u64, target: u64) -> Self {
+        Self { address, target }
+    }
+}
+
+const _: [(); 16] = [(); std::mem::size_of::<Veneer>()];
+
+/// One contiguous run of ELF note sections emitted as a PT_NOTE segment.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteSegment {
+    pub offset: u64,
+    pub address: u64,
+    pub size: u64,
+    pub align: u64,
+}
+
+impl NoteSegment {
+    #[inline]
+    pub const fn new(offset: u64, address: u64, size: u64, align: u64) -> Self {
+        Self {
+            offset,
+            address,
+            size,
+            align,
+        }
+    }
+}
+
+const _: [(); 32] = [(); std::mem::size_of::<NoteSegment>()];
+
 /// Dynamic symbol and loader metadata built before synthetic output sections
 /// are assigned. Keeping this phase separate means required section ids do
 /// not need placeholder values.
@@ -598,7 +680,7 @@ pub struct DynamicMetadata {
     /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry,
     /// including copy aliases. Large export tables build it while appending
     /// dynstr; ordinary dynamic links leave it empty.
-    pub dynsym_hashes: Vec<(u32, u32)>,
+    pub dynsym_hashes: Vec<DynamicSymbolHash>,
     /// Dynsym index by global index. Ordinary links retain the sparse map;
     /// huge export tables use a dense vector to avoid building a second
     /// six-figure hash table.
@@ -985,7 +1067,7 @@ pub struct Layout<'link> {
     /// PT_NOTE segments: (file offset, address, size, alignment). One per
     /// run of allocated note sections that sit together and agree on
     /// alignment — a note is only reachable through one of these.
-    pub note_segs: Vec<(u64, u64, u64, u64)>,
+    pub note_segs: Vec<NoteSegment>,
     /// -z nosectionheader: the output carries no section header table.
     pub no_section_headers: bool,
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
@@ -1010,7 +1092,7 @@ pub struct Layout<'link> {
     pub build_id: Option<bald_args_elf::BuildId>,
     /// Merged .note.gnu.property section and its (pr_type, value) contents.
     pub gnu_property_sec: Option<OutputSectionId>,
-    pub gnu_properties: Vec<(u32, u32)>,
+    pub gnu_properties: Vec<GnuProperty>,
     /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes_sec: Option<OutputSectionId>,
     pub riscv_attributes: Option<Vec<u8>>,
@@ -1027,10 +1109,10 @@ pub struct Layout<'link> {
     /// riscv64 relaxation deletions, applied when copying section bytes and
     /// when mapping symbol values / relocation offsets. Empty otherwise.
     pub deletions: Deletions,
-    /// aarch64 range-extension thunks: (veneer address, ultimate target). The
-    /// writer emits an adrp/add/br stub at each address; empty unless a
+    /// AArch64 range-extension thunks. The writer emits an adrp/add/br stub
+    /// at each address; empty unless a
     /// CALL26/JUMP26 target lands beyond the ±128 MB branch range.
-    pub veneers: Vec<(u64, u64)>,
+    pub veneers: Vec<Veneer>,
     /// Redirect map for out-of-range branches: branch-site address → the
     /// veneer address the CALL26/JUMP26 should target instead of the symbol.
     pub veneer_route: FxHashMap<u64, u64>,

@@ -1437,6 +1437,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-script-walk",
  "bald-layout-types",
+ "bald-script-expr",
  "rustc-hash",
 ]
 
@@ -1462,6 +1463,7 @@ dependencies = [
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",
+ "bald-script-expr",
  "rustc-hash",
 ]
 

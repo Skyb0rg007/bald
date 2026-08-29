@@ -22,6 +22,7 @@ use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_state::{LayoutPassState, PassInputs, ScriptLayoutInputs, refresh_objsyms};
 use bald_layout_script_types::ScriptSecPlan;
 use bald_layout_types::{Placement, ehdr_size, phdr_size};
+use bald_script_expr::AssignId;
 
 /// Lay the image out under the script. `extras` is the number of program
 /// headers that are not LOAD segments; the LOAD count depends on the
@@ -61,7 +62,10 @@ pub fn assign(
             bail!("linker script: ADDR({name}): no output section of that name");
         }
     }
-    let dots: FxHashMap<u32, u64> = script_dots.iter().map(|&(id, _, rel)| (id, rel)).collect();
+    let dots: FxHashMap<AssignId, u64> = script_dots
+        .iter()
+        .map(|dot| (dot.assignment, dot.offset))
+        .collect();
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
@@ -189,7 +193,10 @@ pub fn symbols(
         base,
         page,
     } = inputs;
-    let dots: FxHashMap<u32, u64> = script_dots.iter().map(|&(id, _, rel)| (id, rel)).collect();
+    let dots: FxHashMap<AssignId, u64> = script_dots
+        .iter()
+        .map(|dot| (dot.assignment, dot.offset))
+        .collect();
     // The walk takes `&mut` for the assigning path; in this mode it reads.
     // Addresses are already final here, so nothing is forward-referenced.
     let placed: FxHashMap<Vec<u8>, (u64, u64, u64)> = outsecs

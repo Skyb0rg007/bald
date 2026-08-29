@@ -3,7 +3,7 @@ use rayon::prelude::*;
 use bald_elf::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Deletions, Placement};
+use bald_layout_types::{Deletions, Placement, Veneer};
 
 #[derive(Clone, Copy)]
 pub struct CodeFillLayout<'view, 'link> {
@@ -11,7 +11,7 @@ pub struct CodeFillLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     pub deletions: &'view Deletions,
-    pub veneers: &'view [(u64, u64)],
+    pub veneers: &'view [Veneer],
 }
 
 pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout<'_, '_>) {
@@ -120,7 +120,8 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     let mut veneer_spans: Vec<(usize, usize)> = layout
         .veneers
         .iter()
-        .filter_map(|&(addr, _)| {
+        .filter_map(|veneer| {
+            let addr = veneer.address;
             let sec = layout
                 .outsecs
                 .iter()
