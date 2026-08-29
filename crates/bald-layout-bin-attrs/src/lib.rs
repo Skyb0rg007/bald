@@ -153,6 +153,17 @@ struct IsaVersion {
     minor: u64,
 }
 
+enum BaseIsa {
+    Integer(IsaVersion),
+    Embedded(IsaVersion),
+}
+
+struct ParsedArch {
+    xlen: String,
+    base: BaseIsa,
+    extensions: BTreeMap<String, IsaVersion>,
+}
+
 fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
     let text = std::str::from_utf8(text).context("RISC-V architecture attribute is not UTF-8")?;
     let p = text
@@ -174,7 +185,7 @@ fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
     Ok((name.to_owned(), IsaVersion { major, minor }))
 }
 
-fn parse_arch_string(data: &[u8]) -> Result<(String, BTreeMap<String, IsaVersion>)> {
+fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
     let arch = std::str::from_utf8(data).context("RISC-V architecture attribute is not UTF-8")?;
     let (xlen, tail) = if let Some(tail) = arch.strip_prefix("rv32") {
         ("rv32".to_owned(), tail)
@@ -227,18 +238,40 @@ fn parse_arch_string(data: &[u8]) -> Result<(String, BTreeMap<String, IsaVersion
             pos = end;
         }
     }
-    if extensions.is_empty() {
-        bail!("RISC-V architecture attribute {arch} has no base ISA");
-    }
-    Ok((xlen, extensions))
+    let integer = extensions.remove("i");
+    let embedded = extensions.remove("e");
+    let base = match (integer, embedded) {
+        (Some(version), None) => BaseIsa::Integer(version),
+        (None, Some(version)) => BaseIsa::Embedded(version),
+        (None, None) => bail!("RISC-V architecture attribute {arch} has no I or E base ISA"),
+        (Some(_), Some(_)) => bail!("RISC-V architecture attribute {arch} has both I and E bases"),
+    };
+    Ok(ParsedArch {
+        xlen,
+        base,
+        extensions,
+    })
 }
 
 fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
-    let (xlen, mut extensions) = parse_arch_string(left)?;
-    let (right_xlen, right_extensions) = parse_arch_string(right)?;
+    let ParsedArch {
+        xlen,
+        base,
+        mut extensions,
+    } = parse_arch_string(left)?;
+    let ParsedArch {
+        xlen: right_xlen,
+        base: right_base,
+        extensions: right_extensions,
+    } = parse_arch_string(right)?;
     if xlen != right_xlen {
         bail!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes");
     }
+    let (base, base_version) = match (base, right_base) {
+        (BaseIsa::Integer(left), BaseIsa::Integer(right)) => ("i", newer_version(left, right)),
+        (BaseIsa::Embedded(left), BaseIsa::Embedded(right)) => ("e", newer_version(left, right)),
+        _ => bail!("cannot merge RISC-V I and E base ISAs"),
+    };
     for (name, version) in right_extensions {
         extensions
             .entry(name)
@@ -248,9 +281,6 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
                 }
             })
             .or_insert(version);
-    }
-    if extensions.contains_key("i") && extensions.contains_key("e") {
-        bail!("RISC-V I and E base ISAs cannot be merged");
     }
     for (register_ext, inx_ext) in [
         ("f", "zfinx"),
@@ -263,12 +293,6 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         }
     }
     let mut output = xlen;
-    let base = if extensions.contains_key("i") {
-        "i"
-    } else {
-        "e"
-    };
-    let base_version = extensions.remove(base).unwrap();
     output.push_str(&format!(
         "{base}{}p{}",
         base_version.major, base_version.minor
@@ -283,6 +307,14 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
     }
     Ok(output.into_bytes())
+}
+
+fn newer_version(left: IsaVersion, right: IsaVersion) -> IsaVersion {
+    if (right.major, right.minor) > (left.major, left.minor) {
+        right
+    } else {
+        left
+    }
 }
 
 fn merge_riscv_attribute(
@@ -471,4 +503,24 @@ pub fn is_and_property(pr_type: u32) -> bool {
 pub fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_arch_strings;
+
+    #[test]
+    fn merges_typed_riscv_base_isa() {
+        assert_eq!(
+            merge_arch_strings(b"rv64i2p0_m2p0", b"rv64i2p1_a2p1").unwrap(),
+            b"rv64i2p1_m2p0_a2p1"
+        );
+    }
+
+    #[test]
+    fn rejects_missing_or_conflicting_riscv_base_isa() {
+        assert!(merge_arch_strings(b"rv64m2p0", b"rv64i2p0").is_err());
+        assert!(merge_arch_strings(b"rv64i2p0", b"rv64e2p0").is_err());
+        assert!(merge_arch_strings(b"rv64i2p0e2p0", b"rv64i2p0").is_err());
+    }
 }
