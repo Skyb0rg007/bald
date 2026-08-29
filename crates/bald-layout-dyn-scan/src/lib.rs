@@ -9,7 +9,7 @@ use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{quick_tag, split_symver};
 use bald_layout_types::{GlobalSet, Placement};
 use bald_reloc::scan_file;
-use bald_reloc_scan::{ScanContext, ScanResult};
+use bald_reloc_scan::{ScanCommonInputs, ScanContext, ScanInputs, ScanResult, X86ScanOptions};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct ScanPre {
@@ -505,14 +505,20 @@ pub fn scan_pre(
     // direct `Result<Vec<_>>` collect is avoided.
     let scan_context = ScanContext {
         arch: opts.arch,
-        files,
-        resolution,
-        section_flags: sec_flags,
-        global_flags: &gflags,
-        has_interposable,
-        pie: pic,
-        shared: opts.prepare.shared,
-        has_ifuncs,
+        inputs: ScanInputs {
+            files,
+            common: ScanCommonInputs {
+                resolution,
+                section_flags: sec_flags,
+                global_flags: &gflags,
+                shared: opts.prepare.shared,
+                has_ifuncs,
+            },
+        },
+        x86: X86ScanOptions {
+            has_interposable,
+            pie: pic,
+        },
     };
     let per_file_got: Vec<ScanResult> =
         par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {

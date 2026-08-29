@@ -311,10 +311,16 @@ pub fn scan_file(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     match context.arch {
-        Arch::X86_64 => scan_file_x86_64(context, file_idx, obj, placements),
-        Arch::Aarch64 => scan_file_aarch64(context, file_idx, obj, placements),
-        Arch::Riscv64 => scan_file_riscv64(context, file_idx, obj, placements),
-        Arch::X86 => scan_file_i386(context, file_idx, obj, placements),
+        Arch::X86_64 => scan_file_x86_64(
+            &context.inputs.common,
+            context.x86,
+            file_idx,
+            obj,
+            placements,
+        ),
+        Arch::Aarch64 => scan_file_aarch64(&context.inputs, file_idx, obj, placements),
+        Arch::Riscv64 => scan_file_riscv64(&context.inputs, file_idx, obj, placements),
+        Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
     }
 }
 pub fn got_target(

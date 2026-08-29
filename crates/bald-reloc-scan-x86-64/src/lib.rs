@@ -18,8 +18,9 @@ use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
 };
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GotUse, ScanContext,
-    ScanResult, classify_gotpcrel, target_of, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GotUse, ScanCommonInputs,
+    ScanResult, X86ScanOptions, classify_gotpcrel, target_of, tlsdesc_relaxable, tlsgd_relaxable,
+    tlsld_form,
 };
 
 // Per-type class byte, so the common scan path settles most relocations with
@@ -199,7 +200,8 @@ enum TlsScan {
 }
 
 struct FileScan<'scan, 'context> {
-    context: &'scan ScanContext<'context>,
+    inputs: &'scan ScanCommonInputs<'context>,
+    options: X86ScanOptions,
     file: FileId,
     object: &'scan ObjectFile<'context>,
     globals: &'context [GlobalId],
@@ -208,16 +210,18 @@ struct FileScan<'scan, 'context> {
 
 impl<'scan, 'context> FileScan<'scan, 'context> {
     fn new(
-        context: &'scan ScanContext<'context>,
+        inputs: &'scan ScanCommonInputs<'context>,
+        options: X86ScanOptions,
         file: FileId,
         object: &'scan ObjectFile<'context>,
     ) -> Self {
         Self {
-            context,
+            inputs,
+            options,
             file,
             object,
-            globals: context.resolution.file_globals[file.index()],
-            classes: &RCLASS[context.pie as usize][context.shared as usize],
+            globals: inputs.resolution.file_globals[file.index()],
+            classes: &RCLASS[options.pie as usize][inputs.shared as usize],
         }
     }
 
@@ -231,12 +235,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     }
 
     fn record_ifunc(&self, symbol: u32, global: Option<GlobalId>, demands: &mut Demands) {
-        if !self.context.has_ifuncs {
+        if !self.inputs.has_ifuncs {
             return;
         }
         let index = symbol as usize;
         match global {
-            Some(global) if self.context.global_flags[global.index()] & GF_IFUNC != 0 => {
+            Some(global) if self.inputs.global_flags[global.index()] & GF_IFUNC != 0 => {
                 demands.ifuncs.push(GotTarget::global(global));
             }
             None if index < self.object.first_global
@@ -255,12 +259,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         for relocation in self.object.relas_for(section)? {
             let Some(global) = self
                 .global(relocation.sym() as usize)
-                .filter(|&global| self.context.global_flags[global.index()] & GF_DYNAMIC != 0)
+                .filter(|&global| self.inputs.global_flags[global.index()] & GF_DYNAMIC != 0)
             else {
                 continue;
             };
             match relocation.rtype() {
-                R_X86_64_64 if self.context.shared => demands.import(global, ImportKind::AbsRef),
+                R_X86_64_64 if self.inputs.shared => demands.import(global, ImportKind::AbsRef),
                 R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
                     demands.import(global, ImportKind::AbsRef);
                     demands.import(global, ImportKind::Direct);
@@ -273,13 +277,13 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     }
 
     fn scan_fast(&self, relocation: &Rela, class: u8, demands: &mut Demands) -> Result<()> {
-        if !self.context.has_interposable && !self.context.has_ifuncs {
+        if !self.options.has_interposable && !self.inputs.has_ifuncs {
             return Ok(());
         }
         let global = self.global(relocation.sym() as usize);
         self.record_ifunc(relocation.sym(), global, demands);
         let Some(global) = global
-            .filter(|&global| self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0)
+            .filter(|&global| self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0)
         else {
             return Ok(());
         };
@@ -291,7 +295,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 demands.import(global, ImportKind::Direct);
             }
             RK_PLTCALL => demands.import(global, ImportKind::PltCall),
-            RK_DTPOFF_SH if self.context.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
+            RK_DTPOFF_SH if self.inputs.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
             RK_DTPOFF_SH | RK_TLSERR => self.unsupported_imported_tls(relocation)?,
             _ => {}
         }
@@ -312,7 +316,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     }
 
     fn reject_pie_absolute(&self, relocation: &Rela, global: Option<GlobalId>) -> Result<()> {
-        if !self.context.pie
+        if !self.options.pie
             || !matches!(
                 relocation.rtype(),
                 R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8
@@ -322,7 +326,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         }
         let symbol_index = relocation.sym() as usize;
         let base_relative = match global {
-            Some(global) => self.context.global_flags[global.index()] & GF_BASE_REL != 0,
+            Some(global) => self.inputs.global_flags[global.index()] & GF_BASE_REL != 0,
             None => {
                 symbol_index < self.object.first_global
                     && symbol_index < self.object.symbols.len()
@@ -362,15 +366,15 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 demands.import(global, ImportKind::Tls)
             }
             R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
-                if self.context.shared
-                    && self.context.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
+                if self.inputs.shared
+                    && self.inputs.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
             R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
             | R_X86_64_DTPOFF64 => self.unsupported_imported_tls(relocation)?,
             R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
-            R_X86_64_PLT32 | R_X86_64_PLTOFF64 if self.context.shared => {
+            R_X86_64_PLT32 | R_X86_64_PLTOFF64 if self.inputs.shared => {
                 demands.import(global, ImportKind::PltCall)
             }
-            R_X86_64_64 if self.context.shared => demands.import(global, ImportKind::AbsRef),
+            R_X86_64_64 if self.inputs.shared => demands.import(global, ImportKind::AbsRef),
             R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
                 demands.import(global, ImportKind::AbsRef);
                 demands.import(global, ImportKind::Direct);
@@ -395,7 +399,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         };
         match relocation.rtype() {
             R_X86_64_GOTTPOFF => demands.got.push(GotEntry::TpOff(target())),
-            R_X86_64_TLSGD if self.context.shared => {
+            R_X86_64_TLSGD if self.inputs.shared => {
                 demands.got.push(GotEntry::TlsIndex(target()));
             }
             R_X86_64_TLSGD => {
@@ -412,13 +416,13 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     );
                 }
                 if global.is_some_and(|global| {
-                    self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0
+                    self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0
                 }) {
                     demands.got.push(GotEntry::TpOff(target()));
                 }
                 return Ok(TlsScan::Consumed(1));
             }
-            R_X86_64_TLSLD if self.context.shared => demands.got.push(GotEntry::TlsLdIndex),
+            R_X86_64_TLSLD if self.inputs.shared => demands.got.push(GotEntry::TlsLdIndex),
             R_X86_64_TLSLD => {
                 if tlsld_form(cursor.section, relocation.r_offset).is_none()
                     || cursor.index + 1 >= cursor.relocations.len()
@@ -430,7 +434,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 }
                 return Ok(TlsScan::Consumed(1));
             }
-            R_X86_64_GOTPC32_TLSDESC if self.context.shared => {
+            R_X86_64_GOTPC32_TLSDESC if self.inputs.shared => {
                 demands.got.push(GotEntry::TlsDesc(target()));
             }
             R_X86_64_GOTPC32_TLSDESC => {
@@ -445,14 +449,14 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     );
                 }
                 if global.is_some_and(|global| {
-                    self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0
+                    self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0
                 }) {
                     demands.got.push(GotEntry::TpOff(target()));
                 }
             }
             R_X86_64_TLSDESC_CALL => {
                 let offset = relocation.r_offset as usize;
-                if !self.context.shared
+                if !self.inputs.shared
                     && (offset + 2 > cursor.section.len()
                         || cursor.section[offset..offset + 2] != [0xff, 0x10])
                 {
@@ -476,7 +480,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         let relocation = cursor.relocation();
         let symbol = relocation.sym();
         match relocation.rtype() {
-            R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if self.context.shared => bail!(
+            R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if self.inputs.shared => bail!(
                 "{}: local-exec TLS access against `{}` cannot be used in a shared \
                  library (recompile with -fPIC)",
                 self.object.name,
@@ -499,7 +503,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             relocation_type @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
                 let symbol_index = symbol as usize;
                 let relaxable = match global {
-                    Some(global) => self.context.global_flags[global.index()] & GF_RELAXABLE != 0,
+                    Some(global) => self.inputs.global_flags[global.index()] & GF_RELAXABLE != 0,
                     None => {
                         symbol_index < self.object.first_global
                             && !self.object.symbols[symbol_index].is_undef()
@@ -572,8 +576,8 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         let global = self.global(relocation.sym() as usize);
         self.record_ifunc(relocation.sym(), global, demands);
         self.reject_pie_absolute(relocation, global)?;
-        if let Some(global) = global
-            .filter(|&global| self.context.global_flags[global.index()] & GF_INTERPOSABLE != 0)
+        if let Some(global) =
+            global.filter(|&global| self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0)
         {
             self.record_interposable_import(relocation, global, demands)?;
         }
@@ -589,7 +593,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 self.scan_eh_frame(section_index, demands)?;
                 continue;
             }
-            if self.context.section_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
+            if self.inputs.section_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
                 continue;
             }
             let relocations = self.object.relas_for(section_index)?;
@@ -614,12 +618,13 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
 }
 
 pub fn scan_file_x86_64(
-    context: &ScanContext<'_>,
+    inputs: &ScanCommonInputs<'_>,
+    options: X86ScanOptions,
     file: FileId,
     object: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let scan = FileScan::new(context, file, object);
+    let scan = FileScan::new(inputs, options, file, object);
     let mut demands = Demands::new();
     scan.scan_sections(placements, &mut demands)?;
     Ok(demands.finish())

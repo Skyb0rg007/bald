@@ -65,14 +65,33 @@ pub type ScanResult = (
 #[derive(Clone, Copy)]
 pub struct ScanContext<'a> {
     pub arch: Arch,
+    pub inputs: ScanInputs<'a>,
+    pub x86: X86ScanOptions,
+}
+
+/// Inputs consumed by the non-x86 scanners, grouped around the common subset
+/// x86-64 consumes too.
+#[derive(Clone, Copy)]
+pub struct ScanInputs<'a> {
     pub files: &'a [FileRef<'a>],
+    pub common: ScanCommonInputs<'a>,
+}
+
+/// Inputs every architecture-specific relocation scanner consumes.
+#[derive(Clone, Copy)]
+pub struct ScanCommonInputs<'a> {
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],
-    pub has_interposable: bool,
-    pub pie: bool,
     pub shared: bool,
     pub has_ifuncs: bool,
+}
+
+/// Policy used only by the x86-64 relocation scanner.
+#[derive(Clone, Copy)]
+pub struct X86ScanOptions {
+    pub has_interposable: bool,
+    pub pie: bool,
 }
 
 /// Instruction-relaxation decision for GOT-relative relocations.
@@ -257,19 +276,21 @@ fn ifunc_target(
 /// rejecting the dynamic/GOT/TLS forms with a clear "not yet" message.
 #[doc(hidden)]
 pub fn scan_file_aarch64(
-    context: &ScanContext<'_>,
+    context: &ScanInputs<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanContext {
+    let ScanInputs {
         files,
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-        ..
+        common:
+            ScanCommonInputs {
+                resolution,
+                section_flags: sec_flags,
+                global_flags: gflags,
+                shared,
+                has_ifuncs,
+            },
     } = *context;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
@@ -470,19 +491,21 @@ pub fn scan_file_aarch64(
 /// mis-applied GOT reference is a program that runs until it does not.
 #[doc(hidden)]
 pub fn scan_file_i386(
-    context: &ScanContext<'_>,
+    context: &ScanInputs<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanContext {
+    let ScanInputs {
         files,
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-        ..
+        common:
+            ScanCommonInputs {
+                resolution,
+                section_flags: sec_flags,
+                global_flags: gflags,
+                shared,
+                has_ifuncs,
+            },
     } = *context;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
@@ -597,19 +620,21 @@ pub fn scan_file_i386(
 
 #[doc(hidden)]
 pub fn scan_file_riscv64(
-    context: &ScanContext<'_>,
+    context: &ScanInputs<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanContext {
+    let ScanInputs {
         files,
-        resolution,
-        section_flags: sec_flags,
-        global_flags: gflags,
-        shared,
-        has_ifuncs,
-        ..
+        common:
+            ScanCommonInputs {
+                resolution,
+                section_flags: sec_flags,
+                global_flags: gflags,
+                shared,
+                has_ifuncs,
+            },
     } = *context;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
