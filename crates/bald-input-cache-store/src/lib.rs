@@ -16,7 +16,7 @@ use bald_input_cache_state::{
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
     take_pending_cache_data,
 };
-use bald_input_types::GsymMeta;
+use bald_input_types::{CacheRecordId, GsymMeta};
 
 #[inline]
 fn ignore_best_effort_io<T>(_result: std::io::Result<T>) {}
@@ -127,14 +127,14 @@ pub fn gcpre<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8]> {
 /// stale so the teardown child rewrites it.
 pub fn record_gcpre<'link>(
     cache: CacheRef<'link>,
-    path: &str,
+    record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
     hit: bool,
 ) {
     if cache.is_none() {
         return;
     }
-    if !set_record_gcpre(cache, path, parts) {
+    if !set_record_gcpre(cache, record, parts) {
         // Not a cacheable file (archive member, DSO): no record, and no
         // staleness signal — a miss here recurs every link by design.
         return;
@@ -163,9 +163,9 @@ pub fn mergescan<'link>(cache: CacheRef<'link>, path: &str) -> Option<&'link [u8
 /// default). Recording after the parallel pass also makes each file's
 /// section order deterministic — it was whatever order the workers
 /// happened to finish in.
-pub fn record_mergescan_batch<'link, 'a>(
+pub fn record_mergescan_batch<'link>(
     cache: CacheRef<'link>,
-    entries: impl Iterator<Item = (&'a str, MergeScanSec<'link>, bool)>,
+    entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
 ) {
     if cache.is_none() {
         return;
@@ -190,7 +190,10 @@ pub struct ParsedFileRecord<'link> {
 }
 
 /// Note a file's table (hit or miss) for the teardown write.
-pub fn record<'link>(cache: CacheRef<'link>, input: &ParsedFileRecord<'link>) {
+pub fn record<'link>(
+    cache: CacheRef<'link>,
+    input: &ParsedFileRecord<'link>,
+) -> Option<CacheRecordId> {
     let &ParsedFileRecord {
         key,
         data,
@@ -203,9 +206,7 @@ pub fn record<'link>(cache: CacheRef<'link>, input: &ParsedFileRecord<'link>) {
         seclens,
         hit,
     } = input;
-    if cache.is_none() {
-        return;
-    }
+    cache?;
     if !hit {
         mark_cache_stale(cache);
     }
@@ -230,7 +231,7 @@ pub fn record<'link>(cache: CacheRef<'link>, input: &ParsedFileRecord<'link>) {
             fde_slots: Vec::new(),
             dynsym_slots: Vec::new(),
         },
-    );
+    )
 }
 
 /// Write the cache if anything changed. Runs in the teardown child, after

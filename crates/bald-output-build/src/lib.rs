@@ -442,7 +442,7 @@ pub fn build_jobs<'link>(
                 }
             }
             if record && !file_jobs.is_empty() {
-                cache::record_jobs(cache_session, obj.name, file_jobs);
+                cache::record_jobs(cache_session, obj.cache_record, file_jobs);
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.

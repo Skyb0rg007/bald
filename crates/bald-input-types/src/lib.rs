@@ -479,12 +479,41 @@ pub enum LazySym<'link> {
 /// hold these two-word borrows, so nothing ever moves a parsed object again.
 pub type FileRef<'link> = &'link ObjectFile<'link>;
 
+/// Stable identity of one pending warm-relink cache record.
+///
+/// The cache assigns this once while parsing a directly named object. Later
+/// phases carry the identity instead of re-hashing the object's path under a
+/// mutex. `Option<CacheRecordId>` remains four bytes through the non-zero
+/// representation, so adding it to [`ObjectFile`] does not turn a cold cache
+/// capability into a pointer-sized tax on every parsed input.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct CacheRecordId(std::num::NonZeroU32);
+
+impl CacheRecordId {
+    #[inline]
+    pub fn from_index(index: usize) -> Option<Self> {
+        let encoded = u32::try_from(index).ok()?.checked_add(1)?;
+        Some(Self(std::num::NonZeroU32::new(encoded)?))
+    }
+
+    #[inline]
+    pub fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<CacheRecordId>>()];
+
 /// A parsed relocatable object file. All slices point into link-owned storage.
 pub struct ObjectFile<'link> {
     /// Display name (path, or "archive(member)"). Borrowed for the process
     /// lifetime — command-line paths borrow process-lifetime argv and archive
     /// member names use link-owned storage — so no per-file String.
     pub name: &'link str,
+    /// Direct identity of this object's pending cache record. Archive members,
+    /// generated inputs, DSOs, and cache-disabled links have no record.
+    pub cache_record: Option<CacheRecordId>,
     pub data: &'link [u8],
     /// Target machine of this object (EM_X86_64 / EM_AARCH64 / EM_RISCV).
     pub e_machine: u16,
@@ -808,12 +837,20 @@ impl<'link> ObjectFile<'link> {
 
 #[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
-    use super::FileId;
+    use super::{CacheRecordId, FileId};
 
     #[test]
     #[should_panic(expected = "FileId index exceeds u32")]
     fn checked_id_construction_rejects_truncation() {
         let _ = FileId::from_usize(u32::MAX as usize + 1);
+    }
+
+    #[test]
+    fn cache_record_id_preserves_index_and_option_niche() {
+        let id = CacheRecordId::from_index(37).unwrap();
+        assert_eq!(id.index(), 37);
+        assert_eq!(std::mem::size_of::<Option<CacheRecordId>>(), 4);
+        assert!(CacheRecordId::from_index(u32::MAX as usize).is_none());
     }
 }
 

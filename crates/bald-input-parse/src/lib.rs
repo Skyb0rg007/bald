@@ -787,7 +787,7 @@ fn object_parse_impl<'link>(
         lookup,
     )?;
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
-    if let Some(key) = options.cache_key
+    let cache_record = if let Some(key) = options.cache_key
         && symbols.symbols.len() > symbols.first_global
     {
         record(
@@ -804,13 +804,16 @@ fn object_parse_impl<'link>(
                 seclens: sec_name_lens,
                 hit: lookup.tables.is_some(),
             },
-        );
-    }
+        )
+    } else {
+        None
+    };
 
     Ok(ObjectParse::Object(arena_box(
         storage,
         ObjectFile {
             name,
+            cache_record,
             data: headers.data,
             e_machine: headers.ehdr.e_machine,
             e_flags: headers.ehdr.e_flags,

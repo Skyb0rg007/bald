@@ -387,7 +387,7 @@ fn precompute_impl<'link>(
             if let Some(fp) = decode(obj) {
                 record_gcpre(
                     cache_session,
-                    obj.name,
+                    obj.cache_record,
                     GcPreParts {
                         edges: fp.edges.0,
                         offsets: fp.edges.1,
@@ -675,7 +675,7 @@ fn precompute_impl<'link>(
             };
             record_gcpre(
                 cache_session,
-                obj.name,
+                obj.cache_record,
                 GcPreParts {
                     edges: fp.edges.0,
                     offsets: fp.edges.1,

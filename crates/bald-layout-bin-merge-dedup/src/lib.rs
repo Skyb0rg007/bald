@@ -125,7 +125,7 @@ fn record_and_strip<'link, const OFFSETS: usize>(
             .zip(scanned.sections.iter())
             .map(|(&section, &(sec, hit))| {
                 (
-                    files[section.file().index()].name,
+                    files[section.file().index()].cache_record,
                     MergeScanSec {
                         shndx: section.section(),
                         nfrags: sec.0.len() as u32,

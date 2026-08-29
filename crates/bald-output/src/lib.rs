@@ -760,7 +760,7 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         }
         for (fi, slots) in per_file.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_symtab_slots(cache, files[fi].name, slots);
+                cache::record_symtab_slots(cache, files[fi].cache_record, slots);
             }
         }
     }

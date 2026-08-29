@@ -690,7 +690,7 @@ fn run_fresh(
                 writer.run(&job, None);
             }
             if record && !file_jobs.is_empty() {
-                cache::record_jobs(cache_ref, object.name, file_jobs);
+                cache::record_jobs(cache_ref, object.cache_record, file_jobs);
             }
         };
         let heavy = (writer.files.len() >= 64)

@@ -1,7 +1,8 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
 use bald_input_cache_io::write_at;
 use bald_input_types::{
-    DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolSlot, SymbolTableId,
+    CacheRecordId, DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolSlot,
+    SymbolTableId,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -72,7 +73,6 @@ pub struct CacheSession<'link> {
 #[derive(Default)]
 struct PendingRecords<'link> {
     entries: Vec<Record<'link>>,
-    by_path: rustc_hash::FxHashMap<&'link str, usize>,
 }
 
 impl<'link> CacheSession<'link> {
@@ -126,19 +126,18 @@ impl<'link> CacheSession<'link> {
 
     fn with_record_mut<T>(
         &self,
-        path: &str,
+        record: CacheRecordId,
         update: impl FnOnce(&mut Record<'link>) -> T,
     ) -> Option<T> {
         let mut pending = self
             .pending_records
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let index = *pending.by_path.get(path)?;
-        pending.entries.get_mut(index).map(update)
+        pending.entries.get_mut(record.index()).map(update)
     }
 
-    fn update_record(&self, path: &str, update: impl FnOnce(&mut Record<'link>)) {
-        let _ = self.with_record_mut(path, update);
+    fn update_record(&self, record: CacheRecordId, update: impl FnOnce(&mut Record<'link>)) {
+        let _ = self.with_record_mut(record, update);
     }
 }
 
@@ -295,9 +294,13 @@ pub fn build_id_record(cache: CacheRef<'_>) -> (u64, u32, u8) {
 /// Output placements of one file's copied sections, recorded by the write
 /// phase for the patch path. Ignored for paths without a record (archive
 /// members, DSOs).
-pub fn record_jobs(cache: CacheRef<'_>, path: &str, jobs: Vec<(SectionId, u64, u64)>) {
-    if let Some(session) = cache {
-        session.update_record(path, |record| record.jobs = jobs);
+pub fn record_jobs(
+    cache: CacheRef<'_>,
+    record: Option<CacheRecordId>,
+    jobs: Vec<(SectionId, u64, u64)>,
+) {
+    if let (Some(session), Some(record)) = (cache, record) {
+        session.update_record(record, |record| record.jobs = jobs);
     }
 }
 
@@ -332,26 +335,34 @@ pub fn output_symbol_tables(cache: CacheRef<'_>) -> (u64, bool, u64) {
 /// drifted global ABSENT from this map is proven un-exported.
 pub fn record_dynsym_slots(
     cache: CacheRef<'_>,
-    path: &str,
+    record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<DynamicSymbolId>>,
 ) {
-    if let Some(session) = cache {
-        session.update_record(path, |record| record.dynsym_slots = slots);
+    if let (Some(session), Some(record)) = (cache, record) {
+        session.update_record(record, |record| record.dynsym_slots = slots);
     }
 }
 
 /// (FDE input offset -> output file offset of the emitted record) for one
 /// file's .eh_frame contributions.
-pub fn record_fde_slots(cache: CacheRef<'_>, path: &str, slots: Vec<(u32, u64)>) {
-    if let Some(session) = cache {
-        session.update_record(path, |record| record.fde_slots = slots);
+pub fn record_fde_slots(
+    cache: CacheRef<'_>,
+    record: Option<CacheRecordId>,
+    slots: Vec<(u32, u64)>,
+) {
+    if let (Some(session), Some(record)) = (cache, record) {
+        session.update_record(record, |record| record.fde_slots = slots);
     }
 }
 
 /// (input symbol index -> output symtab entry index) for one file.
-pub fn record_symtab_slots(cache: CacheRef<'_>, path: &str, slots: Vec<SymbolSlot<SymbolTableId>>) {
-    if let Some(session) = cache {
-        session.update_record(path, |record| record.sym_slots = slots);
+pub fn record_symtab_slots(
+    cache: CacheRef<'_>,
+    record: Option<CacheRecordId>,
+    slots: Vec<SymbolSlot<SymbolTableId>>,
+) {
+    if let (Some(session), Some(record)) = (cache, record) {
+        session.update_record(record, |record| record.sym_slots = slots);
     }
 }
 
@@ -369,19 +380,22 @@ pub fn loaded_cache<'link>(cache: CacheRef<'link>) -> Option<&'link Loaded<'link
 /// Returns false for inputs that are intentionally not cacheable.
 pub fn set_record_gcpre<'link>(
     cache: CacheRef<'link>,
-    path: &str,
+    record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
 ) -> bool {
     cache
-        .and_then(|session| session.with_record_mut(path, |record| record.gcpre = Some(parts)))
+        .zip(record)
+        .and_then(|(session, record)| {
+            session.with_record_mut(record, |record| record.gcpre = Some(parts))
+        })
         .is_some()
 }
 
 /// Attach one pass's merge scans while taking each pending-record lock once.
 /// Returns whether at least one cacheable record missed.
-pub fn append_record_merge_scans<'link, 'a>(
+pub fn append_record_merge_scans<'link>(
     cache: CacheRef<'link>,
-    entries: impl Iterator<Item = (&'a str, MergeScanSec<'link>, bool)>,
+    entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
 ) -> bool {
     let Some(session) = cache else {
         return false;
@@ -391,27 +405,33 @@ pub fn append_record_merge_scans<'link, 'a>(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut any_miss = false;
-    for (path, section, hit) in entries {
-        let Some(&record_index) = pending.by_path.get(path) else {
+    for (record, section, hit) in entries {
+        let Some(record) = record else {
+            continue;
+        };
+        let Some(entry) = pending.entries.get_mut(record.index()) else {
             continue;
         };
         any_miss |= !hit;
-        pending.entries[record_index].mergescan.push(section);
+        entry.mergescan.push(section);
     }
     any_miss
 }
 
 /// Add a parsed input to the set written by the teardown child.
-pub fn push_record<'link>(cache: CacheRef<'link>, record: Record<'link>) {
-    let Some(session) = cache else { return };
-    let path = record.path;
+pub fn push_record<'link>(cache: CacheRef<'link>, record: Record<'link>) -> Option<CacheRecordId> {
+    let session = cache?;
     let mut pending = session
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let index = pending.entries.len();
+    let Some(id) = CacheRecordId::from_index(pending.entries.len()) else {
+        session.null_allowed.store(false, Ordering::Relaxed);
+        session.cache_stale.store(true, Ordering::Relaxed);
+        return None;
+    };
     pending.entries.push(record);
-    pending.by_path.insert(path, index);
+    Some(id)
 }
 
 pub fn direct_inputs<'link>(cache: CacheRef<'link>) -> Vec<&'link str> {
@@ -424,8 +444,7 @@ pub fn direct_inputs<'link>(cache: CacheRef<'link>) -> Vec<&'link str> {
     })
 }
 
-/// Owned teardown payload. Taking it also clears the path index so no stale
-/// record address survives a persistence transition.
+/// Owned teardown payload.
 pub struct PendingCacheData<'link> {
     pub records: Vec<Record<'link>>,
     pub notes: Vec<Note<'link>>,
@@ -445,7 +464,6 @@ pub fn take_pending_cache_data<'link>(cache: CacheRef<'link>) -> PendingCacheDat
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let records = std::mem::take(&mut pending.entries);
-    pending.by_path.clear();
     drop(pending);
     let notes = std::mem::take(
         &mut *session

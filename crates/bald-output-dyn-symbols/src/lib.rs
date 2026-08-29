@@ -267,7 +267,7 @@ pub fn write_symbols<'link>(
         cache::record_dynsym_base(cache_session, output_ranges.dynsym_offset);
         for (i, slots) in dynsym_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_dynsym_slots(cache_session, files[i].name, slots);
+                cache::record_dynsym_slots(cache_session, files[i].cache_record, slots);
             }
         }
     }
