@@ -27,7 +27,7 @@ pub struct BinOptions<'a> {
 
 /// Classify input sections, fold them into output sections, and scatter their
 /// final placements. Large ordinary links use the parallel implementation;
-/// small, relocatable, scripted, and `--unique` links use the serial one.
+/// small, relocatable, and `--unique` links use the serial one.
 #[expect(
     clippy::too_many_arguments,
     reason = "the binning phase boundary has eight independent narrow inputs"

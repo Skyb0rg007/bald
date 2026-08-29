@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end checks for forced production-sweep route lifecycles."""
+"""End-to-end checks for automatic and explicit production-sweep routes."""
 
 from __future__ import annotations
 
@@ -24,18 +24,9 @@ output_index = arguments.index("-o")
 output = Path(arguments[output_index + 1])
 output.write_bytes(b"identical fake link\n")
 
-requested = next(
-    (int(value.split("=", 1)[1]) for value in arguments if value.startswith("--threads=")),
-    None,
-)
 rayon = os.environ.get("RAYON_NUM_THREADS")
-bootstrap = os.environ.get("BALD_ROUTE_BOOTSTRAP_THREADS")
 adaptive = False
-if bootstrap is not None:
-    lifecycle = os.environ.get("BALD_ROUTE_POOL_LIFECYCLE", "fresh")
-    bootstrap_workers = int(bootstrap)
-    workers = requested
-elif rayon is not None:
+if rayon is not None:
     lifecycle = "single"
     bootstrap_workers = int(rayon)
     workers = int(rayon)
@@ -44,7 +35,7 @@ else:
     lifecycle = "fresh" if adaptive else "precreated"
     bootstrap_workers = 4
     workers = 16 if adaptive else 8
-speculative_workers = 8 if lifecycle == "fresh" and bootstrap is None else None
+speculative_workers = 8 if adaptive else None
 schema5 = os.environ.get("FAKE_SCHEMA5") == "1"
 
 record = {
@@ -92,12 +83,8 @@ def main() -> None:
                 "7",
                 "--single-workers",
                 "8",
-                "--paired-route",
-                "12",
-                "--route-workers",
-                "12",
-                "--route-lifecycle",
-                "fresh",
+                "--paired-single",
+                "8",
                 "--verify",
                 "exists",
                 "--",
@@ -113,12 +100,11 @@ def main() -> None:
                 f"production sweep failed:\n{completed.stdout}{completed.stderr}"
             )
         result = json.loads(summary.read_text(encoding="utf-8"))
-        assert result["automatic_paired_control"]["control"] == "fresh-12"
-        assert result["actions"]["fresh-12"]["route"] == ["fresh", 4, 12]
+        assert result["automatic_paired_control"]["control"] == "single-8"
         assert result["actions"]["single-8"]["route"] == ["single", 8, 8]
         assert result["actions"]["automatic"]["route"] == ["precreated", 4, 8]
         assert result["actions"]["automatic"]["speculative_workers"] is None
-        assert len(list(records.glob("route-*.json"))) == 3
+        assert len(list(records.glob("route-*.json"))) == 2
 
         adaptive_records = root / "adaptive-records"
         adaptive_summary = root / "adaptive-summary.json"
@@ -140,8 +126,6 @@ def main() -> None:
                 "16",
                 "--paired-single",
                 "16",
-                "--route-workers",
-                "none",
                 "--verify",
                 "exists",
                 "--",
@@ -186,8 +170,6 @@ def main() -> None:
                 "16",
                 "--paired-single",
                 "16",
-                "--route-workers",
-                "none",
                 "--verify",
                 "exists",
                 "--",

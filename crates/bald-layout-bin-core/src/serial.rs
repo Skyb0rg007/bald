@@ -1,4 +1,4 @@
-//! Serial binning for small, relocatable, scripted, and --unique links.
+//! Serial binning for small, relocatable, and --unique links.
 
 use anyhow::{Result, bail};
 
@@ -38,7 +38,7 @@ pub(super) fn bin<'link>(
     let mut riscv_attribute_inputs = Vec::new();
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
-    // --- The original serial walk: -r links, script links, and small links.
+    // --- The original serial walk: -r, --unique, and small links.
     let mut contribs: Vec<Contrib<'link>> = Vec::new();
     let stack_exec = execstack.unwrap_or_else(|| {
         files.iter().any(|obj| {

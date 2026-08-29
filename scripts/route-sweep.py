@@ -96,31 +96,14 @@ def parse_args() -> argparse.Namespace:
         default=widths("1,2,4,8"),
         help="comma-separated worker widths; 'default' selects Bald's policy",
     )
-    parser.add_argument(
-        "--bootstrap-threads",
-        type=positive_int,
-        help=(
-            "fix expansion to this local-pool width and sweep independent "
-            "post-expand pools (requires schema v3 or newer Bald)"
-        ),
-    )
-    parser.add_argument(
-        "--pool-lifecycle",
-        choices=("fresh", "prewarmed", "precreated"),
-        help=(
-            "post-expand pool lifecycle for a two-stage sweep (default: "
-            "fresh); requires --bootstrap-threads"
-        ),
-    )
     parser.add_argument("--runs", type=positive_int, default=7)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
         "--objective",
-        choices=("post-expand", "post-pool", "total"),
+        choices=("post-expand", "total"),
         default="post-expand",
         help=(
-            "rank pool transition plus post-expand work (default), post-pool "
-            "work only, or the complete link"
+            "rank work after input expansion (default), or the complete link"
         ),
     )
     parser.add_argument(
@@ -165,10 +148,6 @@ def parse_args() -> argparse.Namespace:
         args.command.pop(0)
     if not args.command:
         parser.error("a direct Bald command is required after --")
-    if args.objective == "post-pool" and args.bootstrap_threads is None:
-        parser.error("--objective post-pool requires --bootstrap-threads")
-    if args.pool_lifecycle is not None and args.bootstrap_threads is None:
-        parser.error("--pool-lifecycle requires --bootstrap-threads")
     return args
 
 
@@ -203,13 +182,6 @@ def main() -> int:
                     BALD_ROUTE_DIR=str(args.record_dir.resolve()),
                     BALD_ROUTE_WORKLOAD_ID=workload_id,
                 )
-                if args.bootstrap_threads is not None:
-                    environment["BALD_ROUTE_BOOTSTRAP_THREADS"] = str(
-                        args.bootstrap_threads
-                    )
-                    environment["BALD_ROUTE_POOL_LIFECYCLE"] = (
-                        args.pool_lifecycle or "fresh"
-                    )
                 if args.compiler_driver:
                     controls = ["-Wl,--no-fork"]
                     if width is not None:
@@ -251,23 +223,17 @@ def main() -> int:
                     raise RuntimeError(
                         f"record for {workload_id} reports {workers} workers"
                     )
-                bootstrap_workers = int(route.get("bootstrap_workers", workers))
-                if (
-                    args.bootstrap_threads is not None
-                    and bootstrap_workers != args.bootstrap_threads
-                ):
-                    raise RuntimeError(
-                        f"record for {workload_id} reports bootstrap width "
-                        f"{bootstrap_workers}, expected {args.bootstrap_threads}"
-                    )
-                expected_lifecycle = "single"
-                if args.bootstrap_threads is not None:
-                    expected_lifecycle = args.pool_lifecycle or "fresh"
-                lifecycle = route.get("pool_lifecycle", expected_lifecycle)
-                if lifecycle != expected_lifecycle:
+                lifecycle = route.get("pool_lifecycle")
+                expected_lifecycles = (
+                    {"single", "fresh", "precreated"}
+                    if width is None
+                    else {"single"}
+                )
+                if lifecycle not in expected_lifecycles:
                     raise RuntimeError(
                         f"record for {workload_id} reports lifecycle "
-                        f"{lifecycle!r}, expected {expected_lifecycle!r}"
+                        f"{lifecycle!r}, expected one of "
+                        f"{sorted(expected_lifecycles)!r}"
                     )
                 actual_workers[width].add(workers)
                 phases = record.get("phases", [])
@@ -279,10 +245,7 @@ def main() -> int:
                 if not phases or phases[-1].get("name") not in terminal_names:
                     raise RuntimeError(f"record for {workload_id} is incomplete")
                 elapsed = int(phases[-1]["total_wall_ns"])
-                boundary_name = {
-                    "post-expand": "expand",
-                    "post-pool": "route-pool",
-                }.get(args.objective)
+                boundary_name = {"post-expand": "expand"}.get(args.objective)
                 if boundary_name is not None:
                     boundary = next(
                         (
@@ -311,9 +274,6 @@ def main() -> int:
         )
 
     print(f"\nobjective: {args.objective}")
-    if args.bootstrap_threads is not None:
-        print(f"bootstrap workers: {args.bootstrap_threads}")
-        print(f"pool lifecycle: {args.pool_lifecycle or 'fresh'}")
     print("  route  workers   median ms   minimum ms")
     ranked = []
     for index, width in enumerate(args.threads):

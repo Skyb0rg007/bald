@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Interleaved production-router audit for one Bald link invocation.
 
-The action classes are the normal automatic policy, one or more explicit
-single-pool controls, and one or more forced two-stage routes using one
-selected post-pool lifecycle.
+The action classes are the normal automatic policy and one or more explicit
+single-pool controls.
 Bald's workload-record internal total is the objective, so compiler-driver
 startup is not part of the comparison. Every output is executed (unless
 --verify=exists) and must be byte-identical across actions.
 
-When --paired-single or --paired-route is supplied, automatic and that
-predeclared control run next to each other in balanced order. The median of
+When --paired-single is supplied, automatic and that predeclared control run
+next to each other in balanced order. The median of
 their per-round ratios is then the primary production-policy statistic. Other
 actions remain shuffled oracle probes, but cannot separate or systematically
 precede the primary pair.
@@ -41,19 +40,6 @@ def worker_list(text: str) -> list[int]:
     if not result:
         raise argparse.ArgumentTypeError("expected at least one worker width")
     return result
-
-
-def optional_worker_list(text: str) -> list[int]:
-    if text == "none":
-        return []
-    return worker_list(text)
-
-
-def route_action_name(lifecycle: str, workers: int) -> str:
-    """Keep historical names stable while labelling non-production routes."""
-    if lifecycle == "precreated":
-        return f"route-{workers}"
-    return f"{lifecycle}-{workers}"
 
 
 def load_record(record_dir: Path, before: set[Path], workload_id: str) -> dict:
@@ -99,8 +85,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runs", type=positive_int, default=31)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--single-workers", type=worker_list, required=True)
-    paired = parser.add_mutually_exclusive_group()
-    paired.add_argument(
+    parser.add_argument(
         "--paired-single",
         type=positive_int,
         help=(
@@ -108,30 +93,6 @@ def parse_args() -> argparse.Namespace:
             "must also appear in --single-workers"
         ),
     )
-    paired.add_argument(
-        "--paired-route",
-        type=positive_int,
-        help=(
-            "forced post-pool worker width to pair adjacently with automatic; "
-            "uses --route-lifecycle and must also appear in --route-workers"
-        ),
-    )
-    parser.add_argument(
-        "--route-workers",
-        type=optional_worker_list,
-        default=worker_list("8,12"),
-        help="comma-separated post-pool widths, or 'none'",
-    )
-    parser.add_argument(
-        "--route-lifecycle",
-        choices=("fresh", "prewarmed", "precreated"),
-        default="precreated",
-        help=(
-            "post-pool lifecycle for every forced two-stage route "
-            "(default: precreated)"
-        ),
-    )
-    parser.add_argument("--bootstrap-workers", type=positive_int, default=4)
     parser.add_argument("--verify", choices=("run", "exists"), default="run")
     parser.add_argument("--verify-arg", action="append", default=[])
     parser.add_argument("--verify-argv0")
@@ -150,8 +111,6 @@ def parse_args() -> argparse.Namespace:
         and args.paired_single not in args.single_workers
     ):
         parser.error("--paired-single must also appear in --single-workers")
-    if args.paired_route is not None and args.paired_route not in args.route_workers:
-        parser.error("--paired-route must also appear in --route-workers")
     return args
 
 
@@ -167,15 +126,9 @@ def main() -> int:
         ("automatic", "automatic", None),
     ]
     actions.extend((f"single-{n}", "single", n) for n in args.single_workers)
-    actions.extend(
-        (route_action_name(args.route_lifecycle, n), "route", n)
-        for n in args.route_workers
-    )
     actions_by_name = {action[0]: action for action in actions}
     if args.paired_single is not None:
         paired_control = f"single-{args.paired_single}"
-    elif args.paired_route is not None:
-        paired_control = route_action_name(args.route_lifecycle, args.paired_route)
     else:
         paired_control = None
     samples: dict[str, list[int]] = {name: [] for name, _, _ in actions}
@@ -233,12 +186,6 @@ def main() -> int:
                 bald_controls = ["--no-fork"]
                 if kind == "single":
                     environment["RAYON_NUM_THREADS"] = str(workers)
-                elif kind == "route":
-                    environment["BALD_ROUTE_BOOTSTRAP_THREADS"] = str(
-                        args.bootstrap_workers
-                    )
-                    environment["BALD_ROUTE_POOL_LIFECYCLE"] = args.route_lifecycle
-                    bald_controls.append(f"--threads={workers}")
                 if args.compiler_driver:
                     controls = [f"-Wl,{control}" for control in bald_controls]
                 else:
@@ -314,15 +261,6 @@ def main() -> int:
                 if kind == "single" and (
                     lifecycle != "single"
                     or actual_bootstrap != workers
-                    or actual_workers != workers
-                    or actual_speculative is not None
-                    or actual_intermediate is not None
-                    or actual_refinement is not None
-                ):
-                    raise RuntimeError(f"{name} recorded an unexpected route: {route}")
-                if kind == "route" and (
-                    lifecycle != args.route_lifecycle
-                    or actual_bootstrap != args.bootstrap_workers
                     or actual_workers != workers
                     or actual_speculative is not None
                     or actual_intermediate is not None

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import os
-import random
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Callable
 
 
 def make_runner(
@@ -16,7 +14,6 @@ def make_runner(
     harness_error: type[Exception],
     *,
     default_timeout: float,
-    candidate_environment: Callable[[], dict[str, str]] | None = None,
 ):
     """Build a runner that classifies candidate failures as fuzz findings."""
 
@@ -29,11 +26,7 @@ def make_runner(
         env: dict[str, str] | None = None,
     ):
         child_env = None
-        if candidate and candidate_environment is not None:
-            child_env = candidate_environment()
-            if env:
-                child_env.update(env)
-        elif candidate or env:
+        if candidate or env:
             child_env = dict(os.environ, **(env or {}))
             if candidate:
                 child_env["BALD_CACHE"] = "0"
@@ -149,16 +142,6 @@ def make_partial_linker(run, require_success):
         require_success(result, f"building {output}", candidate=candidate)
 
     return partial_link
-
-
-def randomized_bin_path_environment() -> dict[str, str]:
-    """Select both linker-script binning paths across a fuzz campaign.
-
-    Fuzz cases are normally too small to enter the parallel path naturally,
-    so randomized forcing keeps both implementations covered.
-    """
-    path = "parallel" if random.random() < 0.5 else "serial"
-    return dict(os.environ, BALD_CACHE="0", BALD_BIN_PATH=path)
 
 
 def linker_driver_directory(case: Path, linker, name: str) -> Path:

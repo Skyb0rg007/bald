@@ -469,8 +469,9 @@ measured result on that link: `INSERT` is at parity with no script at all,
 and ld's own default script — which creates ten times as many output
 sections — costs about a millisecond of layout and nothing measurable
 end-to-end (5.9 ms either way, against GNU ld's 97.6 ms for the same link).
-`BALD_BIN_PATH=serial|parallel` forces either path, and a test links the
-same inputs both ways and compares the bytes.
+An integration test naturally crosses the parallel section-count cutoff, then
+uses a nonmatching `--unique` pattern to select the serial implementation with
+identical semantics and compares the output bytes.
 
 **Order.** An input spec's order crosses files: `*(.text.hot) *(.text)` puts
 every hot section, from every object, before every cold one. Binning records
@@ -480,9 +481,9 @@ the matched input sections spliced in where their spec asked. Ties inside a
 spec keep input order, or sort by name, by alignment (strictest first) or by
 constructor priority, which is a *number*: `SORT_BY_INIT_PRIORITY` puts
 `.init_array.5` before `.init_array.10`, where sorting by name would not. A
-script link takes binning's serial walk for this reason — the parallel path
-packs per-file chunks whose offsets are final before any cross-file order
-could apply.
+parallel script link preserves these same global ranks while classifying
+per-file chunks; final placement happens only after their counts have been
+folded.
 
 **Addresses decide contents.** `. = ALIGN(n)` inside a body aligns an
 *address*, so a section's contents depend on where the section lands, and

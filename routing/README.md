@@ -393,15 +393,13 @@ keeps its proven precreated 4-to-8 route instead of making a later
 relocation-based decision. Automatic routing performs no extra file probing or
 parsing, and it neither requires nor emits workload records.
 
-Audit the production decision against the matching single-pool control and
-forced precreated actions with `scripts/route-production-sweep.py`. It
+Audit the production decision against matching single-pool controls with
+`scripts/route-production-sweep.py`. It
 interleaves all arms, ranks Bald's internal total time, executes every output,
 and requires one byte-identical output hash. Supply the predeclared matching
 control with `--paired-single N`: automatic and `single-N` then run adjacently
-in balanced order, and the summary records their median per-round ratio. When
-the historical control is a forced precreated route, use `--paired-route N`
-instead; it pairs automatic with `route-N` under the same protocol. Use that
-paired ratio as the primary regression statistic; the independently shuffled
+in balanced order, and the summary records their median per-round ratio. Use
+that paired ratio as the primary regression statistic; the independently shuffled
 action medians remain useful for finding the oracle width, not for pricing a
 small automatic/control difference on a noisy host. This is a validation
 tool: freeze the workload, paired control, and acceptance rule before using
@@ -480,53 +478,6 @@ will have the observed archive/object shape only then. A plain sweep still
 uses `--threads` for both expansion and later phases, so its post-expand score
 is an offline counterfactual: different expansion widths can perturb cache
 state. Use `--objective total` to study Bald's current single-pool policy.
-
-For a valid two-stage experiment, fix expansion and sweep independently-built
-post-expand pools:
-
-```sh
-python3 scripts/route-sweep.py \
-  --bootstrap-threads 4 \
-  --record-dir /home/user/reference/bald-routing/records \
-  --threads 1,2,4,8,12,16 --runs 11 \
-  -- /absolute/path/to/bald @/absolute/path/to/link.rsp
-```
-
-In the default `fresh` lifecycle, the bootstrap pool is dropped before the
-post pool is built, so its idle workers cannot contaminate the measured stage.
-Bootstrap construction and teardown fall before the objective boundary;
-fresh post-pool construction is after it and is therefore priced as routing
-overhead. Both local pools are explicitly primed because Rayon's local builder
-may return before every worker is ready.
-Schema v5 can record both actual widths, the pool lifecycle, a useful
-intermediate pool and its refinement boundary, and an explicit `route-pool`
-phase. The current production router and forced controls have no intermediate
-stage and record both new fields as null; non-null values remain valid for the
-preserved late-route experiment records.
-`--objective post-pool` is available as a diagnostic for how the later work
-scales once the replacement pool is ready; the default `post-expand` remains
-the real routing objective because it prices the transition. This is still
-forced experimental control, not a production routing policy.
-
-Compare the fresh-pool control with an optimistic precreated post pool by
-adding `--pool-lifecycle precreated`. That pool is built and primed before the
-bootstrap pool, remains idle during expansion, and is entered after expansion.
-Its construction moves into startup rather than disappearing: use the
-`expand-work` CPU/wall samples to test idle-worker interference and `--objective
-total` to price its full lifecycle. The forced width is known before expansion
-in this control, so it is a bound on a reusable executor rather than a
-deployable post-expansion routing policy. The current precise contract is in
-[`schema-v5.md`](schema-v5.md). Historical records retain their original
-contracts in [`schema-v4.md`](schema-v4.md) and
-[`schema-v3.md`](schema-v3.md).
-
-Use `--pool-lifecycle prewarmed` as the interference placebo: it performs the
-same early selected-width construction and priming but drops that pool before
-bootstrap and still constructs a fresh pool after expansion. Compare its
-`expand-work` samples with `precreated`; this holds early initialization and
-warmup approximately constant while changing whether the workers remain idle.
-`scripts/route-lifecycle-analyze.py` compares matched `route-analyze` JSON
-reports and requires the lifecycle names in their batch labels.
 
 Per-invocation files make concurrent capture atomic but are inefficient for
 long-term storage. Validate and compact a completed batch with:

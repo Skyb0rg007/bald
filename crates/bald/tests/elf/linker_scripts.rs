@@ -1079,6 +1079,68 @@ fn linker_script_version_and_nocrossrefs() {
 }
 
 #[test]
+fn linker_script_automatic_binning_paths_agree() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+
+    // More than 8192 input sections selects the normal parallel path. A
+    // --unique pattern which matches nothing selects the serial path without
+    // changing the image, so this checks the real dispatch conditions rather
+    // than a test-only environment override.
+    let mut t = TestDir::new();
+    t.compile(
+        "prog.c",
+        SCRIPT_FIXTURE,
+        &[
+            "-O2",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-pic",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+    let mut padding = String::new();
+    for index in 0..9000 {
+        padding.push_str(&format!(".section .bald_padding_{index},\"\"\n"));
+    }
+    t.compile("padding.s", &padding, &[]);
+    let script = t.path("image.ld");
+    std::fs::write(
+        &script,
+        SCRIPT_TEXT.replace("*(.eh_frame)", "*(.eh_frame) *(.bald_padding_*)"),
+    )
+    .unwrap();
+
+    let mut images = Vec::new();
+    for (name, selection) in [
+        ("parallel", None),
+        ("serial", Some("--unique=.bald_never_matches")),
+    ] {
+        let exe = t.path(name);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command
+            .env("BALD_CACHE", "0")
+            .args(["--no-fork", "-o"])
+            .arg(&exe)
+            .args(["-T", script.to_str().unwrap()]);
+        if let Some(argument) = selection {
+            command.arg(argument);
+        }
+        let output = command.args(&t.objects).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{name} binning failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(run(&exe).status.code(), Some(0), "{name} image failed");
+        images.push(std::fs::read(exe).unwrap());
+    }
+    assert_eq!(images[0], images[1]);
+}
+
+#[test]
 fn oformat_binary_writes_the_image_itself() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

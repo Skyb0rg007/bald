@@ -33,7 +33,6 @@ from fuzz_support import (
     make_argument_parser,
     make_runner,
     make_success_checker,
-    randomized_bin_path_environment,
     write_text as write,
 )
 
@@ -55,7 +54,6 @@ run = make_runner(
     Finding,
     HarnessError,
     default_timeout=30,
-    candidate_environment=randomized_bin_path_environment,
 )
 require_success = make_success_checker(Finding, HarnessError)
 
