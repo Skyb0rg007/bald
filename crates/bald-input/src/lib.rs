@@ -286,15 +286,15 @@ fn lazy_object_input<'link>(
 ) -> Result<RawGroup<'link>> {
     let (data, _) = mmap_input_meta_mode(input_context, Path::new(path), prefer_known_len)?;
     let storage = input_context.storage();
-    let (syms, meta, lto, summary_known) = scan_member_retained(storage, path, data)?;
-    let unit = if lto {
+    let scan = scan_member_retained(storage, path, data)?;
+    let unit = if scan.is_lto {
         RawInput::Lto(arena_box(
             storage,
             LtoUnit {
                 name: path,
                 data,
-                syms: summary_known.then_some(syms),
-                meta,
+                syms: scan.summary_known.then_some(scan.symbols),
+                meta: scan.metadata,
                 lazy: true,
             },
         ))
@@ -304,8 +304,8 @@ fn lazy_object_input<'link>(
             MemberUnit {
                 name: path,
                 data,
-                syms,
-                meta,
+                syms: scan.symbols,
+                meta: scan.metadata,
             },
         ))
     };
@@ -522,15 +522,15 @@ fn expand_object<'link>(
     )? {
         Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
         None => {
-            let (symbols, metadata, _, summary_known) = scan_member_retained(storage, path, data)?;
+            let scan = scan_member_retained(storage, path, data)?;
             Ok(RawGroup::One(
                 RawInput::Lto(arena_box(
                     storage,
                     LtoUnit {
                         name: path,
                         data,
-                        syms: summary_known.then_some(symbols),
-                        meta: metadata,
+                        syms: scan.summary_known.then_some(scan.symbols),
+                        meta: scan.metadata,
                         lazy: false,
                     },
                 )),
@@ -577,15 +577,14 @@ fn expand_archive<'link>(
                     )? {
                         Some(object) => RawInput::Object(object),
                         None => {
-                            let (symbols, metadata, _, summary_known) =
-                                scan_member_retained(storage, member.name, member.data)?;
+                            let scan = scan_member_retained(storage, member.name, member.data)?;
                             RawInput::Lto(arena_box(
                                 storage,
                                 LtoUnit {
                                     name: member.name,
                                     data: member.data,
-                                    syms: summary_known.then_some(symbols),
-                                    meta: metadata,
+                                    syms: scan.summary_known.then_some(scan.symbols),
+                                    meta: scan.metadata,
                                     lazy: false,
                                 },
                             ))
@@ -604,16 +603,15 @@ fn expand_archive<'link>(
                     },
                 )));
             }
-            let (symbols, metadata, lto, summary_known) =
-                scan_member_retained(storage, member.name, member.data)?;
-            if lto {
+            let scan = scan_member_retained(storage, member.name, member.data)?;
+            if scan.is_lto {
                 return Ok(RawInput::Lto(arena_box(
                     storage,
                     LtoUnit {
                         name: member.name,
                         data: member.data,
-                        syms: summary_known.then_some(symbols),
-                        meta: metadata,
+                        syms: scan.summary_known.then_some(scan.symbols),
+                        meta: scan.metadata,
                         lazy: true,
                     },
                 )));
@@ -623,8 +621,8 @@ fn expand_archive<'link>(
                 MemberUnit {
                     name: member.name,
                     data: member.data,
-                    syms: symbols,
-                    meta: metadata,
+                    syms: scan.symbols,
+                    meta: scan.metadata,
                 },
             )))
         })

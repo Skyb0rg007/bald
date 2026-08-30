@@ -52,12 +52,12 @@ fn materialize_one<'link>(
                     );
                 }
                 // A declined fat LTO member still links via its machine code.
-                let (syms, meta, _, _) = scan_elf_member(storage, name, data)?;
+                let scan = scan_elf_member(storage, name, data)?;
                 Ok(LoadedFile::Lazy {
                     name,
                     data,
-                    syms,
-                    meta,
+                    syms: scan.symbols,
+                    meta: scan.metadata,
                 })
             } else {
                 Ok(LoadedFile::Eager(parse_object(storage, name, data)?))

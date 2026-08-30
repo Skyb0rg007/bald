@@ -103,33 +103,33 @@ pub fn scan_lazy_symbols<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<Vec<LazySym<'link>>> {
-    Ok(scan_member(storage, name, data)?.0)
+    Ok(scan_member_retained(storage, name, data)?.symbols.to_vec())
 }
 
-/// Archive-member probe: returns the extraction-fixpoint symbol summary,
-/// row-aligned parser-native metadata, and whether the member is LTO input
-/// (bitcode, or ELF carrying `.gnu.lto_*` sections), plus whether an LTO
-/// summary was understood,
-/// discovered in one walk over the section headers. ELF LTO members retain
+/// Archive-member facts discovered in one section-header walk.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MemberScan<'link> {
+    pub symbols: &'link [LazySym<'link>],
+    pub metadata: &'link [GsymMeta],
+    pub is_lto: bool,
+    pub summary_known: bool,
+}
+
+const _: [();
+    std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool)>()] =
+    [(); std::mem::size_of::<MemberScan<'static>>()];
+
+/// Archive-member probe whose immutable summary already has the process
+/// lifetime required by `MemberUnit` and `LtoUnit`. ELF LTO members retain
 /// GCC's real IR summary so archive reachability can be decided before the
-/// plugin is asked to compile them. Raw LLVM bitcode and unknown future LTO
-/// encodings return an unknown summary so the caller can fail closed.
-pub fn scan_member<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-) -> Result<(Vec<LazySym<'link>>, &'link [GsymMeta], bool, bool)> {
-    let (syms, meta, lto, summary_known) = scan_member_retained(storage, name, data)?;
-    Ok((syms.to_vec(), meta, lto, summary_known))
-}
-
-/// Internal archive-member probe whose immutable summary already has the
-/// process lifetime required by `MemberUnit` and `LtoUnit`.
+/// plugin compiles them. Raw LLVM bitcode and unknown future LTO encodings
+/// leave `summary_known` false so the caller can fail closed.
 pub fn scan_member_retained<'link>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
-) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
+) -> Result<MemberScan<'link>> {
     validate_elf64_section_table(name, data)?;
     scan_member_impl(storage, name, data, true)
 }
@@ -141,7 +141,7 @@ pub fn scan_elf_member<'link>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
-) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
+) -> Result<MemberScan<'link>> {
     validate_elf64_section_table(name, data)?;
     scan_member_impl(storage, name, data, false)
 }
@@ -186,7 +186,7 @@ fn scan_member_impl<'link>(
     name: &str,
     data: &'link [u8],
     prefer_lto_symbols: bool,
-) -> Result<(&'link [LazySym<'link>], &'link [GsymMeta], bool, bool)> {
+) -> Result<MemberScan<'link>> {
     let name_hash_keys = storage.name_hash().keys();
     // The summary reads the same tables the parser does, so a 32-bit member
     // is widened here too — and the widened bytes are what a later full
@@ -211,7 +211,12 @@ fn scan_member_impl<'link>(
     };
 
     if is_bitcode(data) {
-        return Ok((&[], &[], true, false));
+        return Ok(MemberScan {
+            symbols: &[],
+            metadata: &[],
+            is_lto: true,
+            summary_known: false,
+        });
     }
     if data.len() < 64 || data[..4] != ELF_MAGIC {
         bail!("{name}: not an ELF object");
@@ -307,7 +312,12 @@ fn scan_member_impl<'link>(
         && let Some(lto_data) = lto_symtab
         && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, lto_data)
     {
-        return Ok((summary.0, summary.1, true, true));
+        return Ok(MemberScan {
+            symbols: summary.0,
+            metadata: summary.1,
+            is_lto: true,
+            summary_known: true,
+        });
     }
 
     let mut syms: &'link [LazySym<'link>] = &[];
@@ -405,7 +415,12 @@ fn scan_member_impl<'link>(
         syms = unsafe { assume_init_prefix(sym_slots, sym_slots.len()) };
         meta = globals;
     }
-    Ok((syms, meta, lto, !lto || !prefer_lto_symbols))
+    Ok(MemberScan {
+        symbols: syms,
+        metadata: meta,
+        is_lto: lto,
+        summary_known: !lto || !prefer_lto_symbols,
+    })
 }
 
 #[cfg(test)]
@@ -476,8 +491,8 @@ mod tests {
     fn accepts_well_formed_empty_global_symbol_table() {
         let storage = LinkStorage::new();
         let data = elf_with_symtab(1, 24, 24);
-        let (symbols, _, _, _) = scan_member_retained(&storage, "valid.o", data).unwrap();
-        assert!(symbols.is_empty());
+        let scan = scan_member_retained(&storage, "valid.o", data).unwrap();
+        assert!(scan.symbols.is_empty());
     }
 
     #[test]
@@ -528,7 +543,7 @@ mod tests {
     fn follows_extended_section_name_index_for_lto_detection() {
         let storage = LinkStorage::new();
         let data = elf_with_extended_shstrndx();
-        let (_, _, lto, _) = scan_member_retained(&storage, "extended.o", data).unwrap();
-        assert!(lto);
+        let scan = scan_member_retained(&storage, "extended.o", data).unwrap();
+        assert!(scan.is_lto);
     }
 }
