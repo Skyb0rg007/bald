@@ -8,14 +8,17 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWriteGroup, OutputSectionId};
 use bald_layout_types::{Layout, Veneer};
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
+use bald_output_build::DebugBlob;
 use bald_output_patch::DigestPartial;
-use bald_output_synthetic::{IpltLayout, NoteLayout, VeneerLayout, write as write_synthetic};
+use bald_output_synthetic::{
+    IpltLayout, NoteLayout, SectionValue, VeneerLayout, write as write_synthetic,
+};
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 
 pub struct ContentRequest<'a, 'link> {
     pub copy: CopyRequest<'a, 'link>,
-    pub debug_blobs: &'a [(OutputSectionId, Vec<u8>)],
+    pub debug_blobs: &'a [DebugBlob],
 }
 
 pub struct CopyRequest<'a, 'link> {
@@ -68,24 +71,25 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             }),
             notes: NoteLayout {
                 outsecs: &layout.sections.outsecs,
-                gnu_property: layout
-                    .metadata
-                    .gnu_property_sec
-                    .map(|section| (section, layout.metadata.gnu_properties.as_slice())),
+                gnu_property: layout.metadata.gnu_property_sec.map(|section| {
+                    SectionValue::new(section, layout.metadata.gnu_properties.as_slice())
+                }),
                 riscv_attributes: layout
                     .metadata
                     .riscv_attributes_sec
-                    .zip(layout.metadata.riscv_attributes.as_deref()),
+                    .zip(layout.metadata.riscv_attributes.as_deref())
+                    .map(|(section, value)| SectionValue::new(section, value)),
                 package: layout
                     .metadata
                     .package_note_sec
-                    .zip(layout.metadata.package_metadata.as_deref()),
+                    .zip(layout.metadata.package_metadata.as_deref())
+                    .map(|(section, value)| SectionValue::new(section, value)),
                 memtag: layout
                     .metadata
                     .memtag_note_sec
-                    .map(|section| (section, layout.metadata.memtag_bits)),
+                    .map(|section| SectionValue::new(section, layout.metadata.memtag_bits)),
                 build_id: layout.metadata.build_id_sec.map(|section| {
-                    (
+                    SectionValue::new(
                         section,
                         layout.metadata.build_id.as_ref().map_or(0, |id| id.len()),
                     )

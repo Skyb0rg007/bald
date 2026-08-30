@@ -8,7 +8,7 @@ use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
-use bald_output_build::align_up;
+use bald_output_build::{DebugBlob, align_up};
 use bald_output_io::copy_bytes;
 
 #[derive(Clone, Copy)]
@@ -28,18 +28,36 @@ pub struct VeneerLayout<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub struct SectionValue<T> {
+    pub section: OutputSectionId,
+    pub value: T,
+}
+
+impl<T> SectionValue<T> {
+    #[inline]
+    pub const fn new(section: OutputSectionId, value: T) -> Self {
+        Self { section, value }
+    }
+}
+
+const _: [(); std::mem::size_of::<Option<(OutputSectionId, u32)>>()] =
+    [(); std::mem::size_of::<Option<SectionValue<u32>>>()];
+const _: [(); std::mem::size_of::<Option<(OutputSectionId, &'static [u8])>>()] =
+    [(); std::mem::size_of::<Option<SectionValue<&'static [u8]>>>()];
+
+#[derive(Clone, Copy)]
 pub struct NoteLayout<'a> {
     pub outsecs: &'a [OutputSection],
-    pub gnu_property: Option<(OutputSectionId, &'a [GnuProperty])>,
-    pub riscv_attributes: Option<(OutputSectionId, &'a [u8])>,
-    pub package: Option<(OutputSectionId, &'a str)>,
-    pub memtag: Option<(OutputSectionId, u32)>,
-    pub build_id: Option<(OutputSectionId, usize)>,
+    pub gnu_property: Option<SectionValue<&'a [GnuProperty]>>,
+    pub riscv_attributes: Option<SectionValue<&'a [u8]>>,
+    pub package: Option<SectionValue<&'a str>>,
+    pub memtag: Option<SectionValue<u32>>,
+    pub build_id: Option<SectionValue<usize>>,
 }
 
 pub fn write(
     out: &mut [u8],
-    debug_blobs: &[(OutputSectionId, Vec<u8>)],
+    debug_blobs: &[DebugBlob],
     outsecs: &[OutputSection],
     iplt: Option<IpltLayout<'_>>,
     veneers: VeneerLayout<'_>,
@@ -54,17 +72,13 @@ pub fn write(
     Ok(())
 }
 
-fn write_debug_blobs(
-    out: &mut [u8],
-    outsecs: &[OutputSection],
-    debug_blobs: &[(OutputSectionId, Vec<u8>)],
-) {
+fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[DebugBlob]) {
     // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
-    for (idx, blob) in debug_blobs {
-        let off = outsecs[idx.index()].offset as usize;
-        copy_bytes(&mut out[off..off + blob.len()], blob);
+    for blob in debug_blobs {
+        let off = outsecs[blob.section.index()].offset as usize;
+        copy_bytes(&mut out[off..off + blob.bytes.len()], &blob.bytes);
     }
 }
 
@@ -196,28 +210,29 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
 
 fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     // --- Merged .note.gnu.property contents.
-    if let Some((gp, properties)) = layout.gnu_property {
-        let o = layout.outsecs[gp.index()].offset as usize;
+    if let Some(properties) = layout.gnu_property {
+        let o = layout.outsecs[properties.section.index()].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, properties.len() as u32 * 16); // descsz
+        write32(out, o + 4, properties.value.len() as u32 * 16); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (i, property) in properties.iter().enumerate() {
+        for (i, property) in properties.value.iter().enumerate() {
             let p = o + 16 + i * 16;
             write32(out, p, property.kind);
             write32(out, p + 4, 4); // pr_datasz
             write32(out, p + 8, property.value); // + 4 bytes of pad to 8
         }
     }
-    if let Some((sec, attributes)) = layout.riscv_attributes {
-        let offset = layout.outsecs[sec.index()].offset as usize;
-        out[offset..offset + attributes.len()].copy_from_slice(attributes);
+    if let Some(attributes) = layout.riscv_attributes {
+        let offset = layout.outsecs[attributes.section.index()].offset as usize;
+        out[offset..offset + attributes.value.len()].copy_from_slice(attributes.value);
     }
 
     // --- Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
-    if let Some((pn, json)) = layout.package {
-        let o = layout.outsecs[pn.index()].offset as usize;
+    if let Some(package) = layout.package {
+        let o = layout.outsecs[package.section.index()].offset as usize;
+        let json = package.value;
         write32(out, o, 4); // namesz "FDO\0"
         // ld rounds the descriptor size up to the note's 4-byte padding
         // rather than reporting the string's own length; readers take
@@ -230,20 +245,20 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
 
     // --- Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
-    if let Some((mt, memtag_bits)) = layout.memtag {
-        let o = layout.outsecs[mt.index()].offset as usize;
+    if let Some(memtag) = layout.memtag {
+        let o = layout.outsecs[memtag.section.index()].offset as usize;
         write32(out, o, 8); // namesz "Android\0"
         write32(out, o + 4, 4); // descsz
         write32(out, o + 8, NT_ANDROID_TYPE_MEMTAG);
         out[o + 12..o + 20].copy_from_slice(b"Android\0");
-        write32(out, o + 20, memtag_bits);
+        write32(out, o + 20, memtag.value);
     }
 
     // --- Build-ID note header (descriptor filled after the file is complete).
-    if let Some((bi, len)) = layout.build_id {
-        let o = layout.outsecs[bi.index()].offset as usize;
+    if let Some(build_id) = layout.build_id {
+        let o = layout.outsecs[build_id.section.index()].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, len as u32); // descsz
+        write32(out, o + 4, build_id.value as u32); // descsz
         write32(out, o + 8, NT_GNU_BUILD_ID); // type
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
     }

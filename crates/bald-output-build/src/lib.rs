@@ -30,6 +30,15 @@ use bald_resolve_types::Resolution;
 /// deterministic — the whole link stays byte-identical across runs.
 const DEBUG_COMPRESS_LEVEL: u8 = 6;
 
+/// Compressed contents and the output section that owns them.
+pub struct DebugBlob {
+    pub section: OutputSectionId,
+    pub bytes: Vec<u8>,
+}
+
+const _: [(); std::mem::size_of::<(OutputSectionId, Vec<u8>)>()] =
+    [(); std::mem::size_of::<DebugBlob>()];
+
 /// Compress job-assembled `.debug_*` output sections into ELF
 /// `SHF_COMPRESSED` blobs. Runs after `compute` and before `write`; the caller
 /// commits the resulting section geometry with [`apply_compressed_sections`].
@@ -64,7 +73,7 @@ pub fn compress_sections<'link>(
     layout: CompressionLayout<'_, 'link>,
     debug: bald_args_elf::DebugCompress,
     rules: &[(bald_version_script::Pattern, bald_args_elf::DebugCompress)],
-) -> Result<Vec<(OutputSectionId, Vec<u8>)>> {
+) -> Result<Vec<DebugBlob>> {
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
     // including with `none`, which is how a build compresses everything but
@@ -103,7 +112,7 @@ pub fn compress_sections<'link>(
     // the merge path below to assemble their bytes.
     let merge_targets: std::collections::HashSet<OutputSectionId> =
         layout.relocation.merge.iter().map(|fm| fm.outsec).collect();
-    let mut blobs: Vec<(OutputSectionId, Vec<u8>)> = Vec::new();
+    let mut blobs = Vec::new();
     // Phase 1: assemble each candidate's relocated content and deflate it.
     // Purely an immutable read of `layout`.
     for (idx, osec) in layout.relocation.outsecs.iter().enumerate() {
@@ -260,14 +269,17 @@ pub fn compress_sections<'link>(
         // GNU ld's rule: keep it only if it shrank. A section that would grow
         // stays raw (no flag), so its normal copy jobs still run in `write`.
         if u64::try_from(blob.len()).expect("buffer length fits u64") < osec.size {
-            blobs.push((output_section, blob));
+            blobs.push(DebugBlob {
+                section: output_section,
+                bytes: blob,
+            });
         }
     }
     Ok(blobs)
 }
 
 pub fn apply_compressed_sections(
-    blobs: &[(OutputSectionId, Vec<u8>)],
+    blobs: &[DebugBlob],
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
     file_data_end: &mut u64,
@@ -276,12 +288,12 @@ pub fn apply_compressed_sections(
         return Ok(());
     }
     // Phase 2: rewrite the compressed sections' geometry.
-    for (idx, blob) in blobs {
+    for blob in blobs {
         let osec = outsecs
-            .get_mut(idx.index())
+            .get_mut(blob.section.index())
             .context("internal error: compressed blob references missing output section")?;
         osec.flags |= SHF_COMPRESSED;
-        osec.size = u64::try_from(blob.len()).expect("buffer length fits u64");
+        osec.size = u64::try_from(blob.bytes.len()).expect("buffer length fits u64");
     }
     // Phase 3: re-flow the non-alloc file-offset suffix, mirroring the layout
     // pass. The first non-alloc section's offset is unchanged (nothing before

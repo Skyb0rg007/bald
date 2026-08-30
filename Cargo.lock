@@ -2292,6 +2292,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply",
  "bald-output-apply-types",
+ "bald-output-build",
  "bald-output-code-fill",
  "bald-output-io",
  "bald-output-patch",

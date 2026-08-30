@@ -15,7 +15,7 @@ use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
-use bald_output_build::align_up;
+use bald_output_build::{DebugBlob, align_up};
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;
@@ -185,7 +185,7 @@ pub struct WriteRequest<'a, 'link> {
     /// output-section index. Empty unless --compress-debug-sections=zlib. The
     /// matching sections carry SHF_COMPRESSED in `layout` (sized to the blob),
     /// and `build_jobs` skips them, so nothing else writes those bytes.
-    pub debug_blobs: &'a [(OutputSectionId, Vec<u8>)],
+    pub debug_blobs: &'a [DebugBlob],
     pub prepared_output: Option<LayoutPrepopulate>,
 }
 
@@ -264,7 +264,7 @@ struct ContentWritePlan<'a> {
     jobs: &'a [Job],
     spans: &'a [JobSpan],
     job_gaps: &'a [JobGap],
-    debug_blobs: &'a [(OutputSectionId, Vec<u8>)],
+    debug_blobs: &'a [DebugBlob],
 }
 
 struct TailWritePlan<'a, 'link> {
