@@ -274,17 +274,13 @@ impl<'a> MergeStringData<'a> {
     #[inline]
     fn first_nul_from(self, start: usize) -> usize {
         debug_assert!(start < self.0.len());
-        let base = self.0.as_ptr();
-        // SAFETY: construction proved that the final byte is NUL. Starting in
-        // bounds therefore guarantees this walk reaches a sentinel before the
-        // allocation ends.
-        unsafe {
-            let mut cursor = base.add(start);
-            while *cursor != 0 {
-                cursor = cursor.add(1);
-            }
-            cursor.offset_from(base) as usize
-        }
+        // Keep the sentinel proof in this capability while allowing rustc's
+        // optimized slice search to scan the tail. A byte-at-a-time pointer
+        // walk here costs millions of instructions on merge-heavy links.
+        let relative = self.0[start..].iter().position(|&byte| byte == 0);
+        // SAFETY: construction proved that the final byte is NUL. Since
+        // `start` is in bounds, this suffix necessarily contains a sentinel.
+        start + unsafe { relative.unwrap_unchecked() }
     }
 }
 
