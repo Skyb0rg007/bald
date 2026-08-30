@@ -1215,10 +1215,13 @@ mod placement_target_tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn grouping_adds_at_most_two_words_to_the_flat_layout() {
-        // The predecessor's 71 flat fields occupied 2,040 bytes. Keeping the
-        // group-boundary padding to two words prevents this organizational
-        // change from turning into a materially larger per-link object.
-        const FLAT_LAYOUT_SIZE: usize = 2_040;
+        // The predecessor's 71 flat fields occupied 2,040 bytes. Link-warning
+        // collection later added one Vec to both the logical flat layout and
+        // SectionLayout; spell that addition out so this guard measures only
+        // the padding introduced by grouping, not subsequent phase state.
+        const ORIGINAL_FLAT_LAYOUT_SIZE: usize = 2_040;
+        const FLAT_LAYOUT_SIZE: usize =
+            ORIGINAL_FLAT_LAYOUT_SIZE + std::mem::size_of::<Vec<LinkWarning<'static>>>();
         assert!(
             std::mem::size_of::<Layout<'static>>()
                 <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()
