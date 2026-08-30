@@ -6,7 +6,10 @@ use rustc_hash::FxHashSet;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
-use bald_layout_options::{Options, Tuning};
+use bald_layout_options::{
+    DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
+    TargetOptions, Tuning,
+};
 
 pub struct LinkOptionsInputs<'a> {
     pub tuning: Tuning,
@@ -109,53 +112,49 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // object using a GNU extension makes the output claim it, so a reader can
     // decode the STB_/STT_ values that extension uses.
     let gnu_osabi = files.iter().any(|f| f.gnu_osabi);
-    let opts = Options {
+    let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         arch,
         e_flags,
         gnu_osabi,
+        page_size: args
+            .elf
+            .max_page_size
+            .unwrap_or_else(|| arch.default_max_page_size()),
+        relax: args.elf.relax,
+        relax_gp: args.elf.relax_gp,
+    };
+    let image = ImageOptions {
         entry: &args.common.entry,
-        interp: &args.elf.dynamic_linker,
         pie: args.elf.pie,
         execstack: args.elf.execstack,
         build_id: args.elf.build_id.as_ref(),
         package_metadata: args.elf.package_metadata.as_deref(),
-        retain_symbols: args.elf.retain_symbols.as_deref(),
         no_section_headers: args.elf.no_section_headers,
-        // The tags carry a colon-separated list, which is how the loader
-        // reads several audit libraries out of one entry.
-        audit: (!args.elf.audit.is_empty()).then(|| args.elf.audit.join(":")),
-        depaudit: (!args.elf.depaudit.is_empty()).then(|| args.elf.depaudit.join(":")),
-        filter: &args.elf.filter,
-        auxiliary: &args.elf.auxiliary,
+        magic: args.elf.magic,
+        rosegment: args.elf.rosegment,
+        spare_program_headers: args.elf.spare_program_headers,
+        memtag_mode: args.elf.memtag_mode,
+        memtag_heap: args.elf.memtag_heap,
+        memtag_stack: args.elf.memtag_stack,
+        execute_only: args.elf.execute_only,
+        stack_size: args.elf.z_flags.stack_size,
+        shared: args.common.shared,
+        incremental: args.elf.incremental && !args.common.relocatable,
+        relocatable: args.common.relocatable,
+        image_base: args.common.image_base,
+        check_sections: args.elf.check_sections,
+    };
+    let sections = SectionOptions {
         section_order: args.elf.section_order,
         unique: args
             .elf
             .unique
             .as_deref()
             .map(bald_version_script::Pattern::parse),
-        symbol_order: &args.elf.symbol_order,
-        warn_symbol_ordering: args.elf.warn_symbol_ordering,
-        memtag_mode: args.elf.memtag_mode,
-        memtag_heap: args.elf.memtag_heap,
-        memtag_stack: args.elf.memtag_stack,
-        android_relr_tags: args.elf.android_relr_tags,
-        gnu_unique: args.elf.gnu_unique,
-        execute_only: args.elf.execute_only,
         call_graph_profile_sort: args.elf.call_graph_profile_sort,
         call_graph_order: &args.elf.call_graph_order,
         print_symbol_order: args.elf.print_symbol_order.as_deref(),
-        magic: args.elf.magic,
-        rosegment: args.elf.rosegment,
-        spare_program_headers: args.elf.spare_program_headers,
-        orphan_handling: args.elf.orphan_handling,
-        dt_flags_1: args.elf.z_flags.dt_flags_1,
-        dt_flags: args.elf.z_flags.dt_flags,
-        stack_size: args.elf.z_flags.stack_size,
-        relro: args.elf.relro,
-        now: args.elf.now,
-        pack_relative_relocs: args.elf.pack_relative_relocs,
-        hash_style: args.elf.hash_style,
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
         compress_debug: if args.common.relocatable || args.elf.incremental {
@@ -172,7 +171,23 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .map(|(glob, scheme)| (bald_version_script::Pattern::parse(glob), *scheme))
                 .collect()
         },
-        shared: args.common.shared,
+        strip_debug: args.common.strip_debug || args.common.strip_all,
+        strip_all: args.common.strip_all,
+        discard_locals: args.common.discard_locals,
+        gc_sections: args.elf.gc_sections && !args.common.relocatable,
+        unique_orphans: args.elf.unique_orphans,
+        emit_relocs: args.elf.emit_relocs,
+        eh_frame_hdr: args.elf.eh_frame_hdr,
+    };
+    let dynamic = DynamicOptions {
+        interp: &args.elf.dynamic_linker,
+        android_relr_tags: args.elf.android_relr_tags,
+        dt_flags_1: args.elf.z_flags.dt_flags_1,
+        dt_flags: args.elf.z_flags.dt_flags,
+        relro: args.elf.relro,
+        now: args.elf.now,
+        pack_relative_relocs: args.elf.pack_relative_relocs,
+        hash_style: args.elf.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
         positional_input_order: !has_lto,
@@ -182,43 +197,49 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         soname: args.common.soname.as_deref(),
         export_dynamic: args.elf.export_dynamic,
         rpath,
-        version_script: args.elf.version_script.as_ref(),
-        dynamic_list: args.elf.dynamic_list.as_ref(),
-        dynamic_list_symbolic: args.elf.dynamic_list_symbolic,
-        dynamic_data: args.elf.dynamic_data,
-        no_undefined_version: args.elf.no_undefined_version,
+        // The tags carry a colon-separated list, which is how the loader
+        // reads several audit libraries out of one entry.
+        audit: (!args.elf.audit.is_empty()).then(|| args.elf.audit.join(":")),
+        depaudit: (!args.elf.depaudit.is_empty()).then(|| args.elf.depaudit.join(":")),
+        filter: &args.elf.filter,
+        auxiliary: &args.elf.auxiliary,
         spare_dynamic_tags: args.elf.spare_dynamic_tags,
-        section_start: &args.elf.section_start,
-        eh_frame_hdr: args.elf.eh_frame_hdr,
         output_basename: args
             .common
             .output
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("a.out"),
-        strip_debug: args.common.strip_debug || args.common.strip_all,
-        strip_all: args.common.strip_all,
-        discard_locals: args.common.discard_locals,
-        gc_sections: args.elf.gc_sections && !args.common.relocatable,
-        incremental: args.elf.incremental && !args.common.relocatable,
-        bsymbolic: args.elf.bsymbolic,
-        exclude_libs: &args.elf.exclude_libs,
-        excluded_lto_symbols,
         init: args.common.init.as_deref(),
         fini: args.elf.fini.as_deref(),
-        page_size: args
-            .elf
-            .max_page_size
-            .unwrap_or_else(|| arch.default_max_page_size()),
-        relocatable: args.common.relocatable,
-        image_base: args.common.image_base,
-        script: args.elf.script_sections.as_deref(),
+    };
+    let symbols = SymbolOptions {
+        retain_symbols: args.elf.retain_symbols.as_deref(),
+        symbol_order: &args.elf.symbol_order,
+        warn_symbol_ordering: args.elf.warn_symbol_ordering,
+        gnu_unique: args.elf.gnu_unique,
+        version_script: args.elf.version_script.as_ref(),
+        dynamic_list: args.elf.dynamic_list.as_ref(),
+        dynamic_list_symbolic: args.elf.dynamic_list_symbolic,
+        dynamic_data: args.elf.dynamic_data,
+        no_undefined_version: args.elf.no_undefined_version,
+        bsymbolic: args.elf.bsymbolic,
+        excluded_lto_symbols,
+        exclude_libs: &args.elf.exclude_libs,
+    };
+    let script = ScriptOptions {
+        orphan_handling: args.elf.orphan_handling,
+        section_start: &args.elf.section_start,
+        sections: args.elf.script_sections.as_deref(),
         force_common: args.elf.force_common,
-        unique_orphans: args.elf.unique_orphans,
-        relax: args.elf.relax,
-        relax_gp: args.elf.relax_gp,
-        check_sections: args.elf.check_sections,
-        emit_relocs: args.elf.emit_relocs,
+    };
+    let opts = Options {
+        target,
+        image,
+        sections,
+        dynamic,
+        symbols,
+        script,
     };
     Ok(opts)
 }
