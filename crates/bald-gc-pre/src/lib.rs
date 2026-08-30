@@ -108,7 +108,7 @@ pub fn script_keep_roots(
 /// idempotent no-op mark.
 pub struct GcPre<'link> {
     /// Per file: flat edge words + per-section offsets (len sections+1).
-    pub per_file: Vec<(&'link [GcEdge], &'link [u32])>,
+    pub per_file: Vec<GcFileEdges<'link>>,
     /// Per file: bitmap over symbol indices of globals any edge references.
     /// The target table resolves ONLY these — computing the three-load
     /// resolution chain for every symbol cost more chain-walks than the
@@ -176,6 +176,61 @@ impl<'link> GcPipeline<'link> {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GcEdge(u64);
+
+/// A validated per-file compressed graph. Construction proves that offsets
+/// cover every input section, are monotone, end at the edge-table length, and
+/// that every local edge names a section in this file. Consumers can carry
+/// this capability instead of repeatedly coupling two unrelated slices.
+#[derive(Clone, Copy)]
+pub struct GcFileEdges<'link> {
+    edges: &'link [GcEdge],
+    offsets: &'link [u32],
+}
+
+impl<'link> GcFileEdges<'link> {
+    fn validated(
+        edges: &'link [GcEdge],
+        offsets: &'link [u32],
+        section_count: usize,
+    ) -> Option<Self> {
+        if offsets.len() != section_count + 1
+            || offsets.first().copied()? != 0
+            || offsets.last().copied()? as usize != edges.len()
+            || offsets.windows(2).any(|pair| pair[0] > pair[1])
+            || edges.iter().any(|&edge| {
+                matches!(edge.target(), GcEdgeTarget::Local(section) if section.index() >= section_count)
+            })
+        {
+            return None;
+        }
+        Some(Self { edges, offsets })
+    }
+
+    fn built(edges: &'link [GcEdge], offsets: &'link [u32], section_count: usize) -> Self {
+        debug_assert_eq!(offsets.len(), section_count + 1);
+        debug_assert_eq!(offsets.first(), Some(&0));
+        debug_assert_eq!(
+            offsets.last().copied().map(|n| n as usize),
+            Some(edges.len())
+        );
+        Self { edges, offsets }
+    }
+
+    #[inline]
+    pub fn edges(self) -> &'link [GcEdge] {
+        self.edges
+    }
+
+    #[inline]
+    pub fn offsets(self) -> &'link [u32] {
+        self.offsets
+    }
+
+    #[inline]
+    pub fn section_count(self) -> usize {
+        self.offsets.len() - 1
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GcEdgeTarget {
@@ -378,6 +433,160 @@ fn extract_merge_refs(edges: &[GcEdge], offsets: &[u32]) -> Vec<MergeRef> {
     refs
 }
 
+/// Cursor-only writer for a preallocated edge table. The allocation is sized
+/// from the parser's relocation count, and callers can only append: the one
+/// initialized-prefix proof therefore lives here instead of at every emit
+/// site.
+struct EdgeWriter<'a> {
+    edges: &'a mut [GcEdge],
+    initialized: usize,
+}
+
+impl<'a> EdgeWriter<'a> {
+    fn new(edges: &'a mut [GcEdge]) -> Self {
+        Self {
+            edges,
+            initialized: 0,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.initialized
+    }
+
+    #[inline]
+    fn push(&mut self, edge: GcEdge) {
+        debug_assert!(self.initialized < self.edges.len());
+        // SAFETY: the parser's `alloc_rela_count` reserves one slot for every
+        // relocation this pass can emit; this cursor advances exactly once
+        // per emitted edge and never exposes the uninitialized suffix.
+        unsafe { *self.edges.get_unchecked_mut(self.initialized) = edge };
+        self.initialized += 1;
+    }
+}
+
+/// Sequential writer for the section-offset table. It owns the section
+/// cursor, so call sites cannot accidentally publish offsets out of order.
+struct OffsetWriter<'a> {
+    offsets: &'a mut [u32],
+    next: usize,
+}
+
+impl<'a> OffsetWriter<'a> {
+    fn new(offsets: &'a mut [u32], section_count: usize) -> Self {
+        assert_eq!(offsets.len(), section_count + 1);
+        Self { offsets, next: 0 }
+    }
+
+    #[inline]
+    fn begin_section(&mut self, edge_count: usize) {
+        debug_assert!(self.next + 1 < self.offsets.len());
+        // SAFETY: `next` begins at zero, advances once per input section, and
+        // construction reserves one additional sentinel entry.
+        unsafe { *self.offsets.get_unchecked_mut(self.next) = edge_count as u32 };
+        self.next += 1;
+    }
+
+    fn finish(self, edge_count: usize) {
+        debug_assert_eq!(self.next + 1, self.offsets.len());
+        // SAFETY: the sequential section walk consumed every non-sentinel
+        // slot, leaving exactly `next` for the terminal edge count.
+        unsafe { *self.offsets.get_unchecked_mut(self.next) = edge_count as u32 };
+    }
+}
+
+/// Bitset whose logical bit capacity was checked once at construction.
+struct PackedBitmapMut<'a> {
+    words: &'a mut [u64],
+    bit_count: usize,
+}
+
+impl<'a> PackedBitmapMut<'a> {
+    fn new(words: &'a mut [u64], bit_count: usize) -> Self {
+        assert_eq!(words.len(), bit_count.div_ceil(64));
+        Self { words, bit_count }
+    }
+
+    #[inline]
+    fn mark(&mut self, bit: usize) {
+        debug_assert!(bit < self.bit_count);
+        // SAFETY: every bit comes from a validated section/symbol index and
+        // construction checked that the packed allocation covers them all.
+        let word = unsafe { self.words.get_unchecked_mut(bit / 64) };
+        *word |= 1u64 << (bit % 64);
+    }
+}
+
+/// Per-section direct-mapped edge deduplicator. The stamp is the capability
+/// proving that a `MaybeUninit` key was written for the current section.
+struct EdgeFilter {
+    keys: [std::mem::MaybeUninit<GcEdge>; 32],
+    stamps: [usize; 32],
+}
+
+/// Coupled referenced-bit and prefix-rank slices. Their relative lengths are
+/// fixed when rank construction completes (and validated by cache decoding),
+/// so the per-symbol hot path can load both words without rechecking them.
+#[derive(Clone, Copy)]
+struct DenseRanks<'a> {
+    referenced: &'a [u64],
+    rank: &'a [u32],
+}
+
+impl<'a> DenseRanks<'a> {
+    #[inline]
+    fn new(referenced: &'a [u64], rank: &'a [u32]) -> Self {
+        debug_assert_eq!(rank.len(), referenced.len() + 1);
+        Self { referenced, rank }
+    }
+
+    #[inline]
+    fn word(self, symbol: usize) -> (u32, u64) {
+        let word = symbol / 64;
+        debug_assert!(word < self.referenced.len());
+        // SAFETY: the coupled slices cover the same symbol table and every
+        // caller validates `symbol` against that table before constructing an
+        // edge or asking for an FDE target.
+        unsafe {
+            (
+                *self.rank.get_unchecked(word),
+                *self.referenced.get_unchecked(word),
+            )
+        }
+    }
+
+    #[inline]
+    fn index(self, symbol: usize) -> u32 {
+        let (base, bits) = self.word(symbol);
+        base + (bits & ((1u64 << (symbol % 64)) - 1)).count_ones()
+    }
+}
+
+impl EdgeFilter {
+    fn new() -> Self {
+        Self {
+            keys: [std::mem::MaybeUninit::uninit(); 32],
+            stamps: [usize::MAX; 32],
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, section: usize, edge: GcEdge) -> bool {
+        let slot = (edge.word().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
+        if self.stamps[slot] == section {
+            // SAFETY: a slot receives the current section stamp only after
+            // its key is initialized below.
+            if unsafe { *self.keys[slot].assume_init_ref() } == edge {
+                return false;
+            }
+        }
+        self.keys[slot].write(edge);
+        self.stamps[slot] = section;
+        true
+    }
+}
+
 /// Build the per-word rank table and rewrite raw global-symbol edge indices
 /// to their dense ranks. Generic x86-64 does not include POPCNT, so
 /// `count_ones` expands to a software sequence; dispatch the whole loop once
@@ -414,14 +623,12 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
         acc += _popcnt64(bits as i64) as u32;
     }
     rank[referenced.len()] = acc;
+    let dense = DenseRanks::new(referenced, rank);
     for edge in edges {
         if let Some(s) = edge.global_index() {
-            let word = s / 64;
-            // Global edges are created only after validating `s` against the
-            // symbol table; both packed tables cover that complete table.
-            let below = unsafe { *referenced.get_unchecked(word) } & ((1u64 << (s % 64)) - 1);
-            let dense = unsafe { *rank.get_unchecked(word) } + _popcnt64(below as i64) as u32;
-            *edge = GcEdge::global_dense(dense);
+            let (base, bits) = dense.word(s);
+            let below = bits & ((1u64 << (s % 64)) - 1);
+            *edge = GcEdge::global_dense(base + _popcnt64(below as i64) as u32);
         }
     }
 }
@@ -445,7 +652,7 @@ fn precompute_impl<'link>(
     // serves its whole precompute from the cache mmap; misses compute as
     // before and register their tables for the teardown rewrite.
     struct FilePre<'link> {
-        edges: (&'link [GcEdge], &'link [u32]),
+        edges: GcFileEdges<'link>,
         referenced: &'link [u64],
         rank: &'link [u32],
         /// Flat FDE stream: `[func_sym, n_lsda, lsda_sym * n]*`.
@@ -461,19 +668,13 @@ fn precompute_impl<'link>(
         let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
         // The cache file is input, not a soundness boundary. Validate the
         // indices later consumed through GC's invariant-backed hot paths.
-        if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
-            || gc_edges(p.edges).iter().any(|&edge| {
-                matches!(edge.target(), GcEdgeTarget::Local(section) if section.index() >= obj.sections.len())
-            })
-            || p.offsets.last().copied()? as usize != p.edges.len()
-            || p.offsets.windows(2).any(|w| w[0] > w[1])
-        {
+        if p.pinned.iter().any(|&s| s as usize >= obj.sections.len()) {
             return None;
         }
-        let edges = gc_edges(p.edges);
-        let merge_refs = extract_merge_refs(edges, p.offsets);
+        let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
+        let merge_refs = extract_merge_refs(edges.edges(), edges.offsets());
         Some(FilePre {
-            edges: (edges, p.offsets),
+            edges,
             referenced: p.referenced,
             rank: p.rank,
             fdes: p.fdes,
@@ -489,8 +690,8 @@ fn precompute_impl<'link>(
                     cache_session,
                     obj.cache_record,
                     GcPreParts {
-                        edges: edge_words(fp.edges.0),
-                        offsets: fp.edges.1,
+                        edges: edge_words(fp.edges.edges()),
+                        offsets: fp.edges.offsets(),
                         referenced: fp.referenced,
                         rank: fp.rank,
                         pinned: fp.pinned,
@@ -505,239 +706,220 @@ fn precompute_impl<'link>(
             let referenced = arena_slice_zeroed::<u64>(storage, obj.symbols.len().div_ceil(64));
             let total = obj.alloc_rela_count;
             let edges = arena_slice_zeroed::<GcEdge>(storage, total);
-            let mut n = 0usize;
             let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
             let collectable = arena_slice_zeroed::<u64>(storage, nsec.div_ceil(64));
-            let mut filt_keys = [std::mem::MaybeUninit::<GcEdge>::uninit(); 32];
-            let mut filt_stamps = [usize::MAX; 32];
-            for (si, shdr) in obj.sections.iter().enumerate() {
-                // `offsets` has one entry per section plus its final sentinel.
-                unsafe { *offsets.get_unchecked_mut(si) = n as u32 };
-                // Only SHF_ALLOC sections participate in the mark: roots are
-                // alloc-gated, and the sweep only ever discards alloc
-                // sections. Test the flag before touching the section-name
-                // table; debug-heavy links otherwise rebuild a name slice for
-                // every non-alloc section merely to skip it below.
-                if shdr.sh_flags & SHF_ALLOC == 0 {
-                    continue;
-                }
-                let name = obj.section_name(shdr);
-                if is_pinned(name, shdr) {
-                    pinned.push(si as u32);
-                }
-                let is_eh_frame = name == b".eh_frame" || name.starts_with(b".eh_frame.");
-                if shdr.sh_flags & SHF_MERGE == 0 && !is_eh_frame {
-                    // `si` came from the section slice used to size this
-                    // packed bitmap.
-                    let word = unsafe { collectable.get_unchecked_mut(si / 64) };
-                    *word |= 1u64 << (si % 64);
-                }
-                if is_eh_frame {
-                    // FDE structure: no ordinary reachability edges (the
-                    // fixpoint applies FDE edges conditionally), just the
-                    // parsed skeleton. Local merge-root records below share
-                    // this edge slice only so the persistent cache retains
-                    // them; their container mark is harmless because merge
-                    // sections are never swept as whole sections.
-                    let data = obj.section_bytes(si)?;
-                    let relas = obj.relas_for(si)?;
-                    // Fragment GC used to revisit every unwind relocation
-                    // after layout. Preserve its local merge roots while this
-                    // already-required FDE parse has the stream hot. Like the
-                    // old scan, this is deliberately conservative over every
-                    // input FDE; dead-FDE filtering happens independently in
-                    // the unwind rebuilder.
-                    for rela in relas {
-                        let sym_idx = rela.sym() as usize;
-                        if sym_idx >= obj.first_global {
-                            continue;
-                        }
-                        let Some(sym) = obj.symbols.get(sym_idx) else {
-                            continue;
-                        };
-                        let Some(target_section) =
-                            obj.sym_real_shndx(sym_idx).map(SectionId::from_u32)
-                        else {
-                            continue;
-                        };
-                        if obj.sections[target_section.index()].sh_flags & SHF_MERGE == 0 {
-                            continue;
-                        }
-                        let off = if sym.sym_type() == STT_SECTION {
-                            sym.st_value as i128 + rela.r_addend as i128
-                        } else {
-                            sym.st_value as i128
-                        };
-                        let Some(offset) = MergeOffset::from_relocation(off) else {
-                            continue;
-                        };
-                        let edge = GcEdge::merge(target_section, offset);
-                        merge_refs.push(MergeRef {
-                            source: SectionId::from_usize_unchecked(si),
-                            target_section,
-                            offset: offset.get(),
-                        });
-                        // Keep the metadata in the cached edge table too.
-                        // `edges` reserves one slot per allocated relocation,
-                        // and this loop emits at most one for each of them.
-                        unsafe { *edges.get_unchecked_mut(n) = edge };
-                        n += 1;
-                    }
-                    for entry in bald_eh_frame_read::records(data) {
-                        let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
-                            break;
-                        };
-                        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
-                            break;
-                        }
-                        let pos = record.offset();
-                        let end = record.end();
-                        if record.is_cie() {
-                            // A CIE. Its only relocation is the personality
-                            // routine, reached through a `DW.ref.*` pointer in
-                            // a section of its own that nothing else names, so
-                            // without an edge here collection takes that
-                            // section while the CIE pointing at it survives —
-                            // and the first throw walks into a dead address.
-                            // One section per link, needed whenever anything
-                            // can throw, so the edge is unconditional, which
-                            // is what GNU ld's collected output keeps too.
-                            let lo = relas.partition_point(|r| (r.r_offset as usize) < pos);
-                            let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
-                            for r in &relas[lo..hi] {
-                                let sym = r.sym() as usize;
-                                if sym >= obj.symbols.len() {
-                                    continue;
-                                }
-                                // The personality pointer is a weak global
-                                // defined in the same object that names it, so
-                                // marking it referenced is not enough — that
-                                // records a use, not a root. Pin the section
-                                // holding it, and record the reference too so
-                                // a definition elsewhere is still kept.
-                                if sym >= obj.first_global {
-                                    let word = unsafe { referenced.get_unchecked_mut(sym / 64) };
-                                    *word |= 1u64 << (sym % 64);
-                                }
-                                let target = obj.sym_shndx(sym);
-                                if target != 0 && (target as usize) < obj.sections.len() {
-                                    pinned.push(target);
-                                }
-                            }
-                        }
-                        if record.is_fde() {
-                            let lo = relas.partition_point(|r| (r.r_offset as usize) < pos);
-                            let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
-                            let frelas = &relas[lo..hi];
-                            if let Some(first) = frelas.first() {
-                                fdes.push(first.sym());
-                                fdes.push((frelas.len() - 1) as u32);
-                                for r in &frelas[1..] {
-                                    fdes.push(r.sym());
-                                }
-                                for r in frelas {
-                                    let si = r.sym() as usize;
-                                    if si < obj.symbols.len() && si >= obj.first_global {
-                                        // The symbol-table check also bounds
-                                        // its packed referenced bitmap.
-                                        let word = unsafe { referenced.get_unchecked_mut(si / 64) };
-                                        *word |= 1u64 << (si % 64);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    continue;
-                }
-                // Debug-section relocs (.debug_info -> functions) can never
-                // fire as edges — a non-alloc section is never a root and no
-                // alloc section's code references one — so a -g link skipped
-                // the bulk of its relocations before the name lookup above.
-                let relas = obj.relas_for(si)?;
-                if relas.is_empty() {
-                    continue;
-                }
-                // Direct-mapped dedup filter, logically reset per section by
-                // a section-index stamp. A target referenced by two sections
-                // must appear in BOTH lists — either section may be the one
-                // that turns live. Stamps avoid clearing all 32 keys for a
-                // section carrying only a handful of relocations. One
-                // hash + stamp/key compare + stores per relocation replaces the old
-                // 16-entry window scan (up to 16 compares each), and it
-                // catches far-apart repeats the window missed; a collision
-                // only lets a duplicate through, which costs the drain an
-                // idempotent no-op mark.
-                for rela in relas {
-                    let sym_idx = rela.sym() as usize;
-                    if obj.symbols.get(sym_idx).is_none() {
+            let n = {
+                let mut offset_writer = OffsetWriter::new(offsets, nsec);
+                let mut referenced_bits = PackedBitmapMut::new(referenced, obj.symbols.len());
+                let mut edge_writer = EdgeWriter::new(edges);
+                let mut collectable_bits = PackedBitmapMut::new(collectable, nsec);
+                let mut filter = EdgeFilter::new();
+                for (si, shdr) in obj.sections.iter().enumerate() {
+                    offset_writer.begin_section(edge_writer.len());
+                    // Only SHF_ALLOC sections participate in the mark: roots are
+                    // alloc-gated, and the sweep only ever discards alloc
+                    // sections. Test the flag before touching the section-name
+                    // table; debug-heavy links otherwise rebuild a name slice for
+                    // every non-alloc section merely to skip it below.
+                    if shdr.sh_flags & SHF_ALLOC == 0 {
                         continue;
-                    };
-                    let edge = if sym_idx >= obj.first_global {
-                        // The symbol-table check above also bounds its packed
-                        // referenced-symbol bitmap.
-                        let word = unsafe { referenced.get_unchecked_mut(sym_idx / 64) };
-                        *word |= 1u64 << (sym_idx % 64);
-                        GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
-                    } else if let Some(x) = obj.sym_real_shndx(sym_idx).map(SectionId::from_u32) {
-                        // A local symbol's section is always in the OWNING
-                        // file — the expander knows which file it is walking,
-                        // so direct edges carry only the section index. That
-                        // also makes the per-file edge tables independent of
-                        // file order, which the warm-relink cache requires.
-                        if obj.sections[x.index()].sh_flags & SHF_MERGE != 0 {
-                            // Fragment GC needs the offset as well as the
-                            // container section. Preserve it in this edge
-                            // while the relocation and local symbol are hot;
-                            // the ordinary mark still reads `x` from it.
-                            let sym = &obj.symbols[sym_idx];
+                    }
+                    let name = obj.section_name(shdr);
+                    if is_pinned(name, shdr) {
+                        pinned.push(si as u32);
+                    }
+                    let is_eh_frame = name == b".eh_frame" || name.starts_with(b".eh_frame.");
+                    if shdr.sh_flags & SHF_MERGE == 0 && !is_eh_frame {
+                        collectable_bits.mark(si);
+                    }
+                    if is_eh_frame {
+                        // FDE structure: no ordinary reachability edges (the
+                        // fixpoint applies FDE edges conditionally), just the
+                        // parsed skeleton. Local merge-root records below share
+                        // this edge slice only so the persistent cache retains
+                        // them; their container mark is harmless because merge
+                        // sections are never swept as whole sections.
+                        let data = obj.section_bytes(si)?;
+                        let relas = obj.relas_for(si)?;
+                        // Fragment GC used to revisit every unwind relocation
+                        // after layout. Preserve its local merge roots while this
+                        // already-required FDE parse has the stream hot. Like the
+                        // old scan, this is deliberately conservative over every
+                        // input FDE; dead-FDE filtering happens independently in
+                        // the unwind rebuilder.
+                        for rela in relas {
+                            let sym_idx = rela.sym() as usize;
+                            if sym_idx >= obj.first_global {
+                                continue;
+                            }
+                            let Some(sym) = obj.symbols.get(sym_idx) else {
+                                continue;
+                            };
+                            let Some(target_section) =
+                                obj.sym_real_shndx(sym_idx).map(SectionId::from_u32)
+                            else {
+                                continue;
+                            };
+                            if obj.sections[target_section.index()].sh_flags & SHF_MERGE == 0 {
+                                continue;
+                            }
                             let off = if sym.sym_type() == STT_SECTION {
                                 sym.st_value as i128 + rela.r_addend as i128
                             } else {
                                 sym.st_value as i128
                             };
-                            if let Some(offset) = MergeOffset::from_relocation(off) {
-                                GcEdge::merge(x, offset)
+                            let Some(offset) = MergeOffset::from_relocation(off) else {
+                                continue;
+                            };
+                            let edge = GcEdge::merge(target_section, offset);
+                            merge_refs.push(MergeRef {
+                                source: SectionId::from_usize_unchecked(si),
+                                target_section,
+                                offset: offset.get(),
+                            });
+                            // Keep the metadata in the cached edge table too.
+                            edge_writer.push(edge);
+                        }
+                        for entry in bald_eh_frame_read::records(data) {
+                            let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
+                                break;
+                            };
+                            if record.format() != bald_eh_frame_read::Format::Dwarf32 {
+                                break;
+                            }
+                            let pos = record.offset();
+                            let end = record.end();
+                            if record.is_cie() {
+                                // A CIE. Its only relocation is the personality
+                                // routine, reached through a `DW.ref.*` pointer in
+                                // a section of its own that nothing else names, so
+                                // without an edge here collection takes that
+                                // section while the CIE pointing at it survives —
+                                // and the first throw walks into a dead address.
+                                // One section per link, needed whenever anything
+                                // can throw, so the edge is unconditional, which
+                                // is what GNU ld's collected output keeps too.
+                                let lo = relas.partition_point(|r| (r.r_offset as usize) < pos);
+                                let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
+                                for r in &relas[lo..hi] {
+                                    let sym = r.sym() as usize;
+                                    if sym >= obj.symbols.len() {
+                                        continue;
+                                    }
+                                    // The personality pointer is a weak global
+                                    // defined in the same object that names it, so
+                                    // marking it referenced is not enough — that
+                                    // records a use, not a root. Pin the section
+                                    // holding it, and record the reference too so
+                                    // a definition elsewhere is still kept.
+                                    if sym >= obj.first_global {
+                                        referenced_bits.mark(sym);
+                                    }
+                                    let target = obj.sym_shndx(sym);
+                                    if target != 0 && (target as usize) < obj.sections.len() {
+                                        pinned.push(target);
+                                    }
+                                }
+                            }
+                            if record.is_fde() {
+                                let lo = relas.partition_point(|r| (r.r_offset as usize) < pos);
+                                let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
+                                let frelas = &relas[lo..hi];
+                                if let Some(first) = frelas.first() {
+                                    fdes.push(first.sym());
+                                    fdes.push((frelas.len() - 1) as u32);
+                                    for r in &frelas[1..] {
+                                        fdes.push(r.sym());
+                                    }
+                                    for r in frelas {
+                                        let si = r.sym() as usize;
+                                        if si < obj.symbols.len() && si >= obj.first_global {
+                                            referenced_bits.mark(si);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    // Debug-section relocs (.debug_info -> functions) can never
+                    // fire as edges — a non-alloc section is never a root and no
+                    // alloc section's code references one — so a -g link skipped
+                    // the bulk of its relocations before the name lookup above.
+                    let relas = obj.relas_for(si)?;
+                    if relas.is_empty() {
+                        continue;
+                    }
+                    // Direct-mapped dedup filter, logically reset per section by
+                    // a section-index stamp. A target referenced by two sections
+                    // must appear in BOTH lists — either section may be the one
+                    // that turns live. Stamps avoid clearing all 32 keys for a
+                    // section carrying only a handful of relocations. One
+                    // hash + stamp/key compare + stores per relocation replaces the old
+                    // 16-entry window scan (up to 16 compares each), and it
+                    // catches far-apart repeats the window missed; a collision
+                    // only lets a duplicate through, which costs the drain an
+                    // idempotent no-op mark.
+                    for rela in relas {
+                        let sym_idx = rela.sym() as usize;
+                        if obj.symbols.get(sym_idx).is_none() {
+                            continue;
+                        };
+                        let edge = if sym_idx >= obj.first_global {
+                            referenced_bits.mark(sym_idx);
+                            GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
+                        } else if let Some(x) = obj.sym_real_shndx(sym_idx).map(SectionId::from_u32)
+                        {
+                            // A local symbol's section is always in the OWNING
+                            // file — the expander knows which file it is walking,
+                            // so direct edges carry only the section index. That
+                            // also makes the per-file edge tables independent of
+                            // file order, which the warm-relink cache requires.
+                            if obj.sections[x.index()].sh_flags & SHF_MERGE != 0 {
+                                // Fragment GC needs the offset as well as the
+                                // container section. Preserve it in this edge
+                                // while the relocation and local symbol are hot;
+                                // the ordinary mark still reads `x` from it.
+                                let sym = &obj.symbols[sym_idx];
+                                let off = if sym.sym_type() == STT_SECTION {
+                                    sym.st_value as i128 + rela.r_addend as i128
+                                } else {
+                                    sym.st_value as i128
+                                };
+                                if let Some(offset) = MergeOffset::from_relocation(off) {
+                                    GcEdge::merge(x, offset)
+                                } else {
+                                    // Match the final fragment scan: an S+A that
+                                    // is not even an unsigned input offset is not
+                                    // a fragment root. The direct container edge
+                                    // preserves ordinary GC's old behavior.
+                                    GcEdge::local(x)
+                                }
                             } else {
-                                // Match the final fragment scan: an S+A that
-                                // is not even an unsigned input offset is not
-                                // a fragment root. The direct container edge
-                                // preserves ordinary GC's old behavior.
                                 GcEdge::local(x)
                             }
                         } else {
-                            GcEdge::local(x)
+                            continue;
+                        };
+                        if !filter.insert(si, edge) {
+                            continue;
                         }
-                    } else {
-                        continue;
-                    };
-                    let h = (edge.word().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
-                    if filt_stamps[h] == si
-                        // SAFETY: this section stamp is published only after
-                        // its key has been written below.
-                        && unsafe { *filt_keys[h].assume_init_ref() } == edge
-                    {
-                        continue;
+                        if let Some((target_section, offset)) = edge.merge_parts() {
+                            merge_refs.push(MergeRef {
+                                source: SectionId::from_usize_unchecked(si),
+                                target_section,
+                                offset: offset.get(),
+                            });
+                        }
+                        edge_writer.push(edge);
                     }
-                    filt_keys[h].write(edge);
-                    filt_stamps[h] = si;
-                    if let Some((target_section, offset)) = edge.merge_parts() {
-                        merge_refs.push(MergeRef {
-                            source: SectionId::from_usize_unchecked(si),
-                            target_section,
-                            offset: offset.get(),
-                        });
-                    }
-                    // `edges` reserves one slot for every allocated-target
-                    // relocation in this file, while this loop emits at most
-                    // one edge for each such relocation.
-                    unsafe { *edges.get_unchecked_mut(n) = edge };
-                    n += 1;
                 }
-            }
-            // `offsets` was allocated with the extra sentinel slot.
-            unsafe { *offsets.get_unchecked_mut(nsec) = n as u32 };
+                let n = edge_writer.len();
+                offset_writer.finish(n);
+                n
+            };
             // Renumber global edges to DENSE per-file indices (the rank of
             // the symbol's bit in `referenced`): the target table then packs
             // one slot per referenced global — a couple of MB, cache-resident
@@ -755,8 +937,9 @@ fn precompute_impl<'link>(
                 m.copy_from_slice(&pinned);
                 m
             };
+            let file_edges = GcFileEdges::built(&edges[..n], offsets, nsec);
             let fp = FilePre {
-                edges: (&edges[..n], &*offsets),
+                edges: file_edges,
                 referenced: &*referenced,
                 rank: &*rank,
                 fdes: fdes_flat,
@@ -768,8 +951,8 @@ fn precompute_impl<'link>(
                 cache_session,
                 obj.cache_record,
                 GcPreParts {
-                    edges: edge_words(fp.edges.0),
-                    offsets: fp.edges.1,
+                    edges: edge_words(fp.edges.edges()),
+                    offsets: fp.edges.offsets(),
                     referenced: fp.referenced,
                     rank: fp.rank,
                     pinned: fp.pinned,
@@ -908,13 +1091,7 @@ pub fn precompute_pipelined<'link>(
 /// counts (one entry per 64 symbols, plus the total).
 #[inline]
 pub fn dense_idx(referenced: &[u64], rank: &[u32], sym: usize) -> u32 {
-    let word = sym / 64;
-    debug_assert!(word < referenced.len() && word < rank.len());
-    // Callers validate `sym` against the symbol table used to size both
-    // packed arrays before asking for its rank.
-    let base = unsafe { *rank.get_unchecked(word) };
-    let bits = unsafe { *referenced.get_unchecked(word) };
-    base + (bits & ((1u64 << (sym % 64)) - 1)).count_ones()
+    DenseRanks::new(referenced, rank).index(sym)
 }
 
 #[cfg(test)]
@@ -937,6 +1114,32 @@ mod tests {
             Some((SectionId::from_u32(29), MergeOffset(31)))
         );
         assert_eq!(edge_words(&[merge]), &[merge.word()]);
+    }
+
+    #[test]
+    fn file_edge_capability_rejects_inconsistent_tables() {
+        let edges = [GcEdge::local(SectionId::from_u32(1))];
+        let valid = GcFileEdges::validated(&edges, &[0, 1, 1], 2).unwrap();
+        assert_eq!(valid.section_count(), 2);
+        assert!(GcFileEdges::validated(&edges, &[0, 1], 2).is_none());
+        assert!(GcFileEdges::validated(&edges, &[0, 1, 0], 2).is_none());
+
+        let bad_edge = [GcEdge::local(SectionId::from_u32(2))];
+        assert!(GcFileEdges::validated(&bad_edge, &[0, 1, 1], 2).is_none());
+    }
+
+    #[test]
+    fn packed_table_writers_own_their_cursors() {
+        let mut edges = [GcEdge(0); 2];
+        let mut offsets = [0; 3];
+        let mut edge_writer = EdgeWriter::new(&mut edges);
+        let mut offset_writer = OffsetWriter::new(&mut offsets, 2);
+        offset_writer.begin_section(edge_writer.len());
+        edge_writer.push(GcEdge::local(SectionId::from_u32(1)));
+        offset_writer.begin_section(edge_writer.len());
+        edge_writer.push(GcEdge::local(SectionId::from_u32(0)));
+        offset_writer.finish(edge_writer.len());
+        assert_eq!(offsets, [0, 1, 2]);
     }
 
     #[test]

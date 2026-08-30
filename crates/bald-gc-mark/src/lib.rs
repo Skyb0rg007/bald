@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 
 use bald_elf::SHF_ALLOC;
-use bald_gc_pre::{GcEdgeTarget, GcPre, dense_idx, script_keep_roots};
+use bald_gc_pre::{GcEdge, GcEdgeTarget, GcFileEdges, GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::{LinkStorage, arena_slice_zeroed};
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -40,20 +40,24 @@ impl Live {
         Live { base, bits }
     }
     #[inline]
-    fn idx(&self, section: InputSectionId) -> usize {
+    fn word_and_bit(&self, section: InputSectionId) -> (&std::sync::atomic::AtomicU64, u64) {
         let f = section.file().index();
         let s = section.section().get();
         debug_assert!(f + 1 < self.base.len());
         debug_assert!(s < self.base[f + 1] - self.base[f]);
         // GC nodes come only from parsed section indices or resolved
-        // definitions, both of which are validated against their file.
-        (unsafe { *self.base.get_unchecked(f) } + s) as usize
+        // definitions, both of which are validated against their file. `new`
+        // established the parallel base/bitmap capacity once.
+        unsafe {
+            let index = (*self.base.get_unchecked(f) + s) as usize;
+            (self.bits.get_unchecked(index >> 6), 1u64 << (index & 63))
+        }
     }
+
     #[inline]
     fn get(&self, section: InputSectionId) -> bool {
-        let i = self.idx(section);
-        debug_assert!(i >> 6 < self.bits.len());
-        unsafe { self.bits.get_unchecked(i >> 6) }.load(Ordering::Relaxed) & (1u64 << (i & 63)) != 0
+        let (word, bit) = self.word_and_bit(section);
+        word.load(Ordering::Relaxed) & bit != 0
     }
     /// True if this call transitioned the section to live.
     ///
@@ -64,10 +68,7 @@ impl Live {
     /// taking it exclusive on every one of ~800k edges across 12 workers.
     #[inline]
     fn mark(&self, section: InputSectionId) -> bool {
-        let i = self.idx(section);
-        let bit = 1u64 << (i & 63);
-        debug_assert!(i >> 6 < self.bits.len());
-        let word = unsafe { self.bits.get_unchecked(i >> 6) };
+        let (word, bit) = self.word_and_bit(section);
         if word.load(Ordering::Relaxed) & bit != 0 {
             return false;
         }
@@ -245,6 +246,50 @@ impl GcTarget {
 
 const _: [(); 8] = [(); std::mem::size_of::<GcTarget>()];
 
+/// Phase-entry proof coupling the validated per-file graph with the target
+/// table and the live input collection. Once constructed, the drain can use
+/// unchecked indexing in one place rather than re-proving four parallel-slice
+/// relationships at every call site.
+#[derive(Clone, Copy)]
+struct GcGraphView<'a, 'link> {
+    files: &'a [GcFileEdges<'link>],
+    targets: &'a [&'link [GcTarget]],
+}
+
+impl<'a, 'link> GcGraphView<'a, 'link> {
+    fn new(pre: &'a GcPre<'link>, targets: &'a [&'link [GcTarget]], files: &[FileRef]) -> Self {
+        assert_eq!(pre.per_file.len(), files.len());
+        assert_eq!(targets.len(), files.len());
+        for (graph, file) in pre.per_file.iter().zip(files) {
+            assert_eq!(graph.section_count(), file.sections.len());
+        }
+        Self {
+            files: &pre.per_file,
+            targets,
+        }
+    }
+
+    #[inline]
+    fn section(self, section: InputSectionId) -> (&'link [GcEdge], &'link [GcTarget]) {
+        let file = section.file().index();
+        let input = section.section().index();
+        // SAFETY: `new` coupled every graph to the corresponding parsed file,
+        // and all worklist nodes enter through `Live`, whose capability checks
+        // the same file/section universe. `GcFileEdges` validated monotone,
+        // in-range offsets at construction or cache decode.
+        unsafe {
+            let graph = *self.files.get_unchecked(file);
+            let offsets = graph.offsets();
+            let lo = *offsets.get_unchecked(input) as usize;
+            let hi = *offsets.get_unchecked(input + 1) as usize;
+            (
+                graph.edges().get_unchecked(lo..hi),
+                *self.targets.get_unchecked(file),
+            )
+        }
+    }
+}
+
 fn prepare_gc<'link, F>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -344,25 +389,16 @@ pub fn gc_early<'link>(
 /// Expand one section's compact precomputed edge list, marking targets.
 #[inline]
 fn expand_pre(
-    pre: &GcPre,
-    targets: &[&[GcTarget]],
+    graph: GcGraphView<'_, '_>,
     live: &Live,
     section: InputSectionId,
     out: &mut Vec<InputSectionId>,
 ) {
-    // `f`/`s` are live nodes created from validated file/section indices;
-    // every precompute table is parallel to that same input collection.
     let file = section.file();
-    let input = section.section();
-    let (edges, offsets) = unsafe { *pre.per_file.get_unchecked(file.index()) };
-    let (lo, hi) = (
-        unsafe { *offsets.get_unchecked(input.index()) } as usize,
-        unsafe { *offsets.get_unchecked(input.index() + 1) } as usize,
-    );
-    for &edge in &edges[lo..hi] {
+    let (edges, file_targets) = graph.section(section);
+    for &edge in edges {
         let t = match edge.target() {
             GcEdgeTarget::Global(index) => {
-                let file_targets = unsafe { targets.get_unchecked(file.index()) };
                 match file_targets.get(index).and_then(|target| target.section()) {
                     Some(section) => section,
                     _ => continue,
@@ -379,12 +415,7 @@ fn expand_pre(
 
 /// Drain a worklist to its fixpoint over the compact edges — the same
 /// hybrid serial-chase / parallel-round shape as the monolith.
-fn drain_pre(
-    pre: &GcPre,
-    targets: &[&[GcTarget]],
-    live: &Live,
-    worklist: &mut Vec<InputSectionId>,
-) {
+fn drain_pre(graph: GcGraphView<'_, '_>, live: &Live, worklist: &mut Vec<InputSectionId>) {
     // Work-stealing traversal, no global rounds.
     //
     // This was level-synchronous: expand the whole frontier in parallel,
@@ -404,17 +435,16 @@ fn drain_pre(
     if worklist.is_empty() {
         return;
     }
-    fn go<'sc>(
+    fn go<'sc, 'link: 'sc>(
         sc: &rayon::Scope<'sc>,
-        pre: &'sc GcPre,
-        targets: &'sc [&'sc [GcTarget]],
+        graph: GcGraphView<'sc, 'link>,
         live: &'sc Live,
         mut batch: Vec<InputSectionId>,
     ) {
         loop {
             let mut found = Vec::new();
             for &section in &batch {
-                expand_pre(pre, targets, live, section, &mut found);
+                expand_pre(graph, live, section, &mut found);
             }
             if found.is_empty() {
                 return;
@@ -423,7 +453,7 @@ fn drain_pre(
             // worker, which keeps a deep narrow chase spawn-free.
             while found.len() > BATCH {
                 let tail = found.split_off(found.len() - BATCH);
-                sc.spawn(move |sc| go(sc, pre, targets, live, tail));
+                sc.spawn(move |sc| go(sc, graph, live, tail));
             }
             batch = found;
         }
@@ -432,7 +462,7 @@ fn drain_pre(
     rayon::scope(|sc| {
         for chunk in seed.chunks(BATCH) {
             let batch = chunk.to_vec();
-            sc.spawn(move |sc| go(sc, pre, targets, live, batch));
+            sc.spawn(move |sc| go(sc, graph, live, batch));
         }
     });
 }
@@ -440,8 +470,7 @@ fn drain_pre(
 /// Apply the conditional FDE edges (live function -> its LSDA chain) and
 /// re-drain until nothing changes.
 fn fde_fixpoint(
-    pre: &GcPre,
-    targets: &[&[GcTarget]],
+    graph: GcGraphView<'_, '_>,
     live: &Live,
     fdes: &ArmedFdes,
     worklist: &mut Vec<InputSectionId>,
@@ -465,7 +494,7 @@ fn fde_fixpoint(
         if !changed {
             break;
         }
-        drain_pre(pre, targets, live, worklist);
+        drain_pre(graph, live, worklist);
     }
 }
 
@@ -482,6 +511,7 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
         fdes,
     } = early;
     let pre: &GcPre = pre;
+    let graph = GcGraphView::new(pre, targets, files);
     let (armed, ()) = rayon::join(
         || {
             let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
@@ -502,11 +532,11 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
             arm_fdes(pre, &tof)
         },
         || {
-            drain_pre(pre, targets, live, worklist);
+            drain_pre(graph, live, worklist);
         },
     );
     *fdes = armed;
-    fde_fixpoint(pre, targets, live, fdes, worklist);
+    fde_fixpoint(graph, live, fdes, worklist);
 }
 
 /// Inputs used to apply final-resolution roots and sweep the compact mark.
@@ -631,8 +661,9 @@ pub fn gc_finish<'link>(
         }
     }
     if changed {
-        drain_pre(&pre, &targets, &live, &mut worklist);
-        fde_fixpoint(&pre, &targets, &live, &fdes, &mut worklist);
+        let graph = GcGraphView::new(&pre, &targets, files);
+        drain_pre(graph, &live, &mut worklist);
+        fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
     sweep_pre(&pre, &live, files, discarded);
     Some(merge_roots_from_pre(&pre, discarded))
