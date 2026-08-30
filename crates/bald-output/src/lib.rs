@@ -1,6 +1,6 @@
 //! Output writing with parallel copy, relocation, metadata, and hashing phases.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::Path;
@@ -554,29 +554,25 @@ fn write_auxiliary_content(
 struct BuildIdRequest<'a, 'link> {
     cache: cache::CacheRecorder<'link>,
     out: &'a mut [u8],
-    descriptor: Option<usize>,
-    build_id: Option<&'a bald_args_elf::BuildId>,
+    build_id: Option<(usize, &'a bald_args_elf::BuildId)>,
     content_partials: &'a Option<Vec<DigestPartial>>,
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
     tail_chunk: usize,
 }
 
-fn write_build_id(request: BuildIdRequest<'_, '_>) -> Result<()> {
+fn write_build_id(request: BuildIdRequest<'_, '_>) {
     let BuildIdRequest {
         cache,
         out,
-        descriptor,
         build_id,
         content_partials,
         tail_partials,
         boundary_chunk,
         tail_chunk,
     } = request;
-    let (descriptor, build_id) = match (descriptor, build_id) {
-        (Some(descriptor), Some(build_id)) => (descriptor, build_id),
-        (None, None) => return Ok(()),
-        _ => bail!("internal error: build-ID layout omitted half of its output state"),
+    let Some((descriptor, build_id)) = build_id else {
+        return;
     };
     let kind = match build_id {
         bald_args_elf::BuildId::Hash(_) => cache::BuildIdKind::Hash,
@@ -586,7 +582,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) -> Result<()> {
     cache::record_build_id(
         cache,
         cache::BuildIdRecord::new(descriptor as u64, descriptor_len as u32, kind),
-    )?;
+    );
     match build_id {
         bald_args_elf::BuildId::Hex(bytes) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes.as_slice());
@@ -607,7 +603,6 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) -> Result<()> {
             out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
         }
     }
-    Ok(())
 }
 
 fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
@@ -759,7 +754,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
     if cache::incremental_enabled(cache.read()) && !strip {
-        cache::record_symtab_base(cache, symtab_off)?;
+        cache::record_symtab_base(cache, symtab_off);
         let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
@@ -781,7 +776,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
         }
         for (fi, slots) in per_file.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_symtab_slots(cache, files[fi].cache_record, slots)?;
+                cache::record_symtab_slots(cache, files[fi].cache_record, slots);
             }
         }
     }
@@ -898,21 +893,17 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     write_build_id(BuildIdRequest {
         cache,
         out,
-        descriptor: layout
-            .metadata
-            .build_id
-            .as_ref()
-            .map(|metadata| layout.sections.outsecs[metadata.section.index()].offset as usize + 16),
-        build_id: layout
-            .metadata
-            .build_id
-            .as_ref()
-            .map(|metadata| &metadata.value),
+        build_id: layout.metadata.build_id.as_ref().map(|metadata| {
+            (
+                layout.sections.outsecs[metadata.section.index()].offset as usize + 16,
+                &metadata.value,
+            )
+        }),
         content_partials: &content_partials,
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
-    })?;
+    });
 
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would

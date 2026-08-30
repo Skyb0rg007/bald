@@ -10,8 +10,8 @@ use bald_input_cache_format::{
 };
 use bald_input_cache_io::{stat_path, write_at};
 use bald_input_cache_state::{
-    CacheCommit, CacheInvariantError, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData,
-    Record, append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
+    CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
+    append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
     incremental_enabled, mark_cache_stale, null_allowed, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
 };
@@ -134,19 +134,18 @@ pub fn record_gcpre<'link>(
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
     hit: bool,
-) -> Result<(), CacheInvariantError> {
+) {
     if !cache.is_enabled() {
-        return Ok(());
+        return;
     }
-    if !set_record_gcpre(cache, record, parts)? {
+    if !set_record_gcpre(cache, record, parts) {
         // Not a cacheable file (archive member, DSO): no record, and no
         // staleness signal — a miss here recurs every link by design.
-        return Ok(());
+        return;
     }
     if !hit {
         mark_cache_stale(cache);
     }
-    Ok(())
 }
 
 /// The merge-fragment scan blob for a file that passed every validator
@@ -171,14 +170,13 @@ pub fn mergescan<'link>(cache: CacheRead<'link>, path: &str) -> Option<&'link [u
 pub fn record_mergescan_batch<'link>(
     cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
-) -> Result<(), CacheInvariantError> {
+) {
     if !cache.is_enabled() {
-        return Ok(());
+        return;
     }
-    if append_record_merge_scans(cache, entries)? {
+    if append_record_merge_scans(cache, entries) {
         mark_cache_stale(cache);
     }
-    Ok(())
 }
 
 /// One parsed file's validated cache tables and identity.
@@ -199,7 +197,7 @@ pub struct ParsedFileRecord<'link> {
 pub fn record<'link>(
     cache: CacheRecorder<'link>,
     input: &ParsedFileRecord<'link>,
-) -> Result<Option<CacheRecordId>, CacheInvariantError> {
+) -> Option<CacheRecordId> {
     let &ParsedFileRecord {
         key,
         data,
@@ -213,7 +211,7 @@ pub fn record<'link>(
         hit,
     } = input;
     if !cache.is_enabled() {
-        return Ok(None);
+        return None;
     }
     if !hit {
         mark_cache_stale(cache);

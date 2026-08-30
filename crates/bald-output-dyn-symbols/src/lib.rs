@@ -277,10 +277,10 @@ pub fn write_symbols<'link>(
     out[output_ranges.dynstr].copy_from_slice(dynamic.dynstr);
     out[output_ranges.dynsym].copy_from_slice(bytes);
     if recording {
-        cache::record_dynsym_base(cache_session, output_ranges.dynsym_offset)?;
+        cache::record_dynsym_base(cache_session, output_ranges.dynsym_offset);
         for (i, slots) in dynsym_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_dynsym_slots(cache_session, files[i].cache_record, slots)?;
+                cache::record_dynsym_slots(cache_session, files[i].cache_record, slots);
             }
         }
     }

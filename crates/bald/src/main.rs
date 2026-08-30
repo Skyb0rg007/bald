@@ -384,6 +384,11 @@ fn main() {
     };
     match link_result {
         Ok(()) => {
+            if let Err(error) = bald_input_cache_state::validate_recording(cache_handles.commit()) {
+                report_boundary_error(ErrorKind::InternalInvariant, error);
+                rollback_output_reporting(&output_transaction);
+                std::process::exit(1);
+            }
             let dependencies = input_context.dependencies();
             if let Err(error) = write_side_reports(
                 &diagnostics,

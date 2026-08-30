@@ -119,7 +119,7 @@ fn record_and_strip<'link, const OFFSETS: usize>(
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
     scanned: ScannedSections<'link, OFFSETS>,
-) -> Result<DedupScans<'link, OFFSETS>> {
+) -> DedupScans<'link, OFFSETS> {
     record_mergescan_batch(
         cache_session,
         merge_inputs
@@ -137,11 +137,11 @@ fn record_and_strip<'link, const OFFSETS: usize>(
                     hit,
                 )
             }),
-    )?;
-    Ok(DedupScans {
+    );
+    DedupScans {
         sections: scanned.sections.into_iter().map(|(sec, _)| sec).collect(),
         representatives: scanned.representatives,
-    })
+    }
 }
 
 pub fn record_and_dedup<'link>(
@@ -153,7 +153,7 @@ pub fn record_and_dedup<'link>(
 ) -> Result<PreDedup<'link>> {
     match scanned {
         ScannedSectionsAny::Small(scanned) => {
-            let scans = record_and_strip(cache_session, files, merge_inputs, scanned)?;
+            let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
             Ok(PreDedup::Small(dedup_frags::<
                 SMALL_MERGE_SHARDS,
                 SMALL_MERGE_OFFSETS,
@@ -162,7 +162,7 @@ pub fn record_and_dedup<'link>(
             )?))
         }
         ScannedSectionsAny::Large(scanned) => {
-            let scans = record_and_strip(cache_session, files, merge_inputs, scanned)?;
+            let scans = record_and_strip(cache_session, files, merge_inputs, scanned);
             Ok(PreDedup::Large(dedup_frags::<
                 LARGE_MERGE_SHARDS,
                 LARGE_MERGE_OFFSETS,

@@ -303,6 +303,9 @@ struct CacheRecording<'link> {
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
     misses: Mutex<Vec<String>>,
     output: OutputMetadata,
+    /// First violated recording contract. Workers publish failures here;
+    /// the link boundary checks it once after they have joined.
+    invariant_error: Mutex<Option<CacheInvariantError>>,
     finished: AtomicBool,
 }
 
@@ -441,6 +444,7 @@ impl<'link> CacheSession<'link> {
                 notes: Mutex::new(Vec::new()),
                 misses: Mutex::new(Vec::new()),
                 output: OutputMetadata::default(),
+                invariant_error: Mutex::new(None),
                 finished: AtomicBool::new(false),
             },
             status: CacheStatus {
@@ -471,19 +475,48 @@ impl<'link> CacheSession<'link> {
         &self,
         record: CacheRecordId,
         update: impl FnOnce(&mut Record<'link>) -> T,
-    ) -> Result<T, CacheInvariantError> {
+    ) -> Option<T> {
         let mut pending = self
             .recording
             .pending_records
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.ensure_recording()?;
-        Ok(update(pending.record_mut(record)?))
+        if let Err(error) = self.ensure_recording() {
+            self.record_invariant(error);
+            return None;
+        }
+        match pending.record_mut(record) {
+            Ok(record) => Some(update(record)),
+            Err(error) => {
+                self.record_invariant(error);
+                None
+            }
+        }
     }
 
     #[inline]
     fn ensure_recording(&self) -> Result<(), CacheInvariantError> {
         ensure_recording(&self.recording.finished)
+    }
+
+    #[cold]
+    fn record_invariant(&self, error: CacheInvariantError) {
+        let mut first = self
+            .recording
+            .invariant_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if first.is_none() {
+            *first = Some(error);
+        }
+    }
+
+    fn invariant_error(&self) -> Option<CacheInvariantError> {
+        *self
+            .recording
+            .invariant_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -602,17 +635,15 @@ pub fn cache_stale(cache: CacheRead<'_>) -> bool {
 
 /// The output's build-id descriptor placement, recorded by the write phase
 /// so a patch can recompute a content-hash id in place.
-pub fn record_build_id(
-    cache: CacheRecorder<'_>,
-    record: BuildIdRecord,
-) -> Result<(), CacheInvariantError> {
-    if let Some(session) = cache.0 {
-        session
+pub fn record_build_id(cache: CacheRecorder<'_>, record: BuildIdRecord) {
+    if let Some(session) = cache.0
+        && let Err(error) = session
             .recording
             .output
-            .record_build_id(&session.recording.finished, record)?;
+            .record_build_id(&session.recording.finished, record)
+    {
+        session.record_invariant(error);
     }
-    Ok(())
 }
 
 /// Output placements of one file's copied sections, recorded by the write
@@ -622,32 +653,33 @@ pub fn record_jobs(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     jobs: Vec<SectionCopyRecord>,
-) -> Result<(), CacheInvariantError> {
+) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.jobs = jobs)?;
+        session.with_record_mut(record, |record| record.jobs = jobs);
     }
-    Ok(())
 }
 
 /// The output symtab's file offset for st_size drift repairs.
-pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) -> Result<(), CacheInvariantError> {
-    if let Some(session) = cache.0 {
-        session
+pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) {
+    if let Some(session) = cache.0
+        && let Err(error) = session
             .recording
             .output
-            .record_symtab(&session.recording.finished, off)?;
+            .record_symtab(&session.recording.finished, off)
+    {
+        session.record_invariant(error);
     }
-    Ok(())
 }
 
-pub fn record_dynsym_base(cache: CacheRecorder<'_>, off: u64) -> Result<(), CacheInvariantError> {
-    if let Some(session) = cache.0 {
-        session
+pub fn record_dynsym_base(cache: CacheRecorder<'_>, off: u64) {
+    if let Some(session) = cache.0
+        && let Err(error) = session
             .recording
             .output
-            .record_dynsym(&session.recording.finished, off)?;
+            .record_dynsym(&session.recording.finished, off)
+    {
+        session.record_invariant(error);
     }
-    Ok(())
 }
 
 /// (input symbol index -> output DYNSYM entry index) for one file's
@@ -658,11 +690,10 @@ pub fn record_dynsym_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<DynamicSymbolId>>,
-) -> Result<(), CacheInvariantError> {
+) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.dynsym_slots = slots)?;
+        session.with_record_mut(record, |record| record.dynsym_slots = slots);
     }
-    Ok(())
 }
 
 /// (FDE input offset -> output file offset of the emitted record) for one
@@ -671,11 +702,10 @@ pub fn record_fde_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<FdeOutputSlot>,
-) -> Result<(), CacheInvariantError> {
+) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.fde_slots = slots)?;
+        session.with_record_mut(record, |record| record.fde_slots = slots);
     }
-    Ok(())
 }
 
 /// (input symbol index -> output symtab entry index) for one file.
@@ -683,11 +713,10 @@ pub fn record_symtab_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<SymbolTableId>>,
-) -> Result<(), CacheInvariantError> {
+) {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.sym_slots = slots)?;
+        session.with_record_mut(record, |record| record.sym_slots = slots);
     }
-    Ok(())
 }
 
 /// True when the write phase should spend effort recording patch-support
@@ -704,12 +733,13 @@ pub fn set_record_gcpre<'link>(
     cache: CacheRecorder<'link>,
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
-) -> Result<bool, CacheInvariantError> {
+) -> bool {
     let Some((session, record)) = cache.0.zip(record) else {
-        return Ok(false);
+        return false;
     };
-    session.with_record_mut(record, |record| record.gcpre = Some(parts))?;
-    Ok(true)
+    session
+        .with_record_mut(record, |record| record.gcpre = Some(parts))
+        .is_some()
 }
 
 /// Attach one pass's merge scans while taking each pending-record lock once.
@@ -717,49 +747,69 @@ pub fn set_record_gcpre<'link>(
 pub fn append_record_merge_scans<'link>(
     cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
-) -> Result<bool, CacheInvariantError> {
+) -> bool {
     let Some(session) = cache.0 else {
-        return Ok(false);
+        return false;
     };
     let mut pending = session
         .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    session.ensure_recording()?;
+    if let Err(error) = session.ensure_recording() {
+        session.record_invariant(error);
+        return false;
+    }
     let mut any_miss = false;
     for (record, section, hit) in entries {
         let Some(record) = record else {
             continue;
         };
-        let entry = pending.record_mut(record)?;
+        let entry = match pending.record_mut(record) {
+            Ok(entry) => entry,
+            Err(error) => {
+                session.record_invariant(error);
+                break;
+            }
+        };
         any_miss |= !hit;
         entry.mergescan.push(section);
     }
-    Ok(any_miss)
+    any_miss
 }
 
 /// Add a parsed input to the set written by the teardown child.
 pub fn push_record<'link>(
     cache: CacheRecorder<'link>,
     record: Record<'link>,
-) -> Result<Option<CacheRecordId>, CacheInvariantError> {
-    let Some(session) = cache.0 else {
-        return Ok(None);
-    };
+) -> Option<CacheRecordId> {
+    let session = cache.0?;
     let mut pending = session
         .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    session.ensure_recording()?;
+    if let Err(error) = session.ensure_recording() {
+        session.record_invariant(error);
+        return None;
+    }
     let Some(id) = CacheRecordId::from_index(pending.entries.len()) else {
         session.status.null_allowed.store(false, Ordering::Relaxed);
         session.status.stale.store(true, Ordering::Relaxed);
-        return Ok(None);
+        return None;
     };
     pending.entries.push(record);
-    Ok(Some(id))
+    Some(id)
+}
+
+/// Check failures published by parallel recording workers after they join.
+/// This keeps error plumbing out of per-file hot loops while still refusing
+/// to report a successful link whose cache phase violated its contract.
+pub fn validate_recording(cache: CacheCommit<'_>) -> Result<(), CacheInvariantError> {
+    match cache.0.and_then(CacheSession::invariant_error) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Owned teardown payload.
@@ -805,6 +855,9 @@ pub fn finish_recording<'link>(
         .finished
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| CacheInvariantError::RecordingAlreadyFinished)?;
+    if let Some(error) = session.invariant_error() {
+        return Err(error);
+    }
     let mut pending = session
         .recording
         .pending_records
@@ -983,6 +1036,35 @@ mod tests {
         assert_eq!(
             output.record_symtab(&finished, 0x4800),
             Err(CacheInvariantError::RecordingAlreadyFinished)
+        );
+    }
+
+    #[test]
+    fn worker_invariant_is_reported_at_the_join_boundary() {
+        let names = bald_input_name::NameHashContext::default();
+        let session = CacheSession::new(
+            PathBuf::from("cache"),
+            PathBuf::from("output"),
+            names.keys(),
+            None,
+            1,
+            1,
+            false,
+        );
+        let handles = CacheHandles::new(Some(&session));
+        record_build_id(
+            handles.recorder(),
+            BuildIdRecord::new(0x120, 20, BuildIdKind::Hash),
+        );
+        record_build_id(
+            handles.recorder(),
+            BuildIdRecord::new(0x220, 16, BuildIdKind::Hex),
+        );
+        assert_eq!(
+            validate_recording(handles.commit()),
+            Err(CacheInvariantError::DuplicateOutputMetadata(
+                OutputMetadataKind::BuildId
+            ))
         );
     }
 }

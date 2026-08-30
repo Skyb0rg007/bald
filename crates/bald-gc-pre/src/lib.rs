@@ -497,7 +497,7 @@ fn precompute_impl<'link>(
                         fdes: fp.fdes,
                     },
                     true,
-                )?;
+                );
                 return Ok(fp);
             }
             let nsec = obj.sections.len();
@@ -776,7 +776,7 @@ fn precompute_impl<'link>(
                     fdes: fp.fdes,
                 },
                 false,
-            )?;
+            );
             Ok(fp)
         }))?;
     let mut pre = GcPre {
