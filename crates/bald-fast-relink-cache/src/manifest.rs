@@ -1,5 +1,5 @@
 use bald_fast_relink_plan::CacheRenamePlan;
-use bald_input_cache_format::{CacheNotesCursor, Loaded};
+use bald_input_cache_format::{CacheNotesCursor, DecodedCacheNotes, Loaded};
 
 pub(crate) struct InputManifest<'link> {
     pub files: Vec<FileCheck<'link>>,
@@ -29,7 +29,9 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     prove_rename: bool,
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> Option<InputManifest<'link>> {
-    let (mut cursor, counts) = CacheNotesCursor::new(loaded.notes, loaded.notes_off)?;
+    let decoded = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
+    let mut cursor = decoded.cursor;
+    let counts = decoded.counts;
 
     // Decode both lists before the filesystem sweep. `mtime_field_off` is the
     // absolute cache-file position used by a later accepted repair plan.

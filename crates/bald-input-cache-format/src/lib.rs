@@ -357,13 +357,23 @@ pub struct CacheEntryRecord {
     pub patch_len: usize,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodedCacheEntry {
+    pub wire_offset: usize,
+    pub record: CacheEntryRecord,
+}
+
+const _: [(); std::mem::size_of::<(usize, CacheEntryRecord)>()] =
+    [(); std::mem::size_of::<DecodedCacheEntry>()];
+
 impl CacheEntryRecord {
-    pub fn decode_at(data: &[u8], index: usize) -> Option<(usize, Self)> {
+    pub fn decode_at(data: &[u8], index: usize) -> Option<DecodedCacheEntry> {
         let offset = entry_offset(index)?;
         let entry = data.get(offset..offset.checked_add(ENTRY_LEN)?)?;
-        Some((
-            offset,
-            Self {
+        Some(DecodedCacheEntry {
+            wire_offset: offset,
+            record: Self {
                 path_offset: usize::try_from(rd_u64(entry, ENTRY_PATH_OFF)?).ok()?,
                 path_len: rd_u32(entry, ENTRY_PATH_LEN)? as usize,
                 size: rd_u64(entry, ENTRY_SIZE)?,
@@ -385,7 +395,7 @@ impl CacheEntryRecord {
                 patch_offset: usize::try_from(rd_u64(entry, ENTRY_PATCH_OFF)?).ok()?,
                 patch_len: rd_u32(entry, ENTRY_PATCH_LEN)? as usize,
             },
-        ))
+        })
     }
 
     pub fn encode_at(self, data: &mut [u8], index: usize) -> Option<usize> {
@@ -596,8 +606,16 @@ pub struct CacheNotesCursor<'a> {
     position: usize,
 }
 
-impl<'a> CacheNotesCursor<'a> {
-    pub fn new(data: &'a [u8], file_offset: usize) -> Option<(Self, CacheNotesCounts)> {
+pub struct DecodedCacheNotes<'a> {
+    pub cursor: CacheNotesCursor<'a>,
+    pub counts: CacheNotesCounts,
+}
+
+const _: [(); std::mem::size_of::<(CacheNotesCursor<'static>, CacheNotesCounts)>()] =
+    [(); std::mem::size_of::<DecodedCacheNotes<'static>>()];
+
+impl<'a> DecodedCacheNotes<'a> {
+    pub fn decode(data: &'a [u8], file_offset: usize) -> Option<Self> {
         if data.len() < NOTES_HEADER_LEN {
             return None;
         }
@@ -618,16 +636,18 @@ impl<'a> CacheNotesCursor<'a> {
         if minimum_payload > data.len() - NOTES_HEADER_LEN {
             return None;
         }
-        Some((
-            Self {
+        Some(DecodedCacheNotes {
+            cursor: CacheNotesCursor {
                 data,
                 file_offset,
                 position: NOTES_HEADER_LEN,
             },
             counts,
-        ))
+        })
     }
+}
 
+impl<'a> CacheNotesCursor<'a> {
     pub fn next_note(&mut self) -> Option<CacheNoteView<'a>> {
         let record_offset = self.position;
         let header_end = record_offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
@@ -818,7 +838,9 @@ pub fn load<'link>(
     let mut index = rustc_hash::FxHashMap::default();
     index.reserve(count);
     for i in 0..count {
-        let (entry_off, entry) = CacheEntryRecord::decode_at(data, i)?;
+        let decoded = CacheEntryRecord::decode_at(data, i)?;
+        let entry_off = decoded.wire_offset;
+        let entry = decoded.record;
         let path_off = entry.path_offset;
         let path_len = entry.path_len;
         let meta_off = entry.metadata_offset;
@@ -981,7 +1003,10 @@ mod wire_format_tests {
         );
         assert_eq!(
             CacheEntryRecord::decode_at(&data, 0),
-            Some((entry_offset, entry))
+            Some(DecodedCacheEntry {
+                wire_offset: entry_offset,
+                record: entry,
+            })
         );
         assert_eq!(rd_u64(&data, 32), Some(header.args_hash));
         assert_eq!(rd_u64(&data, 40), Some(header.output.size));
@@ -1016,7 +1041,9 @@ mod wire_format_tests {
         .unwrap();
 
         let file_offset = 1_000;
-        let (mut cursor, counts) = CacheNotesCursor::new(&data, file_offset).unwrap();
+        let decoded = DecodedCacheNotes::decode(&data, file_offset).unwrap();
+        let mut cursor = decoded.cursor;
+        let counts = decoded.counts;
         assert_eq!(counts.notes, 1);
         assert_eq!(counts.misses, 1);
         assert_eq!(counts.direct_inputs, 1);
@@ -1035,6 +1062,6 @@ mod wire_format_tests {
     fn notes_decoder_rejects_impossible_counts_before_allocating() {
         let mut data = [0u8; NOTES_HEADER_LEN];
         data[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(CacheNotesCursor::new(&data, 0).is_none());
+        assert!(DecodedCacheNotes::decode(&data, 0).is_none());
     }
 }
