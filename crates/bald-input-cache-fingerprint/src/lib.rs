@@ -1,6 +1,7 @@
 use bald_elf::Arch;
 
 use bald_binary_read::{read_u16_le as rd_u16, read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_elf64_view::SectionHeader;
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 
@@ -202,42 +203,35 @@ struct SectionView {
 const _: [(); std::mem::size_of::<(u32, u64, usize, usize)>()] =
     [(); std::mem::size_of::<SectionView>()];
 
-/// Raw shdr walk (no ObjectFile): offsets per the ELF64 layout. Returns
-/// None on anything malformed or non-ET_REL, or on riscv (whose relaxation
-/// deletes bytes and breaks the fixed-slot patch model). The cached
+#[inline(always)]
+fn section_name_or_empty<'a>(
+    view: bald_elf64_view::Elf64View<'a>,
+    section: SectionHeader<'a>,
+) -> &'a [u8] {
+    view.section_name(section).unwrap_or(b"")
+}
+
+/// Checked zero-copy section walk (no ObjectFile). Returns `None` on anything
+/// malformed or non-ET_REL, or on riscv (whose relaxation deletes bytes and
+/// breaks the fixed-slot patch model). The cached
 /// architecture is compared explicitly before any patch judgment, and the
 /// relocation transplant / eh_frame allowlists below are architecture-aware.
 pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
-    if data.len() < 0x40 || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
-        return None;
-    }
-    let e_type = rd_u16(data, 16)?;
-    let e_machine = rd_u16(data, 18)?;
-    let arch = Arch::from_machine(e_machine)?;
+    let view = bald_elf64_view::Elf64View::parse(data).ok()?;
+    let arch = Arch::from_machine(view.machine())?;
     // Not ET_REL, or an architecture the in-place patch path does not
     // handle: riscv relaxation deletes bytes, and i386 arrives here widened
     // from ELF32, so its cached fingerprint would describe a file that is
     // not on disk.
-    if e_type != 1 || matches!(arch, Arch::Riscv64 | Arch::X86) {
+    if view.object_type() != 1 || matches!(arch, Arch::Riscv64 | Arch::X86) {
         return None;
     }
-    if rd_u16(data, 0x3a)? as usize != std::mem::size_of::<bald_elf_abi::Shdr>() {
-        return None;
-    }
-    let shoff = usize::try_from(rd_u64(data, 0x28)?).ok()?;
-    let shnum = rd_u16(data, 0x3c)? as usize;
-    let shstrndx = rd_u16(data, 0x3e)? as usize;
-    bald_binary_read::array_end(data, shoff, shnum, 64)?;
-    if shstrndx >= shnum {
-        return None;
-    }
-    let shdr = |i: usize| -> &[u8] { &data[shoff + i * 64..shoff + i * 64 + 64] };
+    let shnum = view.section_count();
+    let shdr = |i: usize| -> SectionHeader<'_> { view.section_at(i) };
     let sec_range = |i: usize| -> Option<SectionView> {
         let sh = shdr(i);
-        let sh_type = rd_u32(sh, 4)?;
-        let flags = rd_u64(sh, 8)?;
-        let offset = usize::try_from(rd_u64(sh, 24)?).ok()?;
-        let len = usize::try_from(rd_u64(sh, 32)?).ok()?;
+        let sh_type = sh.section_type();
+        let flags = sh.flags();
         if sh_type == SHT_NOBITS_ {
             return Some(SectionView {
                 sh_type,
@@ -245,19 +239,15 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
                 body: FileSpan { offset: 0, len: 0 },
             });
         }
-        bald_binary_read::range_end(data, offset, len)?;
+        let range = sh.file_range(data.len())?;
         Some(SectionView {
             sh_type,
             flags,
-            body: FileSpan { offset, len },
+            body: FileSpan {
+                offset: range.start,
+                len: range.len(),
+            },
         })
-    };
-    let shstrtab_span = sec_range(shstrndx)?.body;
-    let shstrtab = &data[shstrtab_span.offset..shstrtab_span.offset + shstrtab_span.len];
-    let sec_name = |sh: &[u8]| -> &[u8] {
-        let name_off = rd_u32(sh, 0).unwrap() as usize;
-        let rest = shstrtab.get(name_off..).unwrap_or(b"");
-        &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())]
     };
     // The symtab: its strtab's hash, a masked (st_size-zeroed) entry hash,
     // and the per-symbol sizes for the drift check.
@@ -267,9 +257,9 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut sym_sizes: Vec<u32> = Vec::new();
     for i in 0..shnum {
         let sh = shdr(i);
-        if rd_u32(sh, 4) == Some(2) {
+        if sh.section_type() == 2 {
             symtab_idx = Some(SectionId::from_usize_unchecked(i));
-            let link = rd_u32(sh, 40)? as usize;
+            let link = sh.link() as usize;
             if link < shnum {
                 let span = sec_range(link)?.body;
                 strtab_hash = probe_hash(&data[span.offset..span.offset + span.len]);
@@ -291,8 +281,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut rela_target: Vec<Option<SectionId>> = vec![None; shnum];
     for (i, target) in rela_target.iter_mut().enumerate() {
         let sh = shdr(i);
-        if rd_u32(sh, 4) == Some(SHT_RELA_) {
-            let info = rd_u32(sh, 44)? as usize;
+        if sh.section_type() == SHT_RELA_ {
+            let info = sh.info() as usize;
             if info < shnum {
                 rela_for[info] = Some(SectionId::from_usize_unchecked(i));
                 *target = Some(SectionId::from_usize_unchecked(info));
@@ -326,7 +316,11 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         secs.push(SecFp {
             sechash,
             winhash,
-            eligible: drift_eligible(section.sh_type, section.flags, sec_name(sh)),
+            eligible: drift_eligible(
+                section.sh_type,
+                section.flags,
+                section_name_or_empty(view, sh),
+            ),
             // Mirrors the layout's incremental_pad_eligible exactly: the out
             // name starts with ".text" iff the input name does (output_name
             // either collapses ".text.*" to ".text" or keeps the input name
@@ -335,7 +329,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             // sound where that slack actually exists.
             pad: section.sh_type == 1
                 && section.flags & 4 != 0
-                && sec_name(sh).starts_with(b".text"),
+                && section_name_or_empty(view, sh).starts_with(b".text"),
             body: section.body,
             rela,
         });
@@ -347,8 +341,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // else (names, types, flags, links, alignments, entsizes, the section
     // COUNT) must still match exactly.
     let mut sh = 0xCBF2_9CE4_8422_2325u64;
-    for i in 0..shnum {
-        let e = &data[shoff + i * 64..shoff + i * 64 + 64];
+    for e in view.section_table_bytes().chunks_exact(64) {
         sh = fnv1a_bytes(sh, &e[0..24]);
         sh = fnv1a_bytes(sh, &e[40..64]);
     }
@@ -357,7 +350,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut eh_count = 0;
     for i in 0..shnum {
         let sh = shdr(i);
-        if sec_name(sh) == b".eh_frame" {
+        if section_name_or_empty(view, sh) == b".eh_frame" {
             eh_count += 1;
             let section = sec_range(i)?;
             if section.sh_type != 1 || section.body.len == 0 {
@@ -789,13 +782,18 @@ mod tests {
     use super::*;
 
     fn minimal_elf64(shentsize: u16) -> Vec<u8> {
-        let mut data = vec![0; 128];
+        let mut data = vec![0; 64 + 2 * 64 + 1];
         data[..6].copy_from_slice(b"\x7fELF\x02\x01");
         data[16..18].copy_from_slice(&(1u16).to_le_bytes());
         data[18..20].copy_from_slice(&(62u16).to_le_bytes());
         data[0x28..0x30].copy_from_slice(&(64u64).to_le_bytes());
         data[0x3a..0x3c].copy_from_slice(&shentsize.to_le_bytes());
-        data[0x3c..0x3e].copy_from_slice(&(1u16).to_le_bytes());
+        data[0x3c..0x3e].copy_from_slice(&(2u16).to_le_bytes());
+        data[0x3e..0x40].copy_from_slice(&(1u16).to_le_bytes());
+        let shstr = 64 + 64;
+        data[shstr + 4..shstr + 8].copy_from_slice(&3u32.to_le_bytes());
+        data[shstr + 24..shstr + 32].copy_from_slice(&(192u64).to_le_bytes());
+        data[shstr + 32..shstr + 40].copy_from_slice(&(1u64).to_le_bytes());
         data
     }
 

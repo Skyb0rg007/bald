@@ -559,6 +559,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf64-view"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf",
+ "bald-elf-abi",
+]
+
+[[package]]
 name = "bald-env"
 version = "0.1.0"
 
@@ -758,7 +767,7 @@ dependencies = [
  "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf",
- "bald-elf-abi",
+ "bald-elf64-view",
  "bald-input-cache-types",
  "bald-input-types",
  "rustc-hash",
@@ -907,6 +916,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf64-view",
  "bald-error",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
@@ -931,6 +941,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf64-view",
  "bald-error",
  "bald-input-elf32",
  "bald-input-name",

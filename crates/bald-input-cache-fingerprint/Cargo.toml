@@ -6,8 +6,8 @@ edition.workspace = true
 [dependencies]
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 bald-binary-read = { path = "../bald-binary-read" }
+bald-elf64-view = { path = "../bald-elf64-view" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }

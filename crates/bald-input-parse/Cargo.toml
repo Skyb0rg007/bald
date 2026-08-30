@@ -13,6 +13,7 @@ rustc-hash.workspace = true
 ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

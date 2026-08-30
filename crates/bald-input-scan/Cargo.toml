@@ -9,6 +9,7 @@ bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }

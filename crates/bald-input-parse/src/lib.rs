@@ -3,20 +3,20 @@ use std::mem::size_of;
 use anyhow::{Context, Result, bail};
 
 use bald_elf::{
-    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, ELFDATA2LSB,
-    ELFOSABI_GNU, ET_REL, GRP_COMDAT, SHF_ALLOC, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
-    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    Arch, EI_OSABI, ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, ELFOSABI_GNU, ET_REL, GRP_COMDAT,
+    SHF_ALLOC, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP, SHT_LLVM_ADDRSIG,
+    SHT_LLVM_CALL_GRAPH_PROFILE, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA,
+    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
+use bald_elf64_view::Elf64View;
 use bald_input_cache_fingerprint::probe_hash;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
-use bald_input_scan::{is_bitcode, validate_elf64_section_table};
+use bald_input_scan::is_bitcode;
 use bald_input_storage::{LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_zeroed};
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
@@ -158,18 +158,24 @@ fn parse_headers<'link>(
     } else {
         data
     };
-    if data.len() < size_of::<Ehdr>() {
-        bail!("{name}: file too small to be an ELF file");
+    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
+    if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
+        bail!(
+            "{name}: ELF object exceeds the supported {}-byte size limit",
+            MAX_ID_BACKED_OBJECT_SIZE
+        );
     }
+    let view = match Elf64View::parse(data) {
+        Ok(view) => view,
+        Err(bald_elf64_view::Error::UnsupportedClass(_))
+        | Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {
+            return Err(bald_error::unsupported(format!(
+                "{name}: only 64-bit little-endian ELF is supported"
+            )));
+        }
+        Err(error) => return Err(anyhow::anyhow!("{name}: {error}")),
+    };
     let ehdr: &Ehdr = &aligned_slice::<Ehdr>(storage, data, 0, 1, "ELF header")?[0];
-    if ehdr.e_ident[..4] != ELF_MAGIC {
-        bail!("{name}: not an ELF file");
-    }
-    if ehdr.e_ident[4] != ELFCLASS64 || ehdr.e_ident[5] != ELFDATA2LSB {
-        return Err(bald_error::unsupported(format!(
-            "{name}: only 64-bit little-endian ELF is supported"
-        )));
-    }
     if ehdr.e_type != ET_REL {
         let e_type = ehdr.e_type;
         bail!("{name}: not a relocatable object file (e_type={e_type})");
@@ -184,31 +190,16 @@ fn parse_headers<'link>(
         )));
     }
 
-    // e_shnum == 0 means the real count is in section 0's sh_size.
-    let shnum = if ehdr.e_shnum == 0 && ehdr.e_shoff != 0 {
-        let first: &[Shdr] =
-            aligned_slice::<Shdr>(storage, data, ehdr.e_shoff, 1, "section header 0")?;
-        first[0].sh_size as usize
-    } else {
-        ehdr.e_shnum as usize
-    };
-    let sections: &'link [Shdr] =
-        aligned_slice::<Shdr>(storage, data, ehdr.e_shoff, shnum, "section headers")
-            .with_context(|| format!("{name}: bad section header table"))?;
-    let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
-        sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
-    } else {
-        ehdr.e_shstrndx as usize
-    };
-    let shstrtab_hdr = sections
-        .get(shstrndx)
-        .with_context(|| format!("{name}: section-name string-table index out of range"))?;
-    if shstrtab_hdr.sh_type != SHT_STRTAB {
-        let sh_type = shstrtab_hdr.sh_type;
-        bail!("{name}: section-name string table has type {sh_type} (expected SHT_STRTAB)");
-    }
-    let shstrtab = section_data(data, sections, shstrndx, name)?;
-    validate_elf_string_table(name, shstrtab, "section-name string table")?;
+    let shnum = view.section_count();
+    let sections: &'link [Shdr] = aligned_slice::<Shdr>(
+        storage,
+        data,
+        view.section_table_offset() as u64,
+        shnum,
+        "section headers",
+    )
+    .with_context(|| format!("{name}: bad section header table"))?;
+    let shstrtab = view.section_name_table();
     Ok(Headers {
         data,
         ehdr,
@@ -935,7 +926,6 @@ pub fn parse_object_or_lto<'link>(
     if is_bitcode(data) {
         return Ok(None);
     }
-    validate_elf64_section_table(name, data)?;
     let parsed = object_parse_impl(
         storage,
         cache_session,
@@ -968,7 +958,6 @@ pub fn parse_object<'link>(
              -flto / with -ffat-lto-objects"
         )));
     }
-    validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
@@ -994,7 +983,6 @@ pub fn parse_relocatable_lto_object<'link>(
     name: &'link str,
     data: &'link [u8],
 ) -> Result<&'link mut ObjectFile<'link>> {
-    validate_elf64_section_table(name, data)?;
     require_object(object_parse_impl(
         storage,
         CacheRecorder::disabled(),
@@ -1024,7 +1012,6 @@ pub fn parse_object_prehashed<'link>(
              -flto / with -ffat-lto-objects"
         )));
     }
-    validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.

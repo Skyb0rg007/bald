@@ -1,12 +1,10 @@
 use anyhow::{Context, Result, bail};
 
+use bald_elf::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
 #[cfg(test)]
-use bald_elf::SHT_PROGBITS;
-use bald_elf::{
-    ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_COMMON, SHN_UNDEF, SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB,
-    STB_WEAK,
-};
-use bald_elf_abi::{Ehdr, Shdr, Sym, valid_section_header_entsize};
+use bald_elf::{SHN_XINDEX, SHT_PROGBITS};
+use bald_elf_abi::Sym;
+use bald_elf64_view::Elf64View;
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
@@ -130,7 +128,6 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    validate_elf64_section_table(name, data)?;
     scan_member_impl(storage, name, data, true)
 }
 
@@ -142,43 +139,32 @@ pub fn scan_elf_member<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    validate_elf64_section_table(name, data)?;
     scan_member_impl(storage, name, data, false)
 }
 
-/// Validate the fixed-width ELF64 section-table contract outside the parser's
-/// profile-hot control-flow graph. The committed profile remains applicable
-/// to valid files while every object, including a lazy archive member, passes
-/// through this common gate before a 64-byte `Shdr` cast or bytewise walk.
-#[inline(never)]
-pub fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
-    if data.len() >= std::mem::size_of::<Ehdr>()
-        && data[..4] == ELF_MAGIC
-        && data[4] == ELFCLASS64
-        && data[5] == ELFDATA2LSB
-    {
-        // Every typed parser ID is backed by u32. Once the whole object fits
-        // below u32::MAX ELF64 symbols, the parser's existing section-range
-        // checks also prove that its section, symbol, and relocation tables
-        // fit their IDs. Keep this one cold-gate comparison outside the hot
-        // parser instead of checking every table and every ID construction.
-        const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
-        if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
-            bail!(
-                "{name}: ELF object exceeds the supported {}-byte size limit",
-                MAX_ID_BACKED_OBJECT_SIZE
-            );
-        }
-        let shoff = bald_binary_read::read_u64_le(data, 0x28).unwrap();
-        let shentsize = bald_binary_read::read_u16_le(data, 0x3a).unwrap();
-        if !valid_section_header_entsize(shoff, shentsize) {
-            bail!(
-                "{name}: invalid ELF64 section header entry size {shentsize} (expected {})",
-                std::mem::size_of::<Shdr>()
-            );
-        }
+#[inline(always)]
+fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
+    // Every typed parser ID is backed by u32. Once the whole object fits
+    // below u32::MAX ELF64 symbols, the parser's section, symbol, and
+    // relocation table ranges also fit their IDs. Keep this single up-front
+    // comparison out of the per-section and per-symbol loops.
+    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
+    if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
+        bail!(
+            "{name}: ELF object exceeds the supported {}-byte size limit",
+            MAX_ID_BACKED_OBJECT_SIZE
+        );
     }
-    Ok(())
+    match Elf64View::parse(data) {
+        Ok(view) => Ok(view),
+        Err(bald_elf64_view::Error::UnsupportedClass(class)) => Err(bald_error::unsupported(
+            format!("{name}: unsupported ELF class {class}"),
+        )),
+        Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {
+            bail!("{name}: only little-endian ELF is supported")
+        }
+        Err(error) => Err(anyhow::anyhow!("{name}: {error}")),
+    }
 }
 
 fn scan_member_impl<'link>(
@@ -196,20 +182,6 @@ fn scan_member_impl<'link>(
     } else {
         data
     };
-    let rd_u16 = |off: usize| -> Result<u16> {
-        bald_binary_read::read_u16_le(data, off).with_context(|| format!("{name}: truncated"))
-    };
-    // `let ... else` rather than `with_context`: the receiver is an Option, so
-    // there is no source error to preserve, and anyhow's Context conversion
-    // carries success-path code that this closure pays several times per
-    // archive member. The message is unchanged.
-    let rd_u64 = |off: usize| -> Result<u64> {
-        let Some(value) = bald_binary_read::read_u64_le(data, off) else {
-            bail!("{name}: truncated");
-        };
-        Ok(value)
-    };
-
     if is_bitcode(data) {
         return Ok(MemberScan {
             symbols: &[],
@@ -218,65 +190,15 @@ fn scan_member_impl<'link>(
             summary_known: false,
         });
     }
-    if data.len() < 64 || data[..4] != ELF_MAGIC {
-        bail!("{name}: not an ELF object");
-    }
-    if data[4] != ELFCLASS64 {
-        return Err(bald_error::unsupported(format!(
-            "{name}: unsupported ELF class {}",
-            data[4]
-        )));
-    }
-    if data[5] != ELFDATA2LSB {
-        bail!("{name}: only little-endian ELF is supported");
-    }
-    let shoff = usize::try_from(rd_u64(0x28)?)
-        .with_context(|| format!("{name}: section table offset is too large"))?;
-    // e_shnum == 0 means the real count is in section 0's sh_size (the
-    // >64k-section extension) — same rule the full parse applies; without
-    // it a giant member would summarize as having no symbols and surface
-    // as a misleading "undefined symbol" instead of the real diagnostic.
-    let mut shnum = rd_u16(0x3c)? as usize;
-    if shnum == 0 && shoff != 0 {
-        // checked: a garbage e_shoff near usize::MAX must fail like any
-        // truncated read, not wrap around (debug builds panic on the
-        // overflow; release would alias a bogus low offset).
-        let ext = shoff
-            .checked_add(0x20)
-            .ok_or_else(|| anyhow::anyhow!("{name}: e_shoff overflows"))?;
-        shnum = rd_u64(ext)? as usize;
-    }
-    let mut shstrndx = rd_u16(0x3e)? as usize;
-
-    // Bound the section-header table once so each 64-byte header can be read
-    // as a fixed-size array without per-field bounds checks (see the symbol
-    // loop below for the same idea).
-    let Some(sh_end) = bald_binary_read::array_end(data, shoff, shnum, 64) else {
-        bail!("{name}: section headers out of bounds");
-    };
-    let sh_bytes = &data[shoff..sh_end];
+    let view = checked_elf64_view(name, data)?;
+    let shnum = view.section_count();
+    let shstr = view.section_name_table();
+    // Preserve the fixed-array shape in the two hot walks below. The shared
+    // view owns table validation and index arithmetic; direct endian reads
+    // from a `&[u8; 64]` still compile to the same unaligned loads as the
+    // former local parser.
+    let sh_bytes = view.section_table_bytes();
     let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
-    if shstrndx == SHN_XINDEX as usize {
-        shstrndx = bald_binary_read::read_u32_le(sh_bytes, 40)
-            .map(|index| index as usize)
-            .unwrap_or(0);
-    }
-
-    // Archive extraction consumes section names before the full object
-    // parser runs. Prove the table here so a corrupt member cannot hide LTO
-    // metadata or alias an invalid name to the empty string.
-    if shstrndx >= shnum {
-        bail!("{name}: section-name string-table index out of range");
-    }
-    let ssh = shdr(shstrndx);
-    if bald_binary_read::read_u32_le(ssh, 4) != Some(SHT_STRTAB) {
-        bail!("{name}: section-name string table is not SHT_STRTAB");
-    }
-    let shstr_off = bald_binary_read::read_u64_le(ssh, 24).unwrap();
-    let shstr_size = bald_binary_read::read_u64_le(ssh, 32).unwrap();
-    let shstr = bald_binary_read::slice_u64(data, shstr_off, shstr_size)
-        .with_context(|| format!("{name}: bad section-name string table"))?;
-    validate_elf_string_table(name, shstr, "section-name string table")?;
 
     // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
     // find the symbol table. The summary is still collected for an LTO
