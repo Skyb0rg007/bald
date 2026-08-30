@@ -558,8 +558,9 @@ fn build<'link>(
         // critical path.
         let (core, scan_prepare) = rayon::join(
             || match pre {
-                Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(c),
-                Some(bald_layout_bin_types::PreLayout::Pre(p, prescan)) => {
+                Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(*c),
+                Some(bald_layout_bin_types::PreLayout::Pre(pre)) => {
+                    let bald_layout_bin_types::PreLayoutPrescan { class, merge } = *pre;
                     bald_layout_bin_core::bin_core(
                         storage,
                         cache,
@@ -567,8 +568,8 @@ fn build<'link>(
                         discarded,
                         bin_core,
                         deletions,
-                        Some(p),
-                        prescan,
+                        Some(class),
+                        Some(merge),
                     )
                 }
                 None => bald_layout_bin_core::bin_core(

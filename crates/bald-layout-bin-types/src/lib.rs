@@ -52,14 +52,22 @@ pub struct Bin<'link> {
 /// the gc mark itself — the content-only merge-fragment prescan. The sweep
 /// retains SHF_MERGE containers; the serial tail later filters their
 /// fragments using the completed ordinary-section liveness graph.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "boxing BinCore would add an allocation to every pre-binned link; this enum is moved once and never copied"
-)]
 pub enum PreLayout<'link> {
-    Core(BinCore<'link>),
-    Pre(PreClass<'link>, Option<Prescanned<'link>>),
+    /// Completed binning for links whose discard masks are already final.
+    Core(Box<BinCore<'link>>),
+    /// Classification and merge work awaiting final GC/ICF masks.
+    Pre(Box<PreLayoutPrescan<'link>>),
 }
+
+/// Resolution-independent work prepared for a link that must finish binning
+/// after GC or ICF. The merge prescan is mandatory in this state; representing
+/// it as an `Option` admitted a phase combination the producer never creates.
+pub struct PreLayoutPrescan<'link> {
+    pub class: PreClass<'link>,
+    pub merge: Prescanned<'link>,
+}
+
+const _: () = assert!(std::mem::size_of::<PreLayout<'static>>() <= 16);
 
 /// Binning paused before its serial tail: everything `bin_finish` needs.
 /// Split so the caller can run the relocation scan CONCURRENTLY with the
