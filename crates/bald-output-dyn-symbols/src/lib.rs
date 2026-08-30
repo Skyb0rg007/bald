@@ -7,6 +7,7 @@ use bald_elf::{
     Arch, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_elf_abi::{Sym, Sym32};
+use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
@@ -67,14 +68,18 @@ pub fn write_symbols<'link>(
         let index = i.index();
         let slot = sec_shndx
             .get_mut(index)
-            .with_context(|| format!("internal error: missing output section {index}"))?;
+            .with_internal_context(|| format!("internal error: missing output section {index}"))?;
         if std::mem::replace(&mut seen[index], true) {
-            bail!("internal error: duplicate output section in section-header order");
+            return Err(bald_error::internal(
+                "internal error: duplicate output section in section-header order",
+            ));
         }
         *slot = u16::try_from(pos + 1).context("too many output sections for a dynamic symbol")?;
     }
     if seen.iter().any(|present| !present) {
-        bail!("internal error: section-header order does not cover every output section");
+        return Err(bald_error::internal(
+            "internal error: section-header order does not cover every output section",
+        ));
     }
     let bss_shndx = layout
         .outsecs
@@ -98,7 +103,7 @@ pub fn write_symbols<'link>(
         let g = resolution
             .globals
             .get(gidx.index())
-            .context("internal error: dynamic symbol references missing global")?;
+            .internal_context("internal error: dynamic symbol references missing global")?;
         let (st_info, shndx, size, value) = match g.def {
             bald_resolve_types::Definition::Dynamic {
                 sym_type: resolved_type,
@@ -127,13 +132,12 @@ pub fn write_symbols<'link>(
             }
             bald_resolve_types::Definition::Section(r) => {
                 let file_index = r.file.index();
-                let obj = files
-                    .get(file_index)
-                    .context("internal error: dynamic symbol references missing input file")?;
-                let sym = obj
-                    .symbols
-                    .get(r.sym.index())
-                    .context("internal error: dynamic symbol references missing input symbol")?;
+                let obj = files.get(file_index).internal_context(
+                    "internal error: dynamic symbol references missing input file",
+                )?;
+                let sym = obj.symbols.get(r.sym.index()).internal_context(
+                    "internal error: dynamic symbol references missing input symbol",
+                )?;
                 let eff = obj.sym_shndx(r.sym.index());
                 let shndx = if sym.is_abs() {
                     SHN_ABS
@@ -144,20 +148,22 @@ pub fn write_symbols<'link>(
                         .placements
                         .get(file_index)
                         .and_then(|placements| placements.get(section_index))
-                        .context("internal error: dynamic symbol references missing placement")?;
+                        .internal_context(
+                            "internal error: dynamic symbol references missing placement",
+                        )?;
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         SHN_ABS
                     } else if p.out_sec == MERGE_SEC {
                         let merge_index = usize::try_from(p.offset)
                             .context("merge-fragment index exceeds address space")?;
-                        let fm = layout.merge.get(merge_index).context(
+                        let fm = layout.merge.get(merge_index).internal_context(
                             "internal error: dynamic symbol references missing merge fragments",
                         )?;
-                        *sec_shndx.get(fm.outsec.index()).context(
+                        *sec_shndx.get(fm.outsec.index()).internal_context(
                             "internal error: merge fragments reference missing output section",
                         )?
                     } else {
-                        *sec_shndx.get(p.out_sec.output_index()).context(
+                        *sec_shndx.get(p.out_sec.output_index()).internal_context(
                             "internal error: dynamic symbol placement references missing output section",
                         )?
                     }
@@ -166,7 +172,9 @@ pub fn write_symbols<'link>(
                     g.value
                         .resolved_value()
                         .checked_sub(layout.tls_vaddr)
-                        .context("internal error: TLS dynamic symbol precedes the TLS segment")?
+                        .internal_context(
+                            "internal error: TLS dynamic symbol precedes the TLS segment",
+                        )?
                 } else {
                     g.value.resolved_value()
                 };
@@ -214,7 +222,9 @@ pub fn write_symbols<'link>(
         if recording && let bald_resolve_types::Definition::Section(r) = g.def {
             dynsym_slots
                 .get_mut(r.file.index())
-                .context("internal error: dynamic-symbol cache slot references missing input file")?
+                .internal_context(
+                    "internal error: dynamic-symbol cache slot references missing input file",
+                )?
                 .push(SymbolSlot::new(
                     r.sym,
                     DynamicSymbolId::from_usize_unchecked(dynsyms.len()),
@@ -235,7 +245,7 @@ pub fn write_symbols<'link>(
         let copy_value = dynamic
             .copies
             .get(alias.copy.index())
-            .context("internal error: dynamic-symbol alias references missing copy")?
+            .internal_context("internal error: dynamic-symbol alias references missing copy")?
             .address;
         dynsyms.push(Sym {
             st_name: alias.name.get(),
@@ -257,7 +267,9 @@ pub fn write_symbols<'link>(
         bytemuck::cast_slice(&dynsyms)
     };
     if bytes.len() != output_ranges.dynsym.len() {
-        bail!("internal error: dynamic-symbol table size changed during emission");
+        return Err(bald_error::internal(
+            "internal error: dynamic-symbol table size changed during emission",
+        ));
     }
     if let Some(range) = output_ranges.interp {
         out[range].copy_from_slice(interp_path.as_bytes());
@@ -289,7 +301,9 @@ fn validate_output_ranges(
     interp_len: usize,
 ) -> Result<SymbolOutputRanges> {
     if dynamic.dynsyms.len() != dynamic.dynsym_name_offs.len() {
-        bail!("internal error: dynamic symbols and name offsets differ in length");
+        return Err(bald_error::internal(
+            "internal error: dynamic symbols and name offsets differ in length",
+        ));
     }
     let symbol_count = 1usize
         .checked_add(dynamic.dynsyms.len())
@@ -319,7 +333,7 @@ fn validate_output_ranges(
     let dynsym_section = layout
         .outsecs
         .get(dynamic.dynsym_sec.index())
-        .context("internal error: missing .dynsym output section")?;
+        .internal_context("internal error: missing .dynsym output section")?;
     Ok(SymbolOutputRanges {
         interp,
         dynstr: validate_payload_range(
@@ -349,10 +363,12 @@ fn validate_payload_range(
 ) -> Result<Range<usize>> {
     let output_section = outsecs
         .get(section.index())
-        .with_context(|| format!("internal error: missing {name} output section"))?;
+        .with_internal_context(|| format!("internal error: missing {name} output section"))?;
     let payload_len_u64 = u64::try_from(payload_len).context("output payload is too large")?;
     if payload_len_u64 > output_section.size {
-        bail!("internal error: {name} payload exceeds its output section");
+        return Err(bald_error::internal(format!(
+            "internal error: {name} payload exceeds its output section"
+        )));
     }
     let start = usize::try_from(output_section.offset)
         .with_context(|| format!("{name} offset exceeds address space"))?;
@@ -360,14 +376,18 @@ fn validate_payload_range(
         .checked_add(payload_len)
         .with_context(|| format!("{name} output range overflows"))?;
     if end > output_len {
-        bail!("internal error: {name} extends past the output image");
+        return Err(bald_error::internal(format!(
+            "internal error: {name} extends past the output image"
+        )));
     }
     Ok(start..end)
 }
 
 fn validate_name_offset(offset: DynStringOffset, dynstr_len: usize) -> Result<()> {
     if offset.index() >= dynstr_len {
-        bail!("internal error: dynamic-symbol name extends past .dynstr");
+        return Err(bald_error::internal(
+            "internal error: dynamic-symbol name extends past .dynstr",
+        ));
     }
     Ok(())
 }

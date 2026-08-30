@@ -157,6 +157,9 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
+    /// A parser branch can refine the public failure category without
+    /// replacing the scanner's lightweight string errors.
+    pub failure_kind: Option<bald_error::ErrorKind>,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,

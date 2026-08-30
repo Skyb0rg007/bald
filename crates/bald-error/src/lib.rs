@@ -170,6 +170,13 @@ fn categorize_anyhow(default_kind: ErrorKind, source: anyhow::Error) -> Error {
     } else {
         default_kind
     };
+    mark_anyhow(kind, source)
+}
+
+fn mark_anyhow(kind: ErrorKind, source: anyhow::Error) -> Error {
+    if category_in(&source).is_some() {
+        return Error(source);
+    }
     Error(anyhow::Error::new(Categorized { kind, source }))
 }
 
@@ -207,6 +214,69 @@ pub fn unsupported(message: impl Into<String>) -> anyhow::Error {
     self::message(ErrorKind::UnsupportedFeature, message).into_anyhow()
 }
 
+/// Mark a failed invariant check while preserving an existing error and its
+/// context chain. `Option` uses the supplied context as the root error;
+/// `Result` retains its original source below that context.
+pub trait InternalErrorExt<T> {
+    fn internal_context<C>(self, context: C) -> anyhow::Result<T>
+    where
+        C: fmt::Display + Send + Sync + 'static;
+
+    fn with_internal_context<C, F>(self, context: F) -> anyhow::Result<T>
+    where
+        C: fmt::Display + Send + Sync + 'static,
+        F: FnOnce() -> C;
+}
+
+impl<T> InternalErrorExt<T> for Option<T> {
+    #[inline]
+    fn internal_context<C>(self, context: C) -> anyhow::Result<T>
+    where
+        C: fmt::Display + Send + Sync + 'static,
+    {
+        self.ok_or_else(|| internal(context.to_string()))
+    }
+
+    #[inline]
+    fn with_internal_context<C, F>(self, context: F) -> anyhow::Result<T>
+    where
+        C: fmt::Display + Send + Sync + 'static,
+        F: FnOnce() -> C,
+    {
+        self.ok_or_else(|| internal(context().to_string()))
+    }
+}
+
+impl<T, E> InternalErrorExt<T> for std::result::Result<T, E>
+where
+    E: Into<anyhow::Error>,
+{
+    #[inline]
+    fn internal_context<C>(self, context: C) -> anyhow::Result<T>
+    where
+        C: fmt::Display + Send + Sync + 'static,
+    {
+        self.map_err(|error| {
+            mark_anyhow(ErrorKind::InternalInvariant, error.into().context(context)).into_anyhow()
+        })
+    }
+
+    #[inline]
+    fn with_internal_context<C, F>(self, context: F) -> anyhow::Result<T>
+    where
+        C: fmt::Display + Send + Sync + 'static,
+        F: FnOnce() -> C,
+    {
+        self.map_err(|error| {
+            mark_anyhow(
+                ErrorKind::InternalInvariant,
+                error.into().context(context()),
+            )
+            .into_anyhow()
+        })
+    }
+}
+
 /// Attach a boundary category while preserving any more precise inner one.
 pub trait ResultExt<T> {
     fn with_kind(self, default_kind: ErrorKind) -> Result<T>;
@@ -224,7 +294,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{ErrorKind, ResultExt as _, kind, message};
+    use super::{ErrorKind, InternalErrorExt as _, ResultExt as _, kind, message};
     use anyhow::Context as _;
 
     #[test]
@@ -283,6 +353,30 @@ mod tests {
         assert_eq!(
             std::mem::size_of::<super::Result<()>>(),
             std::mem::size_of::<anyhow::Result<()>>()
+        );
+    }
+
+    #[test]
+    fn invariant_context_marks_options_and_preserves_result_sources() {
+        let missing = Option::<()>::None
+            .internal_context("missing phase value")
+            .unwrap_err();
+        let missing = Err::<(), _>(missing)
+            .with_kind(ErrorKind::MalformedInput)
+            .unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::InternalInvariant);
+
+        let source = std::io::Error::other("source detail");
+        let failed = Err::<(), _>(source)
+            .internal_context("invariant operation failed")
+            .unwrap_err();
+        let failed = Err::<(), _>(failed)
+            .with_kind(ErrorKind::MalformedInput)
+            .unwrap_err();
+        assert_eq!(failed.kind(), ErrorKind::InternalInvariant);
+        assert_eq!(
+            format!("{failed:#}"),
+            "invariant operation failed: source detail"
         );
     }
 }

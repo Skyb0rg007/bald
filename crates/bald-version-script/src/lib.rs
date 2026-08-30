@@ -196,11 +196,10 @@ impl VersionScript {
     }
 
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
-        Self::parse_inner(text)
-            .map_err(|message| bald_error::message(bald_error::ErrorKind::MalformedInput, message))
+        Self::parse_inner(text).map_err(|error| bald_error::message(error.kind(), error.message()))
     }
 
-    fn parse_inner(text: &str) -> Result<VersionScript, String> {
+    fn parse_inner(text: &str) -> Result<VersionScript, ParseError> {
         let toks = tokenize(text);
         let mut p = Parser {
             toks: &toks,
@@ -346,6 +345,38 @@ impl VersionScript {
         // Matched nothing: default is to export (ld keeps unmatched globals
         // visible unless a `local: *` says otherwise).
         Some(ExportVersion::Base)
+    }
+}
+
+enum ParseError {
+    Malformed(String),
+    Unsupported(String),
+}
+
+impl ParseError {
+    fn kind(&self) -> bald_error::ErrorKind {
+        match self {
+            Self::Malformed(_) => bald_error::ErrorKind::MalformedInput,
+            Self::Unsupported(_) => bald_error::ErrorKind::UnsupportedFeature,
+        }
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::Malformed(message) | Self::Unsupported(message) => message,
+        }
+    }
+}
+
+impl From<String> for ParseError {
+    fn from(message: String) -> Self {
+        Self::Malformed(message)
+    }
+}
+
+impl From<&str> for ParseError {
+    fn from(message: &str) -> Self {
+        Self::Malformed(message.to_owned())
     }
 }
 
@@ -535,14 +566,20 @@ impl Parser<'_> {
         }
     }
 
-    fn extern_block(&mut self, node: &mut VersionNode, current_global: bool) -> Result<(), String> {
+    fn extern_block(
+        &mut self,
+        node: &mut VersionNode,
+        current_global: bool,
+    ) -> Result<(), ParseError> {
         // `extern` is still at self.pos.
         self.pos += 1;
         let cpp = match self.next() {
             Some(Tok::Literal(language)) if language == "C++" => true,
             Some(Tok::Literal(language)) if language == "C" => false,
             Some(Tok::Literal(language)) => {
-                return Err(format!("unsupported extern language {language:?}"));
+                return Err(ParseError::Unsupported(format!(
+                    "unsupported extern language {language:?}"
+                )));
             }
             _ => return Err("expected quoted language after extern".into()),
         };
@@ -573,7 +610,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn node(&mut self) -> Result<VersionNode, String> {
+    fn node(&mut self) -> Result<VersionNode, ParseError> {
         let mut node = VersionNode::default();
         // Optional node name before the brace.
         if let Some(Tok::Word(w)) = self.peek() {
@@ -643,6 +680,16 @@ mod tests {
 
     fn node(index: usize) -> Option<ExportVersion> {
         Some(ExportVersion::Node(index))
+    }
+
+    #[test]
+    fn unsupported_extern_language_is_categorized() {
+        let error = VersionScript::parse("V { global: extern \"Rust\" { api; }; };").unwrap_err();
+
+        assert_eq!(
+            bald_error::kind(&error),
+            bald_error::ErrorKind::UnsupportedFeature
+        );
     }
 
     #[test]

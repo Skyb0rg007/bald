@@ -1,7 +1,8 @@
 use std::sync::Mutex;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
+use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_types::{FileRef, InputSectionId, SectionId};
@@ -32,7 +33,9 @@ impl ValidatedOutput {
         let content_end =
             usize::try_from(content_end).context("output content end exceeds address space")?;
         if content_end > len {
-            bail!("internal error: output content extends past the mapped image");
+            return Err(bald_error::internal(
+                "internal error: output content extends past the mapped image",
+            ));
         }
         Ok(Self { len })
     }
@@ -43,9 +46,11 @@ impl ValidatedOutput {
         let len = usize::try_from(len).context("copy-job size exceeds address space")?;
         let end = start
             .checked_add(len)
-            .context("internal error: copy-job output range overflows")?;
+            .internal_context("internal error: copy-job output range overflows")?;
         if end > self.len {
-            bail!("internal error: copy job extends past the output image");
+            return Err(bald_error::internal(
+                "internal error: copy job extends past the output image",
+            ));
         }
         // SAFETY: the checked addition above proved this ordered range lies
         // inside the mapped output.
@@ -381,30 +386,34 @@ fn validate_jobs(
     let mut consumed = 0usize;
     for job in jobs {
         if job.output.start() < consumed || job.output.end() > output_len {
-            bail!("internal error: overlapping output ranges");
+            return Err(bald_error::internal(
+                "internal error: overlapping output ranges",
+            ));
         }
         consumed = job.output.end();
     }
     jobs.par_iter().try_for_each(|job| -> Result<()> {
-        let object = files.get(job.section.file().index()).with_context(|| {
-            format!(
-                "internal error: copy job references missing input file {}",
-                job.section.file().index()
-            )
-        })?;
+        let object = files
+            .get(job.section.file().index())
+            .with_internal_context(|| {
+                format!(
+                    "internal error: copy job references missing input file {}",
+                    job.section.file().index()
+                )
+            })?;
         let section_index = job.section.section().index();
         let source = object.section_bytes(section_index)?;
         let source_size = u64::try_from(source.len()).context("input section is too large")?;
         let copied_size = source_size
             .checked_sub(deletions.total(job.section))
-            .context("internal error: relaxed bytes exceed input section size")?;
+            .internal_context("internal error: relaxed bytes exceed input section size")?;
         let copied_size =
             usize::try_from(copied_size).context("copy-job size exceeds address space")?;
         if copied_size != job.output.len() {
-            bail!(
+            return Err(bald_error::internal(format!(
                 "internal error: copy job size {} does not match input section size {copied_size}",
                 job.output.len()
-            );
+            )));
         }
         Ok(())
     })
@@ -420,21 +429,27 @@ fn validate_spans(
         if spans.is_empty() {
             return Ok(());
         }
-        bail!("internal error: job spans exist without copy jobs");
+        return Err(bald_error::internal(
+            "internal error: job spans exist without copy jobs",
+        ));
     }
     let mut next_job = 0usize;
     let mut seen = vec![false; outsecs.len()];
     for span in spans {
         let range = span.range();
         if range.is_empty() || range.start != next_job || range.end > jobs.len() {
-            bail!("internal error: job spans do not partition the copy jobs");
+            return Err(bald_error::internal(
+                "internal error: job spans do not partition the copy jobs",
+            ));
         }
         let section_index = span.output_section.index();
-        let output_section = outsecs
-            .get(section_index)
-            .with_context(|| format!("internal error: missing output section {section_index}"))?;
+        let output_section = outsecs.get(section_index).with_internal_context(|| {
+            format!("internal error: missing output section {section_index}")
+        })?;
         if std::mem::replace(&mut seen[section_index], true) {
-            bail!("internal error: duplicate copy-job output-section span");
+            return Err(bald_error::internal(
+                "internal error: duplicate copy-job output-section span",
+            ));
         }
         let section_start = usize::try_from(output_section.offset)
             .context("output-section offset exceeds address space")?;
@@ -444,17 +459,23 @@ fn validate_spans(
             .and_then(|end| usize::try_from(end).ok())
             .context("output-section end exceeds address space")?;
         if section_end > output_len {
-            bail!("internal error: output section extends past the output image");
+            return Err(bald_error::internal(
+                "internal error: output section extends past the output image",
+            ));
         }
         for job in &jobs[range.clone()] {
             if job.output.start() < section_start || job.output.end() > section_end {
-                bail!("internal error: copy job extends outside its output section");
+                return Err(bald_error::internal(
+                    "internal error: copy job extends outside its output section",
+                ));
             }
         }
         next_job = range.end;
     }
     if next_job != jobs.len() {
-        bail!("internal error: job spans do not cover every copy job");
+        return Err(bald_error::internal(
+            "internal error: job spans do not cover every copy job",
+        ));
     }
     Ok(())
 }
@@ -466,7 +487,9 @@ fn validate_reused_gaps(
     outsecs: &[OutputSection],
 ) -> Result<()> {
     if gaps.len() != jobs.len() {
-        bail!("internal error: reused copy jobs and gap records differ in length");
+        return Err(bald_error::internal(
+            "internal error: reused copy jobs and gap records differ in length",
+        ));
     }
     for span in spans {
         let range = span.range();
@@ -474,7 +497,7 @@ fn validate_reused_gaps(
         let section_end = output_section
             .offset
             .checked_add(output_section.size)
-            .context("internal error: output-section range overflows")?;
+            .internal_context("internal error: output-section range overflows")?;
         let mut previous_end = output_section.offset;
         for (offset, job) in jobs[range.clone()].iter().enumerate() {
             let gap = gaps[range.start + offset];
@@ -484,16 +507,18 @@ fn validate_reused_gaps(
                 .context("copy-job end exceeds 64-bit output offsets")?;
             let leading = job_start
                 .checked_sub(previous_end)
-                .context("internal error: reused copy-job ranges overlap")?;
+                .internal_context("internal error: reused copy-job ranges overlap")?;
             let expected_trailing = if offset + 1 == range.len() {
-                section_end
-                    .checked_sub(job_end)
-                    .context("internal error: reused copy job exceeds its output section")?
+                section_end.checked_sub(job_end).internal_context(
+                    "internal error: reused copy job exceeds its output section",
+                )?
             } else {
                 0
             };
             if gap.leading() as u64 != leading || gap.trailing() as u64 != expected_trailing {
-                bail!("internal error: reused copy-job gap metadata is inconsistent");
+                return Err(bald_error::internal(
+                    "internal error: reused copy-job gap metadata is inconsistent",
+                ));
             }
             previous_end = job_end;
         }
@@ -526,18 +551,21 @@ fn run_fresh(
     overlap_merge: bool,
 ) -> Result<()> {
     if writer.layout.placements.len() != writer.files.len() {
-        bail!("internal error: input files and placement tables differ in length");
+        return Err(bald_error::internal(
+            "internal error: input files and placement tables differ in length",
+        ));
     }
     let run = || -> Result<()> {
         let record = cache_ref.is_enabled();
         let run_file = |file_index: usize, object: FileRef<'_>| -> Result<()> {
-            let placements = writer
-                .layout
-                .placements
-                .get(file_index)
-                .context("internal error: copy job references missing placement table")?;
+            let placements =
+                writer.layout.placements.get(file_index).internal_context(
+                    "internal error: copy job references missing placement table",
+                )?;
             if placements.len() != object.sections.len() {
-                bail!("internal error: input sections and placements differ in length");
+                return Err(bald_error::internal(
+                    "internal error: input sections and placements differ in length",
+                ));
             }
             let mut file_jobs = Vec::new();
             for (section_index, (section, placement)) in
@@ -558,8 +586,11 @@ fn run_fresh(
                 {
                     continue;
                 }
-                let output_section =
-                    writer.layout.outsecs.get(output_id.index()).context(
+                let output_section = writer
+                    .layout
+                    .outsecs
+                    .get(output_id.index())
+                    .internal_context(
                         "internal error: fresh copy job references missing output section",
                     )?;
                 if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
@@ -570,25 +601,27 @@ fn run_fresh(
                     .section_geometry(section_index)
                     .0
                     .checked_sub(writer.layout.deletions.total(section_id))
-                    .context("internal error: relaxed bytes exceed input section size")?;
+                    .internal_context("internal error: relaxed bytes exceed input section size")?;
                 let relative_end = placement
                     .offset
                     .checked_add(size)
-                    .context("internal error: fresh copy-job range overflows")?;
+                    .internal_context("internal error: fresh copy-job range overflows")?;
                 if relative_end > output_section.size {
-                    bail!("internal error: fresh copy job extends outside its output section");
+                    return Err(bald_error::internal(
+                        "internal error: fresh copy job extends outside its output section",
+                    ));
                 }
                 let output_offset = output_section
                     .offset
                     .checked_add(placement.offset)
-                    .context("internal error: fresh copy-job output range overflows")?;
+                    .internal_context("internal error: fresh copy-job output range overflows")?;
                 let job = Job {
                     section: section_id,
                     output: writer.validated.range(output_offset, size)?,
                     addr: output_section
                         .addr
                         .checked_add(placement.offset)
-                        .context("internal error: fresh copy-job address overflows")?,
+                        .internal_context("internal error: fresh copy-job address overflows")?,
                 };
                 if record {
                     file_jobs.push(SectionCopyRecord::new(

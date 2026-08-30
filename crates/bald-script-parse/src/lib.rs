@@ -8,7 +8,8 @@ pub fn parse(text: &str) -> bald_error::Result<Script> {
 
 pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
     let Some(load) = load else {
-        return malformed(parse_with_inner(text, None));
+        return parse_with_inner(text, None)
+            .map_err(|(kind, message)| bald_error::message(kind, message));
     };
 
     // The parser's scanner uses lightweight strings internally, but errors
@@ -29,21 +30,17 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
     };
     match parse_with_inner(text, Some(&tracked_load)) {
         Ok(script) => Ok(script),
-        Err(message) => match load_error.into_inner() {
+        Err((kind, message)) => match load_error.into_inner() {
             Some(error) => Err(error),
-            None => Err(bald_error::message(
-                bald_error::ErrorKind::MalformedInput,
-                message,
-            )),
+            None => Err(bald_error::message(kind, message)),
         },
     }
 }
 
-fn malformed<T>(result: Result<T, String>) -> bald_error::Result<T> {
-    result.map_err(|message| bald_error::message(bald_error::ErrorKind::MalformedInput, message))
-}
-
-fn parse_with_inner(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script, String> {
+fn parse_with_inner(
+    text: &str,
+    load: Option<&IncludeLoader<'_>>,
+) -> Result<Script, (bald_error::ErrorKind, String)> {
     let mut state = State::default();
     let mut acc = Acc::default();
     {
@@ -54,9 +51,20 @@ fn parse_with_inner(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Scri
             load,
             include_eof: false,
         };
-        parser.script_into(&mut acc)?;
+        if let Err(message) = parser.script_into(&mut acc) {
+            return Err((
+                parser
+                    .st
+                    .failure_kind
+                    .unwrap_or(bald_error::ErrorKind::MalformedInput),
+                message,
+            ));
+        }
     }
-    acc.finish(state)
+    let kind = state
+        .failure_kind
+        .unwrap_or(bald_error::ErrorKind::MalformedInput);
+    acc.finish(state).map_err(|message| (kind, message))
 }
 
 #[cfg(test)]
@@ -76,5 +84,12 @@ mod tests {
 
         assert_eq!(bald_error::kind(&error), ErrorKind::Environment);
         assert_eq!(error.to_string(), "include storage unavailable");
+    }
+
+    #[test]
+    fn include_without_loader_is_unsupported() {
+        let error = parse_with("INCLUDE child.ld", None).unwrap_err();
+
+        assert_eq!(bald_error::kind(&error), ErrorKind::UnsupportedFeature);
     }
 }

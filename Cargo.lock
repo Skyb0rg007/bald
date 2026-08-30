@@ -1471,6 +1471,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-error",
  "bald-input-storage",
  "bald-input-types",
  "bald-parallel-write",
@@ -2317,6 +2318,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-storage",
@@ -2392,6 +2394,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-relr",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -2427,6 +2430,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",
@@ -2452,6 +2456,7 @@ name = "bald-output-io"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-parallel-write",
  "libc",
  "memmap2",
@@ -2465,6 +2470,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-cache-patch",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -2506,6 +2512,7 @@ name = "bald-output-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
@@ -2965,6 +2972,7 @@ dependencies = [
 name = "bald-script-parse-state"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "bald-script-sections",
  "bald-script-types",
 ]

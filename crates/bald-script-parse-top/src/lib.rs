@@ -130,6 +130,7 @@ impl<'a> TopParser for Parser<'a> {
         acc: &mut Acc,
     ) -> Result<(), String> {
         let Some(load) = self.load else {
+            self.st.failure_kind = Some(bald_error::ErrorKind::UnsupportedFeature);
             return Err(format!("INCLUDE \"{path}\" is not supported here"));
         };
         let text = load(path).map_err(|error| error.to_string())?;

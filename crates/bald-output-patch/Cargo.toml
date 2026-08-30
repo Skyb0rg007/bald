@@ -10,6 +10,7 @@ memmap2.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+bald-error = { path = "../bald-error" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }

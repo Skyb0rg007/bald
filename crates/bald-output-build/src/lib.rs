@@ -1,6 +1,7 @@
 //! Copy-job construction and debug-section compression.
 
 use anyhow::{Context, Result, bail};
+use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
 use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
@@ -289,9 +290,9 @@ pub fn apply_compressed_sections(
     }
     // Phase 2: rewrite the compressed sections' geometry.
     for blob in blobs {
-        let osec = outsecs
-            .get_mut(blob.section.index())
-            .context("internal error: compressed blob references missing output section")?;
+        let osec = outsecs.get_mut(blob.section.index()).internal_context(
+            "internal error: compressed blob references missing output section",
+        )?;
         osec.flags |= SHF_COMPRESSED;
         osec.size = u64::try_from(blob.bytes.len()).expect("buffer length fits u64");
     }
@@ -313,7 +314,9 @@ pub fn apply_compressed_sections(
         let c = cursor.unwrap_or(osec.offset);
         let align = osec.align.max(1);
         if !align.is_power_of_two() {
-            bail!("internal error: output-section alignment is not a power of two");
+            return Err(bald_error::internal(
+                "internal error: output-section alignment is not a power of two",
+            ));
         }
         let o = c
             .checked_add(align - 1)
@@ -602,13 +605,17 @@ fn validate_job_inputs(
         bail!("too many output sections for copy jobs");
     }
     if layout.placements.len() != files.len() {
-        bail!("internal error: input files and placement tables differ in length");
+        return Err(bald_error::internal(
+            "internal error: input files and placement tables differ in length",
+        ));
     }
     let mut total_sections = 0usize;
     for (file_index, object) in files.iter().enumerate() {
         let placements = &*layout.placements[file_index];
         if placements.len() != object.sections.len() {
-            bail!("internal error: input sections and placements differ in length");
+            return Err(bald_error::internal(
+                "internal error: input sections and placements differ in length",
+            ));
         }
         total_sections = total_sections
             .checked_add(object.sections.len())
@@ -628,7 +635,7 @@ fn validate_job_inputs(
                 let Some(output_id) = placement.out_sec.output_section() else {
                     continue;
                 };
-                let output = layout.outsecs.get(output_id.index()).context(
+                let output = layout.outsecs.get(output_id.index()).internal_context(
                     "internal error: copy-job placement references missing output section",
                 )?;
                 if section.sh_type == SHT_NOBITS
@@ -650,25 +657,27 @@ fn validate_job_inputs(
                     .section_geometry(section_index)
                     .0
                     .checked_sub(layout.deletions.total(section_id))
-                    .context("internal error: relaxed bytes exceed input section size")?;
+                    .internal_context("internal error: relaxed bytes exceed input section size")?;
                 let relative_end = placement
                     .offset
                     .checked_add(size)
-                    .context("internal error: copy-job placement range overflows")?;
+                    .internal_context("internal error: copy-job placement range overflows")?;
                 if relative_end > output.size {
-                    bail!("internal error: copy job extends outside its output section");
+                    return Err(bald_error::internal(
+                        "internal error: copy job extends outside its output section",
+                    ));
                 }
                 let output_end = output
                     .offset
                     .checked_add(relative_end)
-                    .context("internal error: copy-job output range overflows")?;
+                    .internal_context("internal error: copy-job output range overflows")?;
                 usize::try_from(output.offset)
                     .context("copy-job output offset exceeds address space")?;
                 usize::try_from(output_end).context("copy-job output end exceeds address space")?;
                 output
                     .addr
                     .checked_add(placement.offset)
-                    .context("internal error: copy-job address overflows")?;
+                    .internal_context("internal error: copy-job address overflows")?;
             }
             Ok(())
         })?;

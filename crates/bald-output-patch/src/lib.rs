@@ -1,6 +1,7 @@
 //! ELF header emission and shape-preserving output patching.
 
 use anyhow::{Context, Result};
+use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
 use bald_elf::{
@@ -66,7 +67,9 @@ pub fn write_elf_headers(
     let phnum = u16::try_from(layout.phnum).context("too many ELF program headers")?;
     let (header_shnum, header_shstrndx) = encoded_section_counts(shnum)?;
     if (shnum == 0) != (shoff == 0) {
-        anyhow::bail!("internal error: section-header offset and count disagree");
+        return Err(bald_error::internal(
+            "internal error: section-header offset and count disagree",
+        ));
     }
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
@@ -138,7 +141,7 @@ pub fn write_elf_headers(
             let interp = layout
                 .outsecs
                 .get(is.index())
-                .context("internal error: missing interpreter output section")?;
+                .internal_context("internal error: missing interpreter output section")?;
             phdrs.push(Phdr {
                 p_type: PT_INTERP,
                 p_flags: PF_R,
@@ -181,7 +184,7 @@ pub fn write_elf_headers(
         let dynsec = layout
             .outsecs
             .get(dynamic.dynamic.index())
-            .context("internal error: missing dynamic output section")?;
+            .internal_context("internal error: missing dynamic output section")?;
         phdrs.push(Phdr {
             p_type: PT_DYNAMIC,
             p_flags: PF_R | PF_W,
@@ -197,7 +200,7 @@ pub fn write_elf_headers(
         let note = layout
             .outsecs
             .get(gp.index())
-            .context("internal error: missing GNU property output section")?;
+            .internal_context("internal error: missing GNU property output section")?;
         phdrs.push(Phdr {
             p_type: PT_GNU_PROPERTY,
             p_flags: PF_R,
@@ -225,7 +228,7 @@ pub fn write_elf_headers(
         let hdr = layout
             .outsecs
             .get(hdr_sec.index())
-            .context("internal error: missing EH-frame header output section")?;
+            .internal_context("internal error: missing EH-frame header output section")?;
         phdrs.push(Phdr {
             p_type: PT_GNU_EH_FRAME,
             p_flags: PF_R,
@@ -266,7 +269,9 @@ pub fn write_elf_headers(
         .checked_sub(layout.spare_program_headers)
         .context("spare program-header count exceeds total count")?;
     if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != real_phnum {
-        anyhow::bail!("internal error: planned and emitted real program-header counts differ");
+        return Err(bald_error::internal(
+            "internal error: planned and emitted real program-header counts differ",
+        ));
     }
     for _ in 0..layout.spare_program_headers {
         phdrs.push(Phdr {
@@ -312,7 +317,9 @@ fn write_headers(
     phdrs: &[Phdr],
 ) -> Result<()> {
     if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != expected_phnum {
-        anyhow::bail!("internal error: planned and emitted program-header counts differ");
+        return Err(bald_error::internal(
+            "internal error: planned and emitted program-header counts differ",
+        ));
     }
     let narrowed_ehdr: Ehdr32;
     let ehdr_bytes: &[u8] = if arch.is_32bit() {
@@ -334,7 +341,9 @@ fn write_headers(
     let header_len =
         usize::try_from(ehdr_size(arch)).context("ELF header exceeds address space")?;
     if ehdr_bytes.len() != header_len {
-        anyhow::bail!("internal error: ELF header width does not match its class");
+        return Err(bald_error::internal(
+            "internal error: ELF header width does not match its class",
+        ));
     }
     let end = header_len
         .checked_add(phdr_bytes.len())

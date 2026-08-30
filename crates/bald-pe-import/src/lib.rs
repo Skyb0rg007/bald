@@ -67,27 +67,22 @@ struct ImportPlan {
     hint_name_off: u64,
 }
 
-fn group(needed: &[Needed]) -> (Vec<String>, FxHashMap<String, Vec<Needed>>) {
+fn group(needed: &[Needed]) -> Vec<(String, Vec<Needed>)> {
     // Group by DLL, preserving a deterministic (dll, symbol) order.
-    let mut order: Vec<String> = Vec::new();
     let mut by_dll: FxHashMap<String, Vec<Needed>> = FxHashMap::default();
     for n in needed {
-        let imports = by_dll.entry(n.dll.clone()).or_insert_with(|| {
-            order.push(n.dll.clone());
-            Vec::new()
-        });
-        imports.push(n.clone());
+        by_dll.entry(n.dll.clone()).or_default().push(n.clone());
     }
-    order.sort();
-    for v in by_dll.values_mut() {
-        v.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    let mut groups: Vec<_> = by_dll.into_iter().collect();
+    groups.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    for (_, imports) in &mut groups {
+        imports.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     }
-    (order, by_dll)
+    groups
 }
 
 fn plan_at(
-    order: &[String],
-    by_dll: &FxHashMap<String, Vec<Needed>>,
+    groups: &[(String, Vec<Needed>)],
     dir_off: u64,
     dir_size: u64,
     ilt_off: u64,
@@ -97,10 +92,7 @@ fn plan_at(
     let mut iat_cur = iat_off;
     let mut slot_off: FxHashMap<String, u64> = FxHashMap::default();
     let mut dlls: Vec<DllPlan> = Vec::new();
-    for dll in order {
-        let imps = by_dll
-            .get(dll)
-            .ok_or_else(|| format!("internal error: missing import group for {dll}"))?;
+    for (dll, imps) in groups {
         let dll_ilt_off = ilt_cur;
         let dll_iat_off = iat_cur;
         ilt_cur = add(ilt_cur, bytes_for(imps.len(), 1, 8)?)?;
@@ -186,23 +178,20 @@ fn plan_inner(needed: &[Needed]) -> Result<Idata, String> {
         });
     }
 
-    let (order, by_dll) = group(needed);
+    let groups = group(needed);
 
     let ndll =
-        u64::try_from(order.len()).map_err(|_| "PE import DLL count exceeds u64".to_string())?;
+        u64::try_from(groups.len()).map_err(|_| "PE import DLL count exceeds u64".to_string())?;
     let dir_off = 0u64;
     let dir_size = add(ndll, 1)?
         .checked_mul(20)
         .ok_or_else(|| "PE import-directory size overflows u64".to_string())?;
     let ilt_off = dir_size;
-    let ilt_size = order.iter().try_fold(0u64, |size, dll| {
-        let imports = by_dll
-            .get(dll)
-            .ok_or_else(|| format!("internal error: missing import group for {dll}"))?;
+    let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| {
         add(size, bytes_for(imports.len(), 1, 8)?)
     })?;
     let iat_off = add(ilt_off, ilt_size)?;
-    plan_at(&order, &by_dll, dir_off, dir_size, ilt_off, iat_off)
+    plan_at(&groups, dir_off, dir_size, ilt_off, iat_off)
 }
 
 /// Plan short-import records inside an existing traditional `.idata` output
@@ -226,9 +215,9 @@ fn plan_mixed_inner(
     iat_off: u64,
     body_off: u64,
 ) -> Result<Idata, String> {
-    let (order, by_dll) = group(needed);
-    let dir_size = bytes_for(order.len(), 1, 20)?;
-    plan_at(&order, &by_dll, dir_off, dir_size, body_off, iat_off)
+    let groups = group(needed);
+    let dir_size = bytes_for(groups.len(), 1, 20)?;
+    plan_at(&groups, dir_off, dir_size, body_off, iat_off)
 }
 
 /// Serialize the planned `.idata` at image RVA `rva`, storing hints from

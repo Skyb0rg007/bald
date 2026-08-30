@@ -146,11 +146,15 @@ impl OutputTransaction {
         let key = path_key(path)?;
         let mut state = self.state();
         if state.status != TransactionStatus::Open {
-            bail!("internal error: output opened after its transaction ended");
+            return Err(bald_error::internal(
+                "internal error: output opened after its transaction ended",
+            ));
         }
         if let Some(existing) = state.touched.iter().find(|output| output.key == key) {
             if existing.identity != identity {
-                bail!("internal error: output path was reopened as a different file");
+                return Err(bald_error::internal(
+                    "internal error: output path was reopened as a different file",
+                ));
             }
             return Ok(());
         }
@@ -184,7 +188,9 @@ impl OutputTransaction {
             match state.status {
                 TransactionStatus::RolledBack => return Ok(()),
                 TransactionStatus::Committed => {
-                    bail!("internal error: committed output transaction cannot roll back")
+                    return Err(bald_error::internal(
+                        "internal error: committed output transaction cannot roll back",
+                    ));
                 }
                 TransactionStatus::Open => {}
             }

@@ -1,7 +1,8 @@
 //! Output-section and merge-fragment data structures.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
+use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
 use bald_parallel_write::SeededOnce;
@@ -259,21 +260,24 @@ impl<'link> MergeWritePlanBuilder<'link> {
         if self.section_ends.is_empty() {
             self.section_ends.resize(self.output_section_count, 0);
         }
-        let section_end = self.section_ends.get_mut(outsec.index()).ok_or_else(|| {
-            anyhow::anyhow!("internal error: retained merge references missing output section")
-        })?;
+        let section_end = self
+            .section_ends
+            .get_mut(outsec.index())
+            .internal_context("internal error: retained merge references missing output section")?;
         let mut previous_end = *section_end;
         for write in &mut writes {
-            write.out_off = write.out_off.checked_add(base).ok_or_else(|| {
-                anyhow::anyhow!("internal error: retained merge write offset overflows")
-            })?;
-            let end = write.out_off.checked_add(write.len).ok_or_else(|| {
-                anyhow::anyhow!("internal error: retained merge write range overflows")
-            })?;
+            write.out_off = write
+                .out_off
+                .checked_add(base)
+                .internal_context("internal error: retained merge write offset overflows")?;
+            let end = write
+                .out_off
+                .checked_add(write.len)
+                .internal_context("internal error: retained merge write range overflows")?;
             if write.out_off < previous_end || u64::from(end) > section_size {
-                bail!(
-                    "internal error: retained merge write ranges overlap or exceed their section"
-                );
+                return Err(bald_error::internal(
+                    "internal error: retained merge write ranges overlap or exceed their section",
+                ));
             }
             previous_end = end;
         }

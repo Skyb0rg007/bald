@@ -1,6 +1,7 @@
 //! Output-file opening, copy planning, mapping, and page preparation.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+use bald_error::InternalErrorExt as _;
 use memmap2::MmapMut;
 use rayon::prelude::*;
 #[cfg(target_os = "linux")]
@@ -101,7 +102,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         let range = span.range();
         let section_jobs = jobs
             .get_mut(range)
-            .context("internal error: copy-job span exceeds the job table")?;
+            .internal_context("internal error: copy-job span exceeds the job table")?;
         if section_jobs
             .windows(2)
             .any(|pair| pair[0].output.start() > pair[1].output.start())
@@ -122,7 +123,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     .output
                     .start()
                     .checked_sub(previous_end)
-                    .context("internal error: reused copy jobs overlap")?;
+                    .internal_context("internal error: reused copy jobs overlap")?;
                 job_gaps.push(JobGap::new(
                     u32::try_from(leading)
                         .context("reused output gap exceeds the supported 4 GiB limit")?,
@@ -133,9 +134,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             if let Some(last) = job_gaps.last_mut() {
                 last.set_trailing(
                     u32::try_from(
-                        output_end
-                            .checked_sub(previous_end)
-                            .context("internal error: copy job exceeds its output section")?,
+                        output_end.checked_sub(previous_end).internal_context(
+                            "internal error: copy job exceeds its output section",
+                        )?,
                     )
                     .context("reused output gap exceeds the supported 4 GiB limit")?,
                 );
@@ -149,7 +150,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             let output = job_layout
                 .outsecs
                 .get(span.output_section.index())
-                .context("internal error: copy span references missing output section")?;
+                .internal_context("internal error: copy span references missing output section")?;
             if output.offset > cursor {
                 upfront.push((cursor, output.offset));
             }
@@ -157,7 +158,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                 output
                     .offset
                     .checked_add(output.size)
-                    .context("internal error: output-section range overflows")?,
+                    .internal_context("internal error: output-section range overflows")?,
             );
         }
         if file_data_end > cursor {
@@ -221,7 +222,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     let mapped_len = usize::try_from(total_size).context("output file exceeds address space")?;
     let content_len = usize::try_from(symtab_off).context("symbol table exceeds address space")?;
     if content_len > mapped_len {
-        bail!("internal error: symbol table starts past the output file");
+        return Err(bald_error::internal(
+            "internal error: symbol table starts past the output file",
+        ));
     }
     let upfront_ranges = reused
         .then(|| validate_upfront_ranges(upfront, mapped_len))
@@ -252,7 +255,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
             .with_context(|| format!("cannot mmap output file {}", path.display()))?,
     };
     if map.len() < mapped_len {
-        bail!("internal error: output mapping is shorter than the requested output size");
+        return Err(bald_error::internal(
+            "internal error: output mapping is shorter than the requested output size",
+        ));
     }
     #[cfg(target_os = "linux")]
     if streaming_write {
@@ -299,8 +304,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     if reused {
         const ZERO_CHUNK: usize = 2 << 20;
-        let ranges = upfront_ranges
-            .context("internal error: reused output is missing its validated clear ranges")?;
+        let ranges = upfront_ranges.internal_context(
+            "internal error: reused output is missing its validated clear ranges",
+        )?;
         let pieces: Vec<(usize, usize)> = ranges
             .into_iter()
             .flat_map(|(start, end)| {
@@ -334,7 +340,9 @@ fn validate_upfront_ranges(
         let start = usize::try_from(start).context("output clear range exceeds address space")?;
         let end = usize::try_from(end).context("output clear range exceeds address space")?;
         if start < previous_end || end < start || end > output_len {
-            bail!("internal error: output clear ranges overlap or exceed the output image");
+            return Err(bald_error::internal(
+                "internal error: output clear ranges overlap or exceed the output image",
+            ));
         }
         checked.push((start, end));
         previous_end = end;

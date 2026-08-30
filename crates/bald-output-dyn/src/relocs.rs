@@ -1,4 +1,5 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
+use bald_error::InternalErrorExt as _;
 
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
@@ -137,7 +138,7 @@ fn write_imports_and_ifuncs(
 ) -> Result<()> {
     for &global_index in dynamic.glob_dat {
         let entry = GotEntry::Addr(GotTarget::global(global_index));
-        let slot = *layout.got.offsets.get(&entry).with_context(|| {
+        let slot = *layout.got.offsets.get(&entry).with_internal_context(|| {
             format!(
                 "internal error: no GOT slot for import {}",
                 String::from_utf8_lossy(resolution.globals[global_index.index()].name)
