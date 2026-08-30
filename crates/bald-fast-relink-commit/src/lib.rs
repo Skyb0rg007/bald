@@ -136,8 +136,8 @@ fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) -> bool {
             &(patch_file.data.len() as u64).to_le_bytes(),
             patch_file.note_size_off,
         );
-        for &(offset, value) in &patch_file.symsize_commits {
-            valid &= write_exact_at(file, &value.to_le_bytes(), offset);
+        for commit in &patch_file.symsize_commits {
+            valid &= write_exact_at(file, &commit.size.to_le_bytes(), commit.cache_offset);
         }
         for section in &patch_file.secs {
             valid &= write_exact_at(
@@ -230,8 +230,8 @@ fn commit_patch_mapped(
             patch_file.note_size_off,
             &(patch_file.data.len() as u64).to_le_bytes(),
         );
-        for &(offset, value) in &patch_file.symsize_commits {
-            fields_valid &= write_field(offset, &value.to_le_bytes());
+        for commit in &patch_file.symsize_commits {
+            fields_valid &= write_field(commit.cache_offset, &commit.size.to_le_bytes());
         }
         for section in &patch_file.secs {
             fields_valid &= write_field(

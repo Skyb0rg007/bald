@@ -11,7 +11,7 @@ mod stat_sweep;
 use bald_fast_relink_plan::{CacheUpdatePlan, FastPatchPlan, FastRelinkMiss, FastVerdict};
 use bald_input_cache_format::Loaded;
 use bald_input_cache_io::stat_path;
-use bald_input_cache_patch::PatchPlan;
+use bald_input_cache_patch::{BuildIdDescriptor, PatchPlan};
 use bald_input_cache_state::{CacheRead, args_identity};
 use bald_input_name::MetadataIdentity;
 
@@ -82,7 +82,10 @@ pub fn fast_relink<'arg>(
         FastVerdict::Patch(FastPatchPlan {
             output: PatchPlan {
                 files: inspection.patch_files,
-                build_id: (loaded.bid_kind == 1).then_some((loaded.bid_off, loaded.bid_len)),
+                build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
+                    output_offset: loaded.bid_off,
+                    len: loaded.bid_len,
+                }),
             },
             cache,
         })

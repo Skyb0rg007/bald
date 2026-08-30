@@ -241,16 +241,19 @@ pub fn validate_patch_plan<'a>(
                     }
                     let mut previous_end = 0usize;
                     let mut validated_windows = Vec::with_capacity(windows.len());
-                    for &(start, end) in windows {
-                        if start < previous_end || end < start || end > size {
+                    for window in windows {
+                        if window.start < previous_end
+                            || window.end < window.start
+                            || window.end > size
+                        {
                             anyhow::bail!(
                                 "patch relocation windows overlap or exceed their section"
                             );
                         }
-                        previous_end = end;
+                        previous_end = window.end;
                         validated_windows.push(ValidatedRange {
-                            start: output_offset + start,
-                            end: output_offset + end,
+                            start: output_offset + window.start,
+                            end: output_offset + window.end,
                         });
                     }
                     operations.push(ValidatedPatchOperation::Window(ValidatedWindowPatch {
@@ -267,18 +270,18 @@ pub fn validate_patch_plan<'a>(
                     }));
                 }
                 PatchMode::FieldWrites { writes } => {
-                    for &(offset, value, width) in writes {
-                        let width = usize::from(width);
+                    for write in writes {
+                        let width = usize::from(write.width);
                         if width == 0 || width > std::mem::size_of::<u64>() {
                             anyhow::bail!("invalid field repair width");
                         }
-                        let start = usize::try_from(offset)
+                        let start = usize::try_from(write.output_offset)
                             .context("field repair offset exceeds address space")?;
                         let end = checked_end(start, width, map.len(), "field repair range")?;
                         destinations.push(start..end);
                         operations.push(ValidatedPatchOperation::FieldWrite(ValidatedWrite {
                             output: ValidatedRange { start, end },
-                            bytes: value.to_le_bytes(),
+                            bytes: write.value.to_le_bytes(),
                         }));
                     }
                 }
@@ -320,15 +323,15 @@ pub fn validate_patch_plan<'a>(
                         destinations.push(output_offset..slot_end);
                     }
                     let mut writes = Vec::with_capacity(transplants.len());
-                    for &(old_offset, new_offset, kind) in transplants {
-                        let width = match kind {
+                    for transplant in transplants {
+                        let width = match transplant.reloc {
                             PatchReloc::Pc(width @ (2 | 4 | 8))
                             | PatchReloc::Abs(width @ (2 | 4 | 8)) => usize::from(width),
                             _ => anyhow::bail!("invalid relocation transplant width"),
                         };
-                        let old_offset = usize::try_from(old_offset)
+                        let old_offset = usize::try_from(transplant.old_offset)
                             .context("old transplant offset exceeds address space")?;
-                        let new_offset = usize::try_from(new_offset)
+                        let new_offset = usize::try_from(transplant.new_offset)
                             .context("new transplant offset exceeds address space")?;
                         let old_end = old_offset
                             .checked_add(width)
@@ -347,7 +350,7 @@ pub fn validate_patch_plan<'a>(
                             output_offset,
                             old_offset,
                             new_offset,
-                            kind,
+                            transplant.reloc,
                             width,
                         )?);
                     }
@@ -369,10 +372,11 @@ pub fn validate_patch_plan<'a>(
     }
     let build_id = plan
         .build_id
-        .map(|(offset, len)| -> Result<_> {
-            let start = usize::try_from(offset)
+        .map(|descriptor| -> Result<_> {
+            let start = usize::try_from(descriptor.output_offset)
                 .context("build-id descriptor offset exceeds address space")?;
-            let len = usize::try_from(len).context("build-id length exceeds address space")?;
+            let len =
+                usize::try_from(descriptor.len).context("build-id length exceeds address space")?;
             if len == 0 || len > bald_layout_types::BUILD_ID_LEN {
                 anyhow::bail!("invalid build-id descriptor length");
             }

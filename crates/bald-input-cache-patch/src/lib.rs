@@ -17,13 +17,12 @@ pub enum PatchMode {
     /// beyond the copy — an earlier resize patch may have left longer
     /// content there. 0 = no tail to zero.
     Window {
-        windows: Vec<(usize, usize)>,
+        windows: Vec<PatchWindow>,
         zero_to: u64,
     },
     /// Small in-place field repairs in the output — st_size in the symtab,
-    /// pc_range in the rebuilt .eh_frame — as (absolute output offset,
-    /// new value, byte width) triples. Runs alongside the section patches.
-    FieldWrites { writes: Vec<(u64, u64, u8)> },
+    /// pc_range in the rebuilt .eh_frame. Runs alongside the section patches.
+    FieldWrites { writes: Vec<FieldWrite> },
     /// --incremental size drift within the same slot: copy `new_size` new
     /// bytes, zero the slot tail, and transplant each relocation's stored
     /// value from its old output offset to its new one (PC-relative values
@@ -31,8 +30,7 @@ pub enum PatchMode {
     Resize {
         new_size: u64,
         slot: u64,
-        /// (old section-relative offset, new offset, relocation semantics)
-        transplants: Vec<(u32, u32, PatchReloc)>,
+        transplants: Vec<RelocTransplant>,
         /// Absolute cache-file range of the stored rela snapshot, and the
         /// NEW rela bytes to write over it on commit (equal length —
         /// enforced by the pairwise check).
@@ -40,6 +38,43 @@ pub enum PatchMode {
         new_rela: Vec<u8>,
     },
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PatchWindow {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl PatchWindow {
+    #[inline]
+    fn from_pair((start, end): (usize, usize)) -> Self {
+        Self { start, end }
+    }
+}
+
+const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<PatchWindow>()];
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FieldWrite {
+    pub output_offset: u64,
+    pub value: u64,
+    pub width: u8,
+}
+
+const _: [(); std::mem::size_of::<(u64, u64, u8)>()] = [(); std::mem::size_of::<FieldWrite>()];
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RelocTransplant {
+    pub old_offset: u32,
+    pub new_offset: u32,
+    pub reloc: PatchReloc,
+}
+
+const _: [(); std::mem::size_of::<(u32, u32, PatchReloc)>()] =
+    [(); std::mem::size_of::<RelocTransplant>()];
 
 /// Architecture-independent meaning of a relocation value that can be
 /// transplanted after its input offset moves. Instruction encodings are
@@ -78,8 +113,8 @@ pub struct PatchFile {
     pub path: String,
     pub data: Vec<u8>,
     pub secs: Vec<PatchSec>,
-    /// Stored per-symbol-size refreshes: (cache file offset, new value).
-    pub symsize_commits: Vec<(usize, u32)>,
+    /// Stored per-symbol-size refreshes.
+    pub symsize_commits: Vec<SymbolSizeCommit>,
     // Semantic cache-field offsets supplied by the wire-format decoder.
     pub note_size_off: usize,
     pub note_mtime_off: usize,
@@ -91,11 +126,29 @@ pub struct PatchFile {
     pub verified_mtime_ns: Option<u64>,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SymbolSizeCommit {
+    pub cache_offset: usize,
+    pub size: u32,
+}
+
+const _: [(); std::mem::size_of::<(usize, u32)>()] = [(); std::mem::size_of::<SymbolSizeCommit>()];
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BuildIdDescriptor {
+    pub output_offset: u64,
+    pub len: u32,
+}
+
+const _: [(); std::mem::size_of::<(u64, u32)>()] = [(); std::mem::size_of::<BuildIdDescriptor>()];
+
 pub struct PatchPlan {
     pub files: Vec<PatchFile>,
-    /// Build-id descriptor (absolute output offset, length); present only
-    /// for content-hash style ids, which must be recomputed after a patch.
-    pub build_id: Option<(u64, u32)>,
+    /// Present only for content-hash style ids, which must be recomputed
+    /// after a patch.
+    pub build_id: Option<BuildIdDescriptor>,
 }
 
 /// One decoded input-note record during the fast-relink sweep.
@@ -131,12 +184,15 @@ fn secs_symsize_commits(
     blob_file_off: usize,
     pb: &PatchBlobView,
     fp: &Fingerprint,
-) -> Vec<(usize, u32)> {
+) -> Vec<SymbolSizeCommit> {
     fp.sym_sizes
         .iter()
         .enumerate()
         .filter(|&(k, &sz)| pb.sym_sizes.get(k).is_some_and(|&old| old != sz))
-        .map(|(k, &sz)| (blob_file_off + pb.sym_size_off + k * 4, sz))
+        .map(|(k, &size)| SymbolSizeCommit {
+            cache_offset: blob_file_off + pb.sym_size_off + k * 4,
+            size,
+        })
         .collect()
 }
 
@@ -171,7 +227,7 @@ pub fn build_patch_file(
     let patch_blob_file_off = cached.patch_file_off;
     let nsec = fp.secs.len();
     let mut secs = Vec::new();
-    let mut symsize_commits: Vec<(usize, u32)> = Vec::new();
+    let mut symsize_commits = Vec::new();
     let mut resized: Vec<bool> = vec![false; nsec];
     // Sections whose body drift was approved via ANY patch mode this round
     // (window restore or resize). st_size / FDE pc_range repairs are gated
@@ -241,7 +297,7 @@ pub fn build_patch_file(
             let windows = match sec.rela {
                 Some((ro, rn)) => sorted_rela_offsets(&data[ro..ro + rn])?
                     .into_iter()
-                    .map(|o| win_range(o, sec.size))
+                    .map(|o| PatchWindow::from_pair(win_range(o, sec.size)))
                     .collect(),
                 None => Vec::new(),
             };
@@ -336,7 +392,11 @@ pub fn build_patch_file(
             if old_off + width > slot || new_off + width > sec.size as u64 {
                 return None;
             }
-            transplants.push((old_off as u32, new_off as u32, kind));
+            transplants.push(RelocTransplant {
+                old_offset: old_off as u32,
+                new_offset: new_off as u32,
+                reloc: kind,
+            });
         }
         resized[i] = true;
         patched[i] = true;
@@ -389,7 +449,7 @@ pub fn build_patch_file(
         }
         let sec = &fp.secs[i];
         let (so, sn) = (sec.off, sec.size);
-        let mut writes: Vec<(u64, u64, u8)> = Vec::new();
+        let mut writes = Vec::new();
         for k in 0..fp.sym_sizes.len() {
             let input_symbol = SymbolId::from_usize_unchecked(k);
             if fp.sym_sizes[k] == pb.sym_sizes[k] {
@@ -409,11 +469,11 @@ pub fn build_patch_file(
                 if pb.out_symtab_off == 0 {
                     return None;
                 }
-                writes.push((
-                    pb.out_symtab_off + slot.index() as u64 * 24 + 16,
-                    new_size,
-                    8,
-                ));
+                writes.push(FieldWrite {
+                    output_offset: pb.out_symtab_off + slot.index() as u64 * 24 + 16,
+                    value: new_size,
+                    width: 8,
+                });
             }
             // If the symbol was not emitted into the output symtab (stripped
             // or unnamed), there is nothing to repair.
@@ -428,11 +488,11 @@ pub fn build_patch_file(
                 if pb.out_dynsym_off == 0 {
                     return None;
                 }
-                writes.push((
-                    pb.out_dynsym_off + slot.index() as u64 * 24 + 16,
-                    new_size,
-                    8,
-                ));
+                writes.push(FieldWrite {
+                    output_offset: pb.out_dynsym_off + slot.index() as u64 * 24 + 16,
+                    value: new_size,
+                    width: 8,
+                });
             }
         }
         // Commit the whole new sym-size array (cheap, and keeps every
@@ -508,7 +568,7 @@ pub fn build_patch_file(
                 continue; // not emitted (function gc'd): nothing to repair
             };
             let (in_off, len) = (nf.in_off as usize, nf.len as usize);
-            let mut windows = vec![(4usize, 8usize)]; // CIE pointer
+            let mut windows = vec![PatchWindow { start: 4, end: 8 }]; // CIE pointer
             for &(r_off, width) in &relas {
                 let Some(rel) = (r_off as usize).checked_sub(in_off) else {
                     continue;
@@ -519,7 +579,10 @@ pub fn build_patch_file(
                 if rel + width as usize > len {
                     return None;
                 }
-                windows.push((rel, rel + width as usize));
+                windows.push(PatchWindow {
+                    start: rel,
+                    end: rel + width as usize,
+                });
             }
             secs.push(PatchSec {
                 out_off: Some(out_off),
