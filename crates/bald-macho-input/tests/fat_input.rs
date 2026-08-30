@@ -31,8 +31,7 @@ fn an_odd_universal_slice_reaches_the_object_reader() {
     file.resize(AT, 0);
     file.extend_from_slice(&hdr);
 
-    let leaked: &'static [u8] = Box::leak(file.into_boxed_slice());
-    let slice = fat_slice("odd.a", leaked, CPU_TYPE_ARM64).unwrap();
+    let slice = fat_slice("odd.a", &file, CPU_TYPE_ARM64).unwrap();
     assert_eq!(slice.as_ptr() as usize % 4, 1);
     assert_eq!(filetype(slice), MH_OBJECT);
     let _ = parse_bytes("odd.a".to_string(), slice);

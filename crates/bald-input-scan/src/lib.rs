@@ -352,7 +352,7 @@ fn scan_member_impl<'link>(
 mod tests {
     use super::*;
 
-    fn error_message(data: &'static [u8]) -> String {
+    fn error_message(data: &[u8]) -> String {
         let storage = LinkStorage::new();
         match scan_member_retained(&storage, "bad.o", data) {
             Ok(_) => panic!("malformed object was accepted"),
@@ -360,7 +360,7 @@ mod tests {
         }
     }
 
-    fn elf_with_symtab(first_global: u32, sym_size: u64, sym_entsize: u64) -> &'static [u8] {
+    fn elf_with_symtab(first_global: u32, sym_size: u64, sym_entsize: u64) -> Vec<u8> {
         const SHOFF: usize = 64;
         const SHNUM: usize = 3;
         const SYMOFF: usize = SHOFF + SHNUM * 64;
@@ -384,10 +384,10 @@ mod tests {
         data[strtab + 24..strtab + 32]
             .copy_from_slice(&((SYMOFF + sym_size as usize) as u64).to_le_bytes());
         data[strtab + 32..strtab + 40].copy_from_slice(&(1u64).to_le_bytes());
-        Box::leak(data.into_boxed_slice())
+        data
     }
 
-    fn elf_with_extended_shstrndx() -> &'static [u8] {
+    fn elf_with_extended_shstrndx() -> Vec<u8> {
         const SHOFF: usize = 64;
         const SHNUM: usize = 3;
         const STROFF: usize = SHOFF + SHNUM * 64;
@@ -409,66 +409,63 @@ mod tests {
         data[strtab + 24..strtab + 32].copy_from_slice(&(STROFF as u64).to_le_bytes());
         data[strtab + 32..strtab + 40].copy_from_slice(&(NAMES.len() as u64).to_le_bytes());
         data[STROFF..].copy_from_slice(NAMES);
-        Box::leak(data.into_boxed_slice())
+        data
     }
 
     #[test]
     fn accepts_well_formed_empty_global_symbol_table() {
         let storage = LinkStorage::new();
         let data = elf_with_symtab(1, 24, 24);
-        let scan = scan_member_retained(&storage, "valid.o", data).unwrap();
+        let scan = scan_member_retained(&storage, "valid.o", &data).unwrap();
         assert!(scan.symbols.is_empty());
     }
 
     #[test]
     fn rejects_first_global_past_symbol_table() {
         let data = elf_with_symtab(2, 24, 24);
-        assert!(error_message(data).contains("first-global index out of range"));
+        assert!(error_message(&data).contains("first-global index out of range"));
     }
 
     #[test]
     fn rejects_partial_symbol_entry() {
         let data = elf_with_symtab(1, 25, 24);
-        assert!(error_message(data).contains("whole number of entries"));
+        assert!(error_message(&data).contains("whole number of entries"));
     }
 
     #[test]
     fn rejects_wrong_symbol_entry_size() {
         let data = elf_with_symtab(1, 24, 16);
-        assert!(error_message(data).contains("invalid symbol table entry size"));
+        assert!(error_message(&data).contains("invalid symbol table entry size"));
     }
 
     #[test]
     fn rejects_section_name_offset_outside_string_table() {
-        let mut data = elf_with_symtab(1, 24, 24).to_vec();
+        let mut data = elf_with_symtab(1, 24, 24);
         let section = 64 + 64;
         data[section..section + 4].copy_from_slice(&1u32.to_le_bytes());
-        let data = Box::leak(data.into_boxed_slice());
-        assert!(error_message(data).contains("section 1 name offset 1"));
+        assert!(error_message(&data).contains("section 1 name offset 1"));
     }
 
     #[test]
     fn rejects_global_symbol_name_offset_outside_string_table() {
-        let mut data = elf_with_symtab(0, 24, 24).to_vec();
+        let mut data = elf_with_symtab(0, 24, 24);
         let symbol = 64 + 3 * 64;
         data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
-        let data = Box::leak(data.into_boxed_slice());
-        assert!(error_message(data).contains("global symbol 0 name offset 1"));
+        assert!(error_message(&data).contains("global symbol 0 name offset 1"));
     }
 
     #[test]
     fn rejects_unterminated_elf_string_table() {
-        let mut data = elf_with_symtab(1, 24, 24).to_vec();
+        let mut data = elf_with_symtab(1, 24, 24);
         *data.last_mut().unwrap() = b'x';
-        let data = Box::leak(data.into_boxed_slice());
-        assert!(error_message(data).contains("must begin and end with a NUL byte"));
+        assert!(error_message(&data).contains("must begin and end with a NUL byte"));
     }
 
     #[test]
     fn follows_extended_section_name_index_for_lto_detection() {
         let storage = LinkStorage::new();
         let data = elf_with_extended_shstrndx();
-        let scan = scan_member_retained(&storage, "extended.o", data).unwrap();
+        let scan = scan_member_retained(&storage, "extended.o", &data).unwrap();
         assert!(scan.is_lto);
     }
 }
