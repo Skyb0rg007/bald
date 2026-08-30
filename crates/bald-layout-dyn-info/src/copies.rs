@@ -53,7 +53,7 @@ pub(super) fn allocate(
             continue;
         }
         let alignment = if metadata.size >= 32 { 32 } else { 16 };
-        let section = &mut outsecs[bss.index()];
+        let section = &mut outsecs.secs[bss.index()];
         section.align = section.align.max(alignment);
         section.size = align_up(section.size, alignment);
         copy.address = section.size;

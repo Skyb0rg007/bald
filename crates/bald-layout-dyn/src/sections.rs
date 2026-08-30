@@ -203,7 +203,7 @@ fn configure_interpreter(
 ) -> Option<OutputSectionId> {
     if !shared && has_dsos && !interp.is_empty() {
         let section = outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS);
-        outsecs[section.index()].size = interp.len() as u64 + 1;
+        outsecs.secs[section.index()].size = interp.len() as u64 + 1;
         Some(section)
     } else {
         None
@@ -219,16 +219,16 @@ fn configure_symbol_tables(
     hash_style: bald_args_elf::HashStyle,
 ) -> SymbolSections {
     let dynsym = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
-    let section = &mut outsecs[dynsym.index()];
+    let section = &mut outsecs.secs[dynsym.index()];
     section.align = word;
     section.size = nsym * sym_size(arch);
 
     let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
-    outsecs[dynstr.index()].size = metadata.dynstr.len() as u64;
+    outsecs.secs[dynstr.index()].size = metadata.dynstr.len() as u64;
 
     let hash = if hash_style != bald_args_elf::HashStyle::Gnu {
         let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
-        let section = &mut outsecs[hash.index()];
+        let section = &mut outsecs.secs[hash.index()];
         section.align = word;
         section.size = 8 + 4 * (nsym.max(1) + nsym);
         Some(hash)
@@ -237,7 +237,7 @@ fn configure_symbol_tables(
     };
     let gnu_hash = if hash_style != bald_args_elf::HashStyle::Sysv {
         let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
-        let section = &mut outsecs[hash.index()];
+        let section = &mut outsecs.secs[hash.index()];
         section.align = word;
         section.size = 16 + word + 4 + metadata.gnu_hash_nexports as u64 * 4;
         Some(hash)
@@ -260,7 +260,7 @@ fn configure_version_sections(
 ) -> VersionSections {
     let symbol_versions = if !metadata.verneeds.is_empty() || !metadata.verdefs.is_empty() {
         let versym = outsecs.get_sec(b".gnu.version", SHF_ALLOC, SHT_GNU_VERSYM);
-        let section = &mut outsecs[versym.index()];
+        let section = &mut outsecs.secs[versym.index()];
         section.align = 2;
         section.size = nsym * 2;
         Some(versym)
@@ -274,7 +274,7 @@ fn configure_version_sections(
             .iter()
             .map(|version| 16 + version.auxes.len() as u64 * 16)
             .sum();
-        let section = &mut outsecs[verneed.index()];
+        let section = &mut outsecs.secs[verneed.index()];
         section.align = word;
         section.size = size;
         Some(verneed)
@@ -288,7 +288,7 @@ fn configure_version_sections(
             .iter()
             .map(|version| 20 + 8 + u64::from(version.parent_name_off.is_some()) * 8)
             .sum();
-        let section = &mut outsecs[verdef.index()];
+        let section = &mut outsecs.secs[verdef.index()];
         section.align = 4;
         section.size = size;
         Some(verdef)
@@ -336,7 +336,7 @@ fn configure_dynamic_relocations(
             (b".rela.dyn".as_slice(), SHT_RELA, 24)
         };
         let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
-        let section = &mut outsecs[index.index()];
+        let section = &mut outsecs.secs[index.index()];
         section.align = plan.arch.word_size();
         section.size = plan.count * entry_size;
         Some(index)
@@ -353,7 +353,7 @@ fn configure_dynamic_relocations(
                 SHT_RELR
             },
         );
-        let section = &mut outsecs[index.index()];
+        let section = &mut outsecs.secs[index.index()];
         section.align = 8;
         section.size = relr_size;
         Some(index)
@@ -387,7 +387,7 @@ fn configure_plt_relocations(
         (b".rela.plt".as_slice(), SHT_RELA)
     };
     let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
-    let section = &mut outsecs[rela_plt.index()];
+    let section = &mut outsecs.secs[rela_plt.index()];
     section.align = word;
     section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
 
@@ -399,11 +399,11 @@ fn configure_plt_relocations(
     }
     let plt_count = metadata.plt_syms.len() as u64;
     let plt = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
-    let section = &mut outsecs[plt.index()];
+    let section = &mut outsecs.secs[plt.index()];
     section.align = 16;
     section.size = arch.plt0_size() + plt_count * PLT_ENTRY_SIZE;
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    let section = &mut outsecs[got_plt.index()];
+    let section = &mut outsecs.secs[got_plt.index()];
     section.align = word;
     section.size = (arch.got_plt_reserved() + plt_count) * word;
     PltLayout {
@@ -524,7 +524,7 @@ fn configure_dynamic_table(
         + 1
         + spare_dynamic_tags;
     let dynamic = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
-    let section = &mut outsecs[dynamic.index()];
+    let section = &mut outsecs.secs[dynamic.index()];
     section.align = 8;
     section.size = dyn_count * word * 2;
     (dynamic, dyn_count)
@@ -544,12 +544,12 @@ pub(super) fn configure_ifunc_sections(
     let word = arch.word_size();
     let rel_bytes = if arch.is_32bit() { REL32_SIZE } else { 24 };
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
-    outsecs[iplt_section.index()].align = 16;
-    outsecs[iplt_section.index()].size = count * IPLT_ENTRY_SIZE;
+    outsecs.secs[iplt_section.index()].align = 16;
+    outsecs.secs[iplt_section.index()].size = count * IPLT_ENTRY_SIZE;
 
     let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    outsecs[igot_section.index()].align = word;
-    outsecs[igot_section.index()].size = count * word;
+    outsecs.secs[igot_section.index()].align = word;
+    outsecs.secs[igot_section.index()].size = count * word;
 
     let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
         None
@@ -560,8 +560,8 @@ pub(super) fn configure_ifunc_sections(
             (b".rela.iplt".as_slice(), SHT_RELA)
         };
         let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
-        outsecs[section_index.index()].align = word;
-        outsecs[section_index.index()].size = count * rel_bytes;
+        outsecs.secs[section_index.index()].align = word;
+        outsecs.secs[section_index.index()].size = count * rel_bytes;
         Some(section_index)
     };
     Some(IfuncSections {
@@ -586,7 +586,7 @@ pub(super) fn configure_got_section(
         SHF_ALLOC
     };
     let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
-    let section = &mut outsecs[index.index()];
+    let section = &mut outsecs.secs[index.index()];
     section.flags |= flags;
     section.align = 8;
     section.size = got.size;

@@ -260,12 +260,12 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
                     size += csize;
                 }
             }
-            outsecs[bss.index()].align = outsecs[bss.index()].align.max(align);
+            outsecs.secs[bss.index()].align = outsecs.secs[bss.index()].align.max(align);
             plan.items.push(ScriptItem::Commons { align, size });
         } else {
             for (gidx, g) in resolution.globals.iter().enumerate() {
                 if let Definition::Common { size, align } = g.def {
-                    let osec = &mut outsecs[bss.index()];
+                    let osec = &mut outsecs.secs[bss.index()];
                     osec.align = osec.align.max(align);
                     osec.size = align_up(osec.size, align);
                     common_offsets.push((GlobalId::from_usize_unchecked(gidx), osec.size));
@@ -283,7 +283,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     } else {
         let attributes = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
         let sec = outsecs.get_sec(b".riscv.attributes", 0, SHT_RISCV_ATTRIBUTES);
-        let osec = &mut outsecs[sec.index()];
+        let osec = &mut outsecs.secs[sec.index()];
         osec.align = 1;
         osec.size = attributes.len() as u64;
         Some(MetadataSection::new(sec, attributes))
@@ -337,7 +337,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         None
     } else {
         let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s.index()];
+        let osec = &mut outsecs.secs[s.index()];
         osec.align = 8;
         // namesz/descsz/type + "GNU\0" + 16 bytes per 4-byte property.
         osec.size = 16 + gnu_properties.len() as u64 * 16;
@@ -348,7 +348,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     // filled with a content hash after the output is written.
     let build_id = if let Some(bid) = build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s.index()];
+        let osec = &mut outsecs.secs[s.index()];
         osec.align = 4;
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // reserved space is 4-byte aligned per the ELF note format.
@@ -362,7 +362,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     // a crash handler reads out of the core dump.
     let package = opts.package_metadata.map(|json| {
         let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s.index()];
+        let osec = &mut outsecs.secs[s.index()];
         osec.align = 4;
         // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
         osec.size = 16 + align_up(json.len() as u64 + 1, 4);
@@ -373,7 +373,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     // mode to run this program in, and whether to tag the heap and stack.
     let memtag = opts.memtag_mode.map(|mode| {
         let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs[s.index()];
+        let osec = &mut outsecs.secs[s.index()];
         osec.align = 4;
         // namesz/descsz/type + "Android\0" + the four-byte descriptor.
         osec.size = 12 + 8 + 4;
@@ -399,7 +399,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     let mut script_fills = Vec::new();
     for plan in &script_plans {
         let mut out = replay_script_section(plan, 0, &mut placements, None)?;
-        let osec = &mut outsecs[plan.out_sec.index()];
+        let osec = &mut outsecs.secs[plan.out_sec.index()];
         osec.size = out.size;
         if let Some(base) = out.commons_base {
             for (_, off) in common_offsets.iter_mut() {

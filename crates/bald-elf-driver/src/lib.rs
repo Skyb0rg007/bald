@@ -358,7 +358,7 @@ fn link_full<'arg: 'link, 'link>(
         expanded.object_bytes,
     ) {
         let pool = ProcessLifetime::new(build_primed_route_pool(post_workers)?);
-        pool.install(|| {
+        pool.value().install(|| {
             let mut prepared = prepare_link_expanded(
                 input_context,
                 output_transaction,
@@ -603,7 +603,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
     let post_pool = ProcessLifetime::new(post_pool);
-    post_pool.install(|| {
+    post_pool.value().install(|| {
         let mut prepared = prepare_link_expanded(
             input_context,
             output_transaction,

@@ -173,10 +173,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--no-relax" => state.optimization.relax = false,
             "--relax-gp" => state.optimization.relax_gp = true,
             "--no-relax-gp" => state.optimization.relax_gp = false,
-            "--as-needed" => state.input.as_needed = true,
-            "--no-as-needed" => state.input.as_needed = false,
-            "--whole-archive" => state.input.whole_archive = true,
-            "--no-whole-archive" => state.input.whole_archive = false,
+            "--as-needed" => state.input.set_as_needed(true),
+            "--no-as-needed" => state.input.set_as_needed(false),
+            "--whole-archive" => state.input.set_whole_archive(true),
+            "--no-whole-archive" => state.input.set_whole_archive(false),
             "--push-state" => state.input.push_state(),
             "--pop-state" => {
                 if !state.input.pop_state() {

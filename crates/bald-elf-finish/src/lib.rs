@@ -441,7 +441,7 @@ pub fn finish_link_expanded<'link>(
     };
     if let Some(workers) = write_workers {
         let pool = ProcessLifetime::new(build_primed_route_pool(workers)?);
-        pool.install(write)?;
+        pool.value().install(write)?;
     } else {
         write()?;
     }

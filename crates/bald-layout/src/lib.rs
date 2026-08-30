@@ -579,7 +579,7 @@ fn build<'link>(
         );
         let core = core?;
         let scan_prepare = scan_prepare?;
-        let flags: Vec<u64> = core.outsecs.iter().map(|s| s.flags).collect();
+        let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
         let views: Vec<(usize, usize)> = core
             .placements
             .iter()
@@ -640,7 +640,7 @@ fn build<'link>(
     let eh = eh?;
     if !eh.frags.is_empty() {
         let sec = bin.outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-        let osec = &mut bin.outsecs[sec.index()];
+        let osec = &mut bin.outsecs.secs[sec.index()];
         osec.align = osec.align.max(8);
         osec.size = eh.size;
         shape.eh_sec = Some(sec);
@@ -652,7 +652,7 @@ fn build<'link>(
             let hdr = bin
                 .outsecs
                 .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-            let osec = &mut bin.outsecs[hdr.index()];
+            let osec = &mut bin.outsecs.secs[hdr.index()];
             osec.align = 4;
             // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
             osec.size = 12 + eh.fde_count as u64 * 8;

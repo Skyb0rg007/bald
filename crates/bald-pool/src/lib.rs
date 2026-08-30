@@ -320,5 +320,5 @@ where
     R: Send,
 {
     let pool = ProcessLifetime::new(pool);
-    pool.install(operation)
+    pool.value().install(operation)
 }

@@ -462,11 +462,11 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     for (ni, &nm) in names.iter().enumerate() {
         let (fl, ty) = name_meta[ni];
         let idx = outsecs.get_sec(nm, fl, ty);
-        outsecs[idx.index()].align = outsecs[idx.index()].align.max(name_align[ni]);
+        outsecs.secs[idx.index()].align = outsecs.secs[idx.index()].align.max(name_align[ni]);
         osec_of.push(idx);
     }
     let sec_out: Vec<OutputSectionId> = sec_ni.iter().map(|&name| osec_of[name.index()]).collect();
-    let noutsec = outsecs.len();
+    let noutsec = outsecs.secs.len();
 
     // Lay the shard regions end to end within each output section. Keeping
     // this array monomorphized is important: the previous adaptive design's
@@ -482,16 +482,16 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         };
         for (sh, shard) in shards.iter().enumerate() {
             if shard.sizes[name.index()] > 0 {
-                let osec = &mut outsecs[osec_i];
+                let osec = &mut outsecs.secs[osec_i];
                 let base = align_up(osec.size, osec.align);
                 shard_base[osec_i][sh] = base;
                 osec.size = base + shard.sizes[name.index()];
             }
         }
-        if outsecs[osec_i].size > u32::MAX as u64 {
+        if outsecs.secs[osec_i].size > u32::MAX as u64 {
             bail!(
                 "merged output section {} is larger than 4 GiB",
-                String::from_utf8_lossy(&outsecs[osec_i].name)
+                String::from_utf8_lossy(&outsecs.secs[osec_i].name)
             );
         }
     }
@@ -511,7 +511,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
             let outsec = osec_of[ni];
             let base = shard_base[outsec.index()][sh] as u32;
-            merge_writes.push_rebased(outsec, writes, base, outsecs[outsec.index()].size)?;
+            merge_writes.push_rebased(outsec, writes, base, outsecs.secs[outsec.index()].size)?;
         }
     }
 
@@ -577,7 +577,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         }
                     }
                 }
-                merge_writes.push(outsec, writes, outsecs[outsec.index()].size)?;
+                merge_writes.push(outsec, writes, outsecs.secs[outsec.index()].size)?;
             }
         }
     }

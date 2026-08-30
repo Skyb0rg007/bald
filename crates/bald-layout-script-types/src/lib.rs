@@ -213,19 +213,6 @@ impl OutSecs {
     }
 }
 
-impl std::ops::Deref for OutSecs {
-    type Target = Vec<OutputSection>;
-    fn deref(&self) -> &Self::Target {
-        &self.secs
-    }
-}
-
-impl std::ops::DerefMut for OutSecs {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.secs
-    }
-}
-
 /// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
 pub struct Frag {
     pub section: InputSectionId,

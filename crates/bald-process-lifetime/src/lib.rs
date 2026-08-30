@@ -21,13 +21,9 @@ impl<T> ProcessLifetime<T> {
             value: ManuallyDrop::new(value),
         }
     }
-}
-
-impl<T> std::ops::Deref for ProcessLifetime<T> {
-    type Target = T;
 
     #[inline]
-    fn deref(&self) -> &Self::Target {
+    pub fn value(&self) -> &T {
         &self.value
     }
 }
@@ -69,6 +65,6 @@ mod tests {
     #[test]
     fn owner_keeps_shared_access_to_the_value() {
         let value = ProcessLifetime::new(String::from("retained"));
-        assert_eq!(value.len(), 8);
+        assert_eq!(value.value().len(), 8);
     }
 }

@@ -361,7 +361,7 @@ pub fn apply_script_order(
     // than a comparison sort over every input section in the link — which on
     // a 27k-section link with ld's own script was the whole cost of binning.
     let nspecs = sc.spec_count();
-    let buckets = ScriptBuckets::new(nspecs, outsecs.len(), contribs)?;
+    let buckets = ScriptBuckets::new(nspecs, outsecs.secs.len(), contribs)?;
     let nbuckets = buckets.count();
     let mut at = vec![0u32; nbuckets + 1];
     for c in contribs {
@@ -444,7 +444,7 @@ pub fn apply_script_order(
         // `(NOLOAD)`: the section takes address space and no file space,
         // which in ELF is exactly SHT_NOBITS.
         if os.noload {
-            outsecs[idx.index()].sh_type = SHT_NOBITS;
+            outsecs.secs[idx.index()].sh_type = SHT_NOBITS;
         }
         let subalign = match &os.subalign {
             Some(e) => Some(
@@ -453,7 +453,7 @@ pub fn apply_script_order(
             ),
             None => None,
         };
-        let mut sec_align = outsecs[idx.index()].align;
+        let mut sec_align = outsecs.secs[idx.index()].align;
         // `: ALIGN(n)` raises the output section's own alignment.
         for e in os.alignments() {
             if let Ok(a) = bald_script_expr::eval(e, &cenv) {
@@ -515,7 +515,7 @@ pub fn apply_script_order(
                 }
             }
         }
-        outsecs[idx.index()].align = sec_align;
+        outsecs.secs[idx.index()].align = sec_align;
         // Two descriptions of one name — `.eh_frame` under ONLY_IF_RO and
         // again under ONLY_IF_RW, as ld's own script writes it — fill one
         // output section, in the order they appear.
@@ -541,7 +541,7 @@ pub fn apply_script_order(
                 align: c.align,
                 advance: c.advance,
             });
-            let osec = &mut outsecs[osec_i.index()];
+            let osec = &mut outsecs.secs[osec_i.index()];
             osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
         }
     }

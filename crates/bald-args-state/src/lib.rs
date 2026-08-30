@@ -1,4 +1,3 @@
-use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
 use bald_args_common::{IcfArg, Input};
@@ -82,19 +81,13 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         self.input.lazy_objects = saved.lazy_objects;
         true
     }
-}
 
-impl<'arg> Deref for InputScope<'_, 'arg> {
-    type Target = InputState<'arg>;
-
-    fn deref(&self) -> &Self::Target {
-        self.input
+    pub fn set_as_needed(&mut self, enabled: bool) {
+        self.input.as_needed = enabled;
     }
-}
 
-impl DerefMut for InputScope<'_, '_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.input
+    pub fn set_whole_archive(&mut self, enabled: bool) {
+        self.input.whole_archive = enabled;
     }
 }
 

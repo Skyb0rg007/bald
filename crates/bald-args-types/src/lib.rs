@@ -10,11 +10,3 @@ pub struct Args<'arg> {
     pub macho: MachoArgs,
     pub pe: PeArgs,
 }
-
-impl std::ops::Deref for Args<'_> {
-    type Target = ElfArgs;
-
-    fn deref(&self) -> &Self::Target {
-        &self.elf
-    }
-}

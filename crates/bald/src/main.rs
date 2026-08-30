@@ -69,7 +69,7 @@ fn main() {
     let worker_environment = bald_env::workers();
     let route_config = route::Config::new(bald_env::route());
     // --verbose: the banner first, then every open the link attempts.
-    if parsed.verbose {
+    if parsed.elf.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
     }
     // --print-output-format: the name of what this link would write.
@@ -83,10 +83,11 @@ fn main() {
     // rewrites. The glob is the same matcher version scripts and
     // --compress-sections use, so one spelling of `*` serves the whole
     // command line.
-    let input_remap: Option<bald_input_load::Remap> = if parsed.remap_inputs.is_empty() {
+    let input_remap: Option<bald_input_load::Remap> = if parsed.elf.remap_inputs.is_empty() {
         None
     } else {
         let rules: Vec<(bald_version_script::Pattern, std::path::PathBuf)> = parsed
+            .elf
             .remap_inputs
             .iter()
             .map(|(from, to)| {
@@ -188,7 +189,7 @@ fn main() {
                 }
             }
         }
-        (strict ^ parsed.aux_hash, rename ^ parsed.aux_hash)
+        (strict ^ parsed.elf.aux_hash, rename ^ parsed.elf.aux_hash)
     };
     // Preserve the coordinator's startup resources before a measurement-enabled
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
@@ -332,7 +333,7 @@ fn main() {
             args_hash,
             rename_args_hash,
             input_format == InputFormat::Elf
-                && parsed.incremental
+                && parsed.elf.incremental
                 && !parsed.common.relocatable
                 && parsed.common.icf == Default::default(),
         )
@@ -344,7 +345,7 @@ fn main() {
         &link_storage,
         cache_handles.recorder(),
         record_dependencies,
-        parsed.verbose,
+        parsed.elf.verbose,
         input_remap,
     );
     let output_transaction = OutputTransaction::default();
@@ -554,7 +555,7 @@ fn link<'arg: 'link, 'link>(
     // A SECTIONS command is an ELF layout: the Mach-O and PE backends have
     // no place to apply one, and applying nothing quietly would produce an
     // image that ignores what the script asked for.
-    if args.script_sections.is_some() && input_format != InputFormat::Elf {
+    if args.elf.script_sections.is_some() && input_format != InputFormat::Elf {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
