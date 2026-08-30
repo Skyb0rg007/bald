@@ -34,13 +34,13 @@ use bald_lto::{
     LDPR_RESOLVED_IR, LDPR_UNDEF, LtoPlugin, PluginSym,
 };
 
-/// Ask the installed compiler for its matching plugin when the driver didn't
-/// pass `-plugin`. This avoids baking a host architecture, multiarch tuple, or
-/// GCC installation layout into the linker.
-fn default_plugin() -> Option<String> {
+/// Ask an installed compiler for one of its private runtime artifacts. GCC
+/// may place `liblto_plugin.so` under `lib/gcc` and `lto-wrapper` under
+/// `libexec/gcc`, so each path must be queried independently.
+fn compiler_artifact(argument: &str) -> Option<std::path::PathBuf> {
     ["gcc", "cc"].into_iter().find_map(|driver| {
         let output = std::process::Command::new(driver)
-            .arg("-print-file-name=liblto_plugin.so")
+            .arg(argument)
             .output()
             .ok()?;
         if !output.status.success() {
@@ -48,8 +48,19 @@ fn default_plugin() -> Option<String> {
         }
         let reported = std::str::from_utf8(&output.stdout).ok()?.trim();
         let path = Path::new(reported);
-        path.is_file().then(|| reported.to_owned())
+        path.is_file().then(|| path.to_owned())
     })
+}
+
+/// Ask the installed compiler for its matching plugin when the driver didn't
+/// pass `-plugin`. This avoids baking a host architecture, multiarch tuple, or
+/// GCC installation layout into the linker.
+fn default_plugin() -> Option<String> {
+    compiler_artifact("-print-file-name=liblto_plugin.so").map(|path| path.display().to_string())
+}
+
+fn default_lto_wrapper() -> Option<std::path::PathBuf> {
+    compiler_artifact("-print-prog-name=lto-wrapper")
 }
 
 /// Run LTO over the expanded inputs. Returns the rewritten input list and,
@@ -184,12 +195,15 @@ fn load_plugin<'link>(
             .position(|option| option.ends_with("lto-wrapper"));
         let explicit_wrapper =
             wrapper_option.map(|index| std::path::PathBuf::from(&options[index]));
-        let real_wrapper = explicit_wrapper.or_else(|| {
-            std::path::Path::new(&plugin_path)
+        let real_wrapper = match explicit_wrapper {
+            Some(path) => path.is_file().then_some(path),
+            None => std::path::Path::new(&plugin_path)
                 .parent()
                 .map(|directory| directory.join("lto-wrapper"))
-        });
-        let Some(real_wrapper) = real_wrapper.filter(|path| path.is_file()) else {
+                .filter(|path| path.is_file())
+                .or_else(default_lto_wrapper),
+        };
+        let Some(real_wrapper) = real_wrapper else {
             bail!("GCC LTO plugin {plugin_path} has no usable lto-wrapper");
         };
         let wrapper = GccLtoWrapper::create(&real_wrapper).with_context(|| {
@@ -773,6 +787,7 @@ mod tests {
     fn compiler_reported_default_plugin_exists() {
         if let Some(plugin) = default_plugin() {
             assert!(Path::new(&plugin).is_file());
+            assert!(default_lto_wrapper().is_some());
         }
     }
 
