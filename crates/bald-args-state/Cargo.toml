@@ -8,5 +8,6 @@ bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-macho = { path = "../bald-args-macho" }
 bald-args-pe = { path = "../bald-args-pe" }
+bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }

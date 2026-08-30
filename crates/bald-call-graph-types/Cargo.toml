@@ -1,0 +1,4 @@
+[package]
+name = "bald-call-graph-types"
+version.workspace = true
+edition.workspace = true

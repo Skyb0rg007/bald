@@ -58,11 +58,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                         let weight = count.parse::<u64>().map_err(|e| {
                             anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1)
                         })?;
-                        state.optimization.call_graph_order.push((
-                            from.to_string(),
-                            to.to_string(),
-                            weight,
-                        ));
+                        state.optimization.call_graph_order.push(
+                            bald_call_graph_types::NamedCallGraphEdge::new(
+                                from.to_string(),
+                                to.to_string(),
+                                weight,
+                            ),
+                        );
                     }
                     _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
                 }

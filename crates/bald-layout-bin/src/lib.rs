@@ -42,7 +42,7 @@ pub struct BinFinishOptions<'a> {
     pub symbol_order: &'a [Vec<u8>],
     pub warn_symbol_ordering: bool,
     pub call_graph_profile_sort: bool,
-    pub call_graph_order: &'a [(String, String, u64)],
+    pub call_graph_order: &'a [bald_call_graph_types::NamedCallGraphEdge],
     pub print_symbol_order: Option<&'a std::path::Path>,
     pub section_order: bald_args_elf::SectionOrder,
     pub gc_sections: bool,

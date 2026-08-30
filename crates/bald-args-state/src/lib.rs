@@ -8,6 +8,7 @@ use bald_args_elf::{
 };
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
+use bald_call_graph_types::NamedCallGraphEdge;
 
 pub enum ParseAction {
     Unrecognized,
@@ -249,7 +250,7 @@ pub struct OptimizationState {
     pub memtag_stack: bool,
     pub execute_only: bool,
     pub call_graph_profile_sort: bool,
-    pub call_graph_order: Vec<(String, String, u64)>,
+    pub call_graph_order: Vec<NamedCallGraphEdge>,
     pub oformat_binary: bool,
     pub print_memory_usage: bool,
     pub check_sections: bool,

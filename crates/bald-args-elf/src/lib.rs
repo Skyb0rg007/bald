@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use bald_args_common::CommonArgs;
+use bald_call_graph_types::NamedCallGraphEdge;
 
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
 /// order of input sections inside their output section. A debugging aid —
@@ -389,7 +390,7 @@ pub struct ElfArgs {
     pub call_graph_profile_sort: bool,
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.
-    pub call_graph_order: Vec<(String, String, u64)>,
+    pub call_graph_order: Vec<NamedCallGraphEdge>,
     /// `--print-symbol-order=FILE`: write the order the call graph produced,
     /// in the form `--symbol-ordering-file` reads back.
     pub print_symbol_order: Option<PathBuf>,

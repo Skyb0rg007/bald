@@ -66,7 +66,7 @@ pub struct Options<'a> {
     /// `--execute-only`: the text segment is not readable.
     pub execute_only: bool,
     pub call_graph_profile_sort: bool,
-    pub call_graph_order: &'a [(String, String, u64)],
+    pub call_graph_order: &'a [bald_call_graph_types::NamedCallGraphEdge],
     /// `--print-symbol-order`: where to write the order that came out.
     pub print_symbol_order: Option<&'a std::path::Path>,
     /// `--orphan-handling`: what a section the script never named does.

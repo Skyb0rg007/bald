@@ -5,6 +5,7 @@ pub mod cgsort;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
+use bald_call_graph_types::NamedCallGraphEdge;
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
@@ -98,7 +99,7 @@ pub fn collect_call_graph(
     files: &[FileRef],
     resolution: &bald_resolve_types::Resolution,
     profile_sort: bool,
-    text_edges: &[(String, String, u64)],
+    text_edges: &[NamedCallGraphEdge],
     placements: &[&mut [Placement]],
 ) -> Vec<CallGraphEdge> {
     // A symbol's defining section, following the resolution for globals: a
@@ -196,7 +197,7 @@ pub fn collect_call_graph(
     }
     // The text form, which a build without instrumented objects can write by
     // hand or generate from a profile.
-    for (from, to, weight) in text_edges {
+    for edge in text_edges {
         let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
                 bald_resolve_types::Definition::Section(r) => {
@@ -206,8 +207,8 @@ pub fn collect_call_graph(
                 _ => None,
             }
         };
-        if let (Some(from), Some(to)) = (lookup(from), lookup(to)) {
-            add(from, to, *weight);
+        if let (Some(from), Some(to)) = (lookup(&edge.caller), lookup(&edge.callee)) {
+            add(from, to, edge.weight);
         }
     }
     // Deterministic order in, deterministic order out: the clustering reads
