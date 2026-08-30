@@ -44,6 +44,7 @@ pub(super) fn bin<'link>(
     let mut riscv_attribute_inputs = Vec::new();
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
+    let mut link_warnings = Vec::new();
     // --- Parallel binning. Pass A classifies every file independently,
     // packing placed sections into per-file, per-output-name chunks with
     // relative offsets. Pass B is a cheap serial fold in command-line
@@ -104,6 +105,16 @@ pub(super) fn bin<'link>(
             fb.link_order_secs
                 .iter()
                 .map(|&shndx| InputSectionId::new(file, shndx)),
+        );
+        link_warnings.extend(
+            fb.warning_secs
+                .iter()
+                .filter(|(section, _)| {
+                    !discarded[fi]
+                        .as_deref()
+                        .is_some_and(|mask| mask[section.index()])
+                })
+                .map(|&(_, warning)| warning),
         );
     }
 
@@ -352,6 +363,7 @@ pub(super) fn bin<'link>(
         priority_inputs,
         link_order_inputs,
         stack_exec,
+        link_warnings,
         has_eh_frame,
         prescanned,
     })

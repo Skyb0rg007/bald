@@ -114,6 +114,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         priority_inputs,
         link_order_inputs,
         stack_exec,
+        link_warnings,
         has_eh_frame,
         prescanned,
     } = core;
@@ -431,6 +432,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         script_fills,
         metadata,
         stack_exec,
+        link_warnings,
         has_eh_frame,
     })
 }

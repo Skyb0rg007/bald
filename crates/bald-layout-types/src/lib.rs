@@ -974,6 +974,14 @@ pub struct ScriptLayout {
     pub script_phdrs: Option<Vec<Phdr>>,
 }
 
+/// A surviving GNU link-warning section. Both slices borrow the link-owned
+/// input mapping; the symbol excludes the `.gnu.warning.` prefix.
+#[derive(Clone, Copy)]
+pub struct LinkWarning<'link> {
+    pub symbol: &'link [u8],
+    pub text: &'link [u8],
+}
+
 pub struct SectionLayout<'link> {
     pub outsecs: Vec<OutputSection>,
     /// Output sections in address order (indices into `outsecs`).
@@ -1002,6 +1010,10 @@ pub struct SectionLayout<'link> {
     /// Output sections that carry SHF_LINK_ORDER, with the output section
     /// their `sh_link` names.
     pub link_order_targets: Vec<LinkOrderTarget>,
+    /// `.gnu.warning.SYM` records discovered while input sections were
+    /// already being classified. Diagnostics consume these directly instead
+    /// of rescanning every section in every input after layout.
+    pub link_warnings: Vec<LinkWarning<'link>>,
 }
 
 pub struct SyntheticLayout {

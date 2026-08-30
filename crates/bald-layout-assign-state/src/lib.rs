@@ -9,8 +9,8 @@ use bald_layout_merge_types::{
 };
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use bald_layout_types::{
-    DynInfo, GotTable, IfuncSections, IpltTable, MetadataLayout, OutputRelocationPlan, Placement,
-    Segment, TlsInfo,
+    DynInfo, GotTable, IfuncSections, IpltTable, LinkWarning, MetadataLayout, OutputRelocationPlan,
+    Placement, Segment, TlsInfo,
 };
 
 pub struct Prepared<'link> {
@@ -35,6 +35,7 @@ pub struct PreparedSections<'link> {
     pub merge_writes: Vec<MergeWriteGroup<'link>>,
     pub many_merge_frags: bool,
     pub link_order_targets: Vec<LinkOrderTarget>,
+    pub link_warnings: Vec<LinkWarning<'link>>,
     pub order: Vec<OutputSectionId>,
 }
 

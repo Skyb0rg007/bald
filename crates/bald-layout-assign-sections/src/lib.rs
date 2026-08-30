@@ -709,6 +709,7 @@ pub fn prepare<'link>(
         has_eh_frame: _,
         metadata,
         stack_exec,
+        link_warnings,
     } = bin;
     let OutSecs {
         secs: mut outsecs,
@@ -918,6 +919,7 @@ pub fn prepare<'link>(
                 merge_writes,
                 many_merge_frags,
                 link_order_targets,
+                link_warnings,
                 order,
             },
             metadata,

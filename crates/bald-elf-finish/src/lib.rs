@@ -362,7 +362,6 @@ pub fn finish_link_expanded<'link>(
                 },
             },
             files: &files,
-            discarded: &discarded,
             dsos: &dsos,
             resolution: &resolution,
         },
@@ -371,6 +370,7 @@ pub fn finish_link_expanded<'link>(
             stack_exec: layout.image.stack_exec,
             segments: &layout.image.segments,
             dynamic: layout.dynamic.info.as_ref(),
+            link_warnings: &layout.sections.link_warnings,
             map: bald_elf_reports::MapLayout {
                 order: &layout.sections.order,
                 outsecs: &layout.sections.outsecs,

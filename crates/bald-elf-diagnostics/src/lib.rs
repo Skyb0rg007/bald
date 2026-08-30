@@ -7,7 +7,7 @@ use bald_input_load::InputContext;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::MemoryRegionUsage;
-use bald_layout_types::{DynInfo, Placement, Segment};
+use bald_layout_types::{DynInfo, LinkWarning, Placement, Segment};
 use bald_output_io::OutputTransaction;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
@@ -63,7 +63,6 @@ pub struct PostLayoutChecks<'a, 'link> {
     pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub post_layout: PostLayoutOptions<'a>,
     pub files: &'a [bald_input_types::FileRef<'link>],
-    pub discarded: &'a [Option<Vec<bool>>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
 }
@@ -74,6 +73,7 @@ pub struct PostLayoutView<'a, 'link> {
     pub stack_exec: bool,
     pub segments: &'a [Segment],
     pub dynamic: Option<&'a DynInfo>,
+    pub link_warnings: &'a [LinkWarning<'link>],
     pub map: MapLayout<'a, 'link>,
 }
 
@@ -87,7 +87,6 @@ pub fn check<'link>(
         output_transaction,
         post_layout,
         files,
-        discarded,
         dsos,
         resolution,
     } = checks;
@@ -100,7 +99,7 @@ pub fn check<'link>(
         diagnostics,
     )?;
     check_rwx_segments(layout.segments, post_layout.rwx_segments, diagnostics)?;
-    report_link_warnings(files, discarded, diagnostics);
+    report_link_warnings(files, layout.link_warnings, diagnostics);
     check_shared_objects(
         input_context,
         diagnostics,
@@ -225,12 +224,13 @@ fn check_rwx_segments(
 
 fn report_link_warnings(
     files: &[FileRef<'_>],
-    discarded: &[Option<Vec<bool>>],
+    warnings: &[LinkWarning<'_>],
     diagnostics: &Diagnostics,
 ) {
     // `.gnu.warning.SYM`: report a warning only when some other input
     // references the symbol, not merely because its defining object exists.
-    for (symbol, text) in bald_layout_bin_names::link_warnings(files, discarded) {
+    for warning in warnings {
+        let symbol = warning.symbol;
         let referenced = files.par_iter().any(|object| {
             object.symbols[object.first_global.min(object.symbols.len())..]
                 .iter()
@@ -242,6 +242,7 @@ fn report_link_warnings(
                 })
         });
         if referenced {
+            let text = String::from_utf8_lossy(warning.text);
             diagnostics.warn(format_args!("{}", text.trim_end_matches('\0')));
         }
     }

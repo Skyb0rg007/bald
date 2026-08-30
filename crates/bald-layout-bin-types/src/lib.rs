@@ -5,7 +5,7 @@ use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWriteGroup, OutputSectionId};
 use bald_layout_script_types::{OutSecs, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite};
-use bald_layout_types::{MetadataLayout, Placement};
+use bald_layout_types::{LinkWarning, MetadataLayout, Placement};
 
 /// Everything phase 1 decides.
 pub struct Bin<'link> {
@@ -38,6 +38,7 @@ pub struct Bin<'link> {
     /// Synthetic metadata sections and their inseparable payloads.
     pub metadata: MetadataLayout,
     pub stack_exec: bool,
+    pub link_warnings: Vec<LinkWarning<'link>>,
     /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
     /// shape pass skip the whole-link placement scan when there is none.
     pub has_eh_frame: bool,
@@ -75,6 +76,7 @@ pub struct BinCore<'link> {
     /// layout has ordering to honor.
     pub link_order_inputs: Vec<InputSectionId>,
     pub stack_exec: bool,
+    pub link_warnings: Vec<LinkWarning<'link>>,
     pub has_eh_frame: bool,
     pub prescanned: Option<PreDedup<'link>>,
 }

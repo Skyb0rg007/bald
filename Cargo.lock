@@ -342,7 +342,6 @@ dependencies = [
  "bald-elf-reports",
  "bald-input-load",
  "bald-input-types",
- "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",

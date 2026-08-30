@@ -11,11 +11,12 @@ use bald_input_storage::{
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    incremental_pad_eligible, incremental_slot, is_placed, name_irrelevant_type, output_name_from,
+    SectionDisposition, incremental_pad_eligible, incremental_slot, name_irrelevant_type,
+    output_name_from, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_merge_types::align_up;
-use bald_layout_types::Deletions;
+use bald_layout_types::{Deletions, LinkWarning};
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 
 /// Per-section binning verdict from the parallel classification pass.
@@ -148,6 +149,9 @@ pub struct PreFile<'link> {
     pub priority_secs: &'link [SectionId],
     /// SHF_LINK_ORDER sections (see `FileBin::link_order_secs`).
     pub link_order_secs: &'link [SectionId],
+    /// GNU warning records found in the same section-name walk. The section
+    /// identity lets the later pack step apply any GC-expanded discard mask.
+    pub warning_secs: &'link [(SectionId, LinkWarning<'link>)],
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -308,6 +312,7 @@ fn prepass_file<'link>(
     let mut stack_exec = false;
     let mut priority_secs: Vec<SectionId> = Vec::new();
     let mut link_order_secs: Vec<SectionId> = Vec::new();
+    let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<(&'link [u8], ContribRank)> = Vec::new();
@@ -340,11 +345,24 @@ fn prepass_file<'link>(
             }
             n => n,
         };
-        if !is_placed(shdr, in_name, strip_debug) {
-            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
-                stack_exec = true;
+        match section_disposition(shdr, in_name, strip_debug) {
+            SectionDisposition::Placed => {}
+            SectionDisposition::LinkWarning(symbol) => {
+                warning_secs.push((
+                    SectionId::from_usize_unchecked(shndx),
+                    LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    },
+                ));
+                continue;
             }
-            continue;
+            SectionDisposition::Dropped => {
+                if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                    stack_exec = true;
+                }
+                continue;
+            }
         }
         // Where a script sends this section, asked once. `/DISCARD/`
         // outranks every special case below it, and a section a spec claims
@@ -436,6 +454,21 @@ fn prepass_file<'link>(
         m.copy_from_slice(&priority_secs);
         &*m
     };
+    let warning_secs: &'link [(SectionId, LinkWarning<'link>)] = {
+        let m = arena_slice(
+            storage,
+            warning_secs.len(),
+            (
+                SectionId::from_u32(0),
+                LinkWarning {
+                    symbol: b"",
+                    text: b"",
+                },
+            ),
+        );
+        m.copy_from_slice(&warning_secs);
+        &*m
+    };
     // SAFETY: exactly `active_n` consecutive slots were initialised above;
     // the arena owns the allocation for the duration of the link.
     let active = match active_buf {
@@ -450,6 +483,7 @@ fn prepass_file<'link>(
         names,
         priority_secs,
         link_order_secs,
+        warning_secs,
     })
 }
 
@@ -478,6 +512,7 @@ pub fn pack_file<'link>(
         names,
         priority_secs,
         link_order_secs,
+        warning_secs,
     } = pre;
     let classes = arena_slice(storage, obj.sections.len(), SecClass::Dropped);
     let fb = arena_box(
@@ -491,6 +526,7 @@ pub fn pack_file<'link>(
             special_secs: &[],
             priority_secs,
             link_order_secs,
+            warning_secs,
             has_eh_frame: false,
         },
     );
@@ -618,6 +654,9 @@ pub struct FileBin<'link> {
     /// order of the sections they point at, so layout needs to know which
     /// they are.
     pub link_order_secs: &'link [SectionId],
+    /// Warning records discovered during classification, paired with their
+    /// section so a preclassified file can be filtered by the final mask.
+    pub warning_secs: &'link [(SectionId, LinkWarning<'link>)],
     pub has_eh_frame: bool,
 }
 
@@ -654,6 +693,7 @@ pub fn classify_file<'link>(
             special_secs: &[],
             priority_secs: &[],
             link_order_secs: &[],
+            warning_secs: &[],
             has_eh_frame: false,
         },
     );
@@ -669,6 +709,7 @@ pub fn classify_file<'link>(
     let mut special_n = 0usize;
     let mut priority_secs: Vec<SectionId> = Vec::new();
     let mut link_order_secs: Vec<SectionId> = Vec::new();
+    let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if name_irrelevant_type(shdr.sh_type) {
             continue;
@@ -690,12 +731,26 @@ pub fn classify_file<'link>(
             }
             n => n,
         };
-        if !is_placed(shdr, in_name, strip_debug) {
-            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
-                fb.stack_exec = true;
+        match section_disposition(shdr, in_name, strip_debug) {
+            SectionDisposition::Placed => {}
+            SectionDisposition::LinkWarning(symbol) => {
+                warning_secs.push((
+                    SectionId::from_usize_unchecked(shndx),
+                    LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    },
+                ));
+                classes[shndx] = SecClass::Dropped;
+                continue;
             }
-            classes[shndx] = SecClass::Dropped;
-            continue;
+            SectionDisposition::Dropped => {
+                if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                    fb.stack_exec = true;
+                }
+                classes[shndx] = SecClass::Dropped;
+                continue;
+            }
         }
         // Where a script sends this section (see `prepass_file`).
         let placed = match script {
@@ -818,6 +873,19 @@ pub fn classify_file<'link>(
     let priority_buf = arena_slice_zeroed(storage, priority_secs.len());
     priority_buf.copy_from_slice(&priority_secs);
     fb.priority_secs = priority_buf;
+    let warning_buf = arena_slice(
+        storage,
+        warning_secs.len(),
+        (
+            SectionId::from_u32(0),
+            LinkWarning {
+                symbol: b"",
+                text: b"",
+            },
+        ),
+    );
+    warning_buf.copy_from_slice(&warning_secs);
+    fb.warning_secs = warning_buf;
     let link_order_buf = arena_slice_zeroed(storage, link_order_secs.len());
     link_order_buf.copy_from_slice(&link_order_secs);
     fb.link_order_secs = link_order_buf;

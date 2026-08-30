@@ -5,7 +5,7 @@ use bald_elf::{
     SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::Shdr;
-use bald_input_types::{FileRef, incremental_slot_of};
+use bald_input_types::incremental_slot_of;
 
 /// Map an input section name to its output section name (mold-style binning).
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
@@ -262,56 +262,33 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> InitPriority {
     }
 }
 
-/// Should this input section be placed in the output? Allocatable sections
-/// join the loadable image; non-alloc sections (.debug_*, .comment) are
-/// copied into the file after it — debuggers read them by file offset.
+/// Linker-owned intermediate-representation sections that are never copied
+/// into a final output.
 #[inline]
 pub fn is_linker_ir_section(name: &[u8]) -> bool {
     name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
 }
 
-/// Every surviving `.gnu.warning.SYM` input: (symbol, message text).
-///
-/// This deliberately scans at the one point that consumes these diagnostics
-/// instead of making the parallel section-classification hot path append to
-/// process-global state. Warning sections are rare, and the name lookup is
-/// deferred until a section has the flags that can make it one.
-pub fn link_warnings<'link>(
-    files: &[FileRef<'link>],
-    discarded: &[Option<Vec<bool>>],
-) -> Vec<(&'link [u8], String)> {
-    files
-        .iter()
-        .enumerate()
-        .flat_map(|(fi, obj)| {
-            obj.sections
-                .iter()
-                .enumerate()
-                .filter_map(move |(shndx, shdr)| {
-                    if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) != 0
-                        || name_irrelevant_type(shdr.sh_type)
-                        || discarded[fi].as_deref().is_some_and(|mask| mask[shndx])
-                    {
-                        return None;
-                    }
-                    let sym = obj
-                        .section_name(shdr)
-                        .strip_prefix(b".gnu.warning.".as_slice())?;
-                    let start = shdr.sh_offset as usize;
-                    let end = start.checked_add(shdr.sh_size as usize)?;
-                    let text = obj.data.get(start..end)?;
-                    Some((sym, String::from_utf8_lossy(text).into_owned()))
-                })
-        })
-        .collect()
+#[derive(Clone, Copy)]
+pub enum SectionDisposition<'link> {
+    Placed,
+    Dropped,
+    LinkWarning(&'link [u8]),
 }
 
+/// Decide whether an input section is copied, dropped, or retained only as a
+/// GNU link-warning diagnostic. Returning the warning symbol avoids decoding
+/// or comparing the name again in the classification pass.
 #[inline]
-pub fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
+pub fn section_disposition<'link>(
+    shdr: &Shdr,
+    name: &'link [u8],
+    strip_debug: bool,
+) -> SectionDisposition<'link> {
     // All three callers reject name-irrelevant types before fetching `name`.
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
     if shdr.sh_flags & SHF_ALLOC != 0 {
-        return true;
+        return SectionDisposition::Placed;
     }
     // Non-alloc: marker and intermediate-representation sections carry
     // linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
@@ -319,24 +296,32 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     // rlib for potential LTO); a final link drops them, as lld/mold/wild do —
     // otherwise they bloat the output by megabytes (e.g. ~7 MiB on ripgrep).
     if name == b".note.GNU-stack" || is_linker_ir_section(name) {
-        return false;
+        return SectionDisposition::Dropped;
     }
     // SHF_EXCLUDE says so in as many words: not in the final link. (A
     // relocatable output keeps them — see the -r walk, which is where such
     // a section still has a reader.)
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
-        return false;
+        return SectionDisposition::Dropped;
     }
     // `.gnu.warning.SYM` is a message for the linker to deliver, not output
-    // content. The diagnostic pass finds surviving warning sections directly;
-    // classification itself remains pure.
-    if name.starts_with(b".gnu.warning.") {
-        return false;
+    // content. Classification retains the record while it already has this
+    // name and section header in hand.
+    if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
+        return SectionDisposition::LinkWarning(symbol);
     }
     if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
-        return false;
+        return SectionDisposition::Dropped;
     }
-    true
+    SectionDisposition::Placed
+}
+
+#[inline]
+pub fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
+    matches!(
+        section_disposition(shdr, name, strip_debug),
+        SectionDisposition::Placed
+    )
 }
 
 /// These sections are consumed structurally (or ignored), never placed by

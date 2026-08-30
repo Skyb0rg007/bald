@@ -10,14 +10,14 @@ use bald_input_storage::{LinkStorage, arena_slice};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    incremental_pad_eligible, incremental_slot, is_linker_ir_section, is_placed,
-    name_irrelevant_type, named_by_default_script, output_name_from,
+    SectionDisposition, incremental_pad_eligible, incremental_slot, is_linker_ir_section,
+    name_irrelevant_type, named_by_default_script, output_name_from, section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, LinkWarning, MERGE_SEC, Placement};
 
 use crate::BinOptions;
 
@@ -38,6 +38,7 @@ pub(super) fn bin<'link>(
     let mut riscv_attribute_inputs = Vec::new();
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
+    let mut link_warnings = Vec::new();
     // --- The original serial walk: -r, --unique, and small links.
     let mut contribs: Vec<Contrib<'link>> = Vec::new();
     let stack_exec = execstack.unwrap_or_else(|| {
@@ -111,7 +112,14 @@ pub(super) fn bin<'link>(
                 }
                 n => n,
             };
-            if !is_placed(shdr, in_name, strip_debug)
+            let disposition = section_disposition(shdr, in_name, strip_debug);
+            if let SectionDisposition::LinkWarning(symbol) = disposition {
+                link_warnings.push(LinkWarning {
+                    symbol,
+                    text: obj.section_bytes(shndx)?,
+                });
+            }
+            if !matches!(disposition, SectionDisposition::Placed)
                 && !(relocatable
                     && (is_linker_ir_section(in_name)
                         || shdr.sh_flags & SHF_EXCLUDE != 0
@@ -342,6 +350,7 @@ pub(super) fn bin<'link>(
         priority_inputs,
         link_order_inputs,
         stack_exec,
+        link_warnings,
         has_eh_frame,
         prescanned: None,
     })
