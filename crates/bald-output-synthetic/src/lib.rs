@@ -1,5 +1,6 @@
 //! Synthetic ELF section contents: debug blobs, IPLT, veneers, and notes.
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
     NT_GNU_PROPERTY_TYPE_0,
@@ -8,7 +9,7 @@ use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
-use bald_output_build::{DebugBlob, align_up};
+use bald_output_build::DebugBlob;
 use bald_output_io::copy_bytes;
 
 #[derive(Clone, Copy)]

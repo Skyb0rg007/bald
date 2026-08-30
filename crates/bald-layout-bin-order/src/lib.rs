@@ -5,10 +5,11 @@ pub mod cgsort;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
-use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Placement};
 
 /// Move the sections in `wanted` to the front of their output sections, in

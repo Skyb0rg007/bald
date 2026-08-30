@@ -265,14 +265,6 @@ pub enum Def {
     Common { addr: u64 },
 }
 
-pub fn align_up(v: u64, align: u64) -> u64 {
-    if align <= 1 {
-        v
-    } else {
-        (v + align - 1) & !(align - 1)
-    }
-}
-
 /// Canonical output-section ordering: __TEXT first (code before const/cstring),
 /// then __DATA (initialized before zerofill). Everything else trails __DATA.
 pub fn seg_rank(seg: &str) -> u32 {

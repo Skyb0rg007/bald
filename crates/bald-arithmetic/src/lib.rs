@@ -1,0 +1,78 @@
+use std::ops::Range;
+
+/// Align `value` to a nonzero power of two.
+///
+/// Callers use this after validating their format's alignment and aggregate
+/// size limits. Overflow therefore remains an internal invariant violation in
+/// debug builds and is compiled to the usual two instructions in release.
+#[inline(always)]
+pub const fn align_up_pow2(value: u64, alignment: u64) -> u64 {
+    debug_assert!(alignment.is_power_of_two());
+    (value + alignment - 1) & !(alignment - 1)
+}
+
+/// Align with the wrapping arithmetic required by linker-script expressions.
+#[inline(always)]
+pub const fn wrapping_align_up_pow2(value: u64, alignment: u64) -> u64 {
+    debug_assert!(alignment.is_power_of_two());
+    value.wrapping_add(alignment - 1) & !(alignment - 1)
+}
+
+/// Checked power-of-two alignment for values originating at input boundaries.
+#[inline(always)]
+pub const fn checked_align_up_pow2(value: u64, alignment: u64) -> Option<u64> {
+    if !alignment.is_power_of_two() {
+        return None;
+    }
+    match value.checked_add(alignment - 1) {
+        Some(aligned) => Some(aligned & !(alignment - 1)),
+        None => None,
+    }
+}
+
+/// Checked alignment for formats whose alignment is not necessarily a power
+/// of two (notably PE file and section layout).
+#[inline(always)]
+pub const fn checked_align_up(value: u64, alignment: u64) -> Option<u64> {
+    if alignment == 0 {
+        return None;
+    }
+    match value.checked_add(alignment - 1) {
+        Some(aligned) => Some(aligned / alignment * alignment),
+        None => None,
+    }
+}
+
+#[inline(always)]
+pub const fn checked_range(start: usize, width: usize) -> Option<Range<usize>> {
+    match start.checked_add(width) {
+        Some(end) => Some(start..end),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_of_two_alignment() {
+        assert_eq!(align_up_pow2(17, 16), 32);
+        assert_eq!(checked_align_up_pow2(16, 16), Some(16));
+        assert_eq!(checked_align_up_pow2(17, 3), None);
+        assert_eq!(checked_align_up_pow2(u64::MAX, 2), None);
+    }
+
+    #[test]
+    fn general_alignment() {
+        assert_eq!(checked_align_up(17, 10), Some(20));
+        assert_eq!(checked_align_up(17, 0), None);
+        assert_eq!(checked_align_up(u64::MAX, 2), None);
+    }
+
+    #[test]
+    fn range_overflow() {
+        assert_eq!(checked_range(4, 3), Some(4..7));
+        assert_eq!(checked_range(usize::MAX, 1), None);
+    }
+}

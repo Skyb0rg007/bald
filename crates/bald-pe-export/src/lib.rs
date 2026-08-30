@@ -10,9 +10,7 @@ fn add(left: u64, right: u64) -> Result<u64, String> {
 }
 
 fn align_up(value: u64, alignment: u64) -> Result<u64, String> {
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value & !(alignment - 1))
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
         .ok_or_else(|| "PE export-table layout overflows u64".to_string())
 }
 use rustc_hash::FxHashMap;

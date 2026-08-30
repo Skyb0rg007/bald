@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId};
@@ -11,7 +12,7 @@ use bald_layout_bin_merge_core::MergeInputId;
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
-    OutputSectionId, align_up,
+    OutputSectionId,
 };
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Placement};

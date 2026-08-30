@@ -58,9 +58,7 @@ fn checked_align_up(value: u64, alignment: u64, field: &str) -> Result<u64> {
     if alignment <= 1 {
         return Ok(value);
     }
-    value
-        .checked_add(alignment - 1)
-        .map(|aligned| aligned & !(alignment - 1))
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
         .with_context(|| format!("Mach-O {field} overflows while aligning"))
 }
 

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

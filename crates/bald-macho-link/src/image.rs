@@ -1,10 +1,11 @@
 use super::{
-    Arch, Def, FxHashMap, Imports, MachoObject, OutSec, Result, align_up, final_addr,
-    write_objc_stub, write_stub, write32,
+    Arch, Def, FxHashMap, Imports, MachoObject, OutSec, Result, final_addr, write_objc_stub,
+    write_stub, write32,
 };
 use anyhow::{Context, bail};
 
 use crate::addresses::ResolvedAddresses;
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{DylibOrdinal, OutputSectionId, TlvpSlotId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};

@@ -4,4 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arithmetic = { path = "../bald-arithmetic" }
 bald-error = { path = "../bald-error" }

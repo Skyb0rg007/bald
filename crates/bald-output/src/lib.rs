@@ -5,6 +5,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::Path;
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::Rel32;
 use bald_input_cache_state as cache;
@@ -16,7 +17,7 @@ use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
-use bald_output_build::{DebugBlob, align_up};
+use bald_output_build::DebugBlob;
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;

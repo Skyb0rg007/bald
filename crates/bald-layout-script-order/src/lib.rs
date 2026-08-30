@@ -9,10 +9,6 @@ use bald_layout_types::Segment;
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 
-pub fn align_up(v: u64, a: u64) -> u64 {
-    if a <= 1 { v } else { (v + a - 1) & !(a - 1) }
-}
-
 /// Everything the script decided.
 pub struct Plan {
     pub segments: Vec<Segment>,

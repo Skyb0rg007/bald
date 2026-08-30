@@ -4,9 +4,10 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::NonZeroUsize;
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_merge_types::{OutputSectionId, align_up};
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{
     OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
 };

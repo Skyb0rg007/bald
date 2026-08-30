@@ -74,9 +74,7 @@ pub fn merge(
 }
 
 fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value & !(alignment - 1))
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
         .context("merged Mach-O output section overflows while aligning")
 }
 

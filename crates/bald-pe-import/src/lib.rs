@@ -6,9 +6,7 @@
 use bald_error::ErrorKind;
 
 fn align_up(value: u64, alignment: u64) -> Result<u64, String> {
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value & !(alignment - 1))
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
         .ok_or_else(|| "PE import-table layout overflows u64".to_string())
 }
 
@@ -254,12 +252,12 @@ fn checked_range(
 ) -> Result<usize, String> {
     let start = usize::try_from(offset)
         .map_err(|_| format!("PE import {field} offset {offset:#x} exceeds usize"))?;
-    let end = start
-        .checked_add(width)
+    let range = bald_arithmetic::checked_range(start, width)
         .ok_or_else(|| format!("PE import {field} range overflows usize"))?;
-    if end > planned_size {
+    if range.end > planned_size {
         return Err(format!(
-            "PE import {field} range {start:#x}..{end:#x} exceeds the {planned_size:#x}-byte table"
+            "PE import {field} range {start:#x}..{end:#x} exceeds the {planned_size:#x}-byte table",
+            end = range.end,
         ));
     }
     Ok(start)

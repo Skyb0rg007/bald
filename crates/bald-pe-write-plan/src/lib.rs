@@ -413,10 +413,6 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
     false
 }
 
-pub fn align_up(v: u64, a: u64) -> u64 {
-    (v + a - 1) & !(a - 1)
-}
-
 /// Canonical output-section name: everything before a COFF grouping `$`
 /// (`.text$mn` → `.text`), so grouped contributions coalesce.
 pub fn canonical(name: &[u8]) -> &[u8] {

@@ -217,6 +217,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-arithmetic"
+version = "0.1.0"
+
+[[package]]
 name = "bald-binary-read"
 version = "0.1.0"
 dependencies = [
@@ -1083,6 +1087,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -1142,6 +1147,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-arithmetic",
  "bald-call-graph-types",
  "bald-elf",
  "bald-input-cache-state",
@@ -1186,6 +1192,7 @@ name = "bald-layout-bin-classify"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf",
  "bald-input-storage",
  "bald-input-types",
@@ -1207,6 +1214,7 @@ name = "bald-layout-bin-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf",
  "bald-input-cache-state",
  "bald-input-storage",
@@ -1233,6 +1241,7 @@ dependencies = [
 name = "bald-layout-bin-merge-core"
 version = "0.1.0"
 dependencies = [
+ "bald-arithmetic",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bytemuck",
@@ -1267,6 +1276,7 @@ name = "bald-layout-bin-merge-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf",
  "bald-input-storage",
  "bald-input-types",
@@ -1318,6 +1328,7 @@ name = "bald-layout-bin-order"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-binary-read",
  "bald-call-graph-types",
  "bald-elf",
@@ -1334,6 +1345,7 @@ name = "bald-layout-bin-script"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -1399,6 +1411,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-arithmetic",
  "bald-dynamic",
  "bald-elf",
  "bald-error",
@@ -1582,6 +1595,7 @@ name = "bald-layout-script-walk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf",
  "bald-layout-bin-script",
  "bald-layout-merge-types",
@@ -1845,6 +1859,7 @@ name = "bald-macho-finish-emit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-macho",
  "bald-macho-commands",
  "bald-macho-core",
@@ -1915,6 +1930,7 @@ name = "bald-macho-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-ids",
@@ -1927,6 +1943,7 @@ name = "bald-macho-link"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-macho",
  "bald-macho-commands",
  "bald-macho-core",
@@ -1950,6 +1967,7 @@ name = "bald-macho-link-synthetics"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-ids",
@@ -2023,6 +2041,7 @@ name = "bald-macho-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-core",
@@ -2042,6 +2061,7 @@ name = "bald-macho-rel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-error",
  "bald-macho",
  "bald-macho-atoms",
@@ -2061,6 +2081,7 @@ name = "bald-macho-rel-support"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-debug",
@@ -2170,6 +2191,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -2533,6 +2555,7 @@ name = "bald-output-rel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-storage",
@@ -2567,6 +2590,7 @@ dependencies = [
 name = "bald-output-synthetic"
 version = "0.1.0"
 dependencies = [
+ "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
  "bald-layout-merge-types",
@@ -2629,6 +2653,7 @@ dependencies = [
 name = "bald-pe-export"
 version = "0.1.0"
 dependencies = [
+ "bald-arithmetic",
  "bald-error",
  "rustc-hash",
 ]
@@ -2648,6 +2673,7 @@ dependencies = [
 name = "bald-pe-import"
 version = "0.1.0"
 dependencies = [
+ "bald-arithmetic",
  "bald-error",
  "rustc-hash",
 ]
@@ -2665,6 +2691,7 @@ name = "bald-pe-write-debug"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-binary-read",
  "bald-coff",
  "bald-pe-pdb",
@@ -2676,6 +2703,7 @@ dependencies = [
 name = "bald-pe-write-headers"
 version = "0.1.0"
 dependencies = [
+ "bald-arithmetic",
  "bald-coff",
  "bald-error",
  "bald-pe-write-plan",
@@ -2687,6 +2715,7 @@ name = "bald-pe-write-link"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
  "bald-pe-export",
@@ -2719,6 +2748,7 @@ name = "bald-pe-write-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
  "bald-pe-export",
@@ -2746,6 +2776,7 @@ name = "bald-pe-write-sections"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-coff",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -2946,6 +2977,7 @@ dependencies = [
 name = "bald-script-expr"
 version = "0.1.0"
 dependencies = [
+ "bald-arithmetic",
  "bald-error",
 ]
 

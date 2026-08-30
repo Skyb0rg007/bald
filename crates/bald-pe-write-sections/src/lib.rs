@@ -1,6 +1,7 @@
 //! Input-section placement and traditional import contribution planning.
 
 use anyhow::{Context, Result, bail};
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::{
     CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL, align_of_characteristics,
@@ -8,8 +9,7 @@ use bald_coff::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_write_plan::{
-    OutSec, Placement, TraditionalImportPlan, align_up, canonical, comdat_info, is_droppable,
-    select_comdats,
+    OutSec, Placement, TraditionalImportPlan, canonical, comdat_info, is_droppable, select_comdats,
 };
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 

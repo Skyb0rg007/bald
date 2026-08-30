@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOTE};
 use bald_elf_abi::Phdr;
 use bald_input_types::{FileRef, InputSectionId};
@@ -12,7 +13,7 @@ use bald_layout_assign_state::{
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
-use bald_layout_merge_types::{OutputSection, OutputSectionId, align_up};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;

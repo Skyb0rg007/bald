@@ -143,12 +143,7 @@ pub trait Env {
     }
 }
 
-fn align_up(v: u64, a: u64) -> u64 {
-    if a <= 1 {
-        return v;
-    }
-    v.wrapping_add(a - 1) & !(a - 1)
-}
+use bald_arithmetic::wrapping_align_up_pow2 as align_up;
 
 /// Evaluate an expression. Errors name the script construct that failed, not
 /// the arithmetic: a script author needs to know *which* symbol was undefined.

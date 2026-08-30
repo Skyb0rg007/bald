@@ -107,9 +107,7 @@ fn checked_align_up(value: u64, alignment: u64, field: &str) -> Result<u64, Stri
     if alignment == 0 {
         return Err(format!("PE {field} alignment must be nonzero"));
     }
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value / alignment * alignment)
+    bald_arithmetic::checked_align_up(value, alignment)
         .ok_or_else(|| format!("PE {field} value {value:#x} overflows while aligning"))
 }
 

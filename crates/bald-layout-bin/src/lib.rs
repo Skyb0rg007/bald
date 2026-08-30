@@ -8,6 +8,7 @@ mod ordering;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
@@ -28,7 +29,7 @@ use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::{output_name, output_name_from};
 use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
-use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
+use bald_layout_merge_types::{FragMap, MergeRoot};
 use bald_layout_script_types::ScriptItem;
 use bald_layout_types::{Deletions, GnuProperty, MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};

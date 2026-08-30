@@ -13,10 +13,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
-    let end = start
-        .checked_add(width)
-        .with_context(|| format!("{what} range overflows usize"))?;
-    Ok(start..end)
+    bald_arithmetic::checked_range(start, width)
+        .with_context(|| format!("{what} range overflows usize"))
 }
 
 pub fn collect_pdb_modules(

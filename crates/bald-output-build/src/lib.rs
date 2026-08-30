@@ -687,7 +687,3 @@ fn validate_job_inputs(
         .context("copy-job prefix table size overflows address space")?;
     Ok(ValidatedJobInputs { starts_len })
 }
-
-pub fn align_up(v: u64, align: u64) -> u64 {
-    (v + align - 1) & !(align - 1)
-}

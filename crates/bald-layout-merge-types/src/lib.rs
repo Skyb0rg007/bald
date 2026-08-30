@@ -642,11 +642,6 @@ fn no_frag(in_off: u64) -> anyhow::Error {
     anyhow::anyhow!("reference to offset {in_off} does not fall inside any merge fragment")
 }
 
-pub fn align_up(v: u64, align: u64) -> u64 {
-    debug_assert!(align.is_power_of_two());
-    (v + align - 1) & !(align - 1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{FragMap, MergeFrag, MergeWrite, MergeWritePlanBuilder, OutputSectionId};

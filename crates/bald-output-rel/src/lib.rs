@@ -31,9 +31,7 @@ fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     if !alignment.is_power_of_two() {
         bail!("{what} alignment {alignment} is not a power of two");
     }
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value & !(alignment - 1))
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
         .with_context(|| format!("{what} alignment overflows u64"))
 }
 

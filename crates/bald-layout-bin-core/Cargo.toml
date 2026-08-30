@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 anyhow.workspace = true
 rayon.workspace = true

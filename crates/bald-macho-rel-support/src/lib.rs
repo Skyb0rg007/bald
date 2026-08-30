@@ -310,9 +310,7 @@ pub struct OutputSpec<'a> {
 }
 
 fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value & !(alignment - 1))
+    bald_arithmetic::checked_align_up_pow2(value, alignment)
         .with_context(|| format!("Mach-O -r {what} overflows while aligning"))
 }
 

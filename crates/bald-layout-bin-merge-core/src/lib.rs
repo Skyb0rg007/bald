@@ -7,7 +7,8 @@ use std::num::NonZeroU32;
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 
-use bald_layout_merge_types::{MergeFrag, MergeWrite, align_up};
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_layout_merge_types::{MergeFrag, MergeWrite};
 use bald_parallel_write::SharedInit;
 
 /// Dedup shard count and selector: fragments partition by content, so the

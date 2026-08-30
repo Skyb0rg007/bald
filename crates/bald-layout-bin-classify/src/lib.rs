@@ -3,6 +3,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::{
     LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_uninit, arena_slice_zeroed,
@@ -15,7 +16,6 @@ use bald_layout_bin_names::{
     output_name_from, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
-use bald_layout_merge_types::align_up;
 use bald_layout_types::{Deletions, LinkWarning};
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 

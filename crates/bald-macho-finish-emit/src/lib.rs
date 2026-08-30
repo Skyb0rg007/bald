@@ -1,11 +1,12 @@
 //! Emit Mach-O symbol/linkedit tables, load commands, UUID, signature, and file.
 
 use anyhow::{Context, Result};
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho::INDIRECT_SYMBOL_LOCAL;
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
-use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut, align_up};
+use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::{MachoDylib, MachoObject};

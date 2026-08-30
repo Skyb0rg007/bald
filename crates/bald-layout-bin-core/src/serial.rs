@@ -2,6 +2,7 @@
 
 use anyhow::{Result, bail};
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{
     GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
     SHT_NOBITS, SHT_PROGBITS,
@@ -15,7 +16,6 @@ use bald_layout_bin_names::{
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
-use bald_layout_merge_types::align_up;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, LinkWarning, MERGE_SEC, Placement};
 

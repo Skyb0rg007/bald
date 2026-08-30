@@ -3,6 +3,7 @@
 use anyhow::Result;
 use rayon::prelude::*;
 
+use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, arena_slice, arena_slice_zeroed, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId};
@@ -12,7 +13,7 @@ use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
-use bald_layout_merge_types::{OutputSectionId, align_up};
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 
