@@ -422,7 +422,15 @@ pub struct Occ {
     /// --wrap-renamed occurrence whose name lives in the side list. The
     /// stored non-zero value is `length + 1`, preserving the 16-byte record.
     encoded_name_len: Option<std::num::NonZeroU32>,
-    pub confirm: u64,
+    /// Keyed identity for an original name, or the direct side-table index
+    /// for a wrapped name. The private discriminant above controls access.
+    identity_or_wrapped: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum OccName {
+    Original { len: usize, confirm: u64 },
+    Wrapped { index: usize },
 }
 
 impl Occ {
@@ -435,24 +443,30 @@ impl Occ {
         Self {
             sym,
             encoded_name_len: Some(encoded_name_len),
-            confirm,
+            identity_or_wrapped: confirm,
         }
     }
 
     #[inline]
-    pub const fn wrapped(sym: u32, confirm: u64) -> Self {
+    pub const fn wrapped(sym: u32, index: u32) -> Self {
         Self {
             sym,
             encoded_name_len: None,
-            confirm,
+            identity_or_wrapped: index as u64,
         }
     }
 
-    /// `None` means the occurrence uses its entry in `WrappedOccurrence`.
     #[inline]
-    pub fn original_name_len(self) -> Option<usize> {
-        self.encoded_name_len
-            .map(|encoded| (encoded.get() - 1) as usize)
+    pub fn name(self) -> OccName {
+        match self.encoded_name_len {
+            Some(encoded) => OccName::Original {
+                len: (encoded.get() - 1) as usize,
+                confirm: self.identity_or_wrapped,
+            },
+            None => OccName::Wrapped {
+                index: self.identity_or_wrapped as usize,
+            },
+        }
     }
 }
 

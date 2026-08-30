@@ -280,8 +280,9 @@ impl AlignArena {
         // SAFETY: each arena/head pair is mutated by one worker only. Final
         // LinkStorage destruction cannot run until all storage borrows end.
         unsafe {
-            (*record).next = *(*head).0.get();
-            *(*head).0.get() = record;
+            let head = &*head;
+            (*record).next = head.0.load(std::sync::atomic::Ordering::Relaxed);
+            head.0.store(record, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -363,7 +364,7 @@ impl AlignArena {
                 if raw != libc::MAP_FAILED {
                     let mapping = storage.retain(Mapping::new(raw.cast(), bytes, 1));
                     return ArenaBlock {
-                        bytes: std::slice::from_raw_parts_mut(mapping.address, mapping.size),
+                        bytes: std::slice::from_raw_parts_mut(mapping.address(), mapping.size),
                         drops: &mapping.drop_heads[0],
                     };
                 }
@@ -407,7 +408,7 @@ impl AlignArena {
             Self::advise_huge(addr as *mut libc::c_void, size);
             let mapping = storage.retain(Mapping::new(addr as *mut u8, size, 1));
             ArenaBlock {
-                bytes: std::slice::from_raw_parts_mut(mapping.address, mapping.size),
+                bytes: std::slice::from_raw_parts_mut(mapping.address(), mapping.size),
                 drops: &mapping.drop_heads[0],
             }
         }
@@ -445,7 +446,7 @@ impl AlignArena {
         // allocation of exactly `size` bytes. LinkStorage retains the block.
         let mapping = storage.retain(Mapping::new(raw.cast::<u8>(), size, 1));
         ArenaBlock {
-            bytes: unsafe { std::slice::from_raw_parts_mut(mapping.address, mapping.size) },
+            bytes: unsafe { std::slice::from_raw_parts_mut(mapping.address(), mapping.size) },
             drops: &mapping.drop_heads[0],
         }
     }
@@ -456,17 +457,26 @@ struct ArenaBlock<'link> {
     drops: *const DropHead,
 }
 
-struct DropHead(std::cell::UnsafeCell<*mut ArenaDrop>);
+/// One worker's destructor chain.
+///
+/// Publication into a head remains worker-local and uses relaxed operations;
+/// the atomic pointer exists to make the cross-thread ownership contract part
+/// of the representation. `LinkStorage` can therefore carry heads between the
+/// worker that fills an arena and the thread that eventually destroys it
+/// without an ad-hoc `Send`/`Sync` assertion.
+struct DropHead(std::sync::atomic::AtomicPtr<ArenaDrop>);
 
 impl DropHead {
     fn new() -> Self {
-        Self(std::cell::UnsafeCell::new(std::ptr::null_mut()))
+        Self(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
     }
 
     unsafe fn drain(&self) {
         // SAFETY: LinkStorage is being destroyed, so no arena can still
         // publish records into this head.
-        let mut record = unsafe { self.0.get().replace(std::ptr::null_mut()) };
+        let mut record = self
+            .0
+            .swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
         while !record.is_null() {
             unsafe {
                 let next = (*record).next;
@@ -476,9 +486,6 @@ impl DropHead {
         }
     }
 }
-
-unsafe impl Send for DropHead {}
-unsafe impl Sync for DropHead {}
 
 #[repr(C)]
 struct ArenaDrop {
@@ -509,7 +516,10 @@ impl Drop for HeapBlock {
 }
 
 struct Mapping {
-    address: *mut u8,
+    /// AtomicPtr preserves the mapping pointer's provenance while making its
+    /// transfer to the final owner explicit. It is loaded only on cold block
+    /// installation and destruction paths.
+    address: std::sync::atomic::AtomicPtr<u8>,
     size: usize,
     drop_heads: Vec<DropHead>,
 }
@@ -517,10 +527,15 @@ struct Mapping {
 impl Mapping {
     fn new(address: *mut u8, size: usize, heads: usize) -> Self {
         Self {
-            address,
+            address: std::sync::atomic::AtomicPtr::new(address),
             size,
             drop_heads: (0..heads).map(|_| DropHead::new()).collect(),
         }
+    }
+
+    #[inline]
+    fn address(&self) -> *mut u8 {
+        self.address.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     unsafe fn drain_drops(&self) {
@@ -530,14 +545,12 @@ impl Mapping {
     }
 }
 
-unsafe impl Send for Mapping {}
-
 #[cfg(unix)]
 impl Drop for Mapping {
     fn drop(&mut self) {
         unsafe {
             self.drain_drops();
-            libc::munmap(self.address.cast(), self.size);
+            libc::munmap(self.address().cast(), self.size);
         }
     }
 }
@@ -548,7 +561,7 @@ impl Drop for Mapping {
         use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
         unsafe {
             self.drain_drops();
-            VirtualFree(self.address.cast(), 0, MEM_RELEASE);
+            VirtualFree(self.address().cast(), 0, MEM_RELEASE);
         }
     }
 }
@@ -617,7 +630,7 @@ fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
         } else {
             let heads = COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK;
             let mapping = storage.retain(Mapping::new(raw.cast(), COMPACT_ARENA_REGION, heads));
-            Some((mapping.address as usize, mapping.drop_heads.as_slice()))
+            Some((mapping.address() as usize, mapping.drop_heads.as_slice()))
         }
     }
 }
@@ -638,7 +651,7 @@ fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
     (base != 0).then(|| {
         let heads = COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK;
         let mapping = storage.retain(Mapping::new(base as *mut u8, COMPACT_ARENA_REGION, heads));
-        (mapping.address as usize, mapping.drop_heads.as_slice())
+        (mapping.address() as usize, mapping.drop_heads.as_slice())
     })
 }
 

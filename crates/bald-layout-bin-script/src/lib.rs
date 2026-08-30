@@ -196,6 +196,54 @@ pub fn splitmix64(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Complete bucket assignment for one immutable contribution set.
+///
+/// Construction visits every orphan contribution before lookup is exposed,
+/// so callers cannot observe a partially populated orphan table.
+struct ScriptBuckets {
+    spec_count: usize,
+    orphan: Vec<Option<NonZeroUsize>>,
+    orphan_count: usize,
+}
+
+impl ScriptBuckets {
+    fn new(spec_count: usize, output_count: usize, contribs: &[Contrib<'_>]) -> Self {
+        let mut orphan = vec![None; output_count];
+        let mut orphan_count = 0usize;
+        for contribution in contribs {
+            if contribution.rank.is_orphan() && orphan[contribution.out_sec.index()].is_none() {
+                orphan_count += 1;
+                orphan[contribution.out_sec.index()] = NonZeroUsize::new(orphan_count);
+            }
+        }
+        Self {
+            spec_count,
+            orphan,
+            orphan_count,
+        }
+    }
+
+    #[inline]
+    fn bucket(&self, contribution: &Contrib<'_>) -> usize {
+        match contribution.rank.spec() {
+            Some(spec) => spec as usize,
+            None => {
+                let slot = self.orphan[contribution.out_sec.index()]
+                    .expect("orphan contribution is missing its bucket");
+                self.spec_count + slot.get() - 1
+            }
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.spec_count + self.orphan_count
+    }
+
+    fn orphan_slot(&self, output: OutputSectionId) -> Option<NonZeroUsize> {
+        self.orphan.get(output.index()).copied().flatten()
+    }
+}
+
 pub fn apply_script_order(
     sc: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
@@ -216,30 +264,11 @@ pub fn apply_script_order(
     // than a comparison sort over every input section in the link — which on
     // a 27k-section link with ld's own script was the whole cost of binning.
     let nspecs = sc.spec_count();
-    let mut orphan_slot = vec![None; outsecs.len()];
-    let mut nslots = 0usize;
-    for c in contribs {
-        if c.rank.is_orphan() && orphan_slot[c.out_sec.index()].is_none() {
-            nslots += 1;
-            orphan_slot[c.out_sec.index()] = NonZeroUsize::new(nslots);
-        }
-    }
-    let bucket = |c: &Contrib<'_>| -> usize {
-        match c.rank.spec() {
-            Some(spec) => spec as usize,
-            None => {
-                // SAFETY: the immediately preceding pass assigns a non-zero
-                // slot to every orphan output section represented in
-                // `contribs`; neither collection changes before this closure
-                // is used.
-                nspecs + unsafe { orphan_slot[c.out_sec.index()].unwrap_unchecked() }.get() - 1
-            }
-        }
-    };
-    let nbuckets = nspecs + nslots;
+    let buckets = ScriptBuckets::new(nspecs, outsecs.len(), contribs);
+    let nbuckets = buckets.count();
     let mut at = vec![0u32; nbuckets + 1];
     for c in contribs {
-        at[bucket(c) + 1] += 1;
+        at[buckets.bucket(c) + 1] += 1;
     }
     for i in 0..nbuckets {
         at[i + 1] += at[i];
@@ -252,7 +281,7 @@ pub fn apply_script_order(
     // Input order within a bucket: the walk visited files in command-line
     // order and sections in index order, and the scatter preserves it.
     for c in contribs {
-        let b = bucket(c);
+        let b = buckets.bucket(c);
         sorted[at[b] as usize] = *c;
         at[b] += 1;
     }
@@ -283,8 +312,8 @@ pub fn apply_script_order(
     // The range of `contribs` a spec owns, and the one an output section's
     // unnamed sections do.
     let spec_range = |rank: u32| ends[rank as usize] as usize..ends[rank as usize + 1] as usize;
-    let orphan_range = |osec: OutputSectionId| match orphan_slot.get(osec.index()) {
-        Some(&Some(slot)) => {
+    let orphan_range = |osec: OutputSectionId| match buckets.orphan_slot(osec) {
+        Some(slot) => {
             let slot = slot.get() - 1;
             ends[nspecs + slot] as usize..ends[nspecs + slot + 1] as usize
         }

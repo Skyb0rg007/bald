@@ -13,7 +13,7 @@ use bald_input_storage::{
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SectionId, SymbolValue};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
-    Definition, DynamicSource, FileOccurrences, Global, NSHARDS, Occ, PositionalHistory,
+    Definition, DynamicSource, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory,
     RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Resolution, Shard, ShardEntry,
     StrongReference, WrappedOccurrence, build_wrap_rename, intern_extra, is_linker_defined,
     lookup_gidx, merge_visibility, name_confirm, name_hash, shard_of_hash, start_stop_target,
@@ -137,14 +137,14 @@ pub fn resolve_phase1<'link>(
             }
             let mut cursor = offsets;
             let sorted = arena_slice_sparse_prefault::<Occ>(storage, n);
-            let mut next_wrapped = wrapped.iter().peekable();
+            let mut next_wrapped = wrapped.iter().enumerate().peekable();
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
                 let (occ, hash) = match next_wrapped.peek().copied() {
-                    Some(wrapped) if wrapped.sym == sym => {
+                    Some((wrapped_index, wrapped)) if wrapped.sym == sym => {
                         // `peek` just proved that advancing yields this row.
                         let _ = next_wrapped.next();
-                        (Occ::wrapped(sym, wrapped.confirm), wrapped.hash)
+                        (Occ::wrapped(sym, wrapped_index as u32), wrapped.hash)
                     }
                     _ => (Occ::original(sym, m.len, m.c), m.h),
                 };
@@ -390,21 +390,17 @@ pub fn resolve_mid<'link>(
                     let sym = &obj.symbols[sym_idx];
                     // Rebuild the name slice from the strtab (phase 1 stored
                     // only its length); --wrap renames live in the side list.
-                    let name: &'link [u8] = match occ.original_name_len() {
-                        None => {
-                            let w = &wrapped[file_idx];
-                            // SAFETY: phase 1 creates an `Occ::wrapped` and its
-                            // side-table row together from the same sorted
-                            // source row. Neither collection is mutated after
-                            // phase 1, so the matching row remains present.
-                            let index = unsafe {
-                                w.binary_search_by_key(&occ.sym, |entry| entry.sym)
-                                    .unwrap_unchecked()
-                            };
-                            w[index].name
+                    let (name, confirm): (&'link [u8], u64) = match occ.name() {
+                        OccName::Wrapped { index } => {
+                            let wrapped = &wrapped[file_idx][index];
+                            debug_assert_eq!(wrapped.sym, occ.sym);
+                            (wrapped.name, wrapped.confirm)
                         }
-                        Some(0) => b"",
-                        Some(name_len) => {
+                        OccName::Original { len: 0, confirm } => (b"", confirm),
+                        OccName::Original {
+                            len: name_len,
+                            confirm,
+                        } => {
                             // SAFETY: this non-zero `occ.len` was copied from the
                             // parse-time `GsymMeta` row, which is only non-zero
                             // when `c_str_hash2` found `st_name` inside `strtab`
@@ -414,11 +410,12 @@ pub fn resolve_mid<'link>(
                             // holds here; the zero case took the branch above.
                             // Reuse it instead of checking both slice bounds
                             // again for every occurrence.
-                            unsafe {
+                            let name = unsafe {
                                 obj.strtab.get_unchecked(
                                     sym.st_name as usize..sym.st_name as usize + name_len,
                                 )
-                            }
+                            };
+                            (name, confirm)
                         }
                     };
 
@@ -429,9 +426,7 @@ pub fn resolve_mid<'link>(
                     // the Entry machinery measured ~5 instructions more per
                     // occurrence, and the double lookup below only happens on
                     // the first occurrence of each name.)
-                    let gidx = match map
-                        .find(occ.confirm, |entry| entry.matches(occ.confirm, name.len()))
-                    {
+                    let gidx = match map.find(confirm, |entry| entry.matches(confirm, name.len())) {
                         Some(entry) => ShardGlobalId::from_u32(entry.global_index()),
                         None => {
                             let g = ShardGlobalId::from_usize_unchecked(globals.len());
@@ -445,8 +440,8 @@ pub fn resolve_mid<'link>(
                                 visibility: 0,
                             });
                             map.insert_unique(
-                                occ.confirm,
-                                ShardEntry::new(occ.confirm, name.len() as u32, g.get()),
+                                confirm,
+                                ShardEntry::new(confirm, name.len() as u32, g.get()),
                                 |entry| entry.table_hash(),
                             );
                             g

@@ -455,13 +455,15 @@ fn apply_definitions_before<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule,
 ) {
-    while schedule
-        .definitions
-        .peek()
-        .is_some_and(|Reverse((position, _))| InputBoundary::At(*position) < before)
-    {
-        // SAFETY: the loop condition just observed the heap's first item.
-        let Reverse((_, global_index)) = unsafe { schedule.definitions.pop().unwrap_unchecked() };
+    loop {
+        let Some(first) = schedule.definitions.peek_mut() else {
+            break;
+        };
+        if InputBoundary::At(first.0.0) >= before {
+            break;
+        }
+        // The non-empty `PeekMut` guard is the capability required by `pop`.
+        let Reverse((_, global_index)) = std::collections::binary_heap::PeekMut::pop(first);
         let global = &resolution.globals[global_index.index()];
         let event = if matches!(global.def, Definition::Common { .. }) {
             RegularEvent::CommonDefinition(global.name)

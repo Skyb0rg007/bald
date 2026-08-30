@@ -9,3 +9,4 @@ bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-parallel-write = { path = "../bald-parallel-write" }

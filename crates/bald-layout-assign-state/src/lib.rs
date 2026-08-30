@@ -32,7 +32,7 @@ pub struct PreparedSections<'link> {
     pub placements: Vec<&'link mut [Placement]>,
     pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<InputSectionId>,
-    pub merge_writes: Vec<MergeWriteGroup>,
+    pub merge_writes: Vec<MergeWriteGroup<'link>>,
     pub many_merge_frags: bool,
     pub link_order_targets: Vec<LinkOrderTarget>,
     pub order: Vec<OutputSectionId>,

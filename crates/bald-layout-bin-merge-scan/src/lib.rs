@@ -264,6 +264,28 @@ impl<'a> MergeStringData<'a> {
     fn bytes(self) -> &'a [u8] {
         self.0
     }
+
+    #[inline]
+    fn suffix(self, start: usize) -> Self {
+        Self(&self.0[start..])
+    }
+
+    /// Locate the mandatory sentinel without an impossible `Option` result.
+    #[inline]
+    fn first_nul_from(self, start: usize) -> usize {
+        debug_assert!(start < self.0.len());
+        let base = self.0.as_ptr();
+        // SAFETY: construction proved that the final byte is NUL. Starting in
+        // bounds therefore guarantees this walk reaches a sentinel before the
+        // allocation ends.
+        unsafe {
+            let mut cursor = base.add(start);
+            while *cursor != 0 {
+                cursor = cursor.add(1);
+            }
+            cursor.offset_from(base) as usize
+        }
+    }
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -362,12 +384,10 @@ fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -
 
 /// Length (including the first NUL) and FxHash of that exact string.
 ///
-/// # Safety
-///
-/// `data` must be non-empty and end in NUL.
 #[cfg(target_pointer_width = "64")]
 #[inline]
-unsafe fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
+fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
+    let data = strings.bytes();
     let mut s0 = FX_MERGE_SEED1;
     let mut s1 = FX_MERGE_SEED2;
     let mut pos = 0usize;
@@ -416,21 +436,18 @@ unsafe fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
         pos += 16;
     }
 
-    // SAFETY: MergeStringData guarantees that the final byte is a NUL, and
-    // the loops above leave `pos` at or before that byte.
-    let rel = unsafe { data[pos..].iter().position(|&b| b == 0).unwrap_unchecked() };
-    let len = pos + rel + 1;
+    let len = strings.first_nul_from(pos) + 1;
     (len, finish_merge_string_hash(data, len, s0, s1))
 }
 
 #[cfg(not(target_pointer_width = "64"))]
 #[inline]
-unsafe fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
+fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
+    let data = strings.bytes();
     // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
     // fallback exists for non-64-bit targets, and carrying a dependency for
     // it alone is not worth it.
-    // SAFETY: MergeStringData guarantees that this iterator contains a NUL.
-    let len = unsafe { data.iter().position(|&b| b == 0).unwrap_unchecked() } + 1;
+    let len = strings.first_nul_from(0) + 1;
     let mut h = FxHasher::default();
     h.write(&data[..len]);
     (len, h.finish())
@@ -497,10 +514,8 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         } else {
             while start < data.len() {
-                // SAFETY: `strings` proved the final sentinel once for this
-                // section, and every suffix of `data` retains it. Keep the
-                // slice expression direct: this loop runs once per fragment.
-                let (len, h) = unsafe { scan_merge_string_hash(&data[start..]) };
+                // Every suffix retains the sentinel proven by `strings`.
+                let (len, h) = scan_merge_string_hash(strings.suffix(start));
                 v.push(FragStage { h, len: len as u32 });
                 counts[shard_of::<SHARDS>(h)] += 1;
                 start += len;
@@ -863,7 +878,7 @@ mod tests {
 
             let validated = MergeStringData::new(&data).unwrap();
             // SAFETY: the checked wrapper proves the scanner's sentinel.
-            let (got_len, got_hash) = unsafe { scan_merge_string_hash(validated.bytes()) };
+            let (got_len, got_hash) = scan_merge_string_hash(validated);
             let mut expected = FxHasher::default();
             expected.write(&data[..len]);
             assert_eq!(got_len, len, "length {len}");

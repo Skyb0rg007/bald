@@ -76,7 +76,7 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
 }
 
 #[inline]
-fn retained_merge_output_bytes(groups: &[MergeWriteGroup]) -> u64 {
+fn retained_merge_output_bytes(groups: &[MergeWriteGroup<'_>]) -> u64 {
     groups.iter().fold(0u64, |bytes, group| {
         let (first, last) = group.first_and_last();
         let span = last
@@ -91,7 +91,7 @@ fn retained_merge_output_bytes(groups: &[MergeWriteGroup]) -> u64 {
 /// to repay a dedicated streaming write pool.
 pub fn streaming_write_workers(
     file_data_end: u64,
-    merge_writes: &[MergeWriteGroup],
+    merge_writes: &[MergeWriteGroup<'_>],
     prepared_output: bool,
 ) -> Option<usize> {
     cfg!(target_os = "linux")

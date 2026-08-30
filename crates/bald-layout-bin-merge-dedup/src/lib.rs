@@ -200,7 +200,7 @@ pub struct PreDedupN<'link, const OFFSETS: usize> {
     pub frag_table_of: Vec<FragTableId>,
     /// Representative input section owning each dense fragment table.
     pub frag_table_sections: Vec<MergeInputId>,
-    pub shards: Vec<ShardDedup>,
+    pub shards: Vec<ShardDedup<'link>>,
     pub many_merge_frags: bool,
     /// Use the two-level u16/u32 fragment radix for the giant duplicate-heavy
     /// route selected by `long_compare`; ordinary maps keep the faster-to-build
@@ -234,12 +234,12 @@ impl FragTableId {
 
 const _: [(); 4] = [(); std::mem::size_of::<FragTableId>()];
 
-pub struct ShardDedup {
+pub struct ShardDedup<'link> {
     /// Deduped bytes per canonical output name.
     pub sizes: Vec<u64>,
     /// Unique fragments in monotonically increasing shard-local output
     /// order, split by canonical output name. Kept only for large links.
-    pub writes: Option<Vec<Vec<MergeWrite>>>,
+    pub writes: Option<Vec<Vec<MergeWrite<'link>>>>,
 }
 
 pub enum PreDedup<'link> {
@@ -386,7 +386,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         .iter()
         .map(|&section| files[section.file().index()].section_bytes(section.section().index()))
         .collect::<Result<_>>()?;
-    let shards: Vec<ShardDedup> = (0..SHARDS)
+    let shards: Vec<ShardDedup<'link>> = (0..SHARDS)
         .into_par_iter()
         .map(|sh| {
             // Deduplication is independent per canonical output name. Keeping

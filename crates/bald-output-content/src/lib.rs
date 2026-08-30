@@ -44,7 +44,7 @@ pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     merge_inputs: &'a [InputSectionId],
-    merge_writes: &'a [MergeWriteGroup],
+    merge_writes: &'a [MergeWriteGroup<'a>],
     veneers: &'a [Veneer],
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,

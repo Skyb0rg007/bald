@@ -16,6 +16,61 @@ use std::marker::PhantomData;
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ops::Range;
 
+union SeededOnceSlot<S: Copy, T: Copy> {
+    seed: S,
+    value: T,
+}
+
+/// A once-initialized value that reuses its cold seed's storage.
+///
+/// This is the compact counterpart of storing a seed beside `OnceLock<T>`:
+/// initialization consumes the seed logically and overwrites those same
+/// bytes with the immutable result. It is useful in hot descriptors where an
+/// extra pointer solely for cold initialization would enlarge every record.
+/// `Once` is the capability that serializes the only mutation and publishes
+/// the resulting value to readers.
+pub struct SeededOnce<S: Copy, T: Copy> {
+    once: std::sync::Once,
+    slot: std::cell::UnsafeCell<SeededOnceSlot<S, T>>,
+}
+
+impl<S: Copy, T: Copy> SeededOnce<S, T> {
+    #[inline]
+    pub const fn new(seed: S) -> Self {
+        Self {
+            once: std::sync::Once::new(),
+            slot: std::cell::UnsafeCell::new(SeededOnceSlot { seed }),
+        }
+    }
+
+    #[inline]
+    pub fn get(&self) -> Option<T> {
+        self.once.is_completed().then(|| {
+            // SAFETY: completion publishes the initialized `value` member.
+            unsafe { (*self.slot.get()).value }
+        })
+    }
+
+    #[inline]
+    pub fn get_or_init(&self, build: impl FnOnce(S) -> T) -> T {
+        self.once.call_once(|| {
+            // SAFETY: before the initializer completes, `new`'s seed is the
+            // active member. `Once` admits exactly one initializer.
+            let seed = unsafe { (*self.slot.get()).seed };
+            let value = build(seed);
+            // SAFETY: this is the unique write and `Once` publishes it.
+            unsafe { (*self.slot.get()).value = value };
+        });
+        // SAFETY: returning from `call_once` observes the initialized member.
+        unsafe { (*self.slot.get()).value }
+    }
+}
+
+// SAFETY: `Once` serializes the only union-member transition and publishes it
+// before readers can observe completion. Both possible active members are
+// themselves safe to share.
+unsafe impl<S: Copy + Sync, T: Copy + Sync> Sync for SeededOnce<S, T> {}
+
 /// A lifetime-tracked mutable slice shared by disjoint parallel writers.
 pub struct SharedMut<'a, T> {
     ptr: *mut T,
@@ -282,6 +337,17 @@ pub unsafe fn assume_init_mut<T>(slots: &mut [MaybeUninit<T>]) -> &mut [T] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeded_once_builds_and_publishes_one_value() {
+        let cell = SeededOnce::new(21u64);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert_eq!(cell.get_or_init(|seed| seed * 2), 42));
+            }
+        });
+        assert_eq!(cell.get(), Some(42));
+    }
 
     #[test]
     fn disjoint_ranges_share_one_slice() {

@@ -191,14 +191,14 @@ pub unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) 
 /// fragment. The strict variant retains the mixed-alignment rule for constant
 /// pools which share a canonical output section.
 #[inline(never)]
-pub fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
+pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
-    data: &[u8],
+    data: &'link [u8],
     table: &mut HashTable<DedupEntry>,
     output: SharedInit<'_, MergeFrag>,
     align: u64,
     local: &mut u64,
-    mut writes: Option<&mut Vec<MergeWrite>>,
+    mut writes: Option<&mut Vec<MergeWrite<'link>>>,
 ) {
     let align = if CHECK_ALIGN {
         debug_assert!(align > 1);
@@ -243,7 +243,7 @@ pub fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                     out: o as u32,
                 });
                 if let Some(writes) = writes.as_mut() {
-                    let write = MergeWrite::new(frag.as_ptr(), o as u32, len);
+                    let write = MergeWrite::new(frag, o as u32);
                     let coalesced = writes.len() > first_write
                         && writes.last_mut().is_some_and(|last| {
                             // SAFETY: every record since `first_write` points
@@ -278,14 +278,14 @@ pub fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
 /// separate hot-loop clone: adding a per-candidate route to the established
 /// loop costs smaller links, and also discards that loop's retained PGO data.
 #[inline(never)]
-pub fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
+pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
-    data: &[u8],
+    data: &'link [u8],
     table: &mut HashTable<DedupEntry>,
     output: SharedInit<'_, MergeFrag>,
     align: u64,
     local: &mut u64,
-    mut writes: Option<&mut Vec<MergeWrite>>,
+    mut writes: Option<&mut Vec<MergeWrite<'link>>>,
 ) {
     let align = if CHECK_ALIGN {
         debug_assert!(align > 1);
@@ -327,7 +327,7 @@ pub fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
                     out: o as u32,
                 });
                 if let Some(writes) = writes.as_mut() {
-                    let write = MergeWrite::new(frag.as_ptr(), o as u32, len);
+                    let write = MergeWrite::new(frag, o as u32);
                     let coalesced = writes.len() > first_write
                         && writes.last_mut().is_some_and(|last| {
                             // SAFETY: every record since `first_write` points

@@ -4,6 +4,7 @@ use anyhow::Result;
 use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
+use bald_parallel_write::SeededOnce;
 
 /// Index of a real ELF output section.
 ///
@@ -122,26 +123,28 @@ pub struct MergeFrag {
 /// One already-deduplicated SHF_MERGE copy. Link storage retains the source
 /// mapping, and distinct records own disjoint output ranges.
 #[derive(Clone, Copy)]
-pub struct MergeWrite {
-    src: *const u8,
+pub struct MergeWrite<'link> {
+    /// The first byte of an input-mapping range retained for `'link`.
+    /// Keeping a thin reference plus the checked u32 length preserves the
+    /// original 16-byte hot record while letting Rust derive Send/Sync.
+    src: &'link u8,
     pub out_off: u32,
     pub len: u32,
 }
 
-// Input mappings are immutable and retained through output writing. The
-// writer only reads `src`, while dedup guarantees disjoint destinations.
-unsafe impl Send for MergeWrite {}
-unsafe impl Sync for MergeWrite {}
+const _: [(); 16] = [(); std::mem::size_of::<MergeWrite<'static>>()];
 
-impl MergeWrite {
-    pub fn new(src: *const u8, out_off: u32, len: u32) -> Self {
+impl<'link> MergeWrite<'link> {
+    pub fn new(src: &'link [u8], out_off: u32) -> Self {
+        let len = u32::try_from(src.len()).expect("merge fragment exceeds u32");
+        let src = src.first().expect("merge fragment is empty");
         Self { src, out_off, len }
     }
 
     #[inline]
     pub fn bytes(&self) -> &[u8] {
-        // SAFETY: constructed from a range inside an input mapping retained
-        // for at least as long as the layout containing this record.
+        // SAFETY: `new` accepted the complete source slice and retained its
+        // first-byte reference and exact length together.
         unsafe { std::slice::from_raw_parts(self.src, self.len as usize) }
     }
 
@@ -161,10 +164,10 @@ impl MergeWrite {
         let Some(combined) = self.len.checked_add(next.len) else {
             return false;
         };
-        let Some(src_end) = (self.src as usize).checked_add(self.len as usize) else {
+        let Some(src_end) = (self.src as *const u8 as usize).checked_add(self.len as usize) else {
             return false;
         };
-        if out_end != next.out_off || src_end != next.src as usize {
+        if out_end != next.out_off || src_end != next.src as *const u8 as usize {
             return false;
         }
         self.len = combined;
@@ -172,25 +175,25 @@ impl MergeWrite {
     }
 }
 
-pub struct MergeWriteGroup {
+pub struct MergeWriteGroup<'link> {
     pub outsec: OutputSectionId,
-    writes: Vec<MergeWrite>,
+    writes: Vec<MergeWrite<'link>>,
 }
 
-impl MergeWriteGroup {
+impl<'link> MergeWriteGroup<'link> {
     /// Preserve non-emptiness in the type boundary consumed by parallel
     /// output writing.
-    pub fn new(outsec: OutputSectionId, writes: Vec<MergeWrite>) -> Option<Self> {
+    pub fn new(outsec: OutputSectionId, writes: Vec<MergeWrite<'link>>) -> Option<Self> {
         (!writes.is_empty()).then_some(Self { outsec, writes })
     }
 
     #[inline]
-    pub fn writes(&self) -> &[MergeWrite] {
+    pub fn writes(&self) -> &[MergeWrite<'link>] {
         &self.writes
     }
 
     #[inline]
-    pub fn first_and_last(&self) -> (&MergeWrite, &MergeWrite) {
+    pub fn first_and_last(&self) -> (&MergeWrite<'link>, &MergeWrite<'link>) {
         debug_assert!(!self.writes.is_empty());
         // SAFETY: the only constructor rejects empty write lists, and the
         // list is immutable after construction.
@@ -241,11 +244,6 @@ pub struct PreparedOffsetMap<'link> {
     coarse: usize,
 }
 
-union BucketSlot<'link> {
-    storage: &'link LinkStorage,
-    prepared: std::mem::ManuallyDrop<PreparedOffsetMap<'link>>,
-}
-
 /// One-time radix storage without enlarging the relocation-hot `FragMap`.
 ///
 /// Before initialization the slot carries the link owner needed by the cold
@@ -253,24 +251,19 @@ union BucketSlot<'link> {
 /// builder overwrite those same bytes with the prepared radix. Afterward hot
 /// lookups read only the radix; the owner already retains all of its arrays.
 struct LinkBucket<'link> {
-    once: std::sync::Once,
-    slot: std::cell::UnsafeCell<BucketSlot<'link>>,
+    slot: SeededOnce<&'link LinkStorage, PreparedOffsetMap<'link>>,
 }
 
 impl<'link> LinkBucket<'link> {
     fn new(storage: &'link LinkStorage) -> Self {
         Self {
-            once: std::sync::Once::new(),
-            slot: std::cell::UnsafeCell::new(BucketSlot { storage }),
+            slot: SeededOnce::new(storage),
         }
     }
 
     #[inline]
     fn get(&self) -> Option<PreparedOffsetMap<'link>> {
-        self.once.is_completed().then(|| {
-            // SAFETY: a completed Once has published the prepared member.
-            unsafe { *(*self.slot.get()).prepared }
-        })
+        self.slot.get()
     }
 
     #[inline]
@@ -278,24 +271,9 @@ impl<'link> LinkBucket<'link> {
         &self,
         build: impl FnOnce(&'link LinkStorage) -> PreparedOffsetMap<'link>,
     ) -> PreparedOffsetMap<'link> {
-        self.once.call_once(|| {
-            // SAFETY: `Once` runs this closure at most once and publishes its
-            // writes before any caller returns. Until this closure overwrites
-            // the union, `new` initialized its `storage` member.
-            let storage = unsafe { (*self.slot.get()).storage };
-            let prepared = build(storage);
-            unsafe {
-                (*self.slot.get()).prepared = std::mem::ManuallyDrop::new(prepared);
-            }
-        });
-        // SAFETY: returning from `call_once` observes the initialized member.
-        unsafe { *(*self.slot.get()).prepared }
+        self.slot.get_or_init(build)
     }
 }
-
-// Once serializes the only write; afterward the slot contains an immutable,
-// Copy descriptor whose referenced storage is retained for `'link`.
-unsafe impl Sync for LinkBucket<'_> {}
 
 const _: [(); std::mem::size_of::<std::sync::OnceLock<PreparedOffsetMap<'static>>>()] =
     [(); std::mem::size_of::<LinkBucket<'static>>()];

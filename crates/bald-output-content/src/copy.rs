@@ -102,7 +102,7 @@ impl JobWriter<'_, '_> {
 
 #[derive(Clone, Copy)]
 struct MergeWriter<'a> {
-    groups: &'a [MergeWriteGroup],
+    groups: &'a [MergeWriteGroup<'a>],
     outsecs: &'a [OutputSection],
     output: SharedMut<'a, u8>,
     early_digest: Option<EarlyDigest<'a>>,
@@ -118,7 +118,7 @@ impl MergeWriter<'_> {
                 return;
             }
             let base = self.validated.offset(output_section.offset);
-            let write_chunk = |writes: &[MergeWrite]| {
+            let write_chunk = |writes: &[MergeWrite<'_>]| {
                 for write in writes {
                     let start = base + write.out_off as usize;
                     let len = write.len as usize;
@@ -344,7 +344,7 @@ pub(super) fn run(
 }
 
 pub(super) fn write_retained_merge(
-    groups: &[MergeWriteGroup],
+    groups: &[MergeWriteGroup<'_>],
     outsecs: &[OutputSection],
     output: SharedMut<'_, u8>,
     early_digest: Option<EarlyDigest<'_>>,
@@ -491,7 +491,7 @@ fn validate_reused_gaps(
 }
 
 fn validate_retained_merge(
-    groups: &[MergeWriteGroup],
+    groups: &[MergeWriteGroup<'_>],
     outsecs: &[OutputSection],
     output_len: usize,
 ) -> Result<()> {
@@ -620,7 +620,7 @@ fn validate_fresh_jobs(request: &CopyRequest<'_, '_>, output_len: usize) -> Resu
 }
 
 fn should_overlap_merge(
-    groups: &[MergeWriteGroup],
+    groups: &[MergeWriteGroup<'_>],
     mode: crate::CopyMode,
     output_len: usize,
 ) -> bool {

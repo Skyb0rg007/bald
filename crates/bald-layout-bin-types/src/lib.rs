@@ -16,7 +16,7 @@ pub struct Bin<'link> {
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
     pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<InputSectionId>,
-    pub merge_writes: Vec<MergeWriteGroup>,
+    pub merge_writes: Vec<MergeWriteGroup<'link>>,
     pub many_merge_frags: bool,
     /// (global, offset in .bss) per common symbol.
     pub common_offsets: Vec<(GlobalId, u64)>,

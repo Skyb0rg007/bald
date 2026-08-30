@@ -392,7 +392,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     outsecs: &mut OutSecs,
     placements: &mut Vec<&'link mut [Placement]>,
     merge: &mut Vec<FragMap<'link>>,
-) -> Result<(bool, Vec<MergeWriteGroup>)> {
+) -> Result<(bool, Vec<MergeWriteGroup<'link>>)> {
     let MergeDedupContext {
         storage,
         files,
@@ -544,7 +544,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                 if !filtered_names[ni] {
                     continue;
                 }
-                let mut writes: Vec<MergeWrite> = Vec::new();
+                let mut writes: Vec<MergeWrite<'link>> = Vec::new();
                 for (si, &section) in merge_inputs.iter().enumerate() {
                     if representatives[si].index() != si || sec_ni[si].index() != ni {
                         continue;
@@ -559,8 +559,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         if !f.owned {
                             continue;
                         }
+                        let start = f.in_off as usize;
                         let write =
-                            MergeWrite::new(data[f.in_off as usize..].as_ptr(), f.out_off, f.len);
+                            MergeWrite::new(&data[start..start + f.len as usize], f.out_off);
                         let coalesced = writes.len() > first_write
                             && writes.last_mut().is_some_and(|last| {
                                 // SAFETY: records since first_write point into
