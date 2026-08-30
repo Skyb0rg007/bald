@@ -184,14 +184,17 @@ fn secs_symsize_commits(
     blob_file_off: usize,
     pb: &PatchBlobView,
     fp: &Fingerprint,
-) -> Vec<SymbolSizeCommit> {
+) -> Option<Vec<SymbolSizeCommit>> {
     fp.sym_sizes
         .iter()
         .enumerate()
         .filter(|&(k, &sz)| pb.sym_sizes.get(k).is_some_and(|&old| old != sz))
-        .map(|(k, &size)| SymbolSizeCommit {
-            cache_offset: blob_file_off + pb.sym_size_off + k * 4,
-            size,
+        .map(|(k, &size)| {
+            let symbol = SymbolId::from_usize_unchecked(k);
+            Some(SymbolSizeCommit {
+                cache_offset: blob_file_off + pb.symbol_size_field_offset(symbol)?,
+                size,
+            })
         })
         .collect()
 }
@@ -267,7 +270,9 @@ pub fn build_patch_file(
         if pb.flags[i] & 1 == 0 {
             return None;
         }
-        let sechash_field_off = patch_blob_file_off + pb.sechash_off + i * 8;
+        let hash_fields = pb.hash_field_offsets(section)?;
+        let sechash_field_off = patch_blob_file_off + hash_fields.section;
+        let winhash_field_off = patch_blob_file_off + hash_fields.relocation_window;
         let Some(&(out_off, job_size)) = pb.jobs.get(&section) else {
             // Not in the output (gc'd or stripped): the drift is
             // irrelevant, but refresh the stored hash on commit. Size
@@ -282,7 +287,7 @@ pub fn build_patch_file(
                 },
                 sechash_field_off,
                 new_sechash: sec.sechash,
-                winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+                winhash_field_off,
                 new_winhash: sec.winhash,
             });
             continue;
@@ -317,7 +322,7 @@ pub fn build_patch_file(
                 mode: PatchMode::Window { windows, zero_to },
                 sechash_field_off,
                 new_sechash: sec.sechash,
-                winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+                winhash_field_off,
                 new_winhash: sec.winhash,
             });
             continue;
@@ -349,11 +354,11 @@ pub fn build_patch_file(
         {
             return None;
         }
-        let (snap_off, snap_len) = pb.rela_snap[i];
-        if snap_len == 0 && sec.rela.is_some() {
+        let snapshot = pb.relocation_snapshot(section)?;
+        if snapshot.bytes.is_empty() && sec.rela.is_some() {
             return None;
         }
-        let old_rela = &pb.blob[snap_off as usize..(snap_off + snap_len) as usize];
+        let old_rela = snapshot.bytes;
         let new_rela: &[u8] = match sec.rela {
             Some(rela) => &data[rela.offset..rela.offset + rela.len],
             None => &[],
@@ -408,12 +413,12 @@ pub fn build_patch_file(
                 new_size: sec.body.len as u64,
                 slot: bald_input_types::incremental_slot_of(old_size),
                 transplants,
-                snapshot_file_off: patch_blob_file_off + snap_off as usize,
+                snapshot_file_off: patch_blob_file_off + snapshot.offset,
                 new_rela: new_rela.to_vec(),
             },
             sechash_field_off,
             new_sechash: sec.sechash,
-            winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+            winhash_field_off,
             new_winhash: sec.winhash,
         });
     }
@@ -421,10 +426,12 @@ pub fn build_patch_file(
     // as a resize (the pairwise check validated the records and the new
     // snapshot replaces the old on commit). Refresh their stored hashes.
     for i in deferred_rela {
+        let section = SectionId::from_usize_unchecked(i);
         let target = fp.rela_target[i]?.index();
         if !resized[target] {
             return None;
         }
+        let hash_fields = pb.hash_field_offsets(section)?;
         secs.push(PatchSec {
             out_off: None,
             size: 0,
@@ -433,14 +440,15 @@ pub fn build_patch_file(
                 windows: Vec::new(),
                 zero_to: 0,
             },
-            sechash_field_off: patch_blob_file_off + pb.sechash_off + i * 8,
+            sechash_field_off: patch_blob_file_off + hash_fields.section,
             new_sechash: fp.secs[i].sechash,
-            winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+            winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
             new_winhash: fp.secs[i].winhash,
         });
     }
     if defer_symtab {
-        let i = pb.symtab_idx?.index();
+        let symtab_section = pb.symtab_idx?;
+        let i = symtab_section.index();
         if !pb.incremental
             || fp.masked_symtab_hash != pb.masked_symtab_hash
             || fp.sym_sizes.len() != pb.sym_sizes.len()
@@ -498,15 +506,16 @@ pub fn build_patch_file(
         // Commit the whole new sym-size array (cheap, and keeps every
         // unchanged entry in sync too) via the section-hash mechanism:
         // store per-entry pwrites for the CHANGED ones.
-        let mut size_field_writes = secs_symsize_commits(patch_blob_file_off, &pb, &fp);
+        let mut size_field_writes = secs_symsize_commits(patch_blob_file_off, &pb, &fp)?;
+        let hash_fields = pb.hash_field_offsets(symtab_section)?;
         secs.push(PatchSec {
             out_off: None,
             size: 0,
             src_off: 0,
             mode: PatchMode::FieldWrites { writes },
-            sechash_field_off: patch_blob_file_off + pb.sechash_off + i * 8,
+            sechash_field_off: patch_blob_file_off + hash_fields.section,
             new_sechash: fp.secs[i].sechash,
-            winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+            winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
             new_winhash: fp.secs[i].winhash,
         });
         symsize_commits.append(&mut size_field_writes);
@@ -514,6 +523,7 @@ pub fn build_patch_file(
     if defer_eh {
         let eh_shndx = pb.eh_shndx?;
         let i = eh_shndx.index();
+        let hash_fields = pb.hash_field_offsets(eh_shndx)?;
         let eh = fp.eh.as_ref()?;
         // The output's FDE bytes are the input's verbatim except the fields
         // the linker writes: the CIE-pointer at record+4 and every
@@ -592,9 +602,9 @@ pub fn build_patch_file(
                     windows,
                     zero_to: 0,
                 },
-                sechash_field_off: patch_blob_file_off + pb.sechash_off + i * 8,
+                sechash_field_off: patch_blob_file_off + hash_fields.section,
                 new_sechash: sec.sechash,
-                winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+                winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
                 new_winhash: sec.winhash,
             });
         }
@@ -607,9 +617,9 @@ pub fn build_patch_file(
                 windows: Vec::new(),
                 zero_to: 0,
             },
-            sechash_field_off: patch_blob_file_off + pb.sechash_off + i * 8,
+            sechash_field_off: patch_blob_file_off + hash_fields.section,
             new_sechash: sec.sechash,
-            winhash_field_off: patch_blob_file_off + pb.sechash_off + (nsec + i) * 8,
+            winhash_field_off: patch_blob_file_off + hash_fields.relocation_window,
             new_winhash: sec.winhash,
         });
     }

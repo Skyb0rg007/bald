@@ -1,6 +1,6 @@
 use bald_elf::Arch;
 
-use bald_binary_read::{read_u16_le as rd_u16, read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf64_view::SectionHeader;
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
@@ -392,6 +392,125 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
 /// recorded only for eligible sections under --incremental: the
 /// size-drift patcher needs the OLD relocation records (offsets, infos,
 /// addends) to transplant values, and the old object is gone by then.
+const PATCH_BLOB_HEADER_LEN: usize = 80;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PatchBlobHeader {
+    section_count: usize,
+    job_count: usize,
+    shdr_hash: u64,
+    strtab_hash: u64,
+    incremental: bool,
+    has_dynsym: bool,
+    arch: Arch,
+    symtab_idx: Option<SectionId>,
+    symbol_size_count: usize,
+    symtab_slot_count: usize,
+    out_symtab_off: u64,
+    dynsym_slot_count: usize,
+    masked_symtab_hash: u64,
+    eh_struct_hash: u64,
+    eh_shndx: Option<SectionId>,
+    fde_count: usize,
+    out_dynsym_off: u64,
+}
+
+impl PatchBlobHeader {
+    fn decode(blob: &[u8]) -> Option<Self> {
+        let mut cursor = bald_binary_read::Cursor::new(blob.get(..PATCH_BLOB_HEADER_LEN)?);
+        let section_count = cursor.read_u32_le()? as usize;
+        let job_count = cursor.read_u32_le()? as usize;
+        let shdr_hash = cursor.read_u64_le()?;
+        let strtab_hash = cursor.read_u64_le()?;
+        let incremental = cursor.read_u8()? != 0;
+        let flags = cursor.read_u8()?;
+        let arch = match flags >> 1 {
+            1 => Arch::X86_64,
+            2 => Arch::Aarch64,
+            _ => return None,
+        };
+        let symtab_idx = match cursor.read_u16_le()? {
+            u16::MAX => None,
+            index => Some(SectionId::from_u32(index as u32)),
+        };
+        let symbol_size_count = cursor.read_u32_le()? as usize;
+        let symtab_slot_count = cursor.read_u32_le()? as usize;
+        let out_symtab_off = cursor.read_u64_le()?;
+        let dynsym_slot_count = cursor.read_u32_le()? as usize;
+        let masked_symtab_hash = cursor.read_u64_le()?;
+        let eh_struct_hash = cursor.read_u64_le()?;
+        let eh_shndx = match cursor.read_u32_le()? {
+            u32::MAX => None,
+            index => Some(SectionId::from_u32(index)),
+        };
+        let fde_count = cursor.read_u32_le()? as usize;
+        let out_dynsym_off = cursor.read_u64_le()?;
+        cursor.is_done().then_some(Self {
+            section_count,
+            job_count,
+            shdr_hash,
+            strtab_hash,
+            incremental,
+            has_dynsym: flags & 1 != 0,
+            arch,
+            symtab_idx,
+            symbol_size_count,
+            symtab_slot_count,
+            out_symtab_off,
+            dynsym_slot_count,
+            masked_symtab_hash,
+            eh_struct_hash,
+            eh_shndx,
+            fde_count,
+            out_dynsym_off,
+        })
+    }
+
+    fn encode(self) -> [u8; PATCH_BLOB_HEADER_LEN] {
+        let mut bytes = [0u8; PATCH_BLOB_HEADER_LEN];
+        let mut offset = 0usize;
+        macro_rules! put {
+            ($value:expr) => {{
+                let encoded = $value.to_le_bytes();
+                let end = offset + encoded.len();
+                bytes[offset..end].copy_from_slice(&encoded);
+                offset = end;
+            }};
+        }
+        put!(self.section_count as u32);
+        put!(self.job_count as u32);
+        put!(self.shdr_hash);
+        put!(self.strtab_hash);
+        bytes[offset] = self.incremental as u8;
+        offset += 1;
+        let arch_tag = match self.arch {
+            Arch::X86_64 => 1,
+            Arch::Aarch64 => 2,
+            Arch::Riscv64 | Arch::X86 => {
+                unreachable!("only x86-64 and aarch64 fingerprints are written")
+            }
+        };
+        bytes[offset] = self.has_dynsym as u8 | arch_tag << 1;
+        offset += 1;
+        let symtab_idx = self
+            .symtab_idx
+            .and_then(|section| u16::try_from(section.get()).ok())
+            .unwrap_or(u16::MAX);
+        put!(symtab_idx);
+        put!(self.symbol_size_count as u32);
+        put!(self.symtab_slot_count as u32);
+        put!(self.out_symtab_off);
+        put!(self.dynsym_slot_count as u32);
+        put!(self.masked_symtab_hash);
+        put!(self.eh_struct_hash);
+        put!(self.eh_shndx.map_or(u32::MAX, SectionId::get));
+        put!(self.fde_count as u32);
+        put!(self.out_dynsym_off);
+        debug_assert_eq!(offset, PATCH_BLOB_HEADER_LEN);
+        bytes
+    }
+}
+
 pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> Option<usize> {
     if !incremental {
         return Some(0);
@@ -449,7 +568,7 @@ pub fn patch_blob_len(
         snapshot_len(fp, incremental)?,
     ]
     .into_iter()
-    .try_fold(80usize, usize::checked_add)?;
+    .try_fold(PATCH_BLOB_HEADER_LEN, usize::checked_add)?;
     (total <= u32::MAX as usize).then_some(total)
 }
 
@@ -481,45 +600,33 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
     } = input;
     let nsec = fp.secs.len();
     let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
-    buf[0..4].copy_from_slice(&(nsec as u32).to_le_bytes());
-    buf[4..8].copy_from_slice(&(jobs.len() as u32).to_le_bytes());
-    buf[8..16].copy_from_slice(&fp.shdr_hash.to_le_bytes());
-    buf[16..24].copy_from_slice(&fp.strtab_hash.to_le_bytes());
-    buf[24] = incremental as u8;
-    let arch_tag = match fp.arch {
-        Arch::X86_64 => 1,
-        Arch::Aarch64 => 2,
-        // Only the two architectures the incremental patch path supports get
-        // here; the others are turned away before a fingerprint is written.
-        Arch::Riscv64 | Arch::X86 => {
-            unreachable!("only x86-64 and aarch64 fingerprints are written")
-        }
-    };
-    buf[25] = has_dynsym as u8 | arch_tag << 1;
-    let symtab_idx = fp
-        .symtab_idx
-        .and_then(|section| u16::try_from(section.get()).ok())
-        .unwrap_or(u16::MAX);
-    buf[26..28].copy_from_slice(&symtab_idx.to_le_bytes());
-    buf[28..32].copy_from_slice(&(nsyms as u32).to_le_bytes());
-    buf[32..36].copy_from_slice(&(symtab_slots.len() as u32).to_le_bytes());
-    buf[36..44].copy_from_slice(&symtab_off.to_le_bytes());
-    buf[44..48].copy_from_slice(&(dynsym_slots.len() as u32).to_le_bytes());
-    buf[48..56].copy_from_slice(&fp.masked_symtab_hash.to_le_bytes());
     let nfdes = if incremental {
         fp.eh.as_ref().map_or(0, |e| e.fdes.len())
     } else {
         0
     };
-    if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
-        buf[56..64].copy_from_slice(&eh.struct_hash.to_le_bytes());
-        buf[64..68].copy_from_slice(&eh.shndx.get().to_le_bytes());
-        buf[68..72].copy_from_slice(&(nfdes as u32).to_le_bytes());
-    } else {
-        buf[64..68].copy_from_slice(&u32::MAX.to_le_bytes());
-    }
-    buf[72..80].copy_from_slice(&dynsym_off.to_le_bytes());
-    let mut off = 80;
+    let eh = fp.eh.as_ref().filter(|_| incremental);
+    let header = PatchBlobHeader {
+        section_count: nsec,
+        job_count: jobs.len(),
+        shdr_hash: fp.shdr_hash,
+        strtab_hash: fp.strtab_hash,
+        incremental,
+        has_dynsym,
+        arch: fp.arch,
+        symtab_idx: fp.symtab_idx,
+        symbol_size_count: nsyms,
+        symtab_slot_count: symtab_slots.len(),
+        out_symtab_off: symtab_off,
+        dynsym_slot_count: dynsym_slots.len(),
+        masked_symtab_hash: fp.masked_symtab_hash,
+        eh_struct_hash: eh.map_or(0, |eh| eh.struct_hash),
+        eh_shndx: eh.map(|eh| eh.shndx),
+        fde_count: nfdes,
+        out_dynsym_off: dynsym_off,
+    };
+    buf[..PATCH_BLOB_HEADER_LEN].copy_from_slice(&header.encode());
+    let mut off = PATCH_BLOB_HEADER_LEN;
     for (i, s) in fp.secs.iter().enumerate() {
         buf[off + i] = s.eligible as u8 | (s.pad as u8) << 1;
     }
@@ -617,34 +724,68 @@ pub struct PatchBlobView<'a> {
     pub fdes: Vec<FdeBlobRec>,
     pub sym_sizes: Vec<u32>,
     /// Blob-relative offset of sym_sizes[0], for commit repairs.
-    pub sym_size_off: usize,
+    sym_size_off: usize,
     /// input symbol index -> output symtab entry index
     pub sym_slots: rustc_hash::FxHashMap<SymbolId, SymbolTableId>,
     pub flags: &'a [u8],
     pub sizes: Vec<u32>,
-    pub sechash_off: usize, // blob-relative offset of sechash[0]
+    sechash_off: usize, // blob-relative offset of sechash[0]
     pub sechash: Vec<u64>,
     pub winhash: Vec<u64>,
     /// blob-relative (offset, len) of each section's rela snapshot; (0,0)
     /// when absent.
-    pub rela_snap: Vec<(u32, u32)>,
+    rela_snap: Vec<(u32, u32)>,
     /// shndx -> (out_off, size)
     pub jobs: rustc_hash::FxHashMap<SectionId, (u64, u64)>,
-    pub blob: &'a [u8],
+    blob: &'a [u8],
+}
+
+pub struct PatchBlobSpan<'a> {
+    pub offset: usize,
+    pub bytes: &'a [u8],
+}
+
+pub struct PatchHashFieldOffsets {
+    pub section: usize,
+    pub relocation_window: usize,
+}
+
+impl PatchBlobView<'_> {
+    #[inline]
+    pub fn symbol_size_field_offset(&self, symbol: SymbolId) -> Option<usize> {
+        (symbol.index() < self.sym_sizes.len())
+            .then(|| self.sym_size_off + symbol.index() * std::mem::size_of::<u32>())
+    }
+
+    #[inline]
+    pub fn hash_field_offsets(&self, section: SectionId) -> Option<PatchHashFieldOffsets> {
+        let index = section.index();
+        (index < self.sechash.len() && index < self.winhash.len()).then(|| PatchHashFieldOffsets {
+            section: self.sechash_off + index * std::mem::size_of::<u64>(),
+            relocation_window: self.sechash_off
+                + (self.sechash.len() + index) * std::mem::size_of::<u64>(),
+        })
+    }
+
+    #[inline]
+    pub fn relocation_snapshot(&self, section: SectionId) -> Option<PatchBlobSpan<'_>> {
+        let &(offset, len) = self.rela_snap.get(section.index())?;
+        let offset = offset as usize;
+        let bytes = bald_binary_read::slice(self.blob, offset, len as usize)?;
+        Some(PatchBlobSpan { offset, bytes })
+    }
 }
 
 pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
-    if blob.len() < 80 {
-        return None;
-    }
-    let nsec = rd_u32(blob, 0)? as usize;
-    let flags = bald_binary_read::slice(blob, 80, nsec)?;
+    let header = PatchBlobHeader::decode(blob)?;
+    let nsec = header.section_count;
+    let flags = bald_binary_read::slice(blob, PATCH_BLOB_HEADER_LEN, nsec)?;
     // Every read below must be inside the blob BEFORE it happens: this
     // decoder runs on an on-disk file where torn writes are a fact of
     // life, and a bad length field must read as "no cache", never panic
     // (the coverage-guided fuzzer found exactly that panic here).
     let fits = |o: usize, n: usize| bald_binary_read::range_end(blob, o, n).map(|_| ());
-    let mut off = 80usize.checked_add(nsec.checked_next_multiple_of(8)?)?;
+    let mut off = PATCH_BLOB_HEADER_LEN.checked_add(nsec.checked_next_multiple_of(8)?)?;
     let u32_table_len = nsec.checked_mul(4)?;
     fits(off, u32_table_len)?;
     let sizes: Vec<u32> = (0..nsec)
@@ -674,7 +815,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     off = off
         .checked_add(u32_table_len)?
         .checked_next_multiple_of(8)?;
-    let nsyms = rd_u32(blob, 28)? as usize;
+    let nsyms = header.symbol_size_count;
     let sym_size_off = off;
     let sym_sizes_len = nsyms.checked_mul(4)?;
     fits(off, sym_sizes_len)?;
@@ -684,7 +825,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     off = off
         .checked_add(sym_sizes_len)?
         .checked_next_multiple_of(8)?;
-    let nslots = rd_u32(blob, 32)? as usize;
+    let nslots = header.symtab_slot_count;
     fits(off, nslots.checked_mul(8)?)?;
     let mut sym_slots = rustc_hash::FxHashMap::default();
     for _ in 0..nslots {
@@ -694,7 +835,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         );
         off += 8;
     }
-    let ndynslots = rd_u32(blob, 44)? as usize;
+    let ndynslots = header.dynsym_slot_count;
     fits(off, ndynslots.checked_mul(8)?)?;
     let mut dynsym_slots = rustc_hash::FxHashMap::default();
     for _ in 0..ndynslots {
@@ -704,7 +845,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         );
         off += 8;
     }
-    let nfdes = rd_u32(blob, 68)? as usize;
+    let nfdes = header.fde_count;
     fits(off, nfdes.checked_mul(16)?)?;
     let mut fdes = Vec::with_capacity(nfdes);
     for _ in 0..nfdes {
@@ -716,7 +857,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         });
         off += 16;
     }
-    let njobs = rd_u32(blob, 4)? as usize;
+    let njobs = header.job_count;
     let mut jobs = rustc_hash::FxHashMap::default();
     for _ in 0..njobs {
         fits(off, 24)?;
@@ -742,26 +883,19 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
             return None;
         }
     }
-    let arch = match blob[25] >> 1 {
-        1 => Arch::X86_64,
-        2 => Arch::Aarch64,
-        _ => return None,
-    };
-    let symtab_idx = rd_u16(blob, 26)?;
-    let eh_shndx = rd_u32(blob, 64)?;
     Some(PatchBlobView {
-        arch,
-        shdr_hash: rd_u64(blob, 8)?,
-        strtab_hash: rd_u64(blob, 16)?,
-        incremental: blob[24] != 0,
-        has_dynsym: blob[25] & 1 != 0,
-        symtab_idx: (symtab_idx != u16::MAX).then(|| SectionId::from_u32(symtab_idx as u32)),
-        masked_symtab_hash: rd_u64(blob, 48)?,
-        out_symtab_off: rd_u64(blob, 36)?,
-        out_dynsym_off: rd_u64(blob, 72)?,
+        arch: header.arch,
+        shdr_hash: header.shdr_hash,
+        strtab_hash: header.strtab_hash,
+        incremental: header.incremental,
+        has_dynsym: header.has_dynsym,
+        symtab_idx: header.symtab_idx,
+        masked_symtab_hash: header.masked_symtab_hash,
+        out_symtab_off: header.out_symtab_off,
+        out_dynsym_off: header.out_dynsym_off,
         dynsym_slots,
-        eh_struct_hash: rd_u64(blob, 56)?,
-        eh_shndx: (eh_shndx != u32::MAX).then(|| SectionId::from_u32(eh_shndx)),
+        eh_struct_hash: header.eh_struct_hash,
+        eh_shndx: header.eh_shndx,
         fdes,
         sym_sizes,
         sym_size_off,
@@ -805,6 +939,36 @@ mod tests {
     #[test]
     fn rejects_wrong_elf64_section_header_size() {
         assert!(fingerprint(&minimal_elf64(32)).is_none());
+    }
+
+    #[test]
+    fn patch_blob_header_round_trips_typed_fields() {
+        let header = PatchBlobHeader {
+            section_count: 7,
+            job_count: 3,
+            shdr_hash: 11,
+            strtab_hash: 13,
+            incremental: true,
+            has_dynsym: true,
+            arch: Arch::Aarch64,
+            symtab_idx: Some(SectionId::from_u32(2)),
+            symbol_size_count: 17,
+            symtab_slot_count: 19,
+            out_symtab_off: 23,
+            dynsym_slot_count: 29,
+            masked_symtab_hash: 31,
+            eh_struct_hash: 37,
+            eh_shndx: Some(SectionId::from_u32(5)),
+            fde_count: 41,
+            out_dynsym_off: 43,
+        };
+        let bytes = header.encode();
+        assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
+        assert_eq!(PatchBlobHeader::decode(&bytes), Some(header));
+
+        let mut corrupt = bytes;
+        corrupt[25] = 0;
+        assert_eq!(PatchBlobHeader::decode(&corrupt), None);
     }
 
     #[test]

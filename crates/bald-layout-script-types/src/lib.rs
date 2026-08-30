@@ -174,6 +174,7 @@ impl OutSecs {
         OutputSectionId::from_usize(self.secs.len() - 1)
     }
 
+    #[inline(always)]
     pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         // The three arrays are typed by their name, not by what fell into
         // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
@@ -188,6 +189,12 @@ impl OutSecs {
         if let Some(&index) = self.by_name.get(name) {
             return index;
         }
+        self.insert_sec(name, flags, sh_type)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         let index = OutputSectionId::from_usize(self.secs.len());
         self.secs.push(OutputSection {
             name: name.into(),
