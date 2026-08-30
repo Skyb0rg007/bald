@@ -185,7 +185,9 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
                 || option.eq_ignore_ascii_case("DATA")
                 || option.eq_ignore_ascii_case("PRIVATE"))
         {
-            bail!("{source}:{line}: unsupported export attribute `{option}`");
+            return Err(bald_error::unsupported(format!(
+                "{source}:{line}: unsupported export attribute `{option}`"
+            )));
         }
         out.push(',');
         out.push_str(option);
@@ -234,7 +236,9 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
             let mut at = usize::from(name.is_some()) + 1;
             if at < tokens.len() {
                 if !is_keyword(&tokens[at], "BASE") {
-                    bail!("{source}:{line_number}: unsupported module-name attribute");
+                    return Err(bald_error::unsupported(format!(
+                        "{source}:{line_number}: unsupported module-name attribute"
+                    )));
                 }
                 at += 1;
                 if !matches!(tokens.get(at), Some(Token::Equal)) {
@@ -288,7 +292,9 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
             "EXETYPE",
         ] {
             if is_keyword(&tokens[0], directive) {
-                bail!("{source}:{line_number}: {directive} is not implemented in .def inputs");
+                return Err(bald_error::unsupported(format!(
+                    "{source}:{line_number}: {directive} is not implemented in .def inputs"
+                )));
             }
         }
         if !in_exports {

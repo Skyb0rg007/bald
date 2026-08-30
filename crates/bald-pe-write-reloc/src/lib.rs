@@ -244,7 +244,11 @@ pub fn apply_reloc(
                 .context("AMD64 SECTION relocation value exceeds 16 bits")?;
             file[field..field + 2].copy_from_slice(&value.to_le_bytes());
         }
-        other => bail!("unsupported AMD64 relocation type {other:#x}"),
+        other => {
+            return Err(bald_error::unsupported(format!(
+                "unsupported AMD64 relocation type {other:#x}"
+            )));
+        }
     }
     Ok(())
 }
@@ -501,7 +505,11 @@ pub fn apply_reloc_arm64(
                 .context("ARM64 SECTION relocation value exceeds 16 bits")?;
             file[field..field + 2].copy_from_slice(&value.to_le_bytes());
         }
-        other => bail!("unsupported ARM64 relocation type {other:#x}"),
+        other => {
+            return Err(bald_error::unsupported(format!(
+                "unsupported ARM64 relocation type {other:#x}"
+            )));
+        }
     }
     Ok(())
 }

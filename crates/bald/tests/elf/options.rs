@@ -9,6 +9,63 @@ use bald_test_support::elf_script::*;
 use bald_test_support::elf_tools::readelf;
 use std::{path::Path, process::Command};
 
+#[test]
+fn cli_errors_expose_stable_categories() {
+    let run = |args: &[&std::ffi::OsStr]| {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg("--no-fork")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let category = |output: &std::process::Output, expected: &str| {
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("error[{expected}]")),
+            "wrong error category in: {stderr}"
+        );
+    };
+
+    category(
+        &run(&[std::ffi::OsStr::new("--definitely-not-a-bald-option")]),
+        "invalid-invocation",
+    );
+
+    let t = TestDir::new();
+    let missing = t.path("missing.o");
+    let output = t.path("out");
+    category(
+        &run(&[
+            missing.as_os_str(),
+            std::ffi::OsStr::new("-o"),
+            output.as_os_str(),
+        ]),
+        "environment",
+    );
+
+    category(
+        &run(&[
+            std::ffi::OsStr::new("--pdb=side.pdb"),
+            missing.as_os_str(),
+            std::ffi::OsStr::new("-o"),
+            output.as_os_str(),
+        ]),
+        "unsupported-feature",
+    );
+
+    let malformed = t.path("malformed.o");
+    std::fs::write(&malformed, b"not an object").unwrap();
+    category(
+        &run(&[
+            malformed.as_os_str(),
+            std::ffi::OsStr::new("-o"),
+            output.as_os_str(),
+        ]),
+        "malformed-input",
+    );
+}
+
 /// `--audit`, `--depaudit`, `--filter` and `--auxiliary` are requests to the
 /// loader, and the linker's job is to carry them into .dynamic.
 #[test]

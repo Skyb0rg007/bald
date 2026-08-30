@@ -39,7 +39,10 @@ pub fn validate_options<'a>(
         opts.machine,
         IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
     ) {
-        bail!("unsupported PE machine {:#06x}", opts.machine);
+        return Err(bald_error::unsupported(format!(
+            "unsupported PE machine {:#06x}",
+            opts.machine
+        )));
     }
     for object in objects {
         if object.header.machine != opts.machine {
@@ -269,10 +272,10 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
                     bail!("{source}: /EXPORT directive specifies multiple ordinals");
                 }
             } else if !option.is_empty() {
-                bail!(
+                return Err(bald_error::unsupported(format!(
                     "{source}: unsupported /EXPORT option `{}`",
                     String::from_utf8_lossy(option)
-                );
+                )));
             }
         }
     }
@@ -592,12 +595,12 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
             }
             info[sidx] = Some(Comdat::Leader { key, selection });
         } else {
-            bail!(
+            return Err(bald_error::unsupported(format!(
                 "{}: COMDAT section {} has unsupported selection {}",
                 o.name,
                 sidx + 1,
                 selection
-            );
+            )));
         }
     }
     // GNU PE objects do not consistently emit section-definition symbols for

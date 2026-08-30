@@ -256,7 +256,11 @@ fn read_form(
             8 => r.u64()?,
             4 => u64::from(r.u32()?),
             2 => u64::from(r.u16()?),
-            n => bail!("unsupported DWARF address size {n}"),
+            n => {
+                return Err(bald_error::unsupported(format!(
+                    "unsupported DWARF address size {n}"
+                )));
+            }
         }),
         DW_FORM_BLOCK1 => {
             let n = usize::from(r.u8()?);
@@ -322,7 +326,11 @@ fn read_form(
             let inner = r.uleb()?;
             read_form(r, inner, 0, addr_size, offset_size)?
         }
-        other => bail!("unsupported DWARF form {other:#x}"),
+        other => {
+            return Err(bald_error::unsupported(format!(
+                "unsupported DWARF form {other:#x}"
+            )));
+        }
     })
 }
 
@@ -630,7 +638,11 @@ fn read_rnglists(
         Ok(match addr_size {
             8 => r.u64()?,
             4 => u64::from(r.u32()?),
-            n => bail!("unsupported DWARF address size {n}"),
+            n => {
+                return Err(bald_error::unsupported(format!(
+                    "unsupported DWARF address size {n}"
+                )));
+            }
         })
     };
     loop {
@@ -689,7 +701,11 @@ fn read_rnglists(
                     ));
                 }
             }
-            other => bail!("unsupported .debug_rnglists entry {other:#x}"),
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "unsupported .debug_rnglists entry {other:#x}"
+                )));
+            }
         }
     }
     Ok(out)

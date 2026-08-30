@@ -160,8 +160,8 @@ pub fn load_linker_script(
         included.borrow_mut().push(fnv1a(text.as_bytes()));
         Ok(text)
     };
-    let script =
-        bald_script::parse_with(&text, Some(&load)).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    let script = bald_script::parse_with(&text, Some(&load))
+        .with_context(|| format!("failed to parse linker script {path}"))?;
     state.aux_files.extend(included_files.into_inner());
     for h in included.into_inner() {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-error = { path = "../bald-error" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }

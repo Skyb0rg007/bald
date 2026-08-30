@@ -139,12 +139,16 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
     }
     let machine = bald_binary_read::read_u16_le(body, 6).unwrap();
     if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
-        bail!("unsupported short-import machine {machine:#06x}");
+        return Err(bald_error::unsupported(format!(
+            "unsupported short-import machine {machine:#06x}"
+        )));
     }
     let size_of_data = bald_binary_read::read_u32_le(body, 12).unwrap() as usize;
     let version = bald_binary_read::read_u16_le(body, 4).unwrap();
     if version != 0 {
-        bail!("unsupported short-import version {version}");
+        return Err(bald_error::unsupported(format!(
+            "unsupported short-import version {version}"
+        )));
     }
     let ordinal_or_hint = bald_binary_read::read_u16_le(body, 16).unwrap();
     let type_field = bald_binary_read::read_u16_le(body, 18).unwrap();
@@ -159,7 +163,9 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
         || import_type > IMPORT_TYPE_CONST
         || name_type > IMPORT_NAME_EXPORTAS
     {
-        bail!("unsupported short-import type field {type_field:#06x}");
+        return Err(bald_error::unsupported(format!(
+            "unsupported short-import type field {type_field:#06x}"
+        )));
     }
     let mut it = rest.split(|&c| c == 0);
     let name_bytes = it.next().unwrap_or(&[]);

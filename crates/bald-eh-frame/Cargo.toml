@@ -8,6 +8,7 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
+bald-error = { path = "../bald-error" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }

@@ -295,7 +295,11 @@ pub fn materialize_selected_raw<'link>(
                 // The driver only selects this path after proving no LTO unit
                 // remains, but keep the failure explicit if that invariant is
                 // ever weakened.
-                RawInput::Lto(_) => bail!("internal error: LTO unit in raw materialization"),
+                RawInput::Lto(_) => {
+                    return Err(bald_error::internal(
+                        "internal error: LTO unit in raw materialization",
+                    ));
+                }
                 RawInput::Dso(_) => unreachable!(),
             }?;
             Ok((i, obj))

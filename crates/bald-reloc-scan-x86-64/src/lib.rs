@@ -308,7 +308,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     }
 
     fn unsupported_imported_tls(&self, relocation: &Rela) -> Result<()> {
-        bail!(
+        Err(bald_error::unsupported(format!(
             "{}: TLS access form {} against imported `{}` is not supported \
              (only GD/IE for imported thread-locals)",
             self.object.name,
@@ -317,7 +317,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 self.object
                     .sym_name(&self.object.symbols[relocation.sym() as usize])
             )
-        )
+        )))
     }
 
     fn reject_pie_absolute(&self, relocation: &Rela, global: Option<GlobalId>) -> Result<()> {
@@ -532,7 +532,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             }
             _ => match self.scan_tls_need(cursor, global, demands)? {
                 TlsScan::Consumed(consumed) => Ok(consumed),
-                TlsScan::NotTls => bail!(
+                TlsScan::NotTls => Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} against {}",
                     self.object.name,
                     rtype_name(relocation.rtype()),
@@ -540,7 +540,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                         self.object
                             .sym_name(&self.object.symbols[relocation.sym() as usize])
                     )
-                ),
+                ))),
             },
         }
     }
@@ -558,7 +558,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             0
         };
         if class & RC_KNOWN == 0 {
-            bail!(
+            return Err(bald_error::unsupported(format!(
                 "{}: unsupported relocation {} against {}",
                 self.object.name,
                 rtype_name(relocation_type),
@@ -566,7 +566,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     self.object
                         .sym_name(&self.object.symbols[relocation.sym() as usize])
                 )
-            );
+            )));
         }
         if class & RC_ABS64 != 0 {
             demands

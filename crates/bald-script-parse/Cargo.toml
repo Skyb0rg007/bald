@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-script-parse-state = { path = "../bald-script-parse-state" }
 bald-script-parse-top = { path = "../bald-script-parse-top" }
 bald-script-types = { path = "../bald-script-types" }

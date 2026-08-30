@@ -596,11 +596,13 @@ pub fn scan_file_i386(
                 // of their own.
                 R_386_TLS_GD_PUSH | R_386_TLS_GD_CALL | R_386_TLS_GD_POP | R_386_TLS_LDM_PUSH
                 | R_386_TLS_LDM_CALL | R_386_TLS_LDM_POP => {}
-                other => bail!(
-                    "{}: {} is not implemented for i386",
-                    obj.name,
-                    bald_elf::rtype_name_i386(other)
-                ),
+                other => {
+                    return Err(bald_error::unsupported(format!(
+                        "{}: {} is not implemented for i386",
+                        obj.name,
+                        bald_elf::rtype_name_i386(other)
+                    )));
+                }
             }
         }
     }

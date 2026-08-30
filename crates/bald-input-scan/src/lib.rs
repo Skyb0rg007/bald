@@ -222,7 +222,10 @@ fn scan_member_impl<'link>(
         bail!("{name}: not an ELF object");
     }
     if data[4] != ELFCLASS64 {
-        bail!("{name}: unsupported ELF class {}", data[4]);
+        return Err(bald_error::unsupported(format!(
+            "{name}: unsupported ELF class {}",
+            data[4]
+        )));
     }
     if data[5] != ELFDATA2LSB {
         bail!("{name}: only little-endian ELF is supported");

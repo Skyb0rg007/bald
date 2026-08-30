@@ -142,8 +142,7 @@ fn link_output<'a>(
                 ]
             }),
         },
-    )
-    .map_err(anyhow::Error::msg)?;
+    )?;
     Ok(LinkOutput {
         image: file,
         pdb,

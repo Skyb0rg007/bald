@@ -118,7 +118,9 @@ impl<'a> Reader<'a> {
             DW_EH_PE_UDATA4 | DW_EH_PE_SDATA4 => self.skip(4),
             DW_EH_PE_UDATA2 | DW_EH_PE_SDATA2 => self.skip(2),
             DW_EH_PE_ULEB128 | DW_EH_PE_SLEB128 => self.uleb().map(|_| ()),
-            f => bail!("eh_frame: unsupported pointer encoding 0x{f:02x}"),
+            f => Err(bald_error::unsupported(format!(
+                "eh_frame: unsupported pointer encoding 0x{f:02x}"
+            ))),
         }
     }
 }
@@ -132,7 +134,9 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
     let mut r = Reader::new(body);
     let version = r.u8()?;
     if version != 1 && version != 3 {
-        bail!("eh_frame: unsupported CIE version {version}");
+        return Err(bald_error::unsupported(format!(
+            "eh_frame: unsupported CIE version {version}"
+        )));
     }
     let aug = r.skip_cstr()?.to_vec();
     r.uleb()?; // code alignment factor
@@ -158,10 +162,12 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
                 }
                 b'R' => fde_enc = augmentation.u8()?,
                 b'S' | b'B' | b'G' => {}
-                c => bail!(
-                    "eh_frame: unsupported augmentation character {:?}",
-                    c as char
-                ),
+                c => {
+                    return Err(bald_error::unsupported(format!(
+                        "eh_frame: unsupported augmentation character {:?}",
+                        c as char
+                    )));
+                }
             }
         }
     }
@@ -301,7 +307,9 @@ fn parse_section<'link>(
             bald_eh_frame_read::Entry::Record(record) => record,
         };
         if record.format() != bald_eh_frame_read::Format::Dwarf32 {
-            bail!("64-bit DWARF .eh_frame records are not supported");
+            return Err(bald_error::unsupported(
+                "64-bit DWARF .eh_frame records are not supported",
+            ));
         }
         let pos = record.offset();
         let end = record.end();
@@ -447,12 +455,18 @@ pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64) -> Result<u64> {
                 .context("eh_frame: truncated pc_begin")? as i64,
             DW_EH_PE_SDATA4 => bald_binary_read::read_i32_le(bytes, 0)
                 .context("eh_frame: truncated pc_begin")? as i64,
-            f => bail!("eh_frame: unsupported pc_begin encoding 0x{f:02x}"),
+            f => {
+                return Err(bald_error::unsupported(format!(
+                    "eh_frame: unsupported pc_begin encoding 0x{f:02x}"
+                )));
+            }
         };
     match enc & 0x70 {
         0 => Ok(raw as u64),
         DW_EH_PE_PCREL => Ok((field_addr as i64 + raw) as u64),
-        m => bail!("eh_frame: unsupported pc_begin modifier 0x{m:02x}"),
+        m => Err(bald_error::unsupported(format!(
+            "eh_frame: unsupported pc_begin modifier 0x{m:02x}"
+        ))),
     }
 }
 

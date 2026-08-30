@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-error = { path = "../bald-error" }
 rayon.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-parse = { path = "../bald-input-parse" }

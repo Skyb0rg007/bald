@@ -178,11 +178,11 @@ pub fn write_eh_frame<'link>(
             // target, but with per-arch type numbers (and the same number means
             // different things across arches), so classify by (arch, type).
             let Some(kind) = eh_reloc_kind(layout.arch, rela.rtype()) else {
-                bail!(
+                return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
                     obj.name,
                     rtype_name(rela.rtype())
-                );
+                )));
             };
             // A malformed object can present relocations whose r_offset falls
             // outside this fragment (relas_for_frag's range narrowing assumes a

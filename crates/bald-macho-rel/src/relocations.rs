@@ -165,12 +165,10 @@ fn rewrite_section(
         );
     };
     if !field_is_plain_integer(arch, relocation_type) {
-        bail!(
+        return Err(bald_error::unsupported(format!(
             "{}: section-based relocation type {relocation_type} in ({},{}) is not supported by -r; its addend is encoded in instruction bits and cannot be rebased",
-            object.name,
-            section.segname,
-            section.sectname,
-        );
+            object.name, section.segname, section.sectname,
+        )));
     }
     if live
         .carved_records

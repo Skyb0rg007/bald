@@ -73,16 +73,15 @@ impl Arch {
 pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)>) -> Result<Arch> {
     let (_, first_cputype) = inputs
         .next()
-        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
+        .ok_or_else(|| bald_error::unsupported("no inputs, or unsupported Mach-O architecture"))?;
     let arch = Arch::from_cputype(first_cputype)
-        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
+        .ok_or_else(|| bald_error::unsupported("no inputs, or unsupported Mach-O architecture"))?;
     for (name, cputype) in inputs {
         if Arch::from_cputype(cputype) != Some(arch) {
-            bail!(
+            return Err(bald_error::unsupported(format!(
                 "{}: mixed or unsupported architecture (cputype {:#x})",
-                name,
-                cputype
-            );
+                name, cputype
+            )));
         }
     }
     Ok(arch)

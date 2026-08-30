@@ -22,12 +22,12 @@
 use bald_script_types::{IncludeLoader, Script};
 
 /// Parse a script that includes no other file.
-pub fn parse(text: &str) -> Result<Script, String> {
+pub fn parse(text: &str) -> bald_error::Result<Script> {
     parse_with(text, None)
 }
 
 /// Parse a script, resolving `INCLUDE "file"` through `load`.
-pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script, String> {
+pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
     bald_script_parse::parse_with(text, load)
 }
 
@@ -120,7 +120,12 @@ mod tests {
             include_eof: false,
         };
         let e = p.expr().unwrap();
-        assert!(eval(&e, &TestEnv { dot: 0 }).unwrap_err().contains("nope"));
+        assert!(
+            eval(&e, &TestEnv { dot: 0 })
+                .unwrap_err()
+                .to_string()
+                .contains("nope")
+        );
     }
 
     fn parse(src: &str) -> Script {
@@ -314,11 +319,11 @@ mod tests {
             ("frobnicate { }", "unknown script command"),
         ] {
             let e = super::parse(src).unwrap_err();
-            assert!(e.contains(needle), "{src}\n-> {e}");
+            assert!(e.to_string().contains(needle), "{src}\n-> {e}");
         }
         // INCLUDE needs somewhere to read from; `-T` always provides one.
         let e = super::parse("SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";").unwrap_err();
-        assert!(e.contains("INCLUDE"), "{e}");
+        assert!(e.to_string().contains("INCLUDE"), "{e}");
     }
 
     #[test]

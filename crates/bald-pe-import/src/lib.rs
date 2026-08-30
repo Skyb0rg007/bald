@@ -3,6 +3,8 @@
 //! `.idata$N` fragments an import library ships, we build the directory,
 //! import-lookup / import-address tables, and hint/name table ourselves.
 
+use bald_error::{Error, ErrorKind};
+
 fn align_up(value: u64, alignment: u64) -> Result<u64, String> {
     value
         .checked_add(alignment - 1)
@@ -163,7 +165,11 @@ fn plan_at(
 /// Plan the `.idata` layout: import directory, then per-DLL ILTs, then all
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
-pub fn plan(needed: &[Needed]) -> Result<Idata, String> {
+pub fn plan(needed: &[Needed]) -> bald_error::Result<Idata> {
+    plan_inner(needed).map_err(|message| Error::message(ErrorKind::MalformedInput, message))
+}
+
+fn plan_inner(needed: &[Needed]) -> Result<Idata, String> {
     // An import-free image has no import table at all. A single zero
     // descriptor is a terminator for a non-empty table, not an empty table in
     // its own right; advertising it also leaves a non-zero IAT RVA with size
@@ -209,6 +215,16 @@ pub fn plan_mixed(
     dir_off: u64,
     iat_off: u64,
     body_off: u64,
+) -> bald_error::Result<Idata> {
+    plan_mixed_inner(needed, dir_off, iat_off, body_off)
+        .map_err(|message| Error::message(ErrorKind::MalformedInput, message))
+}
+
+fn plan_mixed_inner(
+    needed: &[Needed],
+    dir_off: u64,
+    iat_off: u64,
+    body_off: u64,
 ) -> Result<Idata, String> {
     let (order, by_dll) = group(needed);
     let dir_size = bytes_for(order.len(), 1, 20)?;
@@ -217,7 +233,11 @@ pub fn plan_mixed(
 
 /// Serialize the planned `.idata` at image RVA `rva`, storing hints from
 /// `needed`. Returns the section bytes.
-pub fn write(idata: &Idata, rva: u64) -> Result<Vec<u8>, String> {
+pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
+    write_inner(idata, rva).map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+}
+
+fn write_inner(idata: &Idata, rva: u64) -> Result<Vec<u8>, String> {
     let size = usize::try_from(idata.size)
         .map_err(|_| format!("PE import-table size {:#x} exceeds usize", idata.size))?;
     let mut buf = vec![0u8; size];
@@ -360,7 +380,12 @@ fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
 /// Overlay a planned import table onto an existing output section. This is
 /// used for a mixed table, where traditional COFF contributions already
 /// occupy the surrounding bytes.
-pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> Result<(), String> {
+pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> bald_error::Result<()> {
+    write_into_inner(idata, rva, buf)
+        .map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+}
+
+fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> Result<(), String> {
     let planned_size = usize::try_from(idata.size)
         .map_err(|_| format!("PE import-table size {:#x} exceeds usize", idata.size))?;
     if buf.len() < planned_size {
@@ -444,7 +469,7 @@ mod tests {
         let mut bytes = vec![0xa5; usize::try_from(plan.size).unwrap()];
         let before = bytes.clone();
         let error = write_into(&plan, u64::from(u32::MAX), &mut bytes).unwrap_err();
-        assert!(error.contains("exceeds u32"), "{error}");
+        assert!(error.to_string().contains("exceeds u32"), "{error}");
         assert_eq!(bytes, before);
     }
 
@@ -452,12 +477,12 @@ mod tests {
     fn rejects_short_buffers_and_overflowing_mixed_plans() {
         let plan = plan(&imports()).unwrap();
         let error = write_into(&plan, 0, &mut []).unwrap_err();
-        assert!(error.contains("buffer"), "{error}");
+        assert!(error.to_string().contains("buffer"), "{error}");
 
         let error = plan_mixed(&imports(), u64::MAX, 0, 0)
             .err()
             .expect("overflowing mixed plan should fail");
-        assert!(error.contains("overflows u64"), "{error}");
+        assert!(error.to_string().contains("overflows u64"), "{error}");
     }
 
     #[test]

@@ -34,7 +34,7 @@ pub(super) fn plan(
     let edata = if entries.is_empty() {
         None
     } else {
-        Some(export::plan(&entries, opts.dll_name).map_err(anyhow::Error::msg)?)
+        Some(export::plan(&entries, opts.dll_name)?)
     };
     Ok(ExportPlan { requests, edata })
 }

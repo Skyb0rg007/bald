@@ -56,7 +56,9 @@ fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
 
 fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
     if data.first() != Some(&b'A') {
-        bail!("unsupported RISC-V attributes format (expected version A)");
+        return Err(bald_error::unsupported(
+            "unsupported RISC-V attributes format (expected version A)",
+        ));
     }
     let mut parsed = ParsedRiscvAttributes::default();
     let mut pos = 1usize;
@@ -102,7 +104,9 @@ fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
                 .filter(|&e| e <= end && e >= pos)
                 .ok_or_else(|| anyhow::anyhow!("invalid RISC-V attribute subsection length"))?;
             if scope != 1 {
-                bail!("unsupported RISC-V attribute scope {scope} (only Tag_file is defined)");
+                return Err(bald_error::unsupported(format!(
+                    "unsupported RISC-V attribute scope {scope} (only Tag_file is defined)"
+                )));
             }
             while pos < subsection_end {
                 let tag = read_uleb(data, &mut pos, subsection_end)?;

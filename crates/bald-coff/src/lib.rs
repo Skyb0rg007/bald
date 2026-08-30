@@ -200,7 +200,10 @@ impl<'a> CoffObject<'a> {
             header.machine,
             IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
         ) {
-            bail!("{name}: unsupported COFF machine {:#06x}", header.machine);
+            return Err(bald_error::unsupported(format!(
+                "{name}: unsupported COFF machine {:#06x}",
+                header.machine
+            )));
         }
         // Section headers follow the (optional-header-less for objects) file
         // header immediately.

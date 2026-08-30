@@ -4,6 +4,7 @@ use bald_coff::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
+use bald_error::{Error, ErrorKind};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
@@ -132,7 +133,12 @@ fn encoded_directory(directory: [u64; 2], name: &str) -> Result<[u32; 2], String
     ])
 }
 
-pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), String> {
+pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> bald_error::Result<()> {
+    write_headers_inner(file, inputs)
+        .map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+}
+
+fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), String> {
     let &HeaderInputs {
         options: opts,
         output_sections: outsecs,
@@ -417,7 +423,7 @@ mod tests {
         let mut header = inputs(options, &[], &[]);
         header.entry_rva = u64::from(u32::MAX) + 1;
         let error = write_headers(&mut file, &header).unwrap_err();
-        assert!(error.contains("entry RVA"), "{error}");
+        assert!(error.to_string().contains("entry RVA"), "{error}");
         assert_eq!(file, before);
     }
 
@@ -426,7 +432,7 @@ mod tests {
         let options = HeaderOptions::default();
         let order = vec![OutputSectionId::default(); usize::from(u16::MAX) + 1];
         let error = write_headers(&mut [], &inputs(options, &[], &order)).unwrap_err();
-        assert!(error.contains("section count"), "{error}");
+        assert!(error.to_string().contains("section count"), "{error}");
     }
 
     #[test]
@@ -446,7 +452,10 @@ mod tests {
             &inputs(options, &oversized, &[OutputSectionId::default()]),
         )
         .unwrap_err();
-        assert!(error.contains("section virtual size"), "{error}");
+        assert!(
+            error.to_string().contains("section virtual size"),
+            "{error}"
+        );
 
         let sections: Vec<OutSec> = (0..2)
             .map(|_| OutSec {
@@ -471,19 +480,19 @@ mod tests {
             ),
         )
         .unwrap_err();
-        assert!(error.contains("code size"), "{error}");
+        assert!(error.to_string().contains("code size"), "{error}");
     }
 
     #[test]
     fn rejects_short_output_and_oversized_directories() {
         let options = HeaderOptions::default();
         let error = write_headers(&mut [], &inputs(options, &[], &[])).unwrap_err();
-        assert!(error.contains("headers require"), "{error}");
+        assert!(error.to_string().contains("headers require"), "{error}");
 
         let mut file = vec![0u8; 0x200];
         let mut header = inputs(options, &[], &[]);
         header.debug_dir = [u64::from(u32::MAX) + 1, 28];
         let error = write_headers(&mut file, &header).unwrap_err();
-        assert!(error.contains("debug directory RVA"), "{error}");
+        assert!(error.to_string().contains("debug directory RVA"), "{error}");
     }
 }

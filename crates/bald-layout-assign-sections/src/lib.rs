@@ -62,9 +62,9 @@ fn is_relro(name: &[u8], now: bool) -> bool {
 
 pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     if program_headers >= u64::from(u16::MAX) {
-        bail!(
+        return Err(bald_error::unsupported(format!(
             "too many program headers ({program_headers}); extended program-header numbering is not supported"
-        );
+        )));
     }
     Ok(())
 }

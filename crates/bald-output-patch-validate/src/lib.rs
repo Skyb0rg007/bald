@@ -21,9 +21,11 @@ pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
         anyhow::bail!("patched output is not a supported 64-bit ELF file");
     }
     let arch = Arch::from_machine(ehdr.e_machine)
-        .context("patched output has an unsupported ELF machine")?;
+        .ok_or_else(|| bald_error::unsupported("patched output has an unsupported ELF machine"))?;
     if arch.is_32bit() {
-        anyhow::bail!("32-bit incremental output patching is unsupported");
+        return Err(bald_error::unsupported(
+            "32-bit incremental output patching is unsupported",
+        ));
     }
     let entry_size = std::mem::size_of::<Shdr>();
     if ehdr.e_shoff == 0 || usize::from(ehdr.e_shentsize) != entry_size {

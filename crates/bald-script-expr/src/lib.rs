@@ -152,7 +152,13 @@ fn align_up(v: u64, a: u64) -> u64 {
 
 /// Evaluate an expression. Errors name the script construct that failed, not
 /// the arithmetic: a script author needs to know *which* symbol was undefined.
-pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
+pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
+    eval_inner(e, env).map_err(|message| {
+        bald_error::Error::message(bald_error::ErrorKind::MalformedInput, message)
+    })
+}
+
+fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, String> {
     Ok(match e {
         Expr::Num(n) => *n,
         Expr::Dot => env.dot(),
@@ -160,11 +166,11 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
             .symbol(name)
             .or_else(|| env.defers(name).then_some(0))
             .ok_or_else(|| format!("undefined symbol `{name}` in a script expression"))?,
-        Expr::Neg(a) => (eval(a, env)? as i64).wrapping_neg() as u64,
-        Expr::Not(a) => !eval(a, env)?,
-        Expr::LogicalNot(a) => (eval(a, env)? == 0) as u64,
+        Expr::Neg(a) => (eval_inner(a, env)? as i64).wrapping_neg() as u64,
+        Expr::Not(a) => !eval_inner(a, env)?,
+        Expr::LogicalNot(a) => (eval_inner(a, env)? == 0) as u64,
         Expr::Bin(op, a, b) => {
-            let (a, b) = (eval(a, env)?, eval(b, env)?);
+            let (a, b) = (eval_inner(a, env)?, eval_inner(b, env)?);
             match op {
                 BinOp::Add => a.wrapping_add(b),
                 BinOp::Sub => a.wrapping_sub(b),
@@ -197,16 +203,16 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
             }
         }
         Expr::Cond(c, a, b) => {
-            if eval(c, env)? != 0 {
-                eval(a, env)?
+            if eval_inner(c, env)? != 0 {
+                eval_inner(a, env)?
             } else {
-                eval(b, env)?
+                eval_inner(b, env)?
             }
         }
         Expr::Align(value, align) => {
-            let a = eval(align, env)?;
+            let a = eval_inner(align, env)?;
             let v = match value {
-                Some(v) => eval(v, env)?,
+                Some(v) => eval_inner(v, env)?,
                 None => env.dot(),
             };
             if a != 0 && !a.is_power_of_two() {
@@ -238,13 +244,13 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
         Expr::Defined(name) => env.symbol(name).is_some() as u64,
         Expr::Constant(ConstantKind::MaxPageSize) => env.max_page_size(),
         Expr::Constant(ConstantKind::CommonPageSize) => env.common_page_size(),
-        Expr::Max(a, b) => eval(a, env)?.max(eval(b, env)?),
-        Expr::Min(a, b) => eval(a, env)?.min(eval(b, env)?),
-        Expr::Absolute(a) => eval(a, env)?,
-        Expr::SegmentStart(d) => eval(d, env)?,
+        Expr::Max(a, b) => eval_inner(a, env)?.max(eval_inner(b, env)?),
+        Expr::Min(a, b) => eval_inner(a, env)?.min(eval_inner(b, env)?),
+        Expr::Absolute(a) => eval_inner(a, env)?,
+        Expr::SegmentStart(d) => eval_inner(d, env)?,
         Expr::DataSegmentAlign(max, common) => {
-            let max = eval(max, env)?.max(1);
-            let common = eval(common, env)?.max(1);
+            let max = eval_inner(max, env)?.max(1);
+            let common = eval_inner(common, env)?.max(1);
             let dot = env.dot();
             let base = match env.relro_len() {
                 // The region's length is known from the last pass: start the
@@ -262,14 +268,14 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
             base
         }
         Expr::DataSegmentRelroEnd(off, exp) => {
-            let raw = eval(exp, env)?.wrapping_add(eval(off, env)?);
+            let raw = eval_inner(exp, env)?.wrapping_add(eval_inner(off, env)?);
             let end = align_up(raw, env.common_page_size().max(1));
             env.note_relro_end(raw, end);
             end
         }
-        Expr::DataSegmentEnd(e) => eval(e, env)?,
+        Expr::DataSegmentEnd(e) => eval_inner(e, env)?,
         Expr::Assert(cond, msg) => {
-            let v = eval(cond, env)?;
+            let v = eval_inner(cond, env)?;
             if v == 0 {
                 // A layout that iterates to a fixed point asks about
                 // addresses it has not settled yet, and an ASSERT is only

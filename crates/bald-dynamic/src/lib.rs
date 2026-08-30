@@ -138,7 +138,9 @@ impl<'link> SharedObject<'link> {
             // Copied to a local: `ehdr` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).
             let machine = ehdr.e_machine;
-            bail!("{name}: shared object has unsupported machine {machine}");
+            return Err(bald_error::unsupported(format!(
+                "{name}: shared object has unsupported machine {machine}"
+            )));
         }
         if !valid_section_header_entsize(ehdr.e_shoff, ehdr.e_shentsize) {
             let size = ehdr.e_shentsize;

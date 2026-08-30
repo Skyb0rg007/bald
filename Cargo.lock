@@ -241,6 +241,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-coff-archive",
+ "bald-error",
  "bytemuck",
 ]
 
@@ -250,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
 ]
 
 [[package]]
@@ -259,6 +261,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-storage",
  "bytemuck",
  "rustc-hash",
@@ -273,6 +276,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-types",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -878,6 +882,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic",
+ "bald-error",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",
@@ -926,6 +931,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-elf32",
  "bald-input-name",
  "bald-input-storage",
@@ -1067,6 +1073,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-bin-types",
@@ -1104,6 +1111,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -1157,6 +1165,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-elf",
+ "bald-error",
  "bald-input-types",
 ]
 
@@ -1380,6 +1389,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-error",
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-select",
@@ -1672,6 +1682,7 @@ name = "bald-macho-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-ids",
@@ -1876,6 +1887,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-macho",
  "bald-macho-fat",
  "bald-macho-ids",
@@ -2015,6 +2027,7 @@ name = "bald-macho-rel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-core",
@@ -2061,6 +2074,7 @@ name = "bald-macho-reloc"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho",
  "bald-macho-chained",
  "bald-macho-core",
@@ -2213,6 +2227,7 @@ dependencies = [
  "anyhow",
  "bald-eh-frame",
  "bald-elf",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",
@@ -2414,6 +2429,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "rustc-hash",
 ]
 
@@ -2452,6 +2468,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-cache-patch",
  "bald-layout-types",
  "bytemuck",
@@ -2563,6 +2580,7 @@ name = "bald-pe-definition"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
 ]
 
 [[package]]
@@ -2589,6 +2607,7 @@ dependencies = [
 name = "bald-pe-export"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "rustc-hash",
 ]
 
@@ -2599,6 +2618,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-archive",
+ "bald-error",
  "bald-pe-write-types",
 ]
 
@@ -2606,6 +2626,7 @@ dependencies = [
 name = "bald-pe-import"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "rustc-hash",
 ]
 
@@ -2634,6 +2655,7 @@ name = "bald-pe-write-headers"
 version = "0.1.0"
 dependencies = [
  "bald-coff",
+ "bald-error",
  "bald-pe-write-plan",
  "bald-pe-write-types",
 ]
@@ -2664,6 +2686,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-archive",
+ "bald-error",
  "bald-pe-import",
  "bald-pe-write-types",
  "rustc-hash",
@@ -2691,6 +2714,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-error",
  "bald-pe-write-plan",
  "rustc-hash",
 ]
@@ -2766,6 +2790,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-error",
  "bald-input-types",
  "bald-layout-types",
  "bald-resolve-types",
@@ -2779,6 +2804,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-types",
  "bald-layout-types",
  "bald-reloc-scan",
@@ -2884,6 +2910,7 @@ dependencies = [
 name = "bald-script"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-parse-expr",
@@ -2896,11 +2923,15 @@ dependencies = [
 [[package]]
 name = "bald-script-expr"
 version = "0.1.0"
+dependencies = [
+ "bald-error",
+]
 
 [[package]]
 name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "bald-script-parse-state",
  "bald-script-parse-top",
  "bald-script-types",

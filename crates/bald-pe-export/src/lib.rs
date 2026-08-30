@@ -2,6 +2,8 @@
 //! from `/EXPORT:` directives in the objects' `.drectve` sections (what
 //! `__declspec(dllexport)` produces).
 
+use bald_error::{Error, ErrorKind};
+
 fn add(left: u64, right: u64) -> Result<u64, String> {
     left.checked_add(right)
         .ok_or_else(|| "PE export-table layout overflows u64".to_string())
@@ -56,7 +58,12 @@ pub struct Edata {
 /// Plan `.edata`: a possibly sparse export-address table covering the lowest
 /// through highest ordinal, followed by the lexically sorted name tables and
 /// their strings.
-pub fn plan(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
+pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
+    plan_inner(exports, dll_name)
+        .map_err(|message| Error::message(ErrorKind::MalformedInput, message))
+}
+
+fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
     let base_ordinal = exports.iter().map(|entry| entry.ordinal).min().unwrap_or(1);
     let max_ordinal = exports
         .iter()
@@ -151,7 +158,12 @@ pub fn plan(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
 }
 
 /// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's RVA.
-pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<Vec<u8>, String> {
+pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> bald_error::Result<Vec<u8>> {
+    write_inner(ed, rva, rva_of)
+        .map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+}
+
+fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<Vec<u8>, String> {
     let function_count =
         u32::try_from(ed.functions.len()).map_err(|_| "PE export count exceeds u32".to_string())?;
     let name_count = u32::try_from(ed.names.len())
@@ -314,12 +326,15 @@ mod tests {
     fn missing_or_oversized_target_rvas_are_errors() {
         let plan = plan(&entries(), "sample.dll").unwrap();
         let error = write(&plan, 0x3000, &FxHashMap::default()).unwrap_err();
-        assert!(error.contains("no resolved target RVA"), "{error}");
+        assert!(
+            error.to_string().contains("no resolved target RVA"),
+            "{error}"
+        );
 
         let mut rvas = FxHashMap::default();
         rvas.insert("answer".to_string(), u64::from(u32::MAX) + 1);
         let error = write(&plan, 0x3000, &rvas).unwrap_err();
-        assert!(error.contains("target RVA"), "{error}");
+        assert!(error.to_string().contains("target RVA"), "{error}");
     }
 
     #[test]
@@ -328,7 +343,7 @@ mod tests {
         let mut rvas = FxHashMap::default();
         rvas.insert("answer".to_string(), 0x2000);
         let error = write(&plan, u64::from(u32::MAX), &rvas).unwrap_err();
-        assert!(error.contains("exceeds u32"), "{error}");
+        assert!(error.to_string().contains("exceeds u32"), "{error}");
     }
 
     #[test]
@@ -366,6 +381,9 @@ mod tests {
             },
         ];
         let error = plan(&entries, "sample.dll").err().unwrap();
-        assert!(error.contains("duplicate PE export ordinal 4"), "{error}");
+        assert!(
+            error.to_string().contains("duplicate PE export ordinal 4"),
+            "{error}"
+        );
     }
 }

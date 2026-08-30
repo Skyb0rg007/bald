@@ -199,11 +199,9 @@ pub fn write_imports(
             let output = file
                 .get_mut(at..end)
                 .context("PE import-table output range exceeds the image")?;
-            import::write_into(&prepared.idata_plan, addresses.idata_rva, output)
-                .map_err(anyhow::Error::msg)?;
+            import::write_into(&prepared.idata_plan, addresses.idata_rva, output)?;
         } else {
-            let bytes = import::write(&prepared.idata_plan, addresses.idata_rva)
-                .map_err(anyhow::Error::msg)?;
+            let bytes = import::write(&prepared.idata_plan, addresses.idata_rva)?;
             let end = at
                 .checked_add(bytes.len())
                 .context("PE import-table output range overflows usize")?;

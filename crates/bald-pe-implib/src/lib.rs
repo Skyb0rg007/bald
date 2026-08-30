@@ -36,7 +36,9 @@ pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
 
 pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) -> Result<Vec<u8>> {
     if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
-        bail!("unsupported PE import-library machine 0x{machine:04x}");
+        return Err(bald_error::unsupported(format!(
+            "unsupported PE import-library machine 0x{machine:04x}"
+        )));
     }
     if dll_name.as_bytes().contains(&0) {
         bail!("PE import-library DLL name contains a NUL byte");

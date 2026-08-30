@@ -72,7 +72,11 @@ fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<
                 }
             }
             ARM64_RELOC_SUBTRACTOR if matches!(declared, 4 | 8) => declared,
-            ARM64_RELOC_SUBTRACTOR => bail!("ARM64 SUBTRACTOR width {declared} is unsupported"),
+            ARM64_RELOC_SUBTRACTOR => {
+                return Err(bald_error::unsupported(format!(
+                    "ARM64 SUBTRACTOR width {declared} is unsupported"
+                )));
+            }
             _ => declared,
         }
     } else {

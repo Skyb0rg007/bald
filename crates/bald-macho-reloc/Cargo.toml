@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-chained = { path = "../bald-macho-chained" }

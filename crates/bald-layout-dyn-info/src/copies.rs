@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
@@ -25,24 +25,24 @@ pub(super) fn allocate(
     let mut by_source = FxHashMap::default();
     for copy in copies {
         let global_index = copy.global;
-        let metadata =
-            dynamic_metadata(global_index, resolution, effective).with_context(|| {
-                format!(
-                    "internal error: COPY relocation global {} has no dynamic provider",
-                    global_index.get()
-                )
-            })?;
-        let dso = metadata
-            .source
-            .dso()
-            .context("internal error: COPY relocation provider is not a shared object")?;
-        let source = dsos
-            .get(dso.index())
-            .context("internal error: COPY relocation source DSO is out of range")?;
+        let metadata = dynamic_metadata(global_index, resolution, effective).ok_or_else(|| {
+            bald_error::internal(format!(
+                "internal error: COPY relocation global {} has no dynamic provider",
+                global_index.get()
+            ))
+        })?;
+        let dso = metadata.source.dso().ok_or_else(|| {
+            bald_error::internal("internal error: COPY relocation provider is not a shared object")
+        })?;
+        let source = dsos.get(dso.index()).ok_or_else(|| {
+            bald_error::internal("internal error: COPY relocation source DSO is out of range")
+        })?;
         let global = resolution
             .globals
             .get(global_index.index())
-            .context("internal error: COPY relocation global is out of range")?;
+            .ok_or_else(|| {
+                bald_error::internal("internal error: COPY relocation global is out of range")
+            })?;
         let source_value = source
             .defs
             .get(global.name)

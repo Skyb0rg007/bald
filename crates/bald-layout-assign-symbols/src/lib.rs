@@ -157,7 +157,9 @@ pub fn section_sym_value(
             // Copied to a local: `sym` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).
             let shndx = sym.st_shndx;
-            bail!("unsupported section index {shndx}")
+            return Err(bald_error::unsupported(format!(
+                "unsupported section index {shndx}"
+            )));
         }
     };
     if p.out_sec == MERGE_SEC {

@@ -823,7 +823,12 @@ pub fn apply_relocs_arm64(
                     write_field(out, field, 8, s);
                 }
             }
-            other => bail!("{}: unsupported arm64 reloc type {other}", obj.name),
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: unsupported arm64 reloc type {other}",
+                    obj.name
+                )));
+            }
         }
         let _ = in_addr;
         idx += 1;
@@ -968,7 +973,12 @@ pub fn apply_relocs_x86_64(
                 })?;
                 write32(out, field, value as u32);
             }
-            other => bail!("{}: unsupported x86-64 reloc type {other}", obj.name),
+            other => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: unsupported x86-64 reloc type {other}",
+                    obj.name
+                )));
+            }
         }
         idx += 1;
     }
