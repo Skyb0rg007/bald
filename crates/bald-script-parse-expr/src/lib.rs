@@ -125,7 +125,10 @@ impl<'a> ExprParser for Parser<'a> {
     /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
     fn input_item(&mut self) -> Result<InputSpec, String> {
         let rank = self.st.rank;
-        self.st.rank += 1;
+        self.st.rank =
+            self.st.rank.checked_add(1).ok_or_else(|| {
+                "linker script contains too many input specifications".to_string()
+            })?;
         self.st.spec_flags.push((false, SortKind::None));
         let mut spec = InputSpec {
             rank,

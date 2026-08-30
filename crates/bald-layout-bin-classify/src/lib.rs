@@ -396,7 +396,7 @@ fn prepass_file<'link>(
             let (oname, rank) = match placed {
                 Some(bald_script_sections::Place::Into { name, rank, .. }) => (
                     retain_script_name(storage, &mut script_names, name),
-                    ContribRank::named(rank),
+                    ContribRank::named(rank)?,
                 ),
                 _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
             };
@@ -567,7 +567,7 @@ pub fn pack_file<'link>(
                         .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
                     {
                         Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                            (aligned_copy(storage, name), ContribRank::named(rank))
+                            (aligned_copy(storage, name), ContribRank::named(rank)?)
                         }
                         _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
                     }
@@ -797,7 +797,7 @@ pub fn classify_file<'link>(
         let (name, rank) = match placed {
             Some(bald_script_sections::Place::Into { name, rank, .. }) => (
                 retain_script_name(storage, &mut script_names, name),
-                ContribRank::named(rank),
+                ContribRank::named(rank)?,
             ),
             _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
         };

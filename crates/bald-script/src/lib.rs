@@ -87,6 +87,7 @@ mod tests {
         assert_eq!(ev("."), 0x1234);
         assert_eq!(ev("ALIGN(0x1000)"), 0x2000);
         assert_eq!(ev("ALIGN(0x1001, 16)"), 0x1010);
+        assert_eq!(ev("ALIGN(0)"), 0x1234);
         assert_eq!(ev(". + 4"), 0x1238);
         assert_eq!(ev("known"), 0x40);
         assert_eq!(ev("DEFINED(known)"), 1);

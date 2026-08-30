@@ -8,6 +8,7 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-error = { path = "../bald-error" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }

@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
@@ -33,26 +33,30 @@ pub struct Contrib<'link> {
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContribRank(u32);
+pub struct ContribRank(Option<NonZeroU32>);
 
 const _: [(); 4] = [(); std::mem::size_of::<ContribRank>()];
 
 impl ContribRank {
     /// A section no script input spec claimed.
-    pub const ORPHAN: Self = Self(u32::MAX);
+    pub const ORPHAN: Self = Self(None);
 
     #[inline]
-    pub const fn named(spec: u32) -> Self {
-        assert!(spec != u32::MAX, "script input-spec rank overflow");
-        Self(spec)
+    pub fn named(spec: u32) -> Result<Self> {
+        let encoded = spec
+            .checked_add(1)
+            .and_then(NonZeroU32::new)
+            .ok_or_else(|| {
+                bald_error::internal("internal error: script input-spec rank exceeds its encoding")
+            })?;
+        Ok(Self(Some(encoded)))
     }
 
     #[inline]
     pub const fn spec(self) -> Option<u32> {
-        if self.0 == u32::MAX {
-            None
-        } else {
-            Some(self.0)
+        match self.0 {
+            Some(encoded) => Some(encoded.get() - 1),
+            None => None,
         }
     }
 
@@ -96,7 +100,7 @@ pub fn replay_script_section(
     // nothing and leaves the counter where it was; the pass that has real
     // addresses answers, and the layout fixpoint settles the result.
     mut set_dot: Option<&mut dyn FnMut(AssignId, u64) -> Option<u64>>,
-) -> ReplayOut {
+) -> Result<ReplayOut> {
     let mut out = ReplayOut::default();
     let mut rel = 0u64;
     let mut fill: Option<([u8; 8], u8)> = None;
@@ -125,7 +129,17 @@ pub fn replay_script_section(
                 let start = align_up(rel, a);
                 pad(rel, start, &fill, &mut out);
                 rel = start;
-                placements[section.file().index()][section.section().index()].offset = rel;
+                let file = section.file().index();
+                let section_index = section.section().index();
+                let placement = placements
+                    .get_mut(file)
+                    .and_then(|file| file.get_mut(section_index))
+                    .ok_or_else(|| {
+                        bald_error::internal(format!(
+                            "internal error: script replay names missing input section {file}:{section_index}"
+                        ))
+                    })?;
+                placement.offset = rel;
                 rel += advance;
             }
             // Against the ABSOLUTE address: the script asked for a boundary
@@ -180,7 +194,7 @@ pub fn replay_script_section(
         }
     }
     out.size = rel;
-    out
+    Ok(out)
 }
 
 /// Order the script-named output sections: every input section the first
@@ -208,30 +222,57 @@ struct ScriptBuckets {
 }
 
 impl ScriptBuckets {
-    fn new(spec_count: usize, output_count: usize, contribs: &[Contrib<'_>]) -> Self {
+    fn new(spec_count: usize, output_count: usize, contribs: &[Contrib<'_>]) -> Result<Self> {
         let mut orphan = vec![None; output_count];
         let mut orphan_count = 0usize;
         for contribution in contribs {
-            if contribution.rank.is_orphan() && orphan[contribution.out_sec.index()].is_none() {
+            if let Some(spec) = contribution.rank.spec() {
+                if spec as usize >= spec_count {
+                    return Err(bald_error::internal(format!(
+                        "internal error: contribution names script spec {spec}, but only {spec_count} exist"
+                    )));
+                }
+                continue;
+            }
+            let output = contribution.out_sec.index();
+            let slot = orphan.get_mut(output).ok_or_else(|| {
+                bald_error::internal(format!(
+                    "internal error: script contribution names missing output section {output}"
+                ))
+            })?;
+            if slot.is_none() {
                 orphan_count += 1;
-                orphan[contribution.out_sec.index()] = NonZeroUsize::new(orphan_count);
+                *slot = NonZeroUsize::new(orphan_count);
             }
         }
-        Self {
+        Ok(Self {
             spec_count,
             orphan,
             orphan_count,
-        }
+        })
     }
 
     #[inline]
-    fn bucket(&self, contribution: &Contrib<'_>) -> usize {
+    fn bucket(&self, contribution: &Contrib<'_>) -> Result<usize> {
         match contribution.rank.spec() {
-            Some(spec) => spec as usize,
+            Some(spec) if (spec as usize) < self.spec_count => Ok(spec as usize),
+            Some(spec) => Err(bald_error::internal(format!(
+                "internal error: contribution names script spec {spec}, but only {} exist",
+                self.spec_count
+            ))),
             None => {
-                let slot = self.orphan[contribution.out_sec.index()]
-                    .expect("orphan contribution is missing its bucket");
-                self.spec_count + slot.get() - 1
+                let output = contribution.out_sec.index();
+                let slot = self
+                    .orphan
+                    .get(output)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| {
+                        bald_error::internal(format!(
+                            "internal error: orphan contribution for output section {output} has no bucket"
+                        ))
+                    })?;
+                Ok(self.spec_count + slot.get() - 1)
             }
         }
     }
@@ -243,6 +284,54 @@ impl ScriptBuckets {
     fn orphan_slot(&self, output: OutputSectionId) -> Option<NonZeroUsize> {
         self.orphan.get(output.index()).copied().flatten()
     }
+}
+
+fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
+    use bald_script_sections::{Command, SecCommand};
+
+    let count = sc.spec_count();
+    if count > u32::MAX as usize {
+        return Err(bald_error::internal(format!(
+            "internal error: linker script has {count} input specifications, exceeding its rank encoding"
+        )));
+    }
+    let mut seen = vec![false; count];
+    let mut validate = |rank: u32| -> Result<()> {
+        let slot = seen.get_mut(rank as usize).ok_or_else(|| {
+            bald_error::internal(format!(
+                "internal error: script input-spec rank {rank} is outside 0..{count}"
+            ))
+        })?;
+        if std::mem::replace(slot, true) {
+            return Err(bald_error::internal(format!(
+                "internal error: script input-spec rank {rank} is duplicated"
+            )));
+        }
+        Ok(())
+    };
+    for command in &sc.commands {
+        match command {
+            Command::Discard(specs) => {
+                for spec in specs {
+                    validate(spec.rank)?;
+                }
+            }
+            Command::Output(output) => {
+                for command in &output.body {
+                    if let SecCommand::Input(spec) = command {
+                        validate(spec.rank)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(missing) = seen.iter().position(|present| !present) {
+        return Err(bald_error::internal(format!(
+            "internal error: script input-spec rank {missing} has no command"
+        )));
+    }
+    Ok(())
 }
 
 pub fn apply_script_order(
@@ -258,6 +347,13 @@ pub fn apply_script_order(
         max_page_size: page_size,
         common_page_size: PAGE_SIZE_DEFAULT,
     };
+    validate_script_specs(sc)?;
+    u32::try_from(contribs.len()).map_err(|_| {
+        bald_error::internal(format!(
+            "internal error: {} script contributions exceed the counting-sort encoding",
+            contribs.len()
+        ))
+    })?;
     let insert_mode = sc.insert().is_some();
     // Group the contributions by the spec that claimed them. Every spec is
     // one bucket and every output section one more for the sections no spec
@@ -265,11 +361,11 @@ pub fn apply_script_order(
     // than a comparison sort over every input section in the link — which on
     // a 27k-section link with ld's own script was the whole cost of binning.
     let nspecs = sc.spec_count();
-    let buckets = ScriptBuckets::new(nspecs, outsecs.len(), contribs);
+    let buckets = ScriptBuckets::new(nspecs, outsecs.len(), contribs)?;
     let nbuckets = buckets.count();
     let mut at = vec![0u32; nbuckets + 1];
     for c in contribs {
-        at[buckets.bucket(c) + 1] += 1;
+        at[buckets.bucket(c)? + 1] += 1;
     }
     for i in 0..nbuckets {
         at[i + 1] += at[i];
@@ -282,7 +378,7 @@ pub fn apply_script_order(
     // Input order within a bucket: the walk visited files in command-line
     // order and sections in index order, and the scatter preserves it.
     for c in contribs {
-        let b = buckets.bucket(c);
+        let b = buckets.bucket(c)?;
         sorted[at[b] as usize] = *c;
         at[b] += 1;
     }
@@ -449,7 +545,7 @@ pub fn apply_script_order(
             osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
         }
     }
-    order_link_order_items(files, link_order_inputs, &mut plans);
+    order_link_order_items(files, link_order_inputs, &mut plans)?;
     Ok(plans)
 }
 
@@ -467,9 +563,9 @@ fn order_link_order_items(
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
     plans: &mut [ScriptSecPlan],
-) {
+) -> Result<()> {
     if link_order_inputs.is_empty() {
-        return;
+        return Ok(());
     }
     let marked: FxHashSet<InputSectionId> = link_order_inputs.iter().copied().collect();
     // Where every input section sits in the plans: the target's position is
@@ -495,25 +591,49 @@ fn order_link_order_items(
         if slots.len() < 2 {
             continue;
         }
-        let mut moved: Vec<ScriptItem> = slots.iter().map(|&ii| plan.items[ii].clone()).collect();
-        moved.sort_by_key(|item| {
+        let mut moved = Vec::with_capacity(slots.len());
+        for &item_index in &slots {
+            let item = plan.items.get(item_index).ok_or_else(|| {
+                bald_error::internal(format!(
+                    "internal error: script link-order slot {item_index} disappeared"
+                ))
+            })?;
             let ScriptItem::Input { section, .. } = item else {
-                unreachable!("link-order slots contain only input sections");
+                return Err(bald_error::internal(format!(
+                    "internal error: script link-order slot {item_index} is not an input section"
+                )));
             };
-            let obj = &files[section.file().index()];
-            let link = obj.sections[section.section().index()].sh_link;
+            let file = section.file().index();
+            let section_index = section.section().index();
+            let obj = files.get(file).ok_or_else(|| {
+                bald_error::internal(format!(
+                    "internal error: script link-order item names missing file {file}"
+                ))
+            })?;
+            let link = obj
+                .sections
+                .get(section_index)
+                .ok_or_else(|| {
+                    bald_error::internal(format!(
+                        "internal error: script link-order item names missing section {file}:{section_index}"
+                    ))
+                })?
+                .sh_link;
             let target = InputSectionId::from_u32(section.file().get(), link);
             let target_position = pos.get(&target).copied();
-            (
+            let key = (
                 target_position.is_none(),
                 target_position.unwrap_or_default(),
                 *section,
-            )
-        });
-        for (&ii, item) in slots.iter().zip(moved) {
+            );
+            moved.push((item.clone(), key));
+        }
+        moved.sort_by_key(|(_, key)| *key);
+        for (&ii, (item, _)) in slots.iter().zip(moved) {
             plan.items[ii] = item;
         }
     }
+    Ok(())
 }
 
 fn fill_item(bytes: &[u8]) -> ScriptItem {
@@ -528,3 +648,15 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
 
 /// The page size every target's COMMONPAGESIZE reports.
 const PAGE_SIZE_DEFAULT: u64 = 0x1000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contribution_rank_reserves_orphan_without_panicking_at_capacity() {
+        assert_eq!(ContribRank::ORPHAN.spec(), None);
+        assert_eq!(ContribRank::named(17).unwrap().spec(), Some(17));
+        assert!(ContribRank::named(u32::MAX).is_err());
+    }
+}

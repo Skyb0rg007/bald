@@ -1,3 +1,4 @@
+use anyhow::Result;
 use bald_elf::{SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_output::congruent;
@@ -9,7 +10,20 @@ pub fn layout(
     headers_size: u64,
     base: u64,
     page: u64,
-) -> (Vec<Segment>, u64, u64) {
+) -> Result<(Vec<Segment>, u64, u64)> {
+    if !page.is_power_of_two() {
+        return Err(bald_error::internal(format!(
+            "internal error: script segment page size {page} is not a power of two"
+        )));
+    }
+    for output in order {
+        let section = output.index();
+        if section >= outsecs.len() {
+            return Err(bald_error::internal(format!(
+                "internal error: script segment order names missing output section {section}"
+            )));
+        }
+    }
     let mut segments: Vec<Segment> = Vec::new();
     let mut offset = headers_size;
     let mut previous_end = 0u64;
@@ -79,7 +93,11 @@ pub fn layout(
                 memsz: 0,
             });
         }
-        let segment = segments.last_mut().expect("just pushed");
+        let Some(segment) = segments.last_mut() else {
+            return Err(bald_error::internal(
+                "internal error: allocated script section has no load segment",
+            ));
+        };
         segment.last = position;
         segment.flags |= permissions;
         let section_offset = segment.offset + (address - segment.vaddr);
@@ -93,5 +111,5 @@ pub fn layout(
         previous_delta = delta;
         image_end = image_end.max(previous_end);
     }
-    (segments, offset, image_end)
+    Ok((segments, offset, image_end))
 }

@@ -398,7 +398,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     let mut script_data = Vec::new();
     let mut script_fills = Vec::new();
     for plan in &script_plans {
-        let mut out = replay_script_section(plan, 0, &mut placements, None);
+        let mut out = replay_script_section(plan, 0, &mut placements, None)?;
         let osec = &mut outsecs[plan.out_sec.index()];
         osec.size = out.size;
         if let Some(base) = out.commons_base {

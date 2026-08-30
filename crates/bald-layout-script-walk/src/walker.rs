@@ -8,11 +8,11 @@ use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
 };
-use bald_layout_script_types::{MemoryRegionUsage, ReplayOut};
+use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
 use bald_layout_types::Placement;
 use bald_script_expr::{AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{events, replay, segments};
 
@@ -24,6 +24,86 @@ struct Overlay {
     vma: u64,
     lma: u64,
     end: u64,
+}
+
+fn validate_pass_inputs(
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+    inputs: &PassInputs<'_>,
+) -> Result<()> {
+    if !inputs.layout.page.is_power_of_two() {
+        return Err(bald_error::internal(format!(
+            "internal error: script layout page size {} is not a power of two",
+            inputs.layout.page
+        )));
+    }
+    if !inputs.anchors.is_empty() && inputs.anchors.len() != outsecs.len() {
+        return Err(bald_error::internal(format!(
+            "internal error: script layout has {} output sections but {} anchors",
+            outsecs.len(),
+            inputs.anchors.len()
+        )));
+    }
+    let command_count = inputs.layout.sections.commands.len();
+    for (section, &anchor) in inputs.anchors.iter().enumerate() {
+        if anchor < -1 || usize::try_from(anchor).is_ok_and(|anchor| anchor >= command_count) {
+            return Err(bald_error::internal(format!(
+                "internal error: script anchor for output section {section} names command {anchor}, but only {command_count} exist"
+            )));
+        }
+    }
+    let mut ordered = vec![false; outsecs.len()];
+    for output in inputs.layout.order {
+        let section = output.index();
+        let slot = ordered.get_mut(section).ok_or_else(|| {
+            bald_error::internal(format!(
+                "internal error: script order names missing output section {section}"
+            ))
+        })?;
+        if std::mem::replace(slot, true) {
+            return Err(bald_error::internal(format!(
+                "internal error: output section {section} occurs twice in script order"
+            )));
+        }
+    }
+    let mut planned = FxHashSet::default();
+    for plan in inputs.plans {
+        let output = plan.out_sec.index();
+        if output >= outsecs.len() {
+            return Err(bald_error::internal(format!(
+                "internal error: script plan names missing output section {output}"
+            )));
+        }
+        if !planned.insert(plan.out_sec) {
+            return Err(bald_error::internal(format!(
+                "internal error: output section {output} has multiple script replay plans"
+            )));
+        }
+        for item in &plan.items {
+            let ScriptItem::Input { section, .. } = item else {
+                continue;
+            };
+            let file = section.file().index();
+            let section_index = section.section().index();
+            if placements
+                .get(file)
+                .is_none_or(|file| section_index >= file.len())
+            {
+                return Err(bald_error::internal(format!(
+                    "internal error: script plan names missing input section {file}:{section_index}"
+                )));
+            }
+        }
+    }
+    for dot in inputs.layout.script_dots {
+        let section = dot.section.index();
+        if section >= outsecs.len() {
+            return Err(bald_error::internal(format!(
+                "internal error: script symbol site names missing output section {section}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub struct Walker<'pass, 'script, 'out, 'link> {
@@ -54,26 +134,33 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         placements: &'out mut [&'link mut [Placement]],
         inputs: &'pass PassInputs<'script>,
     ) -> Result<Self> {
+        validate_pass_inputs(outsecs, placements, inputs)?;
         let sections = inputs.layout.sections;
-        let body_assignments = sections
+        let mut body_assignments = FxHashMap::default();
+        for body in sections
             .commands
             .iter()
             .filter_map(|command| match command {
                 Command::Output(output) => Some(&output.body),
                 _ => None,
             })
-            .flatten()
-            .filter_map(|command| match command {
-                SecCommand::Assign(assignment) => Some((
-                    assignment.id,
-                    (
-                        (!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()),
-                        &assignment.expr,
-                    ),
-                )),
-                _ => None,
-            })
-            .collect();
+        {
+            for command in body {
+                let SecCommand::Assign(assignment) = command else {
+                    continue;
+                };
+                let value = (
+                    (!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()),
+                    &assignment.expr,
+                );
+                if body_assignments.insert(assignment.id, value).is_some() {
+                    return Err(bald_error::internal(format!(
+                        "internal error: script assignment ID {:?} occurs twice",
+                        assignment.id
+                    )));
+                }
+            }
+        }
         Ok(Self {
             regions: evaluate_memory_regions(sections, inputs.layout.page)?,
             body_assignments,
@@ -107,7 +194,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         for event in events {
             self.handle_event(event)?;
         }
-        Ok(self.finish())
+        self.finish()
     }
 
     fn handle_event(&mut self, event: Event) -> Result<()> {
@@ -357,7 +444,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 section_address,
                 self.placements,
                 Some(&mut set_dot),
-            );
+            )?;
         }
         if let Some(message) = eval_error {
             bail!("linker script: {message}");
@@ -518,7 +605,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
     }
 
-    fn finish(self) -> PassResult {
+    fn finish(self) -> Result<PassResult> {
         let replayed = replay::collect(self.replay, self.outsecs, self.commons_base);
         let spent = self
             .regions
@@ -531,7 +618,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             })
             .collect();
         if !self.inputs.assign_addresses {
-            return PassResult {
+            return Ok(PassResult {
                 segments: Vec::new(),
                 file_offset: 0,
                 image_end: 0,
@@ -540,7 +627,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 replayed,
                 regions: spent,
                 assertion_failures: self.assertion_failures.into_inner(),
-            };
+            });
         }
         let (segments, offset, image_end) = segments::layout(
             self.outsecs,
@@ -548,7 +635,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.inputs.headers_size,
             self.inputs.layout.base,
             self.inputs.layout.page,
-        );
+        )?;
         let relro = match (self.data_segment.get(), self.relro_end.get()) {
             (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
                 start,
@@ -557,7 +644,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }),
             _ => None,
         };
-        PassResult {
+        Ok(PassResult {
             segments,
             file_offset: offset,
             image_end,
@@ -566,7 +653,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             replayed,
             regions: spent,
             assertion_failures: self.assertion_failures.into_inner(),
-        }
+        })
     }
 }
 

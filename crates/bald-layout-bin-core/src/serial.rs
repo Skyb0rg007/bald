@@ -228,7 +228,7 @@ pub(super) fn bin<'link>(
             }) = script_place
             {
                 name = into;
-                rank = ContribRank::named(r);
+                rank = ContribRank::named(r)?;
             }
             let init_name = output_name_from(obj.name, in_name);
             if init_name == b".init_array" || init_name == b".fini_array" {

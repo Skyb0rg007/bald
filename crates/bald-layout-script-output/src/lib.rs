@@ -196,15 +196,35 @@ pub fn data_writes(
         if let Command::Output(os) = cmd {
             for c in &os.body {
                 if let SecCommand::Data(d) = c {
-                    by_id.insert(d.id, d);
+                    if by_id.insert(d.id, d).is_some() {
+                        return Err(bald_error::internal(format!(
+                            "internal error: linker-script data-command ID {:?} occurs twice",
+                            d.id
+                        )));
+                    }
                 }
             }
         }
     }
     let mut out = Vec::with_capacity(sites.len());
     for site in sites {
-        let Some(d) = by_id.get(&site.command) else {
-            continue;
+        let d = by_id.get(&site.command).ok_or_else(|| {
+            bald_error::internal(format!(
+                "internal error: script data site references missing command {:?}",
+                site.command
+            ))
+        })?;
+        let section_index = site.section.index();
+        let section = outsecs.get(section_index).ok_or_else(|| {
+            bald_error::internal(format!(
+                "internal error: script data site names missing output section {section_index}"
+            ))
+        })?;
+        if !matches!(site.size, 1 | 2 | 4 | 8) {
+            return Err(bald_error::internal(format!(
+                "internal error: script data site has unsupported width {}",
+                site.size
+            )));
         };
         let env = LayoutEnv {
             sc,
@@ -212,7 +232,9 @@ pub fn data_writes(
             // Addresses are final here, so a false ASSERT is fatal on the
             // spot.
             asserts: None,
-            dot: outsecs[site.section.index()].addr + site.offset,
+            dot: section.addr.checked_add(site.offset).ok_or_else(|| {
+                bald_error::internal("internal error: script data-site address overflows")
+            })?,
             syms,
             outsecs,
             placed: &placed,

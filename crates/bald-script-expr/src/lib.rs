@@ -209,7 +209,10 @@ fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, String> {
                 Some(v) => eval_inner(v, env)?,
                 None => env.dot(),
             };
-            if a != 0 && !a.is_power_of_two() {
+            if a == 0 {
+                return Ok(v);
+            }
+            if !a.is_power_of_two() {
                 return Err(format!("ALIGN({a}): alignment is not a power of two"));
             }
             align_up(v, a)
