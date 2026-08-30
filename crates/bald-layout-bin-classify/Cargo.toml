@@ -18,3 +18,4 @@ bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-script-sections = { path = "../bald-script-sections" }
+bald-performance-policy = { path = "../bald-performance-policy" }

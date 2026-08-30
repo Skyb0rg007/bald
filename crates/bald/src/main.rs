@@ -231,8 +231,8 @@ fn main() {
     // Above the cutoff the check's parallel stat sweep is worth far more
     // than the pool costs — 2000 inputs measure 0.67 ms parallel against
     // 2.34 ms serial.
-    const POOL_BEFORE_CHECK: usize = 48;
-    let defer_pool = parsed.common.inputs.len() < POOL_BEFORE_CHECK;
+    let defer_pool = bald_performance_policy::fast_relink::PRODUCTION
+        .defer_pool_before_check(parsed.common.inputs.len());
     // ELF links with no explicit width may select the automatic two-stage
     // route. Mach-O and COFF retain their established single pool.
     // Detect once and carry the answer through policy selection and backend

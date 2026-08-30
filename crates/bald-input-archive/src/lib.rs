@@ -14,8 +14,6 @@ use std::path::Path;
 
 pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
 pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
-pub const TINY_MEMBER_BYTES: usize = 2 * 1024;
-
 /// A member's display name and raw contents. LinkStorage retains the name so
 /// every downstream structure
 /// carries a two-word borrow instead of an owned String.
@@ -169,19 +167,19 @@ pub fn parse_archive_with_stats<'link>(
 
     // Small archives are not worth a fan-out; a thin one is worth it sooner
     // because every member costs an open and an mmap.
-    let cutoff = if thin { 8 } else { 64 };
-    let members: Vec<Member<'link>> = if spans.len() >= cutoff {
-        use rayon::prelude::*;
-        if !thin
-            && rayon::current_num_threads() > 32
-            && data.len() / spans.len() <= TINY_MEMBER_BYTES
-        {
+    use bald_performance_policy::extraction::ArchiveParseRoute;
+    let members: Vec<Member<'link>> = match bald_performance_policy::extraction::PRODUCTION
+        .archive_parse(thin, spans.len(), data.len(), rayon::current_num_threads)
+    {
+        ArchiveParseRoute::ParallelCoarse => {
+            use rayon::prelude::*;
             bald_input_storage::par_collect_ok(spans.par_iter().with_min_len(8).map(one))?
-        } else {
+        }
+        ArchiveParseRoute::Parallel => {
+            use rayon::prelude::*;
             bald_input_storage::par_collect_ok(spans.par_iter().map(one))?
         }
-    } else {
-        spans.iter().map(one).collect::<Result<_>>()?
+        ArchiveParseRoute::Serial => spans.iter().map(one).collect::<Result<_>>()?,
     };
     let member_bytes = if thin {
         members.iter().fold(0u64, |bytes, member| {

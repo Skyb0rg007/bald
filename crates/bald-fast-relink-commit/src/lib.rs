@@ -45,8 +45,7 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     // but its setup is slower than a handful of pwrites. Keep the established
     // small-batch loop intact; the paired crossover sweep starts the mapped
     // route at 64 patched files.
-    const MMAP_COMMIT_FILES: usize = 64;
-    if plan.output.files.len() >= MMAP_COMMIT_FILES
+    if bald_performance_policy::fast_relink::PRODUCTION.mapped_commit(plan.output.files.len())
         && commit_patch_mapped(cache, plan, cache_path, out)
     {
         return;

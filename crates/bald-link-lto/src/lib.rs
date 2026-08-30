@@ -322,14 +322,15 @@ fn integrate_generated<'link>(
             parse_object(storage, name, data)?
         }))
     };
-    let generated: Vec<RawInput<'link>> = if objects.len() >= 4 {
-        objects
-            .par_iter()
-            .map(parse_generated)
-            .collect::<Result<_>>()?
-    } else {
-        objects.iter().map(parse_generated).collect::<Result<_>>()?
-    };
+    let generated: Vec<RawInput<'link>> =
+        if bald_performance_policy::lto::PRODUCTION.parse_generated_in_parallel(objects.len()) {
+            objects
+                .par_iter()
+                .map(parse_generated)
+                .collect::<Result<_>>()?
+        } else {
+            objects.iter().map(parse_generated).collect::<Result<_>>()?
+        };
     kept.extend(generated);
     // A relocatable link produces an object, not a program; plugin
     // pass-through libraries have nothing valid to contribute under -r.

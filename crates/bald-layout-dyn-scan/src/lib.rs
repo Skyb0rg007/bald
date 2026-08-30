@@ -159,7 +159,9 @@ pub fn scan_prepare(
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
             };
-            exports = if resolution.globals.len() >= 4_096 {
+            exports = if bald_performance_policy::symbols::PRODUCTION
+                .parallel_export_scan(resolution.globals.len())
+            {
                 resolution
                     .globals
                     .par_iter()
@@ -202,7 +204,9 @@ pub fn scan_prepare(
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
-            let classified: Vec<_> = if resolution.globals.len() >= 4_096 {
+            let classified: Vec<_> = if bald_performance_policy::symbols::PRODUCTION
+                .parallel_export_scan(resolution.globals.len())
+            {
                 resolution
                     .globals
                     .par_iter()
@@ -425,11 +429,12 @@ pub fn scan_prepare(
             }
             !symbolic_all
         };
-        let indices: Vec<GlobalId> = if exports.len() >= 4_096 {
-            exports.par_iter().copied().filter(classify).collect()
-        } else {
-            exports.iter().copied().filter(classify).collect()
-        };
+        let indices: Vec<GlobalId> =
+            if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
+                exports.par_iter().copied().filter(classify).collect()
+            } else {
+                exports.iter().copied().filter(classify).collect()
+            };
         GlobalSet::from_indices(indices, resolution.globals.len())
     } else {
         GlobalSet::default()

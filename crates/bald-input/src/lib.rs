@@ -552,15 +552,12 @@ fn expand_archive<'link>(
         members,
         member_bytes,
     } = archive::parse_archive_with_stats(input_context, path, data, thin)?;
-    let min_len = if !thin
-        && !members.is_empty()
-        && rayon::current_num_threads() > 32
-        && data.len() / members.len() <= archive::TINY_MEMBER_BYTES
-    {
-        256
-    } else {
-        32
-    };
+    let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
+        thin,
+        members.len(),
+        data.len(),
+        rayon::current_num_threads,
+    );
     let rust_rlib = path.ends_with(".rlib");
     members
         .into_par_iter()

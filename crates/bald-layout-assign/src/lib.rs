@@ -739,7 +739,8 @@ pub fn assign_addresses<'link>(
     // definitions prove they cannot need.
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins
-        && resolution.globals.len() >= 262_144
+        && bald_performance_policy::symbols::PRODUCTION
+            .fast_global_records(resolution.globals.len())
         && deletions.is_empty();
     let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {

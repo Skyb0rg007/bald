@@ -17,9 +17,9 @@ use bald_input_storage::{
 };
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::{
-    FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS,
-    LARGE_MERGE_SHARDS_MIN_BYTES, LargeScan, MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
-    ScanSec, ScannedSections, ScannedSectionsAny, shard_of,
+    FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LargeScan,
+    MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
+    ScannedSectionsAny, shard_of,
 };
 use bald_layout_bin_names::{is_placed, name_irrelevant_type, output_name};
 use bald_parallel_write::assume_init_prefix;
@@ -578,9 +578,8 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     // debug link with tens of MiB of mostly-unique strings must not acquire a
     // second whole-content pass. Hash equality is only routing; bytes and
     // fragment grammar are checked before an alias is accepted.
-    const WHOLE_DEDUP_MIN_SECTIONS: usize = 2048;
-    const WHOLE_DEDUP_BYTE_BUDGET: u64 = 1 << 20;
-    let enough_sections = merge_inputs.len() >= WHOLE_DEDUP_MIN_SECTIONS;
+    let enough_sections =
+        bald_performance_policy::merge::PRODUCTION.whole_dedup_candidate(merge_inputs.len());
     let total_bytes: u64 = if enough_sections {
         merge_inputs
             .iter()
@@ -591,7 +590,8 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     } else {
         0
     };
-    let whole_enabled = enough_sections && total_bytes <= WHOLE_DEDUP_BYTE_BUDGET;
+    let whole_enabled =
+        bald_performance_policy::merge::PRODUCTION.whole_dedup(merge_inputs.len(), total_bytes);
     if !whole_enabled {
         let sections = par_collect_ok(merge_inputs.par_iter().map(|&section| {
             scan_merge_section_obj::<SHARDS, OFFSETS>(
@@ -713,7 +713,7 @@ fn scan_merge_sections_large_pipelined<'link>(
         .iter()
         .map(|&section| files[section.file().index()].sections[section.section().index()].sh_size)
         .sum();
-    if merge_inputs.len() >= 2048 && total_bytes <= (1 << 20) {
+    if bald_performance_policy::merge::PRODUCTION.whole_dedup(merge_inputs.len(), total_bytes) {
         return scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             storage,
             cache_session,
@@ -746,11 +746,11 @@ fn scan_merge_sections_large_pipelined<'link>(
 
 #[inline]
 fn use_large_merge_shards(files: &[FileRef], merge_inputs: &[InputSectionId]) -> bool {
-    merge_inputs
+    let bytes = merge_inputs
         .iter()
         .map(|&section| files[section.file().index()].sections[section.section().index()].sh_size)
-        .sum::<u64>()
-        >= LARGE_MERGE_SHARDS_MIN_BYTES
+        .sum::<u64>();
+    bald_performance_policy::merge::PRODUCTION.large_shards(bytes)
 }
 
 pub fn scan_merge_sections_dispatch<'link>(

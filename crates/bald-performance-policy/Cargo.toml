@@ -1,0 +1,4 @@
+[package]
+name = "bald-performance-policy"
+version.workspace = true
+edition.workspace = true

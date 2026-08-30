@@ -10,3 +10,4 @@ bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-performance-policy = { path = "../bald-performance-policy" }

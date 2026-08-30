@@ -25,6 +25,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-format = { path = "../bald-input-format" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-macho-driver = { path = "../bald-macho-driver" }
 bald-pe-driver = { path = "../bald-pe-driver" }

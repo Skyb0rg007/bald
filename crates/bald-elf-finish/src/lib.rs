@@ -7,10 +7,7 @@ use bald_args_elf::LinkArgs;
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
-use bald_elf_memory::{
-    build_primed_route_pool, early_sparse_prepopulate_mib, late_sparse_prepopulate_mib,
-    live_file_section_bytes,
-};
+use bald_elf_memory::{build_primed_route_pool, live_file_section_bytes};
 use bald_elf_post::post_process_debug;
 use bald_elf_reports::write_symbol_counts;
 use bald_input_load::InputContext;
@@ -56,8 +53,8 @@ pub fn finish_link_expanded<'link>(
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
         && !args.common.output.exists()
-        && files.len() >= 256
-        && total_file_bytes >= 96 << 20;
+        && bald_performance_policy::memory::PRODUCTION
+            .sparse_prepopulate_candidate(files.len(), total_file_bytes);
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
@@ -114,7 +111,12 @@ pub fn finish_link_expanded<'link>(
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
-        early_sparse_prepopulate_mib(exact_early_liveness, files.len(), total_file_bytes, live)
+        bald_performance_policy::memory::PRODUCTION.early_sparse_prepopulate_mib(
+            exact_early_liveness,
+            files.len(),
+            total_file_bytes,
+            live,
+        )
     });
     let mut early_sparse_prepopulate = if let Some(mib) = early_sparse_mib {
         LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
@@ -289,7 +291,13 @@ pub fn finish_link_expanded<'link>(
         0
     };
     let sparse_mib = price_sparse
-        .then(|| late_sparse_prepopulate_mib(files.len(), total_file_bytes, live_file_bytes))
+        .then(|| {
+            bald_performance_policy::memory::PRODUCTION.late_sparse_prepopulate_mib(
+                files.len(),
+                total_file_bytes,
+                live_file_bytes,
+            )
+        })
         .flatten();
     if layout_prepopulate.is_none()
         && let Some(mib) = sparse_mib
@@ -406,17 +414,10 @@ pub fn finish_link_expanded<'link>(
     timer.phase("compress-debug");
 
     // Phase 4: parallel copy + relocate into the output mmap.
-    let streaming_write = output::streaming_write_route(
+    let write_workers = output::streaming_write_workers(
         layout.image.file_data_end,
         &layout.sections.merge_writes,
         layout_prepopulate.is_some(),
-    );
-    let write_workers = streaming_write.then_some(
-        if layout.image.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
-            32
-        } else {
-            16
-        },
     );
     let write = || {
         output::write(output::WriteRequest {

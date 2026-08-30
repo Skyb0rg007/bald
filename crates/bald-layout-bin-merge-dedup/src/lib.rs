@@ -337,7 +337,6 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }
     let representative_frags: usize = representative_frags_by_name.iter().sum();
-    const LONG_COMPARE_MIN_FRAGS: usize = 8 << 20;
     // Debug-heavy links are usually about 20-30% distinct fragments. A second
     // shape also exists: long Rust names can be mostly unique (Mise: 71%),
     // and starting those tables at 30% forces hashbrown to re-read the name
@@ -363,7 +362,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // its setup. Keep the established libc equality loop for the much more
     // common smaller or mostly-unique shapes.
     #[cfg(target_arch = "x86_64")]
-    let long_compare = representative_frags >= LONG_COMPARE_MIN_FRAGS && !unique_heavy;
+    let long_compare =
+        bald_performance_policy::merge::PRODUCTION.long_compare(representative_frags, unique_heavy);
     #[cfg(not(target_arch = "x86_64"))]
     let long_compare = false;
     let compact_merge_radix = long_compare;

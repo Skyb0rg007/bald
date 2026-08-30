@@ -79,26 +79,6 @@ impl<'a> InputContext<'a> {
     }
 }
 
-/// Files at or below this size are `read` into an arena instead of mmapped.
-/// mmap takes the process-wide mmap_lock in the kernel, so parallel mmaps of
-/// thousands of small objects serialize — and every byte the link later
-/// touches pays a page fault on top. A plain read has neither cost (measured
-/// >2x faster over 2000 small objects, before counting the avoided faults).
-/// > Large files — archives above all — keep mmap: their unused members' pages
-/// > are never faulted in at all, which reading would forfeit.
-/// > Size of the optimistic read when the caller deliberately skipped stat.
-/// > An object that exceeds this probe will be mmapped, so every speculative
-/// > byte is otherwise wasted. This also tells the driver when the sampled
-/// > input shape is large enough to prefer one size lookup over probing.
-pub const SMALL_READ_LIMIT: u64 = 4 * 1024;
-const PROBE: usize = SMALL_READ_LIMIT as usize;
-
-/// Once a file size is already known, objects through this larger limit are
-/// read directly into the arena. There is no abandoned probe in this mode:
-/// it avoids a contended mmap plus later page faults at the cost of copying
-/// only bytes that the parser will consume.
-const KNOWN_READ_LIMIT: usize = 16 * 1024;
-
 /// `mmap_input` plus the file's mtime in nanoseconds, for the warm-relink
 /// cache key. The fstat is on the already-open fd (no path walk) and is
 /// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
@@ -181,29 +161,36 @@ fn mmap_opened<'link>(
     if context.verbose {
         eprintln!("bald: attempt to open {} succeeded", path.display());
     }
+    // Small files are read into the arena instead of mmapped. mmap takes the
+    // process-wide mmap_lock, while a plain read measured over twice as fast
+    // on 2,000 small objects and also avoids later page faults. A known size
+    // permits a larger read because no failed probe has to be abandoned.
     let staged = match known_len {
         // Passing a known length to MmapOptions below suppresses its fstat;
         // below the cutoff it also turns the old probe+EOF read into one
         // exact read.
-        Some(len) if len <= KNOWN_READ_LIMIT => (|| -> std::io::Result<Option<&'link [u8]>> {
-            let buf = arena_alloc(context.storage(), len);
-            let n = read_full(file, buf)?;
-            if n != len {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "input changed size while being read",
-                ));
-            }
-            Ok(Some(arena_shrink_last(context.storage(), buf, n, n)))
-        })(),
+        Some(len) if bald_performance_policy::input::PRODUCTION.read_known_length(len) => {
+            (|| -> std::io::Result<Option<&'link [u8]>> {
+                let buf = arena_alloc(context.storage(), len);
+                let n = read_full(file, buf)?;
+                if n != len {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "input changed size while being read",
+                    ));
+                }
+                Ok(Some(arena_shrink_last(context.storage(), buf, n, n)))
+            })()
+        }
         Some(_) => Ok(None),
         // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
         // read is abandoned: rewinding it would have to zero the bytes pread
         // just dirtied before the arena can safely reuse them.
         None => (|| -> std::io::Result<Option<&'link [u8]>> {
-            let buf = arena_alloc(context.storage(), PROBE + 1);
+            let probe = bald_performance_policy::input::PRODUCTION.optimistic_read_bytes();
+            let buf = arena_alloc(context.storage(), probe + 1);
             let n = read_full(file, buf)?;
-            if n <= PROBE {
+            if n <= probe {
                 return Ok(Some(arena_shrink_last(context.storage(), buf, n, n)));
             }
             Ok(None)

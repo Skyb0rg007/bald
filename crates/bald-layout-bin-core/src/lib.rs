@@ -8,7 +8,6 @@ use bald_input_storage::LinkStorage;
 
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::PreClass;
-use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
 use bald_layout_types::Deletions;
@@ -43,7 +42,7 @@ pub fn bin_core<'link>(
     prescanned: Option<Prescanned<'link>>,
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
-    let parallel = total_sections >= PARALLEL_BIN_SECTION_CUTOFF;
+    let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
     if !opts.relocatable && parallel && opts.unique.is_none() {
         parallel::bin(
             storage, cache, files, discarded, opts, deletions, pre, prescanned,

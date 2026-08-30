@@ -31,14 +31,8 @@ use bald_output_patch::{digest_chunk_scalar, digest_partials_from};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
+use bald_performance_policy::output::PRODUCTION as OUTPUT_POLICY;
 use bald_resolve_types::Resolution;
-
-/// Fresh, preallocated outputs above this size use the streaming write route
-/// regardless of their retained merge shape.
-const STREAM_WRITE_MIN_BYTES: u64 = 256 << 20;
-const MID_STREAM_WRITE_MIN_BYTES: u64 = 128 << 20;
-const MID_STREAM_MERGE_MIN_BYTES: u64 = 60 << 20;
-pub const GIANT_WRITE_MIN_BYTES: u64 = 1 << 30;
 
 fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
     ElfHeaderLayout {
@@ -92,23 +86,23 @@ fn retained_merge_output_bytes(groups: &[MergeWriteGroup]) -> u64 {
     })
 }
 
-#[inline]
-fn streaming_write_shape(file_data_bytes: u64, merge_bytes: u64) -> bool {
-    file_data_bytes >= STREAM_WRITE_MIN_BYTES
-        || (file_data_bytes >= MID_STREAM_WRITE_MIN_BYTES
-            && merge_bytes >= MID_STREAM_MERGE_MIN_BYTES)
-}
-
 /// Whether the finished layout has enough output-ordered copy and merge work
 /// to repay a dedicated streaming write pool.
-pub fn streaming_write_route(
+pub fn streaming_write_workers(
     file_data_end: u64,
     merge_writes: &[MergeWriteGroup],
     prepared_output: bool,
-) -> bool {
+) -> Option<usize> {
     cfg!(target_os = "linux")
-        && prepared_output
-        && streaming_write_shape(file_data_end, retained_merge_output_bytes(merge_writes))
+        .then(|| {
+            OUTPUT_POLICY.streaming_write(
+                prepared_output,
+                file_data_end,
+                retained_merge_output_bytes(merge_writes),
+            )
+        })
+        .flatten()
+        .map(|route| route.workers)
 }
 
 /// Rewrite the finished ELF as the raw loadable image: every allocated
@@ -619,7 +613,11 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
 
 fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
     #[cfg(target_os = "linux")]
-    if _out.len() >= 8 << 20 && rayon::current_num_threads() >= 8 && !_streaming_write {
+    if OUTPUT_POLICY.parallel_page_discard(
+        _out.len(),
+        rayon::current_num_threads(),
+        _streaming_write,
+    ) {
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if page > 0 {
             let page = page as usize;
@@ -661,15 +659,18 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         prepared_output,
     } = request;
     let retained_merge_bytes = retained_merge_output_bytes(&layout.sections.merge_writes);
-    let streaming_write = cfg!(target_os = "linux")
-        && prepared_output.is_some()
-        && streaming_write_shape(layout.image.file_data_end, retained_merge_bytes);
-    let giant_write = streaming_write && layout.image.file_data_end >= GIANT_WRITE_MIN_BYTES;
-    // Moderate outputs need enough pieces to expose skew between output
-    // sections. Giant links already produce hundreds of pieces at 8 MiB;
-    // making them smaller only adds scheduling and page-cache contention.
-    let ordered_chunk_bytes =
-        streaming_write.then_some(if giant_write { 8 << 20 } else { 4 << 20 });
+    let streaming_route = cfg!(target_os = "linux")
+        .then(|| {
+            OUTPUT_POLICY.streaming_write(
+                prepared_output.is_some(),
+                layout.image.file_data_end,
+                retained_merge_bytes,
+            )
+        })
+        .flatten();
+    let streaming_write = streaming_route.is_some();
+    let ordered_chunk_bytes = streaming_route.map(|route| route.ordered_chunk_bytes);
+    let giant_write = streaming_route.is_some_and(|route| route.giant);
     let SectionNames {
         bytes: shstrtab,
         offsets: name_offsets,
@@ -978,14 +979,6 @@ mod tests {
         drop(std::fs::remove_file(output));
         drop(std::fs::remove_file(peer));
         drop(std::fs::remove_dir(dir));
-    }
-
-    #[test]
-    fn streaming_write_shape_routes_by_size_and_merge_work() {
-        assert!(streaming_write_shape(256 << 20, 0));
-        assert!(streaming_write_shape(128 << 20, 60 << 20));
-        assert!(!streaming_write_shape((128 << 20) - 1, 60 << 20));
-        assert!(!streaming_write_shape(128 << 20, (60 << 20) - 1));
     }
 
     #[test]

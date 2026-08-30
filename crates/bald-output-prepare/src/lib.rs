@@ -231,9 +231,11 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         .is_some_and(|map| map.len() >= mapped_len);
 
     #[cfg(target_os = "linux")]
-    const LATE_FALLOCATE_MIN_BYTES: u64 = 128 << 20;
-    #[cfg(target_os = "linux")]
-    if !reused && !prepared_covers_output && total_size >= LATE_FALLOCATE_MIN_BYTES {
+    if bald_performance_policy::output::PRODUCTION.late_fallocate(
+        reused,
+        prepared_covers_output,
+        total_size,
+    ) {
         let allocation_len = libc::off_t::try_from(total_size)
             .context("output file exceeds the platform file-offset limit")?;
         unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, allocation_len) };

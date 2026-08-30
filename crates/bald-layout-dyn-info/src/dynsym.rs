@@ -70,7 +70,8 @@ pub(super) fn build(
         .collect();
     // Large export tables cache hashes and build their multi-MiB dynstr in
     // parallel. Ordinary tables retain the simpler serial path.
-    let cached_hashes = inputs.copies.len() + inputs.exports.len() >= 4_096;
+    let cached_hashes = bald_performance_policy::symbols::PRODUCTION
+        .cache_dynsym_hashes(inputs.copies.len(), inputs.exports.len());
     let mut symbols = BuiltSymbols {
         dynsyms: Vec::new(),
         hashes: Vec::new(),

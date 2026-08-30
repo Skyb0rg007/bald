@@ -1,0 +1,78 @@
+//! SHF_MERGE and section-binning strategy selection.
+
+#[derive(Clone, Copy)]
+pub struct MergePolicy {
+    large_shards_min_bytes: u64,
+    parallel_bin_min_sections: usize,
+    whole_dedup_min_sections: usize,
+    whole_dedup_max_bytes: u64,
+    long_compare_min_fragments: usize,
+    discovered_write_min_fragments: usize,
+    discovered_write_chunk_fragments: usize,
+}
+
+pub const PRODUCTION: MergePolicy = MergePolicy {
+    large_shards_min_bytes: 8 << 20,
+    parallel_bin_min_sections: 8_192,
+    whole_dedup_min_sections: 2_048,
+    whole_dedup_max_bytes: 1 << 20,
+    long_compare_min_fragments: 8 << 20,
+    discovered_write_min_fragments: 2_048,
+    discovered_write_chunk_fragments: 512,
+};
+
+impl MergePolicy {
+    #[inline]
+    pub fn large_shards(self, bytes: u64) -> bool {
+        bytes >= self.large_shards_min_bytes
+    }
+
+    #[inline]
+    pub fn parallel_bin(self, sections: usize) -> bool {
+        sections >= self.parallel_bin_min_sections
+    }
+
+    #[inline]
+    pub fn whole_dedup(self, sections: usize, bytes: u64) -> bool {
+        sections >= self.whole_dedup_min_sections && bytes <= self.whole_dedup_max_bytes
+    }
+
+    #[inline]
+    pub fn whole_dedup_candidate(self, sections: usize) -> bool {
+        sections >= self.whole_dedup_min_sections
+    }
+
+    #[inline]
+    pub fn long_compare(self, representative_fragments: usize, unique_heavy: bool) -> bool {
+        representative_fragments >= self.long_compare_min_fragments && !unique_heavy
+    }
+
+    #[inline]
+    pub fn discovered_write_chunk(self, fragments: usize) -> Option<usize> {
+        (fragments >= self.discovered_write_min_fragments)
+            .then_some(self.discovered_write_chunk_fragments)
+    }
+
+    #[inline]
+    pub fn direct_fragment_search(self, fragments: usize) -> bool {
+        fragments <= 16
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measured_boundaries_are_stable() {
+        assert!(!PRODUCTION.parallel_bin(8_191));
+        assert!(PRODUCTION.parallel_bin(8_192));
+        assert!(!PRODUCTION.large_shards((8 << 20) - 1));
+        assert!(PRODUCTION.large_shards(8 << 20));
+        assert!(PRODUCTION.whole_dedup(2_048, 1 << 20));
+        assert!(!PRODUCTION.whole_dedup(2_047, 1 << 20));
+        assert!(!PRODUCTION.whole_dedup(2_048, (1 << 20) + 1));
+        assert_eq!(PRODUCTION.discovered_write_chunk(2_047), None);
+        assert_eq!(PRODUCTION.discovered_write_chunk(2_048), Some(512));
+    }
+}

@@ -6,13 +6,7 @@ use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::PatchFile;
 use bald_input_name::MetadataIdentity;
-
-const MAX_REHASH_BYTES: u64 = 64 << 20;
-// A 512-object crossover sweep kept patching ahead through 128 edits and put
-// it behind by 256, so 128 is the measured conservative ceiling.
-const MAX_PATCH_FILES: usize = 128;
-const PATCH_SAMPLE_FILES: usize = 8;
-const PARALLEL_PATCH_FILES: usize = 32;
+use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
 
 #[derive(Default)]
 pub(crate) struct Inspection {
@@ -34,22 +28,18 @@ pub(crate) fn inspect(
     if candidates.is_empty() {
         return Some(Inspection::default());
     }
-    if candidates
-        .iter()
-        .map(|candidate| candidate.check.size)
-        .sum::<u64>()
-        > MAX_REHASH_BYTES
-    {
+    if !FAST_RELINK_POLICY.rehash_budget(
+        candidates
+            .iter()
+            .map(|candidate| candidate.check.size)
+            .sum::<u64>(),
+    ) {
         return None;
     }
-    if positional_rename && candidates.len() > MAX_PATCH_FILES {
-        inspect_bulk_rename(loaded, candidates)
-    } else if file_count >= 64
-        && (PARALLEL_PATCH_FILES..=MAX_PATCH_FILES).contains(&candidates.len())
-    {
-        inspect_parallel(loaded, candidates)
-    } else {
-        inspect_serial(loaded, candidates)
+    match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
+        InspectionRoute::Serial => inspect_serial(loaded, candidates),
+        InspectionRoute::Parallel => inspect_parallel(loaded, candidates),
+        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates),
     }
 }
 
@@ -61,7 +51,11 @@ fn inspect_candidate(
 ) -> Option<Inspected> {
     let check = candidate.check;
     let (data, verified_mtime_ns) = if let Some(observed) = observed {
-        let (data, mtime_ns) = read_stable_patch_candidate(check.path, observed, MAX_REHASH_BYTES)?;
+        let (data, mtime_ns) = read_stable_patch_candidate(
+            check.path,
+            observed,
+            FAST_RELINK_POLICY.max_rehash_bytes(),
+        )?;
         (data, Some(mtime_ns))
     } else {
         let data = match std::fs::read(check.path) {
@@ -96,9 +90,7 @@ fn inspect_serial(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Opti
         // If the sweep found more candidates than the measured patch ceiling,
         // inspect at most eight actual edits before falling back. Timestamp-
         // only rebuilds do not count against that early sample.
-        let can_patch = result.patch_files.len() < MAX_PATCH_FILES
-            && (candidates.len() <= MAX_PATCH_FILES
-                || result.patch_files.len() < PATCH_SAMPLE_FILES);
+        let can_patch = FAST_RELINK_POLICY.can_patch(candidates.len(), result.patch_files.len());
         match inspect_candidate(loaded, candidate, can_patch, None)? {
             Inspected::Repair(repair) => result.repairs.push(repair),
             Inspected::Patch(patch_file) => result.patch_files.push(patch_file),
@@ -111,7 +103,7 @@ fn inspect_parallel(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Op
     // Indexed collection preserves command-line order in the combined patch
     // plan. Option's parallel collector rejects the whole proof on one failure.
     use rayon::prelude::*;
-    let stable_reads = candidates.len() >= 64;
+    let stable_reads = FAST_RELINK_POLICY.stable_reads(candidates.len());
     let inspected: Option<Vec<Inspected>> = candidates
         .par_iter()
         .map(|candidate| {
@@ -146,8 +138,11 @@ fn inspect_bulk_rename(
         .map(|(index, candidate)| {
             let check = candidate.check;
             let (data, verified_mtime_ns) = if let Some(observed) = candidate.observed {
-                let (data, mtime_ns) =
-                    read_stable_patch_candidate(check.path, observed, MAX_REHASH_BYTES)?;
+                let (data, mtime_ns) = read_stable_patch_candidate(
+                    check.path,
+                    observed,
+                    FAST_RELINK_POLICY.max_rehash_bytes(),
+                )?;
                 (data, Some(mtime_ns))
             } else {
                 (std::fs::read(check.path).ok()?, None)
@@ -183,7 +178,7 @@ fn inspect_bulk_rename(
             }
         }
     }
-    if changed.len() > MAX_PATCH_FILES {
+    if !FAST_RELINK_POLICY.patch_count_supported(changed.len()) {
         return None;
     }
     let built: Option<Vec<PatchFile>> = changed

@@ -16,6 +16,7 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true

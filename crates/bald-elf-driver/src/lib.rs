@@ -7,17 +7,9 @@ use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::{PreparedLink, TwoStagePlan};
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
-use bald_elf_estimate::{
-    SMALL_DYNAMIC_MAX_DIRECT_BYTES, archive_rescue_estimate, is_small_dynamic_link,
-};
+use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
 use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
-#[cfg(test)]
-use bald_elf_memory::{
-    compact_archive_prepopulate_mib, compact_gc_prepopulate_mib, early_sparse_prepopulate_mib,
-    late_sparse_prepopulate_mib, layout_prepopulate_input_bytes, layout_prepopulate_mib,
-    layout_prepopulate_mib_for_shape, moderate_gc_prepopulate_mib_for_shape,
-};
 use bald_elf_reports::ExtractionReports;
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
@@ -29,6 +21,10 @@ use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
 use bald_link_lto as lto;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
+#[cfg(test)]
+use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
+#[cfg(test)]
+use bald_performance_policy::memory::PRODUCTION as MEMORY_POLICY;
 use bald_pool as pool;
 use bald_pool_policy::AutomaticRoute;
 use bald_process_lifetime::ProcessLifetime;
@@ -765,16 +761,14 @@ fn prepare_link_expanded<'link>(
     // table through the fixpoint and materialize only selected members. The
     // route is deliberately narrow: below this size the ordinary conversion
     // is cheap, while LTO units need the plugin/fallback materialization path.
-    const DIRECT_RAW_EXTRACTION_MEMBERS: usize = 8_192;
     let raw_members = raw
         .iter()
         .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))
         .count();
-    if raw_members >= DIRECT_RAW_EXTRACTION_MEMBERS
-        && !raw
-            .iter()
-            .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
-    {
+    let has_lto = raw
+        .iter()
+        .any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
+    if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
         return bald_elf_archive_prepare::prepare_raw(
             input_context.storage(),

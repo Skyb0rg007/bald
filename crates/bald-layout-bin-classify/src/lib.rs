@@ -9,7 +9,6 @@ use bald_input_storage::{
     par_collect_ok,
 };
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
-use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     incremental_pad_eligible, incremental_slot, is_placed, name_irrelevant_type, output_name_from,
@@ -277,7 +276,7 @@ pub fn classify_all<'link>(
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
-    if total_sections < PARALLEL_BIN_SECTION_CUTOFF {
+    if !bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections) {
         return Ok(None);
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {

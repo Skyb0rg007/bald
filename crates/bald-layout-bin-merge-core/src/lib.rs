@@ -22,9 +22,6 @@ pub const SMALL_MERGE_OFFSETS: usize = SMALL_MERGE_SHARDS + 1;
 // power-of-two hash partitioning. Smaller links avoid the extra scan setup.
 pub const LARGE_MERGE_SHARDS: usize = 32;
 pub const LARGE_MERGE_OFFSETS: usize = LARGE_MERGE_SHARDS + 1;
-pub const LARGE_MERGE_SHARDS_MIN_BYTES: u64 = 8 << 20;
-pub const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
-
 /// Index of one fragment within an input merge section.
 #[repr(transparent)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

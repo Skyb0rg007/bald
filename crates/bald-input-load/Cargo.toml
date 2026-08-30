@@ -10,4 +10,5 @@ memmap2.workspace = true
 rustc-hash.workspace = true
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-storage = { path = "../bald-input-storage" }

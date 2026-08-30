@@ -1,4 +1,5 @@
 use bald_args_common::{Input, InputKind};
+use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 
 /// Rough total size of the link's inputs, for sizing the worker pool, or
@@ -17,30 +18,21 @@ pub struct InputEstimate {
     pub small_dynamic_link: bool,
 }
 
-const SMALL_DYNAMIC_MAX_INPUTS: usize = 96;
-const SMALL_DYNAMIC_MIN_DIRECT_FILES: usize = 8;
-const SMALL_DYNAMIC_MIN_LIBRARIES: usize = 4;
-pub const SMALL_DYNAMIC_MAX_DIRECT_BYTES: u64 = 4 << 20;
-
 pub fn is_small_dynamic_link(
     inputs: usize,
     direct_files: usize,
     dynamic_libraries: usize,
     direct_file_bytes: u64,
 ) -> bool {
-    inputs <= SMALL_DYNAMIC_MAX_INPUTS
-        && direct_files >= SMALL_DYNAMIC_MIN_DIRECT_FILES
-        && dynamic_libraries >= SMALL_DYNAMIC_MIN_LIBRARIES
-        && direct_file_bytes < SMALL_DYNAMIC_MAX_DIRECT_BYTES
+    ESTIMATE_POLICY.small_dynamic_link(inputs, direct_files, dynamic_libraries, direct_file_bytes)
 }
 
 pub fn input_size_estimate(input: &Input) -> u64 {
-    const LIB_NOMINAL: u64 = 2 << 20;
     match &input.kind {
         InputKind::File(path) => std::fs::metadata(path.as_ref())
             .map(|metadata| metadata.len())
-            .unwrap_or(LIB_NOMINAL),
-        InputKind::Lib(_) | InputKind::Framework(_) => LIB_NOMINAL,
+            .unwrap_or_else(|_| ESTIMATE_POLICY.nominal_library_bytes()),
+        InputKind::Lib(_) | InputKind::Framework(_) => ESTIMATE_POLICY.nominal_library_bytes(),
     }
 }
 
@@ -52,17 +44,12 @@ pub fn archive_rescue_estimate(
     head_inputs: usize,
     mut price_input: impl FnMut(usize) -> u64,
 ) -> Option<u64> {
-    const ENDPOINT_INPUTS: usize = 32;
-    const MIN_HEAD_MEAN_BYTES: u64 = 32 << 10;
-
     // The rescue sits behind the complete production table. In particular,
     // it must not turn the measured moderate 4 -> 8 band into 4 -> 12.
     if POOL_POLICY.declines_archive_rescue(bald_pool_policy::Workload {
         command_inputs: inputs,
         estimated_bytes: Some(current_bytes),
-    }) || inputs < 16
-        || head_inputs == 0
-        || head_bytes < (head_inputs as u64).saturating_mul(MIN_HEAD_MEAN_BYTES)
+    }) || !ESTIMATE_POLICY.archive_rescue_candidate(inputs, head_bytes, head_inputs)
     {
         return None;
     }
@@ -70,10 +57,11 @@ pub fn archive_rescue_estimate(
     // At 64 inputs or fewer the first and last 32 cover the whole command;
     // use the already-priced raw total so overlapping inputs are not counted
     // twice. Longer commands need at most 32 additional tail metadata probes.
-    let endpoint_bytes = if inputs <= 2 * ENDPOINT_INPUTS {
+    let endpoint_inputs = ESTIMATE_POLICY.endpoint_inputs();
+    let endpoint_bytes = if ESTIMATE_POLICY.endpoints_cover_command(inputs) {
         prefix_raw_bytes
     } else {
-        (inputs - ENDPOINT_INPUTS..inputs).fold(head_bytes, |total, index| {
+        (inputs - endpoint_inputs..inputs).fold(head_bytes, |total, index| {
             total.saturating_add(price_input(index))
         })
     };
@@ -107,8 +95,6 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     // inputs first. Only many-small-inputs links reach the cap, and they pay
     // roughly a microsecond per stat — against a pool decision worth
     // milliseconds — on inodes `expand_inputs` is about to open anyway.
-    const MAX_STATS: usize = 64;
-    const ENDPOINT_INPUTS: usize = 32;
     let two_direct_files = inputs.len() == 2
         && matches!(inputs[0].kind, InputKind::File(_))
         && matches!(inputs[1].kind, InputKind::File(_));
@@ -142,12 +128,12 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         let bytes = input_size_estimate(input);
         if matches!(input.kind, InputKind::File(_)) {
             direct_file_bytes = direct_file_bytes.saturating_add(bytes);
-            if direct_file_bytes >= SMALL_DYNAMIC_MAX_DIRECT_BYTES {
+            if !ESTIMATE_POLICY.small_dynamic_direct_bytes(direct_file_bytes) {
                 small_dynamic_link = false;
             }
         }
         total = total.saturating_add(bytes);
-        if priced < ENDPOINT_INPUTS {
+        if priced < ESTIMATE_POLICY.endpoint_inputs() {
             head_bytes = head_bytes.saturating_add(bytes);
         }
         priced += 1;
@@ -156,19 +142,21 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         if POOL_POLICY.is_byte_large(total) && !small_dynamic_link {
             return InputEstimate {
                 bytes: Some(total),
-                prefer_known_len: total > priced as u64 * bald_input_load::SMALL_READ_LIMIT,
+                prefer_known_len: bald_performance_policy::input::PRODUCTION
+                    .prefer_known_lengths(total, priced),
                 two_direct_files,
                 small_dynamic_link: false,
             };
         }
-        if priced == MAX_STATS && !small_dynamic_link {
+        if priced == ESTIMATE_POLICY.max_stats() && !small_dynamic_link {
             break;
         }
     }
     // Stopped at the cap without deciding: scale the sample to the whole list
     // rather than report a total that is missing most of the inputs.
     let prefix_raw_bytes = total;
-    let prefer_known_len = priced > 0 && total > priced as u64 * bald_input_load::SMALL_READ_LIMIT;
+    let prefer_known_len =
+        bald_performance_policy::input::PRODUCTION.prefer_known_lengths(total, priced);
     if priced > 0 && priced < inputs.len() {
         total = total / priced as u64 * inputs.len() as u64;
     }
@@ -178,7 +166,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
             total,
             prefix_raw_bytes,
             head_bytes,
-            priced.min(ENDPOINT_INPUTS),
+            priced.min(ESTIMATE_POLICY.endpoint_inputs()),
             |index| input_size_estimate(&inputs[index]),
         )
     {

@@ -18,8 +18,6 @@ use rayon::prelude::*;
 use crate::digest::{hash_and_discard_chunks, hash_missing_chunks};
 use crate::{CopyRequest, EarlyDigest};
 
-const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
-
 /// Capability produced after the copy preflight has proved that every
 /// layout-derived range fits the mapped output. It is used only to construct
 /// native ranges for fresh jobs and merge writes that are intentionally not
@@ -629,11 +627,13 @@ fn should_overlap_merge(
         .iter()
         .map(|group| group.writes().len())
         .sum::<usize>();
-    let large = !mode.reused
-        && mode.prepared_covers_output
-        && mode.retained_merge_bytes >= MERGE_OVERLAP_MIN_BYTES;
-    let fragmented = !mode.reused && output_len <= 64 << 20 && retained_writes >= 100_000;
-    large || fragmented
+    bald_performance_policy::output::PRODUCTION.overlap_merge(
+        mode.reused,
+        mode.prepared_covers_output,
+        mode.retained_merge_bytes,
+        output_len,
+        retained_writes,
+    )
 }
 
 fn run_fresh(
@@ -694,7 +694,8 @@ fn run_fresh(
                 cache::record_jobs(cache_ref, object.cache_record, file_jobs);
             }
         };
-        let heavy = (writer.files.len() >= 64)
+        let heavy = bald_performance_policy::output::PRODUCTION
+            .consider_heavy_copy_file(writer.files.len())
             .then(|| {
                 writer
                     .files
@@ -703,7 +704,9 @@ fn run_fresh(
                     .max_by_key(|(_, object)| object.data.len())
                     .expect("nonempty input set")
             })
-            .filter(|(_, object)| object.data.len() >= 2 << 20);
+            .filter(|(_, object)| {
+                bald_performance_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
+            });
         if let Some((heavy_index, &heavy_object)) = heavy {
             let (before, from_heavy) = writer.files.split_at(heavy_index);
             let after = &from_heavy[1..];

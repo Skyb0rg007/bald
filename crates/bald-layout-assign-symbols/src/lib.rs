@@ -176,7 +176,7 @@ pub fn section_sym_value(
         // A named symbol can point inside a tiny merge section. A direct walk
         // is cheaper than allocating a radix solely to choose between one or
         // a handful of fragments.
-        if fm.fragments().len() <= 16
+        if bald_performance_policy::merge::PRODUCTION.direct_fragment_search(fm.fragments().len())
             && let Some(f) = fm
                 .fragments()
                 .iter()

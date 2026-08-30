@@ -46,6 +46,7 @@ dependencies = [
  "bald-macho-driver",
  "bald-output-io",
  "bald-pe-driver",
+ "bald-performance-policy",
  "bald-pool",
  "bald-process-lifetime",
  "bald-reproduce",
@@ -379,6 +380,7 @@ dependencies = [
  "bald-link-lto",
  "bald-output-io",
  "bald-output-rel",
+ "bald-performance-policy",
  "bald-pool",
  "bald-pool-policy",
  "bald-process-lifetime",
@@ -434,6 +436,7 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-input-load",
+ "bald-performance-policy",
  "bald-pool-policy",
 ]
 
@@ -475,6 +478,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-io",
  "bald-output-rel",
+ "bald-performance-policy",
  "bald-process-lifetime",
  "bald-reloc",
  "bald-resolve-comdat",
@@ -510,6 +514,7 @@ dependencies = [
  "bald-elf-estimate",
  "bald-input-types",
  "bald-output-io",
+ "bald-performance-policy",
  "bald-pool-policy",
  "rayon",
 ]
@@ -574,6 +579,7 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-name",
+ "bald-performance-policy",
  "rayon",
  "rustc-hash",
 ]
@@ -587,6 +593,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-performance-policy",
  "memmap2",
 ]
 
@@ -704,6 +711,7 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
+ "bald-performance-policy",
  "bald-script",
  "bald-script-types",
  "bytemuck",
@@ -724,6 +732,7 @@ dependencies = [
  "anyhow",
  "bald-input-load",
  "bald-input-storage",
+ "bald-performance-policy",
  "rayon",
 ]
 
@@ -845,6 +854,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-name",
  "bald-input-storage",
+ "bald-performance-policy",
  "libc",
  "memmap2",
  "rustc-hash",
@@ -997,6 +1007,7 @@ dependencies = [
  "bald-layout-script-order",
  "bald-layout-script-pass",
  "bald-layout-types",
+ "bald-performance-policy",
  "bald-resolve-types",
  "bald-script-sections",
  "rayon",
@@ -1085,6 +1096,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
@@ -1151,6 +1163,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-script-sections",
  "rayon",
 ]
@@ -1175,6 +1188,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-performance-policy",
  "bald-script-sections",
  "bald-version-script",
  "rayon",
@@ -1208,6 +1222,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bytemuck",
  "hashbrown",
  "rayon",
@@ -1248,6 +1263,7 @@ dependencies = [
  "bald-layout-bin-merge-core",
  "bald-layout-bin-names",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bytemuck",
  "hashbrown",
  "rayon",
@@ -1358,6 +1374,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "bald-version-script",
  "rayon",
@@ -1377,6 +1394,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-types",
+ "bald-performance-policy",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
@@ -1549,6 +1567,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-performance-policy",
  "rustc-hash",
 ]
 
@@ -1580,6 +1599,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-lto",
+ "bald-performance-policy",
  "bald-resolve-extract",
  "bald-version-script",
  "rayon",
@@ -1701,6 +1721,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-driver-load",
  "bald-macho-input",
+ "bald-performance-policy",
  "rayon",
  "rustc-hash",
 ]
@@ -2126,6 +2147,7 @@ dependencies = [
  "bald-output-prepare",
  "bald-output-tail",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "bald-version-script",
  "bytemuck",
@@ -2297,6 +2319,7 @@ dependencies = [
  "bald-output-patch",
  "bald-output-synthetic",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "libc",
  "rayon",
@@ -2440,6 +2463,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-io",
  "bald-parallel-write",
+ "bald-performance-policy",
  "libc",
  "memmap2",
  "rayon",
@@ -2666,6 +2690,10 @@ name = "bald-pe-write-types"
 version = "0.1.0"
 
 [[package]]
+name = "bald-performance-policy"
+version = "0.1.0"
+
+[[package]]
 name = "bald-pool"
 version = "0.1.0"
 dependencies = [
@@ -2770,6 +2798,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-performance-policy",
  "bald-resolve-types",
  "hashbrown",
  "rayon",

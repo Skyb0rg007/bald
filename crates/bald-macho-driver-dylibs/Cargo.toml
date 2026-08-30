@@ -11,3 +11,4 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-driver-load = { path = "../bald-macho-driver-load" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-performance-policy = { path = "../bald-performance-policy" }

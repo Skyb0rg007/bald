@@ -68,12 +68,13 @@ pub fn parse(request: DylibRequest<'_>) -> Result<Vec<MachoDylib>> {
 
     // For large stubs, subtract object definitions from their undefined names
     // so the parser sees only imports a dylib could actually satisfy.
-    let resolve_stub_imports = inputs
+    let stub_bytes = inputs
         .iter()
         .filter(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
         .map(|(_, _, _, data)| data.len())
-        .sum::<usize>()
-        >= 512 * 1024;
+        .sum::<usize>();
+    let resolve_stub_imports =
+        bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
     let mut wanted: rustc_hash::FxHashSet<&[u8]> = {
         use rayon::prelude::*;
         let mut undefined = objects

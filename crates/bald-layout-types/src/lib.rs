@@ -783,7 +783,7 @@ impl Default for GlobalSet {
 
 impl GlobalSet {
     pub fn from_indices(indices: Vec<GlobalId>, globals: usize) -> Self {
-        if indices.len() < 4_096 {
+        if !bald_performance_policy::symbols::PRODUCTION.dense_global_set(indices.len()) {
             return Self::Sparse(indices.into_iter().collect());
         }
         let mut flags = vec![0; globals];
@@ -794,7 +794,7 @@ impl GlobalSet {
     }
 
     pub fn from_slice(indices: &[GlobalId], globals: usize) -> Self {
-        if indices.len() < 4_096 {
+        if !bald_performance_policy::symbols::PRODUCTION.dense_global_set(indices.len()) {
             return Self::Sparse(indices.iter().copied().collect());
         }
         let mut flags = vec![0; globals];

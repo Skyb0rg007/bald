@@ -15,3 +15,4 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-performance-policy = { path = "../bald-performance-policy" }

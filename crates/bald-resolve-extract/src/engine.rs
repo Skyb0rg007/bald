@@ -294,13 +294,8 @@ fn build_lazy_table<'link, T: ExtractionInput<'link>>(
     let definition_count: usize = lazy_metadata.iter().map(|(_, count)| *count).sum();
     // Eight shards win once the lazy namespace is large enough to amortize
     // their tasks and rescans; small archives stay serial.
-    const SHARD_ABOVE: usize = 1 << 14;
-    const LARGE_LAZY_SHARDS: usize = NSHARDS / 2;
-    let shard_count = if definition_count >= SHARD_ABOVE {
-        LARGE_LAZY_SHARDS
-    } else {
-        1
-    };
+    let shard_count =
+        bald_performance_policy::extraction::PRODUCTION.lazy_shards(definition_count, NSHARDS / 2);
     let bloom: Vec<std::sync::atomic::AtomicU64> = (0..BLOOM_WORDS)
         .map(|_| std::sync::atomic::AtomicU64::new(0))
         .collect();
@@ -759,8 +754,6 @@ fn drain_with_pipeline<'link, T, R>(
     } = pipeline;
     match pre {
         Some(parsed) => rayon::scope(|scope| {
-            const SPAWN_AFTER_BYTES: usize = 8 << 20;
-            const MIN_SPAWN_MEMBER_BYTES: usize = 4 << 10;
             let mut extracted_bytes = 0usize;
             drain(
                 name_hash_keys,
@@ -772,7 +765,8 @@ fn drain_with_pipeline<'link, T, R>(
                 worklist,
                 |member, name, data| {
                     extracted_bytes += data.len();
-                    if extracted_bytes >= SPAWN_AFTER_BYTES && data.len() >= MIN_SPAWN_MEMBER_BYTES
+                    if bald_performance_policy::extraction::PRODUCTION
+                        .spawn_parsed_member(extracted_bytes, data.len())
                     {
                         scope.spawn(move |_| {
                             if let Some(object) = parsed.fill(storage, member, name, data)

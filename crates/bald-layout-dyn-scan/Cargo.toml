@@ -14,6 +14,7 @@ bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-version-script = { path = "../bald-version-script" }
