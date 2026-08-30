@@ -6,10 +6,10 @@ fuzz_target!(|data: &[u8]| {
         for symbol in &object.symbols {
             let _ = object.symbol_name(symbol);
         }
-        for section in &object.sections {
+        for (section_index, section) in object.sections.iter().enumerate() {
             let _ = object.section_name(section);
             let _ = object.section_data(section);
-            let _ = object.relocs(section);
+            for _ in object.relocs(section_index) {}
         }
         let _ = object.directives();
     }
