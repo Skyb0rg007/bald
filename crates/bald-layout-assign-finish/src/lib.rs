@@ -7,14 +7,13 @@ use bald_elf::Arch;
 use bald_elf_abi::Sym;
 use bald_input_types::{FileRef, InputSymbolId, SectionFold, SymbolValue};
 use bald_layout_assign_state::{
-    PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
-    PreparedSynthetic,
+    PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSynthetic,
 };
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_types::{
-    Deletions, DynamicState, GotTarget, ImageLayout, Layout, MetadataLayout, NoteSegment,
-    OutputRelocationSection, RelocationLayout, ScriptLayout, SectionLayout, SymChunk, SymbolLayout,
-    SymtabPlan, SyntheticLayout, TargetLayout,
+    Deletions, DynamicState, GotTarget, ImageLayout, Layout, NoteSegment, OutputRelocationSection,
+    RelocationLayout, ScriptLayout, SectionLayout, SymChunk, SymbolLayout, SymtabPlan,
+    SyntheticLayout, TargetLayout,
 };
 use bald_resolve_types::Resolution;
 
@@ -30,13 +29,8 @@ pub struct FinishOptions<'a> {
     pub gnu_osabi: bool,
     pub no_section_headers: bool,
     pub stack_size: Option<u64>,
-    pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub android_relr_tags: bool,
     pub gnu_unique: bool,
-    pub memtag_mode: Option<bald_args_elf::MemtagMode>,
-    pub memtag_heap: bool,
-    pub memtag_stack: bool,
-    pub package_metadata: Option<&'a str>,
 }
 
 pub struct FinishInputs<'a, 'link> {
@@ -85,17 +79,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 link_order_targets,
                 order,
             },
-        metadata:
-            PreparedMetadata {
-                gnu_properties,
-                gnu_property_sec,
-                riscv_attributes,
-                riscv_attributes_sec,
-                build_id_sec,
-                package_note_sec,
-                memtag_note_sec,
-                stack_exec,
-            },
+        metadata,
         synthetic:
             PreparedSynthetic {
                 got,
@@ -128,6 +112,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 relro_addr,
                 relro_offset,
                 relro_size,
+                stack_exec,
             },
         script:
             PreparedScript {
@@ -286,20 +271,6 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             symtab,
             merge_sym,
         },
-        metadata: MetadataLayout {
-            build_id_sec,
-            package_note_sec,
-            memtag_note_sec,
-            // mode | heap<<2 | stack<<3, the descriptor Android's loader reads.
-            memtag_bits: opts.memtag_mode.map_or(0, |m| {
-                m.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3
-            }),
-            package_metadata: opts.package_metadata.map(str::to_owned),
-            build_id: opts.build_id.cloned(),
-            gnu_property_sec,
-            gnu_properties,
-            riscv_attributes_sec,
-            riscv_attributes,
-        },
+        metadata,
     })
 }

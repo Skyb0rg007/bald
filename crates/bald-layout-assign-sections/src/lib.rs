@@ -7,8 +7,8 @@ use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOT
 use bald_elf_abi::Phdr;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_assign_state::{
-    Prepared, PreparedImage, PreparedLayout, PreparedMetadata, PreparedScript, PreparedSections,
-    PreparedSymbols, PreparedSynthetic,
+    Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
+    PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
@@ -707,13 +707,7 @@ pub fn prepare<'link>(
         script_data,
         script_fills,
         has_eh_frame: _,
-        gnu_properties,
-        gnu_property_sec,
-        riscv_attributes,
-        riscv_attributes_sec,
-        build_id_sec,
-        package_note_sec,
-        memtag_note_sec,
+        metadata,
         stack_exec,
     } = bin;
     let OutSecs {
@@ -772,7 +766,7 @@ pub fn prepare<'link>(
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
-        + gnu_property_sec.is_some() as u64
+        + metadata.gnu_property.is_some() as u64
         + relro_enabled as u64
         + match &dyn_info {
             Some(d) => 2 + d.layout.interp_sec.is_some() as u64,
@@ -926,16 +920,7 @@ pub fn prepare<'link>(
                 link_order_targets,
                 order,
             },
-            metadata: PreparedMetadata {
-                gnu_properties,
-                gnu_property_sec,
-                riscv_attributes,
-                riscv_attributes_sec,
-                build_id_sec,
-                package_note_sec,
-                memtag_note_sec,
-                stack_exec,
-            },
+            metadata,
             synthetic: PreparedSynthetic {
                 got,
                 iplt,
@@ -966,6 +951,7 @@ pub fn prepare<'link>(
                 relro_addr,
                 relro_offset,
                 relro_size,
+                stack_exec,
             },
             script: PreparedScript {
                 script_writes,

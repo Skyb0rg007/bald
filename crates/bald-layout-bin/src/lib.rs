@@ -30,7 +30,7 @@ use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot, align_up};
 use bald_layout_script_types::ScriptItem;
-use bald_layout_types::{Deletions, GnuProperty};
+use bald_layout_types::{Deletions, GnuProperty, MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Binning policy needed only by the serial finishing pass.
@@ -49,6 +49,8 @@ pub struct BinFinishOptions<'a> {
     pub force_common: bool,
     pub package_metadata: Option<&'a str>,
     pub memtag_mode: Option<bald_args_elf::MemtagMode>,
+    pub memtag_heap: bool,
+    pub memtag_stack: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -274,15 +276,15 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     // `.riscv.attributes` is a nested, length-delimited format. Raw
     // concatenation is invalid, and keeping the first input understates the
     // ISA required by later objects, so rebuild one file-scope superset.
-    let (riscv_attributes, riscv_attributes_sec) = if riscv_attribute_inputs.is_empty() {
-        (None, None)
+    let riscv_attributes = if riscv_attribute_inputs.is_empty() {
+        None
     } else {
         let attributes = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
         let sec = outsecs.get_sec(b".riscv.attributes", 0, SHT_RISCV_ATTRIBUTES);
         let osec = &mut outsecs[sec.index()];
         osec.align = 1;
         osec.size = attributes.len() as u64;
-        (Some(attributes), Some(sec))
+        Some(MetadataSection::new(sec, attributes))
     };
 
     // --- Merged program properties (.note.gnu.property + PT_GNU_PROPERTY).
@@ -333,7 +335,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         props.sort_unstable(); // the gABI requires ascending pr_type order
         props
     };
-    let gnu_property_sec = if gnu_properties.is_empty() {
+    let gnu_property = if gnu_properties.is_empty() {
         None
     } else {
         let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
@@ -341,44 +343,54 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         osec.align = 8;
         // namesz/descsz/type + "GNU\0" + 16 bytes per 4-byte property.
         osec.size = 16 + gnu_properties.len() as u64 * 16;
-        Some(s)
+        Some(MetadataSection::new(s, gnu_properties))
     };
 
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
     // filled with a content hash after the output is written.
-    let build_id_sec = if let Some(bid) = &build_id {
+    let build_id = if let Some(bid) = build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs[s.index()];
         osec.align = 4;
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // reserved space is 4-byte aligned per the ELF note format.
         osec.size = 16 + align_up(bid.len() as u64, 4);
-        Some(s)
+        Some(MetadataSection::new(s, bid.clone()))
     } else {
         None
     };
 
     // --- Package metadata: the distribution's JSON, verbatim, in the note
     // a crash handler reads out of the core dump.
-    let package_note_sec = opts.package_metadata.map(|json| {
+    let package = opts.package_metadata.map(|json| {
         let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs[s.index()];
         osec.align = 4;
         // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
         osec.size = 16 + align_up(json.len() as u64 + 1, 4);
-        s
+        MetadataSection::new(s, json.to_owned())
     });
 
     // --- Android's memory-tagging note: four bytes telling the loader which
     // mode to run this program in, and whether to tag the heap and stack.
-    let memtag_note_sec = opts.memtag_mode.map(|_| {
+    let memtag = opts.memtag_mode.map(|mode| {
         let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs[s.index()];
         osec.align = 4;
         // namesz/descsz/type + "Android\0" + the four-byte descriptor.
         osec.size = 12 + 8 + 4;
-        s
+        let bits =
+            mode.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3;
+        MetadataSection::new(s, bits)
     });
+
+    let metadata = MetadataLayout {
+        build_id,
+        package,
+        memtag,
+        gnu_property,
+        riscv_attributes,
+    };
 
     // Replay every script section once here, at offset zero: an INSERT
     // script keeps exactly these offsets (the ordinary layout aligns the
@@ -417,13 +429,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         script_dots,
         script_data,
         script_fills,
-        gnu_properties,
-        gnu_property_sec,
-        riscv_attributes,
-        riscv_attributes_sec,
-        build_id_sec,
-        package_note_sec,
-        memtag_note_sec,
+        metadata,
         stack_exec,
         has_eh_frame,
     })

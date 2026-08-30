@@ -531,12 +531,14 @@ fn write_i386_addends(
 }
 
 fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
-    if let Some(section) = bin.gnu_property_sec {
+    if let Some(metadata) = &bin.metadata.gnu_property {
+        let section = metadata.section;
+        let properties = &metadata.value;
         let offset = *layout
             .sections
             .get(section.index())
             .context("GNU property note references a missing output section")?;
-        let property_size = byte_size(bin.gnu_properties.len(), 16, "GNU property payload")?;
+        let property_size = byte_size(properties.len(), 16, "GNU property payload")?;
         let descriptor_size = u32::try_from(property_size)
             .context("GNU property payload exceeds the ELF note size field")?;
         let total_size = add(16, property_size, "GNU property note size")?;
@@ -565,7 +567,7 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
             b"GNU\0",
             "GNU property name",
         )?;
-        for (index, property) in bin.gnu_properties.iter().enumerate() {
+        for (index, property) in properties.iter().enumerate() {
             let property_offset = add(
                 add(offset, 16, "GNU property entry offset")?,
                 byte_size(index, 16, "GNU property entry offset")?,
@@ -591,7 +593,9 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
             )?;
         }
     }
-    if let (Some(section), Some(attributes)) = (bin.riscv_attributes_sec, &bin.riscv_attributes) {
+    if let Some(metadata) = &bin.metadata.riscv_attributes {
+        let section = metadata.section;
+        let attributes = &metadata.value;
         let offset = *layout
             .sections
             .get(section.index())

@@ -9,7 +9,7 @@ use bald_layout_merge_types::{
 };
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use bald_layout_types::{
-    DynInfo, GnuProperty, GotTable, IfuncSections, IpltTable, OutputRelocationPlan, Placement,
+    DynInfo, GotTable, IfuncSections, IpltTable, MetadataLayout, OutputRelocationPlan, Placement,
     Segment, TlsInfo,
 };
 
@@ -21,7 +21,7 @@ pub struct Prepared<'link> {
 
 pub struct PreparedLayout<'link> {
     pub sections: PreparedSections<'link>,
-    pub metadata: PreparedMetadata,
+    pub metadata: MetadataLayout,
     pub synthetic: PreparedSynthetic,
     pub image: PreparedImage,
     pub script: PreparedScript,
@@ -36,17 +36,6 @@ pub struct PreparedSections<'link> {
     pub many_merge_frags: bool,
     pub link_order_targets: Vec<LinkOrderTarget>,
     pub order: Vec<OutputSectionId>,
-}
-
-pub struct PreparedMetadata {
-    pub gnu_properties: Vec<GnuProperty>,
-    pub gnu_property_sec: Option<OutputSectionId>,
-    pub riscv_attributes: Option<Vec<u8>>,
-    pub riscv_attributes_sec: Option<OutputSectionId>,
-    pub build_id_sec: Option<OutputSectionId>,
-    pub package_note_sec: Option<OutputSectionId>,
-    pub memtag_note_sec: Option<OutputSectionId>,
-    pub stack_exec: bool,
 }
 
 pub struct PreparedSynthetic {
@@ -80,6 +69,7 @@ pub struct PreparedImage {
     pub relro_addr: u64,
     pub relro_offset: u64,
     pub relro_size: u64,
+    pub stack_exec: bool,
 }
 
 pub struct PreparedScript {

@@ -5,7 +5,7 @@ use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWriteGroup, OutputSectionId};
 use bald_layout_script_types::{OutSecs, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite};
-use bald_layout_types::{GnuProperty, Placement};
+use bald_layout_types::{MetadataLayout, Placement};
 
 /// Everything phase 1 decides.
 pub struct Bin<'link> {
@@ -35,14 +35,8 @@ pub struct Bin<'link> {
     /// Output sections built from SHF_LINK_ORDER inputs, and the output
     /// section their sh_link points at: the header says so, as ld's does.
     pub link_order_targets: Vec<LinkOrderTarget>,
-    pub gnu_properties: Vec<GnuProperty>,
-    pub gnu_property_sec: Option<OutputSectionId>,
-    /// Fully merged `.riscv.attributes` payload and its synthetic section.
-    pub riscv_attributes: Option<Vec<u8>>,
-    pub riscv_attributes_sec: Option<OutputSectionId>,
-    pub build_id_sec: Option<OutputSectionId>,
-    pub package_note_sec: Option<OutputSectionId>,
-    pub memtag_note_sec: Option<OutputSectionId>,
+    /// Synthetic metadata sections and their inseparable payloads.
+    pub metadata: MetadataLayout,
     pub stack_exec: bool,
     /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
     /// shape pass skip the whole-link placement scan when there is none.

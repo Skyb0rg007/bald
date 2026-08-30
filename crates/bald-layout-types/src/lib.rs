@@ -1115,24 +1115,60 @@ pub struct SymbolLayout<'link> {
     pub merge_sym: Vec<&'link [bool]>,
 }
 
+/// A synthetic metadata section and the payload reserved for it. Keeping the
+/// two in one value makes it impossible for phase transitions to retain one
+/// without the other.
+pub struct MetadataSection<T> {
+    pub section: OutputSectionId,
+    pub value: T,
+}
+
+impl<T> MetadataSection<T> {
+    #[inline]
+    pub const fn new(section: OutputSectionId, value: T) -> Self {
+        Self { section, value }
+    }
+}
+
+/// Metadata fixed during binning and moved unchanged through later layout
+/// phases. `None` means both the synthetic section and its payload are absent.
 pub struct MetadataLayout {
-    pub build_id_sec: Option<OutputSectionId>,
-    /// .note.package section, if --package-metadata was given, and the JSON
-    /// it carries.
-    pub package_note_sec: Option<OutputSectionId>,
-    /// `.note.android.memtag`, when `--android-memtag-mode` asked for one.
-    pub memtag_note_sec: Option<OutputSectionId>,
-    /// The descriptor that note carries.
-    pub memtag_bits: u32,
-    pub package_metadata: Option<String>,
-    /// The build-id descriptor to write into that section (kind + length).
-    pub build_id: Option<bald_args_elf::BuildId>,
-    /// Merged .note.gnu.property section and its (pr_type, value) contents.
-    pub gnu_property_sec: Option<OutputSectionId>,
-    pub gnu_properties: Vec<GnuProperty>,
+    /// Build-ID note and the descriptor to write into it (kind + length).
+    pub build_id: Option<MetadataSection<bald_args_elf::BuildId>>,
+    /// `.note.package` and the distribution JSON it carries.
+    pub package: Option<MetadataSection<String>>,
+    /// `.note.android.memtag` and the descriptor the loader reads.
+    pub memtag: Option<MetadataSection<u32>>,
+    /// Merged `.note.gnu.property` and its `(pr_type, value)` contents.
+    pub gnu_property: Option<MetadataSection<Vec<GnuProperty>>>,
     /// Merged RISC-V file attributes and their synthetic output section.
-    pub riscv_attributes_sec: Option<OutputSectionId>,
-    pub riscv_attributes: Option<Vec<u8>>,
+    pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
+}
+
+#[cfg(test)]
+mod metadata_layout_tests {
+    use super::*;
+
+    #[allow(dead_code)]
+    struct SplitMetadataLayout {
+        build_id_sec: Option<OutputSectionId>,
+        package_note_sec: Option<OutputSectionId>,
+        memtag_note_sec: Option<OutputSectionId>,
+        memtag_bits: u32,
+        package_metadata: Option<String>,
+        build_id: Option<bald_args_elf::BuildId>,
+        gnu_property_sec: Option<OutputSectionId>,
+        gnu_properties: Vec<GnuProperty>,
+        riscv_attributes_sec: Option<OutputSectionId>,
+        riscv_attributes: Option<Vec<u8>>,
+    }
+
+    #[test]
+    fn paired_metadata_does_not_expand_phase_state() {
+        assert!(
+            std::mem::size_of::<MetadataLayout>() <= std::mem::size_of::<SplitMetadataLayout>()
+        );
+    }
 }
 
 pub struct Layout<'link> {

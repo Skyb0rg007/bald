@@ -67,7 +67,11 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             addr: layout.dynamic.relro_addr,
             size: layout.dynamic.relro_size,
         }),
-        gnu_property_sec: layout.metadata.gnu_property_sec,
+        gnu_property_sec: layout
+            .metadata
+            .gnu_property
+            .as_ref()
+            .map(|metadata| metadata.section),
         note_segments: &layout.image.note_segs,
         eh_hdr_sec: layout.synthetic.eh_hdr_sec,
         tls: layout.synthetic.tls,
@@ -322,11 +326,11 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let (content, tail) = out.split_at_mut(symtab_off as usize);
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
     let hash_id = boundary_chunk > 1
-        && layout.metadata.build_id_sec.is_some()
-        && matches!(
-            &layout.metadata.build_id,
-            Some(bald_args_elf::BuildId::Hash(_))
-        )
+        && layout
+            .metadata
+            .build_id
+            .as_ref()
+            .is_some_and(|metadata| matches!(&metadata.value, bald_args_elf::BuildId::Hash(_)))
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     let early_digest_discard = hash_id && mode.streaming_write;
@@ -892,9 +896,14 @@ pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
         out,
         descriptor: layout
             .metadata
-            .build_id_sec
-            .map(|section| layout.sections.outsecs[section.index()].offset as usize + 16),
-        build_id: layout.metadata.build_id.as_ref(),
+            .build_id
+            .as_ref()
+            .map(|metadata| layout.sections.outsecs[metadata.section.index()].offset as usize + 16),
+        build_id: layout
+            .metadata
+            .build_id
+            .as_ref()
+            .map(|metadata| &metadata.value),
         content_partials: &content_partials,
         tail_partials: &tail_partials,
         boundary_chunk,

@@ -71,29 +71,31 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             }),
             notes: NoteLayout {
                 outsecs: &layout.sections.outsecs,
-                gnu_property: layout.metadata.gnu_property_sec.map(|section| {
-                    SectionValue::new(section, layout.metadata.gnu_properties.as_slice())
-                }),
+                gnu_property: layout
+                    .metadata
+                    .gnu_property
+                    .as_ref()
+                    .map(|metadata| SectionValue::new(metadata.section, metadata.value.as_slice())),
                 riscv_attributes: layout
                     .metadata
-                    .riscv_attributes_sec
-                    .zip(layout.metadata.riscv_attributes.as_deref())
-                    .map(|(section, value)| SectionValue::new(section, value)),
+                    .riscv_attributes
+                    .as_ref()
+                    .map(|metadata| SectionValue::new(metadata.section, metadata.value.as_slice())),
                 package: layout
                     .metadata
-                    .package_note_sec
-                    .zip(layout.metadata.package_metadata.as_deref())
-                    .map(|(section, value)| SectionValue::new(section, value)),
+                    .package
+                    .as_ref()
+                    .map(|metadata| SectionValue::new(metadata.section, metadata.value.as_str())),
                 memtag: layout
                     .metadata
-                    .memtag_note_sec
-                    .map(|section| SectionValue::new(section, layout.metadata.memtag_bits)),
-                build_id: layout.metadata.build_id_sec.map(|section| {
-                    SectionValue::new(
-                        section,
-                        layout.metadata.build_id.as_ref().map_or(0, |id| id.len()),
-                    )
-                }),
+                    .memtag
+                    .as_ref()
+                    .map(|metadata| SectionValue::new(metadata.section, metadata.value)),
+                build_id: layout
+                    .metadata
+                    .build_id
+                    .as_ref()
+                    .map(|metadata| SectionValue::new(metadata.section, metadata.value.len())),
             },
         }
     }

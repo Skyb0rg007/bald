@@ -54,6 +54,8 @@ pub fn bin_finish_options<'opts>(
         force_common: opts.force_common,
         package_metadata: opts.package_metadata,
         memtag_mode: opts.memtag_mode,
+        memtag_heap: opts.memtag_heap,
+        memtag_stack: opts.memtag_stack,
     }
 }
 
@@ -86,13 +88,8 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             gnu_osabi: opts.gnu_osabi,
             no_section_headers: opts.no_section_headers,
             stack_size: opts.stack_size,
-            build_id: opts.build_id,
             android_relr_tags: opts.android_relr_tags,
             gnu_unique: opts.gnu_unique,
-            memtag_mode: opts.memtag_mode,
-            memtag_heap: opts.memtag_heap,
-            memtag_stack: opts.memtag_stack,
-            package_metadata: opts.package_metadata,
         },
         relax_gp: opts.relax_gp,
         strip_all: opts.strip_all,
