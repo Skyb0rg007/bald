@@ -4,9 +4,51 @@ use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
 };
+use std::fmt;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutputMetadataKind {
+    BuildId,
+    SymbolTable,
+    DynamicSymbolTable,
+}
+
+impl fmt::Display for OutputMetadataKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::BuildId => "build-ID",
+            Self::SymbolTable => "symbol table",
+            Self::DynamicSymbolTable => "dynamic-symbol table",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CacheInvariantError {
+    DuplicateOutputMetadata(OutputMetadataKind),
+    UnknownRecord { index: usize, registered: usize },
+    RecordingAlreadyFinished,
+}
+
+impl fmt::Display for CacheInvariantError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::DuplicateOutputMetadata(kind) => {
+                write!(f, "cache {kind} metadata was published twice")
+            }
+            Self::UnknownRecord { index, registered } => write!(
+                f,
+                "cache record ID {index} was never registered ({registered} records exist)"
+            ),
+            Self::RecordingAlreadyFinished => f.write_str("cache recording was already finished"),
+        }
+    }
+}
+
+impl std::error::Error for CacheInvariantError {}
 
 /// Immutable access to the cache loaded at link startup.
 #[repr(transparent)]
@@ -185,6 +227,25 @@ pub struct OutputSymbolTables {
     dynsym_offset: Option<u64>,
 }
 
+/// Output facts captured together when cache recording enters its finished
+/// phase. Individual fields remain optional because stripped output, static
+/// output, and links without a build ID are all valid states.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OutputMetadataSnapshot {
+    build_id: Option<BuildIdRecord>,
+    symbol_tables: OutputSymbolTables,
+}
+
+impl OutputMetadataSnapshot {
+    pub fn build_id(self) -> Option<BuildIdRecord> {
+        self.build_id
+    }
+
+    pub fn symbol_tables(self) -> OutputSymbolTables {
+        self.symbol_tables
+    }
+}
+
 impl OutputSymbolTables {
     pub fn symtab_offset(self) -> Option<u64> {
         self.symtab_offset
@@ -241,8 +302,8 @@ struct CacheRecording<'link> {
     /// Library-search probes that found nothing. A file appearing at one of
     /// these paths re-routes `-l` resolution, so null relinks recheck them.
     misses: Mutex<Vec<String>>,
-    direct_inputs: OnceLock<Vec<&'link str>>,
     output: OutputMetadata,
+    finished: AtomicBool,
 }
 
 /// Flags that really can change from multiple link workers.
@@ -252,46 +313,75 @@ struct CacheStatus {
     stale: AtomicBool,
 }
 
-/// Output facts published once by independent write tasks and read only after
-/// the write pool has joined.
+/// Output facts published by independent write tasks. They share one small
+/// state object so teardown takes one coherent post-write snapshot instead
+/// of consulting independently initialized cells.
 #[derive(Default)]
 struct OutputMetadata {
-    build_id: OnceLock<BuildIdRecord>,
-    symtab_offset: OnceLock<u64>,
-    dynsym_offset: OnceLock<u64>,
+    state: Mutex<OutputMetadataSnapshot>,
 }
 
 impl OutputMetadata {
-    fn record_build_id(&self, record: BuildIdRecord) {
-        assert!(
-            self.build_id.set(record).is_ok(),
-            "cache build-ID metadata was published twice"
-        );
-    }
-
-    fn record_symtab(&self, offset: u64) {
-        assert!(
-            self.symtab_offset.set(offset).is_ok(),
-            "cache symtab metadata was published twice"
-        );
-    }
-
-    fn record_dynsym(&self, offset: u64) {
-        assert!(
-            self.dynsym_offset.set(offset).is_ok(),
-            "cache dynsym metadata was published twice"
-        );
-    }
-
-    fn build_id(&self) -> Option<BuildIdRecord> {
-        self.build_id.get().copied()
-    }
-
-    fn symbol_tables(&self) -> OutputSymbolTables {
-        OutputSymbolTables {
-            symtab_offset: self.symtab_offset.get().copied(),
-            dynsym_offset: self.dynsym_offset.get().copied(),
+    fn record_build_id(
+        &self,
+        finished: &AtomicBool,
+        record: BuildIdRecord,
+    ) -> Result<(), CacheInvariantError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ensure_recording(finished)?;
+        if state.build_id.replace(record).is_some() {
+            return Err(CacheInvariantError::DuplicateOutputMetadata(
+                OutputMetadataKind::BuildId,
+            ));
         }
+        Ok(())
+    }
+
+    fn record_symtab(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ensure_recording(finished)?;
+        if state.symbol_tables.symtab_offset.replace(offset).is_some() {
+            return Err(CacheInvariantError::DuplicateOutputMetadata(
+                OutputMetadataKind::SymbolTable,
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_dynsym(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ensure_recording(finished)?;
+        if state.symbol_tables.dynsym_offset.replace(offset).is_some() {
+            return Err(CacheInvariantError::DuplicateOutputMetadata(
+                OutputMetadataKind::DynamicSymbolTable,
+            ));
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self) -> OutputMetadataSnapshot {
+        *self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[inline]
+fn ensure_recording(finished: &AtomicBool) -> Result<(), CacheInvariantError> {
+    if finished.load(Ordering::Acquire) {
+        Err(CacheInvariantError::RecordingAlreadyFinished)
+    } else {
+        Ok(())
     }
 }
 
@@ -310,10 +400,17 @@ struct PendingRecords<'link> {
 }
 
 impl<'link> PendingRecords<'link> {
-    fn record_mut(&mut self, record: CacheRecordId) -> &mut Record<'link> {
+    fn record_mut(
+        &mut self,
+        record: CacheRecordId,
+    ) -> Result<&mut Record<'link>, CacheInvariantError> {
+        let registered = self.entries.len();
         self.entries
             .get_mut(record.index())
-            .unwrap_or_else(|| panic!("cache record ID {} was never registered", record.index()))
+            .ok_or(CacheInvariantError::UnknownRecord {
+                index: record.index(),
+                registered,
+            })
     }
 }
 
@@ -343,8 +440,8 @@ impl<'link> CacheSession<'link> {
                 pending_records: Mutex::new(PendingRecords::default()),
                 notes: Mutex::new(Vec::new()),
                 misses: Mutex::new(Vec::new()),
-                direct_inputs: OnceLock::new(),
                 output: OutputMetadata::default(),
+                finished: AtomicBool::new(false),
             },
             status: CacheStatus {
                 null_allowed: AtomicBool::new(true),
@@ -374,13 +471,19 @@ impl<'link> CacheSession<'link> {
         &self,
         record: CacheRecordId,
         update: impl FnOnce(&mut Record<'link>) -> T,
-    ) -> T {
+    ) -> Result<T, CacheInvariantError> {
         let mut pending = self
             .recording
             .pending_records
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        update(pending.record_mut(record))
+        self.ensure_recording()?;
+        Ok(update(pending.record_mut(record)?))
+    }
+
+    #[inline]
+    fn ensure_recording(&self) -> Result<(), CacheInvariantError> {
+        ensure_recording(&self.recording.finished)
     }
 }
 
@@ -428,15 +531,6 @@ pub fn note_miss(cache: CacheRecorder<'_>, path: &std::path::Path) {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(path.to_string_lossy().into_owned());
-    }
-}
-
-pub fn set_direct_inputs<'link>(cache: CacheCommit<'link>, inputs: Vec<&'link str>) {
-    if let Some(session) = cache.0 {
-        assert!(
-            session.recording.direct_inputs.set(inputs).is_ok(),
-            "cache direct-input manifest was published twice"
-        );
     }
 }
 
@@ -508,16 +602,17 @@ pub fn cache_stale(cache: CacheRead<'_>) -> bool {
 
 /// The output's build-id descriptor placement, recorded by the write phase
 /// so a patch can recompute a content-hash id in place.
-pub fn record_build_id(cache: CacheRecorder<'_>, record: BuildIdRecord) {
+pub fn record_build_id(
+    cache: CacheRecorder<'_>,
+    record: BuildIdRecord,
+) -> Result<(), CacheInvariantError> {
     if let Some(session) = cache.0 {
-        session.recording.output.record_build_id(record);
+        session
+            .recording
+            .output
+            .record_build_id(&session.recording.finished, record)?;
     }
-}
-
-pub fn build_id_record(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
-    cache
-        .0
-        .and_then(|session| session.recording.output.build_id())
+    Ok(())
 }
 
 /// Output placements of one file's copied sections, recorded by the write
@@ -527,29 +622,32 @@ pub fn record_jobs(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     jobs: Vec<SectionCopyRecord>,
-) {
+) -> Result<(), CacheInvariantError> {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.jobs = jobs);
+        session.with_record_mut(record, |record| record.jobs = jobs)?;
     }
+    Ok(())
 }
 
 /// The output symtab's file offset for st_size drift repairs.
-pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) {
+pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) -> Result<(), CacheInvariantError> {
     if let Some(session) = cache.0 {
-        session.recording.output.record_symtab(off);
+        session
+            .recording
+            .output
+            .record_symtab(&session.recording.finished, off)?;
     }
+    Ok(())
 }
 
-pub fn record_dynsym_base(cache: CacheRecorder<'_>, off: u64) {
+pub fn record_dynsym_base(cache: CacheRecorder<'_>, off: u64) -> Result<(), CacheInvariantError> {
     if let Some(session) = cache.0 {
-        session.recording.output.record_dynsym(off);
+        session
+            .recording
+            .output
+            .record_dynsym(&session.recording.finished, off)?;
     }
-}
-
-pub fn output_symbol_tables(cache: CacheRead<'_>) -> OutputSymbolTables {
-    cache.0.map_or_else(OutputSymbolTables::default, |session| {
-        session.recording.output.symbol_tables()
-    })
+    Ok(())
 }
 
 /// (input symbol index -> output DYNSYM entry index) for one file's
@@ -560,10 +658,11 @@ pub fn record_dynsym_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<DynamicSymbolId>>,
-) {
+) -> Result<(), CacheInvariantError> {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.dynsym_slots = slots);
+        session.with_record_mut(record, |record| record.dynsym_slots = slots)?;
     }
+    Ok(())
 }
 
 /// (FDE input offset -> output file offset of the emitted record) for one
@@ -572,10 +671,11 @@ pub fn record_fde_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<FdeOutputSlot>,
-) {
+) -> Result<(), CacheInvariantError> {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.fde_slots = slots);
+        session.with_record_mut(record, |record| record.fde_slots = slots)?;
     }
+    Ok(())
 }
 
 /// (input symbol index -> output symtab entry index) for one file.
@@ -583,10 +683,11 @@ pub fn record_symtab_slots(
     cache: CacheRecorder<'_>,
     record: Option<CacheRecordId>,
     slots: Vec<SymbolSlot<SymbolTableId>>,
-) {
+) -> Result<(), CacheInvariantError> {
     if let (Some(session), Some(record)) = (cache.0, record) {
-        session.with_record_mut(record, |record| record.sym_slots = slots);
+        session.with_record_mut(record, |record| record.sym_slots = slots)?;
     }
+    Ok(())
 }
 
 /// True when the write phase should spend effort recording patch-support
@@ -603,12 +704,12 @@ pub fn set_record_gcpre<'link>(
     cache: CacheRecorder<'link>,
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
-) -> bool {
+) -> Result<bool, CacheInvariantError> {
     let Some((session, record)) = cache.0.zip(record) else {
-        return false;
+        return Ok(false);
     };
-    session.with_record_mut(record, |record| record.gcpre = Some(parts));
-    true
+    session.with_record_mut(record, |record| record.gcpre = Some(parts))?;
+    Ok(true)
 }
 
 /// Attach one pass's merge scans while taking each pending-record lock once.
@@ -616,56 +717,49 @@ pub fn set_record_gcpre<'link>(
 pub fn append_record_merge_scans<'link>(
     cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
-) -> bool {
+) -> Result<bool, CacheInvariantError> {
     let Some(session) = cache.0 else {
-        return false;
+        return Ok(false);
     };
     let mut pending = session
         .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    session.ensure_recording()?;
     let mut any_miss = false;
     for (record, section, hit) in entries {
         let Some(record) = record else {
             continue;
         };
-        let entry = pending.record_mut(record);
+        let entry = pending.record_mut(record)?;
         any_miss |= !hit;
         entry.mergescan.push(section);
     }
-    any_miss
+    Ok(any_miss)
 }
 
 /// Add a parsed input to the set written by the teardown child.
 pub fn push_record<'link>(
     cache: CacheRecorder<'link>,
     record: Record<'link>,
-) -> Option<CacheRecordId> {
-    let session = cache.0?;
+) -> Result<Option<CacheRecordId>, CacheInvariantError> {
+    let Some(session) = cache.0 else {
+        return Ok(None);
+    };
     let mut pending = session
         .recording
         .pending_records
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    session.ensure_recording()?;
     let Some(id) = CacheRecordId::from_index(pending.entries.len()) else {
         session.status.null_allowed.store(false, Ordering::Relaxed);
         session.status.stale.store(true, Ordering::Relaxed);
-        return None;
+        return Ok(None);
     };
     pending.entries.push(record);
-    Some(id)
-}
-
-pub fn direct_inputs<'link>(cache: CacheCommit<'link>) -> Vec<&'link str> {
-    cache.0.map_or_else(Vec::new, |session| {
-        session
-            .recording
-            .direct_inputs
-            .get()
-            .cloned()
-            .unwrap_or_default()
-    })
+    Ok(Some(id))
 }
 
 /// Owned teardown payload.
@@ -673,16 +767,44 @@ pub struct PendingCacheData<'link> {
     pub records: Vec<Record<'link>>,
     pub notes: Vec<Note<'link>>,
     pub misses: Vec<String>,
+    pub direct_inputs: Vec<&'link str>,
+    pub output: OutputMetadataSnapshot,
 }
 
-pub fn take_pending_cache_data<'link>(cache: CacheCommit<'link>) -> PendingCacheData<'link> {
+/// Teardown capability produced only after all recording workers have joined.
+/// Constructing it is the single transition out of the recording phase.
+pub struct FinalizedCache<'link> {
+    cache: CacheCommit<'link>,
+    pending: PendingCacheData<'link>,
+}
+
+impl<'link> FinalizedCache<'link> {
+    pub fn into_parts(self) -> (CacheCommit<'link>, PendingCacheData<'link>) {
+        (self.cache, self.pending)
+    }
+}
+
+pub fn finish_recording<'link>(
+    cache: CacheCommit<'link>,
+    direct_inputs: Vec<&'link str>,
+) -> Result<FinalizedCache<'link>, CacheInvariantError> {
     let Some(session) = cache.0 else {
-        return PendingCacheData {
-            records: Vec::new(),
-            notes: Vec::new(),
-            misses: Vec::new(),
-        };
+        return Ok(FinalizedCache {
+            cache,
+            pending: PendingCacheData {
+                records: Vec::new(),
+                notes: Vec::new(),
+                misses: Vec::new(),
+                direct_inputs,
+                output: OutputMetadataSnapshot::default(),
+            },
+        });
     };
+    session
+        .recording
+        .finished
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| CacheInvariantError::RecordingAlreadyFinished)?;
     let mut pending = session
         .recording
         .pending_records
@@ -704,11 +826,17 @@ pub fn take_pending_cache_data<'link>(cache: CacheCommit<'link>) -> PendingCache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     );
-    PendingCacheData {
-        records,
-        notes,
-        misses,
-    }
+    let output = session.recording.output.snapshot();
+    Ok(FinalizedCache {
+        cache,
+        pending: PendingCacheData {
+            records,
+            notes,
+            misses,
+            direct_inputs,
+            output,
+        },
+    })
 }
 
 /// Resolve the cache location for this link and load any existing cache.
@@ -790,18 +918,19 @@ mod tests {
     #[test]
     fn output_symbol_tables_represent_each_table_independently() {
         let output = OutputMetadata::default();
-        output.record_dynsym(0x2400);
+        let finished = AtomicBool::new(false);
+        output.record_dynsym(&finished, 0x2400).unwrap();
         assert_eq!(
-            output.symbol_tables(),
+            output.snapshot().symbol_tables(),
             OutputSymbolTables {
                 symtab_offset: None,
                 dynsym_offset: Some(0x2400),
             }
         );
 
-        output.record_symtab(0x4800);
+        output.record_symtab(&finished, 0x4800).unwrap();
         assert_eq!(
-            output.symbol_tables(),
+            output.snapshot().symbol_tables(),
             OutputSymbolTables {
                 symtab_offset: Some(0x4800),
                 dynsym_offset: Some(0x2400),
@@ -812,25 +941,48 @@ mod tests {
     #[test]
     fn build_id_is_absent_until_published_as_one_record() {
         let output = OutputMetadata::default();
-        assert_eq!(output.build_id(), None);
+        let finished = AtomicBool::new(false);
+        assert_eq!(output.snapshot().build_id(), None);
         let record = BuildIdRecord::new(0x120, 20, BuildIdKind::Hash);
-        output.record_build_id(record);
-        assert_eq!(output.build_id(), Some(record));
+        output.record_build_id(&finished, record).unwrap();
+        assert_eq!(output.snapshot().build_id(), Some(record));
     }
 
     #[test]
-    #[should_panic(expected = "cache build-ID metadata was published twice")]
     fn output_metadata_rejects_a_second_publication() {
         let output = OutputMetadata::default();
-        output.record_build_id(BuildIdRecord::new(0x120, 20, BuildIdKind::Hash));
-        output.record_build_id(BuildIdRecord::new(0x220, 16, BuildIdKind::Hex));
+        let finished = AtomicBool::new(false);
+        output
+            .record_build_id(&finished, BuildIdRecord::new(0x120, 20, BuildIdKind::Hash))
+            .unwrap();
+        assert_eq!(
+            output.record_build_id(&finished, BuildIdRecord::new(0x220, 16, BuildIdKind::Hex),),
+            Err(CacheInvariantError::DuplicateOutputMetadata(
+                OutputMetadataKind::BuildId
+            ))
+        );
     }
 
     #[test]
-    #[should_panic(expected = "cache record ID 0 was never registered")]
     fn pending_records_reject_an_unknown_typed_id() {
         let mut pending = PendingRecords::default();
         let record = CacheRecordId::from_index(0).unwrap();
-        let _ = pending.record_mut(record);
+        assert!(matches!(
+            pending.record_mut(record),
+            Err(CacheInvariantError::UnknownRecord {
+                index: 0,
+                registered: 0
+            })
+        ));
+    }
+
+    #[test]
+    fn output_metadata_rejects_recording_after_finish() {
+        let output = OutputMetadata::default();
+        let finished = AtomicBool::new(true);
+        assert_eq!(
+            output.record_symtab(&finished, 0x4800),
+            Err(CacheInvariantError::RecordingAlreadyFinished)
+        );
     }
 }

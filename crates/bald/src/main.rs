@@ -444,18 +444,18 @@ fn main() {
                 remove_file_after_success(&p);
             }
             let cache_commit = cache_handles.commit();
-            if bald_input_cache_state::needs_direct_inputs(cache_commit) {
-                bald_input_cache_state::set_direct_inputs(
-                    cache_commit,
-                    direct_input_paths(&parsed.common.inputs).collect(),
-                );
-            }
+            let direct_inputs = bald_input_cache_state::needs_direct_inputs(cache_commit)
+                .then(|| direct_input_paths(&parsed.common.inputs).collect())
+                .unwrap_or_default();
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
             // Cache persistence is explicitly best-effort: rewrite when
             // inputs or arguments changed, otherwise just re-stamp the
             // output identity used by the null-link path.
-            bald_input_cache_store::persist_best_effort(cache_commit);
+            match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
+                Ok(finalized) => bald_input_cache_store::persist_best_effort(finalized),
+                Err(error) => report_boundary_error(ErrorKind::InternalInvariant, error),
+            }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
         }
         Err(error) => {

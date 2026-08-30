@@ -406,7 +406,7 @@ pub fn build_jobs<'link>(
     let per_file: Vec<(&[StagedJob], &[u32])> = files
         .par_iter()
         .enumerate()
-        .map(|(file_idx, obj)| {
+        .map(|(file_idx, obj)| -> Result<(&[StagedJob], &[u32])> {
             // Most input sections do not become copy jobs. Leave the backing
             // table uninitialized and write the compact prefix once instead
             // of filling a slot per section before overwriting it.
@@ -469,14 +469,14 @@ pub fn build_jobs<'link>(
                 }
             }
             if record && !file_jobs.is_empty() {
-                cache::record_jobs(cache_session, obj.cache_record, file_jobs);
+                cache::record_jobs(cache_session, obj.cache_record, file_jobs)?;
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
             let out = unsafe { assume_init_prefix(out, n) };
-            (out, &counts[..])
+            Ok((out, &counts[..]))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
     let mut totals = vec![0u32; nsec];

@@ -795,7 +795,7 @@ fn object_parse_impl<'link>(
                 seclens: sec_name_lens,
                 hit: lookup.tables.is_some(),
             },
-        )
+        )?
     } else {
         None
     };

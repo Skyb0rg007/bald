@@ -10,11 +10,10 @@ use bald_input_cache_format::{
 };
 use bald_input_cache_io::{stat_path, write_at};
 use bald_input_cache_state::{
-    CacheCommit, CacheRead, CacheRecorder, PendingCacheData, Record, append_record_merge_scans,
-    args_identity, build_id_record, cache_stale, direct_inputs, fast_relink_committed,
-    incremental_enabled, mark_cache_stale, null_allowed, output_symbol_tables, push_record,
+    CacheCommit, CacheInvariantError, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData,
+    Record, append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
+    incremental_enabled, mark_cache_stale, null_allowed, push_record,
     set_recent_fast_relink_best_effort, set_record_gcpre, sync_output_best_effort,
-    take_pending_cache_data,
 };
 use bald_input_types::{CacheRecordId, GsymMeta};
 
@@ -135,18 +134,19 @@ pub fn record_gcpre<'link>(
     record: Option<CacheRecordId>,
     parts: GcPreParts<'link>,
     hit: bool,
-) {
+) -> Result<(), CacheInvariantError> {
     if !cache.is_enabled() {
-        return;
+        return Ok(());
     }
-    if !set_record_gcpre(cache, record, parts) {
+    if !set_record_gcpre(cache, record, parts)? {
         // Not a cacheable file (archive member, DSO): no record, and no
         // staleness signal — a miss here recurs every link by design.
-        return;
+        return Ok(());
     }
     if !hit {
         mark_cache_stale(cache);
     }
+    Ok(())
 }
 
 /// The merge-fragment scan blob for a file that passed every validator
@@ -171,13 +171,14 @@ pub fn mergescan<'link>(cache: CacheRead<'link>, path: &str) -> Option<&'link [u
 pub fn record_mergescan_batch<'link>(
     cache: CacheRecorder<'link>,
     entries: impl Iterator<Item = (Option<CacheRecordId>, MergeScanSec<'link>, bool)>,
-) {
+) -> Result<(), CacheInvariantError> {
     if !cache.is_enabled() {
-        return;
+        return Ok(());
     }
-    if append_record_merge_scans(cache, entries) {
+    if append_record_merge_scans(cache, entries)? {
         mark_cache_stale(cache);
     }
+    Ok(())
 }
 
 /// One parsed file's validated cache tables and identity.
@@ -198,7 +199,7 @@ pub struct ParsedFileRecord<'link> {
 pub fn record<'link>(
     cache: CacheRecorder<'link>,
     input: &ParsedFileRecord<'link>,
-) -> Option<CacheRecordId> {
+) -> Result<Option<CacheRecordId>, CacheInvariantError> {
     let &ParsedFileRecord {
         key,
         data,
@@ -212,7 +213,7 @@ pub fn record<'link>(
         hit,
     } = input;
     if !cache.is_enabled() {
-        return None;
+        return Ok(None);
     }
     if !hit {
         mark_cache_stale(cache);
@@ -245,11 +246,12 @@ pub fn record<'link>(
 /// the parent has been released — never on a link's critical path. The cache
 /// is an accelerator rather than linker state, so persistence failure is
 /// deliberately non-fatal and a stale commit marker forces a future miss.
-pub fn persist_best_effort(cache: CacheCommit<'_>) {
+pub fn persist_best_effort(cache: FinalizedCache<'_>) {
     ignore_best_effort_io(try_persist(cache));
 }
 
-fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
+fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
+    let (cache, pending) = finalized.into_parts();
     let (Some(path), Some(output_path), Some(name_hash_keys)) = (
         cache.cache_path(),
         cache.output_path(),
@@ -297,7 +299,9 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
         records,
         mut notes,
         mut misses,
-    } = take_pending_cache_data(cache);
+        direct_inputs,
+        output: output_metadata,
+    } = pending;
     notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     notes.dedup_by(|a, b| a.path == b.path);
     misses.sort_unstable();
@@ -307,7 +311,7 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
     }
     let count = records.len();
     let incremental = incremental_enabled(read);
-    let symbol_tables = output_symbol_tables(read);
+    let symbol_tables = output_metadata.symbol_tables();
     let symtab_off = symbol_tables.symtab_offset().unwrap_or(0);
     let has_dynsym = symbol_tables.dynsym_offset().is_some();
     let dynsym_off = symbol_tables.dynsym_offset().unwrap_or(0);
@@ -361,7 +365,6 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
         layout.align(8)?;
     }
     let notes_off = layout.position();
-    let direct_inputs = direct_inputs(cache);
     let notes_len = cache_notes_encoded_len(
         notes.iter().map(|note| note.path.as_str()),
         misses.iter().map(String::as_str),
@@ -372,7 +375,7 @@ fn try_persist(cache: CacheCommit<'_>) -> std::io::Result<()> {
     let total = layout.position();
     let mut buf = vec![0u8; total];
     let output = out_stat.map(CacheOutputIdentity::from).unwrap_or_default();
-    let build_id = build_id_record(read);
+    let build_id = output_metadata.build_id();
     let build_id_offset = build_id.map_or(0, |record| record.descriptor_offset());
     let build_id_len = build_id.map_or(0, |record| record.descriptor_len());
     let build_id_kind = build_id.map_or(0, |record| record.wire_kind());

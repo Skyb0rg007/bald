@@ -271,7 +271,7 @@ pub fn write_eh_frame<'link>(
     if recording {
         for (i, slots) in fde_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_fde_slots(cache_session, files[i].cache_record, slots);
+                cache::record_fde_slots(cache_session, files[i].cache_record, slots)?;
             }
         }
     }

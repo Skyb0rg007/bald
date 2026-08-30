@@ -1,6 +1,6 @@
 //! Output writing with parallel copy, relocation, metadata, and hashing phases.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::Path;
@@ -562,7 +562,7 @@ struct BuildIdRequest<'a, 'link> {
     tail_chunk: usize,
 }
 
-fn write_build_id(request: BuildIdRequest<'_, '_>) {
+fn write_build_id(request: BuildIdRequest<'_, '_>) -> Result<()> {
     let BuildIdRequest {
         cache,
         out,
@@ -573,28 +573,25 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         boundary_chunk,
         tail_chunk,
     } = request;
-    assert_eq!(
-        descriptor.is_some(),
-        build_id.is_some(),
-        "build-ID layout must pair its section with its descriptor"
-    );
-    let Some((descriptor, build_id)) = descriptor.zip(build_id) else {
-        return;
+    let (descriptor, build_id) = match (descriptor, build_id) {
+        (Some(descriptor), Some(build_id)) => (descriptor, build_id),
+        (None, None) => return Ok(()),
+        _ => bail!("internal error: build-ID layout omitted half of its output state"),
     };
     let kind = match build_id {
         bald_args_elf::BuildId::Hash(_) => cache::BuildIdKind::Hash,
         bald_args_elf::BuildId::Hex(_) => cache::BuildIdKind::Hex,
     };
-    let len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
+    let descriptor_len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
     cache::record_build_id(
         cache,
-        cache::BuildIdRecord::new(descriptor as u64, len as u32, kind),
-    );
+        cache::BuildIdRecord::new(descriptor as u64, descriptor_len as u32, kind),
+    )?;
     match build_id {
         bald_args_elf::BuildId::Hex(bytes) => {
-            out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
+            out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes.as_slice());
         }
-        bald_args_elf::BuildId::Hash(len) => {
+        bald_args_elf::BuildId::Hash(_) => {
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
             let digest = match (content_partials, tail_partials) {
                 (Some(content), Some(tail)) => {
@@ -607,10 +604,10 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
                 }
                 _ => build_id_digest(out),
             };
-            let len = (*len).min(bald_layout_types::BUILD_ID_LEN);
-            out[descriptor..descriptor + len].copy_from_slice(&digest[..len]);
+            out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
         }
     }
+    Ok(())
 }
 
 fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
@@ -762,7 +759,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
     if cache::incremental_enabled(cache.read()) && !strip {
-        cache::record_symtab_base(cache, symtab_off);
+        cache::record_symtab_base(cache, symtab_off)?;
         let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
@@ -784,7 +781,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
         }
         for (fi, slots) in per_file.into_iter().enumerate() {
             if !slots.is_empty() {
-                cache::record_symtab_slots(cache, files[fi].cache_record, slots);
+                cache::record_symtab_slots(cache, files[fi].cache_record, slots)?;
             }
         }
     }
@@ -915,7 +912,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
-    });
+    })?;
 
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
