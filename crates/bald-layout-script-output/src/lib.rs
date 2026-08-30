@@ -195,13 +195,13 @@ pub fn data_writes(
     for cmd in &sc.commands {
         if let Command::Output(os) = cmd {
             for c in &os.body {
-                if let SecCommand::Data(d) = c {
-                    if by_id.insert(d.id, d).is_some() {
-                        return Err(bald_error::internal(format!(
-                            "internal error: linker-script data-command ID {:?} occurs twice",
-                            d.id
-                        )));
-                    }
+                if let SecCommand::Data(d) = c
+                    && by_id.insert(d.id, d).is_some()
+                {
+                    return Err(bald_error::internal(format!(
+                        "internal error: linker-script data-command ID {:?} occurs twice",
+                        d.id
+                    )));
                 }
             }
         }

@@ -444,9 +444,11 @@ fn main() {
                 remove_file_after_success(&p);
             }
             let cache_commit = cache_handles.commit();
-            let direct_inputs = bald_input_cache_state::needs_direct_inputs(cache_commit)
-                .then(|| direct_input_paths(&parsed.common.inputs).collect())
-                .unwrap_or_default();
+            let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache_commit) {
+                direct_input_paths(&parsed.common.inputs).collect()
+            } else {
+                Vec::new()
+            };
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
             // Cache persistence is explicitly best-effort: rewrite when
