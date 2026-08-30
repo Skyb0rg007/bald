@@ -474,8 +474,8 @@ mod tests {
                 options,
                 &sections,
                 &[
-                    OutputSectionId::from_usize(0),
-                    OutputSectionId::from_usize(1),
+                    OutputSectionId::from_usize_unchecked(0),
+                    OutputSectionId::from_usize_unchecked(1),
                 ],
             ),
         )

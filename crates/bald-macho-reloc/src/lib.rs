@@ -96,7 +96,7 @@ fn loh_location(
     })?;
     let placement = placements.get(bald_macho_ids::AtomId::new(
         oi,
-        InputSectionId::from_usize(si),
+        InputSectionId::from_usize_unchecked(si),
     ))?;
     let output = out_secs.get(placement.out_sec.index())?;
     if output.zerofill {
@@ -117,7 +117,7 @@ fn loh_location(
     Some(HintLocation {
         field,
         pc,
-        section: InputSectionId::from_usize(si),
+        section: InputSectionId::from_usize_unchecked(si),
     })
 }
 
@@ -434,7 +434,7 @@ pub fn apply_optimization_hints_arm64(
 ) -> usize {
     let mut applied = 0usize;
     for (oi, object) in objects.iter().enumerate() {
-        let oi = ObjectId::from_usize(oi);
+        let oi = ObjectId::from_usize_unchecked(oi);
         for hint in &object.optimization_hints {
             let Some(first) =
                 loh_location(out.len(), out_secs, placements, objects, oi, hint.args[0])

@@ -76,7 +76,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     for (i, at) in cursor.iter().enumerate() {
         if exec[i] && *at > 0 && layout.outsecs[i].size > *at && !jumbled[i] {
             fills.push((
-                OutputSectionId::from_usize(i),
+                OutputSectionId::from_usize_unchecked(i),
                 *at,
                 layout.outsecs[i].size - *at,
             ));

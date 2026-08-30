@@ -298,14 +298,10 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
             FxHashMap::default();
         let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
         for &section in &property_inputs {
-            let fi = std::num::NonZeroU32::new(
-                section
-                    .file()
-                    .get()
-                    .checked_add(1)
-                    .expect("too many input files"),
-            )
-            .expect("encoded file index is non-zero");
+            debug_assert!(section.file().get() < u32::MAX);
+            // SAFETY: finish_link_expanded bounds the finalized file count to
+            // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
+            let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
             let data = files[section.file().index()].section_bytes(section.section().index())?;
             for (kind, value) in parse_gnu_properties(data) {
                 if is_and_property(kind) {

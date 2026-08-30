@@ -1,3 +1,4 @@
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -38,7 +39,7 @@ pub(super) fn build(
     resolution: &Resolution,
     policy: DynsymPolicy,
     inputs: DynsymInputs<'_>,
-) -> BuiltSymbols {
+) -> Result<BuiltSymbols> {
     let copy_set: FxHashSet<GlobalId> = inputs.copies.iter().map(|copy| copy.global).collect();
     let export_set = GlobalSet::from_slice(inputs.exports, resolution.globals.len());
     let tail_import = |global: &GlobalId| {
@@ -60,6 +61,15 @@ pub(super) fn build(
         .copied()
         .filter(tail_import)
         .collect();
+    let final_symbol_count = undefined_imports
+        .len()
+        .checked_add(canonical_imports.len())
+        .and_then(|count| count.checked_add(inputs.copies.len()))
+        .and_then(|count| count.checked_add(inputs.exports.len()))
+        .and_then(|count| count.checked_add(inputs.participating_naked.len()))
+        .and_then(|count| count.checked_add(1))
+        .context("dynamic-symbol count overflows usize")?;
+    u32::try_from(final_symbol_count).context("dynamic-symbol count exceeds u32")?;
     let canonical_dynsyms = canonical_imports.len() as u32;
     let order: Vec<GlobalId> = undefined_imports
         .iter()
@@ -88,10 +98,11 @@ pub(super) fn build(
             policy,
             inputs.explicit_versions,
             inputs.exports.len(),
+            inputs.participating_naked,
             order,
-        );
+        )?;
     } else {
-        build_small(&mut symbols, resolution, order);
+        build_small(&mut symbols, resolution, inputs.participating_naked, order)?;
     }
     insert_participating(
         &mut symbols,
@@ -101,7 +112,7 @@ pub(super) fn build(
         policy.hash_style,
         cached_hashes,
     );
-    symbols
+    Ok(symbols)
 }
 
 fn build_large(
@@ -110,8 +121,9 @@ fn build_large(
     policy: DynsymPolicy,
     explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
     export_count: usize,
+    participating: &[GlobalId],
     order: Vec<GlobalId>,
-) {
+) -> Result<()> {
     symbols.map.make_dense(resolution.globals.len());
     // Export classification already parsed every `.symver` spelling. With no
     // explicit versions the contiguous export tail therefore needs no rescan.
@@ -134,10 +146,25 @@ fn build_large(
                 .map(|&global| split_symver(resolution.globals[global.index()].name).0)
                 .collect()
         };
+    // Name parsing is the expensive part of this path. Prove the compact
+    // offset bound from the names we already collected instead of rescanning
+    // every global before entering the builder.
+    crate::base::validate_dynstr_growth(
+        symbols.dynstr.len(),
+        names
+            .iter()
+            .map(|name| name.len())
+            .chain(participating.iter().map(|global| {
+                split_symver(resolution.globals[global.index()].name)
+                    .0
+                    .len()
+            })),
+        "dynamic symbol",
+    )?;
     let mut offsets = Vec::with_capacity(names.len());
     let mut next = symbols.dynstr.len();
     for name in &names {
-        offsets.push(DynStringOffset::from_usize(next));
+        offsets.push(DynStringOffset::from_usize_unchecked(next));
         next += name.len() + 1;
     }
     // Leave room for DT_NEEDED and version strings so the first small append
@@ -168,9 +195,24 @@ fn build_large(
     }
     symbols.dynsyms = order;
     symbols.name_offsets = offsets;
+    Ok(())
 }
 
-fn build_small(symbols: &mut BuiltSymbols, resolution: &Resolution, order: Vec<GlobalId>) {
+fn build_small(
+    symbols: &mut BuiltSymbols,
+    resolution: &Resolution,
+    participating: &[GlobalId],
+    order: Vec<GlobalId>,
+) -> Result<()> {
+    crate::base::validate_dynstr_growth(
+        symbols.dynstr.len(),
+        order.iter().chain(participating).map(|global| {
+            split_symver(resolution.globals[global.index()].name)
+                .0
+                .len()
+        }),
+        "dynamic symbol",
+    )?;
     symbols.dynsyms.reserve(order.len());
     symbols.name_offsets.reserve(order.len());
     symbols.map.reserve(order.len());
@@ -180,11 +222,12 @@ fn build_small(symbols: &mut BuiltSymbols, resolution: &Resolution, order: Vec<G
         symbols.dynsyms.push(global);
         symbols
             .name_offsets
-            .push(DynStringOffset::from_usize(symbols.dynstr.len()));
+            .push(DynStringOffset::from_usize_unchecked(symbols.dynstr.len()));
         let base = split_symver(resolution.globals[global.index()].name).0;
         symbols.dynstr.extend_from_slice(base);
         symbols.dynstr.push(0);
     }
+    Ok(())
 }
 
 fn insert_participating(
@@ -202,7 +245,7 @@ fn insert_participating(
     let mut hashes = Vec::with_capacity(participating.len());
     for &global in participating {
         let name = split_symver(resolution.globals[global.index()].name).0;
-        name_offsets.push(DynStringOffset::from_usize(symbols.dynstr.len()));
+        name_offsets.push(DynStringOffset::from_usize_unchecked(symbols.dynstr.len()));
         if cached_hashes {
             hashes.push(dynamic_symbol_hashes(name, hash_style).into());
         }

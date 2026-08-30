@@ -829,7 +829,9 @@ pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         optimization_hints,
         sym_sect: symbols
             .iter()
-            .map(|symbol| InputSectionId::from_usize(usize::from(symbol.n_sect.saturating_sub(1))))
+            .map(|symbol| {
+                InputSectionId::from_usize_unchecked(usize::from(symbol.n_sect.saturating_sub(1)))
+            })
             .collect(),
         sections,
         symbols,

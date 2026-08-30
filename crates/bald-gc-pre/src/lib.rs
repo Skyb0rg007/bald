@@ -5,7 +5,7 @@
 //! downstream phases — including dead-FDE elimination in the .eh_frame
 //! rebuild — need no extra logic).
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 
 use bald_elf::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
@@ -308,8 +308,8 @@ impl FdeGroup {
     fn new(file: FileId, start: usize, end: usize) -> Self {
         Self {
             file,
-            start: FdeId::from_usize(start),
-            end: FdeId::from_usize(end),
+            start: FdeId::from_usize_unchecked(start),
+            end: FdeId::from_usize_unchecked(end),
         }
     }
 
@@ -339,9 +339,10 @@ impl FdeGroup {
 struct FdeId(u32);
 
 impl FdeId {
-    #[inline]
-    fn from_usize(index: usize) -> Self {
-        Self(u32::try_from(index).expect("FDE count exceeds u32"))
+    #[inline(always)]
+    const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index <= u32::MAX as usize);
+        Self(index as u32)
     }
 
     #[inline]
@@ -806,6 +807,8 @@ fn precompute_impl<'link>(
         }
         const FDE_GROUP: usize = 4096;
         let nfde = file_fdes.len();
+        validate_fde_capacity(nfde)
+            .with_context(|| format!("{}: FDE count exceeds u32", files[fi].name))?;
         pre.fdes.push(file_fdes);
         for start in (0..nfde).step_by(FDE_GROUP) {
             pre.fde_groups.push(FdeGroup::new(
@@ -821,6 +824,24 @@ fn precompute_impl<'link>(
         pre.merge_refs.push(fp.merge_refs);
     }
     Ok(pre)
+}
+
+#[inline]
+fn validate_fde_capacity(count: usize) -> Result<()> {
+    u32::try_from(count).context("FDE count exceeds u32")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::validate_fde_capacity;
+
+    #[test]
+    fn fde_limit_is_fallible() {
+        assert!(validate_fde_capacity(1_000).is_ok());
+        assert!(validate_fde_capacity(u32::MAX as usize).is_ok());
+        assert!(validate_fde_capacity(u32::MAX as usize + 1).is_err());
+    }
 }
 
 /// Assemble the live-file GC precompute from per-loaded-file pipeline slots.

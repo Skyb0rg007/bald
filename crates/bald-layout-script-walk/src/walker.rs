@@ -372,7 +372,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.local_dots
             .extend(output.dots.iter().map(|dot| (dot.assignment, dot.offset)));
         if let Some(base) = output.commons_base {
-            self.commons_base = Some((OutputSectionId::from_usize(section), base));
+            self.commons_base = Some((OutputSectionId::from_usize_unchecked(section), base));
         }
         self.replay.push(output);
         Ok(())

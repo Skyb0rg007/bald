@@ -67,6 +67,17 @@ fn checked_align_up(value: u64, alignment: u64, name: &str) -> Result<u64> {
         .with_context(|| format!("Mach-O {name} size overflows while aligning"))
 }
 
+fn validate_output_section_capacity(current: usize, requested: usize) -> Result<()> {
+    let maximum_additions = requested
+        .checked_add(9)
+        .context("Mach-O synthetic-section count overflows usize")?;
+    let final_section_bound = current
+        .checked_add(maximum_additions)
+        .context("Mach-O output-section count overflows usize")?;
+    u32::try_from(final_section_bound).context("Mach-O output-section count exceeds u32")?;
+    Ok(())
+}
+
 pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let SyntheticRequest {
         sectcreate: requested_sections,
@@ -84,6 +95,11 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         cu_lsda_count,
         personality_count,
     } = request;
+    // Each conditional below adds at most one output section, except
+    // -sectcreate which adds exactly one per request. Establish the aggregate
+    // ID bound once before any mutation; the internal constructors can then
+    // remain branch-free.
+    validate_output_section_capacity(out_secs.len(), requested_sections.len())?;
     let tlvp = add_section_if(
         out_secs,
         !tlvp_names.is_empty(),
@@ -118,7 +134,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
                 reserved2: 0,
                 parts: Vec::new(),
             });
-            Ok(OutputSectionId::from_usize(out_secs.len() - 1))
+            Ok(OutputSectionId::from_usize_unchecked(out_secs.len() - 1))
         })
         .collect::<Result<_>>()?;
     let init = add_section_if(
@@ -276,7 +292,7 @@ fn add_section_if(
 ) -> Option<OutputSectionId> {
     condition.then(|| {
         out_secs.push(section);
-        OutputSectionId::from_usize(out_secs.len() - 1)
+        OutputSectionId::from_usize_unchecked(out_secs.len() - 1)
     })
 }
 
@@ -299,7 +315,7 @@ fn append_objc(
             .context("Mach-O Objective-C synthetic section exceeds u64")?;
         out_secs[index].flags |= flags;
         out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
-        return Ok((Some(OutputSectionId::from_usize(index)), base));
+        return Ok((Some(OutputSectionId::from_usize_unchecked(index)), base));
     }
     out_secs.push(OutSec {
         segname: segment.into(),
@@ -314,7 +330,10 @@ fn append_objc(
         reserved2: 0,
         parts: Vec::new(),
     });
-    Ok((Some(OutputSectionId::from_usize(out_secs.len() - 1)), 0))
+    Ok((
+        Some(OutputSectionId::from_usize_unchecked(out_secs.len() - 1)),
+        0,
+    ))
 }
 
 fn add_common(
@@ -359,7 +378,7 @@ fn add_common(
         parts: Vec::new(),
     });
     Ok(CommonSection {
-        id: Some(OutputSectionId::from_usize(out_secs.len() - 1)),
+        id: Some(OutputSectionId::from_usize_unchecked(out_secs.len() - 1)),
         layout,
     })
 }
@@ -373,5 +392,12 @@ mod tests {
         assert_eq!(table_size(3, 8, "test").unwrap(), 24);
         assert!(table_size(usize::MAX, usize::MAX, "test").is_err());
         assert!(checked_align_up(u64::MAX, 8, "test").is_err());
+    }
+
+    #[test]
+    fn compact_output_section_limit_is_fallible() {
+        validate_output_section_capacity(10, 20).unwrap();
+        assert!(validate_output_section_capacity(u32::MAX as usize, 0).is_err());
+        assert!(validate_output_section_capacity(0, usize::MAX).is_err());
     }
 }

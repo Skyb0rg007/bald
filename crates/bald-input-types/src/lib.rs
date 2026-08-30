@@ -31,11 +31,6 @@ macro_rules! index_type {
                 Self(value)
             }
 
-            #[inline]
-            pub fn from_usize(value: usize) -> Self {
-                Self(u32::try_from(value).expect(concat!(stringify!($name), " index exceeds u32")))
-            }
-
             /// Construct after the owning collection's length has been
             /// validated to fit this ID's `u32` representation.
             ///
@@ -160,11 +155,6 @@ impl InputSymbolId {
     }
 
     #[inline]
-    pub fn from_usize(file: usize, sym: usize) -> Self {
-        Self::new(FileId::from_usize(file), SymbolId::from_usize(sym))
-    }
-
-    #[inline(always)]
     pub const fn from_usize_unchecked(file: usize, sym: usize) -> Self {
         Self::new(
             FileId::from_usize_unchecked(file),
@@ -200,11 +190,6 @@ impl InputSectionId {
     }
 
     #[inline]
-    pub fn from_usize(file: usize, section: usize) -> Self {
-        Self::new(FileId::from_usize(file), SectionId::from_usize(section))
-    }
-
-    #[inline(always)]
     pub const fn from_usize_unchecked(file: usize, section: usize) -> Self {
         Self::new(
             FileId::from_usize_unchecked(file),
@@ -253,14 +238,6 @@ impl SectionRelocationId {
     }
 
     #[inline]
-    pub fn from_usize(section: usize, relocation: usize) -> Self {
-        Self::new(
-            SectionId::from_usize(section),
-            RelocationId::from_usize(relocation),
-        )
-    }
-
-    #[inline(always)]
     pub const fn from_usize_unchecked(section: usize, relocation: usize) -> Self {
         Self::new(
             SectionId::from_usize_unchecked(section),
@@ -816,13 +793,7 @@ impl<'link> ObjectFile<'link> {
 
 #[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
-    use super::{CacheRecordId, FileId};
-
-    #[test]
-    #[should_panic(expected = "FileId index exceeds u32")]
-    fn checked_id_construction_rejects_truncation() {
-        let _ = FileId::from_usize(u32::MAX as usize + 1);
-    }
+    use super::CacheRecordId;
 
     #[test]
     fn cache_record_id_preserves_index_and_option_niche() {

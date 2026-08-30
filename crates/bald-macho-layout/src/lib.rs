@@ -76,6 +76,17 @@ fn checked_command_sum(total: u32, addition: u32, description: &'static str) -> 
     total.checked_add(addition).context(description)
 }
 
+fn validate_output_segment_capacity(dylib: bool, data_segments: usize) -> Result<()> {
+    let text_segment_index = usize::from(!dylib);
+    u8::try_from(
+        text_segment_index
+            .checked_add(data_segments)
+            .context("Mach-O output-segment count overflows usize")?,
+    )
+    .context("Mach-O output-segment count exceeds u8")?;
+    Ok(())
+}
+
 pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     let LayoutRequest {
         output,
@@ -118,7 +129,7 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     // zerofill section still follows every non-zerofill one, because the only
     // zerofill section in the thread-local group is its last member.
     let mut order: Vec<OutputSectionId> = (0..out_secs.len())
-        .map(OutputSectionId::from_usize)
+        .map(OutputSectionId::from_usize_unchecked)
         .collect();
     order.sort_by_key(|&i| {
         let s = &out_secs[i.index()];
@@ -463,6 +474,7 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         }
     }
     let data_segs = data_segs;
+    validate_output_segment_capacity(dylib, data_segs.len())?;
 
     // __LINKEDIT's file offset must clear __DATA's WHOLE vm span, not just the
     // part with file content.
@@ -588,5 +600,12 @@ mod tests {
     fn checked_alignment_reports_overflow() {
         let error = checked_align_up(u64::MAX, 0x4000, "test value").unwrap_err();
         assert!(error.to_string().contains("overflows while aligning"));
+    }
+
+    #[test]
+    fn compact_segment_id_limit_is_fallible() {
+        validate_output_segment_capacity(true, u8::MAX as usize).unwrap();
+        assert!(validate_output_segment_capacity(true, u8::MAX as usize + 1).is_err());
+        assert!(validate_output_segment_capacity(false, u8::MAX as usize).is_err());
     }
 }

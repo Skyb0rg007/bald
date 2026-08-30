@@ -37,9 +37,9 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
     } = input;
     let mut globals = defined_symbols(objects, object_names)?;
     globals
-        .entry(names.intern(b"___dso_handle"))
+        .entry(names.intern_unchecked(b"___dso_handle"))
         .or_insert(Def::Common { addr: base });
-    let header = names.intern(if dylib {
+    let header = names.intern_unchecked(if dylib {
         b"__mh_dylib_header"
     } else {
         b"__mh_execute_header"
@@ -68,9 +68,12 @@ fn defined_symbols(
                 continue;
             }
             let name_bytes = object.sym_name(symbol);
-            let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
+            let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                object_index,
+                symbol_index,
+            ));
             let definition = Def::Section {
-                obj: ObjectId::from_usize(object_index),
+                obj: ObjectId::from_usize_unchecked(object_index),
                 sect: object.sym_sect[symbol_index],
                 value: symbol.n_value,
             };
@@ -103,7 +106,10 @@ fn common_symbols(
             if !symbol.is_common() {
                 continue;
             }
-            let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
+            let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                object_index,
+                symbol_index,
+            ));
             if globals.contains_key(&name) {
                 continue;
             }
@@ -124,7 +130,7 @@ fn resolve_aliases(
     let mut common_targets = FxHashMap::default();
     let mut alias_names = FxHashSet::default();
     for (_, alias) in aliases {
-        let alias_id = names.intern(alias.as_bytes());
+        let alias_id = names.intern_unchecked(alias.as_bytes());
         if !alias_names.insert(alias_id)
             || globals.contains_key(&alias_id)
             || commons.contains_key(&alias_id)
@@ -140,8 +146,8 @@ fn resolve_aliases(
         let mut next = Vec::new();
         let mut progressed = false;
         for (real, alias) in pending {
-            let real_id = names.intern(real.as_bytes());
-            let alias_id = names.intern(alias.as_bytes());
+            let real_id = names.intern_unchecked(real.as_bytes());
+            let alias_id = names.intern_unchecked(alias.as_bytes());
             let common_target = common_targets
                 .get(&real_id)
                 .copied()
@@ -179,7 +185,10 @@ fn weak_imports(
             if symbol.is_stab() || !symbol.is_ext() || !symbol.is_undef() {
                 continue;
             }
-            let name = object_names.get(InputSymbolId::from_indices(object_index, symbol_index));
+            let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                object_index,
+                symbol_index,
+            ));
             if symbol.n_desc & N_WEAK_REF != 0 {
                 weak.insert(name);
             } else {
@@ -192,7 +201,7 @@ fn weak_imports(
         .iter()
         .enumerate()
         .filter(|(_, weak)| **weak)
-        .map(|(index, _)| DylibOrdinal::from_load_command_index(index))
+        .map(|(index, _)| DylibOrdinal::from_load_command_index_unchecked(index))
         .collect();
     for (name, ordinal) in import_ordinal {
         if weak_ordinals.contains(ordinal) {

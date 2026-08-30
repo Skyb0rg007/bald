@@ -59,7 +59,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
                         common: None,
                         weak_ref: true,
                     });
-                    let global = GlobalId::from_usize(globals.len() - 1);
+                    let global = GlobalId::from_usize_unchecked(globals.len() - 1);
                     global_of.insert(name, global);
                     global
                 }
@@ -78,7 +78,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
             } else {
                 // A definition: N_SECT, N_ABS or N_INDR.
                 let weak = sym.is_weak_def();
-                let definition = InputSymbolId::from_indices(oi, si);
+                let definition = InputSymbolId::from_indices_unchecked(oi, si);
                 match g.def {
                     None => {
                         g.def = Some(definition);
@@ -142,7 +142,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
     let global_of = &merged.global_of;
     let demoted = &merged.demoted;
     let carved_off = |oi: usize, si: usize, off: u64| -> Option<u64> {
-        let Some(rm) = carve.get(&AtomId::from_indices(oi, si)) else {
+        let Some(rm) = carve.get(&AtomId::from_indices_unchecked(oi, si)) else {
             return Some(off);
         };
         let rec = (off / CU_RECORD) as usize;
@@ -167,7 +167,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
     let located = |oi: usize, si: usize, sym: &Nlist64| -> Option<(u8, u64)> {
         let isect = objects[oi].sym_sect.get(si)?.index();
         let sec = objects[oi].sections.get(isect)?;
-        let placement = place.get(AtomId::from_indices(oi, isect))?;
+        let placement = place.get(AtomId::from_indices_unchecked(oi, isect))?;
         // The symbol's offset inside its input section, which the assembler
         // recorded as an address in the object's own space.
         let within = carved_off(oi, isect, sym.n_value.wrapping_sub(sec.addr))?;

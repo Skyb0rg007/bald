@@ -36,7 +36,7 @@ pub fn text_sec(outsecs: &[OutputSection]) -> Option<OutputSectionId> {
     outsecs
         .iter()
         .position(|s| s.name.as_ref() == b".text" && s.flags & SHF_EXECINSTR != 0)
-        .map(OutputSectionId::from_usize)
+        .map(OutputSectionId::from_usize_unchecked)
 }
 
 /// An out-of-range branch: the site (address of the branch instruction) and

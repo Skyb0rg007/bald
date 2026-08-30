@@ -12,7 +12,7 @@ pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomI
 
 fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
     for (object_index, object) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize(object_index);
+        let object_id = ObjectId::from_usize_unchecked(object_index);
         for section in object
             .sections
             .iter()
@@ -33,7 +33,7 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec
 
 fn add_eh_frame_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
     for (object_index, object) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize(object_index);
+        let object_id = ObjectId::from_usize_unchecked(object_index);
         for section in object
             .sections
             .iter()

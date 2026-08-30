@@ -17,7 +17,7 @@ pub fn collect(
                 .iter()
                 .enumerate()
                 .filter(|(_, section)| is_root(section))
-                .map(|(section, _)| AtomId::from_indices(object_index, section)),
+                .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section)),
         );
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
@@ -27,7 +27,10 @@ pub fn collect(
             let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
             let section = object.sym_sect[symbol_index];
             if (pinned || exported) && section.index() < object.sections.len() {
-                roots.push(AtomId::from_indices(object_index, section.index()));
+                roots.push(AtomId::from_indices_unchecked(
+                    object_index,
+                    section.index(),
+                ));
             }
         }
     }

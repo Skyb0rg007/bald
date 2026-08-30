@@ -134,7 +134,7 @@ pub fn compress_sections<'link>(
         let Some(jobs) = all_jobs.get(job_start..job_end) else {
             continue;
         };
-        let output_section = OutputSectionId::from_usize(idx);
+        let output_section = OutputSectionId::from_usize_unchecked(idx);
         let is_merge = merge_targets.contains(&output_section);
         if jobs.is_empty() && !is_merge {
             continue; // no content
@@ -484,7 +484,7 @@ pub fn build_jobs<'link>(
     }
     let mut order: Vec<OutputSectionId> = (0..nsec)
         .filter(|&i| totals[i] > 0)
-        .map(OutputSectionId::from_usize)
+        .map(OutputSectionId::from_usize_unchecked)
         .collect();
     order.sort_unstable_by_key(|&section| layout.outsecs[section.index()].offset);
     let mut spans: Vec<JobSpan> = Vec::with_capacity(order.len());

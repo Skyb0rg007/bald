@@ -87,7 +87,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             let isect = obj.sym_sect[syi].index();
             let (Some(sec), Some(pl)) = (
                 obj.sections.get(isect),
-                placements.get(AtomId::from_indices(oi, isect)),
+                placements.get(AtomId::from_indices_unchecked(oi, isect)),
             ) else {
                 continue;
             };
@@ -98,7 +98,12 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
     }
     for (name, addr, _) in common_syms {
         if let Some(si) = out_secs.iter().position(|s| s.sectname == "__common") {
-            syms.push((*addr, OutputSectionId::from_usize(si), 0, &names[*name]));
+            syms.push((
+                *addr,
+                OutputSectionId::from_usize_unchecked(si),
+                0,
+                &names[*name],
+            ));
         }
     }
     syms.sort_unstable();

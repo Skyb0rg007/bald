@@ -14,8 +14,9 @@ pub struct NameId(u32);
 
 impl NameId {
     #[inline]
-    pub fn from_usize(value: usize) -> Self {
-        Self(u32::try_from(value).expect("Mach-O interned-name count exceeds u32"))
+    pub const fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= u32::MAX as usize);
+        Self(value as u32)
     }
 
     #[inline]
@@ -88,7 +89,7 @@ impl ObjectNames {
 
 impl NameTable {
     #[inline]
-    pub fn intern(&mut self, name: &[u8]) -> NameId {
+    pub fn intern_unchecked(&mut self, name: &[u8]) -> NameId {
         let hash = name_hash(name);
         if let Some(id) = self
             .ids
@@ -96,12 +97,35 @@ impl NameTable {
         {
             return *id;
         }
-        let id = NameId::from_usize(self.names.len());
+        let id = NameId::from_usize_unchecked(self.names.len());
+        self.insert_new(hash, id, name);
+        id
+    }
+
+    /// Intern a name when the producer cannot establish its total cardinality
+    /// without another pass (notably libLTO's streaming symbol callback).
+    #[inline]
+    pub fn try_intern(&mut self, name: &[u8]) -> Option<NameId> {
+        let hash = name_hash(name);
+        if let Some(id) = self
+            .ids
+            .find(hash, |id| self.names[id.index()].as_ref() == name)
+        {
+            return Some(*id);
+        }
+        let id = u32::try_from(self.names.len())
+            .ok()
+            .map(|id| NameId::from_usize_unchecked(id as usize))?;
+        self.insert_new(hash, id, name);
+        Some(id)
+    }
+
+    #[inline]
+    fn insert_new(&mut self, hash: u64, id: NameId, name: &[u8]) {
         self.names.push(name.into());
         let names = &self.names;
         self.ids
             .insert_unique(hash, id, |id| name_hash(&names[id.index()]));
-        id
     }
 
     #[inline]
@@ -152,9 +176,9 @@ mod tests {
     #[test]
     fn interns_each_name_once() {
         let mut names = NameTable::default();
-        let foo = names.intern(b"_foo");
-        let bar = names.intern(b"_bar");
-        assert_eq!(foo, names.intern(b"_foo"));
+        let foo = names.intern_unchecked(b"_foo");
+        let bar = names.intern_unchecked(b"_bar");
+        assert_eq!(foo, names.intern_unchecked(b"_foo"));
         assert_ne!(foo, bar);
         assert_eq!(names.len(), 2);
         assert_eq!(&names[bar], b"_bar");
@@ -166,18 +190,21 @@ mod tests {
     fn object_names_are_flat_and_directly_indexable() {
         let mut object_names = ObjectNames::with_capacity(2, 3);
         object_names.start_object();
-        object_names.push(NameId::from_usize(4));
-        object_names.push(NameId::from_usize(7));
+        object_names.push(NameId::from_usize_unchecked(4));
+        object_names.push(NameId::from_usize_unchecked(7));
         object_names.start_object();
-        object_names.push(NameId::from_usize(9));
+        object_names.push(NameId::from_usize_unchecked(9));
         object_names.finish();
         assert_eq!(
-            object_names.object(ObjectId::from_usize(0)),
-            &[NameId::from_usize(4), NameId::from_usize(7)]
+            object_names.object(ObjectId::from_usize_unchecked(0)),
+            &[
+                NameId::from_usize_unchecked(4),
+                NameId::from_usize_unchecked(7)
+            ]
         );
         assert_eq!(
-            object_names.get(InputSymbolId::from_indices(1, 0)),
-            NameId::from_usize(9)
+            object_names.get(InputSymbolId::from_indices_unchecked(1, 0)),
+            NameId::from_usize_unchecked(9)
         );
     }
 }

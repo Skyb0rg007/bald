@@ -47,7 +47,7 @@ pub fn addr_in_object(
     let obj = objects.get(oi.index())?;
     for (si, sec) in obj.sections.iter().enumerate() {
         if sec.size > 0 && value >= sec.addr && value < sec.addr + sec.size {
-            let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize(si)))?;
+            let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;
             return Some(out_secs[pl.out_sec.index()].addr + pl.offset + (value - sec.addr));
         }
     }

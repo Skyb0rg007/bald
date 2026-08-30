@@ -184,7 +184,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
         }
         for (si, sec) in obj.sections.iter().enumerate() {
             if splittable(sec) {
-                atoms.push(AtomId::from_indices(oi, si));
+                atoms.push(AtomId::from_indices_unchecked(oi, si));
             }
         }
     }
@@ -313,7 +313,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             let Some(&ts) = obj.sym_sect.get(symbol_id.index()) else {
                 return true;
             };
-            is_live(AtomId::from_indices(oi, ts.index()))
+            is_live(AtomId::from_indices_unchecked(oi, ts.index()))
         };
         let bytes: Vec<u8> = {
             let sec = &obj.sections[si];
@@ -391,7 +391,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 if r.is_extern() {
                     alive = sym_live(obj, SymbolId::from_raw(r.symbolnum()));
                 } else if let Some(section_id) = InputSectionId::from_macho_ordinal(r.symbolnum()) {
-                    alive = is_live(AtomId::new(ObjectId::from_usize(oi), section_id));
+                    alive = is_live(AtomId::new(ObjectId::from_usize_unchecked(oi), section_id));
                 }
             }
             keep.push(alive);
@@ -549,7 +549,7 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
                 continue;
             }
             let bytes = &data[sec.offset as usize..sec.offset as usize + sec.size as usize];
-            let atom = AtomId::from_indices(oi, si);
+            let atom = AtomId::from_indices_unchecked(oi, si);
             match seen.get(bytes) {
                 Some(&rep) => {
                     folds.insert(atom, rep);

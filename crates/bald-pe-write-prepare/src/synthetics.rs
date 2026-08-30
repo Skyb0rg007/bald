@@ -191,7 +191,11 @@ fn reserve_arm64_range_thunks<'a>(
             for (relocation_index, relocation) in object.relocs(section).iter().enumerate() {
                 if let Some(bits) = arm64_branch_bits(relocation.rtype) {
                     sites.push((
-                        RelocationSite::from_indices(object_index, section_index, relocation_index),
+                        RelocationSite::from_indices_unchecked(
+                            object_index,
+                            section_index,
+                            relocation_index,
+                        ),
                         bits,
                     ));
                 }
@@ -270,7 +274,7 @@ fn add_output_section<'a>(
         file_off: 0,
         has_raw,
     });
-    let index = OutputSectionId::from_usize(sections.outsecs.len() - 1);
+    let index = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
     if index_by_name {
         sections.out_index.insert(name, index);
     }
@@ -286,7 +290,7 @@ fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
         _ => 3,
     };
     let mut order: Vec<_> = (0..outsecs.len())
-        .map(OutputSectionId::from_usize)
+        .map(OutputSectionId::from_usize_unchecked)
         .filter(|&index| outsecs[index.index()].size > 0)
         .collect();
     order.sort_by_key(|&index| (order_key(&outsecs[index.index()].name), index));

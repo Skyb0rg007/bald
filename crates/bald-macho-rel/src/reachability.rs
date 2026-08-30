@@ -103,7 +103,7 @@ fn carve_unwind_records(
     let mut carved = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let atom = AtomId::from_indices(object_index, section_index);
+            let atom = AtomId::from_indices_unchecked(object_index, section_index);
             if section.sectname != "__compact_unwind" || dropped[object_index][section_index] {
                 continue;
             }
@@ -143,7 +143,7 @@ fn restore_referenced_atoms(
     let mut changed = false;
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let atom = AtomId::from_indices(object_index, section_index);
+            let atom = AtomId::from_indices_unchecked(object_index, section_index);
             if dropped[object_index][section_index] {
                 continue;
             }
@@ -182,7 +182,7 @@ fn drop_unreferenced_lsdas(
         RaggedTable::filled(objects.iter().map(|object| object.sections.len()), false);
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let atom = AtomId::from_indices(object_index, section_index);
+            let atom = AtomId::from_indices_unchecked(object_index, section_index);
             if dropped[object_index][section_index] {
                 continue;
             }

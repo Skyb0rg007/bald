@@ -1,3 +1,4 @@
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_args_elf::HashStyle;
@@ -35,13 +36,14 @@ pub(super) fn build_copy_aliases<'link>(
     resolution: &Resolution<'link>,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     policy: AliasPolicy,
-) -> Aliases<'link> {
-    let mut records = Vec::new();
-    let mut versions = Vec::new();
+) -> Result<Aliases<'link>> {
+    // Discover aliases once. Some DSOs have very large definition maps, so a
+    // separate capacity-only discovery pass would make COPY handling scan the
+    // entire map twice.
+    let mut pending = Vec::new();
     for (copy_index, copy) in copies.iter().enumerate() {
-        let global_index = copy.global;
-        let global = &resolution.globals[global_index.index()];
-        let Some(metadata) = dynamic_metadata(global_index, resolution, effective) else {
+        let global = &resolution.globals[copy.global.index()];
+        let Some(metadata) = dynamic_metadata(copy.global, resolution, effective) else {
             continue;
         };
         let Some(dso) = metadata.source.dso() else {
@@ -55,30 +57,45 @@ pub(super) fn build_copy_aliases<'link>(
         for (name, symbol) in &source.defs {
             let explicit_base = *name == copy_base
                 && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
-            if symbol.value != original.value
-                || *name == global.name
-                || symbol.sym_type != STT_OBJECT
-                || is_version_lookup_key(name, symbol.version)
-                || explicit_base
+            if symbol.value == original.value
+                && *name != global.name
+                && symbol.sym_type == STT_OBJECT
+                && !is_version_lookup_key(name, symbol.version)
+                && !explicit_base
             {
-                continue;
+                pending.push((
+                    *name,
+                    copy_index,
+                    symbol.sym_type,
+                    symbol.size,
+                    symbol.version.map(|version| (dso, version)),
+                ));
             }
-            let offset = DynStringOffset::from_usize(tables.dynstr.len());
-            if policy.cache_hashes {
-                tables
-                    .hashes
-                    .push(dynamic_symbol_hashes(name, policy.hash_style).into());
-            }
-            tables.dynstr.extend_from_slice(name);
-            tables.dynstr.push(0);
-            records.push(CopyAlias {
-                name: offset,
-                copy: CopyRelocationId::from_usize(copy_index),
-                sym_type: symbol.sym_type,
-                size: symbol.size,
-            });
-            versions.push(symbol.version.map(|version| (dso, version)));
         }
     }
-    Aliases { records, versions }
+    crate::base::validate_dynstr_growth(
+        tables.dynstr.len(),
+        pending.iter().map(|(name, ..)| name.len()),
+        "COPY alias",
+    )?;
+    let mut records = Vec::with_capacity(pending.len());
+    let mut versions = Vec::with_capacity(pending.len());
+    for (name, copy_index, sym_type, size, version) in pending {
+        let offset = DynStringOffset::from_usize_unchecked(tables.dynstr.len());
+        if policy.cache_hashes {
+            tables
+                .hashes
+                .push(dynamic_symbol_hashes(name, policy.hash_style).into());
+        }
+        tables.dynstr.extend_from_slice(name);
+        tables.dynstr.push(0);
+        records.push(CopyAlias {
+            name: offset,
+            copy: CopyRelocationId::from_usize_unchecked(copy_index),
+            sym_type,
+            size,
+        });
+        versions.push(version);
+    }
+    Ok(Aliases { records, versions })
 }

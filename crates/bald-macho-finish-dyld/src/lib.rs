@@ -124,12 +124,12 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
             },
     } = input;
 
-    let text_segment = OutputSegmentId::from_usize(if dylib { 0 } else { 1 });
+    let text_segment = OutputSegmentId::from_usize_unchecked(if dylib { 0 } else { 1 });
     let segment_of = |address: u64| -> (OutputSegmentId, u64) {
         for (index, segment) in data_segments.iter().enumerate() {
             if address >= segment.vmaddr && address < segment.vmaddr + segment.vmsize {
                 return (
-                    OutputSegmentId::from_usize(text_segment.index() + 1 + index),
+                    OutputSegmentId::from_usize_unchecked(text_segment.index() + 1 + index),
                     segment.vmaddr,
                 );
             }
@@ -303,7 +303,8 @@ fn build_function_starts(
                 continue;
             }
             let section_index = object.sym_sect[symbol_index].index();
-            let Some(placement) = placements.get(AtomId::from_indices(object_index, section_index))
+            let Some(placement) =
+                placements.get(AtomId::from_indices_unchecked(object_index, section_index))
             else {
                 continue;
             };
@@ -355,7 +356,8 @@ fn collect_exports(input: &ExportInputs<'_>) -> Vec<Export> {
                 continue;
             }
             let section_index = object.sym_sect[symbol_index].index();
-            let Some(placement) = placements.get(AtomId::from_indices(object_index, section_index))
+            let Some(placement) =
+                placements.get(AtomId::from_indices_unchecked(object_index, section_index))
             else {
                 continue;
             };

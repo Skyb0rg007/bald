@@ -341,7 +341,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 .or_else(|| ps.last())
                 .map(|&(_, _, i)| i)
                 .unwrap_or(0);
-            obj.sym_sect[syi] = InputSectionId::from_usize(idx);
+            obj.sym_sect[syi] = InputSectionId::from_usize_unchecked(idx);
         }
         obj.sections = new_secs;
     }

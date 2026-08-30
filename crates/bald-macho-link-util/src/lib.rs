@@ -87,9 +87,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
     let data_vmaddr = image_base + text_vmsize;
     let mut rebases = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize(oi);
+        let object_id = ObjectId::from_usize_unchecked(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements.get(AtomId::from_indices(oi, si)) else {
+            let Some(pl) = placements.get(AtomId::from_indices_unchecked(oi, si)) else {
                 continue;
             };
             if out_sections[pl.out_sec.index()].zerofill {
@@ -164,7 +164,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                 else {
                     continue;
                 };
-                let seg = OutputSegmentId::from_usize(text_segment_index.index() + 1 + k);
+                let seg = OutputSegmentId::from_usize_unchecked(text_segment_index.index() + 1 + k);
                 let seg_base = sg.vmaddr;
                 rebases.push(Rebase {
                     seg,
@@ -211,9 +211,9 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
     } = input;
     let mut binds = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize(oi);
+        let object_id = ObjectId::from_usize_unchecked(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements.get(AtomId::from_indices(oi, si)) else {
+            let Some(pl) = placements.get(AtomId::from_indices_unchecked(oi, si)) else {
                 continue;
             };
             if out_secs[pl.out_sec.index()].zerofill {
@@ -285,7 +285,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                     continue;
                 };
                 let bind_seg = (
-                    OutputSegmentId::from_usize(text_seg_idx.index() + 1 + k),
+                    OutputSegmentId::from_usize_unchecked(text_seg_idx.index() + 1 + k),
                     sg.vmaddr,
                 );
                 binds.push(NamedBind {

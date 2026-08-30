@@ -3,7 +3,7 @@ mod dylibs;
 mod sections;
 mod symbols;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_macho_core::{Arch, Def, OutSec, OutputKind, TEXT_BASE, validate_architecture};
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::{MachoDylib, MachoObject};
@@ -55,6 +55,42 @@ pub fn prepare<'link>(
     weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'link>> {
+    let splits_atoms = opts.icf == bald_macho_atoms::IcfMode::All || opts.dead_strip;
+    let total_sections = objects.iter().try_fold(0usize, |total, object| {
+        u32::try_from(object.sections.len()).context("Mach-O object section count exceeds u32")?;
+        let section_bound = if splits_atoms {
+            object
+                .sections
+                .len()
+                .checked_add(object.symbols.len())
+                .context("Mach-O split-section bound overflows usize")?
+        } else {
+            object.sections.len()
+        };
+        u32::try_from(section_bound).context("Mach-O split-section count exceeds u32")?;
+        total
+            .checked_add(section_bound)
+            .context("aggregate Mach-O section count overflows usize")
+    })?;
+    let total_symbols = objects.iter().try_fold(0usize, |total, object| {
+        u32::try_from(object.symbols.len()).context("Mach-O object symbol count exceeds u32")?;
+        total
+            .checked_add(object.symbols.len())
+            .context("aggregate Mach-O symbol count overflows usize")
+    })?;
+    let dylib_exports = dylibs.iter().try_fold(0usize, |total, dylib| {
+        total
+            .checked_add(dylib.exports.len())
+            .context("aggregate Mach-O dylib-export count overflows usize")
+    })?;
+    validate_id_capacities(
+        objects.len(),
+        total_sections,
+        total_symbols,
+        dylib_exports,
+        opts.aliases.len(),
+        dylibs.len(),
+    )?;
     let arch = validate_architecture(
         objects
             .iter()
@@ -65,23 +101,20 @@ pub fn prepare<'link>(
     let dynamic_exe = !dylib && !dylibs.is_empty();
     let base = if dylib { 0 } else { TEXT_BASE };
     let mut names = NameTable::default();
-    let mut object_names = ObjectNames::with_capacity(
-        objects.len(),
-        objects.iter().map(|object| object.symbols.len()).sum(),
-    );
+    let mut object_names = ObjectNames::with_capacity(objects.len(), total_symbols);
     for object in &objects {
         object_names.start_object();
         for symbol in &object.symbols {
-            object_names.push(names.intern(object.sym_name(symbol)));
+            object_names.push(names.intern_unchecked(object.sym_name(symbol)));
         }
     }
     object_names.finish();
     for (real, alias) in opts.aliases {
-        names.intern(real.as_bytes());
-        names.intern(alias.as_bytes());
+        names.intern_unchecked(real.as_bytes());
+        names.intern_unchecked(alias.as_bytes());
     }
-    names.intern(b"___dso_handle");
-    names.intern(if dylib {
+    names.intern_unchecked(b"___dso_handle");
+    names.intern_unchecked(if dylib {
         b"__mh_dylib_header"
     } else {
         b"__mh_execute_header"
@@ -147,4 +180,46 @@ pub fn prepare<'link>(
         alias_common_targets,
         weak_imports,
     })
+}
+
+fn validate_id_capacities(
+    objects: usize,
+    sections: usize,
+    symbols: usize,
+    dylib_exports: usize,
+    aliases: usize,
+    dylibs: usize,
+) -> Result<()> {
+    u32::try_from(objects).context("Mach-O object count exceeds u32")?;
+    // Every merged output section and every section-derived slot is a subset
+    // of the input sections. Prove that shared bound before those phases run.
+    u32::try_from(sections).context("aggregate Mach-O section count exceeds u32")?;
+    let name_bound = symbols
+        .checked_add(dylib_exports)
+        .and_then(|count| {
+            aliases
+                .checked_mul(2)
+                .and_then(|aliases| count.checked_add(aliases))
+        })
+        .and_then(|count| count.checked_add(2))
+        .context("Mach-O interned-name bound overflows usize")?;
+    u32::try_from(name_bound).context("Mach-O interned-name count exceeds u32")?;
+    if dylibs >= i64::MAX as usize {
+        anyhow::bail!("Mach-O dylib load-command count exceeds i64");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_id_capacities;
+
+    #[test]
+    fn id_capacity_validation_reports_each_aggregate_domain() {
+        validate_id_capacities(1, 2, 3, 4, 5, 6).unwrap();
+        let overflow = u32::MAX as usize + 1;
+        assert!(validate_id_capacities(overflow, 0, 0, 0, 0, 0).is_err());
+        assert!(validate_id_capacities(0, overflow, 0, 0, 0, 0).is_err());
+        assert!(validate_id_capacities(0, 0, overflow, 0, 0, 0).is_err());
+    }
 }

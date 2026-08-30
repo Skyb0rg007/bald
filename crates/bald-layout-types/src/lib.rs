@@ -57,6 +57,10 @@ impl PlacementTarget {
     const EH_FRAME: Self = Self(u32::MAX - 1);
     const MERGE: Self = Self(u32::MAX - 2);
 
+    /// Number of output-section IDs representable without colliding with a
+    /// placement-state tag.
+    pub const OUTPUT_SECTION_CAPACITY: u64 = Self::MERGE.0 as u64;
+
     #[inline]
     pub const fn output(section: OutputSectionId) -> Self {
         Self(section.get())
@@ -443,9 +447,12 @@ slot_id!(PltSlotId);
 pub struct DynStringOffset(u32);
 
 impl DynStringOffset {
-    #[inline]
-    pub fn from_usize(offset: usize) -> Self {
-        Self(u32::try_from(offset).expect("dynamic string table exceeds 4 GiB"))
+    /// Construct after the dynamic-string subphase has bounded its final
+    /// table size.
+    #[inline(always)]
+    pub const fn from_usize_unchecked(offset: usize) -> Self {
+        debug_assert!(offset <= u32::MAX as usize);
+        Self(offset as u32)
     }
 
     #[inline]
@@ -464,9 +471,12 @@ impl DynStringOffset {
 pub struct CopyRelocationId(u32);
 
 impl CopyRelocationId {
-    #[inline]
-    pub fn from_usize(index: usize) -> Self {
-        Self(u32::try_from(index).expect("too many COPY relocations"))
+    /// Construct after import classification has bounded its COPY-relocation
+    /// collection.
+    #[inline(always)]
+    pub const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index <= u32::MAX as usize);
+        Self(index as u32)
     }
 
     #[inline]

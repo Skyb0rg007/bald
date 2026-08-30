@@ -152,7 +152,10 @@ impl DynamicSource {
 
     #[inline]
     pub fn provider(dso: DsoId) -> Self {
-        Self(dso.get().checked_add(1).expect("too many shared objects"))
+        // ELF finish validates the finalized DSO count before resolution, so
+        // every zero-based provider ID leaves zero available for UNRESOLVED.
+        debug_assert!(dso.get() < u32::MAX);
+        Self(dso.get() + 1)
     }
 
     #[inline]

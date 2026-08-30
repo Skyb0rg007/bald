@@ -6,7 +6,7 @@ mod imports;
 mod strings;
 mod versions;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_input_types::{DsoId, DynamicSymbolId, FileRef, GlobalId};
@@ -86,6 +86,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         import_order,
         &effective_dynamic,
     )?;
+    u32::try_from(imports.copies.len()).context("COPY relocation count exceeds u32")?;
     let mut dynstr = vec![0];
     let definitions = versions::build_definitions(
         &mut dynstr,
@@ -94,7 +95,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         exports,
         &export_node,
         &explicit_ver,
-    );
+    )?;
     let mut symbols = dynsym::build(
         dynstr,
         resolution,
@@ -111,7 +112,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             participating_naked: &participating_naked,
             explicit_versions: &explicit_ver,
         },
-    );
+    )?;
     let loader = strings::append_loader_strings(
         &mut symbols.dynstr,
         dsos,
@@ -125,7 +126,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             filter: options.filter,
             auxiliary: options.auxiliary,
         },
-    );
+    )?;
     let aliases = aliases::build_copy_aliases(
         &imports.copies,
         aliases::AliasTables {
@@ -139,7 +140,34 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,
         },
+    )?;
+    let defined = imports
+        .copies
+        .len()
+        .checked_add(definitions.exports.len())
+        .and_then(|count| count.checked_add(symbols.canonical_dynsyms as usize))
+        .context("defined dynamic-symbol count overflows usize")?;
+    let gnu_hash_nexports = defined
+        .checked_add(aliases.records.len())
+        .context("GNU hash export count overflows usize")?;
+    let total_dynamic_symbols = symbols
+        .dynsyms
+        .len()
+        .checked_add(aliases.records.len())
+        .and_then(|count| count.checked_add(1))
+        .context("dynamic-symbol count overflows usize")?;
+    u32::try_from(total_dynamic_symbols).context("dynamic-symbol count exceeds u32")?;
+    let gnu_hash_symoffset = symbols
+        .dynsyms
+        .len()
+        .checked_sub(defined)
+        .and_then(|count| count.checked_add(1))
+        .context("defined dynamic-symbol count exceeds the dynamic table")?;
+    let gnu_hash_symoffset = DynamicSymbolId::from_u32(
+        u32::try_from(gnu_hash_symoffset).context("dynamic-symbol offset exceeds u32")?,
     );
+    let gnu_hash_nexports =
+        u32::try_from(gnu_hash_nexports).context("GNU hash export count exceeds u32")?;
     let requirements = versions::build_requirements(
         &mut symbols.dynstr,
         dsos,
@@ -152,7 +180,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             alias_versions: aliases.versions,
             relr_provider,
         },
-    );
+    )?;
     copies::allocate(
         &mut imports.copies,
         dsos,
@@ -160,10 +188,6 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         outsecs,
         &effective_dynamic,
     )?;
-    let defined =
-        (imports.copies.len() + definitions.exports.len()) as u32 + symbols.canonical_dynsyms;
-    let gnu_hash_nexports = defined + aliases.records.len() as u32;
-    let gnu_hash_symoffset = DynamicSymbolId::from_u32(1 + symbols.dynsyms.len() as u32 - defined);
 
     Ok(DynamicMetadata {
         arch: options.arch,

@@ -80,7 +80,7 @@ fn order_sections(
         osec.rank = section_rank(&osec.name, osec.flags, osec.sh_type);
     }
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
-        .map(OutputSectionId::from_usize)
+        .map(OutputSectionId::from_usize_unchecked)
         .collect();
     let mut script_anchors = Vec::new();
     match script {

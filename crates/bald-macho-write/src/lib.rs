@@ -140,7 +140,7 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         .out_secs
         .iter()
         .position(|section| section.segname == "__TEXT" && section.sectname == "__text")
-        .map(|index| output_section_number(input, OutputSectionId::from_usize(index)))
+        .map(|index| output_section_number(input, OutputSectionId::from_usize_unchecked(index)))
         .transpose()?
         .unwrap_or(1);
     let header_is_local = !is_exported(input, header_name);
@@ -210,7 +210,7 @@ impl<'data> SymtabBuilder<'data> {
         }
         let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
         for (object_index, object) in input.objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize(object_index);
+            let object_id = ObjectId::from_usize_unchecked(object_index);
             if object.symbols.iter().any(|symbol| symbol.is_stab()) {
                 self.forward_debug_map(input, object_id, object)?;
             } else if object
@@ -285,7 +285,7 @@ impl<'data> SymtabBuilder<'data> {
             if is_temporary_name(name) {
                 continue;
             }
-            let symbol_id = SymbolId::from_usize(symbol_index);
+            let symbol_id = SymbolId::from_usize_unchecked(symbol_index);
             symbols_by_section
                 .entry(object.sym_sect[symbol_id.index()])
                 .or_default()
@@ -347,7 +347,7 @@ impl<'data> SymtabBuilder<'data> {
             return Ok(());
         }
         for (object_index, object) in input.objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize(object_index);
+            let object_id = ObjectId::from_usize_unchecked(object_index);
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.is_stab() || !symbol.is_defined_sect() {
                     continue;
@@ -379,7 +379,7 @@ impl<'data> SymtabBuilder<'data> {
 
     fn write_defined_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
         for (object_index, object) in input.objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize(object_index);
+            let object_id = ObjectId::from_usize_unchecked(object_index);
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
                     continue;
@@ -394,7 +394,7 @@ impl<'data> SymtabBuilder<'data> {
                                 .object_names
                                 .get(InputSymbolId::new(
                                     object_id,
-                                    SymbolId::from_usize(symbol_index),
+                                    SymbolId::from_usize_unchecked(symbol_index),
                                 ))),
                         Some(&Def::Section { obj, sect, value })
                             if obj == object_id
@@ -558,7 +558,7 @@ fn translate_input_address(
         }
         let Some(placement) = input.placements.get(AtomId::new(
             object_id,
-            InputSectionId::from_usize(section_index),
+            InputSectionId::from_usize_unchecked(section_index),
         )) else {
             return Ok(None);
         };

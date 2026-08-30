@@ -62,7 +62,7 @@ pub fn merge(
         placements.set(
             atom,
             Some(Placement {
-                out_sec: OutputSectionId::from_usize(index),
+                out_sec: OutputSectionId::from_usize_unchecked(index),
                 offset,
             }),
         );
@@ -100,7 +100,8 @@ fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<At
             .iter()
             .enumerate()
             .flat_map(|(object, input)| {
-                (0..input.sections.len()).map(move |section| AtomId::from_indices(object, section))
+                (0..input.sections.len())
+                    .map(move |section| AtomId::from_indices_unchecked(object, section))
             })
             .collect()
     };
@@ -127,11 +128,12 @@ fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<At
             }
         }
         for section in 0..object.sections.len() {
-            match best.get(&InputSectionId::from_usize(section)) {
-                Some(&section_rank) => {
-                    ranked.push((section_rank, AtomId::from_indices(object_index, section)))
-                }
-                None => rest.push(AtomId::from_indices(object_index, section)),
+            match best.get(&InputSectionId::from_usize_unchecked(section)) {
+                Some(&section_rank) => ranked.push((
+                    section_rank,
+                    AtomId::from_indices_unchecked(object_index, section),
+                )),
+                None => rest.push(AtomId::from_indices_unchecked(object_index, section)),
             }
         }
     }

@@ -1,6 +1,6 @@
 //! Mach-O path resolution, input loading, LTO, and archive extraction.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_archive_extract as archive_extract;
 use bald_args_common::{Input, InputKind};
 use bald_args_macho::MachoArgs;
@@ -639,22 +639,30 @@ fn select_bitcode_archive_members(
     for object in &state.objects {
         for symbol in &object.symbols {
             if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common() {
-                wanted.insert(names.intern(object.sym_name(symbol)));
+                wanted.insert(intern_lto_name(&mut names, object.sym_name(symbol))?);
             }
         }
     }
     if let Some(init) = request.init {
-        wanted.insert(names.intern(init.as_bytes()));
+        wanted.insert(intern_lto_name(&mut names, init.as_bytes())?);
     }
     for (real, _) in &request.options.aliases {
-        wanted.insert(names.intern(real.as_bytes()));
+        wanted.insert(intern_lto_name(&mut names, real.as_bytes())?);
     }
     for module in &state.bitcode {
+        let mut capacity_exceeded = false;
         lto.visit_module_symbols(module, |kind, name| {
             if kind == bald_macho_lto::ModuleSymbolKind::Undefined {
-                wanted.insert(names.intern(name));
+                if let Some(name) = names.try_intern(name) {
+                    wanted.insert(name);
+                } else {
+                    capacity_exceeded = true;
+                }
             }
         })?;
+        if capacity_exceeded {
+            anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+        }
     }
 
     let symbols: Vec<LtoModuleSymbols> = state
@@ -708,14 +716,28 @@ fn intern_lto_module_symbols(
     module: &[u8],
 ) -> Result<LtoModuleSymbols> {
     let mut symbols = LtoModuleSymbols::default();
+    let mut capacity_exceeded = false;
     lto.visit_module_symbols(module, |kind, name| {
-        let name = names.intern(name);
+        let Some(name) = names.try_intern(name) else {
+            capacity_exceeded = true;
+            return;
+        };
         match kind {
             bald_macho_lto::ModuleSymbolKind::Defined => symbols.defined.push(name),
             bald_macho_lto::ModuleSymbolKind::Undefined => symbols.undefined.push(name),
         }
     })?;
+    if capacity_exceeded {
+        anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+    }
     Ok(symbols)
+}
+
+#[inline]
+fn intern_lto_name(names: &mut NameTable, name: &[u8]) -> Result<NameId> {
+    names
+        .try_intern(name)
+        .context("Mach-O LTO symbol-name count exceeds u32")
 }
 
 fn lto_preserve_set(
@@ -728,25 +750,36 @@ fn lto_preserve_set(
     for object in &state.objects {
         for symbol in &object.symbols {
             if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
-                preserve.push(names.intern(object.sym_name(symbol)));
+                preserve.push(intern_lto_name(&mut names, object.sym_name(symbol))?);
             }
         }
     }
-    preserve.push(names.intern(format!("_{}", request.entry).as_bytes()));
-    preserve.push(names.intern(b"_main"));
+    preserve.push(intern_lto_name(
+        &mut names,
+        format!("_{}", request.entry).as_bytes(),
+    )?);
+    preserve.push(intern_lto_name(&mut names, b"_main")?);
     if let Some(init) = request.init {
-        preserve.push(names.intern(init.as_bytes()));
+        preserve.push(intern_lto_name(&mut names, init.as_bytes())?);
     }
     for (real, _) in &request.options.aliases {
-        preserve.push(names.intern(real.as_bytes()));
+        preserve.push(intern_lto_name(&mut names, real.as_bytes())?);
     }
     if request.shared {
         for module in &state.bitcode {
+            let mut capacity_exceeded = false;
             lto.visit_module_symbols(module, |kind, name| {
                 if kind == bald_macho_lto::ModuleSymbolKind::Defined {
-                    preserve.push(names.intern(name));
+                    if let Some(name) = names.try_intern(name) {
+                        preserve.push(name);
+                    } else {
+                        capacity_exceeded = true;
+                    }
                 }
             })?;
+            if capacity_exceeded {
+                anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+            }
         }
     }
     preserve.sort_unstable_by(|&left, &right| names.get(left).cmp(names.get(right)));

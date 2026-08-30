@@ -1,15 +1,16 @@
 //! Zero-cost identities for entities within one Mach-O link.
 
 macro_rules! entity_id {
-    ($name:ident, $too_many:literal) => {
+    ($name:ident) => {
         #[repr(transparent)]
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name(u32);
 
         impl $name {
             #[inline]
-            pub fn from_usize(index: usize) -> Self {
-                Self(u32::try_from(index).expect($too_many))
+            pub const fn from_usize_unchecked(index: usize) -> Self {
+                debug_assert!(index <= u32::MAX as usize);
+                Self(index as u32)
             }
 
             #[inline]
@@ -27,14 +28,14 @@ macro_rules! entity_id {
     };
 }
 
-entity_id!(ObjectId, "too many Mach-O objects");
-entity_id!(InputSectionId, "too many sections in a Mach-O object");
-entity_id!(SymbolId, "too many symbols in a Mach-O object");
-entity_id!(OutputSectionId, "too many Mach-O output sections");
-entity_id!(GlobalId, "too many merged Mach-O globals");
-entity_id!(LocalGotSlotId, "too many local Mach-O GOT slots");
-entity_id!(TlvpSlotId, "too many Mach-O TLVP slots");
-entity_id!(PersonalityId, "too many Mach-O unwind personalities");
+entity_id!(ObjectId);
+entity_id!(InputSectionId);
+entity_id!(SymbolId);
+entity_id!(OutputSectionId);
+entity_id!(GlobalId);
+entity_id!(LocalGotSlotId);
+entity_id!(TlvpSlotId);
+entity_id!(PersonalityId);
 
 impl SymbolId {
     /// Decode the zero-based symbol-table index carried by an extern relocation.
@@ -72,13 +73,9 @@ impl DylibOrdinal {
     }
 
     #[inline]
-    pub fn from_load_command_index(index: usize) -> Self {
-        Self(
-            index
-                .checked_add(1)
-                .and_then(|ordinal| i64::try_from(ordinal).ok())
-                .expect("too many Mach-O dylib load commands"),
-        )
+    pub const fn from_load_command_index_unchecked(index: usize) -> Self {
+        debug_assert!(index < i64::MAX as usize);
+        Self(index as i64 + 1)
     }
 
     #[inline]
@@ -101,8 +98,9 @@ pub struct OutputSegmentId(u8);
 
 impl OutputSegmentId {
     #[inline]
-    pub fn from_usize(index: usize) -> Self {
-        Self(u8::try_from(index).expect("too many Mach-O output segments"))
+    pub const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index <= u8::MAX as usize);
+        Self(index as u8)
     }
 
     #[inline]
@@ -126,11 +124,6 @@ const _: [(); 1] = [(); std::mem::size_of::<OutputSegmentId>()];
 pub struct OutputSymbolId(std::num::NonZeroU32);
 
 impl OutputSymbolId {
-    #[inline]
-    pub fn from_index(index: usize) -> Self {
-        Self::try_from_index(index).expect("too many Mach-O output symbols")
-    }
-
     #[inline]
     pub fn try_from_index(index: usize) -> Option<Self> {
         u32::try_from(index)
@@ -166,10 +159,10 @@ impl AtomId {
     }
 
     #[inline]
-    pub fn from_indices(object: usize, section: usize) -> Self {
+    pub const fn from_indices_unchecked(object: usize, section: usize) -> Self {
         Self::new(
-            ObjectId::from_usize(object),
-            InputSectionId::from_usize(section),
+            ObjectId::from_usize_unchecked(object),
+            InputSectionId::from_usize_unchecked(section),
         )
     }
 
@@ -197,8 +190,11 @@ impl InputSymbolId {
     }
 
     #[inline]
-    pub fn from_indices(object: usize, symbol: usize) -> Self {
-        Self::new(ObjectId::from_usize(object), SymbolId::from_usize(symbol))
+    pub const fn from_indices_unchecked(object: usize, symbol: usize) -> Self {
+        Self::new(
+            ObjectId::from_usize_unchecked(object),
+            SymbolId::from_usize_unchecked(symbol),
+        )
     }
 
     #[inline]
@@ -221,8 +217,14 @@ mod tests {
 
     #[test]
     fn composite_ids_keep_their_domains_distinct() {
-        let atom = AtomId::new(ObjectId::from_usize(3), InputSectionId::from_usize(7));
-        let symbol = InputSymbolId::new(ObjectId::from_usize(3), SymbolId::from_usize(7));
+        let atom = AtomId::new(
+            ObjectId::from_usize_unchecked(3),
+            InputSectionId::from_usize_unchecked(7),
+        );
+        let symbol = InputSymbolId::new(
+            ObjectId::from_usize_unchecked(3),
+            SymbolId::from_usize_unchecked(7),
+        );
 
         assert_eq!(atom.object().index(), symbol.object().index());
         assert_eq!(atom.section().index(), 7);

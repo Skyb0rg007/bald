@@ -423,7 +423,7 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
             .collect();
         for index in 0..tlvp_names.len() {
             match imported
-                .get(&TlvpSlotId::from_usize(index))
+                .get(&TlvpSlotId::from_usize_unchecked(index))
                 .and_then(|name| import_index.get(name))
             {
                 Some(&symbol) => indirect.push(symbol.raw()),
@@ -681,7 +681,7 @@ mod tests {
         }];
         let error = assign_indirect_starts(
             &mut sections,
-            Some(OutputSectionId::from_usize(0)),
+            Some(OutputSectionId::from_usize_unchecked(0)),
             None,
             None,
             usize::try_from(u64::from(u32::MAX) + 1).unwrap(),

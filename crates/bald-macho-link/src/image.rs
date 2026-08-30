@@ -390,7 +390,7 @@ fn write_tlvp(
             output[field..field + 8].copy_from_slice(&address.to_le_bytes());
             rebases.push((field as u64, section_address + (index * 8) as u64));
         } else if import_ordinal.get(name).is_some() || flat_ok {
-            imports.push((TlvpSlotId::from_usize(index), *name));
+            imports.push((TlvpSlotId::from_usize_unchecked(index), *name));
         }
     }
     TlvpFixups { rebases, imports }

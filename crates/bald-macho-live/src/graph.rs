@@ -23,7 +23,10 @@ pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
                 definitions
                     .entry(object.sym_name(symbol))
                     .or_insert_with(Vec::new)
-                    .push(AtomId::new(ObjectId::from_usize(object_index), section));
+                    .push(AtomId::new(
+                        ObjectId::from_usize_unchecked(object_index),
+                        section,
+                    ));
             }
         }
     }
@@ -48,7 +51,7 @@ pub fn build(objects: &[MachoObject], definitions: &Definitions<'_>) -> Edges {
                 }
                 _ => add_section_dependencies(
                     object,
-                    ObjectId::from_usize(object_index),
+                    ObjectId::from_usize_unchecked(object_index),
                     definitions,
                     &section.relocs,
                     dependencies,

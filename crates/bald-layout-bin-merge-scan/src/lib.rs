@@ -571,9 +571,10 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     #[derive(Clone, Copy)]
     struct UniqueScanId(u32);
     impl UniqueScanId {
-        #[inline]
-        fn from_usize(index: usize) -> Self {
-            Self(u32::try_from(index).expect("too many unique merge-section scans"))
+        #[inline(always)]
+        const fn from_usize_unchecked(index: usize) -> Self {
+            debug_assert!(index <= u32::MAX as usize);
+            Self(index as u32)
         }
 
         #[inline(always)]
@@ -615,7 +616,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
         return Ok(ScannedSections {
             sections,
             representatives: (0..merge_inputs.len())
-                .map(MergeInputId::from_usize)
+                .map(MergeInputId::from_usize_unchecked)
                 .collect(),
         });
     }
@@ -663,8 +664,8 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
             ) {
                 hashbrown::hash_table::Entry::Occupied(e) => (e.get().si, e.get().scan),
                 hashbrown::hash_table::Entry::Vacant(e) => {
-                    let si = MergeInputId::from_usize(si);
-                    let scan = UniqueScanId::from_usize(unique.len());
+                    let si = MergeInputId::from_usize_unchecked(si);
+                    let scan = UniqueScanId::from_usize_unchecked(unique.len());
                     e.insert(WholeEntry { h: key.h, si, scan });
                     unique.push(si);
                     (si, scan)
@@ -750,7 +751,7 @@ fn scan_merge_sections_large_pipelined<'link>(
     Ok(ScannedSections {
         sections,
         representatives: (0..merge_inputs.len())
-            .map(MergeInputId::from_usize)
+            .map(MergeInputId::from_usize_unchecked)
             .collect(),
     })
 }
@@ -770,6 +771,7 @@ pub fn scan_merge_sections_dispatch<'link>(
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
 ) -> Result<ScannedSectionsAny<'link>> {
+    validate_merge_id_capacity(merge_inputs.len())?;
     if use_large_merge_shards(files, merge_inputs) {
         scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             storage,
@@ -797,6 +799,7 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<ScannedSectionsAny<'link>> {
+    validate_merge_id_capacity(merge_inputs.len())?;
     if use_large_merge_shards(files, merge_inputs) {
         scan_merge_sections_large_pipelined(
             storage,
@@ -815,6 +818,26 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
             merge_inputs,
         )
         .map(ScannedSectionsAny::Small)
+    }
+}
+
+#[inline]
+fn validate_merge_id_capacity(count: usize) -> Result<()> {
+    if count > u32::MAX as usize {
+        bail!("SHF_MERGE input count exceeds u32");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::validate_merge_id_capacity;
+
+    #[test]
+    fn merge_input_limit_is_fallible() {
+        assert!(validate_merge_id_capacity(1_000).is_ok());
+        assert!(validate_merge_id_capacity(u32::MAX as usize).is_ok());
+        assert!(validate_merge_id_capacity(u32::MAX as usize + 1).is_err());
     }
 }
 
@@ -842,7 +865,11 @@ pub fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
         return false;
     }
     let entsize = shdr.sh_entsize;
-    if entsize == 0 || data.is_empty() {
+    if entsize == 0
+        || entsize > u32::MAX as u64
+        || data.is_empty()
+        || data.len() > u32::MAX as usize
+    {
         return false;
     }
     // The fragment layout below uses power-of-two alignment arithmetic.

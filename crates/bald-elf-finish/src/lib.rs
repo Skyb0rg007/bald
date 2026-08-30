@@ -47,6 +47,11 @@ pub fn finish_link_expanded<'link>(
     // extraction has finalized both lists and before any parallel link phase.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
+    validate_elf_id_capacities(
+        &files,
+        args.elf.script_sections.as_deref(),
+        args.elf.emit_relocs,
+    )?;
     let total_file_bytes = files.iter().fold(0u64, |total, obj| {
         total.saturating_add(obj.data.len() as u64)
     });
@@ -475,4 +480,67 @@ pub fn finish_link_expanded<'link>(
     }
 
     Ok(())
+}
+
+/// Prove the aggregate compact-ID bounds once, before GC, ICF, merge
+/// processing, and layout start constructing IDs in their hot loops.
+///
+/// Every ordinary output section originates in an input or script command.
+/// Synthetic sections are a fixed family; keep a deliberately generous
+/// reserve so additions do not require touching this proof. `--emit-relocs`
+/// can add at most one relocation section per pre-existing output section.
+fn validate_elf_id_capacities(
+    files: &[bald_input_types::FileRef<'_>],
+    script: Option<&bald_script_sections::Sections>,
+    emit_relocs: bool,
+) -> Result<()> {
+    let input_sections = files.iter().try_fold(0u64, |total, file| {
+        total.checked_add(file.sections.len() as u64)
+    });
+    let input_sections = input_sections.context("input-section count overflows u64")?;
+    let script_commands = script.map_or(0, |script| script.commands.len() as u64);
+    validate_elf_id_counts(input_sections, script_commands, emit_relocs)
+}
+
+fn validate_elf_id_counts(
+    input_sections: u64,
+    script_commands: u64,
+    emit_relocs: bool,
+) -> Result<()> {
+    const SYNTHETIC_OUTPUT_SECTION_RESERVE: u64 = 256;
+
+    u32::try_from(input_sections).context("aggregate input-section count exceeds u32")?;
+    let mut output_bound = input_sections
+        .checked_add(script_commands)
+        .and_then(|count| count.checked_add(SYNTHETIC_OUTPUT_SECTION_RESERVE))
+        .context("output-section capacity bound overflows u64")?;
+    if emit_relocs {
+        output_bound = output_bound
+            .checked_mul(2)
+            .context("output-section capacity bound overflows u64")?;
+    }
+    if output_bound > bald_layout_types::PlacementTarget::OUTPUT_SECTION_CAPACITY {
+        anyhow::bail!("potential output-section count exceeds compact placement capacity");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::validate_elf_id_counts;
+
+    #[test]
+    fn aggregate_id_limits_are_fallible() {
+        assert!(validate_elf_id_counts(1_000, 100, true).is_ok());
+        assert!(validate_elf_id_counts(u64::from(u32::MAX) + 1, 0, false).is_err());
+        assert!(validate_elf_id_counts(u64::from(u32::MAX) / 2, 0, true).is_err());
+        assert!(
+            validate_elf_id_counts(
+                bald_layout_types::PlacementTarget::OUTPUT_SECTION_CAPACITY,
+                0,
+                false
+            )
+            .is_err()
+        );
+    }
 }

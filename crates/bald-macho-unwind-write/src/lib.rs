@@ -126,7 +126,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                 out_secs,
                 placements,
                 objects,
-                object_index: ObjectId::from_usize(oi),
+                object_index: ObjectId::from_usize_unchecked(oi),
                 bytes: cu,
                 relocations: &reloc_at,
                 base,
@@ -162,8 +162,10 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                     .context("Mach-O compact-unwind personality field exceeds i64")?;
                 if let Some(r) = reloc_at.get(&personality_field).filter(|r| r.is_extern()) {
                     let symbol_id = SymbolId::from_raw(r.symbolnum());
-                    let name =
-                        object_names.get(InputSymbolId::new(ObjectId::from_usize(oi), symbol_id));
+                    let name = object_names.get(InputSymbolId::new(
+                        ObjectId::from_usize_unchecked(oi),
+                        symbol_id,
+                    ));
                     if let Some(&pi) = pers_idx.get(&name) {
                         let pi = pi
                             .raw()

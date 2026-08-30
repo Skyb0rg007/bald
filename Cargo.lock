@@ -702,6 +702,7 @@ dependencies = [
 name = "bald-icf"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",

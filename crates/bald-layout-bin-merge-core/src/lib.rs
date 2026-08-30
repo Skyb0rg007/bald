@@ -52,14 +52,13 @@ const _: [(); 4] = [(); size_of::<FragmentId>()];
 pub struct MergeInputId(NonZeroU32);
 
 impl MergeInputId {
-    #[inline]
-    pub fn from_usize(index: usize) -> Self {
-        let index = u32::try_from(index).expect("too many merge inputs");
-        let encoded = index
-            .checked_add(1)
-            .and_then(NonZeroU32::new)
-            .expect("merge input index overflow");
-        Self(encoded)
+    /// Construct after the merge-scan entry point has proven that the input
+    /// count fits the non-zero `u32` representation.
+    #[inline(always)]
+    pub const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index < u32::MAX as usize);
+        // The boundary proof keeps `index + 1` in 1..=u32::MAX.
+        Self(unsafe { NonZeroU32::new_unchecked(index as u32 + 1) })
     }
 
     #[inline(always)]

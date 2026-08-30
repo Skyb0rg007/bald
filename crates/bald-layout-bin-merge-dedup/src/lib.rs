@@ -36,9 +36,10 @@ pub struct Prescanned<'link> {
 pub struct MergeNameId(u32);
 
 impl MergeNameId {
-    #[inline]
-    pub fn from_usize(value: usize) -> Self {
-        Self(u32::try_from(value).expect("merge-section name count exceeds u32"))
+    #[inline(always)]
+    pub const fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= u32::MAX as usize);
+        Self(value as u32)
     }
 
     #[inline]
@@ -294,7 +295,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         };
         let align = shdr.sh_addralign.max(1);
         name_align[ni] = name_align[ni].max(align);
-        sec_ni.push(MergeNameId::from_usize(ni));
+        sec_ni.push(MergeNameId::from_usize_unchecked(ni));
         sec_align.push(align);
     }
     // The fragment tables don't depend on interning order — allocate them in
@@ -305,7 +306,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     for (si, &representative) in representatives.iter().enumerate() {
         let table = if representative.index() == si {
             let table = FragTableId(frag_table_sections.len() as u32);
-            frag_table_sections.push(MergeInputId::from_usize(si));
+            frag_table_sections.push(MergeInputId::from_usize_unchecked(si));
             table
         } else {
             frag_table_of[representative.index()]

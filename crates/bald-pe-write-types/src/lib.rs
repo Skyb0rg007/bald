@@ -7,8 +7,9 @@ pub struct OutputSectionId(u32);
 
 impl OutputSectionId {
     #[inline]
-    pub fn from_usize(index: usize) -> Self {
-        Self(u32::try_from(index).expect("too many PE output sections"))
+    pub const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index <= u32::MAX as usize);
+        Self(index as u32)
     }
 
     #[inline]
@@ -20,15 +21,16 @@ impl OutputSectionId {
 const _: [(); 4] = [(); std::mem::size_of::<OutputSectionId>()];
 
 macro_rules! entity_id {
-    ($name:ident, $too_many:literal) => {
+    ($name:ident) => {
         #[repr(transparent)]
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub struct $name(u32);
 
         impl $name {
             #[inline]
-            pub fn from_usize(index: usize) -> Self {
-                Self(u32::try_from(index).expect($too_many))
+            pub const fn from_usize_unchecked(index: usize) -> Self {
+                debug_assert!(index <= u32::MAX as usize);
+                Self(index as u32)
             }
 
             #[inline]
@@ -41,9 +43,9 @@ macro_rules! entity_id {
     };
 }
 
-entity_id!(ObjectId, "too many PE input objects");
-entity_id!(InputSectionId, "too many sections in a PE input object");
-entity_id!(RelocationId, "too many relocations in a PE input section");
+entity_id!(ObjectId);
+entity_id!(InputSectionId);
+entity_id!(RelocationId);
 
 /// Object-qualified identity of one COFF input section.
 #[repr(C)]
@@ -60,10 +62,10 @@ impl InputSectionRef {
     }
 
     #[inline]
-    pub fn from_indices(object: usize, section: usize) -> Self {
+    pub const fn from_indices_unchecked(object: usize, section: usize) -> Self {
         Self::new(
-            ObjectId::from_usize(object),
-            InputSectionId::from_usize(section),
+            ObjectId::from_usize_unchecked(object),
+            InputSectionId::from_usize_unchecked(section),
         )
     }
 
@@ -95,10 +97,10 @@ impl RelocationSite {
     }
 
     #[inline]
-    pub fn from_indices(object: usize, section: usize, relocation: usize) -> Self {
+    pub const fn from_indices_unchecked(object: usize, section: usize, relocation: usize) -> Self {
         Self::new(
-            InputSectionRef::from_indices(object, section),
-            RelocationId::from_usize(relocation),
+            InputSectionRef::from_indices_unchecked(object, section),
+            RelocationId::from_usize_unchecked(relocation),
         )
     }
 }

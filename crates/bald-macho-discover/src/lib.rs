@@ -86,7 +86,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     };
     if has_dyld {
         for (object_index, obj) in objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize(object_index);
+            let object_id = ObjectId::from_usize_unchecked(object_index);
             for sec in &obj.sections {
                 for r in &sec.relocs {
                     if !r.is_extern() {
@@ -175,7 +175,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut local_got_def: Vec<Option<Def>> = Vec::new();
     let mut local_got_idx: FxHashMap<NameId, LocalGotSlotId> = FxHashMap::default();
     for (oi, obj) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize(oi);
+        let object_id = ObjectId::from_usize_unchecked(oi);
         for sec in &obj.sections {
             for r in &sec.relocs {
                 // Every GOT-KIND relocation, and only those. Both spellings
@@ -242,8 +242,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     }
                     Some(_) => {}
                     None => {
-                        local_got_idx
-                            .insert(name, LocalGotSlotId::from_usize(local_got_names.len()));
+                        local_got_idx.insert(
+                            name,
+                            LocalGotSlotId::from_usize_unchecked(local_got_names.len()),
+                        );
                         local_got_names.push(name);
                         local_got_def.push(def);
                     }
@@ -260,7 +262,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut cu_entry_count = 0usize;
     let mut cu_lsda_count = 0usize;
     for (oi, obj) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize(oi);
+        let object_id = ObjectId::from_usize_unchecked(oi);
         for sec in &obj.sections {
             if sec.sectname != "__compact_unwind" {
                 continue;
@@ -329,7 +331,8 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         continue;
                     }
                     if import_ord_of(name).is_some() {
-                        pers_idx.insert(name, PersonalityId::from_usize(pers_names.len()));
+                        pers_idx
+                            .insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
                         pers_names.push(name);
                         add_got(name, &mut got_names, &mut seen_got);
                     } else if sym.is_defined_sect() || globals.contains_key(&name) {
@@ -342,12 +345,15 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         // fails phase 1 outright ("failed to initiate panic,
                         // error 3"). The array holds image offsets of pointer
                         // slots, so a local definition still needs one.
-                        pers_idx.insert(name, PersonalityId::from_usize(pers_names.len()));
+                        pers_idx
+                            .insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
                         pers_names.push(name);
                         if let std::collections::hash_map::Entry::Vacant(slot) =
                             local_got_idx.entry(name)
                         {
-                            slot.insert(LocalGotSlotId::from_usize(local_got_names.len()));
+                            slot.insert(LocalGotSlotId::from_usize_unchecked(
+                                local_got_names.len(),
+                            ));
                             local_got_names.push(name);
                             local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
                                 obj: object_id,
@@ -378,7 +384,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut tlvp_idx: FxHashMap<NameId, TlvpSlotId> = FxHashMap::default();
     if has_dyld {
         for (oi, obj) in objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize(oi);
+            let object_id = ObjectId::from_usize_unchecked(oi);
             for sec in &obj.sections {
                 for r in &sec.relocs {
                     if r.is_extern() && is_tlvp_reloc(arch, r.r_type()) {
@@ -397,7 +403,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                             }
                             Some(_) => {}
                             None => {
-                                tlvp_idx.insert(name, TlvpSlotId::from_usize(tlvp_names.len()));
+                                tlvp_idx.insert(
+                                    name,
+                                    TlvpSlotId::from_usize_unchecked(tlvp_names.len()),
+                                );
                                 tlvp_names.push(name);
                                 tlvp_local.push(def);
                             }

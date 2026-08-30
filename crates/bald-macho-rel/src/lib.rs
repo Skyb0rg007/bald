@@ -64,7 +64,7 @@ mod layout;
 mod reachability;
 mod relocations;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_macho_core::validate_architecture;
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutputSpec, build_output};
@@ -74,6 +74,7 @@ use bald_macho_rel_symbols::{
 
 /// Build the merged relocatable object.
 pub fn build(objects: &mut [MachoObject], platform_version: (u32, u32, u32)) -> Result<Vec<u8>> {
+    validate_id_capacities(objects)?;
     let arch = validate_architecture(
         objects
             .iter()
@@ -118,4 +119,32 @@ pub fn build(objects: &mut [MachoObject], platform_version: (u32, u32, u32)) -> 
         syms: &syms,
         strtab: &strtab,
     })
+}
+
+fn validate_id_capacities(objects: &[MachoObject<'_>]) -> Result<()> {
+    u32::try_from(objects.len()).context("Mach-O object count exceeds u32")?;
+    let (sections, symbols) =
+        objects
+            .iter()
+            .try_fold((0usize, 0usize), |(section_total, symbol_total), object| {
+                let split_section_bound =
+                    object
+                        .sections
+                        .len()
+                        .checked_add(object.symbols.len())
+                        .context("Mach-O -r split-section bound overflows usize")?;
+                u32::try_from(split_section_bound)
+                    .context("Mach-O -r object section count exceeds u32")?;
+                Ok::<_, anyhow::Error>((
+                    section_total
+                        .checked_add(split_section_bound)
+                        .context("aggregate Mach-O -r section count overflows usize")?,
+                    symbol_total
+                        .checked_add(object.symbols.len())
+                        .context("aggregate Mach-O -r symbol count overflows usize")?,
+                ))
+            })?;
+    u32::try_from(sections).context("aggregate Mach-O -r section count exceeds u32")?;
+    u32::try_from(symbols).context("aggregate Mach-O -r symbol count exceeds u32")?;
+    Ok(())
 }

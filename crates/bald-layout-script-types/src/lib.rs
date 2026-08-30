@@ -171,7 +171,7 @@ impl OutSecs {
             offset: 0,
             rank: 0,
         });
-        OutputSectionId::from_usize(self.secs.len() - 1)
+        OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
     }
 
     #[inline(always)]
@@ -195,7 +195,7 @@ impl OutSecs {
     #[cold]
     #[inline(never)]
     fn insert_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        let index = OutputSectionId::from_usize(self.secs.len());
+        let index = OutputSectionId::from_usize_unchecked(self.secs.len());
         self.secs.push(OutputSection {
             name: name.into(),
             flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),

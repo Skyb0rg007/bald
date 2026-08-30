@@ -68,7 +68,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
     let mut place = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let atom = AtomId::from_indices(object_index, section_index);
+            let atom = AtomId::from_indices_unchecked(object_index, section_index);
             if live.dropped[object_index][section_index] || section.segname == "__DWARF" {
                 continue;
             }
@@ -90,7 +90,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
                         bytes: Vec::new(),
                         relocs: Vec::new(),
                     });
-                    let output = OutputSectionId::from_usize(out.len() - 1);
+                    let output = OutputSectionId::from_usize_unchecked(out.len() - 1);
                     by_name.insert(key, output);
                     output
                 }
@@ -154,7 +154,9 @@ fn assign_addresses(
     out: &mut [OutSect],
     segment_order: &FxHashMap<String, usize>,
 ) -> Result<Assigned> {
-    let mut order: Vec<_> = (0..out.len()).map(OutputSectionId::from_usize).collect();
+    let mut order: Vec<_> = (0..out.len())
+        .map(OutputSectionId::from_usize_unchecked)
+        .collect();
     order.sort_by_key(|&index| {
         let index = index.index();
         (
@@ -223,7 +225,7 @@ fn copy_contents(
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let atom = AtomId::from_indices(object_index, section_index);
+            let atom = AtomId::from_indices_unchecked(object_index, section_index);
             let Some(placement) = place.get(atom) else {
                 continue;
             };

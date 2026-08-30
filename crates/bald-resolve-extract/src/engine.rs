@@ -666,7 +666,7 @@ fn merge_file_seeds<'link>(
                 if want_why {
                     causes.push((
                         file.names[symbol_index],
-                        WhyReferrer::File(FileId::from_usize(file_index)),
+                        WhyReferrer::File(FileId::from_usize_unchecked(file_index)),
                     ));
                 }
             }
@@ -843,7 +843,7 @@ fn drain<'link, T, R, S>(
         if let Some(records) = why.as_deref_mut() {
             let (symbol, referrer) = worklist.causes[queue_head - 1];
             records.push(WhyExtract {
-                member: FileId::from_usize(member_index),
+                member: FileId::from_usize_unchecked(member_index),
                 referrer,
                 symbol,
             });
@@ -862,7 +862,7 @@ fn drain<'link, T, R, S>(
                 lazy_metadata[member_index].0,
                 rename,
                 want_why,
-                WhyReferrer::File(FileId::from_usize(member_index)),
+                WhyReferrer::File(FileId::from_usize_unchecked(member_index)),
                 worklist,
             );
             spawn(member_index, name, data);

@@ -58,7 +58,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                         file_off: 0,
                         has_raw: false,
                     });
-                    let output = OutputSectionId::from_usize(outsecs.len() - 1);
+                    let output = OutputSectionId::from_usize_unchecked(outsecs.len() - 1);
                     out_index.insert(cn, output);
                     output
                 }
@@ -77,7 +77,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 off: 0,
                 dropped: false,
             };
-            contributions.push((InputSectionRef::from_indices(oi, si), idx));
+            contributions.push((InputSectionRef::from_indices_unchecked(oi, si), idx));
         }
         placements.push(pl);
     }

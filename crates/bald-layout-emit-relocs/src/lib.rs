@@ -58,7 +58,7 @@ pub fn plan_sections(
             let name = [prefix, outsecs[target.index()].name.as_ref()]
                 .concat()
                 .into_boxed_slice();
-            let section = OutputSectionId::from_usize(outsecs.len());
+            let section = OutputSectionId::from_usize_unchecked(outsecs.len());
             outsecs.push(OutputSection {
                 name,
                 // SHF_INFO_LINK: sh_info names the section these relocate.

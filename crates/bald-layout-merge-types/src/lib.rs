@@ -21,9 +21,12 @@ impl OutputSectionId {
         Self(value)
     }
 
-    #[inline]
-    pub fn from_usize(value: usize) -> Self {
-        Self(u32::try_from(value).expect("output section count exceeds u32"))
+    /// Construct after the layout entry point has bounded the maximum number
+    /// of output sections for this link.
+    #[inline(always)]
+    pub const fn from_usize_unchecked(value: usize) -> Self {
+        debug_assert!(value <= u32::MAX as usize);
+        Self(value as u32)
     }
 
     #[inline]
@@ -136,7 +139,10 @@ const _: [(); 16] = [(); std::mem::size_of::<MergeWrite<'static>>()];
 
 impl<'link> MergeWrite<'link> {
     pub fn new(src: &'link [u8], out_off: u32) -> Self {
-        let len = u32::try_from(src.len()).expect("merge fragment exceeds u32");
+        // The mergeability check proves the complete input section and its
+        // fixed-size entries fit u32 before fragment scanning begins.
+        debug_assert!(src.len() <= u32::MAX as usize);
+        let len = src.len() as u32;
         let src = src.first().expect("merge fragment is empty");
         Self { src, out_off, len }
     }

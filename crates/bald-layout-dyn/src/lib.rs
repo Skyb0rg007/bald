@@ -93,7 +93,7 @@ impl RelrPolicy {
         let provider = needs_marker
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
             .flatten()
-            .map(DsoId::from_usize);
+            .map(DsoId::from_usize_unchecked);
         Self {
             provider,
             enabled: pack_relative_relocs && pic && (!needs_marker || provider.is_some()),

@@ -20,7 +20,7 @@ pub(super) fn rewrite(
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let atom = AtomId::from_indices(object_index, section_index);
+            let atom = AtomId::from_indices_unchecked(object_index, section_index);
             let Some(placement) = place.get(atom) else {
                 continue;
             };
@@ -49,7 +49,7 @@ pub(super) fn rewrite(
                 if relocation.is_extern() {
                     rewrite_external(
                         object,
-                        ObjectId::from_usize(object_index),
+                        ObjectId::from_usize_unchecked(object_index),
                         section,
                         relocation,
                         r_address,
@@ -61,7 +61,7 @@ pub(super) fn rewrite(
                 rewrite_section(
                     SectionRelocation {
                         object,
-                        object_index: ObjectId::from_usize(object_index),
+                        object_index: ObjectId::from_usize_unchecked(object_index),
                         section,
                         relocation,
                         relocation_type,

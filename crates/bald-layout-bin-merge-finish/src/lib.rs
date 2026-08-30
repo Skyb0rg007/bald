@@ -66,7 +66,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     );
     for (si, &section) in merge_inputs.iter().enumerate() {
         merge_index[section.file().index()][section.section().index()] =
-            Some(MergeInputId::from_usize(si));
+            Some(MergeInputId::from_usize_unchecked(si));
     }
     let mut live: Vec<Vec<bool>> = pd
         .scanned
@@ -465,7 +465,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // per-section allocation erased the large-link parallel win.
     let mut name_of_output: Vec<Option<MergeNameId>> = vec![None; noutsec];
     for (ni, &os) in osec_of.iter().enumerate() {
-        name_of_output[os.index()] = Some(MergeNameId::from_usize(ni));
+        name_of_output[os.index()] = Some(MergeNameId::from_usize_unchecked(ni));
     }
     let mut shard_base = vec![[0u64; SHARDS]; noutsec];
     for osec_i in 0..noutsec {

@@ -35,6 +35,13 @@ pub fn validate_options<'a>(
     imports: &[ShortImport],
     opts: ValidationOptions,
 ) -> Result<(u64, u64, bool, u64)> {
+    let total_sections = objects.iter().try_fold(0usize, |total, object| {
+        u32::try_from(object.sections.len()).context("PE object section count exceeds u32")?;
+        total
+            .checked_add(object.sections.len())
+            .context("aggregate PE section count overflows usize")
+    })?;
+    validate_id_capacities(objects.len(), total_sections)?;
     if !matches!(
         opts.machine,
         IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
@@ -89,6 +96,31 @@ pub fn validate_options<'a>(
     let arm64 = opts.machine == IMAGE_FILE_MACHINE_ARM64;
     let thunk_size = if arm64 { 12 } else { 6 };
     Ok((file_align, sect_align, arm64, thunk_size))
+}
+
+fn validate_id_capacities(objects: usize, input_sections: usize) -> Result<()> {
+    u32::try_from(objects).context("PE object count exceeds u32")?;
+    // Preparation can add at most the ctor/dtor/common sections plus five
+    // import/export/debug/thunk sections. Reserve all eight up front so every
+    // subsequent ID construction is a branch-free cast.
+    let output_section_bound = input_sections
+        .checked_add(8)
+        .context("PE output-section bound overflows usize")?;
+    u32::try_from(output_section_bound).context("PE output-section count exceeds u32")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::validate_id_capacities;
+
+    #[test]
+    fn compact_id_bounds_are_fallible() {
+        validate_id_capacities(10, 20).unwrap();
+        let overflow = u32::MAX as usize + 1;
+        assert!(validate_id_capacities(overflow, 0).is_err());
+        assert!(validate_id_capacities(0, overflow).is_err());
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -544,7 +576,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 );
             }
             info[sidx] = Some(Comdat::Associative {
-                parent: InputSectionId::from_usize(parent - 1),
+                parent: InputSectionId::from_usize_unchecked(parent - 1),
             });
         } else if matches!(
             selection,
@@ -626,7 +658,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 .is_some_and(|candidate_suffix| candidate_suffix == suffix)
         }) {
             *role = Some(Comdat::Associative {
-                parent: InputSectionId::from_usize(parent),
+                parent: InputSectionId::from_usize_unchecked(parent),
             });
         }
     }
@@ -673,7 +705,7 @@ pub fn select_comdats(
                 continue;
             };
             let candidate = ComdatWinner {
-                input: InputSectionRef::from_indices(object_index, section_index),
+                input: InputSectionRef::from_indices_unchecked(object_index, section_index),
                 selection: *selection,
             };
             let Some(previous) = winners.get_mut(key) else {
@@ -796,7 +828,7 @@ pub fn select_comdats(
         for section in 0..info[object].len() {
             if matches!(info[object][section], Some(Comdat::Associative { .. })) {
                 resolve_association(
-                    InputSectionRef::from_indices(object, section),
+                    InputSectionRef::from_indices_unchecked(object, section),
                     objects,
                     info,
                     &mut kept,

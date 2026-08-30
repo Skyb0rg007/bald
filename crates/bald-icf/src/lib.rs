@@ -18,6 +18,7 @@
 //! observable result of function-pointer equality comparisons; that is
 //! the documented contract of the flag everywhere it exists.
 
+use anyhow::{Context, Result};
 use bald_elf::{
     Arch, R_AARCH64_ABS16, R_AARCH64_ABS64, R_AARCH64_PREL16, R_X86_64_64, R_X86_64_PC64,
     SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
@@ -45,9 +46,10 @@ const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 struct CandidateId(u32);
 
 impl CandidateId {
-    #[inline]
-    fn from_usize(index: usize) -> Self {
-        Self(u32::try_from(index).expect("too many ICF candidates"))
+    #[inline(always)]
+    const fn from_usize_unchecked(index: usize) -> Self {
+        debug_assert!(index <= u32::MAX as usize);
+        Self(index as u32)
     }
 
     #[inline]
@@ -330,7 +332,7 @@ fn collect_candidates(
     for (fi, secs) in per_file.iter().enumerate() {
         for &si in secs {
             let section = InputSectionId::new(FileId::from_usize_unchecked(fi), si);
-            cand_id.insert(section, CandidateId::from_usize(order.len()));
+            cand_id.insert(section, CandidateId::from_usize_unchecked(order.len()));
             order.push(section);
         }
     }
@@ -823,7 +825,7 @@ fn collect_folds(
             groups
                 .entry(classes[index])
                 .or_default()
-                .push((CandidateId::from_usize(index), candidate));
+                .push((CandidateId::from_usize_unchecked(index), candidate));
         }
     }
     let mut ordered_groups: Vec<_> = groups.iter().collect();
@@ -857,13 +859,18 @@ pub fn compute(
     // --keep-unique: sections that must keep their own address, whatever
     // they are identical to.
     keep_unique: &rustc_hash::FxHashSet<InputSectionId>,
-) -> Folds {
+) -> Result<Folds> {
     if mode == IcfMode::None {
-        return Vec::new();
+        return Ok(Vec::new());
     }
+    let candidate_bound = files
+        .iter()
+        .try_fold(0usize, |total, file| total.checked_add(file.sections.len()));
+    let candidate_bound = candidate_bound.context("ICF candidate bound overflows usize")?;
+    validate_candidate_capacity(candidate_bound)?;
     let locations = collect_candidates(files, discarded, mode, keep_unique);
     if locations.order.len() < 2 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
     // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
@@ -887,5 +894,28 @@ pub fn compute(
         .map(|&section| build_candidate(&context, section))
         .collect();
     let classes = refine_classes(files, &candidates);
-    collect_folds(files, &locations.order, &candidates, &classes, arch)
+    Ok(collect_folds(
+        files,
+        &locations.order,
+        &candidates,
+        &classes,
+        arch,
+    ))
+}
+
+#[inline]
+fn validate_candidate_capacity(count: usize) -> Result<()> {
+    u32::try_from(count).context("ICF candidate count exceeds u32")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::validate_candidate_capacity;
+
+    #[test]
+    fn candidate_limit_is_fallible() {
+        validate_candidate_capacity(u32::MAX as usize).unwrap();
+        assert!(validate_candidate_capacity(u32::MAX as usize + 1).is_err());
+    }
 }

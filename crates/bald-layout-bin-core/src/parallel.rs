@@ -282,7 +282,7 @@ pub(super) fn bin<'link>(
                 .iter()
                 .enumerate()
                 .filter(|(_, o)| sc.output(&o.name).is_some())
-                .map(|(i, _)| OutputSectionId::from_usize(i))
+                .map(|(i, _)| OutputSectionId::from_usize_unchecked(i))
                 .collect();
             let per_file: Vec<Vec<Contrib<'link>>> = files
                 .par_iter()

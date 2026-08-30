@@ -49,7 +49,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         let mut jobs: Vec<(ObjectId, InputSectionId, Placement)> = Vec::new();
         for (object_index, object) in objects.iter().enumerate() {
             for (section_index, section) in object.sections.iter().enumerate() {
-                let atom = AtomId::from_indices(object_index, section_index);
+                let atom = AtomId::from_indices_unchecked(object_index, section_index);
                 let Some(placement) = placements.get(atom) else {
                     continue;
                 };
@@ -62,8 +62,8 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                     continue;
                 }
                 jobs.push((
-                    ObjectId::from_usize(object_index),
-                    InputSectionId::from_usize(section_index),
+                    ObjectId::from_usize_unchecked(object_index),
+                    InputSectionId::from_usize_unchecked(section_index),
                     placement,
                 ));
             }
