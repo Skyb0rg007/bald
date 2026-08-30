@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
+use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_plan::FastVerdict;
 use bald_fast_relink_probe::cached_fast_relink;
@@ -52,6 +53,17 @@ fn ensure_executable(path: &std::path::Path) -> Result<()> {
 }
 
 pub fn link(
+    input_context: &InputContext<'_>,
+    cache_commit: bald_input_cache_state::CacheCommit<'_>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    request: LinkRequest<'_, '_>,
+    timer: &mut Timer,
+) -> bald_error::Result<()> {
+    link_inner(input_context, cache_commit, diagnostics, request, timer)
+        .with_kind(ErrorKind::MalformedInput)
+}
+
+fn link_inner(
     input_context: &InputContext<'_>,
     cache_commit: bald_input_cache_state::CacheCommit<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,

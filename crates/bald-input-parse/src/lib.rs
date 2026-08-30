@@ -166,7 +166,9 @@ fn parse_headers<'link>(
         bail!("{name}: not an ELF file");
     }
     if ehdr.e_ident[4] != ELFCLASS64 || ehdr.e_ident[5] != ELFDATA2LSB {
-        bail!("{name}: only 64-bit little-endian ELF is supported");
+        return Err(bald_error::unsupported(format!(
+            "{name}: only 64-bit little-endian ELF is supported"
+        )));
     }
     if ehdr.e_type != ET_REL {
         let e_type = ehdr.e_type;
@@ -177,7 +179,9 @@ fn parse_headers<'link>(
     // join a link for any of them.
     if ehdr.e_machine != 0 && Arch::from_machine(ehdr.e_machine).is_none() {
         let machine = ehdr.e_machine;
-        bail!("{name}: unsupported machine {machine} (only x86-64, aarch64, riscv64)");
+        return Err(bald_error::unsupported(format!(
+            "{name}: unsupported machine {machine} (only x86-64, aarch64, riscv64)"
+        )));
     }
 
     // e_shnum == 0 means the real count is in section 0's sh_size.
@@ -958,11 +962,11 @@ pub fn parse_object<'link>(
     // or the plugin declined it. Report that clearly rather than failing the
     // ELF parse with a cryptic magic-mismatch error.
     if is_bitcode(data) {
-        bail!(
+        return Err(bald_error::unsupported(format!(
             "{name}: LLVM bitcode (LTO) object, but no linker plugin claimed it. \
              Pass -plugin <LLVMgold.so|liblto_plugin.so>, or recompile without \
              -flto / with -ffat-lto-objects"
-        );
+        )));
     }
     validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the
@@ -1014,11 +1018,11 @@ pub fn parse_object_prehashed<'link>(
     // or the plugin declined it. Report that clearly rather than failing the
     // ELF parse with a cryptic magic-mismatch error.
     if is_bitcode(data) {
-        bail!(
+        return Err(bald_error::unsupported(format!(
             "{name}: LLVM bitcode (LTO) object, but no linker plugin claimed it. \
              Pass -plugin <LLVMgold.so|liblto_plugin.so>, or recompile without \
              -flto / with -ffat-lto-objects"
-        );
+        )));
     }
     validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the

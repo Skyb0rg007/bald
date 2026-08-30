@@ -487,7 +487,11 @@ pub fn apply_section<'link>(
                 };
                 write32(dst, off, insn);
             }
-            other => return Err(err(&format!("is unsupported (type {other})"))),
+            other => {
+                return Err(bald_error::unsupported(
+                    err(&format!("is unsupported (type {other})")).to_string(),
+                ));
+            }
         }
     }
     Ok(())

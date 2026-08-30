@@ -6,6 +6,7 @@ use bald_args_common::{Input, InputKind};
 use bald_args_pe::PeArgs;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
+use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_format::is_module_definition_input;
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
@@ -391,7 +392,11 @@ pub struct LinkRequest<'view, 'arg> {
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
-pub fn link(request: LinkRequest<'_, '_>) -> Result<()> {
+pub fn link(request: LinkRequest<'_, '_>) -> bald_error::Result<()> {
+    link_inner(request).with_kind(ErrorKind::MalformedInput)
+}
+
+fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
     let LinkRequest {
         inputs,
         lib_dirs,

@@ -8,6 +8,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
+bald-error = { path = "../bald-error" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }

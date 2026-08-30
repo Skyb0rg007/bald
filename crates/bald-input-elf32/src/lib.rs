@@ -58,7 +58,9 @@ pub fn widen<'link>(
         bail!("{name}: file too small to be a 32-bit ELF file");
     }
     if data[5] != ELFDATA2LSB {
-        bail!("{name}: only little-endian ELF is supported");
+        return Err(bald_error::unsupported(format!(
+            "{name}: only little-endian ELF is supported"
+        )));
     }
     let e_type = u16_at(data, 16)?;
     // Objects to link, and shared objects to link AGAINST: the reader for
@@ -69,7 +71,9 @@ pub fn widen<'link>(
     }
     let e_machine = u16_at(data, 18)?;
     if e_machine != EM_386 && e_machine != 0 {
-        bail!("{name}: unsupported 32-bit machine {e_machine} (only i386)");
+        return Err(bald_error::unsupported(format!(
+            "{name}: unsupported 32-bit machine {e_machine} (only i386)"
+        )));
     }
     let e_shoff = u32_at(data, 32)? as usize;
     let e_flags = u32_at(data, 36)?;

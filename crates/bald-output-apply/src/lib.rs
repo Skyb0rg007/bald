@@ -7,6 +7,7 @@ mod arch;
 mod merge;
 
 use anyhow::{Result, bail};
+use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_elf::{
     Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, rtype_name, rtype_name_i386,
@@ -49,6 +50,18 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
 /// calls). Relaxation decisions must look at these, not output bytes that
 /// other relocations may have touched.
 pub fn apply_relocations<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    src: &'link [u8],
+) -> bald_error::Result<()> {
+    apply_relocations_inner(job, dst, obj, resolution, layout, src)
+        .with_kind(ErrorKind::MalformedInput)
+}
+
+fn apply_relocations_inner<'link>(
     job: &Job,
     dst: &mut [u8],
     obj: &ObjectFile<'link>,

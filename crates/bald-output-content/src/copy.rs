@@ -88,7 +88,8 @@ impl JobWriter<'_, '_> {
                 self.resolution,
                 &self.layout,
                 source,
-            )
+            )?;
+            Ok(())
         })();
         if let Err(error) = result {
             *self

@@ -154,9 +154,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         }
         R_386_SIZE32 => write32(dst, off, (s + a) as u32),
         other => {
-            return Err(err(&format!(
-                "i386 relocation type {other} is not implemented"
-            )));
+            return Err(bald_error::unsupported(
+                err(&format!("i386 relocation type {other} is not implemented")).to_string(),
+            ));
         }
     }
     Ok(())

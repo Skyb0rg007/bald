@@ -4,7 +4,7 @@ mod basic;
 mod got;
 mod tls;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_elf::{
     R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32,
     R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
@@ -146,11 +146,13 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
         R_X86_64_TLSLD => tls::apply(dst, input, Tls::LocalDynamic)?,
         R_X86_64_GOTPC32_TLSDESC => tls::apply(dst, input, Tls::Descriptor)?,
         R_X86_64_TLSDESC_CALL => tls::apply(dst, input, Tls::DescriptorCall)?,
-        other => bail!(
-            "{}: unsupported relocation {}",
-            input.obj.name,
-            rtype_name(other)
-        ),
+        other => {
+            return Err(bald_error::unsupported(format!(
+                "{}: unsupported relocation {}",
+                input.obj.name,
+                rtype_name(other)
+            )));
+        }
     };
     Ok(consumed_tls_call)
 }

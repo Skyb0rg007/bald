@@ -1,6 +1,7 @@
 //! Process argument loading and GNU response-file expansion.
 
 use anyhow::{Context, Result, bail};
+use bald_error::{ErrorKind, ResultExt as _};
 
 /// Enough nesting for generated build-system response trees while keeping a
 /// self-reference or mutual cycle far from exhausting the process stack.
@@ -63,7 +64,11 @@ pub struct Arguments {
 impl Arguments {
     /// Read the process command line and recursively expand GNU `@file`
     /// arguments. All I/O and syntax failures are returned to the caller.
-    pub fn load() -> Result<Self> {
+    pub fn load() -> bald_error::Result<Self> {
+        Self::load_inner().with_kind(ErrorKind::InvalidInvocation)
+    }
+
+    fn load_inner() -> Result<Self> {
         let mut arguments = Self {
             buffers: Vec::new(),
             decoded: Vec::new(),

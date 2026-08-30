@@ -5,6 +5,7 @@
 //! teardown, while library callers can drop it after all derived views die.
 
 use anyhow::{Result, bail};
+use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -49,9 +50,10 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<Vec<RawInput<'link>>> {
+) -> bald_error::Result<Vec<RawInput<'link>>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, false)
         .map(|expanded| expanded.units)
+        .with_kind(ErrorKind::MalformedInput)
 }
 
 /// Expand inputs and retain their object-like byte volume for routing.
@@ -60,8 +62,9 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<ExpandedInputs<'link>> {
+) -> bald_error::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, true)
+        .with_kind(ErrorKind::MalformedInput)
 }
 
 /// Expansion variant for links whose sampled inputs are predominantly
@@ -73,9 +76,10 @@ pub fn expand_inputs_known_lengths<'arg: 'link, 'link>(
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<Vec<RawInput<'link>>> {
+) -> bald_error::Result<Vec<RawInput<'link>>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, false)
         .map(|expanded| expanded.units)
+        .with_kind(ErrorKind::MalformedInput)
 }
 
 /// Known-length expansion variant that also retains routing statistics.
@@ -84,8 +88,9 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<ExpandedInputs<'link>> {
+) -> bald_error::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, true)
+        .with_kind(ErrorKind::MalformedInput)
 }
 
 #[derive(Clone, Copy)]
@@ -248,6 +253,16 @@ impl<'link> RawGroup<'link> {
 /// Resolve -l names against the search path, mmap every input, expand
 /// archives into their members, and parse everything in parallel.
 pub fn load_all<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
+    inputs: &[Input<'arg>],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+) -> bald_error::Result<Vec<LoadedFile<'link>>> {
+    load_all_inner(input_context, inputs, lib_dirs, static_mode)
+        .with_kind(ErrorKind::MalformedInput)
+}
+
+fn load_all_inner<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],

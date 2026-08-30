@@ -136,7 +136,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         // its 12-bit offset (>>3 for an 8-byte slot). The addend is ignored
         // (the slot already resolves the symbol).
         R_AARCH64_ADR_GOT_PAGE => {
-            let slot = got_slot.ok_or_else(|| err("internal error: no GOT slot"))? as i64;
+            let slot = got_slot.ok_or_else(|| {
+                bald_error::internal(err("internal error: no GOT slot").to_string())
+            })? as i64;
             let v = (pg(slot) - pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOT page out of ±4GB range"));
@@ -145,7 +147,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             write32(dst, off, insn);
         }
         R_AARCH64_LD64_GOT_LO12_NC => {
-            let slot = got_slot.ok_or_else(|| err("internal error: no GOT slot"))?;
+            let slot = got_slot.ok_or_else(|| {
+                bald_error::internal(err("internal error: no GOT slot").to_string())
+            })?;
             let insn = patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32);
             write32(dst, off, insn);
         }
@@ -154,7 +158,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         // imported). The code is identical to a GOT address load — ADRP to
         // the slot's page, then a 64-bit load at its scaled 12-bit offset.
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 => {
-            let slot = got_slot.ok_or_else(|| err("internal error: no GOT slot"))? as i64;
+            let slot = got_slot.ok_or_else(|| {
+                bald_error::internal(err("internal error: no GOT slot").to_string())
+            })? as i64;
             let v = (pg(slot) - pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOTTPREL page out of ±4GB range"));
@@ -163,7 +169,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             write32(dst, off, insn);
         }
         R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            let slot = got_slot.ok_or_else(|| err("internal error: no GOT slot"))?;
+            let slot = got_slot.ok_or_else(|| {
+                bald_error::internal(err("internal error: no GOT slot").to_string())
+            })?;
             let insn = patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32);
             write32(dst, off, insn);
         }
@@ -226,12 +234,18 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
                     let v = sa - tp;
                     write32(dst, off, 0xf280_0000 | (((v & 0xffff) as u32) << 5));
                 }
-                (true, None) => return Err(err("internal error: kept TLSDESC without slot")),
+                (true, None) => {
+                    return Err(bald_error::internal(
+                        err("internal error: kept TLSDESC without slot").to_string(),
+                    ));
+                }
             }
         }
         R_AARCH64_TLSDESC_ADD_LO12 => {
             if shared {
-                let slot = got_slot.ok_or_else(|| err("internal error: no TLSDESC slot"))?;
+                let slot = got_slot.ok_or_else(|| {
+                    bald_error::internal(err("internal error: no TLSDESC slot").to_string())
+                })?;
                 let insn = patch(read32(dst, off), 10, 12, (slot & 0xfff) as u32);
                 write32(dst, off, insn);
             } else {
@@ -250,7 +264,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         // from that page — 15 bits, eight-byte aligned, in the same 12-bit
         // immediate the other LDST forms use.
         R_AARCH64_LD64_GOTPAGE_LO15 => {
-            let slot = got_slot.ok_or_else(|| err("internal error: no GOT slot"))?;
+            let slot = got_slot.ok_or_else(|| {
+                bald_error::internal(err("internal error: no GOT slot").to_string())
+            })?;
             let v = slot.wrapping_sub(got_addr & !0xfff);
             if v >= 1 << 15 || v & 0x7 != 0 {
                 return Err(err("GOT slot beyond the 15-bit page-relative range"));
@@ -325,10 +341,10 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             write32(dst, off, insn);
         }
         other => {
-            return Err(anyhow::anyhow!(
+            return Err(bald_error::unsupported(format!(
                 "unsupported aarch64 relocation {} (dynamic/GOT/TLS forms are not yet implemented)",
                 rtype_name_aarch64(other)
-            ));
+            )));
         }
     }
     Ok(())

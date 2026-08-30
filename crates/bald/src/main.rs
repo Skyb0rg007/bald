@@ -1,6 +1,7 @@
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
+use bald_error::{Error, ErrorKind};
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
 use bald_output_io::OutputTransaction;
@@ -16,8 +17,9 @@ static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 use anyhow::Result;
 fn main() {
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
-        eprintln!("bald: {error}");
-        std::process::exit(error.exit_code());
+        let exit_code = error.exit_code();
+        report_boundary_error(ErrorKind::Environment, error);
+        std::process::exit(exit_code);
     }
     let timing_start = std::time::Instant::now();
     // glibc serves every allocation past 128KB with a fresh mmap and
@@ -41,7 +43,7 @@ fn main() {
     let arguments = match Arguments::load() {
         Ok(arguments) => arguments,
         Err(error) => {
-            eprintln!("bald: {error:#}");
+            report_error(&error);
             std::process::exit(1);
         }
     };
@@ -51,13 +53,16 @@ fn main() {
         Ok(std::ops::ControlFlow::Break(text)) => {
             use std::io::Write as _;
             if let Err(error) = std::io::stdout().lock().write_all(text.as_bytes()) {
-                eprintln!("bald: cannot write command output: {error}");
+                report_boundary_error(
+                    ErrorKind::Environment,
+                    anyhow::Error::new(error).context("cannot write command output"),
+                );
                 std::process::exit(1);
             }
             return;
         }
-        Err(e) => {
-            eprintln!("bald: {e}");
+        Err(error) => {
+            report_error(&error);
             std::process::exit(1);
         }
     };
@@ -307,7 +312,10 @@ fn main() {
     let initial_pool = match initial_pool {
         Ok(pool) => pool,
         Err(error) => {
-            eprintln!("bald: cannot create worker pool: {error}");
+            report_boundary_error(
+                ErrorKind::Environment,
+                anyhow::Error::new(error).context("cannot create worker pool"),
+            );
             std::process::exit(1);
         }
     };
@@ -377,7 +385,7 @@ fn main() {
     match link_result {
         Ok(()) => {
             let dependencies = input_context.dependencies();
-            if let Err(e) = write_side_reports(
+            if let Err(error) = write_side_reports(
                 &diagnostics,
                 &output_transaction,
                 &parsed,
@@ -385,7 +393,7 @@ fn main() {
                 &dependencies,
                 timer.samples(),
             ) {
-                eprintln!("bald: {e:#}");
+                report_boundary_error(ErrorKind::Environment, error);
                 rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
@@ -393,14 +401,14 @@ fn main() {
             // released so the build system finds it the moment the link is
             // reported done.
             if let Some(path) = &parsed.common.dependency_file
-                && let Err(e) = bald_elf_driver_inputs::write_dependency_file(
+                && let Err(error) = bald_elf_driver_inputs::write_dependency_file(
                     path,
                     &parsed.common.output,
                     &dependencies,
                     &output_transaction,
                 )
             {
-                eprintln!("bald: {e:#}");
+                report_boundary_error(ErrorKind::Environment, error);
                 rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
@@ -409,14 +417,20 @@ fn main() {
             // a build would happily use.
             if parsed.common.fatal_warnings && diagnostics.warnings() > 0 {
                 let n = diagnostics.warnings();
-                eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
+                report_error(&Error::message(
+                    ErrorKind::MalformedInput,
+                    format!("{n} warning(s) treated as errors (--fatal-warnings)"),
+                ));
                 rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
             if let Some(fd) = done_fd
-                && let Err(e) = subprocess::notify_parent(fd)
+                && let Err(error) = subprocess::notify_parent(fd)
             {
-                eprintln!("bald: cannot signal completed link: {e}");
+                report_boundary_error(
+                    ErrorKind::Environment,
+                    anyhow::Error::new(error).context("cannot signal completed link"),
+                );
                 rollback_output_reporting(&output_transaction);
                 std::process::exit(1);
             }
@@ -444,8 +458,8 @@ fn main() {
             bald_input_cache_store::persist_best_effort(cache_commit);
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
         }
-        Err(e) => {
-            eprintln!("bald: {e:#}");
+        Err(error) => {
+            report_error(&error);
             rollback_output_reporting(&output_transaction);
             // A link that failed is exactly the one worth reproducing
             // elsewhere, so the tar and the trace are written before the
@@ -460,7 +474,7 @@ fn main() {
                 &dependencies,
                 timer.samples(),
             ) {
-                eprintln!("bald: {side:#}");
+                report_boundary_error(ErrorKind::Environment, side);
                 rollback_output_reporting(&report_transaction);
             } else {
                 report_transaction.commit();
@@ -479,8 +493,19 @@ fn main() {
 
 fn rollback_output_reporting(transaction: &OutputTransaction) {
     if let Err(error) = transaction.rollback() {
-        eprintln!("bald: cannot clean up failed output: {error:#}");
+        report_boundary_error(
+            ErrorKind::Environment,
+            error.context("cannot clean up failed output"),
+        );
     }
+}
+
+fn report_error(error: &Error) {
+    eprintln!("bald: error[{}]: {error:#}", error.code());
+}
+
+fn report_boundary_error(default_kind: ErrorKind, error: impl Into<anyhow::Error>) {
+    report_error(&Error::new(default_kind, error));
 }
 
 /// Successful forked links reach this point after stdout/stderr and the
@@ -503,15 +528,18 @@ fn link<'arg: 'link, 'link>(
     input_format: InputFormat,
     execution: bald_elf_driver::LinkExecution<'_>,
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
-) -> Result<()> {
+) -> bald_error::Result<()> {
     let elf_args = bald_args_elf::LinkArgs {
         common: &args.common,
         elf: &args.elf,
     };
     if !args.elf.script_targets.is_empty() && input_format != InputFormat::Elf {
-        anyhow::bail!(
-            "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
-        );
+        return Err(Error::message(
+            ErrorKind::UnsupportedFeature,
+            format!(
+                "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
+            ),
+        ));
     }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
     // deferred pool has to be entered before handing either one off.
@@ -519,7 +547,10 @@ fn link<'arg: 'link, 'link>(
     // no place to apply one, and applying nothing quietly would produce an
     // image that ignores what the script asked for.
     if args.script_sections.is_some() && input_format != InputFormat::Elf {
-        anyhow::bail!("a linker script's SECTIONS command is an ELF feature; this link is not ELF");
+        return Err(Error::message(
+            ErrorKind::UnsupportedFeature,
+            "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
+        ));
     }
     match input_format {
         InputFormat::Macho => {
@@ -548,7 +579,8 @@ fn link<'arg: 'link, 'link>(
             };
             return if execution.defer_pool {
                 pool::install_one_shot(
-                    pool::build(execution.runtime.workers, args.common.threads)?,
+                    pool::build(execution.runtime.workers, args.common.threads)
+                        .map_err(|error| Error::new(ErrorKind::Environment, error))?,
                     run,
                 )
             } else {
@@ -570,7 +602,8 @@ fn link<'arg: 'link, 'link>(
             let run = || bald_pe_driver::link(request);
             return if execution.defer_pool {
                 pool::install_one_shot(
-                    pool::build(execution.runtime.workers, args.common.threads)?,
+                    pool::build(execution.runtime.workers, args.common.threads)
+                        .map_err(|error| Error::new(ErrorKind::Environment, error))?,
                     run,
                 )
             } else {
@@ -586,9 +619,10 @@ fn link<'arg: 'link, 'link>(
         || !args.pe.exports.is_empty()
         || !args.pe.definitions.is_empty()
     {
-        anyhow::bail!(
-            "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link"
-        );
+        return Err(Error::message(
+            ErrorKind::UnsupportedFeature,
+            "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",
+        ));
     }
     bald_elf_driver::link(
         input_context,

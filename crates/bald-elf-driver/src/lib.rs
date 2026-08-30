@@ -11,6 +11,7 @@ use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
 use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
 use bald_elf_reports::ExtractionReports;
+use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
 use bald_fast_relink_probe::cached_fast_relink;
@@ -66,6 +67,27 @@ pub struct LinkExecution<'a> {
 }
 
 pub fn link<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    output_transaction: &OutputTransaction,
+    args: &LinkArgs<'_, 'arg>,
+    timer: &mut Timer,
+    execution: LinkExecution<'_>,
+    cache_commit: input_cache::CacheCommit<'link>,
+) -> bald_error::Result<()> {
+    link_inner(
+        input_context,
+        diagnostics,
+        output_transaction,
+        args,
+        timer,
+        execution,
+        cache_commit,
+    )
+    .with_kind(ErrorKind::MalformedInput)
+}
+
+fn link_inner<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     output_transaction: &OutputTransaction,

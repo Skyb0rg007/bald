@@ -5,6 +5,7 @@
 //! options are rejected explicitly instead of being silently consumed.
 
 use anyhow::{Result, bail};
+use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 
@@ -28,11 +29,20 @@ use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
 /// response requested by an informational option such as `--help`.
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
 
-pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> Result<ParseOutcome<'arg>> {
+pub fn parse<'arg, I: Iterator<Item = &'arg str>>(
+    argv: I,
+) -> bald_error::Result<ParseOutcome<'arg>> {
     parse_with_diagnostics(&Diagnostics::default(), argv)
 }
 
 pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
+    diagnostics: &Diagnostics,
+    argv: I,
+) -> bald_error::Result<ParseOutcome<'arg>> {
+    parse_with_diagnostics_inner(diagnostics, argv).with_kind(ErrorKind::InvalidInvocation)
+}
+
+fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     mut argv: I,
 ) -> Result<ParseOutcome<'arg>> {

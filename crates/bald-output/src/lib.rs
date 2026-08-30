@@ -1,6 +1,7 @@
 //! Output writing with parallel copy, relocation, metadata, and hashing phases.
 
 use anyhow::{Context, Result};
+use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::Path;
 
@@ -644,7 +645,11 @@ fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
     false
 }
 
-pub fn write(request: WriteRequest<'_, '_>) -> Result<()> {
+pub fn write(request: WriteRequest<'_, '_>) -> bald_error::Result<()> {
+    write_inner(request).with_kind(ErrorKind::InternalInvariant)
+}
+
+fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     let WriteRequest {
         output_transaction,
         storage,

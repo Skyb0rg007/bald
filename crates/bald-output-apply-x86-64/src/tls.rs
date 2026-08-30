@@ -139,11 +139,14 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         return Ok(false);
     }
     if !tlsgd_relaxable(src, rela.r_offset) {
-        return Err(reloc_err(
-            obj,
-            rtype,
-            sym_idx,
-            "internal error: unrelaxable TLSGD at apply time",
+        return Err(bald_error::internal(
+            reloc_err(
+                obj,
+                rtype,
+                sym_idx,
+                "internal error: unrelaxable TLSGD at apply time",
+            )
+            .to_string(),
         ));
     }
 
@@ -218,11 +221,14 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
             write32(dst, off + 6, tls_size);
         }
         None => {
-            return Err(reloc_err(
-                obj,
-                rtype,
-                sym_idx,
-                "internal error: unrelaxable TLSLD at apply time",
+            return Err(bald_error::internal(
+                reloc_err(
+                    obj,
+                    rtype,
+                    sym_idx,
+                    "internal error: unrelaxable TLSLD at apply time",
+                )
+                .to_string(),
             ));
         }
     }
@@ -261,11 +267,14 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         return Ok(());
     }
     if !tlsdesc_relaxable(src, rela.r_offset) {
-        return Err(reloc_err(
-            obj,
-            rtype,
-            sym_idx,
-            "internal error: unrelaxable TLSDESC at apply time",
+        return Err(bald_error::internal(
+            reloc_err(
+                obj,
+                rtype,
+                sym_idx,
+                "internal error: unrelaxable TLSDESC at apply time",
+            )
+            .to_string(),
         ));
     }
 

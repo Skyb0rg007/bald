@@ -35,6 +35,7 @@ dependencies = [
  "bald-elf-estimate",
  "bald-elf-memory",
  "bald-env",
+ "bald-error",
  "bald-fast-relink-probe",
  "bald-gcc-lto-route",
  "bald-input-cache-state",
@@ -87,6 +88,7 @@ dependencies = [
  "bald-args-types",
  "bald-args-values",
  "bald-elf",
+ "bald-error",
  "bald-version-script",
 ]
 
@@ -364,6 +366,7 @@ dependencies = [
  "bald-elf-memory",
  "bald-elf-reports",
  "bald-env",
+ "bald-error",
  "bald-fast-relink",
  "bald-fast-relink-cache",
  "bald-fast-relink-probe",
@@ -556,6 +559,13 @@ name = "bald-env"
 version = "0.1.0"
 
 [[package]]
+name = "bald-error"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-fast-relink"
 version = "0.1.0"
 dependencies = [
@@ -698,6 +708,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-archive",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
@@ -823,6 +834,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -890,6 +902,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-state",
@@ -1697,6 +1710,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-macho",
+ "bald-error",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
@@ -2129,6 +2143,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-storage",
@@ -2167,6 +2182,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -2187,6 +2203,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-error",
 ]
 
 [[package]]
@@ -2210,6 +2227,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-error",
 ]
 
 [[package]]
@@ -2218,6 +2236,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-error",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
@@ -2251,6 +2270,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -2555,6 +2575,7 @@ dependencies = [
  "bald-args-pe",
  "bald-coff",
  "bald-coff-archive",
+ "bald-error",
  "bald-input-format",
  "bald-output-io",
  "bald-pe-definition",
@@ -2841,6 +2862,7 @@ name = "bald-response"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "libc",
 ]
 
