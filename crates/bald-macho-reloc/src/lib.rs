@@ -35,6 +35,17 @@ pub struct RelocContext<'a> {
     pub imports: &'a Imports,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HintLocation {
+    field: usize,
+    pc: u64,
+    section: InputSectionId,
+}
+
+const _: [(); std::mem::size_of::<(usize, u64, InputSectionId)>()] =
+    [(); std::mem::size_of::<HintLocation>()];
+
 pub fn reloc_is_import(
     obj: &MachoObject,
     r: RelocationInfo,
@@ -69,7 +80,7 @@ fn loh_location(
     objects: &[MachoObject],
     oi: ObjectId,
     address: u64,
-) -> Option<(usize, u64, InputSectionId)> {
+) -> Option<HintLocation> {
     if address & 3 != 0 {
         return None;
     }
@@ -103,7 +114,11 @@ fn loh_location(
         .addr
         .checked_add(placement.offset)?
         .checked_add(offset)?;
-    Some((field, pc, InputSectionId::from_usize(si)))
+    Some(HintLocation {
+        field,
+        pc,
+        section: InputSectionId::from_usize(si),
+    })
 }
 
 fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
@@ -363,7 +378,7 @@ fn relax_adrp_ldr_got(
     adrp_field: usize,
     adrp_pc: u64,
     got_load_field: usize,
-    tail: Option<(usize, u64, bool)>,
+    tail: Option<GotTail>,
 ) -> bool {
     let adrp = read32(out, adrp_field);
     let got_load = read32(out, got_load_field);
@@ -371,17 +386,19 @@ fn relax_adrp_ldr_got(
         return false;
     };
 
-    if let Some((tail_field, tail_pc, is_load)) = tail {
-        let tail_instruction = read32(out, tail_field);
+    if let Some(tail) = tail {
+        let tail_instruction = read32(out, tail.field);
         if tail_instruction & 0x3a00_0000 != 0x3800_0000
             || (tail_instruction >> 5) & 31 != target_register
         {
             return false;
         }
-        if is_load && let Some(literal) = literal_load(tail_instruction, tail_pc, target) {
+        if tail.is_load
+            && let Some(literal) = literal_load(tail_instruction, tail.pc, target)
+        {
             write32(out, adrp_field, 0xd503_201f);
             write32(out, got_load_field, 0xd503_201f);
-            write32(out, tail_field, literal);
+            write32(out, tail.field, literal);
             return true;
         }
     }
@@ -398,6 +415,16 @@ fn relax_adrp_ldr_got(
     true
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GotTail {
+    field: usize,
+    pc: u64,
+    is_load: bool,
+}
+
+const _: [(); std::mem::size_of::<(usize, u64, bool)>()] = [(); std::mem::size_of::<GotTail>()];
+
 /// Apply safe ARM64 linker optimization hints after ordinary relocations.
 pub fn apply_optimization_hints_arm64(
     out: &mut [u8],
@@ -409,69 +436,69 @@ pub fn apply_optimization_hints_arm64(
     for (oi, object) in objects.iter().enumerate() {
         let oi = ObjectId::from_usize(oi);
         for hint in &object.optimization_hints {
-            let Some((first_field, first_pc, first_section)) =
+            let Some(first) =
                 loh_location(out.len(), out_secs, placements, objects, oi, hint.args[0])
             else {
                 continue;
             };
-            let Some((second_field, second_pc, second_section)) =
+            let Some(second) =
                 loh_location(out.len(), out_secs, placements, objects, oi, hint.args[1])
             else {
                 continue;
             };
-            if first_section != second_section || second_pc <= first_pc {
+            if first.section != second.section || second.pc <= first.pc {
                 continue;
             }
             let changed = match hint.kind {
                 LOH_ARM64_ADRP_ADRP => {
-                    relax_adrp_adrp(out, first_field, first_pc, second_field, second_pc)
+                    relax_adrp_adrp(out, first.field, first.pc, second.field, second.pc)
                 }
-                LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first_field, first_pc, second_field),
+                LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first.field, first.pc, second.field),
                 LOH_ARM64_ADRP_LDR => {
-                    relax_adrp_ldr(out, first_field, first_pc, second_field, second_pc)
+                    relax_adrp_ldr(out, first.field, first.pc, second.field, second.pc)
                 }
                 LOH_ARM64_ADRP_ADD_LDR | LOH_ARM64_ADRP_ADD_STR => {
-                    let Some((third_field, third_pc, third_section)) =
+                    let Some(third) =
                         loh_location(out.len(), out_secs, placements, objects, oi, hint.args[2])
                     else {
                         continue;
                     };
-                    if third_section != first_section || third_pc <= second_pc {
+                    if third.section != first.section || third.pc <= second.pc {
                         continue;
                     }
                     relax_adrp_add_memory(
                         out,
-                        first_field,
-                        first_pc,
-                        second_field,
-                        third_field,
-                        third_pc,
+                        first.field,
+                        first.pc,
+                        second.field,
+                        third.field,
+                        third.pc,
                         hint.kind == LOH_ARM64_ADRP_ADD_LDR,
                     )
                 }
                 LOH_ARM64_ADRP_LDR_GOT => {
-                    relax_adrp_ldr_got(out, out_secs, first_field, first_pc, second_field, None)
+                    relax_adrp_ldr_got(out, out_secs, first.field, first.pc, second.field, None)
                 }
                 LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
-                    let Some((third_field, third_pc, third_section)) =
+                    let Some(third) =
                         loh_location(out.len(), out_secs, placements, objects, oi, hint.args[2])
                     else {
                         continue;
                     };
-                    if third_section != first_section || third_pc <= second_pc {
+                    if third.section != first.section || third.pc <= second.pc {
                         continue;
                     }
                     relax_adrp_ldr_got(
                         out,
                         out_secs,
-                        first_field,
-                        first_pc,
-                        second_field,
-                        Some((
-                            third_field,
-                            third_pc,
-                            hint.kind == LOH_ARM64_ADRP_LDR_GOT_LDR,
-                        )),
+                        first.field,
+                        first.pc,
+                        second.field,
+                        Some(GotTail {
+                            field: third.field,
+                            pc: third.pc,
+                            is_load: hint.kind == LOH_ARM64_ADRP_LDR_GOT_LDR,
+                        }),
                     )
                 }
                 _ => false,
