@@ -1,13 +1,15 @@
 # bald — design and performance strategy
 
 Goal: the world's fastest linker. Correctness is non-negotiable; speed is the
-product. We studied mold (C++/TBB) and wild (Rust/rayon) — currently the two
-fastest ELF linkers — and this document records what we're taking from each,
-what we're doing differently, and the roadmap.
+product. This document starts with the architecture that exists today, then
+keeps the implementation history that explains why less-obvious linker
+features and performance choices exist. `README.md` is the concise status and
+user-facing feature summary; `BENCHMARKS.md` is the measurement record.
 
 ## Where the time goes
 
-Both mold's and wild's profiles agree on the shape of a link:
+The original mold and wild profiles that informed Bald agreed on this broad
+shape. These percentages are historical context, not a current Bald profile:
 
 | Phase        | Share of wall time (wild, rustc-sized link) |
 |--------------|---------------------------------------------|
@@ -21,29 +23,28 @@ Every design decision below is aimed at one of those buckets.
 
 ## Core principles
 
-1. **Zero-copy everything.** Inputs are mmapped and `#[repr(C)]` ELF structs
-   are cast directly onto the mapped bytes (`bytemuck`). No intermediate IR,
-   no per-symbol allocations. Input mmaps are deliberately leaked — a linker
-   is a short-lived process; the kernel reclaims pages at exit far faster
-   than any allocator can (mold `madvise(MADV_DONTNEED)`s and `_exit(0)`s for
-   the same reason).
+1. **Own input bytes; borrow parsed views.** Input mappings and aligned copies
+   belong to `LinkStorage`. Format readers validate byte ranges before lending
+   zero-copy views into that storage, and phase results borrow those views.
+   Resources intentionally retained until process exit are represented by the
+   explicit process-lifetime owner; ordinary input ownership is not leaked.
 
-2. **Serial pass list, parallel passes.** mold's concurrency model: the
-   driver is a simple sequential list of phases, and each phase is internally
-   a parallel loop. No futures, no channels, no cross-phase pipelining to
-   reason about. wild shows selective phase overlap (string merging ‖ GC)
-   is worth doing later, but the baseline model stays simple.
+2. **Explicit phases, parallel work.** Drivers publish validated phase results
+   in order, while input loading, symbol resolution, liveness, layout, and
+   output work use bounded Rayon pools where measurement shows a benefit.
+   Narrow request/view types keep workers from depending on an entire phase
+   state bag. There is no asynchronous control-flow graph hidden behind the
+   phase boundaries.
 
 3. **Fused copy + relocate.** Relocations are applied while the copied bytes
    are still hot in cache. mold's design doc calls the relocation cost
    "effectively zero" when fused with the copy. We do this from day one.
 
-4. **Size everything, then split the output.** Compute the exact size and
-   offset of every output range first; then split the output mmap into
-   disjoint `&mut [u8]` slices (one per input section) and fill them from
-   rayon tasks. This is wild's `OutputSectionPartMap` insight expressed in
-   safe Rust: parallel writing needs no locks and no unsafe because
-   disjointness is proven by construction (`split_at_mut`).
+4. **Size everything, then grant disjoint output capabilities.** Layout
+   computes every output range before writing starts. `bald-parallel-write`
+   centralizes the small amount of unsafe code needed to lend non-overlapping
+   ranges to Rayon workers and to publish initialized prefixes. Format writers
+   consume those capabilities instead of reproving aliasing manually.
 
 5. **Never hash in the hot path.** Symbol names are hashed exactly once,
    during resolution. Resolution produces per-file dense arrays mapping
@@ -59,26 +60,40 @@ Every design decision below is aimed at one of those buckets.
 7. **Measure everything.** `--stats` prints per-phase wall times. Every
    optimization lands with a number attached.
 
-## Current pipeline (v0)
+## Current pipeline
 
-1. **Parse** — rayon-parallel mmap + zero-copy header/symtab/rela table
-   validation per file.
-2. **Resolve** — sequential pass building the global symbol table with ELF
-   precedence (strong > common > weak > undef), duplicate/undefined
-   diagnostics batched so users see all errors at once. Also emits per-file
-   `symbol index → global index` arrays for the hot path.
-3. **Layout** — bin input sections into output sections (mold-style
-   `.text.*` → `.text` name canonicalization); parallel relocation scan
-   decides GOT slots and validates relocation types before we spend any
-   time on layout; commons allocated in `.bss`; sections ordered R → RX → RW
-   (NOBITS last) and grouped into PT_LOAD segments; addresses and file
-   offsets assigned; every symbol value precomputed into per-file arrays
-   (parallel).
-4. **Write** — output file mmapped at final size, split into disjoint slices,
-   parallel fused copy+relocate, then GOT contents, ELF/program/section
-   headers. No msync — the page cache is coherent without it.
+1. **Arguments and input ownership** — response files and command-line bytes
+   are owned normally; format selection and input discovery produce mappings
+   owned by `LinkStorage`. A validated cache may supply parse-derived tables,
+   but a stale or racing cache falls back to a cold link.
+2. **Parse and materialize** — format readers validate mapped bytes in
+   parallel. Archives contribute compact member summaries first; object state
+   is materialized when reachability selects a member rather than eagerly for
+   every archive member.
+3. **Resolve and select** — sharded parallel resolution applies the target
+   format's symbol precedence and drives lazy archive extraction to a
+   fixpoint. Typed IDs connect file, section, symbol, and output tables. GC,
+   merge deduplication, and optional ICF then determine the live graph.
+4. **Layout** — format-specific layout pipelines scan relocations, allocate
+   synthetic tables, order sections, assign addresses and file offsets, and
+   publish the narrow state required by output workers.
+5. **Write** — output storage is sized once. Workers receive disjoint range
+   capabilities and perform fused copy plus relocation before format headers,
+   metadata, and optional incremental/cache records are committed.
 
-### v0 feature set
+The ELF, Mach-O, and PE drivers share storage, scheduling, error, and binary
+primitives while retaining separate format-specific phase types. Successful
+paths avoid teardown work that measurement showed to be material, but this is
+expressed through explicit process-lifetime retention rather than leaked Rust
+references.
+
+## Historical implementation record
+
+The sections below are a chronological feature and rationale log. Statements
+about a feature's first implementation describe that milestone, not the entire
+current architecture; the overview above and `README.md` take precedence.
+
+### Original v0 feature set
 
 - ELF x86-64 relocatable objects → static ET_EXEC executable
 - Relocations: `64`, `32`, `32S`, `16`, `8`, `PC64`, `PC32`, `PC16`, `PC8`,
@@ -94,17 +109,15 @@ Every design decision below is aimed at one of those buckets.
 
 ### Archives (done)
 
-Archives (GNU and thin, incl. long-name tables) follow mold's model: the
-archive symbol table is ignored entirely, every member is parsed up front
-(zero-copy slices of the parent map, realigned only when the 2-byte ar
-alignment demands it), and extraction is a reachability fixpoint
-(`resolve::select_live`): a member goes live when a still-unsatisfied
-strong reference resolves to it, or when it upgrades a common (tentative)
-definition to a real one. Weak refs never extract; weak defs suppress
-extraction. Consequences: `--start-group` is a no-op (circular archive
-deps just work), and extraction is independent of thread count and
-archive position — a deliberate, saner deviation from GNU ld's
-left-to-right rescan, same as mold. `-L`/`-l`/`-l:file` search implemented.
+Archives (GNU and thin, including long-name tables) use a reachability
+fixpoint: a member goes live when a still-unsatisfied strong reference
+resolves to it, or when it upgrades a common definition to a real one. Weak
+references never extract; weak definitions suppress extraction. Bald scans
+compact member summaries up front and materializes the selected objects
+lazily, retaining zero-copy slices of the parent mapping where alignment
+allows. Circular archive dependencies therefore do not require repeated
+left-to-right group rescans, and extraction remains deterministic across
+thread counts. `-L`/`-l`/`-l:file` search is implemented.
 
 ### TLS (done)
 
