@@ -10,7 +10,8 @@ use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, Secti
 use bald_layout_bin_merge_core::MergeInputId;
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
-    FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWriteGroup, OutputSectionId, align_up,
+    FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
+    OutputSectionId, align_up,
 };
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DROPPED, Placement};
@@ -392,7 +393,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     outsecs: &mut OutSecs,
     placements: &mut Vec<&'link mut [Placement]>,
     merge: &mut Vec<FragMap<'link>>,
-) -> Result<(bool, Vec<MergeWriteGroup<'link>>)> {
+) -> Result<(bool, MergeWritePlan<'link>)> {
     let MergeDedupContext {
         storage,
         files,
@@ -491,23 +492,18 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Preserve those per-(shard, output-section) streams for the writer: it
     // can then copy consecutive output ranges instead of walking every input
     // fragment again and faulting output pages in hash-scattered order.
-    let mut merge_writes = Vec::new();
+    let mut merge_writes = MergeWritePlanBuilder::new(noutsec);
     for (sh, shard) in shards.into_iter().enumerate() {
         let Some(by_name) = shard.writes else {
             continue;
         };
-        for (ni, mut writes) in by_name.into_iter().enumerate() {
+        for (ni, writes) in by_name.into_iter().enumerate() {
             if writes.is_empty() {
                 continue;
             }
             let outsec = osec_of[ni];
             let base = shard_base[outsec.index()][sh] as u32;
-            for write in &mut writes {
-                write.out_off += base;
-            }
-            if let Some(group) = MergeWriteGroup::new(outsec, writes) {
-                merge_writes.push(group);
-            }
+            merge_writes.push_rebased(outsec, writes, base, outsecs[outsec.index()].size)?;
         }
     }
 
@@ -573,9 +569,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         }
                     }
                 }
-                if let Some(group) = MergeWriteGroup::new(outsec, writes) {
-                    merge_writes.push(group);
-                }
+                merge_writes.push(outsec, writes, outsecs[outsec.index()].size)?;
             }
         }
     }
@@ -592,5 +586,5 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             FragMap::alias(storage, sec_out[si], frags, compact_merge_radix)
         });
     }
-    Ok((many_merge_frags, merge_writes))
+    Ok((many_merge_frags, merge_writes.finish()))
 }

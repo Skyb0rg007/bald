@@ -5,7 +5,7 @@ mod merge;
 
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_merge_types::{MergeWriteGroup, OutputSectionId};
+use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
 use bald_layout_types::{Layout, Veneer};
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_build::DebugBlob;
@@ -44,7 +44,8 @@ pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     merge_inputs: &'a [InputSectionId],
-    merge_writes: &'a [MergeWriteGroup<'a>],
+    merge_writes: &'a MergeWritePlan<'a>,
+    content_end: u64,
     veneers: &'a [Veneer],
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
@@ -59,6 +60,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             icf_folded: &layout.sections.icf_folded,
             merge_inputs: &layout.sections.merge_inputs,
             merge_writes: &layout.sections.merge_writes,
+            content_end: layout.image.file_data_end,
             veneers: &layout.relocations.veneers,
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
@@ -182,7 +184,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 )?;
             } else if !copy_run.overlapped_merge() {
                 copy::write_retained_merge(
-                    copy.inputs.layout.merge_writes,
+                    copy.inputs.layout.merge_writes.groups(),
                     copy.inputs.layout.relocation.outsecs,
                     output_view,
                     copy.early_digest,

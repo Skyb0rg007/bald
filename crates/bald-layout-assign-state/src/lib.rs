@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use bald_elf_abi::Phdr;
 use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWriteGroup, OutputSection, OutputSectionId,
+    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use bald_layout_types::{
@@ -32,7 +32,7 @@ pub struct PreparedSections<'link> {
     pub placements: Vec<&'link mut [Placement]>,
     pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<InputSectionId>,
-    pub merge_writes: Vec<MergeWriteGroup<'link>>,
+    pub merge_writes: MergeWritePlan<'link>,
     pub many_merge_frags: bool,
     pub link_order_targets: Vec<LinkOrderTarget>,
     pub link_warnings: Vec<LinkWarning<'link>>,

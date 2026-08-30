@@ -1,6 +1,6 @@
 //! Output-section and merge-fragment data structures.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_elf::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
@@ -181,12 +181,6 @@ pub struct MergeWriteGroup<'link> {
 }
 
 impl<'link> MergeWriteGroup<'link> {
-    /// Preserve non-emptiness in the type boundary consumed by parallel
-    /// output writing.
-    pub fn new(outsec: OutputSectionId, writes: Vec<MergeWrite<'link>>) -> Option<Self> {
-        (!writes.is_empty()).then_some(Self { outsec, writes })
-    }
-
     #[inline]
     pub fn writes(&self) -> &[MergeWrite<'link>] {
         &self.writes
@@ -202,6 +196,100 @@ impl<'link> MergeWriteGroup<'link> {
                 self.writes.get_unchecked(0),
                 self.writes.get_unchecked(self.writes.len() - 1),
             )
+        }
+    }
+}
+
+/// Retained merge writes whose relative ranges are non-empty, ordered,
+/// disjoint, and contained by their output sections. Keeping the groups
+/// behind this capability lets the output hot path use unchecked disjoint
+/// slices without re-walking every write after layout has finished.
+pub struct MergeWritePlan<'link> {
+    groups: Vec<MergeWriteGroup<'link>>,
+}
+
+impl<'link> MergeWritePlan<'link> {
+    #[inline]
+    pub fn groups(&self) -> &[MergeWriteGroup<'link>] {
+        &self.groups
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+}
+
+/// Builds a [`MergeWritePlan`] while merge-dedup is already visiting or
+/// rebasing every retained write. `section_ends` also proves that separate
+/// groups targeting the same output section do not overlap.
+pub struct MergeWritePlanBuilder<'link> {
+    groups: Vec<MergeWriteGroup<'link>>,
+    section_ends: Vec<u32>,
+    output_section_count: usize,
+}
+
+impl<'link> MergeWritePlanBuilder<'link> {
+    pub fn new(output_section_count: usize) -> Self {
+        Self {
+            groups: Vec::new(),
+            section_ends: Vec::new(),
+            output_section_count,
+        }
+    }
+
+    /// Rebase and validate one already-collected write stream in the same
+    /// pass. This replaces the old rebase loop rather than adding a new scan.
+    pub fn push_rebased(
+        &mut self,
+        outsec: OutputSectionId,
+        mut writes: Vec<MergeWrite<'link>>,
+        base: u32,
+        section_size: u64,
+    ) -> Result<()> {
+        if writes.is_empty() {
+            return Ok(());
+        }
+        if self.section_ends.is_empty() {
+            self.section_ends.resize(self.output_section_count, 0);
+        }
+        let section_end = self.section_ends.get_mut(outsec.index()).ok_or_else(|| {
+            anyhow::anyhow!("internal error: retained merge references missing output section")
+        })?;
+        let mut previous_end = *section_end;
+        for write in &mut writes {
+            write.out_off = write.out_off.checked_add(base).ok_or_else(|| {
+                anyhow::anyhow!("internal error: retained merge write offset overflows")
+            })?;
+            let end = write.out_off.checked_add(write.len).ok_or_else(|| {
+                anyhow::anyhow!("internal error: retained merge write range overflows")
+            })?;
+            if write.out_off < previous_end || u64::from(end) > section_size {
+                bail!(
+                    "internal error: retained merge write ranges overlap or exceed their section"
+                );
+            }
+            previous_end = end;
+        }
+        *section_end = previous_end;
+        self.groups.push(MergeWriteGroup { outsec, writes });
+        Ok(())
+    }
+
+    /// Validate a stream whose offsets are already final. Used only for the
+    /// GC-compacted streams rebuilt from fragment maps.
+    pub fn push(
+        &mut self,
+        outsec: OutputSectionId,
+        writes: Vec<MergeWrite<'link>>,
+        section_size: u64,
+    ) -> Result<()> {
+        self.push_rebased(outsec, writes, 0, section_size)
+    }
+
+    pub fn finish(self) -> MergeWritePlan<'link> {
+        MergeWritePlan {
+            groups: self.groups,
         }
     }
 }
@@ -551,8 +639,49 @@ pub fn align_up(v: u64, align: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{FragMap, MergeFrag, OutputSectionId};
+    use super::{FragMap, MergeFrag, MergeWrite, MergeWritePlanBuilder, OutputSectionId};
     use bald_input_storage::LinkStorage;
+
+    static BYTES: [u8; 8] = [0; 8];
+
+    #[test]
+    fn merge_write_plan_proves_disjoint_ranges() {
+        let section = OutputSectionId::from_u32(0);
+        let mut builder = MergeWritePlanBuilder::new(1);
+        builder
+            .push_rebased(section, vec![MergeWrite::new(&BYTES[..2], 0)], 1, 8)
+            .unwrap();
+        builder
+            .push(section, vec![MergeWrite::new(&BYTES[2..4], 3)], 8)
+            .unwrap();
+        assert_eq!(builder.finish().groups().len(), 2);
+    }
+
+    #[test]
+    fn merge_write_plan_rejects_overlapping_groups() {
+        let section = OutputSectionId::from_u32(0);
+        let mut builder = MergeWritePlanBuilder::new(1);
+        builder
+            .push(section, vec![MergeWrite::new(&BYTES[..4], 1)], 8)
+            .unwrap();
+        let error = builder
+            .push(section, vec![MergeWrite::new(&BYTES[4..6], 4)], 8)
+            .unwrap_err();
+        assert!(error.to_string().contains("overlap"));
+    }
+
+    #[test]
+    fn merge_write_plan_rejects_section_overflow() {
+        let mut builder = MergeWritePlanBuilder::new(1);
+        let error = builder
+            .push(
+                OutputSectionId::from_u32(0),
+                vec![MergeWrite::new(&BYTES[..4], 5)],
+                8,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("exceed"));
+    }
 
     #[test]
     fn compact_fragment_radix_matches_wide_across_blocks() {

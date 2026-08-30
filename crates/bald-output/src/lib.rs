@@ -11,7 +11,7 @@ use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SymbolId, SymbolTableId};
-use bald_layout_merge_types::{MergeWriteGroup, OutputSection, OutputSectionId};
+use bald_layout_merge_types::{MergeWriteGroup, MergeWritePlan, OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
@@ -91,7 +91,7 @@ fn retained_merge_output_bytes(groups: &[MergeWriteGroup<'_>]) -> u64 {
 /// to repay a dedicated streaming write pool.
 pub fn streaming_write_workers(
     file_data_end: u64,
-    merge_writes: &[MergeWriteGroup<'_>],
+    merge_writes: &MergeWritePlan<'_>,
     prepared_output: bool,
 ) -> Option<usize> {
     cfg!(target_os = "linux")
@@ -99,7 +99,7 @@ pub fn streaming_write_workers(
             OUTPUT_POLICY.streaming_write(
                 prepared_output,
                 file_data_end,
-                retained_merge_output_bytes(merge_writes),
+                retained_merge_output_bytes(merge_writes.groups()),
             )
         })
         .flatten()
@@ -663,7 +663,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
         debug_blobs,
         prepared_output,
     } = request;
-    let retained_merge_bytes = retained_merge_output_bytes(&layout.sections.merge_writes);
+    let retained_merge_bytes = retained_merge_output_bytes(layout.sections.merge_writes.groups());
     let streaming_route = cfg!(target_os = "linux")
         .then(|| {
             OUTPUT_POLICY.streaming_write(

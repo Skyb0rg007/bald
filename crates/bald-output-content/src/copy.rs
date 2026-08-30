@@ -5,8 +5,7 @@ use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_types::{FileRef, InputSectionId, SectionId};
-use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection, OutputSectionId};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
+use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
 use bald_output_io::copy_bytes;
@@ -29,12 +28,28 @@ pub(super) struct ValidatedOutput {
 
 impl ValidatedOutput {
     #[inline]
-    fn range(self, start: u64, len: u64) -> OutputRange {
-        let end = start + len;
-        debug_assert!(end <= self.len as u64);
-        // SAFETY: the fresh-job/merge preflight proved this exact layout range
-        // is ordered and lies inside the mapped output.
-        unsafe { OutputRange::new_unchecked(start as usize, len as usize) }
+    fn new(len: usize, content_end: u64) -> Result<Self> {
+        let content_end =
+            usize::try_from(content_end).context("output content end exceeds address space")?;
+        if content_end > len {
+            bail!("internal error: output content extends past the mapped image");
+        }
+        Ok(Self { len })
+    }
+
+    #[inline]
+    fn range(self, start: u64, len: u64) -> Result<OutputRange> {
+        let start = usize::try_from(start).context("copy-job offset exceeds address space")?;
+        let len = usize::try_from(len).context("copy-job size exceeds address space")?;
+        let end = start
+            .checked_add(len)
+            .context("internal error: copy-job output range overflows")?;
+        if end > self.len {
+            bail!("internal error: copy job extends past the output image");
+        }
+        // SAFETY: the checked addition above proved this ordered range lies
+        // inside the mapped output.
+        Ok(unsafe { OutputRange::new_unchecked(start, len) })
     }
 
     #[inline]
@@ -262,6 +277,7 @@ pub(super) fn run(
     output: SharedMut<'_, u8>,
 ) -> Result<CopyRun> {
     let output_len = output.len();
+    let validated = ValidatedOutput::new(output_len, request.inputs.layout.content_end)?;
     validate_jobs(
         request.plan.jobs,
         request.inputs.files,
@@ -274,11 +290,6 @@ pub(super) fn run(
         request.inputs.layout.relocation.outsecs,
         output_len,
     )?;
-    validate_retained_merge(
-        request.inputs.layout.merge_writes,
-        request.inputs.layout.relocation.outsecs,
-        output_len,
-    )?;
     if request.mode.reused {
         validate_reused_gaps(
             request.plan.jobs,
@@ -286,12 +297,12 @@ pub(super) fn run(
             request.plan.job_gaps,
             request.inputs.layout.relocation.outsecs,
         )?;
-    } else if request.plan.ordered_chunk_bytes.is_none() {
-        validate_fresh_jobs(request, output_len)?;
     }
-    let validated = ValidatedOutput { len: output_len };
-    let overlap_merge =
-        should_overlap_merge(request.inputs.layout.merge_writes, request.mode, output_len);
+    let overlap_merge = should_overlap_merge(
+        request.inputs.layout.merge_writes.groups(),
+        request.mode,
+        output_len,
+    );
     let layout = request.inputs.layout;
     let writer = JobWriter {
         files: request.inputs.files,
@@ -303,7 +314,7 @@ pub(super) fn run(
         validated,
     };
     let merge = MergeWriter {
-        groups: request.inputs.layout.merge_writes,
+        groups: request.inputs.layout.merge_writes.groups(),
         outsecs: request.inputs.layout.relocation.outsecs,
         output,
         early_digest: request.early_digest,
@@ -325,7 +336,7 @@ pub(super) fn run(
         }
         .run(chunk_bytes, overlap_merge);
     } else {
-        run_fresh(request.inputs.cache, &writer, merge, overlap_merge);
+        run_fresh(request.inputs.cache, &writer, merge, overlap_merge)?;
     }
     if request.mode.reused {
         // SAFETY: all copy and merge workers have joined; code fill writes only
@@ -490,135 +501,6 @@ fn validate_reused_gaps(
     Ok(())
 }
 
-fn validate_retained_merge(
-    groups: &[MergeWriteGroup<'_>],
-    outsecs: &[OutputSection],
-    output_len: usize,
-) -> Result<()> {
-    let output_len = u64::try_from(output_len).context("output image exceeds 64-bit offsets")?;
-    let mut group_ranges: Vec<(OutputSectionId, u64, u64)> = groups
-        .par_iter()
-        .map(|group| -> Result<_> {
-            let section_index = group.outsec.index();
-            let output_section = outsecs.get(section_index).with_context(|| {
-                format!(
-                    "internal error: retained merge references missing output section {section_index}"
-                )
-            })?;
-            if output_section.flags & SHF_COMPRESSED != 0 {
-                return Ok(None);
-            }
-            let section_end = output_section
-                .offset
-                .checked_add(output_section.size)
-                .context("internal error: merge output-section range overflows")?;
-            if section_end > output_len {
-                bail!("internal error: merge output section extends past the output image");
-            }
-            let (first, _) = group.first_and_last();
-            let mut previous_end = 0u64;
-            for write in group.writes() {
-                let start = u64::from(write.out_off);
-                let end = start
-                    .checked_add(u64::from(write.len))
-                    .context("internal error: retained merge write range overflows")?;
-                if start < previous_end || end > output_section.size {
-                    bail!(
-                        "internal error: retained merge write ranges overlap or exceed their section"
-                    );
-                }
-                previous_end = end;
-            }
-            Ok(Some((
-                group.outsec,
-                u64::from(first.out_off),
-                previous_end,
-            )))
-        })
-        .filter_map(|range| match range {
-            Ok(Some(range)) => Some(Ok(range)),
-            Ok(None) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .collect::<Result<_>>()?;
-    group_ranges.sort_unstable();
-    for pair in group_ranges.windows(2) {
-        if pair[0].0 == pair[1].0 && pair[1].1 < pair[0].2 {
-            bail!("internal error: retained merge write groups overlap");
-        }
-    }
-    Ok(())
-}
-
-fn validate_fresh_jobs(request: &CopyRequest<'_, '_>, output_len: usize) -> Result<()> {
-    let files = request.inputs.files;
-    let icf_folded = request.inputs.layout.icf_folded;
-    let layout = request.inputs.layout.relocation;
-    if layout.placements.len() != files.len() {
-        bail!("internal error: input files and placement tables differ in length");
-    }
-    let output_len = u64::try_from(output_len).context("output image exceeds 64-bit offsets")?;
-    for (placements, object) in layout.placements.iter().zip(files) {
-        if placements.len() != object.sections.len() {
-            bail!("internal error: input sections and placements differ in length");
-        }
-    }
-    files
-        .par_iter()
-        .enumerate()
-        .try_for_each(|(file_index, object)| -> Result<()> {
-            let placements = &*layout.placements[file_index];
-            for (section_index, section) in object.sections.iter().enumerate() {
-                let placement = &placements[section_index];
-                if placement.out_sec == DROPPED
-                    || placement.out_sec == EH_FRAME_SEC
-                    || placement.out_sec == MERGE_SEC
-                    || section.sh_type == SHT_NOBITS
-                    || section.sh_size == 0
-                    || (!icf_folded.is_empty()
-                        && icf_folded.contains(&InputSectionId::from_usize_unchecked(
-                            file_index,
-                            section_index,
-                        )))
-                {
-                    continue;
-                }
-                let output_section = layout
-                    .outsecs
-                    .get(placement.out_sec.output_index())
-                    .context("internal error: fresh copy job references missing output section")?;
-                if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
-                    continue;
-                }
-                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
-                let size = object
-                    .section_geometry(section_index)
-                    .0
-                    .checked_sub(layout.deletions.total(section_id))
-                    .context("internal error: relaxed bytes exceed input section size")?;
-                let section_relative_end = placement
-                    .offset
-                    .checked_add(size)
-                    .context("internal error: fresh copy-job range overflows")?;
-                if section_relative_end > output_section.size {
-                    bail!("internal error: fresh copy job extends outside its output section");
-                }
-                let end = output_section
-                    .offset
-                    .checked_add(section_relative_end)
-                    .context("internal error: fresh copy-job output range overflows")?;
-                if end > output_len {
-                    bail!("internal error: fresh copy job extends past the output image");
-                }
-                output_section
-                    .addr
-                    .checked_add(placement.offset)
-                    .context("internal error: fresh copy-job address overflows")?;
-            }
-            Ok(())
-        })
-}
-
 fn should_overlap_merge(
     groups: &[MergeWriteGroup<'_>],
     mode: crate::CopyMode,
@@ -642,17 +524,29 @@ fn run_fresh(
     writer: &JobWriter<'_, '_>,
     merge: MergeWriter<'_>,
     overlap_merge: bool,
-) {
-    let run = || {
+) -> Result<()> {
+    if writer.layout.placements.len() != writer.files.len() {
+        bail!("internal error: input files and placement tables differ in length");
+    }
+    let run = || -> Result<()> {
         let record = cache_ref.is_enabled();
-        let run_file = |file_index: usize, object: FileRef<'_>| {
+        let run_file = |file_index: usize, object: FileRef<'_>| -> Result<()> {
+            let placements = writer
+                .layout
+                .placements
+                .get(file_index)
+                .context("internal error: copy job references missing placement table")?;
+            if placements.len() != object.sections.len() {
+                bail!("internal error: input sections and placements differ in length");
+            }
             let mut file_jobs = Vec::new();
-            for (section_index, section) in object.sections.iter().enumerate() {
-                let placement = &writer.layout.placements[file_index][section_index];
-                if placement.out_sec == DROPPED
-                    || placement.out_sec == EH_FRAME_SEC
-                    || placement.out_sec == MERGE_SEC
-                    || section.sh_type == SHT_NOBITS
+            for (section_index, (section, placement)) in
+                object.sections.iter().zip(&**placements).enumerate()
+            {
+                let Some(output_id) = placement.out_sec.output_section() else {
+                    continue;
+                };
+                if section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
                     || (!writer.icf_folded.is_empty()
                         && writer
@@ -664,23 +558,37 @@ fn run_fresh(
                 {
                     continue;
                 }
-                let output_section = &writer.layout.outsecs[placement.out_sec.output_index()];
+                let output_section =
+                    writer.layout.outsecs.get(output_id.index()).context(
+                        "internal error: fresh copy job references missing output section",
+                    )?;
                 if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
                     continue;
                 }
-                let output_offset = output_section.offset + placement.offset;
-                let size = object.section_geometry(section_index).0
-                    - writer
-                        .layout
-                        .deletions
-                        .total(InputSectionId::from_usize_unchecked(
-                            file_index,
-                            section_index,
-                        ));
+                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
+                let size = object
+                    .section_geometry(section_index)
+                    .0
+                    .checked_sub(writer.layout.deletions.total(section_id))
+                    .context("internal error: relaxed bytes exceed input section size")?;
+                let relative_end = placement
+                    .offset
+                    .checked_add(size)
+                    .context("internal error: fresh copy-job range overflows")?;
+                if relative_end > output_section.size {
+                    bail!("internal error: fresh copy job extends outside its output section");
+                }
+                let output_offset = output_section
+                    .offset
+                    .checked_add(placement.offset)
+                    .context("internal error: fresh copy-job output range overflows")?;
                 let job = Job {
-                    section: InputSectionId::from_usize_unchecked(file_index, section_index),
-                    output: writer.validated.range(output_offset, size),
-                    addr: output_section.addr + placement.offset,
+                    section: section_id,
+                    output: writer.validated.range(output_offset, size)?,
+                    addr: output_section
+                        .addr
+                        .checked_add(placement.offset)
+                        .context("internal error: fresh copy-job address overflows")?,
                 };
                 if record {
                     file_jobs.push(SectionCopyRecord::new(
@@ -694,6 +602,7 @@ fn run_fresh(
             if record && !file_jobs.is_empty() {
                 cache::record_jobs(cache_ref, object.cache_record, file_jobs);
             }
+            Ok(())
         };
         let heavy = bald_performance_policy::output::PRODUCTION
             .consider_heavy_copy_file(writer.files.len())
@@ -711,35 +620,44 @@ fn run_fresh(
         if let Some((heavy_index, &heavy_object)) = heavy {
             let (before, from_heavy) = writer.files.split_at(heavy_index);
             let after = &from_heavy[1..];
-            rayon::join(
+            let (heavy_result, other_result) = rayon::join(
                 || run_file(heavy_index, heavy_object),
-                || {
-                    rayon::join(
+                || -> Result<()> {
+                    let (before_result, after_result) = rayon::join(
                         || {
                             before
                                 .par_iter()
                                 .enumerate()
-                                .for_each(|(index, &object)| run_file(index, object));
+                                .try_for_each(|(index, &object)| run_file(index, object))
                         },
                         || {
-                            after.par_iter().enumerate().for_each(|(index, &object)| {
-                                run_file(heavy_index + 1 + index, object);
-                            });
+                            after
+                                .par_iter()
+                                .enumerate()
+                                .try_for_each(|(index, &object)| {
+                                    run_file(heavy_index + 1 + index, object)
+                                })
                         },
                     );
+                    before_result?;
+                    after_result
                 },
             );
+            heavy_result?;
+            other_result?;
         } else {
             writer
                 .files
                 .par_iter()
                 .enumerate()
-                .for_each(|(index, &object)| run_file(index, object));
+                .try_for_each(|(index, &object)| run_file(index, object))?;
         }
+        Ok(())
     };
     if overlap_merge {
-        rayon::join(run, || merge.write(true));
+        let (result, ()) = rayon::join(run, || merge.write(true));
+        result
     } else {
-        run();
+        run()
     }
 }

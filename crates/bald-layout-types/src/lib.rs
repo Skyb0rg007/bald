@@ -3,7 +3,7 @@
 //! the merged-fragment maps, and the final Layout.
 
 use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWriteGroup, OutputSection, OutputSectionId,
+    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1002,7 +1002,7 @@ pub struct SectionLayout<'link> {
     /// the content shards assigned their output offsets. Each group streams
     /// one contiguous shard of one output section; small links leave this
     /// empty and use the fragment maps directly.
-    pub merge_writes: Vec<MergeWriteGroup<'link>>,
+    pub merge_writes: MergeWritePlan<'link>,
     /// Large fragment populations are dominated by merge-section-symbol
     /// relocations, so their apply loop can test the marker before loading a
     /// symbol value that would immediately be overwritten.

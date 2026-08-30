@@ -3,7 +3,7 @@
 use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
-use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWriteGroup, OutputSectionId};
+use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWritePlan, OutputSectionId};
 use bald_layout_script_types::{OutSecs, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite};
 use bald_layout_types::{LinkWarning, MetadataLayout, Placement};
 
@@ -16,7 +16,7 @@ pub struct Bin<'link> {
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
     pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<InputSectionId>,
-    pub merge_writes: Vec<MergeWriteGroup<'link>>,
+    pub merge_writes: MergeWritePlan<'link>,
     pub many_merge_frags: bool,
     /// (global, offset in .bss) per common symbol.
     pub common_offsets: Vec<(GlobalId, u64)>,
