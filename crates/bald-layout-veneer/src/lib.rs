@@ -250,10 +250,10 @@ pub fn finalize(
         let addr = slots[i][&target];
         let d = addr as i64 - site as i64;
         if d < -range || d >= range {
-            anyhow::bail!(
+            return Err(bald_error::internal(format!(
                 "aarch64 veneer at {addr:#x} is itself out of range of the branch at \
                  {site:#x} (thunk island overfull)"
-            );
+            )));
         }
         veneer_route.insert(site, addr);
     }

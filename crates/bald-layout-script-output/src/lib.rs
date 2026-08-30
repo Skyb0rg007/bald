@@ -1,6 +1,6 @@
 //! Script-declared program headers and synthetic data writes.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{PT_LOAD, SHF_ALLOC};
@@ -266,13 +266,13 @@ pub fn data_writes(
 /// script wrote it, not an overlap discovered when the image is flashed.
 pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
     if r.cursor > r.origin + r.length {
-        bail!(
+        return Err(bald_error::invalid_invocation(format!(
             "linker script: section `{}' will not fit in region `{}': \
              overflowed by {} bytes",
             String::from_utf8_lossy(section),
             r.name,
             r.cursor - (r.origin + r.length)
-        );
+        )));
     }
     Ok(())
 }

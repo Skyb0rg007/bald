@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-arithmetic = { path = "../bald-arithmetic" }
+bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }

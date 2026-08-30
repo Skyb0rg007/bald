@@ -465,7 +465,10 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     let shdr = &obj.sections[section.index()];
     let data = obj.section_bytes(section.index())?;
     if data.len() > u32::MAX as usize {
-        bail!("{}: merge section is larger than 4 GiB", obj.name);
+        return Err(bald_error::unsupported(format!(
+            "{}: merge section is larger than 4 GiB",
+            obj.name
+        )));
     }
     let hash = |b: &[u8]| {
         let mut h = FxHasher::default();
@@ -824,7 +827,7 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
 #[inline]
 fn validate_merge_id_capacity(count: usize) -> Result<()> {
     if count > u32::MAX as usize {
-        bail!("SHF_MERGE input count exceeds u32");
+        return Err(bald_error::unsupported("SHF_MERGE input count exceeds u32"));
     }
     Ok(())
 }
@@ -837,7 +840,11 @@ mod capacity_tests {
     fn merge_input_limit_is_fallible() {
         assert!(validate_merge_id_capacity(1_000).is_ok());
         assert!(validate_merge_id_capacity(u32::MAX as usize).is_ok());
-        assert!(validate_merge_id_capacity(u32::MAX as usize + 1).is_err());
+        let error = validate_merge_id_capacity(u32::MAX as usize + 1).unwrap_err();
+        assert_eq!(
+            bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).kind(),
+            bald_error::ErrorKind::UnsupportedFeature
+        );
     }
 }
 

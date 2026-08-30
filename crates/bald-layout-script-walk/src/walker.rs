@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -263,10 +263,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 || output.lma_region.is_some()
                 || output.at.is_some())
         {
-            bail!(
+            return Err(bald_error::invalid_invocation(format!(
                 "linker script: {} asks for an address of its own, which an INSERT script cannot give it — the sections around it are placed by the ordinary layout",
                 output.name
-            );
+            )));
         }
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
         self.dot = address;
@@ -376,10 +376,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn no_implicit_region(&self, section: usize) -> Result<()> {
-        anyhow::bail!(
+        Err(bald_error::invalid_invocation(format!(
             "linker script: no memory region specified for loadable section `{}`",
             String::from_utf8_lossy(&self.outsecs[section].name)
-        )
+        )))
     }
 
     fn replay_body(&mut self, section: usize) -> Result<()> {
@@ -447,13 +447,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             )?;
         }
         if let Some(message) = eval_error {
-            bail!("linker script: {message}");
+            return Err(bald_error::invalid_invocation(format!(
+                "linker script: {message}"
+            )));
         }
         if let Some((_, from, to)) = output.moved_back {
-            bail!(
+            return Err(bald_error::invalid_invocation(format!(
                 "linker script: {}: `.` moved backwards, from {from:#x} to {to:#x}",
                 String::from_utf8_lossy(&self.outsecs[section].name)
-            );
+            )));
         }
         self.outsecs[section].size = output.size;
         self.local_dots
@@ -535,11 +537,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(index) = vma_region {
             let region = &self.regions[index];
             if address < region.origin || address > region.origin + region.length {
-                bail!(
+                return Err(bald_error::invalid_invocation(format!(
                     "linker script: address {address:#x} of section `{}' is not within region `{}'",
                     String::from_utf8_lossy(&self.outsecs[section].name),
                     region.name
-                );
+                )));
             }
             self.regions[index].cursor = self.regions[index].cursor.max(address + size);
             region_fits(&self.regions[index], &self.outsecs[section].name)?;

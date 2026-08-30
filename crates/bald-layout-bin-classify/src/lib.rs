@@ -610,12 +610,13 @@ pub fn pack_file<'link>(
                 }
                 c.align = c.align.max(align);
                 c.size = align_up(c.size, align);
-                anyhow::ensure!(
-                    c.size <= u32::MAX as u64,
-                    "{}: sections named {} exceed 4GiB in one object",
-                    obj.name,
-                    String::from_utf8_lossy(c.name)
-                );
+                if c.size > u32::MAX as u64 {
+                    return Err(bald_error::unsupported(format!(
+                        "{}: sections named {} exceed 4GiB in one object",
+                        obj.name,
+                        String::from_utf8_lossy(c.name)
+                    )));
+                }
                 classes[shndx] = SecClass::Normal {
                     chunk: ci as u32,
                     rel: c.size as u32,
@@ -848,12 +849,13 @@ pub fn classify_file<'link>(
         }
         c.align = c.align.max(align);
         c.size = align_up(c.size, align);
-        anyhow::ensure!(
-            c.size <= u32::MAX as u64,
-            "{}: sections named {} exceed 4GiB in one object",
-            obj.name,
-            String::from_utf8_lossy(c.name)
-        );
+        if c.size > u32::MAX as u64 {
+            return Err(bald_error::unsupported(format!(
+                "{}: sections named {} exceed 4GiB in one object",
+                obj.name,
+                String::from_utf8_lossy(c.name)
+            )));
+        }
         classes[shndx] = SecClass::Normal {
             chunk: ci as u32,
             rel: c.size as u32,

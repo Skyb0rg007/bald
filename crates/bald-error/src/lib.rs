@@ -207,6 +207,14 @@ pub fn internal(message: impl Into<String>) -> anyhow::Error {
     self::message(ErrorKind::InternalInvariant, message).into_anyhow()
 }
 
+/// Attach an invalid-invocation marker inside an `anyhow` implementation
+/// chain. Use this for linker-script and option-policy failures that describe
+/// the requested operation rather than malformed object bytes.
+#[cold]
+pub fn invalid_invocation(message: impl Into<String>) -> anyhow::Error {
+    self::message(ErrorKind::InvalidInvocation, message).into_anyhow()
+}
+
 /// Attach an unsupported-feature marker inside an `anyhow` implementation
 /// chain. The next typed boundary will preserve this category.
 #[cold]
@@ -294,7 +302,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{ErrorKind, InternalErrorExt as _, ResultExt as _, kind, message};
+    use super::{
+        ErrorKind, InternalErrorExt as _, ResultExt as _, invalid_invocation, kind, message,
+    };
     use anyhow::Context as _;
 
     #[test]
@@ -342,6 +352,14 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(kind(&error), ErrorKind::InternalInvariant);
+    }
+
+    #[test]
+    fn invocation_marker_overrides_input_default() {
+        let error = Err::<(), _>(invalid_invocation("bad linker script"))
+            .with_kind(ErrorKind::MalformedInput)
+            .unwrap_err();
+        assert_eq!(kind(&error), ErrorKind::InvalidInvocation);
     }
 
     #[test]

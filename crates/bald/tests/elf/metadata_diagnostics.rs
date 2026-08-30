@@ -641,6 +641,11 @@ fn orphan_handling_reports_sections_the_script_did_not_name() {
     let (_, out) = t.link(&["-T", &sc, "--orphan-handling=error"]);
     assert!(!out.status.success(), "error mode must fail the link");
     assert!(
+        String::from_utf8_lossy(&out.stderr).contains("error[invalid-invocation]"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
         String::from_utf8_lossy(&out.stderr).contains("orphan section `.weird'"),
         "{}",
         String::from_utf8_lossy(&out.stderr)

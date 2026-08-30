@@ -1,6 +1,6 @@
 //! Output-section ordering, segment construction, and address placement.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -166,10 +166,10 @@ fn report_orphans(
         }
     }
     if fatal && !orphans.is_empty() {
-        bail!(
+        return Err(bald_error::invalid_invocation(format!(
             "{} orphan section(s) the script does not name (--orphan-handling=error)",
             orphans.len()
-        );
+        )));
     }
     Ok(())
 }
@@ -330,7 +330,7 @@ fn validate_section_addresses(
             continue;
         }
         if a.addr + a.size > b.addr {
-            bail!(
+            return Err(bald_error::invalid_invocation(format!(
                 "section {} VMA [{:016x},{:016x}] overlaps section {} VMA [{:016x},{:016x}]",
                 String::from_utf8_lossy(&a.name),
                 a.addr,
@@ -338,7 +338,7 @@ fn validate_section_addresses(
                 String::from_utf8_lossy(&b.name),
                 b.addr,
                 b.addr + b.size - 1,
-            );
+            )));
         }
     }
     Ok(())
@@ -573,11 +573,11 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         });
         if let Some(addr) = placed_addr {
             if addr < *vaddr {
-                bail!(
+                return Err(bald_error::invalid_invocation(format!(
                     "--section-start: {} at {addr:#x} would overlap the layout \
                      already assigned up to {vaddr:#x}",
                     String::from_utf8_lossy(&outsecs[order[seg.first].index()].name),
-                );
+                )));
             }
             *off = align_up(*off, page) + (addr & (page - 1));
             *vaddr = addr;

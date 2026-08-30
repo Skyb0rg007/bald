@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -248,10 +248,10 @@ pub fn scan_prepare(
                 )
             });
             if !defined {
-                bail!(
+                return Err(bald_error::invalid_invocation(format!(
                     "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
                     String::from_utf8_lossy(name)
-                );
+                )));
             }
         }
     }

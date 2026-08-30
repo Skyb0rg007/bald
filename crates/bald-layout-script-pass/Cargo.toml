@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

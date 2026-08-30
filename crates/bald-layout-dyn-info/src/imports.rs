@@ -122,7 +122,7 @@ fn classify_shared(
             );
         }
         let Some(index) = PltSlotId::try_from_usize(imports.plt_syms.len()) else {
-            bail!("too many PLT slots");
+            return Err(bald_error::unsupported("too many PLT slots"));
         };
         imports.plt_map.insert(global_index, index);
         imports.plt_syms.push(global_index);
@@ -151,7 +151,7 @@ fn classify_executable(
         });
     } else {
         let Some(index) = PltSlotId::try_from_usize(imports.plt_syms.len()) else {
-            bail!("too many PLT slots");
+            return Err(bald_error::unsupported("too many PLT slots"));
         };
         imports.plt_map.insert(candidate.global_index, index);
         imports.plt_syms.push(candidate.global_index);

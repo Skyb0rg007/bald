@@ -2,7 +2,7 @@
 //! addresses and file offsets, place the TLS template, resolve every symbol
 //! value, and assemble the final Layout.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use bald_elf::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_storage::LinkStorage;
@@ -431,7 +431,9 @@ fn compute_inner<'link>(
             *c = (*c).max(*routed);
         }
     }
-    bail!("aarch64 range-extension thunk layout did not converge")
+    Err(bald_error::internal(
+        "aarch64 range-extension thunk layout did not converge",
+    ))
 }
 
 /// riscv64: relax the layout by deleting now-unnecessary instruction bytes,

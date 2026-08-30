@@ -12,7 +12,7 @@
 //! file offsets and LOAD segments, keeping each segment's offset congruent to
 //! its address modulo the page size, which is what the loader requires.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::SHF_ALLOC;
@@ -88,7 +88,9 @@ pub fn assign(
         let known = outsecs.iter().any(|o| o.name.as_ref() == name.as_bytes())
             || sc.names().any(|n| n == name.as_bytes());
         if !known {
-            bail!("linker script: ADDR({name}): no output section of that name");
+            return Err(bald_error::invalid_invocation(format!(
+                "linker script: ADDR({name}): no output section of that name"
+            )));
         }
     }
     let dots: FxHashMap<AssignId, u64> = script_dots
@@ -158,7 +160,9 @@ pub fn assign(
             // false about the image — on an earlier pass it was only false
             // about a guess.
             if let Some(msg) = pass.assertion_failures.first() {
-                bail!("linker script assertion failed: {msg}");
+                return Err(bald_error::invalid_invocation(format!(
+                    "linker script assertion failed: {msg}"
+                )));
             }
             // A script that packs sections of different permissions into one
             // page leaves one LOAD segment carrying both — GNU ld warns
@@ -214,10 +218,10 @@ pub fn assign(
             symbols: pass.symbols,
         });
     }
-    bail!(
+    Err(bald_error::invalid_invocation(
         "the script's layout does not settle: an expression and the addresses \
-         it produces keep changing each other"
-    )
+         it produces keep changing each other",
+    ))
 }
 
 /// The script's symbols, for an INSERT script whose sections the ordinary
@@ -273,7 +277,9 @@ pub fn symbols(
         },
     )?;
     if let Some(msg) = pass.assertion_failures.first() {
-        bail!("linker script assertion failed: {msg}");
+        return Err(bald_error::invalid_invocation(format!(
+            "linker script assertion failed: {msg}"
+        )));
     }
     Ok(pass.symbols)
 }

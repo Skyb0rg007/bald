@@ -328,7 +328,9 @@ fn merge_riscv_attribute(
 ) -> Result<()> {
     if !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14 | 16) {
         if tag % 128 < 64 {
-            bail!("unknown mandatory RISC-V attribute tag {tag}");
+            return Err(bald_error::unsupported(format!(
+                "unknown mandatory RISC-V attribute tag {tag}"
+            )));
         }
         // The ABI permits unknown optional attributes to be ignored.
         return Ok(());

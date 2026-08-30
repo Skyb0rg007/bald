@@ -420,10 +420,10 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         for shard in &pd.shards {
             for (ni, &size) in shard.sizes.iter().enumerate() {
                 if size > u32::MAX as u64 {
-                    bail!(
+                    return Err(bald_error::unsupported(format!(
                         "merged section {} is larger than 4 GiB",
                         String::from_utf8_lossy(pd.names[ni])
-                    );
+                    )));
                 }
             }
         }
@@ -489,10 +489,10 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         }
         if outsecs.secs[osec_i].size > u32::MAX as u64 {
-            bail!(
+            return Err(bald_error::unsupported(format!(
                 "merged output section {} is larger than 4 GiB",
                 String::from_utf8_lossy(&outsecs.secs[osec_i].name)
-            );
+            )));
         }
     }
 

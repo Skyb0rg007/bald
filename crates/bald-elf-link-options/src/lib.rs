@@ -53,7 +53,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // not, and an x86-64 kernel maps an execute-only segment readable
     // anyway — which would make the option a lie rather than a hardening.
     if args.elf.execute_only && arch != bald_elf::Arch::Aarch64 {
-        anyhow::bail!("--execute-only is only supported on aarch64 targets");
+        return Err(bald_error::unsupported(
+            "--execute-only is only supported on aarch64 targets",
+        ));
     }
     if let Some(bad) = files
         .iter()
@@ -84,7 +86,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             }
         };
         if !ok {
-            anyhow::bail!("the linker script is written for {want}, but this link is {arch:?}");
+            return Err(bald_error::invalid_invocation(format!(
+                "the linker script is written for {want}, but this link is {arch:?}"
+            )));
         }
     }
     if let Some(bad) = dsos.iter().find(|dso| dso.e_machine != arch.e_machine()) {

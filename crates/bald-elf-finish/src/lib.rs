@@ -225,10 +225,14 @@ pub fn finish_link_expanded<'link>(
     // assigned.
     if args.common.relocatable {
         if !dsos.is_empty() {
-            anyhow::bail!("shared libraries cannot appear in a relocatable (-r) link");
+            return Err(bald_error::invalid_invocation(
+                "shared libraries cannot appear in a relocatable (-r) link",
+            ));
         }
         if args.common.shared || args.elf.pie {
-            anyhow::bail!("-r cannot be combined with -shared or -pie");
+            return Err(bald_error::invalid_invocation(
+                "-r cannot be combined with -shared or -pie",
+            ));
         }
         // -r keeps relocations, so nothing is relaxed.
         let deletions = Default::default();
@@ -510,18 +514,24 @@ fn validate_elf_id_counts(
 ) -> Result<()> {
     const SYNTHETIC_OUTPUT_SECTION_RESERVE: u64 = 256;
 
-    u32::try_from(input_sections).context("aggregate input-section count exceeds u32")?;
+    if u32::try_from(input_sections).is_err() {
+        return Err(bald_error::unsupported(
+            "aggregate input-section count exceeds u32",
+        ));
+    }
     let mut output_bound = input_sections
         .checked_add(script_commands)
         .and_then(|count| count.checked_add(SYNTHETIC_OUTPUT_SECTION_RESERVE))
-        .context("output-section capacity bound overflows u64")?;
+        .ok_or_else(|| bald_error::unsupported("output-section capacity bound overflows u64"))?;
     if emit_relocs {
-        output_bound = output_bound
-            .checked_mul(2)
-            .context("output-section capacity bound overflows u64")?;
+        output_bound = output_bound.checked_mul(2).ok_or_else(|| {
+            bald_error::unsupported("output-section capacity bound overflows u64")
+        })?;
     }
     if output_bound > bald_layout_types::PlacementTarget::OUTPUT_SECTION_CAPACITY {
-        anyhow::bail!("potential output-section count exceeds compact placement capacity");
+        return Err(bald_error::unsupported(
+            "potential output-section count exceeds compact placement capacity",
+        ));
     }
     Ok(())
 }
@@ -530,10 +540,17 @@ fn validate_elf_id_counts(
 mod capacity_tests {
     use super::validate_elf_id_counts;
 
+    fn category(error: anyhow::Error) -> bald_error::ErrorKind {
+        bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).kind()
+    }
+
     #[test]
     fn aggregate_id_limits_are_fallible() {
         assert!(validate_elf_id_counts(1_000, 100, true).is_ok());
-        assert!(validate_elf_id_counts(u64::from(u32::MAX) + 1, 0, false).is_err());
+        assert_eq!(
+            category(validate_elf_id_counts(u64::from(u32::MAX) + 1, 0, false).unwrap_err()),
+            bald_error::ErrorKind::UnsupportedFeature
+        );
         assert!(validate_elf_id_counts(u64::from(u32::MAX) / 2, 0, true).is_err());
         assert!(
             validate_elf_id_counts(

@@ -1,6 +1,6 @@
 //! Final layout assembly after sections and symbol tables are assigned.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf::Arch;
@@ -146,7 +146,9 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             let origin = match *key {
                 GotTarget::Global(gidx) => match resolution.globals[gidx.index()].def {
                     bald_resolve_types::Definition::Section(origin) => origin,
-                    _ => bail!("ifunc symbol without a definition"),
+                    _ => {
+                        return Err(bald_error::internal("ifunc symbol without a definition"));
+                    }
                 },
                 GotTarget::Local(file, sym) => InputSymbolId::new(file, sym),
             };
@@ -167,7 +169,11 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             .with_context(|| format!("entry symbol {entry} is not defined"))?,
         // A shared library has no entry point; an executable requires one.
         None if shared => 0,
-        None => bail!("entry symbol {entry} is not defined"),
+        None => {
+            return Err(bald_error::invalid_invocation(format!(
+                "entry symbol {entry} is not defined"
+            )));
+        }
     };
 
     // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
