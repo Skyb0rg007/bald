@@ -2342,6 +2342,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",

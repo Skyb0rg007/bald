@@ -3,7 +3,7 @@
 //! `.idata$N` fragments an import library ships, we build the directory,
 //! import-lookup / import-address tables, and hint/name table ourselves.
 
-use bald_error::{Error, ErrorKind};
+use bald_error::ErrorKind;
 
 fn align_up(value: u64, alignment: u64) -> Result<u64, String> {
     value
@@ -166,7 +166,7 @@ fn plan_at(
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
 pub fn plan(needed: &[Needed]) -> bald_error::Result<Idata> {
-    plan_inner(needed).map_err(|message| Error::message(ErrorKind::MalformedInput, message))
+    plan_inner(needed).map_err(|message| bald_error::message(ErrorKind::MalformedInput, message))
 }
 
 fn plan_inner(needed: &[Needed]) -> Result<Idata, String> {
@@ -217,7 +217,7 @@ pub fn plan_mixed(
     body_off: u64,
 ) -> bald_error::Result<Idata> {
     plan_mixed_inner(needed, dir_off, iat_off, body_off)
-        .map_err(|message| Error::message(ErrorKind::MalformedInput, message))
+        .map_err(|message| bald_error::message(ErrorKind::MalformedInput, message))
 }
 
 fn plan_mixed_inner(
@@ -234,7 +234,8 @@ fn plan_mixed_inner(
 /// Serialize the planned `.idata` at image RVA `rva`, storing hints from
 /// `needed`. Returns the section bytes.
 pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
-    write_inner(idata, rva).map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+    write_inner(idata, rva)
+        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
 }
 
 fn write_inner(idata: &Idata, rva: u64) -> Result<Vec<u8>, String> {
@@ -382,7 +383,7 @@ fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
 /// occupy the surrounding bytes.
 pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> bald_error::Result<()> {
     write_into_inner(idata, rva, buf)
-        .map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
 }
 
 fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> Result<(), String> {

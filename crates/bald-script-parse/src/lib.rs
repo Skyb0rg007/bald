@@ -21,7 +21,7 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
         Err(error) => {
             let message = error.to_string();
             *load_error.borrow_mut() = Some(error);
-            Err(bald_error::Error::message(
+            Err(bald_error::message(
                 bald_error::ErrorKind::MalformedInput,
                 message,
             ))
@@ -31,7 +31,7 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
         Ok(script) => Ok(script),
         Err(message) => match load_error.into_inner() {
             Some(error) => Err(error),
-            None => Err(bald_error::Error::message(
+            None => Err(bald_error::message(
                 bald_error::ErrorKind::MalformedInput,
                 message,
             )),
@@ -40,9 +40,7 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
 }
 
 fn malformed<T>(result: Result<T, String>) -> bald_error::Result<T> {
-    result.map_err(|message| {
-        bald_error::Error::message(bald_error::ErrorKind::MalformedInput, message)
-    })
+    result.map_err(|message| bald_error::message(bald_error::ErrorKind::MalformedInput, message))
 }
 
 fn parse_with_inner(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Script, String> {
@@ -64,19 +62,19 @@ fn parse_with_inner(text: &str, load: Option<&IncludeLoader<'_>>) -> Result<Scri
 #[cfg(test)]
 mod tests {
     use super::parse_with;
-    use bald_error::{Error, ErrorKind};
+    use bald_error::ErrorKind;
 
     #[test]
     fn include_loader_category_survives_parser_context() {
         let load = |_path: &str| {
-            Err(Error::message(
+            Err(bald_error::message(
                 ErrorKind::Environment,
                 "include storage unavailable",
             ))
         };
         let error = parse_with("INCLUDE child.ld", Some(&load)).unwrap_err();
 
-        assert_eq!(error.kind(), ErrorKind::Environment);
+        assert_eq!(bald_error::kind(&error), Some(ErrorKind::Environment));
         assert_eq!(error.to_string(), "include storage unavailable");
     }
 }

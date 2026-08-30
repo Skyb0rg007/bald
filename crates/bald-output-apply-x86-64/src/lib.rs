@@ -34,6 +34,24 @@ fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow
     )
 }
 
+#[cold]
+#[inline(never)]
+fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
+    bald_error::categorize(
+        bald_error::ErrorKind::InternalInvariant,
+        reloc_err(obj, rtype, sym_idx, what),
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{name}: unsupported relocation {}",
+        rtype_name(rtype)
+    ))
+}
+
 #[inline]
 fn got_addr_offset(
     obj: &ObjectFile,
@@ -147,11 +165,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
         R_X86_64_GOTPC32_TLSDESC => tls::apply(dst, input, Tls::Descriptor)?,
         R_X86_64_TLSDESC_CALL => tls::apply(dst, input, Tls::DescriptorCall)?,
         other => {
-            return Err(bald_error::unsupported(format!(
-                "{}: unsupported relocation {}",
-                input.obj.name,
-                rtype_name(other)
-            )));
+            return Err(unsupported_relocation(input.obj.name, other));
         }
     };
     Ok(consumed_tls_call)

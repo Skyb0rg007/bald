@@ -5,7 +5,7 @@ use bald_output_apply_util::{check_i32, write32, write32_at_off, write64_at_off}
 use bald_reloc::got_target;
 use bald_reloc_scan::{LdForm, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form};
 
-use crate::{ApplyInput, reloc_err};
+use crate::{ApplyInput, internal_reloc_err, reloc_err};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -139,14 +139,11 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         return Ok(false);
     }
     if !tlsgd_relaxable(src, rela.r_offset) {
-        return Err(bald_error::internal(
-            reloc_err(
-                obj,
-                rtype,
-                sym_idx,
-                "internal error: unrelaxable TLSGD at apply time",
-            )
-            .to_string(),
+        return Err(internal_reloc_err(
+            obj,
+            rtype,
+            sym_idx,
+            "internal error: unrelaxable TLSGD at apply time",
         ));
     }
 
@@ -221,14 +218,11 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
             write32(dst, off + 6, tls_size);
         }
         None => {
-            return Err(bald_error::internal(
-                reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "internal error: unrelaxable TLSLD at apply time",
-                )
-                .to_string(),
+            return Err(internal_reloc_err(
+                obj,
+                rtype,
+                sym_idx,
+                "internal error: unrelaxable TLSLD at apply time",
             ));
         }
     }
@@ -267,14 +261,11 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         return Ok(());
     }
     if !tlsdesc_relaxable(src, rela.r_offset) {
-        return Err(bald_error::internal(
-            reloc_err(
-                obj,
-                rtype,
-                sym_idx,
-                "internal error: unrelaxable TLSDESC at apply time",
-            )
-            .to_string(),
+        return Err(internal_reloc_err(
+            obj,
+            rtype,
+            sym_idx,
+            "internal error: unrelaxable TLSDESC at apply time",
         ));
     }
 

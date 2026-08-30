@@ -2,7 +2,7 @@
 //! from `/EXPORT:` directives in the objects' `.drectve` sections (what
 //! `__declspec(dllexport)` produces).
 
-use bald_error::{Error, ErrorKind};
+use bald_error::ErrorKind;
 
 fn add(left: u64, right: u64) -> Result<u64, String> {
     left.checked_add(right)
@@ -60,7 +60,7 @@ pub struct Edata {
 /// their strings.
 pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
     plan_inner(exports, dll_name)
-        .map_err(|message| Error::message(ErrorKind::MalformedInput, message))
+        .map_err(|message| bald_error::message(ErrorKind::MalformedInput, message))
 }
 
 fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
@@ -160,7 +160,7 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
 /// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's RVA.
 pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> bald_error::Result<Vec<u8>> {
     write_inner(ed, rva, rva_of)
-        .map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
 }
 
 fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<Vec<u8>, String> {

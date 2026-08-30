@@ -2,7 +2,7 @@
 
 pub mod prep;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
@@ -15,6 +15,19 @@ use bald_parallel_write::UninitVec;
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
 pub type CachedSymbolOrigin = Option<InputSymbolId>;
 pub type CompactedGlobalRecords<'link> = (Vec<NamedSymbol<'link>>, Vec<CachedSymbolOrigin>);
+
+#[cold]
+fn unsupported_section_index(shndx: u16) -> anyhow::Error {
+    bald_error::unsupported(format!("unsupported section index {shndx}"))
+}
+
+#[cold]
+fn discarded_section(obj: &ObjectFile<'_>, shndx: usize) -> anyhow::Error {
+    anyhow::anyhow!(
+        "symbol defined in discarded section {}",
+        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
+    )
+}
 
 /// Which globals a relocation names, by resolution index.
 ///
@@ -157,9 +170,7 @@ pub fn section_sym_value(
             // Copied to a local: `sym` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).
             let shndx = sym.st_shndx;
-            return Err(bald_error::unsupported(format!(
-                "unsupported section index {shndx}"
-            )));
+            return Err(unsupported_section_index(shndx));
         }
     };
     if p.out_sec == MERGE_SEC {
@@ -193,10 +204,7 @@ pub fn section_sym_value(
         return fm.map_addr(outsecs, sym.st_value);
     }
     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
-        bail!(
-            "symbol defined in discarded section {}",
-            String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
-        );
+        return Err(discarded_section(obj, shndx));
     }
     let osec = &outsecs[p.out_sec.output_index()];
     // A symbol's position within a relaxed section moves down by the bytes

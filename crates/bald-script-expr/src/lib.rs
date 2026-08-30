@@ -153,9 +153,8 @@ fn align_up(v: u64, a: u64) -> u64 {
 /// Evaluate an expression. Errors name the script construct that failed, not
 /// the arithmetic: a script author needs to know *which* symbol was undefined.
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
-    eval_inner(e, env).map_err(|message| {
-        bald_error::Error::message(bald_error::ErrorKind::MalformedInput, message)
-    })
+    eval_inner(e, env)
+        .map_err(|message| bald_error::message(bald_error::ErrorKind::MalformedInput, message))
 }
 
 fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, String> {

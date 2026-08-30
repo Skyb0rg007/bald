@@ -10,6 +10,7 @@ libc.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-error = { path = "../bald-error" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }

@@ -4,7 +4,7 @@ use bald_coff::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
-use bald_error::{Error, ErrorKind};
+use bald_error::ErrorKind;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
@@ -135,7 +135,7 @@ fn encoded_directory(directory: [u64; 2], name: &str) -> Result<[u32; 2], String
 
 pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> bald_error::Result<()> {
     write_headers_inner(file, inputs)
-        .map_err(|message| Error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
 }
 
 fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), String> {

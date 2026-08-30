@@ -1,7 +1,7 @@
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
-use bald_error::{Error, ErrorKind};
+use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
 use bald_output_io::OutputTransaction;
@@ -417,7 +417,7 @@ fn main() {
             // a build would happily use.
             if parsed.common.fatal_warnings && diagnostics.warnings() > 0 {
                 let n = diagnostics.warnings();
-                report_error(&Error::message(
+                report_error(&bald_error::message(
                     ErrorKind::MalformedInput,
                     format!("{n} warning(s) treated as errors (--fatal-warnings)"),
                 ));
@@ -500,12 +500,13 @@ fn rollback_output_reporting(transaction: &OutputTransaction) {
     }
 }
 
-fn report_error(error: &Error) {
-    eprintln!("bald: error[{}]: {error:#}", error.code());
+fn report_error(error: &anyhow::Error) {
+    let kind = bald_error::kind(error).unwrap_or(ErrorKind::InternalInvariant);
+    eprintln!("bald: error[{}]: {error:#}", kind.code());
 }
 
 fn report_boundary_error(default_kind: ErrorKind, error: impl Into<anyhow::Error>) {
-    report_error(&Error::new(default_kind, error));
+    report_error(&bald_error::categorize(default_kind, error));
 }
 
 /// Successful forked links reach this point after stdout/stderr and the
@@ -534,7 +535,7 @@ fn link<'arg: 'link, 'link>(
         elf: &args.elf,
     };
     if !args.elf.script_targets.is_empty() && input_format != InputFormat::Elf {
-        return Err(Error::message(
+        return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             format!(
                 "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
@@ -547,7 +548,7 @@ fn link<'arg: 'link, 'link>(
     // no place to apply one, and applying nothing quietly would produce an
     // image that ignores what the script asked for.
     if args.script_sections.is_some() && input_format != InputFormat::Elf {
-        return Err(Error::message(
+        return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
         ));
@@ -580,7 +581,7 @@ fn link<'arg: 'link, 'link>(
             return if execution.defer_pool {
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)
-                        .map_err(|error| Error::new(ErrorKind::Environment, error))?,
+                        .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
                     run,
                 )
             } else {
@@ -603,7 +604,7 @@ fn link<'arg: 'link, 'link>(
             return if execution.defer_pool {
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)
-                        .map_err(|error| Error::new(ErrorKind::Environment, error))?,
+                        .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
                     run,
                 )
             } else {
@@ -619,7 +620,7 @@ fn link<'arg: 'link, 'link>(
         || !args.pe.exports.is_empty()
         || !args.pe.definitions.is_empty()
     {
-        return Err(Error::message(
+        return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",
         ));

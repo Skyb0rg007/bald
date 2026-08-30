@@ -28,6 +28,13 @@ pub struct DsoSym<'link> {
     pub version: Option<&'link [u8]>,
 }
 
+#[cold]
+fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{name}: shared object has unsupported machine {machine}"
+    ))
+}
+
 impl DsoSym<'_> {
     /// An IFUNC is a resolver-bearing definition in its defining DSO, but a
     /// consumer describes the undefined callable symbol as an ordinary FUNC.
@@ -138,9 +145,7 @@ impl<'link> SharedObject<'link> {
             // Copied to a local: `ehdr` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).
             let machine = ehdr.e_machine;
-            return Err(bald_error::unsupported(format!(
-                "{name}: shared object has unsupported machine {machine}"
-            )));
+            return Err(unsupported_machine(&name, machine));
         }
         if !valid_section_header_entsize(ehdr.e_shoff, ehdr.e_shentsize) {
             let size = ehdr.e_shentsize;

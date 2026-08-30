@@ -196,9 +196,8 @@ impl VersionScript {
     }
 
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
-        Self::parse_inner(text).map_err(|message| {
-            bald_error::Error::message(bald_error::ErrorKind::MalformedInput, message)
-        })
+        Self::parse_inner(text)
+            .map_err(|message| bald_error::message(bald_error::ErrorKind::MalformedInput, message))
     }
 
     fn parse_inner(text: &str) -> Result<VersionScript, String> {
