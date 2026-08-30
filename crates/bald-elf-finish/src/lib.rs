@@ -72,11 +72,11 @@ pub fn finish_link_expanded<'link>(
         || {
             rayon::join(
                 || dedup_comdats(input_context.storage(), &files),
-                || resolve_phase1(input_context.storage(), &files, &args.wrap),
+                || resolve_phase1(input_context.storage(), &files, &args.elf.wrap),
             )
         },
         || -> anyhow::Result<resolution::GcWork<'link>> {
-            if !args.gc_sections || args.common.relocatable {
+            if !args.elf.gc_sections || args.common.relocatable {
                 return Ok(resolution::GcWork::Disabled);
             }
             let pre = match gc_pipeline {
@@ -105,8 +105,8 @@ pub fn finish_link_expanded<'link>(
     // Other links retain the post-GC route below.
     let exact_early_liveness = automatic_sparse_candidate
         && !args.common.relocatable
-        && !args.incremental
-        && !args.gc_sections
+        && !args.elf.incremental
+        && !args.elf.gc_sections
         && args.common.icf == IcfArg::None;
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
@@ -150,29 +150,29 @@ pub fn finish_link_expanded<'link>(
                 shared: args.common.shared || args.common.relocatable,
                 relocatable: args.common.relocatable,
                 allow_multiple_definitions: args.common.allow_multiple_def,
-                defsyms: &args.defsyms,
-                defsym_aliases: &args.defsym_aliases,
-                no_undefined: args.no_undefined,
-                unresolved: args.unresolved,
-                undef_action: args.undef_action,
-                ignore_unresolved: &args.ignore_unresolved,
-                just_symbols: &args.just_symbols,
-                script: args.script_sections.as_deref(),
+                defsyms: &args.elf.defsyms,
+                defsym_aliases: &args.elf.defsym_aliases,
+                no_undefined: args.elf.no_undefined,
+                unresolved: args.elf.unresolved,
+                undef_action: args.elf.undef_action,
+                ignore_unresolved: &args.elf.ignore_unresolved,
+                just_symbols: &args.elf.just_symbols,
+                script: args.elf.script_sections.as_deref(),
             },
             gc: resolution::GcOptions {
-                enabled: args.gc_sections && !args.common.relocatable,
+                enabled: args.elf.gc_sections && !args.common.relocatable,
                 entry: &args.common.entry,
-                keep_exported: args.common.shared || args.gc_keep_exported,
-                print_collected_sections: args.print_gc_sections
-                    && args.gc_sections
+                keep_exported: args.common.shared || args.elf.gc_keep_exported,
+                print_collected_sections: args.elf.print_gc_sections
+                    && args.elf.gc_sections
                     && !args.common.relocatable,
-                script: args.script_sections.as_deref(),
+                script: args.elf.script_sections.as_deref(),
             },
             pre_layout: resolution::PreLayoutOptions {
                 enabled: !args.common.relocatable,
                 strip_debug: args.common.strip_debug || args.common.strip_all,
-                prescan_merges: args.gc_sections || args.common.icf != IcfArg::None,
-                script: args.script_sections.as_deref(),
+                prescan_merges: args.elf.gc_sections || args.common.icf != IcfArg::None,
+                script: args.elf.script_sections.as_deref(),
             },
             timer,
             files: &files,
@@ -190,18 +190,18 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         post_resolution::PostResolutionRequest {
             options: post_resolution::PostResolutionOptions {
-                no_define_common: args.no_define_common,
+                no_define_common: args.elf.no_define_common,
                 why_live: post_resolution::WhyLiveOptions {
-                    symbols: &args.why_live,
-                    gc_sections: args.gc_sections,
+                    symbols: &args.elf.why_live,
+                    gc_sections: args.elf.gc_sections,
                     entry: &args.common.entry,
                 },
-                symbol_counts: args.print_symbol_counts.as_deref(),
+                symbol_counts: args.elf.print_symbol_counts.as_deref(),
                 icf: post_resolution::IcfOptions {
                     mode: args.common.icf,
                     relocatable: args.common.relocatable,
-                    keep_unique: &args.keep_unique,
-                    print_sections: args.print_icf_sections,
+                    keep_unique: &args.elf.keep_unique,
+                    print_sections: args.elf.print_icf_sections,
                 },
             },
             timer,
@@ -222,7 +222,7 @@ pub fn finish_link_expanded<'link>(
         if !dsos.is_empty() {
             anyhow::bail!("shared libraries cannot appear in a relocatable (-r) link");
         }
-        if args.common.shared || args.pie {
+        if args.common.shared || args.elf.pie {
             anyhow::bail!("-r cannot be combined with -shared or -pie");
         }
         // -r keeps relocations, so nothing is relaxed.
@@ -257,18 +257,18 @@ pub fn finish_link_expanded<'link>(
             e_flags,
         )?;
         timer.phase("write");
-        if args.gdb_index || args.separate_debug_file.is_some() {
+        if args.elf.gdb_index || args.elf.separate_debug_file.is_some() {
             post_process_debug(
                 diagnostics,
                 &args.common.output,
-                args.gdb_index,
-                args.separate_debug_file.as_deref(),
+                args.elf.gdb_index,
+                args.elf.separate_debug_file.as_deref(),
                 output_transaction,
             )?;
             timer.phase("debug-split");
         }
         if let Some(plugin) = &mut lto {
-            if !args.save_temps {
+            if !args.elf.save_temps {
                 plugin.cleanup()?;
             }
             timer.phase("lto-cleanup");
@@ -334,31 +334,31 @@ pub fn finish_link_expanded<'link>(
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
                 symbol_uses: bald_elf_diagnostics::SymbolUseOptions {
-                    trace: &args.trace_symbols,
-                    cross_reference: args.cref,
+                    trace: &args.elf.trace_symbols,
+                    cross_reference: args.elf.cref,
                 },
-                print_memory_usage: args.print_memory_usage,
+                print_memory_usage: args.elf.print_memory_usage,
                 exec_stack: bald_elf_diagnostics::ExecStackOptions {
-                    requested: args.execstack,
-                    warn: args.warn_execstack,
-                    error: args.error_execstack,
+                    requested: args.elf.execstack,
+                    warn: args.elf.warn_execstack,
+                    error: args.elf.error_execstack,
                 },
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    warn: args.warn_rwx_segments,
-                    error: args.error_rwx_segments,
+                    warn: args.elf.warn_rwx_segments,
+                    error: args.elf.error_rwx_segments,
                     output: &args.common.output,
                 },
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
-                    check_undefined: !args.allow_shlib_undefined
+                    check_undefined: !args.elf.allow_shlib_undefined
                         && !args.common.shared
                         && !args.common.relocatable,
-                    dynamic_linker: &args.dynamic_linker,
+                    dynamic_linker: &args.elf.dynamic_linker,
                     library_paths: &args.common.lib_dirs,
                 },
-                no_cross_refs: &args.no_cross_refs,
+                no_cross_refs: &args.elf.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
                     path: args.common.map_file.as_deref(),
-                    print: args.print_map,
+                    print: args.elf.print_map,
                 },
             },
             files: &files,
@@ -429,7 +429,7 @@ pub fn finish_link_expanded<'link>(
             resolution: &resolution,
             layout: &layout,
             strip_all: args.common.strip_all,
-            dynamic_linker: &args.dynamic_linker,
+            dynamic_linker: &args.elf.dynamic_linker,
             debug_blobs: &debug_blobs,
             prepared_output: layout_prepopulate,
         })
@@ -442,16 +442,16 @@ pub fn finish_link_expanded<'link>(
     }
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
-    if args.oformat_binary {
+    if args.elf.oformat_binary {
         output::write_binary_image(&args.common.output, &layout.sections.outsecs)?;
     }
     timer.phase("write");
-    if args.gdb_index || args.separate_debug_file.is_some() {
+    if args.elf.gdb_index || args.elf.separate_debug_file.is_some() {
         post_process_debug(
             diagnostics,
             &args.common.output,
-            args.gdb_index,
-            args.separate_debug_file.as_deref(),
+            args.elf.gdb_index,
+            args.elf.separate_debug_file.as_deref(),
             output_transaction,
         )?;
         timer.phase("debug-split");

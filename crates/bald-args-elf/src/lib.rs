@@ -449,14 +449,6 @@ pub struct LinkArgs<'view, 'arg> {
     pub elf: &'view ElfArgs,
 }
 
-impl std::ops::Deref for LinkArgs<'_, '_> {
-    type Target = ElfArgs;
-
-    fn deref(&self) -> &Self::Target {
-        self.elf
-    }
-}
-
 /// `--android-memtag-mode`: how the kernel should report a tag mismatch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MemtagMode {

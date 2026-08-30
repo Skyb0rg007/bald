@@ -52,6 +52,10 @@ pub struct Bin<'link> {
 /// the gc mark itself — the content-only merge-fragment prescan. The sweep
 /// retains SHF_MERGE containers; the serial tail later filters their
 /// fragments using the completed ordinary-section liveness graph.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing BinCore would add an allocation to every pre-binned link; this enum is moved once and never copied"
+)]
 pub enum PreLayout<'link> {
     Core(BinCore<'link>),
     Pre(PreClass<'link>, Option<Prescanned<'link>>),

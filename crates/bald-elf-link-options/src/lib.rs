@@ -49,7 +49,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // permission bit exists in every ELF; the hardware that honours it does
     // not, and an x86-64 kernel maps an execute-only segment readable
     // anyway — which would make the option a lie rather than a hardening.
-    if args.execute_only && arch != bald_elf::Arch::Aarch64 {
+    if args.elf.execute_only && arch != bald_elf::Arch::Aarch64 {
         anyhow::bail!("--execute-only is only supported on aarch64 targets");
     }
     if let Some(bad) = files
@@ -69,7 +69,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // A script's OUTPUT_FORMAT/OUTPUT_ARCH names the target it was written
     // for. bald takes the real one from the objects, so every declaration
     // must agree; a later included script cannot erase an earlier mismatch.
-    for want in &args.script_targets {
+    for want in &args.elf.script_targets {
         let ok = match arch {
             bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
@@ -115,57 +115,59 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         e_flags,
         gnu_osabi,
         entry: &args.common.entry,
-        interp: &args.dynamic_linker,
-        pie: args.pie,
-        execstack: args.execstack,
-        build_id: args.build_id.as_ref(),
-        package_metadata: args.package_metadata.as_deref(),
-        retain_symbols: args.retain_symbols.as_deref(),
-        no_section_headers: args.no_section_headers,
+        interp: &args.elf.dynamic_linker,
+        pie: args.elf.pie,
+        execstack: args.elf.execstack,
+        build_id: args.elf.build_id.as_ref(),
+        package_metadata: args.elf.package_metadata.as_deref(),
+        retain_symbols: args.elf.retain_symbols.as_deref(),
+        no_section_headers: args.elf.no_section_headers,
         // The tags carry a colon-separated list, which is how the loader
         // reads several audit libraries out of one entry.
-        audit: (!args.audit.is_empty()).then(|| args.audit.join(":")),
-        depaudit: (!args.depaudit.is_empty()).then(|| args.depaudit.join(":")),
-        filter: &args.filter,
-        auxiliary: &args.auxiliary,
-        section_order: args.section_order,
+        audit: (!args.elf.audit.is_empty()).then(|| args.elf.audit.join(":")),
+        depaudit: (!args.elf.depaudit.is_empty()).then(|| args.elf.depaudit.join(":")),
+        filter: &args.elf.filter,
+        auxiliary: &args.elf.auxiliary,
+        section_order: args.elf.section_order,
         unique: args
+            .elf
             .unique
             .as_deref()
             .map(bald_version_script::Pattern::parse),
-        symbol_order: &args.symbol_order,
-        warn_symbol_ordering: args.warn_symbol_ordering,
-        memtag_mode: args.memtag_mode,
-        memtag_heap: args.memtag_heap,
-        memtag_stack: args.memtag_stack,
-        android_relr_tags: args.android_relr_tags,
-        gnu_unique: args.gnu_unique,
-        execute_only: args.execute_only,
-        call_graph_profile_sort: args.call_graph_profile_sort,
-        call_graph_order: &args.call_graph_order,
-        print_symbol_order: args.print_symbol_order.as_deref(),
-        magic: args.magic,
-        rosegment: args.rosegment,
-        spare_program_headers: args.spare_program_headers,
-        orphan_handling: args.orphan_handling,
-        dt_flags_1: args.z_flags.dt_flags_1,
-        dt_flags: args.z_flags.dt_flags,
-        stack_size: args.z_flags.stack_size,
-        relro: args.relro,
-        now: args.now,
-        pack_relative_relocs: args.pack_relative_relocs,
-        hash_style: args.hash_style,
+        symbol_order: &args.elf.symbol_order,
+        warn_symbol_ordering: args.elf.warn_symbol_ordering,
+        memtag_mode: args.elf.memtag_mode,
+        memtag_heap: args.elf.memtag_heap,
+        memtag_stack: args.elf.memtag_stack,
+        android_relr_tags: args.elf.android_relr_tags,
+        gnu_unique: args.elf.gnu_unique,
+        execute_only: args.elf.execute_only,
+        call_graph_profile_sort: args.elf.call_graph_profile_sort,
+        call_graph_order: &args.elf.call_graph_order,
+        print_symbol_order: args.elf.print_symbol_order.as_deref(),
+        magic: args.elf.magic,
+        rosegment: args.elf.rosegment,
+        spare_program_headers: args.elf.spare_program_headers,
+        orphan_handling: args.elf.orphan_handling,
+        dt_flags_1: args.elf.z_flags.dt_flags_1,
+        dt_flags: args.elf.z_flags.dt_flags,
+        stack_size: args.elf.z_flags.stack_size,
+        relro: args.elf.relro,
+        now: args.elf.now,
+        pack_relative_relocs: args.elf.pack_relative_relocs,
+        hash_style: args.elf.hash_style,
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
-        compress_debug: if args.common.relocatable || args.incremental {
+        compress_debug: if args.common.relocatable || args.elf.incremental {
             DebugCompress::None
         } else {
-            args.compress_debug
+            args.elf.compress_debug
         },
-        compress_sections: if args.common.relocatable || args.incremental {
+        compress_sections: if args.common.relocatable || args.elf.incremental {
             Vec::new()
         } else {
-            args.compress_rules
+            args.elf
+                .compress_rules
                 .iter()
                 .map(|(glob, scheme)| (bald_version_script::Pattern::parse(glob), *scheme))
                 .collect()
@@ -174,20 +176,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
         positional_input_order: !has_lto,
-        unresolved: args.unresolved,
-        no_undefined: args.no_undefined,
-        allow_shlib_undefined: args.allow_shlib_undefined,
+        unresolved: args.elf.unresolved,
+        no_undefined: args.elf.no_undefined,
+        allow_shlib_undefined: args.elf.allow_shlib_undefined,
         soname: args.common.soname.as_deref(),
-        export_dynamic: args.export_dynamic,
+        export_dynamic: args.elf.export_dynamic,
         rpath,
-        version_script: args.version_script.as_ref(),
-        dynamic_list: args.dynamic_list.as_ref(),
-        dynamic_list_symbolic: args.dynamic_list_symbolic,
-        dynamic_data: args.dynamic_data,
-        no_undefined_version: args.no_undefined_version,
-        spare_dynamic_tags: args.spare_dynamic_tags,
-        section_start: &args.section_start,
-        eh_frame_hdr: args.eh_frame_hdr,
+        version_script: args.elf.version_script.as_ref(),
+        dynamic_list: args.elf.dynamic_list.as_ref(),
+        dynamic_list_symbolic: args.elf.dynamic_list_symbolic,
+        dynamic_data: args.elf.dynamic_data,
+        no_undefined_version: args.elf.no_undefined_version,
+        spare_dynamic_tags: args.elf.spare_dynamic_tags,
+        section_start: &args.elf.section_start,
+        eh_frame_hdr: args.elf.eh_frame_hdr,
         output_basename: args
             .common
             .output
@@ -197,25 +199,26 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         strip_debug: args.common.strip_debug || args.common.strip_all,
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,
-        gc_sections: args.gc_sections && !args.common.relocatable,
-        incremental: args.incremental && !args.common.relocatable,
-        bsymbolic: args.bsymbolic,
-        exclude_libs: &args.exclude_libs,
+        gc_sections: args.elf.gc_sections && !args.common.relocatable,
+        incremental: args.elf.incremental && !args.common.relocatable,
+        bsymbolic: args.elf.bsymbolic,
+        exclude_libs: &args.elf.exclude_libs,
         excluded_lto_symbols,
         init: args.common.init.as_deref(),
-        fini: args.fini.as_deref(),
+        fini: args.elf.fini.as_deref(),
         page_size: args
+            .elf
             .max_page_size
             .unwrap_or_else(|| arch.default_max_page_size()),
         relocatable: args.common.relocatable,
         image_base: args.common.image_base,
-        script: args.script_sections.as_deref(),
-        force_common: args.force_common,
-        unique_orphans: args.unique_orphans,
-        relax: args.relax,
-        relax_gp: args.relax_gp,
-        check_sections: args.check_sections,
-        emit_relocs: args.emit_relocs,
+        script: args.elf.script_sections.as_deref(),
+        force_common: args.elf.force_common,
+        unique_orphans: args.elf.unique_orphans,
+        relax: args.elf.relax,
+        relax_gp: args.elf.relax_gp,
+        check_sections: args.elf.check_sections,
+        emit_relocs: args.elf.emit_relocs,
     };
     Ok(opts)
 }
