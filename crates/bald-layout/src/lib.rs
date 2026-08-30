@@ -326,7 +326,6 @@ fn compute_inner<'link>(
     // The vast majority of links (and every x86-64 link) end here. Only this
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
-    let empty = Deletions::default();
     let layout = build(
         diagnostics,
         cache,
@@ -334,7 +333,7 @@ fn compute_inner<'link>(
         &plan.build_options,
         resolution,
         None,
-        &empty,
+        Deletions::default(),
         pre,
         relr_size_hint,
     )?;
@@ -396,7 +395,7 @@ fn compute_inner<'link>(
             &plan.build_options,
             resolution,
             Some(&islands),
-            &empty,
+            Deletions::default(),
             None,
             relr_size_hint,
         )?;
@@ -467,18 +466,18 @@ fn relax_layout<'link>(
             options,
             resolution,
             None,
-            &dels,
+            dels,
             None,
             relr_size_hint,
         )?;
         let next = relax::plan(files, relax_state(&layout))?;
         let total = next.deletion_count();
-        if next == dels {
+        if next == layout.relocations.deletions {
             return Ok(layout);
         }
         // Guard against a pathological oscillation (should never happen —
         // deletions grow monotonically).
-        if prev_total == Some(total) && total == dels.deletion_count() {
+        if prev_total == Some(total) && total == layout.relocations.deletions.deletion_count() {
             return Ok(layout);
         }
         prev_total = Some(total);
@@ -492,7 +491,7 @@ fn relax_layout<'link>(
         options,
         resolution,
         None,
-        &dels,
+        dels,
         None,
         relr_size_hint,
     )
@@ -512,7 +511,7 @@ fn build<'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     islands: Option<&veneer::Islands>,
-    deletions: &Deletions,
+    deletions: Deletions,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
@@ -540,7 +539,7 @@ fn build<'link>(
         resolution,
         core_options: bin_core,
         finish_options: bin_finish,
-        deletions,
+        deletions: &deletions,
         merge_roots,
     };
     // The relocation scan reads only each placement's `out_sec` and the
@@ -567,13 +566,13 @@ fn build<'link>(
                         files,
                         discarded,
                         bin_core,
-                        deletions,
+                        &deletions,
                         Some(class),
                         Some(merge),
                     )
                 }
                 None => bald_layout_bin_core::bin_core(
-                    storage, cache, files, discarded, bin_core, deletions, None, None,
+                    storage, cache, files, discarded, bin_core, &deletions, None, None,
                 ),
             },
             || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),

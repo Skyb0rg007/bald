@@ -19,7 +19,9 @@ use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
-use bald_layout_script_state::{PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms};
+use bald_layout_script_state::{
+    ObjSym, PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms,
+};
 use bald_layout_script_types::ScriptSecPlan;
 use bald_layout_types::{Placement, ehdr_size, phdr_size};
 use bald_script_expr::AssignId;
@@ -36,6 +38,21 @@ struct SettledState {
     symbols: FxHashMap<Vec<u8>, u64>,
 }
 
+pub struct AssignInputs<'a> {
+    pub sections: &'a bald_script_sections::Sections,
+    pub order: &'a [bald_layout_merge_types::OutputSectionId],
+    pub script_dots: &'a [bald_layout_script_types::ScriptDot],
+    pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
+    pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    pub base: u64,
+    pub page: u64,
+}
+
+pub struct Assigned {
+    pub plan: Plan,
+    pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
+}
+
 /// Lay the image out under the script. `extras` is the number of program
 /// headers that are not LOAD segments; the LOAD count depends on the
 /// addresses, which depend on how big the header table is, so the two are
@@ -43,7 +60,7 @@ struct SettledState {
 /// derive its addresses from SIZEOF_HEADERS, and three times for one that
 /// does.
 pub fn assign(
-    inputs: ScriptLayoutInputs<'_>,
+    inputs: AssignInputs<'_>,
     outsecs: &mut [OutputSection],
     plans: &[ScriptSecPlan],
     // Per output section, the script command an orphan sits after (see
@@ -54,12 +71,12 @@ pub fn assign(
     // The output's ELF class decides how big the headers a PHDRS command
     // reserves room for are.
     arch: bald_elf::Arch,
-) -> Result<Plan> {
-    let ScriptLayoutInputs {
+) -> Result<Assigned> {
+    let AssignInputs {
         sections: sc,
         order,
         script_dots,
-        object_symbols: objsyms_in,
+        object_symbols: mut objsyms,
         provided_symbols: provided,
         base,
         page,
@@ -96,10 +113,9 @@ pub fn assign(
     // A symbol an expression names can itself move between passes — the
     // input section holding it is placed by the same walk — so each pass
     // starts by re-reading where they landed.
-    let mut objsyms = objsyms_in.clone();
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
-        let objsyms = &objsyms;
+        let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
         let headers_size = ehdr_size(arch) + phnum * phdr_size(arch);
         let pass = bald_layout_script_walk::one_pass(
@@ -110,7 +126,7 @@ pub fn assign(
                     sections: sc,
                     order,
                     script_dots,
-                    object_symbols: objsyms,
+                    object_symbols: objsyms_view,
                     provided_symbols: provided,
                     base,
                     page,
@@ -156,7 +172,7 @@ pub fn assign(
                     output_sections: outsecs,
                     order,
                     symbols: &pass.symbols,
-                    object_symbols: objsyms,
+                    object_symbols: objsyms_view,
                     headers_size,
                     page_size: page,
                     arch,
@@ -169,17 +185,20 @@ pub fn assign(
                 .relro
                 .filter(|bounds| bounds.content_end > bounds.start)
                 .map(|bounds| (bounds.start, bounds.region_end - bounds.start));
-            return Ok(Plan {
-                segments: pass.segments,
-                phnum,
-                headers_size,
-                file_off: pass.file_offset,
-                image_end: pass.image_end,
-                symbols: pass.symbols,
-                phdrs,
-                relro,
-                replayed: pass.replayed,
-                regions: pass.regions,
+            return Ok(Assigned {
+                plan: Plan {
+                    segments: pass.segments,
+                    phnum,
+                    headers_size,
+                    file_off: pass.file_offset,
+                    image_end: pass.image_end,
+                    symbols: pass.symbols,
+                    phdrs,
+                    relro,
+                    replayed: pass.replayed,
+                    regions: pass.regions,
+                },
+                object_symbols: objsyms,
             });
         }
         nseg = pass.segments.len() as u64;

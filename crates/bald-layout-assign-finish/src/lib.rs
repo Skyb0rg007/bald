@@ -37,7 +37,7 @@ pub struct FinishInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub options: FinishOptions<'a>,
-    pub deletions: &'a Deletions,
+    pub deletions: Deletions,
     pub folds: &'a [SectionFold],
     pub prepared: PreparedLayout<'link>,
     pub local_chunks: Vec<SymChunk<'link>>,
@@ -156,7 +156,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                     .get(x as usize)
                     .map(|p| (x, p))
             });
-            section_sym_value(obj, origin, placed, &outsecs, &merge, deletions)
+            section_sym_value(obj, origin, placed, &outsecs, &merge, &deletions)
         })
         .collect::<Result<_>>()?;
 
@@ -247,7 +247,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             emit_relocs,
             abs64_sites,
             global_flags,
-            deletions: deletions.clone(),
+            deletions,
             veneers: Vec::new(),
             veneer_route: FxHashMap::default(),
         },

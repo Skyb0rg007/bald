@@ -1547,6 +1547,7 @@ dependencies = [
  "bald-layout-script-walk",
  "bald-layout-types",
  "bald-script-expr",
+ "bald-script-sections",
  "rustc-hash",
 ]
 

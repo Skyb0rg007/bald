@@ -546,7 +546,7 @@ pub fn apply_relocs_arm64(
     // pairs break the same way, which is how this surfaced — "SUBTRACTOR
     // without its paired relocation" when such a pair sat at the end. Nothing
     // else depends on address order: each relocation patches its own site.
-    let relocs: Vec<RelocationInfo> = sec.relocs.clone();
+    let relocs = &sec.relocs;
     let mut idx = 0;
     while idx < relocs.len() {
         let r = relocs[idx];
@@ -854,7 +854,7 @@ pub fn apply_relocs_x86_64(
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
     let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
     // File order, for the pairing reason documented in apply_relocs_arm64.
-    let relocs: Vec<RelocationInfo> = sec.relocs.clone();
+    let relocs = &sec.relocs;
 
     let mut idx = 0;
     while idx < relocs.len() {

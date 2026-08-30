@@ -47,7 +47,7 @@ pub struct DynInfoRequest<'a> {
     pub exports: Vec<GlobalId>,
     pub export_node: FxHashMap<GlobalId, usize>,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
-    pub preemptible: &'a GlobalSet,
+    pub preemptible: GlobalSet,
     pub selection: DynamicSelection,
     pub relr_provider: Option<DsoId>,
 }
@@ -192,7 +192,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     Ok(DynamicMetadata {
         arch: options.arch,
         shared: options.shared,
-        preemptible: preemptible.clone(),
+        preemptible,
         plt_syms: imports.plt_syms,
         plt_map: imports.plt_map,
         canonical_plts: imports.canonical_plts,

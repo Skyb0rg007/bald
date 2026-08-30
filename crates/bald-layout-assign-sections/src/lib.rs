@@ -789,25 +789,28 @@ pub fn prepare<'link>(
     // A SECTIONS command owns the allocated image: which sections exist, in
     // what order, at what address, in which segments, and what the symbols
     // it assigns are worth.
-    let script_plan = match replacing_script {
-        Some(sc) => Some(script::assign(
-            ScriptLayoutInputs {
-                sections: sc,
-                order: &order,
-                script_dots: &script_dots,
-                object_symbols: &script_objsyms,
-                provided_symbols: &provided_syms(sc, resolution),
-                base,
-                page,
-            },
-            &mut outsecs,
-            &script_plans,
-            &script_anchors,
-            &mut placements,
-            extra_phdrs,
-            arch,
-        )?),
-        None => None,
+    let (script_plan, script_objsyms) = match replacing_script {
+        Some(sc) => {
+            let assigned = script::assign(
+                script::AssignInputs {
+                    sections: sc,
+                    order: &order,
+                    script_dots: &script_dots,
+                    object_symbols: script_objsyms,
+                    provided_symbols: &provided_syms(sc, resolution),
+                    base,
+                    page,
+                },
+                &mut outsecs,
+                &script_plans,
+                &script_anchors,
+                &mut placements,
+                extra_phdrs,
+                arch,
+            )?;
+            (Some(assigned.plan), assigned.object_symbols)
+        }
+        None => (None, script_objsyms),
     };
 
     let (segments, one_segment) = build_load_segments(

@@ -37,13 +37,12 @@ pub struct AssignOptions<'a> {
     pub retain_symbols: Option<&'a [Vec<u8>]>,
 }
 
-#[derive(Clone, Copy)]
 pub struct AssignInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub files: &'a [FileRef<'link>],
     pub options: AssignOptions<'a>,
-    pub deletions: &'a Deletions,
+    pub deletions: Deletions,
     pub folds: &'a [SectionFold],
     pub incremental_recording: bool,
 }
@@ -697,7 +696,7 @@ pub fn assign_addresses<'link>(
         bin,
         shape,
         options.sections,
-        deletions,
+        &deletions,
     )?;
     let prep = prepare_globals(GlobalPrepRequest {
         vaddr: symbols.vaddr,
@@ -733,7 +732,7 @@ pub fn assign_addresses<'link>(
             gnu_unique: options.finish.gnu_unique,
             emit_relocs: options.emit_relocs,
         },
-        deletions,
+        &deletions,
     );
     // Giant generated symbol tables bypass machinery their regular section
     // definitions prove they cannot need.
@@ -804,7 +803,7 @@ pub fn assign_addresses<'link>(
         prep: &prep,
         discard_locals: options.discard_locals,
         gnu_unique: options.finish.gnu_unique,
-        deletions,
+        deletions: &deletions,
         retain: retain_set.as_ref(),
     };
     // Compact globals concurrently with the per-file value/local-symbol
@@ -852,7 +851,7 @@ pub fn assign_addresses<'link>(
         storage,
         files,
         resolution,
-        deletions,
+        deletions: &deletions,
         emit_reloc_secs: &emit_reloc_secs,
         emit_symtab: prep.emit_symtab,
         outsecs: &layout.sections.outsecs,

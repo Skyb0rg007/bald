@@ -17,7 +17,7 @@ use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{EhFrames, OutSecs};
-use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable, Placement};
+use bald_layout_types::{DynInfo, GlobalSet, GotTable, IfuncSections, IpltTable, Placement};
 use bald_resolve_types::Resolution;
 
 use inputs::DynamicInputs;
@@ -102,6 +102,40 @@ impl RelrPolicy {
     }
 }
 
+/// Own preemption state exactly once while preserving the distinction
+/// between a link with no dynamic metadata and one whose metadata owns it.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing would add a heap allocation to every dynamic link; this phase-local value is moved once and never collected"
+)]
+enum DynamicMetadataState {
+    Disabled(GlobalSet),
+    Enabled(bald_layout_types::DynamicMetadata),
+}
+
+impl DynamicMetadataState {
+    fn metadata(&self) -> Option<&bald_layout_types::DynamicMetadata> {
+        match self {
+            Self::Disabled(_) => None,
+            Self::Enabled(metadata) => Some(metadata),
+        }
+    }
+
+    fn preemptible(&self) -> &GlobalSet {
+        match self {
+            Self::Disabled(preemptible) => preemptible,
+            Self::Enabled(metadata) => &metadata.preemptible,
+        }
+    }
+
+    fn into_metadata(self) -> Option<bald_layout_types::DynamicMetadata> {
+        match self {
+            Self::Disabled(_) => None,
+            Self::Enabled(metadata) => Some(metadata),
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "dynamic layout consumes eight independent narrow phase inputs"
@@ -138,13 +172,13 @@ pub fn build_dynamic_shape(
         abs64_sites,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
 
-    let dyn_metadata = if dynamic_sections_disabled(
+    let dynamic = if dynamic_sections_disabled(
         !dsos.is_empty(),
         opts.output.shared,
         opts.output.pie,
         opts.script,
     ) {
-        None
+        DynamicMetadataState::Disabled(preemptible)
     } else {
         let selection = bald_layout_dyn_select::select_dynamic_inputs(
             files,
@@ -155,7 +189,7 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
-        Some(bald_layout_dyn_info::build_dyn_info(
+        DynamicMetadataState::Enabled(bald_layout_dyn_info::build_dyn_info(
             bald_layout_dyn_info::DynInfoRequest {
                 files,
                 dsos,
@@ -167,15 +201,15 @@ pub fn build_dynamic_shape(
                 exports,
                 export_node,
                 explicit_ver,
-                preemptible: &preemptible,
+                preemptible,
                 selection,
                 relr_provider: relr.provider,
             },
         )?)
     };
 
-    let base_relative_dynamic = dyn_metadata
-        .as_ref()
+    let base_relative_dynamic = dynamic
+        .metadata()
         .map(|info| bald_reloc::BaseRelativeDynamic {
             preemptible: &info.preemptible,
             shared: info.shared,
@@ -186,30 +220,33 @@ pub fn build_dynamic_shape(
         files,
         resolution,
         base_relative_dynamic,
-        &preemptible,
+        dynamic.preemptible(),
         &mut global_flags,
     );
     let mut counts = count_abs64_dynamic_relocations(
         files,
         resolution,
-        dyn_metadata.is_some(),
-        &preemptible,
+        dynamic.metadata().is_some(),
+        dynamic.preemptible(),
         &global_flags,
         &abs64_sites,
         pic,
     )?;
     counts.relative += count_got_relative_relocations(
         files,
-        dyn_metadata
-            .as_ref()
+        dynamic
+            .metadata()
             .map(|metadata| metadata.glob_dat.as_slice()),
         &global_flags,
         &got,
         pic,
     );
-    let ifunc_routing =
-        IfuncRouting::new(dyn_metadata.is_some(), opts.output.shared, !dsos.is_empty());
-    let dyn_info = dyn_metadata.map(|metadata| {
+    let ifunc_routing = IfuncRouting::new(
+        dynamic.metadata().is_some(),
+        opts.output.shared,
+        !dsos.is_empty(),
+    );
+    let dyn_info = dynamic.into_metadata().map(|metadata| {
         configure_dynamic_sections(
             metadata,
             outsecs,

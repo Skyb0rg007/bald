@@ -290,7 +290,14 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Reassign compact shard-local offsets in the original owner order, then
     // rewrite every duplicate's map through the same table.
     let mut remap: FxHashMap<MergeFragmentKey, u32> = FxHashMap::default();
-    let mut new_sizes: Vec<Vec<u64>> = pd.shards.iter().map(|s| s.sizes.clone()).collect();
+    // Fragment GC replaces every shard's size table. Move the old tables
+    // into the compaction workspace instead of copying them; they are put
+    // back after the fragment offsets have been rewritten.
+    let mut new_sizes: Vec<Vec<u64>> = pd
+        .shards
+        .iter_mut()
+        .map(|shard| std::mem::take(&mut shard.sizes))
+        .collect();
     for sizes in &mut new_sizes {
         for (ni, size) in sizes.iter_mut().enumerate() {
             if !wholly_live_names[ni] {

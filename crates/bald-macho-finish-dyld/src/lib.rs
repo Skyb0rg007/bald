@@ -189,8 +189,9 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 auth: None,
             });
         }
-        all_rebases = rebases.clone();
-        if !chained {
+        if chained {
+            all_rebases = rebases;
+        } else {
             rebase_blob = macho_dyld::encode_rebase(rebases);
         }
     }
@@ -253,8 +254,9 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
             push_import(name, &mut import_symbols, &mut seen_imports);
             binds.push(bind);
         }
-        all_binds = binds.clone();
-        if !chained {
+        if chained {
+            all_binds = binds;
+        } else {
             bind_blob = macho_dyld::encode_bind(&binds);
         }
     }
