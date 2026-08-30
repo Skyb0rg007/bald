@@ -3,6 +3,7 @@
 pub mod cgsort;
 
 use anyhow::Result;
+use bald_binary_read::{FixedRecord, FixedRecordTable};
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -167,31 +168,29 @@ pub fn collect_call_graph(
                 ) else {
                     continue;
                 };
-                let entries = raw.len() / 16;
-                let mut i = 0;
-                while i + 1 < entries {
-                    let read = |k: usize| -> (u64, u32) {
-                        let at = k * 16;
-                        // `entries` proves both reads are inside `raw`.
-                        let offset = bald_binary_read::read_u64_le(raw, at).unwrap();
-                        let info = bald_binary_read::read_u64_le(raw, at + 8).unwrap();
-                        (offset, (info >> 32) as u32)
-                    };
-                    let (offset, from_sym) = read(i);
-                    let (_, to_sym) = read(i + 1);
-                    i += 2;
+                // A trailing partial record was historically ignored. Retain
+                // that tolerance while tying each decoded pair to complete,
+                // checked 16-byte relocation records.
+                let entry_count = raw.len() / 16;
+                let Some(records) = FixedRecordTable::<16>::new(raw, 0, entry_count) else {
+                    continue;
+                };
+                let mut records = records.iter();
+                while let (Some(caller), Some(callee)) = (records.next(), records.next()) {
+                    let offset = caller.u64_le::<0>();
+                    let from_sym = (caller.u64_le::<8>() >> 32) as u32;
+                    let to_sym = (callee.u64_le::<8>() >> 32) as u32;
                     let at = offset as usize;
-                    let Some(bytes) = counts.get(at..at + 8) else {
+                    let Some(weight) = FixedRecord::<8>::at(counts, at) else {
                         continue;
                     };
-                    let weight = bald_binary_read::read_u64_le(bytes, 0).unwrap();
                     let (Some(from), Some(to)) = (
                         section_of_sym(fi, from_sym as usize),
                         section_of_sym(fi, to_sym as usize),
                     ) else {
                         continue;
                     };
-                    add(from, to, weight);
+                    add(from, to, weight.u64_le::<0>());
                 }
             }
         }

@@ -130,6 +130,20 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
             self.bytes[OFFSET + 3],
         ])
     }
+
+    #[inline(always)]
+    pub const fn u64_be<const OFFSET: usize>(self) -> u64 {
+        u64::from_be_bytes([
+            self.bytes[OFFSET],
+            self.bytes[OFFSET + 1],
+            self.bytes[OFFSET + 2],
+            self.bytes[OFFSET + 3],
+            self.bytes[OFFSET + 4],
+            self.bytes[OFFSET + 5],
+            self.bytes[OFFSET + 6],
+            self.bytes[OFFSET + 7],
+        ])
+    }
 }
 
 /// A checked, zero-copy table of complete fixed-width records.

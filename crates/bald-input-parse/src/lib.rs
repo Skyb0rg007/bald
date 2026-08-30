@@ -840,20 +840,28 @@ fn decompress_section<'link>(
     legacy_zdebug: bool,
 ) -> Result<(&'link [u8], u64)> {
     let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 {
-        if raw.len() < 24 {
-            bail!("truncated compression header");
-        }
-        let ch_type = bald_binary_read::read_u32_le(raw, 0).unwrap();
-        let ch_size = bald_binary_read::read_u64_le(raw, 8).unwrap();
-        let ch_addralign = bald_binary_read::read_u64_le(raw, 16).unwrap();
-        (ch_type, ch_size, ch_addralign, &raw[24..])
+        let header = bald_binary_read::FixedRecord::<24>::at(raw, 0)
+            .context("truncated compression header")?;
+        (
+            header.u32_le::<0>(),
+            header.u64_le::<8>(),
+            header.u64_le::<16>(),
+            &raw[24..],
+        )
     } else {
         debug_assert!(legacy_zdebug);
-        if raw.len() < 12 || &raw[0..4] != b"ZLIB" {
+        let Some(header) = bald_binary_read::FixedRecord::<12>::at(raw, 0) else {
+            bail!("legacy .zdebug section without ZLIB header");
+        };
+        if &header.bytes()[..4] != b"ZLIB" {
             bail!("legacy .zdebug section without ZLIB header");
         }
-        let size = bald_binary_read::read_u64_be(raw, 4).unwrap();
-        (ELFCOMPRESS_ZLIB, size, shdr.sh_addralign, &raw[12..])
+        (
+            ELFCOMPRESS_ZLIB,
+            header.u64_be::<4>(),
+            shdr.sh_addralign,
+            &raw[12..],
+        )
     };
     if size > 1 << 32 {
         bail!("implausible decompressed size {size}");
