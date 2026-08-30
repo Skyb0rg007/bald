@@ -48,6 +48,175 @@ pub fn pod<T: bytemuck::Pod>(bytes: &[u8], offset: usize) -> Option<T> {
     )?))
 }
 
+/// A borrowed fixed-width record whose complete byte range has already been
+/// checked. Format-specific views can make their field accessors infallible:
+/// malformed input is rejected here, instead of relying on a distant bounds
+/// check to justify `unwrap()` at every field read.
+#[derive(Clone, Copy)]
+pub struct FixedRecord<'a, const N: usize> {
+    bytes: &'a [u8; N],
+}
+
+impl<'a, const N: usize> FixedRecord<'a, N> {
+    /// Interpret an exact-size slice as one record.
+    #[inline(always)]
+    pub fn new(bytes: &'a [u8]) -> Option<Self> {
+        Some(Self {
+            bytes: bytes.try_into().ok()?,
+        })
+    }
+
+    /// Borrow one record at `offset` after checking its complete range.
+    #[inline(always)]
+    pub fn at(bytes: &'a [u8], offset: usize) -> Option<Self> {
+        Self::new(slice(bytes, offset, N)?)
+    }
+
+    #[inline(always)]
+    pub const fn bytes(self) -> &'a [u8; N] {
+        self.bytes
+    }
+
+    #[inline(always)]
+    pub fn copied(self) -> [u8; N] {
+        *self.bytes
+    }
+
+    #[inline(always)]
+    pub const fn u8<const OFFSET: usize>(self) -> u8 {
+        self.bytes[OFFSET]
+    }
+
+    #[inline(always)]
+    pub const fn u16_le<const OFFSET: usize>(self) -> u16 {
+        u16::from_le_bytes([self.bytes[OFFSET], self.bytes[OFFSET + 1]])
+    }
+
+    #[inline(always)]
+    pub const fn i16_le<const OFFSET: usize>(self) -> i16 {
+        i16::from_le_bytes([self.bytes[OFFSET], self.bytes[OFFSET + 1]])
+    }
+
+    #[inline(always)]
+    pub const fn u32_le<const OFFSET: usize>(self) -> u32 {
+        u32::from_le_bytes([
+            self.bytes[OFFSET],
+            self.bytes[OFFSET + 1],
+            self.bytes[OFFSET + 2],
+            self.bytes[OFFSET + 3],
+        ])
+    }
+
+    #[inline(always)]
+    pub const fn u64_le<const OFFSET: usize>(self) -> u64 {
+        u64::from_le_bytes([
+            self.bytes[OFFSET],
+            self.bytes[OFFSET + 1],
+            self.bytes[OFFSET + 2],
+            self.bytes[OFFSET + 3],
+            self.bytes[OFFSET + 4],
+            self.bytes[OFFSET + 5],
+            self.bytes[OFFSET + 6],
+            self.bytes[OFFSET + 7],
+        ])
+    }
+
+    #[inline(always)]
+    pub const fn u32_be<const OFFSET: usize>(self) -> u32 {
+        u32::from_be_bytes([
+            self.bytes[OFFSET],
+            self.bytes[OFFSET + 1],
+            self.bytes[OFFSET + 2],
+            self.bytes[OFFSET + 3],
+        ])
+    }
+}
+
+/// A checked, zero-copy table of complete fixed-width records.
+#[derive(Clone, Copy)]
+pub struct FixedRecordTable<'a, const N: usize> {
+    bytes: &'a [u8],
+    len: usize,
+}
+
+impl<'a, const N: usize> FixedRecordTable<'a, N> {
+    /// Borrow `count` records at `offset`, rejecting arithmetic overflow and
+    /// truncated final records once at the table boundary.
+    #[inline]
+    pub fn new(bytes: &'a [u8], offset: usize, count: usize) -> Option<Self> {
+        if N == 0 {
+            return None;
+        }
+        let end = array_end(bytes, offset, count, N)?;
+        Some(Self {
+            bytes: &bytes[offset..end],
+            len: count,
+        })
+    }
+
+    /// Interpret a whole slice as a table, rejecting a partial final record.
+    #[inline]
+    pub fn from_bytes(bytes: &'a [u8]) -> Option<Self> {
+        if N == 0 || !bytes.len().is_multiple_of(N) {
+            return None;
+        }
+        Some(Self {
+            bytes,
+            len: bytes.len() / N,
+        })
+    }
+
+    #[inline(always)]
+    pub const fn len(self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    pub const fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    #[inline(always)]
+    pub const fn bytes(self) -> &'a [u8] {
+        self.bytes
+    }
+
+    #[inline(always)]
+    pub fn get(self, index: usize) -> Option<FixedRecord<'a, N>> {
+        if index >= self.len {
+            return None;
+        }
+        FixedRecord::at(self.bytes, index * N)
+    }
+
+    #[inline(always)]
+    pub fn iter(self) -> FixedRecordIter<'a, N> {
+        FixedRecordIter {
+            chunks: self.bytes.chunks_exact(N),
+        }
+    }
+}
+
+pub struct FixedRecordIter<'a, const N: usize> {
+    chunks: core::slice::ChunksExact<'a, u8>,
+}
+
+impl<'a, const N: usize> Iterator for FixedRecordIter<'a, N> {
+    type Item = FixedRecord<'a, N>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        FixedRecord::new(self.chunks.next()?)
+    }
+
+    #[inline(always)]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.chunks.size_hint()
+    }
+}
+
+impl<const N: usize> ExactSizeIterator for FixedRecordIter<'_, N> {}
+
 macro_rules! endian_readers {
     ($($name:ident, $ty:ty, $order:ident);+ $(;)?) => {
         $(
@@ -193,6 +362,21 @@ mod tests {
         assert_eq!(read_u32_be(&bytes, 0), Some(0x0102_0304));
         assert_eq!(read_u64_le(&bytes, 0), Some(0x0807_0605_0403_0201));
         assert_eq!(read_u64_be(&bytes, 1), None);
+    }
+
+    #[test]
+    fn fixed_records_validate_once_and_decode_fields() {
+        let bytes = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let record = FixedRecord::<8>::at(&bytes, 1).unwrap();
+        assert_eq!(record.u16_le::<0>(), 0x0302);
+        assert_eq!(record.u32_be::<2>(), 0x0405_0607);
+        assert_eq!(record.u8::<7>(), 9);
+
+        let table = FixedRecordTable::<4>::new(&bytes, 1, 2).unwrap();
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.iter().map(|r| r.u32_le::<0>()).count(), 2);
+        assert!(FixedRecordTable::<4>::from_bytes(&bytes).is_none());
+        assert!(FixedRecordTable::<0>::from_bytes(&[]).is_none());
     }
 
     #[test]

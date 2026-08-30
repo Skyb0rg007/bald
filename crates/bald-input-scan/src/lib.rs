@@ -4,7 +4,7 @@ use bald_elf::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
 #[cfg(test)]
 use bald_elf::{SHN_XINDEX, SHT_PROGBITS};
 use bald_elf_abi::Sym;
-use bald_elf64_view::Elf64View;
+use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
@@ -193,12 +193,6 @@ fn scan_member_impl<'link>(
     let view = checked_elf64_view(name, data)?;
     let shnum = view.section_count();
     let shstr = view.section_name_table();
-    // Preserve the fixed-array shape in the two hot walks below. The shared
-    // view owns table validation and index arithmetic; direct endian reads
-    // from a `&[u8; 64]` still compile to the same unaligned loads as the
-    // former local parser.
-    let sh_bytes = view.section_table_bytes();
-    let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
 
     // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
     // find the symbol table. The summary is still collected for an LTO
@@ -206,10 +200,9 @@ fn scan_member_impl<'link>(
     // fixpoint like any other member.
     let mut lto = false;
     let mut lto_symtab = None;
-    let mut symtab_shndx = None;
-    for i in 0..shnum {
-        let sh = shdr(i);
-        let name_off = bald_binary_read::read_u32_le(sh, 0).unwrap() as usize;
+    let mut symtab_section = None;
+    for (i, sh) in view.sections().enumerate() {
+        let name_off = sh.name_offset() as usize;
         if name_off >= shstr.len() {
             bail!(
                 "{name}: section {i} name offset {name_off} is outside the section-name string table"
@@ -223,12 +216,10 @@ fn scan_member_impl<'link>(
             && lto_symtab.is_none()
             && (rest.starts_with(b".gnu.lto_.symtab\0") || rest.starts_with(b".gnu.lto_.symtab."))
         {
-            let off = bald_binary_read::read_u64_le(sh, 24).unwrap() as usize;
-            let size = bald_binary_read::read_u64_le(sh, 32).unwrap() as usize;
-            lto_symtab = bald_binary_read::slice(data, off, size);
+            lto_symtab = sh.file_range(data.len()).map(|range| &data[range]);
         }
-        if symtab_shndx.is_none() && bald_binary_read::read_u32_le(sh, 4) == Some(SHT_SYMTAB) {
-            symtab_shndx = Some(i);
+        if symtab_section.is_none() && sh.section_type() == SHT_SYMTAB {
+            symtab_section = Some(sh);
         }
     }
 
@@ -247,68 +238,40 @@ fn scan_member_impl<'link>(
 
     let mut syms: &'link [LazySym<'link>] = &[];
     let mut meta: &'link [GsymMeta] = &[];
-    if let Some(i) = symtab_shndx {
-        let sh = shdr(i);
-        let sym_off = usize::try_from(bald_binary_read::read_u64_le(sh, 24).unwrap())
-            .with_context(|| format!("{name}: symbol table offset is too large"))?;
-        let sym_size = usize::try_from(bald_binary_read::read_u64_le(sh, 32).unwrap())
-            .with_context(|| format!("{name}: symbol table size is too large"))?;
-        let sym_entsize = bald_binary_read::read_u64_le(sh, 56).unwrap();
-        if sym_entsize != std::mem::size_of::<Sym>() as u64 {
-            bail!(
-                "{name}: invalid symbol table entry size {sym_entsize} (expected {})",
-                std::mem::size_of::<Sym>()
-            );
-        }
-        if !sym_size.is_multiple_of(std::mem::size_of::<Sym>()) {
-            bail!("{name}: symbol table is not a whole number of entries");
-        }
-        let sym_count = sym_size / std::mem::size_of::<Sym>();
-        let first_global = bald_binary_read::read_u32_le(sh, 44).unwrap() as usize;
-        if first_global > sym_count {
-            bail!("{name}: symbol table first-global index out of range");
-        }
-        // The whole symbol table must fit in the member, or a malformed
-        // sh_size would drive `reserve` (below) into a multi-terabyte
-        // allocation that aborts the process instead of erroring.
-        let Some(sym_end) = bald_binary_read::array_end(data, sym_off, sym_count, 24) else {
-            bail!("{name}: symbol table out of bounds");
-        };
-        let strtab_idx = bald_binary_read::read_u32_le(sh, 40).unwrap() as usize;
+    if let Some(sh) = symtab_section {
+        // Construction couples the entry-size, divisibility, first-global,
+        // and file-range proofs to the exact records iterated below.
+        let symtab =
+            SymbolTable::parse(data, sh).map_err(|error| anyhow::anyhow!("{name}: {error}"))?;
+        let strtab_idx = sh.link() as usize;
         if strtab_idx >= shnum {
             bail!("{name}: symbol table string-table index out of range");
         }
-        let ssh = shdr(strtab_idx);
-        if bald_binary_read::read_u32_le(ssh, 4) != Some(SHT_STRTAB) {
+        let ssh = view
+            .section(strtab_idx)
+            .with_context(|| format!("{name}: symbol table string-table index out of range"))?;
+        if ssh.section_type() != SHT_STRTAB {
             bail!("{name}: symbol string table is not SHT_STRTAB");
         }
-        let str_off = bald_binary_read::read_u64_le(ssh, 24).unwrap() as usize;
-        let str_size = bald_binary_read::read_u64_le(ssh, 32).unwrap() as usize;
-        let strtab = bald_binary_read::slice(data, str_off, str_size)
+        let strtab = ssh
+            .file_range(data.len())
+            .map(|range| &data[range])
             .with_context(|| format!("{name}: bad strtab"))?;
         validate_elf_string_table(name, strtab, "symbol string table")?;
 
-        // The symbol table is now known to lie within `data`, so slice it once
-        // and read fields out of fixed-size arrays. `chunks_exact(24)` yields
-        // exactly-24-byte slices; the `&[u8; 24]` cast turns every field access
-        // below into a compile-time-checked array index, eliding the per-field
-        // slice bounds checks the byte-at-offset reads incurred. This loop runs
-        // over the globals of every archive member, so the saving compounds.
-        let symtab = &data[sym_off..sym_end];
-        let nglobals = sym_count - first_global;
+        let nglobals = symtab.global_count();
         let sym_slots = arena_slice_uninit::<LazySym<'link>>(storage, nglobals);
         let globals = arena_slice_zeroed::<GsymMeta>(storage, nglobals);
-        for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
-            let e: &[u8; 24] = e.try_into().unwrap();
-            let st_name = bald_binary_read::read_u32_le(e, 0).unwrap();
+        for (gi, symbol) in symtab.globals().enumerate() {
+            let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {
                 bail!(
                     "{name}: global symbol {} name offset {st_name} is outside its string table",
-                    first_global + gi
+                    sh.info() as usize + gi
                 );
             }
-            let st_info = e[4];
-            let st_shndx = bald_binary_read::read_u16_le(e, 6).unwrap();
+            let st_info = symbol.info();
+            let st_shndx = symbol.section_index();
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
@@ -334,9 +297,8 @@ fn scan_member_impl<'link>(
             };
             sym_slots[gi].write(summary);
         }
-        // SAFETY: `chunks_exact(24)` has `sym_count` entries, skipping the
-        // validated `first_global` leaves exactly `nglobals`, and the loop
-        // initialized the correspondingly indexed slot on every iteration.
+        // SAFETY: the validated typed table yields exactly `nglobals` records,
+        // and the loop initialized the correspondingly indexed slot each time.
         syms = unsafe { assume_init_prefix(sym_slots, sym_slots.len()) };
         meta = globals;
     }

@@ -10,8 +10,9 @@
 use std::fmt;
 use std::ops::Range;
 
+use bald_binary_read::{FixedRecord, FixedRecordTable};
 use bald_elf::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_XINDEX, SHT_STRTAB};
-use bald_elf_abi::Shdr;
+use bald_elf_abi::{Shdr, Sym};
 
 const ELF64_HEADER_SIZE: usize = 64;
 const ELF64_SECTION_HEADER_SIZE: usize = std::mem::size_of::<Shdr>();
@@ -75,27 +76,54 @@ impl std::error::Error for Error {}
 /// A fixed-size section header borrowed from a table already proven in-bounds.
 #[derive(Clone, Copy)]
 pub struct SectionHeader<'a> {
-    bytes: &'a [u8; ELF64_SECTION_HEADER_SIZE],
-}
-
-macro_rules! field {
-    ($name:ident, $type:ty, $start:literal, $end:literal) => {
-        #[inline(always)]
-        pub fn $name(self) -> $type {
-            <$type>::from_le_bytes(self.bytes[$start..$end].try_into().unwrap())
-        }
-    };
+    record: FixedRecord<'a, ELF64_SECTION_HEADER_SIZE>,
 }
 
 impl<'a> SectionHeader<'a> {
-    field!(name_offset, u32, 0, 4);
-    field!(section_type, u32, 4, 8);
-    field!(flags, u64, 8, 16);
-    field!(offset, u64, 24, 32);
-    field!(size, u64, 32, 40);
-    field!(link, u32, 40, 44);
-    field!(info, u32, 44, 48);
-    field!(entry_size, u64, 56, 64);
+    #[inline(always)]
+    fn new(record: FixedRecord<'a, ELF64_SECTION_HEADER_SIZE>) -> Self {
+        Self { record }
+    }
+
+    #[inline(always)]
+    pub fn name_offset(self) -> u32 {
+        self.record.u32_le::<0>()
+    }
+
+    #[inline(always)]
+    pub fn section_type(self) -> u32 {
+        self.record.u32_le::<4>()
+    }
+
+    #[inline(always)]
+    pub fn flags(self) -> u64 {
+        self.record.u64_le::<8>()
+    }
+
+    #[inline(always)]
+    pub fn offset(self) -> u64 {
+        self.record.u64_le::<24>()
+    }
+
+    #[inline(always)]
+    pub fn size(self) -> u64 {
+        self.record.u64_le::<32>()
+    }
+
+    #[inline(always)]
+    pub fn link(self) -> u32 {
+        self.record.u32_le::<40>()
+    }
+
+    #[inline(always)]
+    pub fn info(self) -> u32 {
+        self.record.u32_le::<44>()
+    }
+
+    #[inline(always)]
+    pub fn entry_size(self) -> u64 {
+        self.record.u64_le::<56>()
+    }
 
     #[inline]
     pub fn file_range(self, file_len: usize) -> Option<Range<usize>> {
@@ -106,10 +134,112 @@ impl<'a> SectionHeader<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SymbolTableError {
+    OffsetTooLarge,
+    SizeTooLarge,
+    InvalidEntrySize(u64),
+    PartialEntry,
+    FirstGlobalOutOfRange,
+    OutOfBounds,
+}
+
+impl fmt::Display for SymbolTableError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::OffsetTooLarge => f.write_str("symbol table offset is too large"),
+            Self::SizeTooLarge => f.write_str("symbol table size is too large"),
+            Self::InvalidEntrySize(actual) => write!(
+                f,
+                "invalid symbol table entry size {actual} (expected {})",
+                std::mem::size_of::<Sym>()
+            ),
+            Self::PartialEntry => f.write_str("symbol table is not a whole number of entries"),
+            Self::FirstGlobalOutOfRange => {
+                f.write_str("symbol table first-global index out of range")
+            }
+            Self::OutOfBounds => f.write_str("symbol table out of bounds"),
+        }
+    }
+}
+
+impl std::error::Error for SymbolTableError {}
+
+/// One ELF64 symbol borrowed from a validated symbol table.
+#[derive(Clone, Copy)]
+pub struct Symbol<'a> {
+    record: FixedRecord<'a, { std::mem::size_of::<Sym>() }>,
+}
+
+impl Symbol<'_> {
+    #[inline(always)]
+    pub fn name_offset(self) -> u32 {
+        self.record.u32_le::<0>()
+    }
+
+    #[inline(always)]
+    pub fn info(self) -> u8 {
+        self.record.u8::<4>()
+    }
+
+    #[inline(always)]
+    pub fn section_index(self) -> u16 {
+        self.record.u16_le::<6>()
+    }
+}
+
+/// A zero-copy symbol table whose range, entry width, and first-global split
+/// were validated together. Consumers cannot accidentally decode a table
+/// using a check performed against different bytes.
+#[derive(Clone, Copy)]
+pub struct SymbolTable<'a> {
+    records: FixedRecordTable<'a, { std::mem::size_of::<Sym>() }>,
+    first_global: usize,
+}
+
+impl<'a> SymbolTable<'a> {
+    pub fn parse(data: &'a [u8], section: SectionHeader<'_>) -> Result<Self, SymbolTableError> {
+        let offset =
+            usize::try_from(section.offset()).map_err(|_| SymbolTableError::OffsetTooLarge)?;
+        let size = usize::try_from(section.size()).map_err(|_| SymbolTableError::SizeTooLarge)?;
+        let entry_size = section.entry_size();
+        if entry_size != std::mem::size_of::<Sym>() as u64 {
+            return Err(SymbolTableError::InvalidEntrySize(entry_size));
+        }
+        if !size.is_multiple_of(std::mem::size_of::<Sym>()) {
+            return Err(SymbolTableError::PartialEntry);
+        }
+        let count = size / std::mem::size_of::<Sym>();
+        let first_global = section.info() as usize;
+        if first_global > count {
+            return Err(SymbolTableError::FirstGlobalOutOfRange);
+        }
+        let records =
+            FixedRecordTable::new(data, offset, count).ok_or(SymbolTableError::OutOfBounds)?;
+        Ok(Self {
+            records,
+            first_global,
+        })
+    }
+
+    #[inline(always)]
+    pub fn global_count(self) -> usize {
+        self.records.len() - self.first_global
+    }
+
+    #[inline(always)]
+    pub fn globals(self) -> impl ExactSizeIterator<Item = Symbol<'a>> {
+        self.records
+            .iter()
+            .skip(self.first_global)
+            .map(|record| Symbol { record })
+    }
+}
+
 /// A checked ELF64 little-endian header and its section-name table.
 #[derive(Clone, Copy)]
 pub struct Elf64View<'a> {
-    section_headers: &'a [u8],
+    section_headers: FixedRecordTable<'a, ELF64_SECTION_HEADER_SIZE>,
     section_names: &'a [u8],
     section_table_offset: usize,
     object_type: u16,
@@ -119,45 +249,41 @@ pub struct Elf64View<'a> {
 impl<'a> Elf64View<'a> {
     #[inline(always)]
     pub fn parse(data: &'a [u8]) -> Result<Self, Error> {
-        if data.len() < ELF64_HEADER_SIZE {
-            return Err(Error::HeaderTooSmall);
-        }
-        if data[..4] != ELF_MAGIC {
+        let header = FixedRecord::<ELF64_HEADER_SIZE>::at(data, 0).ok_or(Error::HeaderTooSmall)?;
+        if header.bytes()[..4] != ELF_MAGIC {
             return Err(Error::NotElf);
         }
-        if data[4] != ELFCLASS64 {
-            return Err(Error::UnsupportedClass(data[4]));
+        if header.u8::<4>() != ELFCLASS64 {
+            return Err(Error::UnsupportedClass(header.u8::<4>()));
         }
-        if data[5] != ELFDATA2LSB {
-            return Err(Error::UnsupportedEncoding(data[5]));
+        if header.u8::<5>() != ELFDATA2LSB {
+            return Err(Error::UnsupportedEncoding(header.u8::<5>()));
         }
 
-        let shoff = bald_binary_read::read_u64_le(data, 0x28).unwrap();
+        let shoff = header.u64_le::<0x28>();
         let shoff = usize::try_from(shoff).map_err(|_| Error::SectionTableOffsetTooLarge)?;
-        let shentsize = bald_binary_read::read_u16_le(data, 0x3a).unwrap();
+        let shentsize = header.u16_le::<0x3a>();
         if shoff != 0 && shentsize as usize != ELF64_SECTION_HEADER_SIZE {
             return Err(Error::InvalidSectionHeaderSize(shentsize));
         }
 
-        let encoded_count = bald_binary_read::read_u16_le(data, 0x3c).unwrap();
+        let encoded_count = header.u16_le::<0x3c>();
         let section_count = if encoded_count == 0 && shoff != 0 {
-            let first = bald_binary_read::slice(data, shoff, ELF64_SECTION_HEADER_SIZE)
+            let first = FixedRecord::<ELF64_SECTION_HEADER_SIZE>::at(data, shoff)
                 .ok_or(Error::ExtendedSectionCountMissing)?;
-            let count = bald_binary_read::read_u64_le(first, 32).unwrap();
+            let count = first.u64_le::<32>();
             usize::try_from(count).map_err(|_| Error::SectionCountTooLarge)?
         } else {
             encoded_count as usize
         };
-        let section_end =
-            bald_binary_read::array_end(data, shoff, section_count, ELF64_SECTION_HEADER_SIZE)
-                .ok_or(Error::SectionHeadersOutOfBounds)?;
-        let section_headers = &data[shoff..section_end];
+        let section_headers = FixedRecordTable::new(data, shoff, section_count)
+            .ok_or(Error::SectionHeadersOutOfBounds)?;
 
-        let encoded_name_index = bald_binary_read::read_u16_le(data, 0x3e).unwrap();
+        let encoded_name_index = header.u16_le::<0x3e>();
         let section_name_index = if encoded_name_index == SHN_XINDEX {
             section_headers
-                .get(..ELF64_SECTION_HEADER_SIZE)
-                .map(|first| bald_binary_read::read_u32_le(first, 40).unwrap() as usize)
+                .get(0)
+                .map(|first| first.u32_le::<40>() as usize)
                 .unwrap_or(0)
         } else {
             encoded_name_index as usize
@@ -169,12 +295,12 @@ impl<'a> Elf64View<'a> {
             });
         }
 
-        let name_header_offset = section_name_index * ELF64_SECTION_HEADER_SIZE;
-        let name_header: &[u8; ELF64_SECTION_HEADER_SIZE] = section_headers
-            [name_header_offset..name_header_offset + ELF64_SECTION_HEADER_SIZE]
-            .try_into()
-            .unwrap();
-        let name_header = SectionHeader { bytes: name_header };
+        let name_header = SectionHeader::new(section_headers.get(section_name_index).ok_or(
+            Error::SectionNameIndexOutOfBounds {
+                index: section_name_index,
+                count: section_count,
+            },
+        )?);
         if name_header.section_type() != SHT_STRTAB {
             return Err(Error::SectionNameTableNotStringTable(
                 name_header.section_type(),
@@ -192,8 +318,8 @@ impl<'a> Elf64View<'a> {
             section_headers,
             section_names,
             section_table_offset: shoff,
-            object_type: bald_binary_read::read_u16_le(data, 16).unwrap(),
-            machine: bald_binary_read::read_u16_le(data, 18).unwrap(),
+            object_type: header.u16_le::<16>(),
+            machine: header.u16_le::<18>(),
         })
     }
 
@@ -214,7 +340,7 @@ impl<'a> Elf64View<'a> {
 
     #[inline(always)]
     pub fn section_count(self) -> usize {
-        self.section_headers.len() / ELF64_SECTION_HEADER_SIZE
+        self.section_headers.len()
     }
 
     #[inline(always)]
@@ -224,31 +350,17 @@ impl<'a> Elf64View<'a> {
 
     #[inline(always)]
     pub fn section_table_bytes(self) -> &'a [u8] {
-        self.section_headers
+        self.section_headers.bytes()
     }
 
     #[inline(always)]
     pub fn section(self, index: usize) -> Option<SectionHeader<'a>> {
-        if index >= self.section_count() {
-            return None;
-        }
-        Some(self.section_at(index))
+        self.section_headers.get(index).map(SectionHeader::new)
     }
 
-    /// Access a section after the caller has bounded the index against
-    /// `section_count`. Keeping this safe (and retaining a debug assertion)
-    /// centralizes the table arithmetic without charging hot whole-table
-    /// walks for a redundant release-mode bounds branch.
     #[inline(always)]
-    pub fn section_at(self, index: usize) -> SectionHeader<'a> {
-        debug_assert!(index < self.section_count());
-        // The complete table was checked by `parse`; this fixed-width slice
-        // therefore cannot fail or observe a partial header.
-        let offset = index * ELF64_SECTION_HEADER_SIZE;
-        let bytes = self.section_headers[offset..offset + ELF64_SECTION_HEADER_SIZE]
-            .try_into()
-            .unwrap();
-        SectionHeader { bytes }
+    pub fn sections(self) -> impl ExactSizeIterator<Item = SectionHeader<'a>> {
+        self.section_headers.iter().map(SectionHeader::new)
     }
 
     #[inline]

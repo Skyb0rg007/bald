@@ -227,9 +227,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         return None;
     }
     let shnum = view.section_count();
-    let shdr = |i: usize| -> SectionHeader<'_> { view.section_at(i) };
     let sec_range = |i: usize| -> Option<SectionView> {
-        let sh = shdr(i);
+        let sh = view.section(i)?;
         let sh_type = sh.section_type();
         let flags = sh.flags();
         if sh_type == SHT_NOBITS_ {
@@ -256,7 +255,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut symtab_idx = None;
     let mut sym_sizes: Vec<u32> = Vec::new();
     for i in 0..shnum {
-        let sh = shdr(i);
+        let sh = view.section(i)?;
         if sh.section_type() == 2 {
             symtab_idx = Some(SectionId::from_usize_unchecked(i));
             let link = sh.link() as usize;
@@ -280,7 +279,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut rela_for: Vec<Option<SectionId>> = vec![None; shnum];
     let mut rela_target: Vec<Option<SectionId>> = vec![None; shnum];
     for (i, target) in rela_target.iter_mut().enumerate() {
-        let sh = shdr(i);
+        let sh = view.section(i)?;
         if sh.section_type() == SHT_RELA_ {
             let info = sh.info() as usize;
             if info < shnum {
@@ -291,7 +290,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     }
     let mut secs = Vec::with_capacity(shnum);
     for (i, &rela_idx) in rela_for.iter().enumerate() {
-        let sh = shdr(i);
+        let sh = view.section(i)?;
         let section = sec_range(i)?;
         let bytes = &data[section.body.offset..section.body.offset + section.body.len];
         let sechash = if section.body.len == 0 {
@@ -349,7 +348,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut eh = None;
     let mut eh_count = 0;
     for i in 0..shnum {
-        let sh = shdr(i);
+        let sh = view.section(i)?;
         if section_name_or_empty(view, sh) == b".eh_frame" {
             eh_count += 1;
             let section = sec_range(i)?;
