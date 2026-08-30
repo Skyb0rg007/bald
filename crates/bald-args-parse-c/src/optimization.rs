@@ -2,6 +2,7 @@ use super::{
     CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
     bail, check_oformat, fnv1a, note_aux_file, parse_remap_rule, read_remap_file,
 };
+use anyhow::Context as _;
 
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
@@ -44,8 +45,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 None => next(arg)?.to_string(),
             };
             note_aux_file(&mut state.common.aux_files, &path);
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
+            let text =
+                std::fs::read_to_string(&path).with_context(|| format!("cannot read {path}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
             for (n, line) in text.lines().enumerate() {
                 let line = line.trim();

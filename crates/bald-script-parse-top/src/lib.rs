@@ -132,7 +132,7 @@ impl<'a> TopParser for Parser<'a> {
         let Some(load) = self.load else {
             return Err(format!("INCLUDE \"{path}\" is not supported here"));
         };
-        let text = load(path)?;
+        let text = load(path).map_err(|error| error.to_string())?;
         let mut sub = Parser {
             src: text.as_bytes(),
             pos: 0,

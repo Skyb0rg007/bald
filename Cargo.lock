@@ -175,6 +175,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-values",
+ "bald-error",
  "bald-script",
  "bald-script-sections",
  "bald-script-types",
@@ -2959,6 +2960,7 @@ dependencies = [
 name = "bald-script-parse-top"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "bald-script-expr",
  "bald-script-parse-expr",
  "bald-script-parse-state",
@@ -2980,6 +2982,7 @@ dependencies = [
 name = "bald-script-types"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "bald-script-sections",
 ]
 
@@ -3015,6 +3018,7 @@ dependencies = [
 name = "bald-version-script"
 version = "0.1.0"
 dependencies = [
+ "bald-error",
  "cpp_demangle",
  "rustc-hash",
 ]

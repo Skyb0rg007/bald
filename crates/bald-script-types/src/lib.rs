@@ -17,7 +17,7 @@ pub struct NoCrossRefs {
 }
 
 /// Callback used to load a file named by an `INCLUDE` command.
-pub type IncludeLoader<'a> = dyn Fn(&str) -> Result<String, String> + 'a;
+pub type IncludeLoader<'a> = dyn Fn(&str) -> bald_error::Result<String> + 'a;
 
 /// A parsed linker script.
 #[derive(Debug, Default)]

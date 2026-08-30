@@ -4,5 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 cpp_demangle.workspace = true

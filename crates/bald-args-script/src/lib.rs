@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_values::{fnv1a, parse_remap_rule};
+use bald_error::{ErrorKind, ResultExt as _};
 
 /// Record a non-object file opened while parsing this command line.
 pub fn note_aux_file(aux_files: &mut Vec<PathBuf>, path: impl Into<PathBuf>) {
@@ -39,8 +40,7 @@ pub fn read_remap_file(
     aux_hash: &mut u64,
 ) -> Result<()> {
     note_aux_file(aux_files, path);
-    let text =
-        std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
+    let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
@@ -130,7 +130,7 @@ pub fn load_linker_script(
 ) -> Result<ScriptInputs> {
     note_aux_file(state.aux_files, path);
     let text = std::fs::read_to_string(path)
-        .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
+        .with_context(|| format!("cannot read linker script {path}"))?;
     // Like a version script: the null-link fast path must re-link when the
     // script's CONTENT changes, not only when its name does.
     *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
@@ -144,7 +144,7 @@ pub fn load_linker_script(
     let dirs = state.lib_dirs.clone();
     let included = std::cell::RefCell::new(Vec::<u64>::new());
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
-    let load = |name: &str| -> std::result::Result<String, String> {
+    let load = |name: &str| -> bald_error::Result<String> {
         let direct = dir.join(name);
         let found = if direct.exists() {
             direct
@@ -156,7 +156,8 @@ pub fn load_linker_script(
         };
         included_files.borrow_mut().push(found.clone());
         let text = std::fs::read_to_string(&found)
-            .map_err(|e| format!("cannot read INCLUDEd script {}: {e}", found.display()))?;
+            .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
+            .with_kind(ErrorKind::Environment)?;
         included.borrow_mut().push(fnv1a(text.as_bytes()));
         Ok(text)
     };
@@ -195,7 +196,7 @@ pub fn load_linker_script(
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
         bald_version_script::VersionScript::parse(&text)
-            .map_err(|e| anyhow::anyhow!("{path}: VERSION: {e}"))?;
+            .with_context(|| format!("{path}: VERSION"))?;
         state.version_text.push(text);
     }
     if let Some(file) = script.startup {
@@ -257,13 +258,13 @@ pub fn load_version_script(
 ) -> Result<()> {
     note_aux_file(aux_files, path);
     let text = std::fs::read_to_string(path)
-        .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
+        .with_context(|| format!("cannot read version script {path}"))?;
     // Fold the script's CONTENT into the aux hash: the null-link fast path
     // must re-link when the script changes even if the command line didn't.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     // Parsed here only to report the error against the file it came from;
     // the accumulated text is parsed as one script below.
-    bald_version_script::VersionScript::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    bald_version_script::VersionScript::parse(&text).with_context(|| path.to_string())?;
     text_out.push(text);
     Ok(())
 }
@@ -276,12 +277,12 @@ pub fn load_dynamic_list(
 ) -> Result<()> {
     note_aux_file(aux_files, path);
     let text = std::fs::read_to_string(path)
-        .map_err(|e| anyhow::anyhow!("cannot read dynamic list {path}: {e}"))?;
+        .with_context(|| format!("cannot read dynamic list {path}"))?;
     // Same reasoning as a version script: the null-link fast path has to
     // re-link when the file's content changes, not only its name.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    let patterns = bald_version_script::DynamicList::parse_file(&text)
-        .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    let patterns =
+        bald_version_script::DynamicList::parse_file(&text).with_context(|| path.to_string())?;
     let list = list.get_or_insert_with(Default::default);
     for pattern in patterns {
         list.add(pattern);

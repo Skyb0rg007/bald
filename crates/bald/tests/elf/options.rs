@@ -44,6 +44,22 @@ fn cli_errors_expose_stable_categories() {
         "environment",
     );
 
+    let missing_version = t.path("missing.version");
+    category(
+        &run(&[
+            std::ffi::OsStr::new("--version-script"),
+            missing_version.as_os_str(),
+        ]),
+        "environment",
+    );
+
+    let script = t.path("script.ld");
+    std::fs::write(&script, "INCLUDE missing.inc\n").unwrap();
+    category(
+        &run(&[std::ffi::OsStr::new("-T"), script.as_os_str()]),
+        "environment",
+    );
+
     category(
         &run(&[
             std::ffi::OsStr::new("--pdb=side.pdb"),
@@ -61,6 +77,16 @@ fn cli_errors_expose_stable_categories() {
             malformed.as_os_str(),
             std::ffi::OsStr::new("-o"),
             output.as_os_str(),
+        ]),
+        "malformed-input",
+    );
+
+    let malformed_version = t.path("malformed.version");
+    std::fs::write(&malformed_version, "VERSION { global:").unwrap();
+    category(
+        &run(&[
+            std::ffi::OsStr::new("--version-script"),
+            malformed_version.as_os_str(),
         ]),
         "malformed-input",
     );

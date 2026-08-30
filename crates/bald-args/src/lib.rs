@@ -4,7 +4,7 @@
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -251,7 +251,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
             bald_version_script::VersionScript::parse(&state.elf_dynamic.version_text.join("\n"))
-                .map_err(|error| anyhow::anyhow!("version script: {error}"))?,
+                .context("version script")?,
         );
     }
     if state.input.inputs.is_empty() {

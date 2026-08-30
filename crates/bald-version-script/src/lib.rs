@@ -94,7 +94,7 @@ impl DynamicList {
     /// Parse a dynamic-list file. The grammar is a version script's without
     /// version nodes — `{ name; name; };` — and an unlabelled body defaults to
     /// `global:`, so the version-script parser reads one as it stands.
-    pub fn parse_file(text: &str) -> Result<Vec<Pattern>, String> {
+    pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
         let script = VersionScript::parse(text)?;
         Ok(script
             .nodes
@@ -195,7 +195,13 @@ impl VersionScript {
         self.exact_global.keys().map(|k| k.as_slice())
     }
 
-    pub fn parse(text: &str) -> Result<VersionScript, String> {
+    pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
+        Self::parse_inner(text).map_err(|message| {
+            bald_error::Error::message(bald_error::ErrorKind::MalformedInput, message)
+        })
+    }
+
+    fn parse_inner(text: &str) -> Result<VersionScript, String> {
         let toks = tokenize(text);
         let mut p = Parser {
             toks: &toks,
