@@ -146,7 +146,10 @@ its IAT slot.
   in ~3-12 ms (see incremental relinking below). Release builds use the committed PGO profile
   (`scripts/build-pgo.sh`; trained on the benchmark suite): another
   ~13% fewer instructions on small static links and ~2% on the largest,
-  with wall-clock minimums improved on every workload. Resolution, layout, gc, symbol-table and
+  with wall-clock minimums improved on every workload. The profile carries a
+  release-source and Rust-toolchain key; the build refuses stale counters and
+  directs source changes through the measured `pgo-select.sh` retraining path.
+  Resolution, layout, gc, symbol-table and
   build-id work are all rayon-parallel; `--stats` prints per-phase wall
   times. ELF links select their pool automatically from the cheap
   pre-expansion workload shape: small byte-light links stay at four workers,

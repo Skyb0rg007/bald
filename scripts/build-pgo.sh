@@ -2,13 +2,36 @@
 # Release build with the committed PGO profile (see BENCHMARKS.md round 52:
 # -13% instructions on small static links, -1.6% on the mold self-link,
 # wall-clock minimums improved on every workload at 1 and 4 threads).
-# The profile degrades gracefully as code evolves (rustc uses what still
-# matches and warns about the rest); regenerate with pgo-train.sh.
+# A profile is valid only for the source and toolchain recorded beside it.
+# Refuse stale counters: LLVM's partial fallback has caused double-digit
+# instruction regressions after otherwise small control-flow changes.
 set -e
 cd "$(dirname "$0")/.."
 PROFILE="$PWD/pgo/bald.profdata"
+SOURCE_KEY_FILE="$PWD/pgo/bald.source-key"
 STAMP=target/release/bald.pgo-stamp
 PROFILE_HASH=$(sha256sum "$PROFILE" | awk '{print $1}')
+
+ALLOW_STALE=0
+case ${1:-} in
+    --allow-stale-profile) ALLOW_STALE=1; shift ;;
+    -h|--help)
+        echo "usage: scripts/build-pgo.sh [--allow-stale-profile] [cargo build arguments...]"
+        exit 0
+        ;;
+esac
+CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
+TRAINED_SOURCE_KEY=$(cat "$SOURCE_KEY_FILE" 2>/dev/null || true)
+if [ "$CURRENT_SOURCE_KEY" != "$TRAINED_SOURCE_KEY" ]; then
+    echo "build-pgo: PGO profile is stale for this source/toolchain" >&2
+    echo "  trained: ${TRAINED_SOURCE_KEY:-<missing>}" >&2
+    echo "  current: $CURRENT_SOURCE_KEY" >&2
+    if [ "$ALLOW_STALE" != 1 ]; then
+        echo "retrain with scripts/pgo-select.sh, or use --allow-stale-profile only for an explicit comparison" >&2
+        exit 1
+    fi
+    echo "build-pgo: WARNING: explicitly building with stale counters" >&2
+fi
 # Artifact identity must not depend on a caller's Cargo profile overrides or
 # encoded rustflags (which take precedence over RUSTFLAGS below).
 for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do

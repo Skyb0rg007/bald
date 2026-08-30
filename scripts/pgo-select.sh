@@ -31,22 +31,59 @@ cd "$(dirname "$0")/.."
 
 CONTROL=${1:?usage: pgo-select.sh <control-binary> [candidates]}
 CANDIDATES=${2:-3}
+case $CANDIDATES in
+    ''|*[!0-9]*|0) echo "pgo-select: candidates must be a positive integer" >&2; exit 2 ;;
+esac
 CORPUS='scripts/pgo-corpus.sh "$PWD/target-pgo/release/bald"'
 WORK=$(mktemp -d)
 INCUMBENT="$WORK/incumbent.profdata"
+INCUMBENT_KEY="$WORK/incumbent.source-key"
 cp pgo/bald.profdata "$INCUMBENT"
+cp pgo/bald.source-key "$INCUMBENT_KEY"
+CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
+INCUMBENT_FRESH=0
+[ "$(cat "$INCUMBENT_KEY")" = "$CURRENT_SOURCE_KEY" ] && INCUMBENT_FRESH=1
+
+install_profile() {
+    cp "$1" pgo/bald.profdata
+    cp "$2" pgo/bald.source-key
+}
+
+SUCCESS=0
+cleanup() {
+    if [ "$SUCCESS" != 1 ]; then
+        install_profile "$INCUMBENT" "$INCUMBENT_KEY"
+    fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 # Worst per-row delta, as a percentage, for the profile currently in place.
 score() {
-    ./scripts/build-pgo.sh >/dev/null 2>&1
-    ./scripts/perf-gate.sh "$CONTROL" 2>&1 | awk '
+    REPORT=$(mktemp "$WORK/score.XXXXXX")
+    ./scripts/build-pgo.sh --allow-stale-profile >/dev/null 2>&1
+    ./scripts/perf-gate.sh "$CONTROL" >"$REPORT" 2>&1 || true
+    if ! grep -Eq '^perf-gate: (OK|FAILED)$' "$REPORT"; then
+        echo "pgo-select: performance gate did not complete" >&2
+        cat "$REPORT" >&2
+        return 1
+    fi
+    awk '
         /^[a-z0-9]+ +[0-9]+ +[0-9]+ +[-+]/ {
+            rows++
             delta = $4
             gsub(/[+%]/, "", delta)
             if (delta + 0 > worst + 0) worst = delta
         }
-        END { print worst + 0 }
-    '
+        END {
+            if (rows != 7) {
+                print "pgo-select: expected 7 performance rows, got " rows > "/dev/stderr"
+                exit 1
+            }
+            print worst + 0
+        }
+    ' "$REPORT"
 }
 
 printf 'incumbent  '
@@ -59,11 +96,13 @@ echo "worst row ${INCUMBENT_SCORE}%"
 # both kept a 0.65% draw over a 0.47% one on this script's second use.
 BEST=""
 BEST_PROFILE=""
+BEST_KEY=""
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
-    cp "$INCUMBENT" pgo/bald.profdata
+    install_profile "$INCUMBENT" "$INCUMBENT_KEY"
     ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
     cp pgo/bald.profdata "$WORK/candidate-$i.profdata"
+    cp pgo/bald.source-key "$WORK/candidate-$i.source-key"
     printf 'candidate %s  ' "$i"
     THIS=$(score)
     echo "worst row ${THIS}%"
@@ -71,6 +110,7 @@ while [ "$i" -le "$CANDIDATES" ]; do
         || [ "$(awk -v a="$THIS" -v b="$BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; then
         BEST=$THIS
         BEST_PROFILE="$WORK/candidate-$i.profdata"
+        BEST_KEY="$WORK/candidate-$i.source-key"
     fi
     i=$((i + 1))
 done
@@ -78,17 +118,21 @@ done
 # Displace the incumbent only on a margin. An early use returned 1.29% against
 # an incumbent 1.30%: switching profiles for a hundredth of a point is churn
 # dressed as a decision, and well inside the spread between two draws.
-if [ "$(awk -v a="$BEST" -v b="$INCUMBENT_SCORE" 'BEGIN { print (b - a >= 0.25) ? "yes" : "no" }')" != yes ]; then
+if [ "$INCUMBENT_FRESH" = 1 ] \
+    && [ "$(awk -v a="$BEST" -v b="$INCUMBENT_SCORE" 'BEGIN { print (b - a >= 0.25) ? "yes" : "no" }')" != yes ]; then
     BEST=$INCUMBENT_SCORE
     BEST_PROFILE=$INCUMBENT
+    BEST_KEY=$INCUMBENT_KEY
 fi
 
-cp "$BEST_PROFILE" pgo/bald.profdata
+install_profile "$BEST_PROFILE" "$BEST_KEY"
 ./scripts/build-pgo.sh >/dev/null 2>&1
 case "$BEST_PROFILE" in
     "$INCUMBENT") echo "kept the incumbent profile (worst row ${BEST}%)" ;;
     *) echo "adopted $(basename "$BEST_PROFILE") (worst row ${BEST}%)" ;;
 esac
 echo "profile $(sha256sum pgo/bald.profdata | cut -d' ' -f1)"
+echo "source  $(cat pgo/bald.source-key)"
 echo "binary  $(sha256sum target/release/bald | cut -d' ' -f1)"
-rm -rf "$WORK"
+SUCCESS=1
+trap - HUP INT TERM

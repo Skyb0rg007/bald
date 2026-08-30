@@ -22,6 +22,7 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 cd "$(dirname "$0")/.."
+SOURCE_KEY_BEFORE=$(./scripts/pgo-source-key.py)
 PGO_TMPROOT=${BALD_PGO_TMPDIR:-}
 if [ -z "$PGO_TMPROOT" ]; then
     # Instrumented links retain one raw profile per forked process until the
@@ -37,7 +38,15 @@ if [ -z "$PGO_TMPROOT" ]; then
     fi
 fi
 PROF=$(mktemp -d "$PGO_TMPROOT/bald-pgo-prof.XXXXXX")
-trap 'rm -rf "$PROF"' EXIT HUP INT TERM
+PROFILE_STAGE=""
+KEY_STAGE=""
+cleanup() {
+    rm -rf "$PROF"
+    [ -z "$PROFILE_STAGE" ] || rm -f "$PROFILE_STAGE"
+    [ -z "$KEY_STAGE" ] || rm -f "$KEY_STAGE"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
     case "$name" in
         CARGO_BUILD_*|CARGO_PROFILE_*) unset "$name" ;;
@@ -57,7 +66,30 @@ for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/%p-%m.profraw" sh -c "$cmd"; done
 # profiles emitted by stable (LLVM 21). Ask rustc where it lives instead.
 PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
 [ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
-"$PROFDATA" merge -o pgo/bald.profdata "$PROF"/*.profraw
-rm -rf "$PROF"
+"$PROFDATA" merge -o "$PROF/bald.profdata" "$PROF"/*.profraw
+
+# Do not label a mixed-source training run as valid. The old profile remains
+# untouched if an editor or another process changes a release input while the
+# instrumented corpus is running.
+SOURCE_KEY_AFTER=$(./scripts/pgo-source-key.py)
+if [ "$SOURCE_KEY_BEFORE" != "$SOURCE_KEY_AFTER" ]; then
+    echo "pgo-train: release inputs changed during training; profile not installed" >&2
+    echo "  before: $SOURCE_KEY_BEFORE" >&2
+    echo "  after:  $SOURCE_KEY_AFTER" >&2
+    exit 1
+fi
+
+PROFILE_STAGE="pgo/.bald.profdata.$$.tmp"
+KEY_STAGE="pgo/.bald.source-key.$$.tmp"
+cp "$PROF/bald.profdata" "$PROFILE_STAGE"
+printf '%s\n' "$SOURCE_KEY_AFTER" > "$KEY_STAGE"
+# Profile first is the safe ordering: a concurrent build seeing the previous
+# key either rejects the new profile or knows both profiles match the source.
+mv "$PROFILE_STAGE" pgo/bald.profdata
+PROFILE_STAGE=""
+mv "$KEY_STAGE" pgo/bald.source-key
+KEY_STAGE=""
+cleanup
 trap - EXIT HUP INT TERM
 echo "wrote pgo/bald.profdata"
+echo "source $SOURCE_KEY_AFTER"
