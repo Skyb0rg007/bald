@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
+use std::path::Path;
 
 use bald_args_common::{Input, InputKind};
 #[cfg(test)]
@@ -33,62 +34,22 @@ use bald_lto::{
     LDPR_RESOLVED_IR, LDPR_UNDEF, LtoPlugin, PluginSym,
 };
 
-struct TemporaryFile(std::path::PathBuf);
-
-impl TemporaryFile {
-    fn create(path: &std::path::Path) -> std::io::Result<Self> {
-        std::fs::write(path, b"")?;
-        Ok(Self(path.to_owned()))
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TemporaryFile {
-    fn drop(&mut self) {
-        let _cleanup_result = std::fs::remove_file(&self.0);
-    }
-}
-
-struct TemporaryDirectory(std::path::PathBuf);
-
-impl TemporaryDirectory {
-    fn create(path: &std::path::Path) -> std::io::Result<Self> {
-        std::fs::create_dir_all(path)?;
-        Ok(Self(path.to_owned()))
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TemporaryDirectory {
-    fn drop(&mut self) {
-        let _cleanup_result = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Candidate GCC plugin locations when the driver didn't pass -plugin.
+/// Ask the installed compiler for its matching plugin when the driver didn't
+/// pass `-plugin`. This avoids baking a host architecture, multiarch tuple, or
+/// GCC installation layout into the linker.
 fn default_plugin() -> Option<String> {
-    for base in [
-        "/usr/libexec/gcc/x86_64-linux-gnu",
-        "/usr/lib/gcc/x86_64-linux-gnu",
-    ] {
-        if let Ok(rd) = std::fs::read_dir(base) {
-            let mut versions: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-            versions.sort();
-            for v in versions.into_iter().rev() {
-                let p = v.join("liblto_plugin.so");
-                if p.exists() {
-                    return Some(p.display().to_string());
-                }
-            }
+    ["gcc", "cc"].into_iter().find_map(|driver| {
+        let output = std::process::Command::new(driver)
+            .arg("-print-file-name=liblto_plugin.so")
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
         }
-    }
-    None
+        let reported = std::str::from_utf8(&output.stdout).ok()?.trim();
+        let path = Path::new(reported);
+        path.is_file().then(|| reported.to_owned())
+    })
 }
 
 /// Run LTO over the expanded inputs. Returns the rewritten input list and,
@@ -194,7 +155,7 @@ fn select_archive_ir<'link>(
 struct PluginSetup<'link> {
     plugin: LtoPlugin<'link>,
     gcc: bool,
-    resolution_file: Option<TemporaryFile>,
+    resolution_file: Option<tempfile::NamedTempFile>,
     gcc_wrapper: Option<GccLtoWrapper>,
 }
 
@@ -248,13 +209,11 @@ fn load_plugin<'link>(
             .iter()
             .any(|option| option.starts_with("-fresolution="));
         if !have_resolution {
-            let path = std::env::temp_dir().join(format!("bald-lto-{}.res", std::process::id()));
-            let file = TemporaryFile::create(&path).with_context(|| {
-                format!(
-                    "cannot create GCC LTO resolution control file {}",
-                    path.display()
-                )
-            })?;
+            let file = tempfile::Builder::new()
+                .prefix("bald-lto-")
+                .suffix(".res")
+                .tempfile()
+                .context("cannot create GCC LTO resolution control file")?;
             options.push(format!("-fresolution={}", file.path().display()));
             resolution_file = Some(file);
         }
@@ -368,7 +327,7 @@ struct ClaimedInputs<'link, 'names> {
     regular_definitions: FxHashSet<&'names [u8]>,
     dynamic_definitions: FxHashSet<&'names [u8]>,
     regular_references: FxHashSet<&'names [u8]>,
-    temporary_directory: Option<TemporaryDirectory>,
+    temporary_directory: Option<tempfile::TempDir>,
 }
 
 fn build_resolutions(
@@ -481,8 +440,6 @@ fn claim_inputs<'link: 'names, 'names>(
     symbol_options: SymbolOptions<'names>,
     lto_count: usize,
 ) -> Result<ClaimedInputs<'link, 'names>> {
-    let temporary_directory_path =
-        std::env::temp_dir().join(format!("bald-lto-in-{}", std::process::id()));
     let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
         if std::path::Path::new(name).is_file() {
@@ -490,12 +447,10 @@ fn claim_inputs<'link: 'names, 'names>(
         }
         if temporary_directory.is_none() {
             temporary_directory = Some(
-                TemporaryDirectory::create(&temporary_directory_path).with_context(|| {
-                    format!(
-                        "cannot create LTO temporary directory {}",
-                        temporary_directory_path.display()
-                    )
-                })?,
+                tempfile::Builder::new()
+                    .prefix("bald-lto-in-")
+                    .tempdir()
+                    .context("cannot create LTO temporary directory")?,
             );
         }
         let path = temporary_directory
@@ -789,33 +744,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn temporary_resources_report_creation_errors_and_clean_up_on_drop() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "bald-link-lto-resource-test-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&root).unwrap();
-
-        assert!(TemporaryFile::create(&root.join("missing/control")).is_err());
-
-        let file_path = root.join("control");
+    fn temporary_resources_are_unique_and_clean_up_on_drop() {
+        let root = tempfile::tempdir().unwrap();
+        let first_path;
         {
-            let _file = TemporaryFile::create(&file_path).unwrap();
-            assert!(file_path.is_file());
+            let file = tempfile::Builder::new()
+                .prefix("control-")
+                .tempfile_in(root.path())
+                .unwrap();
+            first_path = file.path().to_owned();
+            assert!(first_path.is_file());
         }
-        assert!(!file_path.exists());
+        assert!(!first_path.exists());
 
-        let directory_path = root.join("objects");
+        let directory_path;
         {
-            let directory = TemporaryDirectory::create(&directory_path).unwrap();
+            let directory = tempfile::Builder::new()
+                .prefix("objects-")
+                .tempdir_in(root.path())
+                .unwrap();
+            directory_path = directory.path().to_owned();
             std::fs::write(directory.path().join("member.o"), b"object").unwrap();
         }
         assert!(!directory_path.exists());
-        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn compiler_reported_default_plugin_exists() {
+        if let Some(plugin) = default_plugin() {
+            assert!(Path::new(&plugin).is_file());
+        }
     }
 
     fn ltrans_shape_elf(second_payload: bool) -> Vec<u8> {

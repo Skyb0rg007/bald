@@ -1658,6 +1658,7 @@ dependencies = [
  "bald-version-script",
  "rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
