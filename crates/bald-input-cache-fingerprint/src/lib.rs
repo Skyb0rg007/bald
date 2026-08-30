@@ -52,6 +52,15 @@ pub fn win_range(off: usize, len: usize) -> (usize, usize) {
 const SHT_RELA_: u32 = 4;
 const SHT_NOBITS_: u32 = 8;
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FileSpan {
+    pub offset: usize,
+    pub len: usize,
+}
+
+const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<FileSpan>()];
+
 /// Per-section eligibility for content drift. Ineligible kinds either feed
 /// link decisions bytewise (symtab, strtab, relas, groups, notes, merge
 /// fragments, eh_frame) or are transformed on copy (compressed).
@@ -75,11 +84,10 @@ pub struct SecFp {
     pub eligible: bool,
     /// True iff the layout pads this section to its incremental slot.
     pub pad: bool,
-    /// File range of the section's bytes (0,0 for NOBITS/empty).
-    pub off: usize,
-    pub size: usize,
+    /// File range of the section's bytes (zero-length for NOBITS/empty).
+    pub body: FileSpan,
     /// File range of the section's SHT_RELA table, if any.
-    pub rela: Option<(usize, usize)>,
+    pub rela: Option<FileSpan>,
 }
 
 /// One FDE record's boundaries in an input .eh_frame section.
@@ -102,12 +110,20 @@ pub struct EhFp {
     pub fdes: Vec<FdeRec>,
 }
 
+#[repr(C)]
+pub struct EhRecords {
+    pub struct_hash: u64,
+    pub fdes: Vec<FdeRec>,
+}
+
+const _: [(); std::mem::size_of::<(u64, Vec<FdeRec>)>()] = [(); std::mem::size_of::<EhRecords>()];
+
 /// Minimal .eh_frame walk: record boundaries and kinds only. The output's
 /// FDE bytes are the input's verbatim except the CIE-pointer field and
 /// relocated fields, so the patcher never needs to interpret DWARF —
 /// anything surprising returns None and the section is treated as opaque
 /// (drift -> full link).
-pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
+pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
     let mut h = 0xCBF2_9CE4_8422_2325u64;
     let mut fdes = Vec::new();
     for entry in bald_eh_frame_read::records(sec) {
@@ -133,7 +149,10 @@ pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
             });
         }
     }
-    Some((h, fdes))
+    Some(EhRecords {
+        struct_hash: h,
+        fdes,
+    })
 }
 
 pub struct Fingerprint {
@@ -173,6 +192,16 @@ fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
+#[repr(C)]
+struct SectionView {
+    sh_type: u32,
+    flags: u64,
+    body: FileSpan,
+}
+
+const _: [(); std::mem::size_of::<(u32, u64, usize, usize)>()] =
+    [(); std::mem::size_of::<SectionView>()];
+
 /// Raw shdr walk (no ObjectFile): offsets per the ELF64 layout. Returns
 /// None on anything malformed or non-ET_REL, or on riscv (whose relaxation
 /// deletes bytes and breaks the fixed-slot patch model). The cached
@@ -203,20 +232,28 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         return None;
     }
     let shdr = |i: usize| -> &[u8] { &data[shoff + i * 64..shoff + i * 64 + 64] };
-    let sec_range = |i: usize| -> Option<(u32, u64, usize, usize)> {
+    let sec_range = |i: usize| -> Option<SectionView> {
         let sh = shdr(i);
         let sh_type = rd_u32(sh, 4)?;
-        let sh_flags = rd_u64(sh, 8)?;
-        let off = usize::try_from(rd_u64(sh, 24)?).ok()?;
-        let size = usize::try_from(rd_u64(sh, 32)?).ok()?;
+        let flags = rd_u64(sh, 8)?;
+        let offset = usize::try_from(rd_u64(sh, 24)?).ok()?;
+        let len = usize::try_from(rd_u64(sh, 32)?).ok()?;
         if sh_type == SHT_NOBITS_ {
-            return Some((sh_type, sh_flags, 0, 0));
+            return Some(SectionView {
+                sh_type,
+                flags,
+                body: FileSpan { offset: 0, len: 0 },
+            });
         }
-        bald_binary_read::range_end(data, off, size)?;
-        Some((sh_type, sh_flags, off, size))
+        bald_binary_read::range_end(data, offset, len)?;
+        Some(SectionView {
+            sh_type,
+            flags,
+            body: FileSpan { offset, len },
+        })
     };
-    let (_, _, str_off, str_size) = sec_range(shstrndx)?;
-    let shstrtab = &data[str_off..str_off + str_size];
+    let shstrtab_span = sec_range(shstrndx)?.body;
+    let shstrtab = &data[shstrtab_span.offset..shstrtab_span.offset + shstrtab_span.len];
     let sec_name = |sh: &[u8]| -> &[u8] {
         let name_off = rd_u32(sh, 0).unwrap() as usize;
         let rest = shstrtab.get(name_off..).unwrap_or(b"");
@@ -234,12 +271,12 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             symtab_idx = Some(SectionId::from_usize_unchecked(i));
             let link = rd_u32(sh, 40)? as usize;
             if link < shnum {
-                let (_, _, o, n) = sec_range(link)?;
-                strtab_hash = probe_hash(&data[o..o + n]);
+                let span = sec_range(link)?.body;
+                strtab_hash = probe_hash(&data[span.offset..span.offset + span.len]);
             }
-            let (_, _, o, n) = sec_range(i)?;
+            let span = sec_range(i)?.body;
             let mut h = 0xCBF2_9CE4_8422_2325u64;
-            for e in data[o..o + n].chunks_exact(24) {
+            for e in data[span.offset..span.offset + span.len].chunks_exact(24) {
                 h = fnv1a_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
                 sym_sizes.push(size.min(u32::MAX as u64) as u32);
@@ -265,16 +302,21 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut secs = Vec::with_capacity(shnum);
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = shdr(i);
-        let (sh_type, sh_flags, off, size) = sec_range(i)?;
-        let bytes = &data[off..off + size];
-        let sechash = if size == 0 { 0 } else { probe_hash(bytes) };
+        let section = sec_range(i)?;
+        let bytes = &data[section.body.offset..section.body.offset + section.body.len];
+        let sechash = if section.body.len == 0 {
+            0
+        } else {
+            probe_hash(bytes)
+        };
         let mut rela = None;
-        let winhash = if let Some(rela_idx) = rela_idx.filter(|_| size > 0) {
-            let (_, _, ro, rn) = sec_range(rela_idx.index())?;
-            rela = Some((ro, rn));
+        let winhash = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
+            let rela_span = sec_range(rela_idx.index())?.body;
+            rela = Some(rela_span);
             let mut h = 0xCBF2_9CE4_8422_2325u64;
-            for o in sorted_rela_offsets(&data[ro..ro + rn])? {
-                let (lo, hi) = win_range(o, size);
+            for o in sorted_rela_offsets(&data[rela_span.offset..rela_span.offset + rela_span.len])?
+            {
+                let (lo, hi) = win_range(o, section.body.len);
                 h = fnv1a_bytes(h ^ (o as u64), &bytes[lo..hi]);
             }
             h
@@ -284,16 +326,17 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         secs.push(SecFp {
             sechash,
             winhash,
-            eligible: drift_eligible(sh_type, sh_flags, sec_name(sh)),
+            eligible: drift_eligible(section.sh_type, section.flags, sec_name(sh)),
             // Mirrors the layout's incremental_pad_eligible exactly: the out
             // name starts with ".text" iff the input name does (output_name
             // either collapses ".text.*" to ".text" or keeps the input name
             // verbatim), so this input-side predicate identifies precisely
             // the sections the layout padded to a slot. Size drift is only
             // sound where that slack actually exists.
-            pad: sh_type == 1 && sh_flags & 4 != 0 && sec_name(sh).starts_with(b".text"),
-            off,
-            size,
+            pad: section.sh_type == 1
+                && section.flags & 4 != 0
+                && sec_name(sh).starts_with(b".text"),
+            body: section.body,
             rela,
         });
     }
@@ -316,15 +359,17 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         let sh = shdr(i);
         if sec_name(sh) == b".eh_frame" {
             eh_count += 1;
-            let (sh_type, _, off, size) = sec_range(i)?;
-            if sh_type != 1 || size == 0 {
+            let section = sec_range(i)?;
+            if section.sh_type != 1 || section.body.len == 0 {
                 continue;
             }
-            if let Some((struct_hash, fdes)) = eh_records(&data[off..off + size]) {
+            if let Some(records) =
+                eh_records(&data[section.body.offset..section.body.offset + section.body.len])
+            {
                 eh = Some(EhFp {
                     shndx: SectionId::from_usize_unchecked(i),
-                    struct_hash,
-                    fdes,
+                    struct_hash: records.struct_hash,
+                    fdes: records.fdes,
                 });
             }
         }
@@ -359,13 +404,13 @@ pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> Option<usize> {
         return Some(0);
     }
     let mut total = 0usize;
-    for (_, len) in fp
+    for span in fp
         .secs
         .iter()
         .filter_map(|section| section.rela.filter(|_| section.eligible))
     {
-        u32::try_from(len).ok()?;
-        total = total.checked_add(len.checked_next_multiple_of(8)?)?;
+        u32::try_from(span.len).ok()?;
+        total = total.checked_add(span.len.checked_next_multiple_of(8)?)?;
     }
     Some(total)
 }
@@ -393,7 +438,7 @@ pub fn patch_blob_len(
     if fp
         .secs
         .iter()
-        .any(|section| u32::try_from(section.size).is_err())
+        .any(|section| u32::try_from(section.body.len).is_err())
     {
         return None;
     }
@@ -487,7 +532,7 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
     }
     off += nsec.next_multiple_of(8);
     for s in &fp.secs {
-        buf[off..off + 4].copy_from_slice(&(s.size as u32).to_le_bytes());
+        buf[off..off + 4].copy_from_slice(&(s.body.len as u32).to_le_bytes());
         off += 4;
     }
     off = off.next_multiple_of(8);
@@ -539,11 +584,12 @@ pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
     off = off.next_multiple_of(8);
     for (i, s) in fp.secs.iter().enumerate() {
         let (ro, rl) = match (incremental && s.eligible, s.rela) {
-            (true, Some((src, len))) => {
-                buf[off..off + len].copy_from_slice(&data[src..src + len]);
+            (true, Some(span)) => {
+                buf[off..off + span.len]
+                    .copy_from_slice(&data[span.offset..span.offset + span.len]);
                 let here = off;
-                off += len.next_multiple_of(8);
-                (here as u32, len as u32)
+                off += span.len.next_multiple_of(8);
+                (here as u32, span.len as u32)
             }
             _ => (0, 0),
         };

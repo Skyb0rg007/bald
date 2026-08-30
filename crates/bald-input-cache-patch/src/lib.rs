@@ -239,7 +239,7 @@ pub fn build_patch_file(
     let mut defer_eh = false;
     for (i, sec) in fp.secs.iter().enumerate() {
         let section = SectionId::from_usize_unchecked(i);
-        let size_drift = sec.size as u32 != pb.sizes[i];
+        let size_drift = sec.body.len as u32 != pb.sizes[i];
         if sec.sechash == pb.sechash[i] && !size_drift {
             continue;
         }
@@ -291,13 +291,13 @@ pub fn build_patch_file(
             // Same size AND untouched relocation windows: the stage-2
             // window-restore patch (valid for every relocation type —
             // restored windows carry the relaxation rewrites verbatim).
-            if job_size != sec.size as u64 {
+            if job_size != sec.body.len as u64 {
                 return None;
             }
             let windows = match sec.rela {
-                Some((ro, rn)) => sorted_rela_offsets(&data[ro..ro + rn])?
+                Some(rela) => sorted_rela_offsets(&data[rela.offset..rela.offset + rela.len])?
                     .into_iter()
-                    .map(|o| PatchWindow::from_pair(win_range(o, sec.size)))
+                    .map(|o| PatchWindow::from_pair(win_range(o, sec.body.len)))
                     .collect(),
                 None => Vec::new(),
             };
@@ -313,7 +313,7 @@ pub fn build_patch_file(
             secs.push(PatchSec {
                 out_off: Some(out_off),
                 size: job_size,
-                src_off: sec.off,
+                src_off: sec.body.offset,
                 mode: PatchMode::Window { windows, zero_to },
                 sechash_field_off,
                 new_sechash: sec.sechash,
@@ -344,7 +344,7 @@ pub fn build_patch_file(
         }
         let old_size = pb.sizes[i] as u64;
         if job_size != old_size
-            || bald_input_types::incremental_slot_of(sec.size as u64)
+            || bald_input_types::incremental_slot_of(sec.body.len as u64)
                 != bald_input_types::incremental_slot_of(old_size)
         {
             return None;
@@ -355,7 +355,7 @@ pub fn build_patch_file(
         }
         let old_rela = &pb.blob[snap_off as usize..(snap_off + snap_len) as usize];
         let new_rela: &[u8] = match sec.rela {
-            Some((ro, rn)) => &data[ro..ro + rn],
+            Some(rela) => &data[rela.offset..rela.offset + rela.len],
             None => &[],
         };
         if old_rela.len() != new_rela.len() {
@@ -389,7 +389,7 @@ pub fn build_patch_file(
             // itself have drifted within the slot via an earlier patch);
             // the slot is the readable bound, not the layout-time size.
             let slot = bald_input_types::incremental_slot_of(old_size);
-            if old_off + width > slot || new_off + width > sec.size as u64 {
+            if old_off + width > slot || new_off + width > sec.body.len as u64 {
                 return None;
             }
             transplants.push(RelocTransplant {
@@ -403,9 +403,9 @@ pub fn build_patch_file(
         secs.push(PatchSec {
             out_off: Some(out_off),
             size: old_size,
-            src_off: sec.off,
+            src_off: sec.body.offset,
             mode: PatchMode::Resize {
-                new_size: sec.size as u64,
+                new_size: sec.body.len as u64,
                 slot: bald_input_types::incremental_slot_of(old_size),
                 transplants,
                 snapshot_file_off: patch_blob_file_off + snap_off as usize,
@@ -448,7 +448,7 @@ pub fn build_patch_file(
             return None;
         }
         let sec = &fp.secs[i];
-        let (so, sn) = (sec.off, sec.size);
+        let (so, sn) = (sec.body.offset, sec.body.len);
         let mut writes = Vec::new();
         for k in 0..fp.sym_sizes.len() {
             let input_symbol = SymbolId::from_usize_unchecked(k);
@@ -545,8 +545,8 @@ pub fn build_patch_file(
         // Per-FDE restore windows from the CURRENT relas (verified equal to
         // the old): field offsets are record-relative.
         let mut relas: Vec<(u64, u64)> = Vec::new(); // (r_offset, width)
-        if let Some((ro, rn)) = sec.rela {
-            for r in data[ro..ro + rn].chunks_exact(24) {
+        if let Some(rela) = sec.rela {
+            for r in data[rela.offset..rela.offset + rela.len].chunks_exact(24) {
                 let rtype = rd_u32(r, 8)?;
                 let width = match (fp.arch, rtype) {
                     (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64) => 8,
@@ -587,7 +587,7 @@ pub fn build_patch_file(
             secs.push(PatchSec {
                 out_off: Some(out_off),
                 size: len as u64,
-                src_off: sec.off + in_off,
+                src_off: sec.body.offset + in_off,
                 mode: PatchMode::Window {
                     windows,
                     zero_to: 0,
