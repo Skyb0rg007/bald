@@ -1,37 +1,35 @@
 use anyhow::{Result, bail};
 
 use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
-use bald_macho_core::Arch;
+use bald_macho_core::{Arch, MachoPlacements};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
 use bald_ragged_table::RaggedTable;
 
-use crate::{layout::Placements, reachability::Reachability};
+use crate::reachability::Reachability;
 
 pub(super) fn rewrite(
     objects: &[MachoObject],
     arch: Arch,
     live: &Reachability,
-    place: &Placements,
+    place: &MachoPlacements,
     out: &mut [OutSect],
     out_number: &[u32],
     symbol_map: &RaggedTable<Option<OutputSymbolId>>,
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            let Some((output_index, base)) = place[object_index][section_index] else {
+            let atom = AtomId::from_indices(object_index, section_index);
+            let Some(placement) = place.get(atom) else {
                 continue;
             };
             for relocation in &section.relocs {
-                let Some(within) = live.carved_offset(
-                    AtomId::from_indices(object_index, section_index),
-                    relocation.r_address as u64,
-                ) else {
+                let Some(within) = live.carved_offset(atom, relocation.r_address as u64) else {
                     continue;
                 };
-                let address = base + within;
-                let self_delta = (out[output_index.index()].addr + address)
+                let address = placement.offset + within;
+                let self_delta = (out[placement.out_sec.index()].addr + address)
                     .wrapping_sub(section.addr.wrapping_add(relocation.r_address as u64));
                 let Ok(r_address) = i32::try_from(address) else {
                     bail!(
@@ -42,7 +40,7 @@ pub(super) fn rewrite(
                 };
                 let relocation_type = relocation.r_type();
                 if arch == Arch::Arm64 && relocation_type == ARM64_RELOC_ADDEND {
-                    out[output_index.index()].relocs.push(RelocationInfo {
+                    out[placement.out_sec.index()].relocs.push(RelocationInfo {
                         r_address,
                         r_info: relocation.r_info,
                     });
@@ -56,7 +54,7 @@ pub(super) fn rewrite(
                         relocation,
                         r_address,
                         symbol_map,
-                        &mut out[output_index.index()],
+                        &mut out[placement.out_sec.index()],
                     )?;
                     continue;
                 }
@@ -70,7 +68,7 @@ pub(super) fn rewrite(
                         r_address,
                         address,
                         self_delta,
-                        output_index,
+                        output_index: placement.out_sec,
                     },
                     arch,
                     live,
@@ -134,7 +132,7 @@ fn rewrite_section(
     site: SectionRelocation<'_>,
     arch: Arch,
     live: &Reachability,
-    place: &Placements,
+    place: &MachoPlacements,
     out_number: &[u32],
     out: &mut [OutSect],
 ) -> Result<()> {
@@ -187,9 +185,7 @@ fn rewrite_section(
             target_section.sectname,
         );
     }
-    let Some((target_output, target_offset)) =
-        place[object_index.index()][target_section_id.index()]
-    else {
+    let Some(target) = place.get(AtomId::new(object_index, target_section_id)) else {
         bail!(
             "{}: relocation in ({},{}) points into ({},{}), which -r drops",
             object.name,
@@ -200,7 +196,7 @@ fn rewrite_section(
         );
     };
     let target_delta =
-        (out[target_output.index()].addr + target_offset).wrapping_sub(target_section.addr);
+        (out[target.out_sec.index()].addr + target.offset).wrapping_sub(target_section.addr);
     let field = address as usize;
     let width = relocation.field_width();
     if out[output_index.index()].zerofill || field + width > out[output_index.index()].bytes.len() {
@@ -224,7 +220,7 @@ fn rewrite_section(
     bald_macho_core::write_field(&mut out[output_index.index()].bytes, field, width, value);
     out[output_index.index()].relocs.push(RelocationInfo {
         r_address,
-        r_info: (relocation.r_info & 0xff00_0000) | out_number[target_output.index()],
+        r_info: (relocation.r_info & 0xff00_0000) | out_number[target.out_sec.index()],
     });
     Ok(())
 }

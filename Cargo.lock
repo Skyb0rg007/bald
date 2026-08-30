@@ -2014,6 +2014,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-rel-support",

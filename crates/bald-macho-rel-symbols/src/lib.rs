@@ -4,7 +4,8 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
-use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSectionId, OutputSymbolId};
+use bald_macho_core::MachoPlacements;
+use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
 use bald_ragged_table::RaggedTable;
@@ -116,7 +117,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
 pub struct SymbolInputs<'a, 'names> {
     pub objects: &'a [MachoObject<'a>],
     pub merged: &'a MergedGlobals<'names>,
-    pub place: &'a RaggedTable<Option<(OutputSectionId, u64)>>,
+    pub place: &'a MachoPlacements,
     pub out: &'a [OutSect],
     pub out_number: &'a [u32],
     pub carve: &'a FxHashMap<AtomId, Vec<bool>>,
@@ -166,13 +167,13 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
     let located = |oi: usize, si: usize, sym: &Nlist64| -> Option<(u8, u64)> {
         let isect = objects[oi].sym_sect.get(si)?.index();
         let sec = objects[oi].sections.get(isect)?;
-        let (idx, off) = (*place[oi].get(isect)?)?;
+        let placement = place.get(AtomId::from_indices(oi, isect))?;
         // The symbol's offset inside its input section, which the assembler
         // recorded as an address in the object's own space.
         let within = carved_off(oi, isect, sym.n_value.wrapping_sub(sec.addr))?;
         Some((
-            out_number[idx.index()] as u8,
-            out[idx.index()].addr + off + within,
+            out_number[placement.out_sec.index()] as u8,
+            out[placement.out_sec.index()].addr + placement.offset + within,
         ))
     };
 

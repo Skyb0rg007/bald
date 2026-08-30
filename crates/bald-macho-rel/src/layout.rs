@@ -3,19 +3,18 @@ use rustc_hash::FxHashMap;
 
 use bald_macho::SECTION_TYPE;
 use bald_macho_atoms::Folds;
+use bald_macho_core::{MachoPlacements, Placement};
 use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::OutSect;
-use bald_ragged_table::RaggedTable;
 
 use crate::reachability::Reachability;
 
 const CU_RECORD: usize = 32;
-pub(super) type Placements = RaggedTable<Option<(OutputSectionId, u64)>>;
 
 pub(super) struct LayoutPlan {
     pub out: Vec<OutSect>,
-    pub place: Placements,
+    pub place: MachoPlacements,
     pub order: Vec<OutputSectionId>,
     pub out_number: Vec<u32>,
     pub max_align: u32,
@@ -51,7 +50,7 @@ pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<Layou
 
 struct Binned {
     out: Vec<OutSect>,
-    place: Placements,
+    place: MachoPlacements,
     segment_order: FxHashMap<String, usize>,
 }
 
@@ -66,7 +65,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
     let mut out = Vec::new();
     let mut by_name = FxHashMap::default();
     let mut segment_order = FxHashMap::default();
-    let mut place = Placements::filled(objects.iter().map(|object| object.sections.len()), None);
+    let mut place = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices(object_index, section_index);
@@ -115,25 +114,25 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
 
             // Literal sections may reuse the representative's already assigned
             // placement when both output identity and alignment agree.
-            if let Some(&representative) =
-                folds.get(&AtomId::from_indices(object_index, section_index))
+            if let Some(&representative) = folds.get(&atom)
+                && let Some(representative) = place.get(representative)
+                && representative.out_sec == output_index
+                && representative.offset % alignment == 0
             {
-                let representative_object = representative.object().index();
-                let representative_section = representative.section().index();
-                let representative = place[representative_object][representative_section];
-                if let Some((index, offset)) = representative
-                    && index == output_index
-                    && offset % alignment == 0
-                {
-                    place[object_index][section_index] = Some((index, offset));
-                    continue;
-                }
+                place.set(atom, Some(representative));
+                continue;
             }
             let offset = checked_align_up(output.size, alignment, "section size")?;
             output.size = offset
                 .checked_add(live.kept_size(objects, atom))
                 .context("merged Mach-O -r section exceeds u64")?;
-            place[object_index][section_index] = Some((output_index, offset));
+            place.set(
+                atom,
+                Some(Placement {
+                    out_sec: output_index,
+                    offset,
+                }),
+            );
         }
     }
     Ok(Binned {
@@ -219,26 +218,26 @@ fn assign_addresses(
 fn copy_contents(
     objects: &[MachoObject],
     live: &Reachability,
-    place: &Placements,
+    place: &MachoPlacements,
     out: &mut [OutSect],
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices(object_index, section_index);
-            let Some((output_index, offset)) = place[object_index][section_index] else {
+            let Some(placement) = place.get(atom) else {
                 continue;
             };
-            let output = out.get_mut(output_index.index()).with_context(|| {
+            let output = out.get_mut(placement.out_sec.index()).with_context(|| {
                 format!(
                     "Mach-O -r placement references missing output section {}",
-                    output_index.index()
+                    placement.out_sec.index()
                 )
             })?;
             if output.zerofill {
                 continue;
             }
             let bytes = object.section_bytes(section);
-            let destination = usize::try_from(offset)
+            let destination = usize::try_from(placement.offset)
                 .context("Mach-O -r input placement exceeds addressable memory")?;
             let Some(removed) = live.carved_records.get(&atom) else {
                 let end = destination

@@ -212,16 +212,21 @@ pub struct OutSec {
 }
 
 /// Where an input section landed: output section index and byte offset.
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Placement {
     pub out_sec: OutputSectionId,
     pub offset: u64,
 }
 
+const _: [(); std::mem::size_of::<(OutputSectionId, u64)>()] =
+    [(); std::mem::size_of::<Placement>()];
+
 /// Flat per-object placement table for one Mach-O link.
 ///
 /// The wrapper prevents callers from accidentally swapping object and section
 /// indices while retaining the same ragged storage and lookup cost.
+#[repr(transparent)]
 pub struct MachoPlacements {
     entries: bald_ragged_table::RaggedTable<Option<Placement>>,
 }
