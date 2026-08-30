@@ -41,6 +41,7 @@ fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) 
         bald_error::ErrorKind::InternalInvariant,
         reloc_err(obj, rtype, sym_idx, what),
     )
+    .into_anyhow()
 }
 
 #[cold]

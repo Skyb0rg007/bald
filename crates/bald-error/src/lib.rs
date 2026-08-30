@@ -67,20 +67,84 @@ impl fmt::Debug for Categorized {
     }
 }
 
-// `source` already owns and formats its complete chain. Exposing it again
-// through `std::error::Error::source` would duplicate every cause when an
-// outer `anyhow` context formats this marker.
-impl std::error::Error for Categorized {}
+impl std::error::Error for Categorized {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // Display above represents the first error in `source`; continue at
+        // its cause so alternate formatting retains the rest of the chain
+        // without printing that first message twice.
+        let source: &(dyn std::error::Error + 'static) = self.source.as_ref();
+        source.source()
+    }
+}
 
-/// An operation result whose error can carry a stable [`ErrorKind`].
-pub type Result<T> = std::result::Result<T, anyhow::Error>;
+/// A failure that is guaranteed to carry a stable [`ErrorKind`].
+///
+/// The inner `anyhow` chain remains available for inexpensive implementation
+/// context. The field is private so an uncategorized chain cannot cross a
+/// typed operation boundary. The transparent representation keeps this the
+/// same size and ABI shape as `anyhow::Error`.
+#[repr(transparent)]
+pub struct Error(anyhow::Error);
 
-/// Return the stable category attached to `error`, if it passed through a
-/// categorized operation boundary.
-pub fn kind(error: &anyhow::Error) -> Option<ErrorKind> {
-    error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<Categorized>().map(|error| error.kind))
+impl Error {
+    /// The category guaranteed by this boundary error.
+    #[inline]
+    pub fn kind(&self) -> ErrorKind {
+        category_in(&self.0).expect("bald_error::Error must contain a category")
+    }
+
+    /// Recover the implementation context chain.
+    ///
+    /// This is intended for code that must add more `anyhow` context before
+    /// crossing another typed boundary. That boundary preserves this error's
+    /// category.
+    #[inline]
+    pub fn into_anyhow(self) -> anyhow::Error {
+        self.0
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if formatter.alternate() {
+            // A newly categorized chain has a private marker at its root.
+            // Format the marker's source directly so `anyhow` sees the real
+            // context chain rather than treating the marker's Display as a
+            // self-contained single message.
+            if let Some(error) = self.0.downcast_ref::<Categorized>() {
+                write!(formatter, "{:#}", error.source)
+            } else {
+                write!(formatter, "{:#}", self.0)
+            }
+        } else {
+            fmt::Display::fmt(&self.0, formatter)
+        }
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, formatter)
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // Display represents the first error in the inner chain. Expose its
+        // cause—not the first error itself—when an implementation temporarily
+        // wraps this boundary error in more `anyhow` context.
+        let source: &(dyn std::error::Error + 'static) = self.0.as_ref();
+        source.source()
+    }
+}
+
+/// An operation result whose error is guaranteed to carry a stable category.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Return the stable category attached to a boundary error.
+#[inline]
+pub fn kind(error: &Error) -> ErrorKind {
+    error.kind()
 }
 
 /// Categorize an existing context chain.
@@ -89,14 +153,14 @@ pub fn kind(error: &anyhow::Error) -> Option<ErrorKind> {
 /// errors are recognized automatically; otherwise `default_kind` describes
 /// the operation being wrapped.
 #[cold]
-pub fn categorize(default_kind: ErrorKind, source: impl Into<anyhow::Error>) -> anyhow::Error {
+pub fn categorize(default_kind: ErrorKind, source: impl Into<anyhow::Error>) -> Error {
     categorize_anyhow(default_kind, source.into())
 }
 
 #[cold]
-fn categorize_anyhow(default_kind: ErrorKind, source: anyhow::Error) -> anyhow::Error {
-    if kind(&source).is_some() {
-        return source;
+fn categorize_anyhow(default_kind: ErrorKind, source: anyhow::Error) -> Error {
+    if category_in(&source).is_some() {
+        return Error(source);
     }
     let kind = if source
         .chain()
@@ -106,17 +170,26 @@ fn categorize_anyhow(default_kind: ErrorKind, source: anyhow::Error) -> anyhow::
     } else {
         default_kind
     };
-    anyhow::Error::new(Categorized { kind, source })
+    Error(anyhow::Error::new(Categorized { kind, source }))
+}
+
+fn category_in(source: &anyhow::Error) -> Option<ErrorKind> {
+    source.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<Categorized>()
+            .map(|error| error.kind)
+            .or_else(|| cause.downcast_ref::<Error>().map(Error::kind))
+    })
 }
 
 /// Construct a categorized error from a human-readable message.
 #[cold]
-pub fn message(kind: ErrorKind, message: impl Into<String>) -> anyhow::Error {
+pub fn message(kind: ErrorKind, message: impl Into<String>) -> Error {
     message_string(kind, message.into())
 }
 
 #[cold]
-fn message_string(kind: ErrorKind, message: String) -> anyhow::Error {
+fn message_string(kind: ErrorKind, message: String) -> Error {
     categorize_anyhow(kind, anyhow::Error::msg(message))
 }
 
@@ -124,14 +197,14 @@ fn message_string(kind: ErrorKind, message: String) -> anyhow::Error {
 /// chain. The next typed boundary will preserve this category.
 #[cold]
 pub fn internal(message: impl Into<String>) -> anyhow::Error {
-    self::message(ErrorKind::InternalInvariant, message)
+    self::message(ErrorKind::InternalInvariant, message).into_anyhow()
 }
 
 /// Attach an unsupported-feature marker inside an `anyhow` implementation
 /// chain. The next typed boundary will preserve this category.
 #[cold]
 pub fn unsupported(message: impl Into<String>) -> anyhow::Error {
-    self::message(ErrorKind::UnsupportedFeature, message)
+    self::message(ErrorKind::UnsupportedFeature, message).into_anyhow()
 }
 
 /// Attach a boundary category while preserving any more precise inner one.
@@ -162,8 +235,8 @@ mod tests {
             .with_kind(ErrorKind::MalformedInput)
             .unwrap_err();
 
-        assert_eq!(kind(&error), Some(ErrorKind::UnsupportedFeature));
-        assert_eq!(kind(&error).unwrap().code(), "unsupported-feature");
+        assert_eq!(kind(&error), ErrorKind::UnsupportedFeature);
+        assert_eq!(kind(&error).code(), "unsupported-feature");
         assert_eq!(
             format!("{error:#}"),
             "cannot relocate input.o: unknown relocation"
@@ -178,7 +251,8 @@ mod tests {
             .with_kind(ErrorKind::InternalInvariant)
             .unwrap_err();
 
-        assert_eq!(kind(&error), Some(ErrorKind::Environment));
+        assert_eq!(kind(&error), ErrorKind::Environment);
+        assert_eq!(format!("{error:#}"), "cannot open output: denied");
     }
 
     #[test]
@@ -187,7 +261,7 @@ mod tests {
             .with_kind(ErrorKind::MalformedInput)
             .unwrap_err();
 
-        assert_eq!(kind(&error), Some(ErrorKind::MalformedInput));
+        assert_eq!(kind(&error), ErrorKind::MalformedInput);
         assert_eq!(error.to_string(), "bad ELF header");
     }
 
@@ -197,6 +271,18 @@ mod tests {
             .with_kind(ErrorKind::MalformedInput)
             .unwrap_err();
 
-        assert_eq!(kind(&error), Some(ErrorKind::InternalInvariant));
+        assert_eq!(kind(&error), ErrorKind::InternalInvariant);
+    }
+
+    #[test]
+    fn boundary_error_stays_pointer_sized() {
+        assert_eq!(
+            std::mem::size_of::<super::Error>(),
+            std::mem::size_of::<anyhow::Error>()
+        );
+        assert_eq!(
+            std::mem::size_of::<super::Result<()>>(),
+            std::mem::size_of::<anyhow::Result<()>>()
+        );
     }
 }

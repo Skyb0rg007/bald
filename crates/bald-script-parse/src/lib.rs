@@ -74,7 +74,7 @@ mod tests {
         };
         let error = parse_with("INCLUDE child.ld", Some(&load)).unwrap_err();
 
-        assert_eq!(bald_error::kind(&error), Some(ErrorKind::Environment));
+        assert_eq!(bald_error::kind(&error), ErrorKind::Environment);
         assert_eq!(error.to_string(), "include storage unavailable");
     }
 }

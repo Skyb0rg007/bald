@@ -500,8 +500,8 @@ fn rollback_output_reporting(transaction: &OutputTransaction) {
     }
 }
 
-fn report_error(error: &anyhow::Error) {
-    let kind = bald_error::kind(error).unwrap_or(ErrorKind::InternalInvariant);
+fn report_error(error: &bald_error::Error) {
+    let kind = bald_error::kind(error);
     eprintln!("bald: error[{}]: {error:#}", kind.code());
 }
 

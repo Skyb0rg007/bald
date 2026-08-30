@@ -212,10 +212,9 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
         .into_inner()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
     {
-        return Err(bald_error::categorize(
-            bald_error::ErrorKind::MalformedInput,
-            error,
-        ));
+        return Err(
+            bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).into_anyhow(),
+        );
     }
     Ok(())
 }
