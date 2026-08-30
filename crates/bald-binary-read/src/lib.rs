@@ -374,7 +374,10 @@ mod tests {
 
         let table = FixedRecordTable::<4>::new(&bytes, 1, 2).unwrap();
         assert_eq!(table.len(), 2);
-        assert_eq!(table.iter().map(|r| r.u32_le::<0>()).count(), 2);
+        let mut records = table.iter();
+        assert_eq!(records.next().map(|r| r.u32_le::<0>()), Some(0x0504_0302));
+        assert_eq!(records.next().map(|r| r.u32_le::<0>()), Some(0x0908_0706));
+        assert!(records.next().is_none());
         assert!(FixedRecordTable::<4>::from_bytes(&bytes).is_none());
         assert!(FixedRecordTable::<0>::from_bytes(&[]).is_none());
     }

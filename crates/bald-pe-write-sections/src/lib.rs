@@ -115,7 +115,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             import_heads.insert(group.clone());
             import_group[oi] = Some(group.clone());
             import_role[oi] = 0;
-            for relocation in object.relocs(section) {
+            for relocation in object.relocs(si) {
                 if relocation.virtual_address != 12 {
                     continue;
                 }
@@ -129,11 +129,11 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             continue;
         }
         let mut group = None;
-        for section in &object.sections {
+        for (section_index, section) in object.sections.iter().enumerate() {
             if object.section_name(section) != b".idata$7" {
                 continue;
             }
-            for relocation in object.relocs(section) {
+            for relocation in object.relocs(section_index) {
                 let symbol = &object.symbols[relocation.symbol_index as usize];
                 let name = object.symbol_name(symbol);
                 if import_heads.contains(name) {

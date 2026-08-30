@@ -7,6 +7,7 @@
 //! are ever formed.
 
 use anyhow::{Context, Result, bail};
+use bald_binary_read::{FixedRecord, FixedRecordTable};
 use bytemuck::{Pod, Zeroable};
 
 // --- Machine types ---------------------------------------------------------
@@ -131,6 +132,105 @@ pub struct Reloc {
     pub rtype: u16,
 }
 
+#[derive(Clone, Copy)]
+struct RelocationRecord<'a>(FixedRecord<'a, RELOC_SIZE>);
+
+impl RelocationRecord<'_> {
+    #[inline(always)]
+    fn decode(self) -> Reloc {
+        Reloc {
+            virtual_address: self.0.u32_le::<0>(),
+            symbol_index: self.0.u32_le::<4>(),
+            rtype: self.0.u16_le::<8>(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RelocationTable<'a> {
+    records: FixedRecordTable<'a, RELOC_SIZE>,
+    first_real: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RelocationTableError {
+    MissingPointer,
+    InvalidExtendedSentinel(u16),
+    TruncatedExtendedCount,
+    ExtendedCountTooSmall(usize),
+    OutOfBounds,
+}
+
+impl<'a> RelocationTable<'a> {
+    fn parse(data: &'a [u8], section: &SectionHeader) -> Result<Self, RelocationTableError> {
+        let extended = section.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0;
+        if extended && section.number_of_relocations != u16::MAX {
+            return Err(RelocationTableError::InvalidExtendedSentinel(
+                section.number_of_relocations,
+            ));
+        }
+        if section.number_of_relocations == 0 && !extended {
+            return Ok(Self {
+                // An empty table has no file location, so do not let an
+                // ignored relocation pointer affect validation.
+                records: FixedRecordTable::new(data, 0, 0)
+                    .ok_or(RelocationTableError::OutOfBounds)?,
+                first_real: 0,
+            });
+        }
+        if section.pointer_to_relocations == 0 {
+            return Err(RelocationTableError::MissingPointer);
+        }
+
+        let offset = section.pointer_to_relocations as usize;
+        let (count, first_real) = if extended {
+            let first = FixedRecord::<RELOC_SIZE>::at(data, offset)
+                .ok_or(RelocationTableError::TruncatedExtendedCount)?;
+            let count = first.u32_le::<0>() as usize;
+            if count <= u16::MAX as usize {
+                return Err(RelocationTableError::ExtendedCountTooSmall(count));
+            }
+            (count, 1)
+        } else {
+            (section.number_of_relocations as usize, 0)
+        };
+        let records =
+            FixedRecordTable::new(data, offset, count).ok_or(RelocationTableError::OutOfBounds)?;
+        Ok(Self {
+            records,
+            first_real,
+        })
+    }
+
+    #[inline(always)]
+    fn iter(self) -> impl ExactSizeIterator<Item = Reloc> + 'a {
+        self.records
+            .iter()
+            .skip(self.first_real)
+            .map(|record| RelocationRecord(record).decode())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SymbolRecord<'a>(FixedRecord<'a, SYMBOL_SIZE>);
+
+impl SymbolRecord<'_> {
+    #[inline(always)]
+    fn decode(self) -> Symbol {
+        let bytes = self.0.bytes();
+        Symbol {
+            name_raw: [
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ],
+            value: self.0.u32_le::<8>(),
+            section_number: self.0.i16_le::<12>(),
+            sym_type: self.0.u16_le::<14>(),
+            storage_class: self.0.u8::<16>(),
+            aux_count: self.0.u8::<17>(),
+        }
+    }
+}
+
 /// One COFF symbol-table entry, decoded from its 18 packed bytes. Aux records
 /// that follow are exposed as raw byte slices via `Symbol::aux`.
 #[derive(Clone, Copy, Debug)]
@@ -145,15 +245,27 @@ pub struct Symbol {
 }
 
 impl Symbol {
-    fn from_bytes(b: &[u8; SYMBOL_SIZE]) -> Symbol {
+    fn placeholder() -> Symbol {
         Symbol {
-            name_raw: b[0..8].try_into().unwrap(),
-            value: bald_binary_read::read_u32_le(b, 8).unwrap(),
-            section_number: bald_binary_read::read_i16_le(b, 12).unwrap(),
-            sym_type: bald_binary_read::read_u16_le(b, 14).unwrap(),
-            storage_class: b[16],
-            aux_count: b[17],
+            name_raw: [0; 8],
+            value: 0,
+            section_number: 0,
+            sym_type: 0,
+            storage_class: 0,
+            aux_count: 0,
         }
+    }
+
+    #[inline(always)]
+    fn long_name_offset(&self) -> Option<usize> {
+        (self.name_raw[..4] == [0; 4]).then(|| {
+            u32::from_le_bytes([
+                self.name_raw[4],
+                self.name_raw[5],
+                self.name_raw[6],
+                self.name_raw[7],
+            ]) as usize
+        })
     }
 
     /// Is this an undefined (external, section 0) reference?
@@ -182,6 +294,7 @@ pub struct CoffObject<'a> {
     /// the first is consumed (COMDAT selection), so we don't retain the rest.
     pub aux: Vec<Option<[u8; SYMBOL_SIZE]>>,
     string_table_off: usize,
+    relocations: Vec<RelocationTable<'a>>,
 }
 
 impl<'a> CoffObject<'a> {
@@ -221,6 +334,7 @@ impl<'a> CoffObject<'a> {
             );
         };
         let mut sections = Vec::with_capacity(nsec);
+        let mut relocations = Vec::with_capacity(nsec);
         for i in 0..nsec {
             let o = sec_off + i * 40;
             // Unaligned read: `sec_off` carries the object's own
@@ -261,51 +375,36 @@ impl<'a> CoffObject<'a> {
                     );
                 }
             }
-            let extended_relocations = sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0;
-            if extended_relocations && sh.number_of_relocations != u16::MAX {
-                bail!(
-                    "{name}: section {i} sets IMAGE_SCN_LNK_NRELOC_OVFL but its relocation count is {:#x}, not 0xffff",
-                    sh.number_of_relocations
-                );
-            }
-            if sh.number_of_relocations != 0 || extended_relocations {
-                if sh.pointer_to_relocations == 0 {
+            let relocation_table = match RelocationTable::parse(data, &sh) {
+                Ok(table) => table,
+                Err(RelocationTableError::MissingPointer) => {
                     bail!(
                         "{name}: section {i} has {} relocations but no relocation-table pointer",
                         sh.number_of_relocations
                     );
                 }
-                let table_entries = if extended_relocations {
-                    let first_start = sh.pointer_to_relocations as usize;
-                    let count =
-                        bald_binary_read::read_u32_le(data, first_start).with_context(|| {
-                            format!("{name}: section {i} has a truncated extended relocation count")
-                        })? as usize;
-                    // The stored count includes the synthetic first entry;
-                    // therefore 0x10000 means exactly 0xffff real relocations.
-                    if count <= u16::MAX as usize {
-                        bail!(
-                            "{name}: section {i} extended relocation count {count:#x} represents fewer than 0xffff relocations"
-                        );
-                    }
-                    count
-                } else {
-                    sh.number_of_relocations as usize
-                };
-                let Some(reloc_end) = bald_binary_read::array_end(
-                    data,
-                    sh.pointer_to_relocations as usize,
-                    table_entries,
-                    RELOC_SIZE,
-                ) else {
+                Err(RelocationTableError::InvalidExtendedSentinel(actual)) => {
+                    bail!(
+                        "{name}: section {i} sets IMAGE_SCN_LNK_NRELOC_OVFL but its relocation count is {actual:#x}, not 0xffff"
+                    );
+                }
+                Err(RelocationTableError::TruncatedExtendedCount) => {
+                    bail!("{name}: section {i} has a truncated extended relocation count");
+                }
+                Err(RelocationTableError::ExtendedCountTooSmall(count)) => {
+                    bail!(
+                        "{name}: section {i} extended relocation count {count:#x} represents fewer than 0xffff relocations"
+                    );
+                }
+                Err(RelocationTableError::OutOfBounds) => {
                     bail!(
                         "{name}: section {i} relocation table extends past the end of the {:#x}-byte object",
                         data.len()
                     );
-                };
-                debug_assert!(reloc_end <= data.len());
-            }
+                }
+            };
             sections.push(sh);
+            relocations.push(relocation_table);
         }
         // Symbol table + the string table immediately after it.
         let symtab = header.pointer_to_symbol_table as usize;
@@ -313,16 +412,13 @@ impl<'a> CoffObject<'a> {
         if nsym != 0 && (symtab == 0 || symtab < section_headers_end) {
             bail!("{name}: invalid COFF symbol-table offset {symtab:#x}");
         }
-        let string_table_off = if nsym == 0 {
-            symtab
-        } else if let Some(end) = bald_binary_read::array_end(data, symtab, nsym, SYMBOL_SIZE) {
-            end
-        } else {
+        let Some(symbol_records) = FixedRecordTable::<SYMBOL_SIZE>::new(data, symtab, nsym) else {
             bail!(
                 "{name}: symbol table is out of bounds in the {:#x}-byte object",
                 data.len()
             );
         };
+        let string_table_off = symtab + symbol_records.bytes().len();
         let has_long_section_name = sections.iter().any(|section| section.name[0] == b'/');
         let string_table_end = if nsym != 0 || symtab != 0 || has_long_section_name {
             let size = bald_binary_read::read_u32_le(data, string_table_off)
@@ -348,10 +444,10 @@ impl<'a> CoffObject<'a> {
         let mut aux: Vec<Option<[u8; SYMBOL_SIZE]>> = Vec::with_capacity(nsym);
         let mut i = 0;
         while i < nsym {
-            let o = symtab + i * SYMBOL_SIZE;
-            let raw: [u8; SYMBOL_SIZE] = bald_binary_read::pod(data, o)
+            let record = symbol_records
+                .get(i)
                 .with_context(|| format!("{name}: truncated symbol {i}"))?;
-            let sym = Symbol::from_bytes(&raw);
+            let sym = SymbolRecord(record).decode();
             let naux = sym.aux_count as usize;
             let next = i
                 .checked_add(1 + naux)
@@ -362,8 +458,7 @@ impl<'a> CoffObject<'a> {
                     nsym - i - 1
                 );
             }
-            if sym.name_raw[..4] == [0, 0, 0, 0] {
-                let offset = bald_binary_read::read_u32_le(&sym.name_raw, 4).unwrap() as usize;
+            if let Some(offset) = sym.long_name_offset() {
                 validate_string_offset(
                     &name,
                     data,
@@ -377,11 +472,11 @@ impl<'a> CoffObject<'a> {
             // slip through), but retain only the first.
             let mut first_aux = None;
             for a in 0..naux {
-                let ao = symtab + (i + 1 + a) * SYMBOL_SIZE;
-                let ar: [u8; SYMBOL_SIZE] = bald_binary_read::pod(data, ao)
+                let ar = symbol_records
+                    .get(i + 1 + a)
                     .with_context(|| format!("{name}: truncated aux record for symbol {i}"))?;
                 if a == 0 {
-                    first_aux = Some(ar);
+                    first_aux = Some(ar.copied());
                 }
             }
             symbols.push(sym);
@@ -389,7 +484,7 @@ impl<'a> CoffObject<'a> {
             // Aux slots are kept parallel to the primary symbol: push empty
             // placeholders so indices line up with the raw symbol table.
             for _ in 0..naux {
-                symbols.push(Symbol::from_bytes(&[0u8; SYMBOL_SIZE]));
+                symbols.push(Symbol::placeholder());
                 aux.push(None);
             }
             i = next;
@@ -425,6 +520,7 @@ impl<'a> CoffObject<'a> {
             symbols,
             aux,
             string_table_off,
+            relocations,
         })
     }
 
@@ -433,8 +529,7 @@ impl<'a> CoffObject<'a> {
     /// borrowed from the symbol itself, so the result is tied to `sym`.
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
-        if raw[0] == 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0 {
-            let off = bald_binary_read::read_u32_le(raw, 4).unwrap() as usize;
+        if let Some(off) = sym.long_name_offset() {
             self.string_at(self.string_table_off + off)
         } else {
             let end = raw.iter().position(|&c| c == 0).unwrap_or(8);
@@ -452,7 +547,7 @@ impl<'a> CoffObject<'a> {
             return None;
         }
         let aux = self.aux.get(index)?.as_ref()?;
-        bald_binary_read::read_u32_le(aux, 0)
+        Some(u32::from_le_bytes([aux[0], aux[1], aux[2], aux[3]]))
     }
 
     /// A section's name (same encoding: inline, or `/<decimal>` string offset).
@@ -558,38 +653,11 @@ impl<'a> CoffObject<'a> {
             .collect()
     }
 
-    /// Decode a section's relocation table.
-    pub fn relocs(&self, sh: &SectionHeader) -> Vec<Reloc> {
-        let mut base = sh.pointer_to_relocations as usize;
-        let count = if sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0 {
-            // `parse` validated the sentinel and the complete table. Its count
-            // includes itself, but callers must see only real relocations.
-            let Some(end) = bald_binary_read::range_end(self.data, base, RELOC_SIZE) else {
-                return Vec::new();
-            };
-            let first = &self.data[base..end];
-            base = end;
-            let Some(count) =
-                (bald_binary_read::read_u32_le(first, 0).unwrap() as usize).checked_sub(1)
-            else {
-                return Vec::new();
-            };
-            count
-        } else {
-            sh.number_of_relocations as usize
-        };
-        let Some(end) = bald_binary_read::array_end(self.data, base, count, RELOC_SIZE) else {
-            return Vec::new();
-        };
-        let mut v = Vec::with_capacity(count);
-        for b in self.data[base..end].chunks_exact(RELOC_SIZE) {
-            v.push(Reloc {
-                virtual_address: bald_binary_read::read_u32_le(b, 0).unwrap(),
-                symbol_index: bald_binary_read::read_u32_le(b, 4).unwrap(),
-                rtype: bald_binary_read::read_u16_le(b, 8).unwrap(),
-            });
-        }
-        v
+    /// Iterate a section's already-validated relocation records without
+    /// allocating or repeating its bounds proof.
+    #[inline(always)]
+    pub fn relocs(&self, section_index: usize) -> impl ExactSizeIterator<Item = Reloc> + '_ {
+        self.relocations[section_index].iter()
     }
 }
 

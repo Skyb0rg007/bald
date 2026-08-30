@@ -185,11 +185,11 @@ fn reserve_arm64_range_thunks<'a>(
 ) -> Result<RangeThunks> {
     let mut sites = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
-        for (section_index, section) in object.sections.iter().enumerate() {
+        for (section_index, _) in object.sections.iter().enumerate() {
             if sections.placements[object_index][section_index].dropped {
                 continue;
             }
-            for (relocation_index, relocation) in object.relocs(section).iter().enumerate() {
+            for (relocation_index, relocation) in object.relocs(section_index).enumerate() {
                 if let Some(bits) = arm64_branch_bits(relocation.rtype) {
                     sites.push((
                         RelocationSite::from_indices_unchecked(

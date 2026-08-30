@@ -5,7 +5,6 @@ use bald_coff::{
     CoffObject, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
     IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32NB,
     IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL,
-    SectionHeader,
 };
 use bald_pe_pdb as pdb;
 use bald_pe_write_plan::{Def, OutSec, Placement};
@@ -114,12 +113,12 @@ pub fn collect_pdb_modules(
             checksum_names: Vec::new(),
             sources: Vec::new(),
         };
-        for sh in &object.sections {
+        for (section_index, sh) in object.sections.iter().enumerate() {
             if object.section_name(sh) != b".debug$S" {
                 continue;
             }
             let mut debug = object.section_data(sh).to_vec();
-            relocate_debug_section(object, sh, &mut debug, oi, &relocation_context)?;
+            relocate_debug_section(object, section_index, &mut debug, oi, &relocation_context)?;
             append_c13_lines(&debug, &mut module)?;
         }
         modules.push(module);
@@ -137,7 +136,7 @@ struct DebugRelocationContext<'a, 'data> {
 
 fn relocate_debug_section(
     object: &CoffObject,
-    section: &SectionHeader,
+    section_index: usize,
     debug: &mut [u8],
     object_index: usize,
     context: &DebugRelocationContext<'_, '_>,
@@ -154,7 +153,7 @@ fn relocate_debug_section(
             object.name
         )
     })?;
-    for reloc in object.relocs(section) {
+    for reloc in object.relocs(section_index) {
         let sym = object
             .symbols
             .get(reloc.symbol_index as usize)
