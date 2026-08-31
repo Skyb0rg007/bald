@@ -22,6 +22,117 @@ pub enum ErrorKind {
     InternalInvariant,
 }
 
+/// A structured failure produced inside a subsystem before it crosses a
+/// public operation boundary.
+///
+/// Unlike a bare `String`, this retains the category and, for parsers, the
+/// source byte offset that produced the diagnostic. An underlying boundary
+/// error can also be retained intact—for example when a linker-script
+/// `INCLUDE` loader reports an environmental failure.
+pub struct Diagnostic {
+    kind: ErrorKind,
+    offset: Option<usize>,
+    message: String,
+    source: Option<anyhow::Error>,
+}
+
+impl Diagnostic {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            offset: None,
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    pub fn at(kind: ErrorKind, offset: usize, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            offset: Some(offset),
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    pub const fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    pub const fn offset(&self) -> Option<usize> {
+        self.offset
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Attach the parser's current source position when the producer did not
+    /// already identify a more precise location.
+    pub fn at_if_missing(mut self, offset: usize) -> Self {
+        if self.offset.is_none() {
+            self.offset = Some(offset);
+        }
+        self
+    }
+
+    /// Add subsystem context without discarding a retained source chain.
+    pub fn context(mut self, context: impl fmt::Display) -> Self {
+        let context = context.to_string();
+        if let Some(source) = self.source.take() {
+            self.source = Some(source.context(context));
+            self.message = self
+                .source
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+        } else {
+            self.message = format!("{context}: {}", self.message);
+        }
+        self
+    }
+}
+
+impl From<String> for Diagnostic {
+    fn from(message: String) -> Self {
+        Self::new(ErrorKind::MalformedInput, message)
+    }
+}
+
+impl From<&str> for Diagnostic {
+    fn from(message: &str) -> Self {
+        Self::new(ErrorKind::MalformedInput, message)
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(source) = &self.source {
+            fmt::Display::fmt(source, formatter)
+        } else {
+            formatter.write_str(&self.message)
+        }
+    }
+}
+
+impl fmt::Debug for Diagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Diagnostic")
+            .field("kind", &self.kind)
+            .field("offset", &self.offset)
+            .field("message", &self.message)
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+impl std::error::Error for Diagnostic {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.as_ref().map(|source| source.as_ref())
+    }
+}
+
 impl ErrorKind {
     /// Stable spelling suitable for diagnostics, logs, and programmatic use.
     pub const fn code(self) -> &'static str {
@@ -104,6 +215,19 @@ impl Error {
     }
 }
 
+impl From<Error> for Diagnostic {
+    fn from(error: Error) -> Self {
+        let kind = error.kind();
+        let message = error.to_string();
+        Self {
+            kind,
+            offset: None,
+            message,
+            source: Some(error.into_anyhow()),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if formatter.alternate() {
@@ -147,6 +271,16 @@ pub fn kind(error: &Error) -> ErrorKind {
     error.kind()
 }
 
+/// Return the structured subsystem diagnostic retained by this boundary, when
+/// the producer supplied one.
+#[inline]
+pub fn diagnostic(error: &Error) -> Option<&Diagnostic> {
+    error
+        .0
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<Diagnostic>())
+}
+
 /// Categorize an existing context chain.
 ///
 /// A category attached by a lower-level boundary takes precedence. Plain I/O
@@ -185,6 +319,7 @@ fn category_in(source: &anyhow::Error) -> Option<ErrorKind> {
         cause
             .downcast_ref::<Categorized>()
             .map(|error| error.kind)
+            .or_else(|| cause.downcast_ref::<Diagnostic>().map(Diagnostic::kind))
             .or_else(|| cause.downcast_ref::<Error>().map(Error::kind))
     })
 }
@@ -303,7 +438,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        ErrorKind, InternalErrorExt as _, ResultExt as _, invalid_invocation, kind, message,
+        Diagnostic, ErrorKind, InternalErrorExt as _, ResultExt as _, diagnostic,
+        invalid_invocation, kind, message,
     };
     use anyhow::Context as _;
 
@@ -352,6 +488,19 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(kind(&error), ErrorKind::InternalInvariant);
+    }
+
+    #[test]
+    fn structured_diagnostic_survives_boundary_with_its_location() {
+        let source = Diagnostic::at(ErrorKind::UnsupportedFeature, 17, "unsupported directive");
+        let error = Err::<(), _>(source)
+            .with_kind(ErrorKind::MalformedInput)
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::UnsupportedFeature);
+        let retained = diagnostic(&error).expect("structured diagnostic");
+        assert_eq!(retained.offset(), Some(17));
+        assert_eq!(retained.message(), "unsupported directive");
     }
 
     #[test]

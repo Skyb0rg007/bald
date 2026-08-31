@@ -1,34 +1,34 @@
 use bald_script_expr::{Assign, AssignId, BinOp, Expr};
 use bald_script_parse_expr::ExprParser;
-use bald_script_parse_state::{Acc, Parser, phdr_type};
+use bald_script_parse_state::{Acc, Parser, Result, phdr_type};
 use bald_script_sections::{
     Command, Insert, MemoryAttributes, MemoryRegion, OutputSection, PhdrDecl, SecCommand,
 };
 use bald_script_types::{NoCrossRefs, ScriptInput};
 
 pub trait TopParser {
-    fn script_into(&mut self, acc: &mut Acc) -> Result<(), String>;
+    fn script_into(&mut self, acc: &mut Acc) -> Result<()>;
     fn include(
         &mut self,
         path: &str,
-        parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<(), String>,
+        parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<()>,
         acc: &mut Acc,
-    ) -> Result<(), String>;
-    fn braced_text(&mut self) -> Result<String, String>;
-    fn skip_parens(&mut self) -> Result<(), String>;
-    fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<(), String>;
-    fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<(), String>;
-    fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<(), String>;
-    fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<(), String>;
-    fn section_contents(&mut self, sec: &mut OutputSection) -> Result<(), String>;
-    fn output_section_body(&mut self, name: String) -> Result<OutputSection, String>;
-    fn output_section(&mut self, name: String) -> Result<OutputSection, String>;
+    ) -> Result<()>;
+    fn braced_text(&mut self) -> Result<String>;
+    fn skip_parens(&mut self) -> Result<()>;
+    fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()>;
+    fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<()>;
+    fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()>;
+    fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()>;
+    fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()>;
+    fn output_section_body(&mut self, name: String) -> Result<OutputSection>;
+    fn output_section(&mut self, name: String) -> Result<OutputSection>;
 }
 
 impl<'a> TopParser for Parser<'a> {
     // --- Top level -------------------------------------------------------
 
-    fn script_into(&mut self, acc: &mut Acc) -> Result<(), String> {
+    fn script_into(&mut self, acc: &mut Acc) -> Result<()> {
         while !self.eof() {
             if self.eat(";") {
                 continue;
@@ -82,10 +82,10 @@ impl<'a> TopParser for Parser<'a> {
                 // Bald cannot scope that policy to a script yet, so accepting
                 // it would silently read a different input language.
                 "TARGET" => {
-                    return Err(
-                        "TARGET is not implemented: it changes the input format of following linker-script files"
-                            .to_string(),
-                    );
+                    return Err(bald_error::Diagnostic::new(
+                        bald_error::ErrorKind::UnsupportedFeature,
+                        "TARGET is not implemented: it changes the input format of following linker-script files",
+                    ));
                 }
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
                     parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?
@@ -126,14 +126,17 @@ impl<'a> TopParser for Parser<'a> {
     fn include(
         &mut self,
         path: &str,
-        parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<(), String>,
+        parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<()>,
         acc: &mut Acc,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         let Some(load) = self.load else {
-            self.st.failure_kind = Some(bald_error::ErrorKind::UnsupportedFeature);
-            return Err(format!("INCLUDE \"{path}\" is not supported here"));
+            return Err(bald_error::Diagnostic::at(
+                bald_error::ErrorKind::UnsupportedFeature,
+                self.pos,
+                format!("INCLUDE \"{path}\" is not supported here"),
+            ));
         };
-        let text = load(path).map_err(|error| error.to_string())?;
+        let text = load(path)?;
         let mut sub = Parser {
             src: text.as_bytes(),
             pos: 0,
@@ -141,12 +144,16 @@ impl<'a> TopParser for Parser<'a> {
             load: self.load,
             include_eof: false,
         };
-        parse(&mut sub, acc).map_err(|e| format!("in {path}: {e}"))
+        parse(&mut sub, acc).map_err(|error| {
+            error
+                .at_if_missing(sub.pos)
+                .context(format_args!("in {path}"))
+        })
     }
 
     /// The text between a matching pair of braces, brace-counted, for the
     /// commands whose bodies another parser reads.
-    fn braced_text(&mut self) -> Result<String, String> {
+    fn braced_text(&mut self) -> Result<String> {
         self.expect("{")?;
         let start = self.pos;
         let mut depth = 1usize;
@@ -171,7 +178,7 @@ impl<'a> TopParser for Parser<'a> {
         Ok(String::from_utf8_lossy(&self.src[start..self.pos - 1]).into_owned())
     }
 
-    fn skip_parens(&mut self) -> Result<(), String> {
+    fn skip_parens(&mut self) -> Result<()> {
         self.expect("(")?;
         let mut depth = 1;
         while depth > 0 {
@@ -195,7 +202,7 @@ impl<'a> TopParser for Parser<'a> {
         Ok(())
     }
 
-    fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<(), String> {
+    fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()> {
         self.expect("(")?;
         loop {
             self.skip_ws();
@@ -214,7 +221,7 @@ impl<'a> TopParser for Parser<'a> {
             if self.peek() == Some(b'(') && w != "-l" {
                 // A nested group spelled without AS_NEEDED: not a filename.
                 self.pos = save;
-                return Err(format!("unexpected `(` in a file list {}", self.here()));
+                return Err(format!("unexpected `(` in a file list {}", self.here()).into());
             }
             out.push(ScriptInput { path: w, as_needed });
         }
@@ -224,12 +231,12 @@ impl<'a> TopParser for Parser<'a> {
 
     /// The body of an INCLUDEd file used inside SECTIONS: the same commands,
     /// ending at the end of the file rather than at a `}`.
-    fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<(), String> {
+    fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<()> {
         self.include_eof = true;
         self.sections_body(out)
     }
 
-    fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<(), String> {
+    fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()> {
         loop {
             self.skip_ws();
             if self.include_eof && self.pos >= self.src.len() {
@@ -321,7 +328,7 @@ impl<'a> TopParser for Parser<'a> {
 
     /// `OVERLAY`: several sections that run at one address and are stored
     /// at consecutive ones.
-    fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<(), String> {
+    fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()> {
         let group = self.st.next_overlay_id;
         self.st.next_overlay_id += 1;
         self.skip_ws();
@@ -346,7 +353,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect(")")?;
                 }
                 "NOCROSSREFS" => nocrossrefs = true,
-                other => return Err(format!("OVERLAY: unexpected `{other}`")),
+                other => return Err(format!("OVERLAY: unexpected `{other}`").into()),
             }
         }
         let mut members: Vec<OutputSection> = Vec::new();
@@ -426,7 +433,7 @@ impl<'a> TopParser for Parser<'a> {
     }
 
     /// The `{ ... }` of an output section description.
-    fn section_contents(&mut self, sec: &mut OutputSection) -> Result<(), String> {
+    fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
         loop {
             self.skip_ws();
             if self.eat("}") {
@@ -436,7 +443,7 @@ impl<'a> TopParser for Parser<'a> {
                 continue;
             }
             if self.pos >= self.src.len() {
-                return Err(format!("unterminated body of section {}", sec.name));
+                return Err(format!("unterminated body of section {}", sec.name).into());
             }
             sec.body.push(self.section_body_command()?);
         }
@@ -444,7 +451,7 @@ impl<'a> TopParser for Parser<'a> {
 
     /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
     /// no address and no colon, since the group decides both.
-    fn output_section_body(&mut self, name: String) -> Result<OutputSection, String> {
+    fn output_section_body(&mut self, name: String) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
             addr: None,
@@ -481,7 +488,7 @@ impl<'a> TopParser for Parser<'a> {
         Ok(sec)
     }
 
-    fn output_section(&mut self, name: String) -> Result<OutputSection, String> {
+    fn output_section(&mut self, name: String) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
             addr: None,
@@ -521,7 +528,8 @@ impl<'a> TopParser for Parser<'a> {
                     "expected `:` after the address of section {} {}",
                     sec.name,
                     self.here()
-                ));
+                )
+                .into());
             }
             sec.addr = Some(self.expr()?);
         }
@@ -552,7 +560,9 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ONLY_IF_RO" => sec.only_if_write = Some(false),
                 "ONLY_IF_RW" => sec.only_if_write = Some(true),
-                _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name)),
+                _ => {
+                    return Err(format!("unexpected `{w}` before the body of {}", sec.name).into());
+                }
             }
         }
         self.section_contents(&mut sec)?;
@@ -590,7 +600,7 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 
-fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>, String> {
+fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
     parser.expect("(")?;
     let mut words = Vec::new();
     while !parser.eat(")") {
@@ -606,7 +616,7 @@ fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>, String> {
 // input objects, but the caller uses the first spelling to reject a script
 // written for another target. The remaining alternatives select the same
 // architecture for other endiannesses, which bald does not target.
-fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     let first = parser.word()?;
     acc.script.target_constraints.push(first);
@@ -618,7 +628,7 @@ fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), Str
     Ok(())
 }
 
-fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     parser.skip_ws();
     let start = parser.pos;
@@ -626,14 +636,14 @@ fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), Strin
         parser.pos += 1;
     }
     if parser.pos == parser.src.len() {
-        return Err("unterminated OUTPUT_ARCH".to_string());
+        return Err("unterminated OUTPUT_ARCH".into());
     }
     let value = String::from_utf8_lossy(&parser.src[start..parser.pos])
         .trim()
         .to_string();
     parser.expect(")")?;
     if value.is_empty() {
-        return Err("OUTPUT_ARCH requires an architecture".to_string());
+        return Err("OUTPUT_ARCH requires an architecture".into());
     }
     acc.script.target_constraints.push(value);
     Ok(())
@@ -642,11 +652,7 @@ fn parse_output_arch(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), Strin
 // NOCROSSREFS(.a .b): none of these output sections may reference another.
 // NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
 // `.to`.
-fn parse_no_cross_refs(
-    parser: &mut Parser<'_>,
-    acc: &mut Acc,
-    to_only: bool,
-) -> Result<(), String> {
+fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool) -> Result<()> {
     let sections = parenthesized_words(parser)?;
     parser.eat(";");
     acc.script
@@ -657,12 +663,12 @@ fn parse_no_cross_refs(
 
 // `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the
 // built-in layout at that point rather than replacing it wholesale.
-fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let where_ = parser.word()?;
     let after = match where_.as_str() {
         "AFTER" => true,
         "BEFORE" => false,
-        other => return Err(format!("INSERT expects AFTER or BEFORE, got `{other}`")),
+        other => return Err(format!("INSERT expects AFTER or BEFORE, got `{other}`").into()),
     };
     acc.insert = Some(Insert {
         after,
@@ -673,7 +679,7 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
 }
 
 // MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
-fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("{")?;
     loop {
         parser.skip_ws();
@@ -695,20 +701,20 @@ fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
     }
 }
 
-fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes, String> {
+fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> {
     parser.expect("(")?;
     let mut text = String::new();
     while !parser.eat(")") {
         text.push_str(&parser.word()?);
     }
-    MemoryAttributes::parse(&text)
+    Ok(MemoryAttributes::parse(&text)?)
 }
 
 fn parse_memory_region(
     parser: &mut Parser<'_>,
     name: String,
     attributes: Option<MemoryAttributes>,
-) -> Result<MemoryRegion, String> {
+) -> Result<MemoryRegion> {
     let mut origin = None;
     let mut length = None;
     loop {
@@ -734,9 +740,7 @@ fn parse_memory_region(
         }
     }
     let (Some(origin), Some(length)) = (origin, length) else {
-        return Err(format!(
-            "memory region `{name}` needs both ORIGIN and LENGTH"
-        ));
+        return Err(format!("memory region `{name}` needs both ORIGIN and LENGTH").into());
     };
     Ok(MemoryRegion {
         name,
@@ -747,7 +751,7 @@ fn parse_memory_region(
 }
 
 // PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
-fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("{")?;
     loop {
         parser.skip_ws();
@@ -774,7 +778,7 @@ fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
     }
 }
 
-fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<(), String> {
+fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()> {
     loop {
         parser.skip_ws();
         if parser.eat(";") {
@@ -795,17 +799,16 @@ fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()
                 parser.expect(")")?;
             }
             other => {
-                return Err(format!(
-                    "PHDRS: unexpected `{other}` in segment `{}`",
-                    decl.name
-                ));
+                return Err(
+                    format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into(),
+                );
             }
         }
     }
 }
 
 // INCLUDE "file": parse it here into the same script and document order.
-fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let path = parser.word()?;
     parser.eat(";");
     parser.include(&path, |included, acc| included.script_into(acc), acc)
@@ -813,7 +816,7 @@ fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), Strin
 
 // REGION_ALIAS("alias", "region") lets one script serve differently laid
 // out boards by naming the same region through an alias.
-fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
     let alias = parser.word()?;
     parser.expect(",")?;
@@ -829,7 +832,7 @@ fn parse_top_assignment(
     acc: &mut Acc,
     command_start: usize,
     command: &str,
-) -> Result<(), String> {
+) -> Result<()> {
     parser.pos = command_start;
     let name = parser.ident()?;
     match parser.assign_rest(name, false, false)? {
@@ -837,9 +840,6 @@ fn parse_top_assignment(
             acc.commands.push(Command::Assign(assignment));
             Ok(())
         }
-        None => Err(format!(
-            "unknown script command `{command}` {}",
-            parser.here()
-        )),
+        None => Err(format!("unknown script command `{command}` {}", parser.here()).into()),
     }
 }

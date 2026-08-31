@@ -399,14 +399,14 @@ pub struct MemoryAttributes {
 }
 
 impl MemoryAttributes {
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, bald_error::Diagnostic> {
         let mut accept = 0u8;
         let mut reject = 0u8;
         let mut inverted = false;
         for ch in text.bytes() {
             if ch == b'!' {
                 if inverted {
-                    return Err("MEMORY attributes contain more than one `!`".to_string());
+                    return Err("MEMORY attributes contain more than one `!`".into());
                 }
                 inverted = true;
                 continue;
@@ -421,7 +421,8 @@ impl MemoryAttributes {
                     return Err(format!(
                         "unknown MEMORY attribute `{}` (expected r, w, x, a, i, l or !)",
                         char::from(ch)
-                    ));
+                    )
+                    .into());
                 }
             };
             if inverted {
@@ -431,7 +432,7 @@ impl MemoryAttributes {
             }
         }
         if accept == 0 && reject == 0 {
-            return Err("MEMORY attribute list is empty".to_string());
+            return Err("MEMORY attribute list is empty".into());
         }
         Ok(Self { accept, reject })
     }

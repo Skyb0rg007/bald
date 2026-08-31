@@ -4,7 +4,7 @@ use bald_coff::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
     IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
-use bald_error::ErrorKind;
+use bald_error::{Diagnostic, ErrorKind};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
@@ -99,44 +99,54 @@ struct EncodedSection {
     file_offset: u32,
 }
 
-fn u32_field(value: u64, field: &str) -> Result<u32, String> {
-    u32::try_from(value).map_err(|_| format!("PE {field} value {value:#x} exceeds u32"))
+type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
+
+#[cold]
+fn invariant(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(ErrorKind::InternalInvariant, message)
 }
 
-fn checked_align_up(value: u64, alignment: u64, field: &str) -> Result<u64, String> {
+fn u32_field(value: u64, field: &str) -> DiagnosticResult<u32> {
+    u32::try_from(value).map_err(|_| invariant(format!("PE {field} value {value:#x} exceeds u32")))
+}
+
+fn checked_align_up(value: u64, alignment: u64, field: &str) -> DiagnosticResult<u64> {
     if alignment == 0 {
-        return Err(format!("PE {field} alignment must be nonzero"));
+        return Err(invariant(format!("PE {field} alignment must be nonzero")));
     }
-    bald_arithmetic::checked_align_up(value, alignment)
-        .ok_or_else(|| format!("PE {field} value {value:#x} overflows while aligning"))
+    bald_arithmetic::checked_align_up(value, alignment).ok_or_else(|| {
+        invariant(format!(
+            "PE {field} value {value:#x} overflows while aligning"
+        ))
+    })
 }
 
-fn encoded_directory(directory: [u64; 2], name: &str) -> Result<[u32; 2], String> {
+fn encoded_directory(directory: [u64; 2], name: &str) -> DiagnosticResult<[u32; 2]> {
     if directory[1] == 0 {
         return Ok([0, 0]);
     }
     Ok([
         u32::try_from(directory[0]).map_err(|_| {
-            format!(
+            invariant(format!(
                 "PE {name} directory RVA value {:#x} exceeds u32",
                 directory[0]
-            )
+            ))
         })?,
         u32::try_from(directory[1]).map_err(|_| {
-            format!(
+            invariant(format!(
                 "PE {name} directory size value {:#x} exceeds u32",
                 directory[1]
-            )
+            ))
         })?,
     ])
 }
 
 pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> bald_error::Result<()> {
     write_headers_inner(file, inputs)
-        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
-fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(), String> {
+fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> DiagnosticResult<()> {
     let &HeaderInputs {
         options: opts,
         output_sections: outsecs,
@@ -158,10 +168,9 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(),
     let put64 = |f: &mut [u8], o: usize, v: u64| f[o..o + 8].copy_from_slice(&v.to_le_bytes());
 
     let pe_off = 64 + DOS_STUB.len();
-    let pe_offset =
-        u32::try_from(pe_off).map_err(|_| "PE header offset exceeds u32".to_string())?;
+    let pe_offset = u32::try_from(pe_off).map_err(|_| invariant("PE header offset exceeds u32"))?;
     let section_count = u16::try_from(order.len())
-        .map_err(|_| format!("PE section count {} exceeds u16", order.len()))?;
+        .map_err(|_| invariant(format!("PE section count {} exceeds u16", order.len())))?;
     let coff = pe_off + 4;
     let opt = coff + 20;
     let required_size = opt
@@ -172,12 +181,12 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(),
                 .checked_mul(40)
                 .and_then(|headers| size.checked_add(headers))
         })
-        .ok_or_else(|| "PE header size overflows usize".to_string())?;
+        .ok_or_else(|| invariant("PE header size overflows usize"))?;
     if file.len() < required_size {
-        return Err(format!(
+        return Err(invariant(format!(
             "PE output is {} bytes, but its headers require {required_size}",
             file.len()
-        ));
+        )));
     }
 
     let encoded_entry_rva = u32_field(entry_rva, "entry RVA")?;
@@ -205,11 +214,11 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(),
     let mut base_of_code = 0u64;
     for &index in order {
         let os = outsecs.get(index.index()).ok_or_else(|| {
-            format!(
+            invariant(format!(
                 "PE section order references index {}, but only {} sections exist",
                 index.index(),
                 outsecs.len()
-            )
+            ))
         })?;
         let aligned_size = checked_align_up(os.size, file_align, "section")?;
         let total = if os.chars & IMAGE_SCN_CNT_CODE != 0 {
@@ -224,7 +233,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Result<(),
         };
         *total = total
             .checked_add(aligned_size)
-            .ok_or_else(|| "PE aggregate section size overflows u64".to_string())?;
+            .ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
         encoded_sections.push(EncodedSection {
             output_index: index,
             virtual_size: u32_field(os.size, "section virtual size")?,

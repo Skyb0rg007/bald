@@ -148,11 +148,12 @@ use bald_arithmetic::wrapping_align_up_pow2 as align_up;
 /// Evaluate an expression. Errors name the script construct that failed, not
 /// the arithmetic: a script author needs to know *which* symbol was undefined.
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
-    eval_inner(e, env)
-        .map_err(|message| bald_error::message(bald_error::ErrorKind::MalformedInput, message))
+    eval_inner(e, env).map_err(|diagnostic| {
+        bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
+    })
 }
 
-fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, String> {
+fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
     Ok(match e {
         Expr::Num(n) => *n,
         Expr::Dot => env.dot(),
@@ -213,7 +214,7 @@ fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, String> {
                 return Ok(v);
             }
             if !a.is_power_of_two() {
-                return Err(format!("ALIGN({a}): alignment is not a power of two"));
+                return Err(format!("ALIGN({a}): alignment is not a power of two").into());
             }
             align_up(v, a)
         }
@@ -281,7 +282,7 @@ fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, String> {
                 // lets such a caller collect the failure and decide; the
                 // default is to fail here and now.
                 if env.note_assert(msg) {
-                    return Err(msg.clone());
+                    return Err(msg.clone().into());
                 }
                 return Ok(0);
             }

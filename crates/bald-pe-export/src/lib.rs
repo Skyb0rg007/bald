@@ -2,16 +2,28 @@
 //! from `/EXPORT:` directives in the objects' `.drectve` sections (what
 //! `__declspec(dllexport)` produces).
 
-use bald_error::ErrorKind;
+use bald_error::{Diagnostic, ErrorKind};
 
-fn add(left: u64, right: u64) -> Result<u64, String> {
-    left.checked_add(right)
-        .ok_or_else(|| "PE export-table layout overflows u64".to_string())
+type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
+
+#[cold]
+fn malformed(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(ErrorKind::MalformedInput, message)
 }
 
-fn align_up(value: u64, alignment: u64) -> Result<u64, String> {
+#[cold]
+fn invariant(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(ErrorKind::InternalInvariant, message)
+}
+
+fn add(left: u64, right: u64) -> DiagnosticResult<u64> {
+    left.checked_add(right)
+        .ok_or_else(|| malformed("PE export-table layout overflows u64"))
+}
+
+fn align_up(value: u64, alignment: u64) -> DiagnosticResult<u64> {
     bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .ok_or_else(|| "PE export-table layout overflows u64".to_string())
+        .ok_or_else(|| malformed("PE export-table layout overflows u64"))
 }
 use rustc_hash::FxHashMap;
 
@@ -58,10 +70,10 @@ pub struct Edata {
 /// their strings.
 pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
     plan_inner(exports, dll_name)
-        .map_err(|message| bald_error::message(ErrorKind::MalformedInput, message))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
-fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
+fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
     let base_ordinal = exports.iter().map(|entry| entry.ordinal).min().unwrap_or(1);
     let max_ordinal = exports
         .iter()
@@ -73,7 +85,10 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
     for entry in exports {
         let index = usize::from(entry.ordinal - base_ordinal);
         if functions[index].is_some() {
-            return Err(format!("duplicate PE export ordinal {}", entry.ordinal));
+            return Err(malformed(format!(
+                "duplicate PE export ordinal {}",
+                entry.ordinal
+            )));
         }
         functions[index] = Some(FunctionPlan {
             name: entry.name.clone(),
@@ -85,9 +100,9 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
     let mut named: Vec<&Entry> = exports.iter().filter(|entry| !entry.noname).collect();
     named.sort_by(|a, b| a.name.cmp(&b.name));
     let name_count =
-        u64::try_from(named.len()).map_err(|_| "PE named-export count exceeds u64".to_string())?;
+        u64::try_from(named.len()).map_err(|_| malformed("PE named-export count exceeds u64"))?;
     let function_count_u64 =
-        u64::try_from(function_count).map_err(|_| "PE export count exceeds u64".to_string())?;
+        u64::try_from(function_count).map_err(|_| malformed("PE export count exceeds u64"))?;
 
     let dir_off = 0u64;
     let mut cur = 40u64; // IMAGE_EXPORT_DIRECTORY
@@ -96,21 +111,21 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
         cur,
         function_count_u64
             .checked_mul(4)
-            .ok_or_else(|| "PE export-address table size overflows u64".to_string())?,
+            .ok_or_else(|| malformed("PE export-address table size overflows u64"))?,
     )?;
     let nameptr_off = cur;
     cur = add(
         cur,
         name_count
             .checked_mul(4)
-            .ok_or_else(|| "PE export-name table size overflows u64".to_string())?,
+            .ok_or_else(|| malformed("PE export-name table size overflows u64"))?,
     )?;
     let ord_off = cur;
     cur = add(
         cur,
         name_count
             .checked_mul(2)
-            .ok_or_else(|| "PE export-ordinal table size overflows u64".to_string())?,
+            .ok_or_else(|| malformed("PE export-ordinal table size overflows u64"))?,
     )?;
     cur = align_up(cur, 2)?;
 
@@ -122,7 +137,7 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
             ordinal_index: entry.ordinal - base_ordinal,
         });
         let name_len = u64::try_from(entry.name.len())
-            .map_err(|_| "PE export name length exceeds u64".to_string())?;
+            .map_err(|_| malformed("PE export name length exceeds u64"))?;
         cur = add(cur, add(name_len, 1)?)?;
     }
     // Forwarder RVAs are recognized because they point back inside the export
@@ -132,13 +147,13 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
         if let Some(forwarder) = &function.forwarder {
             function.forwarder_off = cur;
             let forwarder_len = u64::try_from(forwarder.len())
-                .map_err(|_| "PE export forwarder length exceeds u64".to_string())?;
+                .map_err(|_| malformed("PE export forwarder length exceeds u64"))?;
             cur = add(cur, add(forwarder_len, 1)?)?;
         }
     }
     let dllname_off = cur;
     let dll_name_len = u64::try_from(dll_name.len())
-        .map_err(|_| "PE export DLL-name length exceeds u64".to_string())?;
+        .map_err(|_| malformed("PE export DLL-name length exceeds u64"))?;
     cur = add(cur, add(dll_name_len, 1)?)?;
 
     Ok(Edata {
@@ -158,35 +173,39 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> Result<Edata, String> {
 /// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's RVA.
 pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> bald_error::Result<Vec<u8>> {
     write_inner(ed, rva, rva_of)
-        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
-fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<Vec<u8>, String> {
+fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> DiagnosticResult<Vec<u8>> {
     let function_count =
-        u32::try_from(ed.functions.len()).map_err(|_| "PE export count exceeds u32".to_string())?;
+        u32::try_from(ed.functions.len()).map_err(|_| invariant("PE export count exceeds u32"))?;
     let name_count = u32::try_from(ed.names.len())
-        .map_err(|_| "PE named-export count exceeds u32".to_string())?;
+        .map_err(|_| invariant("PE named-export count exceeds u32"))?;
     let size = usize::try_from(ed.size)
-        .map_err(|_| format!("PE export-table size {:#x} exceeds usize", ed.size))?;
+        .map_err(|_| invariant(format!("PE export-table size {:#x} exceeds usize", ed.size)))?;
 
-    let range = |offset: u64, width: usize, field: &str| -> Result<usize, String> {
-        let start = usize::try_from(offset)
-            .map_err(|_| format!("PE export {field} offset {offset:#x} exceeds usize"))?;
+    let range = |offset: u64, width: usize, field: &str| -> DiagnosticResult<usize> {
+        let start = usize::try_from(offset).map_err(|_| {
+            invariant(format!(
+                "PE export {field} offset {offset:#x} exceeds usize"
+            ))
+        })?;
         let end = start
             .checked_add(width)
-            .ok_or_else(|| format!("PE export {field} range overflows usize"))?;
+            .ok_or_else(|| invariant(format!("PE export {field} range overflows usize")))?;
         if end > size {
-            return Err(format!(
+            return Err(invariant(format!(
                 "PE export {field} range {start:#x}..{end:#x} exceeds the {size:#x}-byte table"
-            ));
+            )));
         }
         Ok(start)
     };
-    let encoded_rva = |offset: u64, field: &str| -> Result<u32, String> {
+    let encoded_rva = |offset: u64, field: &str| -> DiagnosticResult<u32> {
         let value = rva
             .checked_add(offset)
-            .ok_or_else(|| format!("PE export {field} RVA overflows u64"))?;
-        u32::try_from(value).map_err(|_| format!("PE export {field} RVA {value:#x} exceeds u32"))
+            .ok_or_else(|| invariant(format!("PE export {field} RVA overflows u64")))?;
+        u32::try_from(value)
+            .map_err(|_| invariant(format!("PE export {field} RVA {value:#x} exceeds u32")))
     };
 
     let directory = range(ed.dir_off, 40, "directory")?;
@@ -198,17 +217,17 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<
         .functions
         .len()
         .checked_mul(4)
-        .ok_or_else(|| "PE export-address table range overflows usize".to_string())?;
+        .ok_or_else(|| invariant("PE export-address table range overflows usize"))?;
     let nameptr_width = ed
         .names
         .len()
         .checked_mul(4)
-        .ok_or_else(|| "PE export-name table range overflows usize".to_string())?;
+        .ok_or_else(|| invariant("PE export-name table range overflows usize"))?;
     let ordinal_width = ed
         .names
         .len()
         .checked_mul(2)
-        .ok_or_else(|| "PE export-ordinal table range overflows usize".to_string())?;
+        .ok_or_else(|| invariant("PE export-ordinal table range overflows usize"))?;
     let eat = range(ed.eat_off, eat_width, "address table")?;
     let nameptr = range(ed.nameptr_off, nameptr_width, "name-pointer table")?;
     let ordinal = range(ed.ord_off, ordinal_width, "ordinal table")?;
@@ -236,9 +255,17 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<
                 encoded_rva(function.forwarder_off, "forwarder")?
             }
             Some(function) => u32::try_from(*rva_of.get(&function.name).ok_or_else(|| {
-                format!("PE export `{}` has no resolved target RVA", function.name)
+                invariant(format!(
+                    "PE export `{}` has no resolved target RVA",
+                    function.name
+                ))
             })?)
-            .map_err(|_| format!("PE export `{}` target RVA exceeds u32", function.name))?,
+            .map_err(|_| {
+                invariant(format!(
+                    "PE export `{}` target RVA exceeds u32",
+                    function.name
+                ))
+            })?,
             None => 0,
         };
         put32(&mut buf, eat + i * 4, sym_rva);
@@ -254,7 +281,7 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<
             .name
             .len()
             .checked_add(1)
-            .ok_or_else(|| "PE export name range overflows usize".to_string())?;
+            .ok_or_else(|| invariant("PE export name range overflows usize"))?;
         let name_offset = range(name.name_off, name_width, "name")?;
         buf[name_offset..name_offset + name.name.len()].copy_from_slice(name.name.as_bytes());
     }
@@ -263,7 +290,7 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<
             let width = forwarder
                 .len()
                 .checked_add(1)
-                .ok_or_else(|| "PE export forwarder range overflows usize".to_string())?;
+                .ok_or_else(|| invariant("PE export forwarder range overflows usize"))?;
             let offset = range(function.forwarder_off, width, "forwarder")?;
             buf[offset..offset + forwarder.len()].copy_from_slice(forwarder.as_bytes());
         }
@@ -272,7 +299,7 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Result<
         .dllname
         .len()
         .checked_add(1)
-        .ok_or_else(|| "PE export DLL-name range overflows usize".to_string())?;
+        .ok_or_else(|| invariant("PE export DLL-name range overflows usize"))?;
     let dllname = range(ed.dllname_off, dllname_width, "DLL name")?;
     buf[dllname..dllname + ed.dllname.len()].copy_from_slice(ed.dllname.as_bytes());
     Ok(buf)

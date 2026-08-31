@@ -7,40 +7,15 @@ pub fn parse(text: &str) -> bald_error::Result<Script> {
 }
 
 pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
-    let Some(load) = load else {
-        return parse_with_inner(text, None)
-            .map_err(|(kind, message)| bald_error::message(kind, message));
-    };
-
-    // The parser's scanner uses lightweight strings internally, but errors
-    // produced by an external INCLUDE loader carry meaningful categories and
-    // sources. Retain the original while the scanner adds its textual context,
-    // then return it rather than flattening it into a parse error.
-    let load_error = std::cell::RefCell::new(None);
-    let tracked_load = |path: &str| match load(path) {
-        Ok(text) => Ok(text),
-        Err(error) => {
-            let message = error.to_string();
-            *load_error.borrow_mut() = Some(error);
-            Err(bald_error::message(
-                bald_error::ErrorKind::MalformedInput,
-                message,
-            ))
-        }
-    };
-    match parse_with_inner(text, Some(&tracked_load)) {
-        Ok(script) => Ok(script),
-        Err((kind, message)) => match load_error.into_inner() {
-            Some(error) => Err(error),
-            None => Err(bald_error::message(kind, message)),
-        },
-    }
+    parse_with_inner(text, load).map_err(|diagnostic| {
+        bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
+    })
 }
 
 fn parse_with_inner(
     text: &str,
     load: Option<&IncludeLoader<'_>>,
-) -> Result<Script, (bald_error::ErrorKind, String)> {
+) -> std::result::Result<Script, bald_error::Diagnostic> {
     let mut state = State::default();
     let mut acc = Acc::default();
     {
@@ -51,20 +26,11 @@ fn parse_with_inner(
             load,
             include_eof: false,
         };
-        if let Err(message) = parser.script_into(&mut acc) {
-            return Err((
-                parser
-                    .st
-                    .failure_kind
-                    .unwrap_or(bald_error::ErrorKind::MalformedInput),
-                message,
-            ));
+        if let Err(error) = parser.script_into(&mut acc) {
+            return Err(error.at_if_missing(parser.pos));
         }
     }
-    let kind = state
-        .failure_kind
-        .unwrap_or(bald_error::ErrorKind::MalformedInput);
-    acc.finish(state).map_err(|message| (kind, message))
+    acc.finish(state)
 }
 
 #[cfg(test)]

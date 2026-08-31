@@ -1,8 +1,10 @@
 use bald_script_sections::{Command, Insert, MemoryRegion, PhdrDecl, Sections, SortKind};
 use bald_script_types::{IncludeLoader, NoCrossRefs, Script};
 
+pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
+
 impl Acc {
-    pub fn finish(mut self, mut st: State) -> Result<Script, String> {
+    pub fn finish(mut self, mut st: State) -> Result<Script> {
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
         // An INSERT script adds sections to a layout it does not own, so it
         // cannot give one an address, a region or a load address of its own.
@@ -18,7 +20,8 @@ impl Acc {
                         "{}: an INSERT script cannot place a section itself — the \
                          sections around it are placed by the linker",
                         os.name
-                    ));
+                    )
+                    .into());
                 }
             }
         }
@@ -33,17 +36,18 @@ impl Acc {
                         return Err(format!(
                             "{}: `:{name}` needs a PHDRS command declaring the segments",
                             os.name
-                        ));
+                        )
+                        .into());
                     }
                     if !self.phdrs.iter().any(|d| &d.name == name) {
-                        return Err(format!("{}: no PHDRS segment `{name}`", os.name));
+                        return Err(format!("{}: no PHDRS segment `{name}`", os.name).into());
                     }
                 }
             }
         }
         for (_, target) in &self.aliases {
             if !self.regions.iter().any(|r| &r.name == target) {
-                return Err(format!("REGION_ALIAS: no memory region `{target}`"));
+                return Err(format!("REGION_ALIAS: no memory region `{target}`").into());
             }
         }
         if self.saw_sections {
@@ -73,7 +77,7 @@ impl Acc {
             ));
         } else if !self.regions.is_empty() || !self.phdrs.is_empty() {
             return Err(
-                "a MEMORY or PHDRS command without a SECTIONS command places nothing".to_string(),
+                "a MEMORY or PHDRS command without a SECTIONS command places nothing".into(),
             );
         }
         Ok(self.script)
@@ -157,9 +161,6 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
-    /// A parser branch can refine the public failure category without
-    /// replacing the scanner's lightweight string errors.
-    pub failure_kind: Option<bald_error::ErrorKind>,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,
@@ -230,11 +231,15 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub fn expect(&mut self, s: &str) -> Result<(), String> {
+    pub fn expect(&mut self, s: &str) -> Result<()> {
         if self.eat(s) {
             Ok(())
         } else {
-            Err(format!("expected `{s}` {}", self.here()))
+            Err(bald_error::Diagnostic::at(
+                bald_error::ErrorKind::MalformedInput,
+                self.pos,
+                format!("expected `{s}` {}", self.here()),
+            ))
         }
     }
 
@@ -256,7 +261,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A pattern-mode word: a filename glob, a section glob, or a keyword.
-    pub fn word(&mut self) -> Result<String, String> {
+    pub fn word(&mut self) -> Result<String> {
         self.skip_ws();
         if self.peek() == Some(b'"') {
             return self.string();
@@ -266,13 +271,17 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         if self.pos == start {
-            return Err(format!("expected a name {}", self.here()));
+            return Err(bald_error::Diagnostic::at(
+                bald_error::ErrorKind::MalformedInput,
+                self.pos,
+                format!("expected a name {}", self.here()),
+            ));
         }
         Ok(String::from_utf8_lossy(&self.src[start..self.pos]).into_owned())
     }
 
     /// An expression-mode identifier (or the location counter, `.`).
-    pub fn ident(&mut self) -> Result<String, String> {
+    pub fn ident(&mut self) -> Result<String> {
         self.skip_ws();
         if self.peek() == Some(b'"') {
             return self.string();
@@ -282,12 +291,16 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         if self.pos == start {
-            return Err(format!("expected a symbol name {}", self.here()));
+            return Err(bald_error::Diagnostic::at(
+                bald_error::ErrorKind::MalformedInput,
+                self.pos,
+                format!("expected a symbol name {}", self.here()),
+            ));
         }
         Ok(String::from_utf8_lossy(&self.src[start..self.pos]).into_owned())
     }
 
-    pub fn string(&mut self) -> Result<String, String> {
+    pub fn string(&mut self) -> Result<String> {
         self.expect("\"")?;
         let start = self.pos;
         while self.pos < self.src.len() && self.src[self.pos] != b'"' {

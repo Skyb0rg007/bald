@@ -1,33 +1,28 @@
 use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
-use bald_script_parse_state::{Parser, section_flag};
+use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{DataCommand, Fill, InputSpec, SecCommand, SortKind};
 use bald_version_script::Pattern;
 
 pub trait ExprParser {
-    fn section_body_command(&mut self) -> Result<SecCommand, String>;
-    fn input_item(&mut self) -> Result<InputSpec, String>;
-    fn assign_rest(
-        &mut self,
-        name: String,
-        provide: bool,
-        hidden: bool,
-    ) -> Result<Option<Assign>, String>;
-    fn provide_call(&mut self, kind: &str) -> Result<Assign, String>;
-    fn fill_value(&mut self) -> Result<Fill, String>;
-    fn assert_call(&mut self) -> Result<(Expr, String), String>;
-    fn expr(&mut self) -> Result<Expr, String>;
-    fn binary(&mut self, min_prec: u8) -> Result<Expr, String>;
+    fn section_body_command(&mut self) -> Result<SecCommand>;
+    fn input_item(&mut self) -> Result<InputSpec>;
+    fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
+    fn provide_call(&mut self, kind: &str) -> Result<Assign>;
+    fn fill_value(&mut self) -> Result<Fill>;
+    fn assert_call(&mut self) -> Result<(Expr, String)>;
+    fn expr(&mut self) -> Result<Expr>;
+    fn binary(&mut self, min_prec: u8) -> Result<Expr>;
     fn peek_binop(&self) -> Option<(BinOp, u8, usize)>;
-    fn unary(&mut self) -> Result<Expr, String>;
-    fn primary(&mut self) -> Result<Expr, String>;
-    fn number(&mut self) -> Result<Expr, String>;
+    fn unary(&mut self) -> Result<Expr>;
+    fn primary(&mut self) -> Result<Expr>;
+    fn number(&mut self) -> Result<Expr>;
 }
 
 impl<'a> ExprParser for Parser<'a> {
     /// One statement inside an output section body.
-    fn section_body_command(&mut self) -> Result<SecCommand, String> {
+    fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
         let w = self.word()?;
         match w.as_str() {
@@ -123,7 +118,7 @@ impl<'a> ExprParser for Parser<'a> {
     }
 
     /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
-    fn input_item(&mut self) -> Result<InputSpec, String> {
+    fn input_item(&mut self) -> Result<InputSpec> {
         let rank = self.st.rank;
         self.st.rank =
             self.st.rank.checked_add(1).ok_or_else(|| {
@@ -264,12 +259,7 @@ impl<'a> ExprParser for Parser<'a> {
     /// Parse the `= expr;` half of an assignment. Returns None (leaving the
     /// cursor where it was) when what follows is not an assignment operator,
     /// which is how an output section description is told from a symbol.
-    fn assign_rest(
-        &mut self,
-        name: String,
-        provide: bool,
-        hidden: bool,
-    ) -> Result<Option<Assign>, String> {
+    fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>> {
         self.skip_ws();
         let compound = |op| Some(op);
         let op: Option<BinOp> = if self.src[self.pos..].starts_with(b"==") {
@@ -318,7 +308,7 @@ impl<'a> ExprParser for Parser<'a> {
         }))
     }
 
-    fn provide_call(&mut self, kind: &str) -> Result<Assign, String> {
+    fn provide_call(&mut self, kind: &str) -> Result<Assign> {
         self.expect("(")?;
         let name = self.ident()?;
         let a = self
@@ -330,7 +320,7 @@ impl<'a> ExprParser for Parser<'a> {
 
     /// A fill pattern. GNU ld takes its width from the literal: `=0x90` is
     /// one byte of padding, `=0x9090` two, and anything computed is four.
-    fn fill_value(&mut self) -> Result<Fill, String> {
+    fn fill_value(&mut self) -> Result<Fill> {
         self.skip_ws();
         let start = self.pos;
         let e = self.expr()?;
@@ -352,7 +342,7 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(Fill { bytes })
     }
 
-    fn assert_call(&mut self) -> Result<(Expr, String), String> {
+    fn assert_call(&mut self) -> Result<(Expr, String)> {
         self.expect("(")?;
         let e = self.expr()?;
         let msg = if self.eat(",") {
@@ -366,7 +356,7 @@ impl<'a> ExprParser for Parser<'a> {
 
     // --- Expressions ------------------------------------------------------
 
-    fn expr(&mut self) -> Result<Expr, String> {
+    fn expr(&mut self) -> Result<Expr> {
         let c = self.binary(0)?;
         if self.eat("?") {
             let a = self.expr()?;
@@ -378,7 +368,7 @@ impl<'a> ExprParser for Parser<'a> {
     }
 
     /// Precedence-climbing over the C operator set ld's expressions use.
-    fn binary(&mut self, min_prec: u8) -> Result<Expr, String> {
+    fn binary(&mut self, min_prec: u8) -> Result<Expr> {
         let mut lhs = self.unary()?;
         loop {
             self.skip_ws();
@@ -436,7 +426,7 @@ impl<'a> ExprParser for Parser<'a> {
             .map(|&(_, op, p)| (op, p, 1))
     }
 
-    fn unary(&mut self) -> Result<Expr, String> {
+    fn unary(&mut self) -> Result<Expr> {
         self.skip_ws();
         if self.eat("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
@@ -445,7 +435,7 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(Expr::Not(Box::new(self.unary()?)));
         }
         if self.src[self.pos..].starts_with(b"!=") {
-            return Err(format!("unexpected `!=` {}", self.here()));
+            return Err(format!("unexpected `!=` {}", self.here()).into());
         }
         if self.eat("!") {
             return Ok(Expr::LogicalNot(Box::new(self.unary()?)));
@@ -456,7 +446,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.primary()
     }
 
-    fn primary(&mut self) -> Result<Expr, String> {
+    fn primary(&mut self) -> Result<Expr> {
         self.skip_ws();
         if self.eat("(") {
             let e = self.expr()?;
@@ -531,7 +521,7 @@ impl<'a> ExprParser for Parser<'a> {
                 Ok(Expr::Constant(match k.as_str() {
                     "MAXPAGESIZE" => ConstantKind::MaxPageSize,
                     "COMMONPAGESIZE" => ConstantKind::CommonPageSize,
-                    _ => return Err(format!("CONSTANT({k}) is not a known constant")),
+                    _ => return Err(format!("CONSTANT({k}) is not a known constant").into()),
                 }))
             }
             "SEGMENT_START" => {
@@ -564,13 +554,11 @@ impl<'a> ExprParser for Parser<'a> {
                 self.expect(")")?;
                 Ok(Expr::DataSegmentEnd(Box::new(e)))
             }
-            _ => Err(format!(
-                "unknown function `{name}()` in a script expression"
-            )),
+            _ => Err(format!("unknown function `{name}()` in a script expression").into()),
         }
     }
 
-    fn number(&mut self) -> Result<Expr, String> {
+    fn number(&mut self) -> Result<Expr> {
         self.skip_ws();
         let start = self.pos;
         let (radix, skip) =
@@ -585,7 +573,7 @@ impl<'a> ExprParser for Parser<'a> {
             self.pos += 1;
         }
         if self.pos == digits_start {
-            return Err(format!("malformed number {}", self.here()));
+            return Err(format!("malformed number {}", self.here()).into());
         }
         let text = std::str::from_utf8(&self.src[digits_start..self.pos]).unwrap();
         // A trailing `K`/`M`/`G` scales; octal is a leading zero, as in C.
@@ -617,7 +605,7 @@ impl<'a> ExprParser for Parser<'a> {
             .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_')
         {
             let bad = String::from_utf8_lossy(&self.src[start..self.pos + 1]).into_owned();
-            return Err(format!("malformed number `{bad}`"));
+            return Err(format!("malformed number `{bad}`").into());
         }
         Ok(Expr::Num(value))
     }

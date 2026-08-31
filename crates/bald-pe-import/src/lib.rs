@@ -3,24 +3,36 @@
 //! `.idata$N` fragments an import library ships, we build the directory,
 //! import-lookup / import-address tables, and hint/name table ourselves.
 
-use bald_error::ErrorKind;
+use bald_error::{Diagnostic, ErrorKind};
 
-fn align_up(value: u64, alignment: u64) -> Result<u64, String> {
+type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
+
+#[cold]
+fn malformed(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(ErrorKind::MalformedInput, message)
+}
+
+#[cold]
+fn invariant(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(ErrorKind::InternalInvariant, message)
+}
+
+fn align_up(value: u64, alignment: u64) -> DiagnosticResult<u64> {
     bald_arithmetic::checked_align_up_pow2(value, alignment)
-        .ok_or_else(|| "PE import-table layout overflows u64".to_string())
+        .ok_or_else(|| malformed("PE import-table layout overflows u64"))
 }
 
-fn add(left: u64, right: u64) -> Result<u64, String> {
+fn add(left: u64, right: u64) -> DiagnosticResult<u64> {
     left.checked_add(right)
-        .ok_or_else(|| "PE import-table layout overflows u64".to_string())
+        .ok_or_else(|| malformed("PE import-table layout overflows u64"))
 }
 
-fn bytes_for(count: usize, extra: u64, width: u64) -> Result<u64, String> {
+fn bytes_for(count: usize, extra: u64, width: u64) -> DiagnosticResult<u64> {
     u64::try_from(count)
         .ok()
         .and_then(|count| count.checked_add(extra))
         .and_then(|count| count.checked_mul(width))
-        .ok_or_else(|| "PE import-table layout overflows u64".to_string())
+        .ok_or_else(|| malformed("PE import-table layout overflows u64"))
 }
 use rustc_hash::FxHashMap;
 
@@ -85,7 +97,7 @@ fn plan_at(
     dir_size: u64,
     ilt_off: u64,
     iat_off: u64,
-) -> Result<Idata, String> {
+) -> DiagnosticResult<Idata> {
     let mut ilt_cur = ilt_off;
     let mut iat_cur = iat_off;
     let mut slot_off: FxHashMap<String, u64> = FxHashMap::default();
@@ -128,15 +140,15 @@ fn plan_at(
             }
             import.hint_name_off = cur;
             let name_len = u64::try_from(import.name.len())
-                .map_err(|_| "PE import name length exceeds u64".to_string())?;
+                .map_err(|_| malformed("PE import name length exceeds u64"))?;
             cur = add(cur, add(name_len, 3)?)?;
             cur = align_up(cur, 2)?;
         }
     }
     for d in &mut dlls {
         d.name_rva_off = cur;
-        let name_len = u64::try_from(d.name.len())
-            .map_err(|_| "PE DLL name length exceeds u64".to_string())?;
+        let name_len =
+            u64::try_from(d.name.len()).map_err(|_| malformed("PE DLL name length exceeds u64"))?;
         cur = add(cur, add(name_len, 1)?)?;
         cur = align_up(cur, 2)?;
     }
@@ -156,10 +168,11 @@ fn plan_at(
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
 pub fn plan(needed: &[Needed]) -> bald_error::Result<Idata> {
-    plan_inner(needed).map_err(|message| bald_error::message(ErrorKind::MalformedInput, message))
+    plan_inner(needed)
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
-fn plan_inner(needed: &[Needed]) -> Result<Idata, String> {
+fn plan_inner(needed: &[Needed]) -> DiagnosticResult<Idata> {
     // An import-free image has no import table at all. A single zero
     // descriptor is a terminator for a non-empty table, not an empty table in
     // its own right; advertising it also leaves a non-zero IAT RVA with size
@@ -179,11 +192,11 @@ fn plan_inner(needed: &[Needed]) -> Result<Idata, String> {
     let groups = group(needed);
 
     let ndll =
-        u64::try_from(groups.len()).map_err(|_| "PE import DLL count exceeds u64".to_string())?;
+        u64::try_from(groups.len()).map_err(|_| malformed("PE import DLL count exceeds u64"))?;
     let dir_off = 0u64;
     let dir_size = add(ndll, 1)?
         .checked_mul(20)
-        .ok_or_else(|| "PE import-directory size overflows u64".to_string())?;
+        .ok_or_else(|| malformed("PE import-directory size overflows u64"))?;
     let ilt_off = dir_size;
     let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| {
         add(size, bytes_for(imports.len(), 1, 8)?)
@@ -204,7 +217,7 @@ pub fn plan_mixed(
     body_off: u64,
 ) -> bald_error::Result<Idata> {
     plan_mixed_inner(needed, dir_off, iat_off, body_off)
-        .map_err(|message| bald_error::message(ErrorKind::MalformedInput, message))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
 fn plan_mixed_inner(
@@ -212,7 +225,7 @@ fn plan_mixed_inner(
     dir_off: u64,
     iat_off: u64,
     body_off: u64,
-) -> Result<Idata, String> {
+) -> DiagnosticResult<Idata> {
     let groups = group(needed);
     let dir_size = bytes_for(groups.len(), 1, 20)?;
     plan_at(&groups, dir_off, dir_size, body_off, iat_off)
@@ -222,12 +235,16 @@ fn plan_mixed_inner(
 /// `needed`. Returns the section bytes.
 pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
     write_inner(idata, rva)
-        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
-fn write_inner(idata: &Idata, rva: u64) -> Result<Vec<u8>, String> {
-    let size = usize::try_from(idata.size)
-        .map_err(|_| format!("PE import-table size {:#x} exceeds usize", idata.size))?;
+fn write_inner(idata: &Idata, rva: u64) -> DiagnosticResult<Vec<u8>> {
+    let size = usize::try_from(idata.size).map_err(|_| {
+        invariant(format!(
+            "PE import-table size {:#x} exceeds usize",
+            idata.size
+        ))
+    })?;
     let mut buf = vec![0u8; size];
     // This buffer is private until success, so writes can be applied while
     // they are validated; a later error simply discards it.
@@ -249,25 +266,29 @@ fn checked_range(
     width: usize,
     planned_size: usize,
     field: &str,
-) -> Result<usize, String> {
-    let start = usize::try_from(offset)
-        .map_err(|_| format!("PE import {field} offset {offset:#x} exceeds usize"))?;
+) -> DiagnosticResult<usize> {
+    let start = usize::try_from(offset).map_err(|_| {
+        invariant(format!(
+            "PE import {field} offset {offset:#x} exceeds usize"
+        ))
+    })?;
     let range = bald_arithmetic::checked_range(start, width)
-        .ok_or_else(|| format!("PE import {field} range overflows usize"))?;
+        .ok_or_else(|| invariant(format!("PE import {field} range overflows usize")))?;
     if range.end > planned_size {
-        return Err(format!(
+        return Err(invariant(format!(
             "PE import {field} range {start:#x}..{end:#x} exceeds the {planned_size:#x}-byte table",
             end = range.end,
-        ));
+        )));
     }
     Ok(start)
 }
 
-fn encoded_rva(rva: u64, offset: u64, field: &str) -> Result<u32, String> {
+fn encoded_rva(rva: u64, offset: u64, field: &str) -> DiagnosticResult<u32> {
     let value = rva
         .checked_add(offset)
-        .ok_or_else(|| format!("PE import {field} RVA overflows u64"))?;
-    u32::try_from(value).map_err(|_| format!("PE import {field} RVA {value:#x} exceeds u32"))
+        .ok_or_else(|| invariant(format!("PE import {field} RVA overflows u64")))?;
+    u32::try_from(value)
+        .map_err(|_| invariant(format!("PE import {field} RVA {value:#x} exceeds u32")))
 }
 
 fn visit_writes<'a>(
@@ -275,14 +296,14 @@ fn visit_writes<'a>(
     rva: u64,
     planned_size: usize,
     mut visit: impl FnMut(ValidatedWrite<'a>),
-) -> Result<(), String> {
+) -> DiagnosticResult<()> {
     for (index, dll) in idata.dlls.iter().enumerate() {
         let descriptor = add(
             idata.dir_off,
             u64::try_from(index)
                 .ok()
                 .and_then(|index| index.checked_mul(20))
-                .ok_or_else(|| "PE import descriptor offset overflows u64".to_string())?,
+                .ok_or_else(|| invariant("PE import descriptor offset overflows u64"))?,
         )?;
         let descriptor = checked_range(descriptor, 20, planned_size, "descriptor")?;
         for write in [
@@ -305,7 +326,7 @@ fn visit_writes<'a>(
             let entry_offset = u64::try_from(import_index)
                 .ok()
                 .and_then(|index| index.checked_mul(8))
-                .ok_or_else(|| "PE import entry offset overflows u64".to_string())?;
+                .ok_or_else(|| invariant("PE import entry offset overflows u64"))?;
             let ilt = checked_range(
                 add(dll.ilt_off, entry_offset)?,
                 8,
@@ -330,7 +351,7 @@ fn visit_writes<'a>(
                     .name
                     .len()
                     .checked_add(3)
-                    .ok_or_else(|| "PE import name range overflows usize".to_string())?;
+                    .ok_or_else(|| invariant("PE import name range overflows usize"))?;
                 let offset = checked_range(import.hint_name_off, width, planned_size, "hint/name")?;
                 visit(ValidatedWrite::U16(offset, import.hint));
                 visit(ValidatedWrite::Bytes(offset + 2, import.name.as_bytes()));
@@ -340,7 +361,7 @@ fn visit_writes<'a>(
             .name
             .len()
             .checked_add(1)
-            .ok_or_else(|| "PE DLL name range overflows usize".to_string())?;
+            .ok_or_else(|| invariant("PE DLL name range overflows usize"))?;
         let name_offset = checked_range(dll.name_rva_off, name_width, planned_size, "DLL name")?;
         visit(ValidatedWrite::Bytes(name_offset, dll.name.as_bytes()));
     }
@@ -370,17 +391,21 @@ fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
 /// occupy the surrounding bytes.
 pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> bald_error::Result<()> {
     write_into_inner(idata, rva, buf)
-        .map_err(|message| bald_error::message(ErrorKind::InternalInvariant, message))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
-fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> Result<(), String> {
-    let planned_size = usize::try_from(idata.size)
-        .map_err(|_| format!("PE import-table size {:#x} exceeds usize", idata.size))?;
+fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> DiagnosticResult<()> {
+    let planned_size = usize::try_from(idata.size).map_err(|_| {
+        invariant(format!(
+            "PE import-table size {:#x} exceeds usize",
+            idata.size
+        ))
+    })?;
     if buf.len() < planned_size {
-        return Err(format!(
+        return Err(invariant(format!(
             "PE import-table buffer is {} bytes, but the plan requires {planned_size}",
             buf.len()
-        ));
+        )));
     }
 
     // Mixed `.idata` may already contain traditional contributions, so compile
