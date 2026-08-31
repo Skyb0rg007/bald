@@ -11,7 +11,15 @@ from pathlib import Path
 
 SCHEMA = b"bald.pgo-source-key.v1\0"
 TOOLCHAIN_SCHEMA = b"bald.pgo-toolchain-key.v1\0"
-ROOT_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+ROOT_FILES = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    # These scripts define release code-generation and link flags. Omitting
+    # them lets a materially different executable masquerade as profile-exact.
+    "scripts/build-pgo.sh",
+    "scripts/pgo-train.sh",
+)
 
 
 def command_identity(command: str, *args: str) -> bytes:

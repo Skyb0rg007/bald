@@ -17,7 +17,9 @@ use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::is_bitcode;
-use bald_input_storage::{LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_zeroed};
+use bald_input_storage::{
+    LinkStorage, aligned_copy, arena_box, arena_slice_trusted_len, arena_slice_zeroed_trusted_len,
+};
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
     SectionNameLength,
@@ -446,8 +448,10 @@ fn parse_relocations<'link>(
     // anyway, and eagerly streaming megabytes of debug relocation
     // records here just to re-check what the consumer checks measured
     // ~1M instructions and ~65k cache misses per link.
+    // SAFETY: one slice pointer pair is smaller than the corresponding Shdr
+    // in the already-valid section table.
     let relas: &'link mut [&'link [Rela]] =
-        arena_slice(storage, headers.sections.len(), &[] as &[Rela]);
+        unsafe { arena_slice_trusted_len(storage, headers.sections.len(), &[] as &[Rela]) };
     let mut alloc_rela_count = 0usize;
     let nsyms = symbols.symbols.len() as u32;
     if has_relocations {
@@ -568,7 +572,10 @@ fn global_symbol_metadata<'link>(
             None => match prehashed_globals {
                 Some(metadata) if metadata.len() == nglobals => metadata,
                 _ => {
-                    let m = arena_slice_zeroed::<GsymMeta>(storage, nglobals);
+                    // SAFETY: GsymMeta has the same width as each Sym in the
+                    // already-valid suffix that supplies this count.
+                    let m =
+                        unsafe { arena_slice_zeroed_trusted_len::<GsymMeta>(storage, nglobals) };
                     for (i, sym) in symbols.symbols[symbols.first_global..].iter().enumerate() {
                         let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
                         m[i] = GsymMeta {
@@ -616,8 +623,11 @@ fn parse_comdat_tables<'link>(
             sig_len: 0,
             shard: 0,
         };
-        let out = arena_slice(storage, scan.groups.len(), empty);
-        let sig_out = arena_slice_zeroed::<GsymMeta>(storage, scan.groups.len());
+        // SAFETY: there can be at most one group per Shdr; both output
+        // records are no larger than that validated input record.
+        let out = unsafe { arena_slice_trusted_len(storage, scan.groups.len(), empty) };
+        let sig_out =
+            unsafe { arena_slice_zeroed_trusted_len::<GsymMeta>(storage, scan.groups.len()) };
         let cached_sigs = lookup.tables.map(|tables| tables.comdat_signatures);
         let mut shard_counts = [0u32; NAME_SHARDS];
         let mut n = 0usize;
@@ -686,7 +696,9 @@ fn parse_comdat_tables<'link>(
         for sh in 0..NAME_SHARDS {
             offsets[sh + 1] = offsets[sh] + shard_counts[sh];
         }
-        let order = arena_slice_zeroed::<ComdatGroupId>(storage, n);
+        // SAFETY: `n` cannot exceed the already-valid group output above and
+        // ComdatGroupId is smaller than one group record.
+        let order = unsafe { arena_slice_zeroed_trusted_len::<ComdatGroupId>(storage, n) };
         let mut cursor = offsets;
         for (gi, g) in out[..n].iter().enumerate() {
             let sh = g.shard as usize;
@@ -715,7 +727,11 @@ fn section_name_lengths<'link>(
             tables.section_name_lengths
         }
         _ => {
-            let lengths = arena_slice_zeroed::<SectionNameLength>(storage, headers.sections.len());
+            // SAFETY: one four-byte length corresponds to each much larger
+            // Shdr in this already-valid section table.
+            let lengths = unsafe {
+                arena_slice_zeroed_trusted_len::<SectionNameLength>(storage, headers.sections.len())
+            };
             for (i, shdr) in headers.sections.iter().enumerate() {
                 lengths[i] = if section_name_is_lazy(shdr.sh_type) {
                     SectionNameLength::LAZY

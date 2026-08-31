@@ -7,7 +7,9 @@ use bald_elf::{
     STT_NOTYPE, STT_OBJECT, STT_SECTION, STT_TLS, plain_binding,
 };
 use bald_elf_abi::Sym;
-use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
+use bald_input_storage::{
+    LinkStorage, arena_slice_uninit, arena_slice_uninit_trusted_len, arena_slice_zeroed_trusted_len,
+};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, SectionFold, SymbolId, SymbolValue,
 };
@@ -519,8 +521,14 @@ fn build_file_symbols<'link>(
         .map(|(file_index, object)| {
             // Arena-backed: these tables live for the rest of the link, so a
             // malloc/free pair per file is pure overhead.
-            let values = arena_slice_zeroed::<SymbolValue>(context.storage, object.symbols.len());
-            let merge_flags = arena_slice_uninit::<bool>(context.storage, object.symbols.len());
+            // SAFETY: both output records are smaller than each Sym in the
+            // already-valid symbol table supplying this count.
+            let values = unsafe {
+                arena_slice_zeroed_trusted_len::<SymbolValue>(context.storage, object.symbols.len())
+            };
+            let merge_flags = unsafe {
+                arena_slice_uninit_trusted_len::<bool>(context.storage, object.symbols.len())
+            };
             let local_capacity = object.first_global.min(object.symbols.len());
             let local_symbols = if context.prep.emit_symtab && !context.discard_locals {
                 arena_slice_uninit::<(Sym, &'link [u8])>(context.storage, local_capacity)
@@ -528,7 +536,9 @@ fn build_file_symbols<'link>(
                 &mut []
             };
             let local_indices = if context.prep.record_origins {
-                arena_slice_zeroed::<u32>(context.storage, local_capacity)
+                // SAFETY: local_capacity is bounded by the validated Sym
+                // table and u32 is smaller than Sym.
+                unsafe { arena_slice_zeroed_trusted_len::<u32>(context.storage, local_capacity) }
             } else {
                 &mut []
             };

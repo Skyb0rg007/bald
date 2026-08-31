@@ -45,6 +45,15 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS 
     NUM_JOBS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS RUST_BACKTRACE \
     RUST_LIB_BACKTRACE RUST_MIN_STACK
 export LANG=C LC_ALL=C TZ=UTC
+# Bald already requires the host glibc used to build it (currently 2.39), so
+# GNU's compact RELR encoding does not raise its runtime floor. It replaces
+# roughly nineteen thousand startup relocations with a 4 KiB bitmap and cuts
+# deterministic loader work on every invocation. Other hosts keep their
+# native linker defaults.
+SELF_LINK_FLAGS=
+case $(rustc -vV | sed -n 's/^host: //p') in
+    *-linux-gnu) SELF_LINK_FLAGS=' -Clink-arg=-Wl,-z,pack-relative-relocs' ;;
+esac
 # Cargo fingerprints the -Cprofile-use path, not the bytes stored there.
 # Retraining in place therefore used to reuse release objects carrying the old
 # LLVM ProfileSummary; ThinLTO could either consume stale optimization data or
@@ -55,7 +64,7 @@ export LANG=C LC_ALL=C TZ=UTC
 if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$PROFILE_HASH" ]; then
     cargo clean --release
 fi
-RUSTFLAGS="-Cprofile-use=$PROFILE" cargo build --release --locked "$@"
+RUSTFLAGS="-Cprofile-use=$PROFILE$SELF_LINK_FLAGS" cargo build --release --locked "$@"
 # Stamp the PGO build so measurement tooling can detect when a plain
 # rebuild (e.g. cargo test --release) has clobbered the binary since.
 printf '%s\n' "$PROFILE_HASH" > "$STAMP"

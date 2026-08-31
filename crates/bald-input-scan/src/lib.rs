@@ -7,7 +7,10 @@ use bald_elf_abi::Sym;
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
-use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
+use bald_input_storage::{
+    LinkStorage, arena_slice_uninit, arena_slice_uninit_trusted_len, arena_slice_zeroed,
+    arena_slice_zeroed_trusted_len,
+};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::assume_init_prefix;
 
@@ -260,8 +263,11 @@ fn scan_member_impl<'link>(
         validate_elf_string_table(name, strtab, "symbol string table")?;
 
         let nglobals = symtab.global_count();
-        let sym_slots = arena_slice_uninit::<LazySym<'link>>(storage, nglobals);
-        let globals = arena_slice_zeroed::<GsymMeta>(storage, nglobals);
+        // SAFETY: the count comes from a validated suffix of the ELF Sym
+        // table; LazySym and GsymMeta are each the same width as Sym.
+        let sym_slots =
+            unsafe { arena_slice_uninit_trusted_len::<LazySym<'link>>(storage, nglobals) };
+        let globals = unsafe { arena_slice_zeroed_trusted_len::<GsymMeta>(storage, nglobals) };
         for (gi, symbol) in symtab.globals().enumerate() {
             let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {

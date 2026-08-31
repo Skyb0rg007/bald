@@ -57,7 +57,12 @@ for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
 done
 unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS \
     NUM_JOBS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS
-RUSTFLAGS="-Cprofile-generate=$PROF" cargo build --release --locked --target-dir target-pgo
+SELF_LINK_FLAGS=
+case $(rustc -vV | sed -n 's/^host: //p') in
+    *-linux-gnu) SELF_LINK_FLAGS=' -Clink-arg=-Wl,-z,pack-relative-relocs' ;;
+esac
+RUSTFLAGS="-Cprofile-generate=$PROF$SELF_LINK_FLAGS" \
+    cargo build --release --locked --target-dir target-pgo
 # The linker forks before doing the real work. Parent and child otherwise
 # inherit the same default profile filename and can concurrently corrupt it;
 # give every process its own raw file and let llvm-profdata merge them below.

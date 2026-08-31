@@ -13,7 +13,7 @@ use bald_elf_abi::Shdr;
 use bald_input_cache_format::GcPreParts;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
-use bald_input_storage::{LinkStorage, arena_slice_zeroed, par_collect_ok};
+use bald_input_storage::{LinkStorage, arena_slice_zeroed_trusted_len, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
 
 pub const SHF_GNU_RETAIN: u64 = 1 << 21;
@@ -50,7 +50,9 @@ fn collectable_sections<'link>(
     storage: &'link LinkStorage,
     obj: &ObjectFile<'link>,
 ) -> &'link [u64] {
-    let out = arena_slice_zeroed::<u64>(storage, obj.sections.len().div_ceil(64));
+    // SAFETY: one u64 covers 64 entries of the already-valid section slice.
+    let out =
+        unsafe { arena_slice_zeroed_trusted_len::<u64>(storage, obj.sections.len().div_ceil(64)) };
     for (si, shdr) in obj.sections.iter().enumerate() {
         if shdr.sh_flags & (SHF_ALLOC | SHF_MERGE) != SHF_ALLOC {
             continue;
@@ -702,14 +704,23 @@ fn precompute_impl<'link>(
                 return Ok(fp);
             }
             let nsec = obj.sections.len();
-            let offsets = arena_slice_zeroed::<u32>(storage, nsec + 1);
-            let referenced = arena_slice_zeroed::<u64>(storage, obj.symbols.len().div_ceil(64));
+            // SAFETY: these counts are bounded by the already-valid section
+            // and symbol slices; the extra offset sentinel is much smaller
+            // than one section header.
+            let offsets = unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, nsec + 1) };
+            let referenced = unsafe {
+                arena_slice_zeroed_trusted_len::<u64>(storage, obj.symbols.len().div_ceil(64))
+            };
             let total = obj.alloc_rela_count;
-            let edges = arena_slice_zeroed::<GcEdge>(storage, total);
+            // SAFETY: the parser derives this aggregate from disjoint Rela
+            // slices in one already-valid input buffer; GcEdge is smaller.
+            let edges = unsafe { arena_slice_zeroed_trusted_len::<GcEdge>(storage, total) };
             let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
-            let collectable = arena_slice_zeroed::<u64>(storage, nsec.div_ceil(64));
+            // SAFETY: one u64 covers 64 entries of the section slice above.
+            let collectable =
+                unsafe { arena_slice_zeroed_trusted_len::<u64>(storage, nsec.div_ceil(64)) };
             let n = {
                 let mut offset_writer = OffsetWriter::new(offsets, nsec);
                 let mut referenced_bits = PackedBitmapMut::new(referenced, obj.symbols.len());
@@ -925,15 +936,22 @@ fn precompute_impl<'link>(
             // one slot per referenced global — a couple of MB, cache-resident
             // in the drain — instead of one per symbol (16MB of sparse,
             // fault-heavy slots on a mold-scale link).
-            let rank = arena_slice_zeroed::<u32>(storage, referenced.len() + 1);
+            // SAFETY: the output is at most half the byte length of the
+            // already-valid referenced slice, plus one u32 sentinel.
+            let rank =
+                unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, referenced.len() + 1) };
             rank_and_renumber(referenced, rank, &mut edges[..n]);
             let fdes_flat: &'link [u32] = {
-                let m = arena_slice_zeroed::<u32>(storage, fdes.len());
+                // SAFETY: the element count and type come directly from this
+                // valid Vec<u32> allocation.
+                let m = unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, fdes.len()) };
                 m.copy_from_slice(&fdes);
                 m
             };
             let pinned_flat: &'link [u32] = {
-                let m = arena_slice_zeroed::<u32>(storage, pinned.len());
+                // SAFETY: the element count and type come directly from this
+                // valid Vec<u32> allocation.
+                let m = unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, pinned.len()) };
                 m.copy_from_slice(&pinned);
                 m
             };

@@ -12,11 +12,11 @@ fn arena_capacity_overflow() -> ! {
 }
 
 #[inline(always)]
-fn rounded_arena_size(bytes: usize) -> usize {
+fn validate_arena_size(bytes: usize) -> usize {
     if bytes > MAX_ARENA_BYTES {
         arena_capacity_overflow();
     }
-    (bytes + 7) & !7
+    bytes
 }
 
 #[inline(always)]
@@ -33,6 +33,12 @@ fn checked_arena_add(left: usize, right: usize) -> usize {
     left.checked_add(right)
         .filter(|&size| size <= MAX_ARENA_BYTES)
         .unwrap_or_else(|| arena_capacity_overflow())
+}
+
+#[inline(always)]
+fn rounded_valid_arena_size(bytes: usize) -> usize {
+    debug_assert!(bytes <= MAX_ARENA_BYTES);
+    (bytes + 7) & !7
 }
 
 #[repr(C)]
@@ -255,7 +261,7 @@ impl AlignArena {
         if let Some(counter) = &storage.arena_counter {
             counter.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
         }
-        let need = rounded_arena_size(len);
+        let need = rounded_valid_arena_size(len);
         let cur = self.cur.get();
         // The free tail; zero at startup (cur == end == dangling).
         if need > self.end.get() as usize - cur as usize {
@@ -345,8 +351,8 @@ impl AlignArena {
         dirtied: usize,
     ) -> &'link mut [u8] {
         assert!(dirtied <= buf.len() && used <= dirtied);
-        let need_old = rounded_arena_size(buf.len());
-        let need_new = rounded_arena_size(used);
+        let need_old = rounded_valid_arena_size(buf.len());
+        let need_new = rounded_valid_arena_size(used);
         unsafe {
             let end = buf.as_mut_ptr().add(need_old);
             assert!(
@@ -719,6 +725,7 @@ thread_local! {
 }
 
 pub fn arena_alloc(storage: &LinkStorage, len: usize) -> &mut [u8] {
+    let len = validate_arena_size(len);
     ALIGN_ARENA.with(|arena| arena.alloc(storage, len))
 }
 
@@ -736,6 +743,7 @@ pub fn arena_shrink_last<'link>(
 /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
 /// need natural alignment. Members that happen to be aligned skip this.
 pub fn aligned_copy<'link>(storage: &'link LinkStorage, data: &[u8]) -> &'link [u8] {
+    validate_arena_size(data.len());
     ALIGN_ARENA.with(|a| {
         let buf = a.alloc(storage, data.len());
         buf.copy_from_slice(data);
@@ -805,8 +813,49 @@ pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(
             "arena_slice_zeroed: alignment above 8 unsupported"
         );
     }
+    let bytes = arena_array_size::<T>(len);
+    // SAFETY: `arena_array_size` proved that this element count is
+    // representable by a Rust slice.
+    unsafe { arena_slice_zeroed_trusted_len_impl(storage, len, bytes) }
+}
+
+/// Bump-allocate a zeroed slice whose byte length was established by the
+/// caller from an already-valid input slice or another checked aggregate.
+///
+/// # Safety
+///
+/// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
+#[inline(always)]
+#[expect(
+    clippy::mut_from_ref,
+    reason = "the trusted count still receives a fresh thread-local arena range"
+)]
+pub unsafe fn arena_slice_zeroed_trusted_len<T: Copy + bytemuck::Zeroable>(
+    storage: &LinkStorage,
+    len: usize,
+) -> &mut [T] {
+    const {
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_slice_zeroed_trusted_len: alignment above 8 unsupported"
+        );
+    }
+    // SAFETY: required by this function's contract.
+    unsafe { arena_slice_zeroed_trusted_len_impl(storage, len, len * size_of::<T>()) }
+}
+
+#[inline(always)]
+#[expect(
+    clippy::mut_from_ref,
+    reason = "the arena returns a fresh disjoint range for this allocation"
+)]
+unsafe fn arena_slice_zeroed_trusted_len_impl<T: Copy + bytemuck::Zeroable>(
+    storage: &LinkStorage,
+    len: usize,
+    bytes: usize,
+) -> &mut [T] {
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, arena_array_size::<T>(len));
+        let bytes = a.alloc(storage, bytes);
         // SAFETY: fresh, aligned, never-reused arena memory; anonymous-map
         // virgin pages are zero, and T: Zeroable makes all-zero bytes a
         // valid T.
@@ -829,8 +878,49 @@ pub fn arena_slice_uninit<T>(storage: &LinkStorage, len: usize) -> &mut [std::me
             "arena_slice_uninit: alignment above 8 unsupported"
         );
     }
+    let bytes = arena_array_size::<T>(len);
+    // SAFETY: `arena_array_size` proved that this element count is
+    // representable by a Rust slice.
+    unsafe { arena_slice_uninit_trusted_len_impl(storage, len, bytes) }
+}
+
+/// Bump-allocate uninitialized slots whose byte length was established by
+/// the caller from an already-valid input slice or checked aggregate.
+///
+/// # Safety
+///
+/// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
+#[inline(always)]
+#[expect(
+    clippy::mut_from_ref,
+    reason = "the trusted count still receives a fresh thread-local arena range"
+)]
+pub unsafe fn arena_slice_uninit_trusted_len<T>(
+    storage: &LinkStorage,
+    len: usize,
+) -> &mut [std::mem::MaybeUninit<T>] {
+    const {
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_slice_uninit_trusted_len: alignment above 8 unsupported"
+        );
+    }
+    // SAFETY: required by this function's contract.
+    unsafe { arena_slice_uninit_trusted_len_impl(storage, len, len * size_of::<T>()) }
+}
+
+#[inline(always)]
+#[expect(
+    clippy::mut_from_ref,
+    reason = "the arena returns a fresh disjoint range for this allocation"
+)]
+unsafe fn arena_slice_uninit_trusted_len_impl<T>(
+    storage: &LinkStorage,
+    len: usize,
+    bytes: usize,
+) -> &mut [std::mem::MaybeUninit<T>] {
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, arena_array_size::<T>(len));
+        let bytes = a.alloc(storage, bytes);
         // SAFETY: the arena returned fresh, 8-byte-aligned storage of exactly
         // the requested size. `MaybeUninit<T>` permits arbitrary contents.
         unsafe {
@@ -929,8 +1019,51 @@ pub fn arena_slice<T: Copy>(storage: &LinkStorage, len: usize, fill: T) -> &mut 
             "arena_slice: alignment above 8 unsupported"
         );
     }
+    let bytes = arena_array_size::<T>(len);
+    // SAFETY: `arena_array_size` proved that this element count is
+    // representable by a Rust slice.
+    unsafe { arena_slice_trusted_len_impl(storage, len, bytes, fill) }
+}
+
+/// Bump-allocate and initialize a slice whose byte length was established by
+/// the caller from an already-valid input slice or another checked aggregate.
+///
+/// # Safety
+///
+/// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
+#[inline(always)]
+#[expect(
+    clippy::mut_from_ref,
+    reason = "the trusted count still receives a fresh thread-local arena range"
+)]
+pub unsafe fn arena_slice_trusted_len<T: Copy>(
+    storage: &LinkStorage,
+    len: usize,
+    fill: T,
+) -> &mut [T] {
+    const {
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_slice_trusted_len: alignment above 8 unsupported"
+        );
+    }
+    // SAFETY: required by this function's contract.
+    unsafe { arena_slice_trusted_len_impl(storage, len, len * size_of::<T>(), fill) }
+}
+
+#[inline(always)]
+#[expect(
+    clippy::mut_from_ref,
+    reason = "the arena returns a fresh disjoint range for this allocation"
+)]
+unsafe fn arena_slice_trusted_len_impl<T: Copy>(
+    storage: &LinkStorage,
+    len: usize,
+    bytes: usize,
+    fill: T,
+) -> &mut [T] {
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, arena_array_size::<T>(len));
+        let bytes = a.alloc(storage, bytes);
         // SAFETY: the arena hands out fresh, 8-byte-aligned (≥ align_of::<T>,
         // checked above), never-reused memory of exactly the right size;
         // every element is initialized before the slice is formed.
@@ -970,7 +1103,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "link arena allocation exceeds the addressable slice size")]
     fn arena_rounding_rejects_unaddressable_slices() {
-        rounded_arena_size(MAX_ARENA_BYTES + 1);
+        validate_arena_size(MAX_ARENA_BYTES + 1);
     }
 
     #[test]
