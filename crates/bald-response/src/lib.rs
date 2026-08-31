@@ -289,7 +289,12 @@ impl Arguments {
 }
 
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
-    let mut spans = Vec::new();
+    // A compiler-driver invocation nearly always crosses Vec's first
+    // four-element growth boundary (argv[0], inputs/response, and `-o out`).
+    // Seed the tiny common case once instead of allocating four slots and
+    // immediately reallocating eight; larger direct command lines still grow
+    // normally.
+    let mut spans = Vec::with_capacity(8);
     let mut start = 0;
     for (index, &byte) in bytes.iter().enumerate() {
         if byte == 0 {

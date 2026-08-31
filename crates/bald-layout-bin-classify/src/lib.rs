@@ -5,10 +5,7 @@ use rayon::prelude::*;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
-use bald_input_storage::{
-    LinkStorage, aligned_copy, arena_box, arena_slice, arena_slice_uninit, arena_slice_zeroed,
-    par_collect_ok,
-};
+use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
@@ -264,7 +261,7 @@ fn retain_script_name<'script, 'link>(
     if let Some((_, retained)) = retained.iter().find(|(candidate, _)| *candidate == name) {
         return retained;
     }
-    let copy = aligned_copy(storage, name);
+    let copy = storage.with_arena(|arena| arena.aligned_copy(name));
     retained.push((name, copy));
     copy
 }
@@ -303,11 +300,13 @@ fn prepass_file<'link>(
         Packed(&'a mut [std::mem::MaybeUninit<u32>]),
         Wide(&'a mut [std::mem::MaybeUninit<u64>]),
     }
-    let mut active_buf = if obj.sections.len() <= PACKED_SECTION_LIMIT {
-        ActiveBuffer::Packed(arena_slice_uninit(storage, obj.sections.len()))
-    } else {
-        ActiveBuffer::Wide(arena_slice_uninit(storage, obj.sections.len()))
-    };
+    let mut active_buf = storage.with_arena(|arena| {
+        if obj.sections.len() <= PACKED_SECTION_LIMIT {
+            ActiveBuffer::Packed(arena.slice_uninit(obj.sections.len()))
+        } else {
+            ActiveBuffer::Wide(arena.slice_uninit(obj.sections.len()))
+        }
+    });
     let mut active_n = 0usize;
     let mut stack_exec = false;
     let mut priority_secs: Vec<SectionId> = Vec::new();
@@ -436,36 +435,35 @@ fn prepass_file<'link>(
         active_n += 1;
     }
     let names: &'link [(&'link [u8], ContribRank)] = {
-        let m = arena_slice(
-            storage,
-            onames.len(),
-            (b"" as &'link [u8], ContribRank::ORPHAN),
-        );
+        let m = storage.with_arena(|arena| {
+            arena.slice(onames.len(), (b"" as &'link [u8], ContribRank::ORPHAN))
+        });
         m.copy_from_slice(&onames);
         &*m
     };
     let link_order_secs: &'link [SectionId] = {
-        let m = arena_slice_zeroed(storage, link_order_secs.len());
+        let m = storage.with_arena(|arena| arena.slice_zeroed(link_order_secs.len()));
         m.copy_from_slice(&link_order_secs);
         m
     };
     let priority_secs: &'link [SectionId] = {
-        let m = arena_slice_zeroed(storage, priority_secs.len());
+        let m = storage.with_arena(|arena| arena.slice_zeroed(priority_secs.len()));
         m.copy_from_slice(&priority_secs);
         &*m
     };
     let warning_secs: &'link [(SectionId, LinkWarning<'link>)] = {
-        let m = arena_slice(
-            storage,
-            warning_secs.len(),
-            (
-                SectionId::from_u32(0),
-                LinkWarning {
-                    symbol: b"",
-                    text: b"",
-                },
-            ),
-        );
+        let m = storage.with_arena(|arena| {
+            arena.slice(
+                warning_secs.len(),
+                (
+                    SectionId::from_u32(0),
+                    LinkWarning {
+                        symbol: b"",
+                        text: b"",
+                    },
+                ),
+            )
+        });
         m.copy_from_slice(&warning_secs);
         &*m
     };
@@ -514,10 +512,9 @@ pub fn pack_file<'link>(
         link_order_secs,
         warning_secs,
     } = pre;
-    let classes = arena_slice(storage, obj.sections.len(), SecClass::Dropped);
-    let fb = arena_box(
-        storage,
-        FileBin {
+    let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
+        let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
+        let fb = arena.boxed(FileBin {
             classes: &[],
             active_secs: Some(active),
             chunks: Chunks::new(),
@@ -528,11 +525,12 @@ pub fn pack_file<'link>(
             link_order_secs,
             warning_secs,
             has_eh_frame: false,
-        },
-    );
-    let merge_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
+        });
+        let merge_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
+        let special_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
+        (classes, fb, merge_buf, special_buf)
+    });
     let mut merge_n = 0usize;
-    let special_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut special_n = 0usize;
     for (shndx, p) in active.iter() {
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -566,9 +564,10 @@ pub fn pack_file<'link>(
                     match script
                         .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
                     {
-                        Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                            (aligned_copy(storage, name), ContribRank::named(rank)?)
-                        }
+                        Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                            storage.with_arena(|arena| arena.aligned_copy(name)),
+                            ContribRank::named(rank)?,
+                        ),
                         _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
                     }
                 } else {
@@ -677,15 +676,14 @@ pub fn classify_file<'link>(
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<&'link mut FileBin<'link>> {
-    let classes = arena_slice(storage, obj.sections.len(), SecClass::Dropped);
-    // The FileBin is built IN the arena from the start: its inline chunk
-    // array makes it ~500 bytes, and building it on the stack then moving it
-    // into `arena_box` at the end was a per-file memcpy on the profile.
-    // `classes` stays a local mutable slice during the loop (the field would
-    // alias it) and is attached at the end.
-    let fb = arena_box(
-        storage,
-        FileBin {
+    let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
+        let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
+        // The FileBin is built IN the arena from the start: its inline chunk
+        // array makes it ~500 bytes, and building it on the stack then moving it
+        // into `arena_box` at the end was a per-file memcpy on the profile.
+        // `classes` stays a local mutable slice during the loop (the field would
+        // alias it) and is attached at the end.
+        let fb = arena.boxed(FileBin {
             classes: &[],
             active_secs: None,
             chunks: Chunks::new(),
@@ -696,17 +694,18 @@ pub fn classify_file<'link>(
             link_order_secs: &[],
             warning_secs: &[],
             has_eh_frame: false,
-        },
-    );
+        });
+        let merge_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
+        let special_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
+        (classes, fb, merge_buf, special_buf)
+    });
     let mut script_names = Vec::new();
     // Arena-backed at full section capacity (a few dozen bytes of slack per
     // file) instead of heap Vecs: these are 0–2 entries for almost every
     // file, and the empty-Vec first-push malloc plus the eventual free was a
     // measurable per-file cost. The slices live as long as the link, like
     // every other arena table.
-    let merge_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = arena_slice_zeroed::<SectionId>(storage, obj.sections.len());
     let mut special_n = 0usize;
     let mut priority_secs: Vec<SectionId> = Vec::new();
     let mut link_order_secs: Vec<SectionId> = Vec::new();
@@ -872,23 +871,24 @@ pub fn classify_file<'link>(
     fb.classes = classes;
     fb.merge_secs = &merge_buf[..merge_n];
     fb.special_secs = &special_buf[..special_n];
-    let priority_buf = arena_slice_zeroed(storage, priority_secs.len());
+    let priority_buf = storage.with_arena(|arena| arena.slice_zeroed(priority_secs.len()));
     priority_buf.copy_from_slice(&priority_secs);
     fb.priority_secs = priority_buf;
-    let warning_buf = arena_slice(
-        storage,
-        warning_secs.len(),
-        (
-            SectionId::from_u32(0),
-            LinkWarning {
-                symbol: b"",
-                text: b"",
-            },
-        ),
-    );
+    let warning_buf = storage.with_arena(|arena| {
+        arena.slice(
+            warning_secs.len(),
+            (
+                SectionId::from_u32(0),
+                LinkWarning {
+                    symbol: b"",
+                    text: b"",
+                },
+            ),
+        )
+    });
     warning_buf.copy_from_slice(&warning_secs);
     fb.warning_secs = warning_buf;
-    let link_order_buf = arena_slice_zeroed(storage, link_order_secs.len());
+    let link_order_buf = storage.with_arena(|arena| arena.slice_zeroed(link_order_secs.len()));
     link_order_buf.copy_from_slice(&link_order_secs);
     fb.link_order_secs = link_order_buf;
     Ok(fb)

@@ -7,10 +7,7 @@ use bald_elf_abi::Sym;
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
-use bald_input_storage::{
-    LinkStorage, arena_slice_uninit, arena_slice_uninit_trusted_len, arena_slice_zeroed,
-    arena_slice_zeroed_trusted_len,
-};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::assume_init_prefix;
 
@@ -68,8 +65,12 @@ fn scan_gcc_lto_symbols<'link>(
         next(&mut pos)?;
         count += 1;
     }
-    let meta = arena_slice_zeroed::<GsymMeta>(storage, count);
-    let syms = arena_slice_uninit::<LazySym<'link>>(storage, count);
+    let (meta, syms) = storage.with_arena(|arena| {
+        (
+            arena.slice_zeroed::<GsymMeta>(count),
+            arena.slice_uninit::<LazySym<'link>>(count),
+        )
+    });
     pos = 0;
     for (row, slot) in meta.iter_mut().zip(syms.iter_mut()) {
         let (name, kind) = next(&mut pos)?;
@@ -265,9 +266,16 @@ fn scan_member_impl<'link>(
         let nglobals = symtab.global_count();
         // SAFETY: the count comes from a validated suffix of the ELF Sym
         // table; LazySym and GsymMeta are each the same width as Sym.
-        let sym_slots =
-            unsafe { arena_slice_uninit_trusted_len::<LazySym<'link>>(storage, nglobals) };
-        let globals = unsafe { arena_slice_zeroed_trusted_len::<GsymMeta>(storage, nglobals) };
+        let (sym_slots, globals) = storage.with_arena(|arena| {
+            // SAFETY: the count comes from a validated suffix of the ELF Sym
+            // table; LazySym and GsymMeta are each the same width as Sym.
+            unsafe {
+                (
+                    arena.slice_uninit_trusted_len::<LazySym<'link>>(nglobals),
+                    arena.slice_zeroed_trusted_len::<GsymMeta>(nglobals),
+                )
+            }
+        });
         for (gi, symbol) in symtab.globals().enumerate() {
             let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {

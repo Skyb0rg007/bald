@@ -27,7 +27,7 @@ use bald_elf::{
     i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
-use bald_input_storage::{LinkStorage, aligned_copy};
+use bald_input_storage::LinkStorage;
 
 /// Whether these bytes are a 32-bit ELF file.
 #[inline]
@@ -310,7 +310,7 @@ pub fn widen<'link>(
     }
 
     // Into the arena, where it lives as long as the mapped inputs do.
-    Ok(aligned_copy(storage, &out))
+    Ok(storage.with_arena(|arena| arena.aligned_copy(&out)))
 }
 
 #[cfg(test)]

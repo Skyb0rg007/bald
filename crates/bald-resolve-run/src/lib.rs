@@ -6,10 +6,7 @@ use rustc_hash::FxHashSet;
 
 use bald_elf::{SHF_ALLOC, STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
-use bald_input_storage::{
-    ArenaAlloc, LinkStorage, aligned_copy, arena_box, arena_slice_sparse_prefault,
-    arena_slice_zeroed,
-};
+use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SectionId, SymbolValue};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
@@ -69,93 +66,95 @@ pub fn resolve_phase1<'link>(
     let per_file = files
         .par_iter()
         .map(|obj| {
-            let fg = obj.first_global.min(obj.symbols.len());
-            let n = obj.symbols.len() - fg;
-            if wrap_rename.is_empty() {
+            storage.with_arena(|arena| {
+                let fg = obj.first_global.min(obj.symbols.len());
+                let n = obj.symbols.len() - fg;
+                if wrap_rename.is_empty() {
+                    let metas = obj.gsym_meta_all();
+                    let mut counts = [0u32; NSHARDS];
+                    for m in metas {
+                        counts[shard_of_hash(m.h)] += 1;
+                    }
+                    let mut offsets = [0u32; NSHARDS + 1];
+                    for s in 0..NSHARDS {
+                        offsets[s + 1] = offsets[s] + counts[s];
+                    }
+                    let mut cursor = offsets;
+                    let sorted = arena.slice_sparse_prefault::<Occ>(n);
+                    for (i, m) in metas.iter().enumerate() {
+                        let p = cursor[shard_of_hash(m.h)] as usize;
+                        cursor[shard_of_hash(m.h)] += 1;
+                        sorted[p].write(Occ::original((fg + i) as u32, m.len, m.c));
+                    }
+                    // SAFETY: the per-shard counts partition `0..n`, and the
+                    // second metadata walk advances one matching cursor per row.
+                    let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
+                    return ((sorted, &*arena.boxed(offsets)), Vec::new());
+                }
+                // --wrap is the only case whose final route differs from the
+                // parse-time metadata. Record just those exceptional rows while
+                // counting; the ordinary rows still scatter directly from
+                // `metas`, so this path also needs no all-symbol scratch table.
                 let metas = obj.gsym_meta_all();
+                let mut wrapped = Vec::new();
                 let mut counts = [0u32; NSHARDS];
-                for m in metas {
-                    counts[shard_of_hash(m.h)] += 1;
+                for (i, m) in metas.iter().enumerate() {
+                    let sym_idx = fg + i;
+                    let sym = &obj.symbols[sym_idx];
+                    let mut hash = m.h;
+                    if sym.is_undef() && m.len != 0 {
+                        // SAFETY: a non-zero `m.len` means parse reached the
+                        // scanning path in `c_str_hash2`, so `st_name` is inside
+                        // `strtab` and the NUL scan bounded the length by the
+                        // remainder: `st_name + m.len <= strtab.len()`. The string
+                        // table is immutable after parse. A zero length is the
+                        // out-of-range early return, whose empty range would be
+                        // out of bounds here; no `--wrap` name is empty, so
+                        // skipping the lookup is also semantically identical.
+                        let name = unsafe {
+                            obj.strtab.get_unchecked(
+                                sym.st_name as usize..sym.st_name as usize + m.len as usize,
+                            )
+                        };
+                        if let Some(&renamed) = wrap_rename.get(name) {
+                            hash = name_hash(renamed);
+                            let confirm = name_confirm(name_hash_keys, renamed);
+                            wrapped.push(WrappedOccurrence {
+                                sym: sym_idx as u32,
+                                name: renamed,
+                                hash,
+                                confirm,
+                            });
+                        }
+                    }
+                    counts[shard_of_hash(hash)] += 1;
                 }
                 let mut offsets = [0u32; NSHARDS + 1];
                 for s in 0..NSHARDS {
                     offsets[s + 1] = offsets[s] + counts[s];
                 }
                 let mut cursor = offsets;
-                let sorted = arena_slice_sparse_prefault::<Occ>(storage, n);
+                let sorted = arena.slice_sparse_prefault::<Occ>(n);
+                let mut next_wrapped = wrapped.iter().enumerate().peekable();
                 for (i, m) in metas.iter().enumerate() {
-                    let p = cursor[shard_of_hash(m.h)] as usize;
-                    cursor[shard_of_hash(m.h)] += 1;
-                    sorted[p].write(Occ::original((fg + i) as u32, m.len, m.c));
-                }
-                // SAFETY: the per-shard counts partition `0..n`, and the
-                // second metadata walk advances one matching cursor per row.
-                let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
-                return ((sorted, &*arena_box(storage, offsets)), Vec::new());
-            }
-            // --wrap is the only case whose final route differs from the
-            // parse-time metadata. Record just those exceptional rows while
-            // counting; the ordinary rows still scatter directly from
-            // `metas`, so this path also needs no all-symbol scratch table.
-            let metas = obj.gsym_meta_all();
-            let mut wrapped = Vec::new();
-            let mut counts = [0u32; NSHARDS];
-            for (i, m) in metas.iter().enumerate() {
-                let sym_idx = fg + i;
-                let sym = &obj.symbols[sym_idx];
-                let mut hash = m.h;
-                if sym.is_undef() && m.len != 0 {
-                    // SAFETY: a non-zero `m.len` means parse reached the
-                    // scanning path in `c_str_hash2`, so `st_name` is inside
-                    // `strtab` and the NUL scan bounded the length by the
-                    // remainder: `st_name + m.len <= strtab.len()`. The string
-                    // table is immutable after parse. A zero length is the
-                    // out-of-range early return, whose empty range would be
-                    // out of bounds here; no `--wrap` name is empty, so
-                    // skipping the lookup is also semantically identical.
-                    let name = unsafe {
-                        obj.strtab.get_unchecked(
-                            sym.st_name as usize..sym.st_name as usize + m.len as usize,
-                        )
+                    let sym = (fg + i) as u32;
+                    let (occ, hash) = match next_wrapped.peek().copied() {
+                        Some((wrapped_index, wrapped)) if wrapped.sym == sym => {
+                            // `peek` just proved that advancing yields this row.
+                            let _ = next_wrapped.next();
+                            (Occ::wrapped(sym, wrapped_index as u32), wrapped.hash)
+                        }
+                        _ => (Occ::original(sym, m.len, m.c), m.h),
                     };
-                    if let Some(&renamed) = wrap_rename.get(name) {
-                        hash = name_hash(renamed);
-                        let confirm = name_confirm(name_hash_keys, renamed);
-                        wrapped.push(WrappedOccurrence {
-                            sym: sym_idx as u32,
-                            name: renamed,
-                            hash,
-                            confirm,
-                        });
-                    }
+                    let p = cursor[shard_of_hash(hash)] as usize;
+                    cursor[shard_of_hash(hash)] += 1;
+                    sorted[p].write(occ);
                 }
-                counts[shard_of_hash(hash)] += 1;
-            }
-            let mut offsets = [0u32; NSHARDS + 1];
-            for s in 0..NSHARDS {
-                offsets[s + 1] = offsets[s] + counts[s];
-            }
-            let mut cursor = offsets;
-            let sorted = arena_slice_sparse_prefault::<Occ>(storage, n);
-            let mut next_wrapped = wrapped.iter().enumerate().peekable();
-            for (i, m) in metas.iter().enumerate() {
-                let sym = (fg + i) as u32;
-                let (occ, hash) = match next_wrapped.peek().copied() {
-                    Some((wrapped_index, wrapped)) if wrapped.sym == sym => {
-                        // `peek` just proved that advancing yields this row.
-                        let _ = next_wrapped.next();
-                        (Occ::wrapped(sym, wrapped_index as u32), wrapped.hash)
-                    }
-                    _ => (Occ::original(sym, m.len, m.c), m.h),
-                };
-                let p = cursor[shard_of_hash(hash)] as usize;
-                cursor[shard_of_hash(hash)] += 1;
-                sorted[p].write(occ);
-            }
-            // SAFETY: the per-shard counts partition `0..n`, and every
-            // metadata row advances exactly one matching cursor.
-            let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
-            ((sorted, &*arena_box(storage, offsets)), wrapped)
+                // SAFETY: the per-shard counts partition `0..n`, and every
+                // metadata row advances exactly one matching cursor.
+                let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
+                ((sorted, &*arena.boxed(offsets)), wrapped)
+            })
         })
         .collect::<Vec<_>>();
     let (per_file, wrapped) = per_file.into_iter().unzip();
@@ -335,10 +334,10 @@ pub fn resolve_mid<'link>(
     let mut file_globals: Vec<&'link mut [ShardedGlobalId]> = files
         .par_iter()
         .map(|o| {
-            arena_slice_zeroed::<ShardedGlobalId>(
-                storage,
-                o.symbols.len().saturating_sub(o.first_global),
-            )
+            storage.with_arena(|arena| {
+                arena
+                    .slice_zeroed::<ShardedGlobalId>(o.symbols.len().saturating_sub(o.first_global))
+            })
         })
         .collect();
     // Each file slice is one retained allocation. Shards share its capability
@@ -780,56 +779,58 @@ fn inject_explicit_definitions<'link>(
     name_hash_keys: &NameHashKeys,
     inputs: ExplicitDefinitionInputs<'_, 'link>,
 ) {
-    for (name, value) in inputs.defsyms {
-        let name = aligned_copy(inputs.storage, name.as_bytes());
-        let index = intern_extra(shards, globals, name_hash_keys, name);
-        let global = &mut globals[index.index()];
-        global.def = Definition::Absolute(*value);
-        global.value = SymbolValue::resolved(*value);
-        global.rank = RANK_STRONG;
-    }
-    // --just-symbols is a reference rather than an override: keep definitions
-    // supplied by this link and fill only names that remain undefined.
-    for (name, value) in inputs.just_symbols {
-        let name = aligned_copy(inputs.storage, name);
-        let index = intern_extra(shards, globals, name_hash_keys, name);
-        let global = &mut globals[index.index()];
-        if global.rank == RANK_UNDEF {
+    inputs.storage.with_arena(|arena| {
+        for (name, value) in inputs.defsyms {
+            let name = arena.aligned_copy(name.as_bytes());
+            let index = intern_extra(shards, globals, name_hash_keys, name);
+            let global = &mut globals[index.index()];
             global.def = Definition::Absolute(*value);
             global.value = SymbolValue::resolved(*value);
             global.rank = RANK_STRONG;
         }
-    }
-    for &(name, provide, _hidden) in inputs.script_symbols {
-        if provide {
-            let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
-                continue;
-            };
+        // --just-symbols is a reference rather than an override: keep definitions
+        // supplied by this link and fill only names that remain undefined.
+        for (name, value) in inputs.just_symbols {
+            let name = arena.aligned_copy(name);
+            let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
             if global.rank == RANK_UNDEF {
+                global.def = Definition::Absolute(*value);
+                global.value = SymbolValue::resolved(*value);
+                global.rank = RANK_STRONG;
+            }
+        }
+        for &(name, provide, _hidden) in inputs.script_symbols {
+            if provide {
+                let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
+                    continue;
+                };
+                let global = &mut globals[index.index()];
+                if global.rank == RANK_UNDEF {
+                    global.def = Definition::LinkerDefined;
+                    global.rank = RANK_STRONG;
+                }
+            } else {
+                let name = arena.aligned_copy(name.as_bytes());
+                let index = intern_extra(shards, globals, name_hash_keys, name);
+                let global = &mut globals[index.index()];
                 global.def = Definition::LinkerDefined;
                 global.rank = RANK_STRONG;
             }
-        } else {
-            let name = aligned_copy(inputs.storage, name.as_bytes());
+        }
+        // -u/--require-defined is a strong reference in its own right.
+        for name in inputs.undefined {
+            let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            global.def = Definition::LinkerDefined;
-            global.rank = RANK_STRONG;
-        }
-    }
-    // -u/--require-defined is a strong reference in its own right.
-    for name in inputs.undefined {
-        let name = aligned_copy(inputs.storage, name.as_bytes());
-        let index = intern_extra(shards, globals, name_hash_keys, name);
-        let global = &mut globals[index.index()];
-        if global.strong_ref.is_none() {
-            if global.rank == RANK_UNDEF {
-                global.visibility = 0;
+            if global.strong_ref.is_none() {
+                if global.rank == RANK_UNDEF {
+                    global.visibility = 0;
+                }
+                global.strong_ref = Some(StrongReference::Forced);
             }
-            global.strong_ref = Some(StrongReference::Forced);
         }
-    }
+    });
 }
 
 struct UndefinedClassification {
@@ -940,46 +941,49 @@ fn resolve_defsym_aliases<'link>(
     start_stop_defined: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
 ) {
-    let mut pending: Vec<usize> = (0..aliases.len()).collect();
-    while !pending.is_empty() {
-        let previous_len = pending.len();
-        let mut unresolved = Vec::new();
-        for index in pending {
-            let (alias, target) = &aliases[index];
-            let target = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
-                let global = &globals[target.index()];
-                (global.def, global.value, global.rank)
-            });
-            let Some((definition, value, rank)) = target else {
-                unresolved.push(index);
-                continue;
-            };
-            if rank == RANK_UNDEF {
-                unresolved.push(index);
-                continue;
-            }
-            let name = aligned_copy(storage, alias.as_bytes());
-            let index = intern_extra(shards, globals, name_hash_keys, name);
-            let global = &mut globals[index.index()];
-            global.def = definition;
-            global.value = value;
-            global.rank = RANK_STRONG;
-            if matches!(definition, Definition::LinkerDefined) && start_stop_target(name).is_some()
-            {
-                start_stop_defined.push(index);
-            }
-        }
-        if unresolved.len() == previous_len {
-            for index in unresolved {
+    storage.with_arena(|arena| {
+        let mut pending: Vec<usize> = (0..aliases.len()).collect();
+        while !pending.is_empty() {
+            let previous_len = pending.len();
+            let mut unresolved = Vec::new();
+            for index in pending {
                 let (alias, target) = &aliases[index];
-                errors.push(format!(
-                    "--defsym {alias}={target}: target symbol `{target}` is undefined or cyclic"
-                ));
+                let target = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
+                    let global = &globals[target.index()];
+                    (global.def, global.value, global.rank)
+                });
+                let Some((definition, value, rank)) = target else {
+                    unresolved.push(index);
+                    continue;
+                };
+                if rank == RANK_UNDEF {
+                    unresolved.push(index);
+                    continue;
+                }
+                let name = arena.aligned_copy(alias.as_bytes());
+                let index = intern_extra(shards, globals, name_hash_keys, name);
+                let global = &mut globals[index.index()];
+                global.def = definition;
+                global.value = value;
+                global.rank = RANK_STRONG;
+                if matches!(definition, Definition::LinkerDefined)
+                    && start_stop_target(name).is_some()
+                {
+                    start_stop_defined.push(index);
+                }
             }
-            break;
+            if unresolved.len() == previous_len {
+                for index in unresolved {
+                    let (alias, target) = &aliases[index];
+                    errors.push(format!(
+                        "--defsym {alias}={target}: target symbol `{target}` is undefined or cyclic"
+                    ));
+                }
+                break;
+            }
+            pending = unresolved;
         }
-        pending = unresolved;
-    }
+    });
 }
 
 /// Confirm unresolved candidates are actually relocation-referenced, then

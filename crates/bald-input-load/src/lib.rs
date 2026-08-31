@@ -6,7 +6,7 @@ use memmap2::Mmap;
 
 use bald_input_cache_state as cache;
 use bald_input_name::metadata_identity;
-use bald_input_storage::{LinkStorage, arena_alloc, arena_shrink_last};
+use bald_input_storage::LinkStorage;
 
 pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
@@ -170,8 +170,8 @@ fn mmap_opened<'link>(
         // below the cutoff it also turns the old probe+EOF read into one
         // exact read.
         Some(len) if bald_performance_policy::input::PRODUCTION.read_known_length(len) => {
-            (|| -> std::io::Result<Option<&'link [u8]>> {
-                let buf = arena_alloc(context.storage(), len);
+            context.storage().with_arena(|arena| {
+                let buf = arena.alloc(len);
                 let n = read_full(file, buf)?;
                 if n != len {
                     return Err(std::io::Error::new(
@@ -179,22 +179,22 @@ fn mmap_opened<'link>(
                         "input changed size while being read",
                     ));
                 }
-                Ok(Some(arena_shrink_last(context.storage(), buf, n, n)))
-            })()
+                Ok(Some(arena.shrink_last(buf, n, n)))
+            })
         }
         Some(_) => Ok(None),
         // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
         // read is abandoned: rewinding it would have to zero the bytes pread
         // just dirtied before the arena can safely reuse them.
-        None => (|| -> std::io::Result<Option<&'link [u8]>> {
+        None => context.storage().with_arena(|arena| {
             let probe = bald_performance_policy::input::PRODUCTION.optimistic_read_bytes();
-            let buf = arena_alloc(context.storage(), probe + 1);
+            let buf = arena.alloc(probe + 1);
             let n = read_full(file, buf)?;
             if n <= probe {
-                return Ok(Some(arena_shrink_last(context.storage(), buf, n, n)));
+                return Ok(Some(arena.shrink_last(buf, n, n)));
             }
             Ok(None)
-        })(),
+        }),
     };
     match staged {
         Ok(Some(data)) => return Ok(data),

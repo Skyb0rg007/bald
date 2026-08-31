@@ -102,6 +102,9 @@ if [ "$BALD" = "$PWD/target/release/bald" ]; then
     fi
 fi
 
+BALD_SOURCE=$BALD
+CONTROL_SOURCE=$CONTROL
+
 GATE_TMPROOT=${TMPDIR:-/tmp}
 # The full seven-row run retains its callgrind files until the comparison,
 # so require 1 GiB rather than blindly choosing a nearly-full tmpfs.
@@ -113,6 +116,16 @@ fi
 T=$(mktemp -d "$GATE_TMPROOT/bald-perf-gate.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/base" "$T/cand"
+
+# Bald reads /proc/self/cmdline directly, so argv[0] is part of the measured
+# input. Running the workspace candidate through its long absolute path while
+# the saved control usually lives under /tmp systematically charges the
+# candidate extra copy and UTF-8-validation instructions. Stage both binaries
+# under equal-length paths; the copies happen outside every measured process.
+install -m 755 "$CONTROL_SOURCE" "$T/base/bald"
+install -m 755 "$BALD_SOURCE" "$T/cand/bald"
+CONTROL="$T/base/bald"
+BALD="$T/cand/bald"
 
 # W5 is conventionally supplied as a response file. Its stable, sorted input
 # list is generated once and shared by both arms.
@@ -186,11 +199,12 @@ measure() { # side binary name workdir args...
 
 measure_null() { # side binary
     local side=$1 bin=$2
-    local out="$T/$side/null" cg="$T/$side/w6null.cg"
+    local out="$T/$side/null" verify_out="$T/$side/null-verify" cg="$T/$side/w6null.cg"
     local prime_err="$T/$side/w6null-prime.stderr" err="$T/$side/w6null.stderr"
+    local verify_err="$T/$side/w6null-verify.stderr"
     rm -f "$out" "$out.bald-cache" "$cg" "$prime_err" "$err"
     if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
-        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
+        "$bin" --no-fork "@$BENCH/mold-link.rsp" -o "$out" \
         >/dev/null 2>"$prime_err"); then
         echo "perf-gate: $side w6null prime FAILED" >&2
         tail -20 "$prime_err" >&2
@@ -199,18 +213,31 @@ measure_null() { # side binary
     verify_output w6null "$out" || return 1
     if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
         valgrind --tool=callgrind --callgrind-out-file="$cg" \
-        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
+        "$bin" --no-fork "@$BENCH/mold-link.rsp" -o "$out" \
         >/dev/null 2>"$err"); then
         echo "perf-gate: $side w6null measurement FAILED" >&2
         tail -20 "$err" >&2
         return 1
     fi
-    if ! grep -q '^bald: null-link:' "$err"; then
-        echo "perf-gate: $side w6null did not take the null-link path" >&2
-        tail -20 "$err" >&2
+    verify_output w6null "$out" || return 1
+    # Keep variable timing/CPU/page-fault formatting outside Callgrind. A
+    # separate identically primed output supplies the explicit route oracle.
+    # If the measured invocation had unexpectedly done a full link, its ~400M
+    # count would also be unmissable beside this ~1.8M null-link row.
+    if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
+        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$verify_out" \
+        >/dev/null 2>"$verify_err.prime" && \
+        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$verify_out" \
+        >/dev/null 2>"$verify_err"); then
+        echo "perf-gate: $side w6null verification FAILED" >&2
+        tail -20 "$verify_err" >&2
         return 1
     fi
-    verify_output w6null "$out" || return 1
+    if ! grep -q '^bald: null-link:' "$verify_err"; then
+        echo "perf-gate: $side w6null verification did not take the null-link path" >&2
+        tail -20 "$verify_err" >&2
+        return 1
+    fi
     summary "$cg"
 }
 
@@ -243,8 +270,9 @@ for name in w1 w5 w6 w8 w10 musl w6null; do
     cur=${CUR[$name]}
     # Hundredths of a percent for display; exact cross-multiplication for the
     # verdict avoids integer truncation around the 1.50% boundary.
-    d=$(( (cur - base) * 10000 / base ))
-    sign=+; [ "$d" -lt 0 ] && sign=-
+    raw_delta=$((cur - base))
+    d=$(( raw_delta * 10000 / base ))
+    sign=+; [ "$raw_delta" -lt 0 ] && sign=-
     a=$d; [ "$a" -lt 0 ] && a=$((-a))
     printf "%-8s %14s %14s %6s%d.%02d%%\n" \
         "$name" "$base" "$cur" "$sign" $((a / 100)) $((a % 100))

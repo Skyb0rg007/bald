@@ -12,9 +12,7 @@ use bald_elf::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Shdr;
 use bald_input_cache_state::CacheRead;
 use bald_input_cache_store::mergescan;
-use bald_input_storage::{
-    LinkStorage, arena_box, arena_slice_sparse_prefault, arena_slice_zeroed, par_collect_ok,
-};
+use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_core::{
     FragScan, FragStage, FragmentId, LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, LargeScan,
@@ -124,7 +122,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     // every record merely to overwrite them below. At most one unaligned
     // trailing page remains for the scatter to touch. Volatile keeps these
     // deliberately dead byte stores from being removed before the scatter.
-    let sorted = arena_slice_sparse_prefault::<FragScan>(storage, v.len());
+    let sorted = storage.with_arena(|arena| arena.slice_sparse_prefault::<FragScan>(v.len()));
     let mut cursor = offsets;
     let mut in_off = 0u32;
     for (fi, &FragStage { h, len }) in v.iter().enumerate() {
@@ -150,7 +148,7 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     // SAFETY: the counting scatter above initializes every slot exactly once.
     let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
-    (sorted, &*arena_box(storage, offsets))
+    (sorted, storage.with_arena(|arena| &*arena.boxed(offsets)))
 }
 
 /// Phase 1 of SHF_MERGE dedup (parallel): split each mergeable section into
@@ -381,7 +379,7 @@ fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -
 /// Length (including the first NUL) and FxHash of that exact string.
 ///
 #[cfg(target_pointer_width = "64")]
-#[inline]
+#[inline(always)]
 fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
     let data = strings.bytes();
     let mut s0 = FX_MERGE_SEED1;
@@ -437,7 +435,7 @@ fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
 }
 
 #[cfg(not(target_pointer_width = "64"))]
-#[inline]
+#[inline(always)]
 fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
     let data = strings.bytes();
     // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
@@ -525,7 +523,7 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     } else {
         let entsize = (shdr.sh_entsize as usize).max(1);
         let count = data.len() / entsize;
-        let v = arena_slice_zeroed::<FragStage>(storage, count);
+        let v = storage.with_arena(|arena| arena.slice_zeroed::<FragStage>(count));
         let mut counts = [0u32; SHARDS];
         for (i, slot) in v.iter_mut().enumerate() {
             let pos = i * entsize;

@@ -724,55 +724,87 @@ thread_local! {
     static ALIGN_ARENA: AlignArena = const { AlignArena::new() };
 }
 
-pub fn arena_alloc(storage: &LinkStorage, len: usize) -> &mut [u8] {
-    let len = validate_arena_size(len);
-    ALIGN_ARENA.with(|arena| arena.alloc(storage, len))
-}
-
-pub fn arena_shrink_last<'link>(
+/// Thread-scoped access to one link's monotonic allocation arena.
+///
+/// The capability cannot leave [`LinkStorage::with_arena`]. Its mutable
+/// borrow makes allocation explicit at call sites instead of presenting a
+/// shared `&LinkStorage -> &mut T` interface. Allocated values still borrow
+/// the link owner rather than this short-lived capability, so callers retain
+/// the arena's existing zero-copy lifetime and allocation strategy.
+pub struct LinkArena<'arena, 'link> {
+    state: &'arena AlignArena,
     storage: &'link LinkStorage,
-    buf: &'link mut [u8],
-    used: usize,
-    dirtied: usize,
-) -> &'link mut [u8] {
-    debug_assert_eq!(ALIGN_ARENA.with(|arena| arena.owner.get()), storage.id);
-    ALIGN_ARENA.with(|arena| arena.shrink_last(buf, used, dirtied))
 }
 
-/// Copy bytes into a link-owned 8-byte-aligned buffer. Used for archive members,
-/// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
-/// need natural alignment. Members that happen to be aligned skip this.
-pub fn aligned_copy<'link>(storage: &'link LinkStorage, data: &[u8]) -> &'link [u8] {
-    validate_arena_size(data.len());
-    ALIGN_ARENA.with(|a| {
-        let buf = a.alloc(storage, data.len());
+impl LinkStorage {
+    /// Run `f` with this thread's arena capability for the current link.
+    ///
+    /// Keeping the TLS access at this boundary lets a caller perform several
+    /// allocations through one capability without repeating the lookup.
+    #[inline(always)]
+    pub fn with_arena<'link, R>(
+        &'link self,
+        f: impl for<'arena> FnOnce(&mut LinkArena<'arena, 'link>) -> R,
+    ) -> R {
+        ALIGN_ARENA.with(|state| {
+            let mut arena = LinkArena {
+                state,
+                storage: self,
+            };
+            f(&mut arena)
+        })
+    }
+}
+
+impl<'link> LinkArena<'_, 'link> {
+    #[inline(always)]
+    pub fn alloc(&mut self, len: usize) -> &'link mut [u8] {
+        let len = validate_arena_size(len);
+        self.state.alloc(self.storage, len)
+    }
+
+    #[inline(always)]
+    pub fn shrink_last(
+        &mut self,
+        buf: &'link mut [u8],
+        used: usize,
+        dirtied: usize,
+    ) -> &'link mut [u8] {
+        debug_assert_eq!(self.state.owner.get(), self.storage.id);
+        self.state.shrink_last(buf, used, dirtied)
+    }
+
+    /// Copy bytes into a link-owned 8-byte-aligned buffer. Used for archive members,
+    /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
+    /// need natural alignment. Members that happen to be aligned skip this.
+    #[inline(always)]
+    pub fn aligned_copy(&mut self, data: &[u8]) -> &'link [u8] {
+        validate_arena_size(data.len());
+        let buf = self.state.alloc(self.storage, data.len());
         buf.copy_from_slice(data);
         &*buf
-    })
-}
-
-/// Move a value into the arena and return a link-lifetime reference to it.
-/// This is the malloc-free equivalent of boxing one value and retaining it,
-/// used for per-file `ObjectFile`s that travel through the input pipeline
-/// while their enums stay pointer-sized.
-#[expect(
-    clippy::mut_from_ref,
-    reason = "each call returns a fresh object from a thread-local monotonic arena"
-)]
-pub fn arena_box<'link, T: 'link>(storage: &'link LinkStorage, val: T) -> &'link mut T {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_box: alignment above 8 unsupported"
-        );
     }
-    ALIGN_ARENA.with(|a| {
+
+    /// Move a value into the arena and return a link-lifetime reference to it.
+    /// This is the malloc-free equivalent of boxing one value and retaining it,
+    /// used for per-file `ObjectFile`s that travel through the input pipeline
+    /// while their enums stay pointer-sized.
+    #[inline(always)]
+    pub fn boxed<T: 'link>(&mut self, val: T) -> &'link mut T {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::boxed: alignment above 8 unsupported"
+            );
+        }
         let record_size = if std::mem::needs_drop::<T>() {
             size_of::<ArenaDrop>().next_multiple_of(align_of::<T>())
         } else {
             0
         };
-        let bytes = a.alloc(storage, checked_arena_add(record_size, size_of::<T>()));
+        let bytes = self
+            .state
+            .alloc(self.storage, checked_arena_add(record_size, size_of::<T>()));
         // SAFETY: fresh, exclusive, suitably aligned arena memory; the value
         // is moved in before the reference is formed. Drop-bearing values
         // carry an intrusive record in the same bump allocation, so reusable
@@ -787,140 +819,109 @@ pub fn arena_box<'link, T: 'link>(storage: &'link LinkStorage, val: T) -> &'link
                     value: ptr.cast(),
                     drop_value: |value| std::ptr::drop_in_place(value.cast::<T>()),
                 });
-                a.link_drop(record);
+                self.state.link_drop(record);
             }
             &mut *ptr
         }
-    })
-}
-
-/// Bump-allocate a link-owned ZEROED slice without writing it: arena blocks are
-/// fresh anonymous mappings and the bump pointer never moves backwards, so
-/// every byte handed out is virgin kernel-zeroed memory. This skips the
-/// userspace fill pass only — the kernel still zeroes each page at first
-/// touch — so it saves one of two passes over the allocation, not both.
-#[expect(
-    clippy::mut_from_ref,
-    reason = "each call returns a fresh slice from a thread-local monotonic arena"
-)]
-pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(
-    storage: &LinkStorage,
-    len: usize,
-) -> &mut [T] {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_slice_zeroed: alignment above 8 unsupported"
-        );
     }
-    let bytes = arena_array_size::<T>(len);
-    // SAFETY: `arena_array_size` proved that this element count is
-    // representable by a Rust slice.
-    unsafe { arena_slice_zeroed_trusted_len_impl(storage, len, bytes) }
-}
 
-/// Bump-allocate a zeroed slice whose byte length was established by the
-/// caller from an already-valid input slice or another checked aggregate.
-///
-/// # Safety
-///
-/// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
-#[inline(always)]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the trusted count still receives a fresh thread-local arena range"
-)]
-pub unsafe fn arena_slice_zeroed_trusted_len<T: Copy + bytemuck::Zeroable>(
-    storage: &LinkStorage,
-    len: usize,
-) -> &mut [T] {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_slice_zeroed_trusted_len: alignment above 8 unsupported"
-        );
+    /// Bump-allocate a link-owned ZEROED slice without writing it: arena blocks are
+    /// fresh anonymous mappings and the bump pointer never moves backwards, so
+    /// every byte handed out is virgin kernel-zeroed memory. This skips the
+    /// userspace fill pass only — the kernel still zeroes each page at first
+    /// touch — so it saves one of two passes over the allocation, not both.
+    pub fn slice_zeroed<T: Copy + bytemuck::Zeroable>(&mut self, len: usize) -> &'link mut [T] {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::slice_zeroed: alignment above 8 unsupported"
+            );
+        }
+        let bytes = arena_array_size::<T>(len);
+        // SAFETY: `arena_array_size` proved that this element count is
+        // representable by a Rust slice.
+        unsafe { self.slice_zeroed_trusted_len_impl(len, bytes) }
     }
-    // SAFETY: required by this function's contract.
-    unsafe { arena_slice_zeroed_trusted_len_impl(storage, len, len * size_of::<T>()) }
-}
 
-#[inline(always)]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the arena returns a fresh disjoint range for this allocation"
-)]
-unsafe fn arena_slice_zeroed_trusted_len_impl<T: Copy + bytemuck::Zeroable>(
-    storage: &LinkStorage,
-    len: usize,
-    bytes: usize,
-) -> &mut [T] {
-    ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, bytes);
+    /// Bump-allocate a zeroed slice whose byte length was established by the
+    /// caller from an already-valid input slice or another checked aggregate.
+    ///
+    /// # Safety
+    ///
+    /// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
+    #[inline(always)]
+    pub unsafe fn slice_zeroed_trusted_len<T: Copy + bytemuck::Zeroable>(
+        &mut self,
+        len: usize,
+    ) -> &'link mut [T] {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::slice_zeroed_trusted_len: alignment above 8 unsupported"
+            );
+        }
+        // SAFETY: required by this function's contract.
+        unsafe { self.slice_zeroed_trusted_len_impl(len, len * size_of::<T>()) }
+    }
+
+    #[inline(always)]
+    unsafe fn slice_zeroed_trusted_len_impl<T: Copy + bytemuck::Zeroable>(
+        &mut self,
+        len: usize,
+        bytes: usize,
+    ) -> &'link mut [T] {
+        let bytes = self.state.alloc(self.storage, bytes);
         // SAFETY: fresh, aligned, never-reused arena memory; anonymous-map
         // virgin pages are zero, and T: Zeroable makes all-zero bytes a
         // valid T.
         unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<T>(), len) }
-    })
-}
-
-/// Bump-allocate uninitialized slots for builders that write a prefix once
-/// and expose only that initialized prefix. Keeping the element type wrapped
-/// in `MaybeUninit` makes the allocation itself safe; the caller must prove
-/// initialization before casting any part to `T`.
-#[expect(
-    clippy::mut_from_ref,
-    reason = "each call returns fresh MaybeUninit slots from a thread-local monotonic arena"
-)]
-pub fn arena_slice_uninit<T>(storage: &LinkStorage, len: usize) -> &mut [std::mem::MaybeUninit<T>] {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_slice_uninit: alignment above 8 unsupported"
-        );
     }
-    let bytes = arena_array_size::<T>(len);
-    // SAFETY: `arena_array_size` proved that this element count is
-    // representable by a Rust slice.
-    unsafe { arena_slice_uninit_trusted_len_impl(storage, len, bytes) }
-}
 
-/// Bump-allocate uninitialized slots whose byte length was established by
-/// the caller from an already-valid input slice or checked aggregate.
-///
-/// # Safety
-///
-/// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
-#[inline(always)]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the trusted count still receives a fresh thread-local arena range"
-)]
-pub unsafe fn arena_slice_uninit_trusted_len<T>(
-    storage: &LinkStorage,
-    len: usize,
-) -> &mut [std::mem::MaybeUninit<T>] {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_slice_uninit_trusted_len: alignment above 8 unsupported"
-        );
+    /// Bump-allocate uninitialized slots for builders that write a prefix once
+    /// and expose only that initialized prefix. Keeping the element type wrapped
+    /// in `MaybeUninit` makes the allocation itself safe; the caller must prove
+    /// initialization before casting any part to `T`.
+    pub fn slice_uninit<T>(&mut self, len: usize) -> &'link mut [std::mem::MaybeUninit<T>] {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::slice_uninit: alignment above 8 unsupported"
+            );
+        }
+        let bytes = arena_array_size::<T>(len);
+        // SAFETY: `arena_array_size` proved that this element count is
+        // representable by a Rust slice.
+        unsafe { self.slice_uninit_trusted_len_impl(len, bytes) }
     }
-    // SAFETY: required by this function's contract.
-    unsafe { arena_slice_uninit_trusted_len_impl(storage, len, len * size_of::<T>()) }
-}
 
-#[inline(always)]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the arena returns a fresh disjoint range for this allocation"
-)]
-unsafe fn arena_slice_uninit_trusted_len_impl<T>(
-    storage: &LinkStorage,
-    len: usize,
-    bytes: usize,
-) -> &mut [std::mem::MaybeUninit<T>] {
-    ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, bytes);
+    /// Bump-allocate uninitialized slots whose byte length was established by
+    /// the caller from an already-valid input slice or checked aggregate.
+    ///
+    /// # Safety
+    ///
+    /// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
+    #[inline(always)]
+    pub unsafe fn slice_uninit_trusted_len<T>(
+        &mut self,
+        len: usize,
+    ) -> &'link mut [std::mem::MaybeUninit<T>] {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::slice_uninit_trusted_len: alignment above 8 unsupported"
+            );
+        }
+        // SAFETY: required by this function's contract.
+        unsafe { self.slice_uninit_trusted_len_impl(len, len * size_of::<T>()) }
+    }
+
+    #[inline(always)]
+    unsafe fn slice_uninit_trusted_len_impl<T>(
+        &mut self,
+        len: usize,
+        bytes: usize,
+    ) -> &'link mut [std::mem::MaybeUninit<T>] {
+        let bytes = self.state.alloc(self.storage, bytes);
         // SAFETY: the arena returned fresh, 8-byte-aligned storage of exactly
         // the requested size. `MaybeUninit<T>` permits arbitrary contents.
         unsafe {
@@ -929,31 +930,27 @@ unsafe fn arena_slice_uninit_trusted_len_impl<T>(
                 len,
             )
         }
-    })
-}
-
-/// Bump-allocate uninitialized slots and touch one byte per 4 KiB span in
-/// allocation order. Counting-sort scatters can then initialize every slot
-/// without paying either a full-value fill or random first-touch faults. At
-/// most one unaligned trailing page is left for the scatter to touch.
-#[inline]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "each call returns fresh MaybeUninit slots from a thread-local monotonic arena"
-)]
-pub fn arena_slice_sparse_prefault<T>(
-    storage: &LinkStorage,
-    len: usize,
-) -> &mut [std::mem::MaybeUninit<T>] {
-    let slice = arena_slice_uninit::<T>(storage, len);
-    let bytes = std::mem::size_of_val(slice);
-    for off in (0..bytes).step_by(4096) {
-        // SAFETY: `off` is within the allocated MaybeUninit byte range.
-        unsafe {
-            std::ptr::write_volatile(slice.as_mut_ptr().cast::<u8>().add(off), 0);
-        }
     }
-    slice
+
+    /// Bump-allocate uninitialized slots and touch one byte per 4 KiB span in
+    /// allocation order. Counting-sort scatters can then initialize every slot
+    /// without paying either a full-value fill or random first-touch faults. At
+    /// most one unaligned trailing page is left for the scatter to touch.
+    #[inline]
+    pub fn slice_sparse_prefault<T>(
+        &mut self,
+        len: usize,
+    ) -> &'link mut [std::mem::MaybeUninit<T>] {
+        let slice = self.slice_uninit::<T>(len);
+        let bytes = std::mem::size_of_val(slice);
+        for off in (0..bytes).step_by(4096) {
+            // SAFETY: `off` is within the allocated MaybeUninit byte range.
+            unsafe {
+                std::ptr::write_volatile(slice.as_mut_ptr().cast::<u8>().add(off), 0);
+            }
+        }
+        slice
+    }
 }
 
 /// allocator-api2 Allocator backed by the link-owned thread-local arena, for
@@ -1008,62 +1005,46 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
 /// live for the rest of the link anyway: a glibc malloc + eventual free pair
 /// per file was ~a third of the link's single-core instructions in aggregate.
 /// Thread-local under rayon, so parallel builders never contend.
-#[expect(
-    clippy::mut_from_ref,
-    reason = "each call returns a fresh slice from a thread-local monotonic arena"
-)]
-pub fn arena_slice<T: Copy>(storage: &LinkStorage, len: usize, fill: T) -> &mut [T] {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_slice: alignment above 8 unsupported"
-        );
+impl<'link> LinkArena<'_, 'link> {
+    pub fn slice<T: Copy>(&mut self, len: usize, fill: T) -> &'link mut [T] {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::slice: alignment above 8 unsupported"
+            );
+        }
+        let bytes = arena_array_size::<T>(len);
+        // SAFETY: `arena_array_size` proved that this element count is
+        // representable by a Rust slice.
+        unsafe { self.slice_trusted_len_impl(len, bytes, fill) }
     }
-    let bytes = arena_array_size::<T>(len);
-    // SAFETY: `arena_array_size` proved that this element count is
-    // representable by a Rust slice.
-    unsafe { arena_slice_trusted_len_impl(storage, len, bytes, fill) }
-}
 
-/// Bump-allocate and initialize a slice whose byte length was established by
-/// the caller from an already-valid input slice or another checked aggregate.
-///
-/// # Safety
-///
-/// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
-#[inline(always)]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the trusted count still receives a fresh thread-local arena range"
-)]
-pub unsafe fn arena_slice_trusted_len<T: Copy>(
-    storage: &LinkStorage,
-    len: usize,
-    fill: T,
-) -> &mut [T] {
-    const {
-        assert!(
-            align_of::<T>() <= 8,
-            "arena_slice_trusted_len: alignment above 8 unsupported"
-        );
+    /// Bump-allocate and initialize a slice whose byte length was established by
+    /// the caller from an already-valid input slice or another checked aggregate.
+    ///
+    /// # Safety
+    ///
+    /// `len * size_of::<T>()` must not exceed `MAX_ARENA_BYTES`.
+    #[inline(always)]
+    pub unsafe fn slice_trusted_len<T: Copy>(&mut self, len: usize, fill: T) -> &'link mut [T] {
+        const {
+            assert!(
+                align_of::<T>() <= 8,
+                "LinkArena::slice_trusted_len: alignment above 8 unsupported"
+            );
+        }
+        // SAFETY: required by this function's contract.
+        unsafe { self.slice_trusted_len_impl(len, len * size_of::<T>(), fill) }
     }
-    // SAFETY: required by this function's contract.
-    unsafe { arena_slice_trusted_len_impl(storage, len, len * size_of::<T>(), fill) }
-}
 
-#[inline(always)]
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the arena returns a fresh disjoint range for this allocation"
-)]
-unsafe fn arena_slice_trusted_len_impl<T: Copy>(
-    storage: &LinkStorage,
-    len: usize,
-    bytes: usize,
-    fill: T,
-) -> &mut [T] {
-    ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, bytes);
+    #[inline(always)]
+    unsafe fn slice_trusted_len_impl<T: Copy>(
+        &mut self,
+        len: usize,
+        bytes: usize,
+        fill: T,
+    ) -> &'link mut [T] {
+        let bytes = self.state.alloc(self.storage, bytes);
         // SAFETY: the arena hands out fresh, 8-byte-aligned (≥ align_of::<T>,
         // checked above), never-reused memory of exactly the right size;
         // every element is initialized before the slice is formed.
@@ -1074,7 +1055,7 @@ unsafe fn arena_slice_trusted_len_impl<T: Copy>(
             }
             std::slice::from_raw_parts_mut(ptr, len)
         }
-    })
+    }
 }
 
 /// Collect a fallible indexed parallel map without rayon's unindexed
@@ -1127,7 +1108,8 @@ mod tests {
         let arena = pool
             .install(|| CompactArena::install_current_pool(&storage))
             .expect("compact reservation");
-        let mut addresses = pool.broadcast(|_| arena_alloc(&storage, 8).as_mut_ptr() as usize);
+        let mut addresses =
+            pool.broadcast(|_| storage.with_arena(|arena| arena.alloc(8).as_mut_ptr() as usize));
         addresses.sort_unstable();
         addresses.dedup();
         assert_eq!(addresses.len(), 4);
@@ -1142,12 +1124,16 @@ mod tests {
     fn arena_accounting_is_opt_in_and_link_local() {
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let measured = LinkStorage::new().with_arena_counter(counter.clone());
-        let _ = arena_alloc(&measured, 13);
-        let _ = arena_alloc(&measured, 7);
+        measured.with_arena(|arena| {
+            let _ = arena.alloc(13);
+            let _ = arena.alloc(7);
+        });
         assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 20);
 
         let ordinary = LinkStorage::new();
-        let _ = arena_alloc(&ordinary, 64);
+        ordinary.with_arena(|arena| {
+            let _ = arena.alloc(64);
+        });
         assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 20);
     }
 
@@ -1163,7 +1149,7 @@ mod tests {
         let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         {
             let storage = LinkStorage::new();
-            let _probe = arena_box(&storage, Probe(drops.clone()));
+            let _probe = storage.with_arena(|arena| arena.boxed(Probe(drops.clone())));
             assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 0);
         }
         assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 1);

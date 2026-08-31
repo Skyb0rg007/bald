@@ -17,9 +17,7 @@ use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::is_bitcode;
-use bald_input_storage::{
-    LinkStorage, aligned_copy, arena_box, arena_slice_trusted_len, arena_slice_zeroed_trusted_len,
-};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{
     COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
     SectionNameLength,
@@ -44,7 +42,9 @@ fn aligned_slice<'link, T: bytemuck::Pod>(
     match bytemuck::try_cast_slice(bytes) {
         Ok(s) => Ok(s),
         // Misaligned: copy this range into an aligned buffer and cast that.
-        Err(_) => Ok(bytemuck::cast_slice(aligned_copy(storage, bytes))),
+        Err(_) => Ok(bytemuck::cast_slice(
+            storage.with_arena(|arena| arena.aligned_copy(bytes)),
+        )),
     }
 }
 
@@ -450,8 +450,11 @@ fn parse_relocations<'link>(
     // ~1M instructions and ~65k cache misses per link.
     // SAFETY: one slice pointer pair is smaller than the corresponding Shdr
     // in the already-valid section table.
-    let relas: &'link mut [&'link [Rela]] =
-        unsafe { arena_slice_trusted_len(storage, headers.sections.len(), &[] as &[Rela]) };
+    let relas: &'link mut [&'link [Rela]] = storage.with_arena(|arena| {
+        // SAFETY: one slice pointer pair is smaller than the corresponding
+        // Shdr in the already-valid section table.
+        unsafe { arena.slice_trusted_len(headers.sections.len(), &[] as &[Rela]) }
+    });
     let mut alloc_rela_count = 0usize;
     let nsyms = symbols.symbols.len() as u32;
     if has_relocations {
@@ -515,7 +518,7 @@ fn parse_compressed_sections<'link>(
             decompressed.insert(i as u32, (bytes, align));
         }
     }
-    Ok((!decompressed.is_empty()).then(|| &*arena_box(storage, decompressed)))
+    Ok((!decompressed.is_empty()).then(|| storage.with_arena(|arena| &*arena.boxed(decompressed))))
 }
 
 fn lookup_cache<'link>(
@@ -574,8 +577,11 @@ fn global_symbol_metadata<'link>(
                 _ => {
                     // SAFETY: GsymMeta has the same width as each Sym in the
                     // already-valid suffix that supplies this count.
-                    let m =
-                        unsafe { arena_slice_zeroed_trusted_len::<GsymMeta>(storage, nglobals) };
+                    let m = storage.with_arena(|arena| {
+                        // SAFETY: GsymMeta has the same width as each Sym in
+                        // the already-valid suffix that supplies this count.
+                        unsafe { arena.slice_zeroed_trusted_len::<GsymMeta>(nglobals) }
+                    });
                     for (i, sym) in symbols.symbols[symbols.first_global..].iter().enumerate() {
                         let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
                         m[i] = GsymMeta {
@@ -625,9 +631,16 @@ fn parse_comdat_tables<'link>(
         };
         // SAFETY: there can be at most one group per Shdr; both output
         // records are no larger than that validated input record.
-        let out = unsafe { arena_slice_trusted_len(storage, scan.groups.len(), empty) };
-        let sig_out =
-            unsafe { arena_slice_zeroed_trusted_len::<GsymMeta>(storage, scan.groups.len()) };
+        let (out, sig_out) = storage.with_arena(|arena| {
+            // SAFETY: there can be at most one group per Shdr; both output
+            // records are no larger than that validated input record.
+            unsafe {
+                (
+                    arena.slice_trusted_len(scan.groups.len(), empty),
+                    arena.slice_zeroed_trusted_len::<GsymMeta>(scan.groups.len()),
+                )
+            }
+        });
         let cached_sigs = lookup.tables.map(|tables| tables.comdat_signatures);
         let mut shard_counts = [0u32; NAME_SHARDS];
         let mut n = 0usize;
@@ -698,7 +711,11 @@ fn parse_comdat_tables<'link>(
         }
         // SAFETY: `n` cannot exceed the already-valid group output above and
         // ComdatGroupId is smaller than one group record.
-        let order = unsafe { arena_slice_zeroed_trusted_len::<ComdatGroupId>(storage, n) };
+        let order = storage.with_arena(|arena| {
+            // SAFETY: `n` cannot exceed the already-valid group output above
+            // and ComdatGroupId is smaller than one group record.
+            unsafe { arena.slice_zeroed_trusted_len::<ComdatGroupId>(n) }
+        });
         let mut cursor = offsets;
         for (gi, g) in out[..n].iter().enumerate() {
             let sh = g.shard as usize;
@@ -708,7 +725,7 @@ fn parse_comdat_tables<'link>(
         ComdatTables {
             groups: &out[..n],
             order: &*order,
-            offsets: &*arena_box(storage, offsets),
+            offsets: storage.with_arena(|arena| &*arena.boxed(offsets)),
             signatures: &sig_out[..n],
         }
     };
@@ -729,9 +746,13 @@ fn section_name_lengths<'link>(
         _ => {
             // SAFETY: one four-byte length corresponds to each much larger
             // Shdr in this already-valid section table.
-            let lengths = unsafe {
-                arena_slice_zeroed_trusted_len::<SectionNameLength>(storage, headers.sections.len())
-            };
+            let lengths = storage.with_arena(|arena| {
+                // SAFETY: one four-byte length corresponds to each much
+                // larger Shdr in this already-valid section table.
+                unsafe {
+                    arena.slice_zeroed_trusted_len::<SectionNameLength>(headers.sections.len())
+                }
+            });
             for (i, shdr) in headers.sections.iter().enumerate() {
                 lengths[i] = if section_name_is_lazy(shdr.sh_type) {
                     SectionNameLength::LAZY
@@ -816,9 +837,8 @@ fn object_parse_impl<'link>(
         None
     };
 
-    Ok(ObjectParse::Object(arena_box(
-        storage,
-        ObjectFile {
+    Ok(ObjectParse::Object(storage.with_arena(|arena| {
+        arena.boxed(ObjectFile {
             name,
             cache_record,
             data: headers.data,
@@ -842,8 +862,8 @@ fn object_parse_impl<'link>(
             gsym_meta,
             sec_name_lens,
             decompressed,
-        },
-    )))
+        })
+    })))
 }
 
 /// Decompress one section's raw file contents. Modern form: an Elf64_Chdr

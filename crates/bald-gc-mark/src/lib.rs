@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use bald_elf::SHF_ALLOC;
 use bald_gc_pre::{GcEdge, GcEdgeTarget, GcFileEdges, GcPre, dense_idx, script_keep_roots};
-use bald_input_storage::{LinkStorage, arena_slice_zeroed_trusted_len};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
 use bald_resolve_types::{Definition, Resolution};
@@ -311,7 +311,11 @@ where
             let nref = *pre.rank[fi].last().unwrap_or(&0) as usize;
             // SAFETY: nref counts set bits in this object's symbol bitmap, so
             // it cannot exceed the validated Sym table; GcTarget is smaller.
-            let t: &'link mut [GcTarget] = unsafe { arena_slice_zeroed_trusted_len(storage, nref) };
+            let t: &'link mut [GcTarget] = storage.with_arena(|arena| {
+                // SAFETY: `nref` is derived from the already validated edge
+                // table for this object.
+                unsafe { arena.slice_zeroed_trusted_len(nref) }
+            });
             let mut di = 0usize;
             for (w, &bits) in pre.referenced[fi].iter().enumerate() {
                 let mut b = bits;

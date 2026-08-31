@@ -90,16 +90,15 @@ score() {
     awk '
         /^[a-z0-9]+ +[0-9]+ +[0-9]+ +[-+]/ {
             rows++
-            delta = $4
-            gsub(/[+%]/, "", delta)
-            if (delta + 0 > worst + 0) worst = delta
+            delta = ($3 - $2) * 100 / $2
+            if (rows == 1 || delta > worst) worst = delta
         }
         END {
             if (rows != 7) {
                 print "pgo-select: expected 7 performance rows, got " rows > "/dev/stderr"
                 exit 1
             }
-            print worst + 0
+            printf "%.6f\n", worst
         }
     ' "$REPORT"
 }
@@ -148,8 +147,12 @@ done
 
 # Displace the incumbent only on a margin. An early use returned 1.29% against
 # an incumbent 1.30%: switching profiles for a hundredth of a point is churn
-# dressed as a decision, and well inside the spread between two draws.
+# dressed as a decision, and well inside the spread between two draws. Crossing
+# from any positive worst row to a non-positive one is the exception: preserving
+# the no-regression boundary is a decision, even when the magnitude is tiny.
 if [ "$INCUMBENT_FRESH" = 1 ] \
+    && [ "$(awk -v a="$BEST" -v b="$INCUMBENT_SCORE" \
+        'BEGIN { print (a <= 0 && b > 0) ? "yes" : "no" }')" != yes ] \
     && [ "$(awk -v a="$BEST" -v b="$INCUMBENT_SCORE" 'BEGIN { print (b - a >= 0.25) ? "yes" : "no" }')" != yes ]; then
     BEST=$INCUMBENT_SCORE
     BEST_PROFILE=$INCUMBENT

@@ -8,7 +8,7 @@ use bald_elf::{
     R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, SHF_ALLOC, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
 use bald_elf_abi::{Rela, Sym};
-use bald_input_storage::{LinkStorage, aligned_copy};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_types::{
@@ -83,7 +83,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 },
                 // Named, as ld names them: a reader showing a relocation
                 // against a section should print the section.
-                aligned_copy(storage, &outsecs[i.index()].name),
+                storage.with_arena(|arena| arena.aligned_copy(&outsecs[i.index()].name)),
             )
         })
         .collect();

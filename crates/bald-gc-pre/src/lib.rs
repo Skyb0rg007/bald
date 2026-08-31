@@ -13,7 +13,7 @@ use bald_elf_abi::Shdr;
 use bald_input_cache_format::GcPreParts;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
-use bald_input_storage::{LinkStorage, arena_slice_zeroed_trusted_len, par_collect_ok};
+use bald_input_storage::{LinkArena, LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
 
 pub const SHF_GNU_RETAIN: u64 = 1 << 21;
@@ -47,12 +47,11 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
 /// the same bitmap in their existing section walk, so only cache hits pay this
 /// pass (and avoid serially repeating it after resolution).
 fn collectable_sections<'link>(
-    storage: &'link LinkStorage,
+    arena: &mut LinkArena<'_, 'link>,
     obj: &ObjectFile<'link>,
 ) -> &'link [u64] {
     // SAFETY: one u64 covers 64 entries of the already-valid section slice.
-    let out =
-        unsafe { arena_slice_zeroed_trusted_len::<u64>(storage, obj.sections.len().div_ceil(64)) };
+    let out = unsafe { arena.slice_zeroed_trusted_len::<u64>(obj.sections.len().div_ceil(64)) };
     for (si, shdr) in obj.sections.iter().enumerate() {
         if shdr.sh_flags & (SHF_ALLOC | SHF_MERGE) != SHF_ALLOC {
             continue;
@@ -665,29 +664,30 @@ fn precompute_impl<'link>(
         collectable: &'link [u64],
         merge_refs: Vec<MergeRef>,
     }
-    let decode = |obj: &ObjectFile<'link>| -> Option<FilePre<'link>> {
-        let blob = gcpre(cache_session.read(), obj.name)?;
-        let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
-        // The cache file is input, not a soundness boundary. Validate the
-        // indices later consumed through GC's invariant-backed hot paths.
-        if p.pinned.iter().any(|&s| s as usize >= obj.sections.len()) {
-            return None;
-        }
-        let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
-        let merge_refs = extract_merge_refs(edges.edges(), edges.offsets());
-        Some(FilePre {
-            edges,
-            referenced: p.referenced,
-            rank: p.rank,
-            fdes: p.fdes,
-            pinned: p.pinned,
-            collectable: collectable_sections(storage, obj),
-            merge_refs,
-        })
-    };
-    let per_file: Vec<FilePre<'link>> =
-        par_collect_ok(files.par_iter().map(|obj| -> Result<FilePre<'link>> {
-            if let Some(fp) = decode(obj) {
+    let decode =
+        |arena: &mut LinkArena<'_, 'link>, obj: &ObjectFile<'link>| -> Option<FilePre<'link>> {
+            let blob = gcpre(cache_session.read(), obj.name)?;
+            let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
+            // The cache file is input, not a soundness boundary. Validate the
+            // indices later consumed through GC's invariant-backed hot paths.
+            if p.pinned.iter().any(|&s| s as usize >= obj.sections.len()) {
+                return None;
+            }
+            let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
+            let merge_refs = extract_merge_refs(edges.edges(), edges.offsets());
+            Some(FilePre {
+                edges,
+                referenced: p.referenced,
+                rank: p.rank,
+                fdes: p.fdes,
+                pinned: p.pinned,
+                collectable: collectable_sections(arena, obj),
+                merge_refs,
+            })
+        };
+    let per_file: Vec<FilePre<'link>> = par_collect_ok(files.par_iter().map(|obj| {
+        storage.with_arena(|arena| -> Result<FilePre<'link>> {
+            if let Some(fp) = decode(arena, obj) {
                 record_gcpre(
                     cache_session,
                     obj.cache_record,
@@ -707,20 +707,18 @@ fn precompute_impl<'link>(
             // SAFETY: these counts are bounded by the already-valid section
             // and symbol slices; the extra offset sentinel is much smaller
             // than one section header.
-            let offsets = unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, nsec + 1) };
-            let referenced = unsafe {
-                arena_slice_zeroed_trusted_len::<u64>(storage, obj.symbols.len().div_ceil(64))
-            };
+            let offsets = unsafe { arena.slice_zeroed_trusted_len::<u32>(nsec + 1) };
+            let referenced =
+                unsafe { arena.slice_zeroed_trusted_len::<u64>(obj.symbols.len().div_ceil(64)) };
             let total = obj.alloc_rela_count;
             // SAFETY: the parser derives this aggregate from disjoint Rela
             // slices in one already-valid input buffer; GcEdge is smaller.
-            let edges = unsafe { arena_slice_zeroed_trusted_len::<GcEdge>(storage, total) };
+            let edges = unsafe { arena.slice_zeroed_trusted_len::<GcEdge>(total) };
             let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
             // SAFETY: one u64 covers 64 entries of the section slice above.
-            let collectable =
-                unsafe { arena_slice_zeroed_trusted_len::<u64>(storage, nsec.div_ceil(64)) };
+            let collectable = unsafe { arena.slice_zeroed_trusted_len::<u64>(nsec.div_ceil(64)) };
             let n = {
                 let mut offset_writer = OffsetWriter::new(offsets, nsec);
                 let mut referenced_bits = PackedBitmapMut::new(referenced, obj.symbols.len());
@@ -938,20 +936,19 @@ fn precompute_impl<'link>(
             // fault-heavy slots on a mold-scale link).
             // SAFETY: the output is at most half the byte length of the
             // already-valid referenced slice, plus one u32 sentinel.
-            let rank =
-                unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, referenced.len() + 1) };
+            let rank = unsafe { arena.slice_zeroed_trusted_len::<u32>(referenced.len() + 1) };
             rank_and_renumber(referenced, rank, &mut edges[..n]);
             let fdes_flat: &'link [u32] = {
                 // SAFETY: the element count and type come directly from this
                 // valid Vec<u32> allocation.
-                let m = unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, fdes.len()) };
+                let m = unsafe { arena.slice_zeroed_trusted_len::<u32>(fdes.len()) };
                 m.copy_from_slice(&fdes);
                 m
             };
             let pinned_flat: &'link [u32] = {
                 // SAFETY: the element count and type come directly from this
                 // valid Vec<u32> allocation.
-                let m = unsafe { arena_slice_zeroed_trusted_len::<u32>(storage, pinned.len()) };
+                let m = unsafe { arena.slice_zeroed_trusted_len::<u32>(pinned.len()) };
                 m.copy_from_slice(&pinned);
                 m
             };
@@ -979,7 +976,8 @@ fn precompute_impl<'link>(
                 false,
             );
             Ok(fp)
-        }))?;
+        })
+    }))?;
     let mut pre = GcPre {
         per_file: Vec::with_capacity(files.len()),
         referenced: Vec::with_capacity(files.len()),

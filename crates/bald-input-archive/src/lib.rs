@@ -230,7 +230,7 @@ fn join_member_name<'link>(
 ) -> &'link str {
     let a = archive.len();
     let m = member.len();
-    let out = bald_input_storage::arena_slice_zeroed::<u8>(storage, a + m + 2);
+    let out = storage.with_arena(|arena| arena.slice_zeroed::<u8>(a + m + 2));
     out[..a].copy_from_slice(archive.as_bytes());
     out[a] = b'(';
     out[a + 1..a + 1 + m].copy_from_slice(member.as_bytes());

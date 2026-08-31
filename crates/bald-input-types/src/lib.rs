@@ -582,9 +582,9 @@ fn aligned_slice<'link, T: bytemuck::Pod>(
     let bytes = &data[offset..end];
     match bytemuck::try_cast_slice(bytes) {
         Ok(slice) => Ok(slice),
-        Err(_) => Ok(bytemuck::cast_slice(bald_input_storage::aligned_copy(
-            storage, bytes,
-        ))),
+        Err(_) => Ok(bytemuck::cast_slice(
+            storage.with_arena(|arena| arena.aligned_copy(bytes)),
+        )),
     }
 }
 

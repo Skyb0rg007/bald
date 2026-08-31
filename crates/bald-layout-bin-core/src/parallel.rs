@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::SHT_NOBITS;
-use bald_input_storage::{LinkStorage, arena_slice, arena_slice_zeroed, par_collect_ok};
+use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
@@ -140,7 +140,8 @@ pub(super) fn bin<'link>(
                 sec_cache: &mut [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS]| {
         for (fi, fb) in file_bins.iter().enumerate() {
             let chunks = fb.chunks.as_slice();
-            let places = arena_slice_zeroed::<(OutputSectionId, u64)>(storage, chunks.len());
+            let places = storage
+                .with_arena(|arena| arena.slice_zeroed::<(OutputSectionId, u64)>(chunks.len()));
             for (ci, c) in chunks.iter().enumerate() {
                 let key = (c.name.as_ptr() as usize, c.name.len());
                 let slot =
@@ -226,14 +227,15 @@ pub(super) fn bin<'link>(
         .map(|(fi, _)| {
             let fb = &file_bins[fi];
             let places = &chunk_places[fi];
-            let out = arena_slice(
-                storage,
-                fb.classes.len(),
-                Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                },
-            );
+            let out = storage.with_arena(|arena| {
+                arena.slice(
+                    fb.classes.len(),
+                    Placement {
+                        out_sec: DROPPED,
+                        offset: 0,
+                    },
+                )
+            });
             let placement = |_shndx: usize, class: SecClass| match class {
                 SecClass::Dropped | SecClass::Property => Placement {
                     out_sec: DROPPED,

@@ -16,7 +16,7 @@ use bald_input_name::{NameHashContext, c_str_hash, c_str_hash2, name_bytes_hash,
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::is_bitcode;
 use bald_input_scan::scan_member_retained;
-use bald_input_storage::{LinkStorage, arena_box};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{ExpandedInputs, LoadedFile, LtoUnit, MemberUnit, RawInput};
 
 use bald_input_archive as archive;
@@ -303,26 +303,24 @@ fn lazy_object_input<'link>(
     let storage = input_context.storage();
     let scan = scan_member_retained(storage, path, data)?;
     let unit = if scan.is_lto {
-        RawInput::Lto(arena_box(
-            storage,
-            LtoUnit {
+        RawInput::Lto(storage.with_arena(|arena| {
+            arena.boxed(LtoUnit {
                 name: path,
                 data,
                 syms: scan.summary_known.then_some(scan.symbols),
                 meta: scan.metadata,
                 lazy: true,
-            },
-        ))
+            })
+        }))
     } else {
-        RawInput::Member(arena_box(
-            storage,
-            MemberUnit {
+        RawInput::Member(storage.with_arena(|arena| {
+            arena.boxed(MemberUnit {
                 name: path,
                 data,
                 syms: scan.symbols,
                 meta: scan.metadata,
-            },
-        ))
+            })
+        }))
     };
     Ok(RawGroup::One(unit, data.len() as u64))
 }
@@ -539,16 +537,15 @@ fn expand_object<'link>(
         None => {
             let scan = scan_member_retained(storage, path, data)?;
             Ok(RawGroup::One(
-                RawInput::Lto(arena_box(
-                    storage,
-                    LtoUnit {
+                RawInput::Lto(storage.with_arena(|arena| {
+                    arena.boxed(LtoUnit {
                         name: path,
                         data,
                         syms: scan.summary_known.then_some(scan.symbols),
                         meta: scan.metadata,
                         lazy: false,
-                    },
-                )),
+                    })
+                })),
                 data.len() as u64,
             ))
         }
@@ -590,53 +587,49 @@ fn expand_archive<'link>(
                         Some(object) => RawInput::Object(object),
                         None => {
                             let scan = scan_member_retained(storage, member.name, member.data)?;
-                            RawInput::Lto(arena_box(
-                                storage,
-                                LtoUnit {
+                            RawInput::Lto(storage.with_arena(|arena| {
+                                arena.boxed(LtoUnit {
                                     name: member.name,
                                     data: member.data,
                                     syms: scan.summary_known.then_some(scan.symbols),
                                     meta: scan.metadata,
                                     lazy: false,
-                                },
-                            ))
+                                })
+                            }))
                         }
                     },
                 );
             }
             if rust_rlib && member.name.ends_with("(lib.rmeta)") {
-                return Ok(RawInput::Member(arena_box(
-                    storage,
-                    MemberUnit {
+                return Ok(RawInput::Member(storage.with_arena(|arena| {
+                    arena.boxed(MemberUnit {
                         name: member.name,
                         data: member.data,
                         syms: &[],
                         meta: &[],
-                    },
-                )));
+                    })
+                })));
             }
             let scan = scan_member_retained(storage, member.name, member.data)?;
             if scan.is_lto {
-                return Ok(RawInput::Lto(arena_box(
-                    storage,
-                    LtoUnit {
+                return Ok(RawInput::Lto(storage.with_arena(|arena| {
+                    arena.boxed(LtoUnit {
                         name: member.name,
                         data: member.data,
                         syms: scan.summary_known.then_some(scan.symbols),
                         meta: scan.metadata,
                         lazy: true,
-                    },
-                )));
+                    })
+                })));
             }
-            Ok(RawInput::Member(arena_box(
-                storage,
-                MemberUnit {
+            Ok(RawInput::Member(storage.with_arena(|arena| {
+                arena.boxed(MemberUnit {
                     name: member.name,
                     data: member.data,
                     syms: scan.symbols,
                     meta: scan.metadata,
-                },
-            )))
+                })
+            })))
         })
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))
@@ -760,16 +753,15 @@ fn expand_path<'link>(
             context.static_mode,
         ),
         Kind::Bitcode => Ok(RawGroup::One(
-            RawInput::Lto(arena_box(
-                context.input.storage(),
-                LtoUnit {
+            RawInput::Lto(context.input.storage().with_arena(|arena| {
+                arena.boxed(LtoUnit {
                     name: path,
                     data,
                     syms: None,
                     meta: &[],
                     lazy: false,
-                },
-            )),
+                })
+            })),
             data.len() as u64,
         )),
         Kind::Unknown => expand_input_script(path, data, as_needed, whole_archive, context, depth),

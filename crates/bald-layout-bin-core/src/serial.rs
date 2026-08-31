@@ -7,7 +7,7 @@ use bald_elf::{
     GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
     SHT_NOBITS, SHT_PROGBITS,
 };
-use bald_input_storage::{LinkStorage, arena_slice};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
@@ -53,14 +53,15 @@ pub(super) fn bin<'link>(
     let mut placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
     for (file_idx, obj) in files.iter().enumerate() {
-        let file_placements = arena_slice(
-            storage,
-            obj.sections.len(),
-            Placement {
-                out_sec: DROPPED,
-                offset: 0,
-            },
-        );
+        let file_placements = storage.with_arena(|arena| {
+            arena.slice(
+                obj.sections.len(),
+                Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                },
+            )
+        });
         let comdat_mask = discarded[file_idx].as_deref();
         // Under -r, members of surviving COMDAT groups must remain whole
         // sections so the re-emitted SHT_GROUP can reference them; bin them

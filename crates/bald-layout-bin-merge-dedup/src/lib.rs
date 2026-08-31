@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use bald_input_cache_format::MergeScanSec;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::record_mergescan_batch;
-use bald_input_storage::{LinkStorage, arena_slice_sparse_prefault};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_core::{
@@ -320,7 +320,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             // The shard writers below scatter by content hash. Prefault the
             // destination sequentially without filling values that every
             // fragment write will replace.
-            arena_slice_sparse_prefault::<MergeFrag>(storage, scanned[si].0.len())
+            storage
+                .with_arena(|arena| arena.slice_sparse_prefault::<MergeFrag>(scanned[si].0.len()))
         })
         .collect();
     let nnames = names.len();

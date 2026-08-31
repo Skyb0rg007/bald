@@ -8,7 +8,7 @@ use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SH
 use bald_elf_abi::Chdr;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SectionCopyRecord;
-use bald_input_storage::{LinkStorage, arena_slice_uninit, arena_slice_zeroed};
+use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Placement};
@@ -410,8 +410,12 @@ pub fn build_jobs<'link>(
             // Most input sections do not become copy jobs. Leave the backing
             // table uninitialized and write the compact prefix once instead
             // of filling a slot per section before overwriting it.
-            let out = arena_slice_uninit::<StagedJob>(storage, obj.sections.len());
-            let counts = arena_slice_zeroed::<u32>(storage, nsec);
+            let (out, counts) = storage.with_arena(|arena| {
+                (
+                    arena.slice_uninit::<StagedJob>(obj.sections.len()),
+                    arena.slice_zeroed::<u32>(nsec),
+                )
+            });
             let mut n = 0usize;
             let mut file_jobs = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
