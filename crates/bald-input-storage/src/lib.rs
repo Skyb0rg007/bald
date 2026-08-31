@@ -1,6 +1,40 @@
 use anyhow::Result;
 use std::mem::{align_of, size_of};
 
+// Rust slices may not describe more than `isize::MAX` bytes. Leave enough
+// headroom for the arena's eight-byte bump alignment as well.
+const MAX_ARENA_BYTES: usize = (isize::MAX as usize) & !7;
+
+#[cold]
+#[inline(never)]
+fn arena_capacity_overflow() -> ! {
+    panic!("link arena allocation exceeds the addressable slice size")
+}
+
+#[inline(always)]
+fn rounded_arena_size(bytes: usize) -> usize {
+    if bytes > MAX_ARENA_BYTES {
+        arena_capacity_overflow();
+    }
+    (bytes + 7) & !7
+}
+
+#[inline(always)]
+fn arena_array_size<T>(len: usize) -> usize {
+    let element = size_of::<T>();
+    if element != 0 && len > MAX_ARENA_BYTES / element {
+        arena_capacity_overflow();
+    }
+    len * element
+}
+
+#[inline(always)]
+fn checked_arena_add(left: usize, right: usize) -> usize {
+    left.checked_add(right)
+        .filter(|&size| size <= MAX_ARENA_BYTES)
+        .unwrap_or_else(|| arena_capacity_overflow())
+}
+
 #[repr(C)]
 struct OwnedHeader {
     next: *mut OwnedHeader,
@@ -221,11 +255,11 @@ impl AlignArena {
         if let Some(counter) = &storage.arena_counter {
             counter.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
         }
-        let need = len.div_ceil(8) * 8;
+        let need = rounded_arena_size(len);
         let cur = self.cur.get();
         // The free tail; zero at startup (cur == end == dangling).
         if need > self.end.get() as usize - cur as usize {
-            return self.alloc_slow(storage, len);
+            return self.alloc_slow(storage, len, need);
         }
         // SAFETY: `cur..cur+need` lies inside the current retained, zeroed
         // block and is never handed out again (the bump below).
@@ -242,8 +276,12 @@ impl AlignArena {
         clippy::mut_from_ref,
         reason = "a newly retained arena block provides a fresh disjoint range"
     )]
-    fn alloc_slow<'link>(&self, storage: &'link LinkStorage, len: usize) -> &'link mut [u8] {
-        let need = len.div_ceil(8) * 8;
+    fn alloc_slow<'link>(
+        &self,
+        storage: &'link LinkStorage,
+        len: usize,
+        need: usize,
+    ) -> &'link mut [u8] {
         let block = Self::map_block(storage, need.max(Self::BLOCK));
         let start = block.bytes.as_mut_ptr();
         self.drops.set(block.drops);
@@ -306,9 +344,9 @@ impl AlignArena {
         used: usize,
         dirtied: usize,
     ) -> &'link mut [u8] {
-        let need_old = buf.len().div_ceil(8) * 8;
-        let need_new = used.div_ceil(8) * 8;
-        debug_assert!(dirtied <= buf.len() && used <= dirtied);
+        assert!(dirtied <= buf.len() && used <= dirtied);
+        let need_old = rounded_arena_size(buf.len());
+        let need_new = rounded_arena_size(used);
         unsafe {
             let end = buf.as_mut_ptr().add(need_old);
             assert!(
@@ -377,11 +415,14 @@ impl AlignArena {
                 drops: &block.drop_head,
             };
         }
-        let size = bytes.next_multiple_of(HUGE);
+        let size = bytes
+            .checked_next_multiple_of(HUGE)
+            .unwrap_or_else(|| arena_capacity_overflow());
+        let mapping_size = checked_arena_add(size, HUGE);
         unsafe {
             let raw = libc::mmap(
                 std::ptr::null_mut(),
-                size + HUGE,
+                mapping_size,
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
                 -1,
@@ -397,11 +438,26 @@ impl AlignArena {
                     drops: &block.drop_head,
                 };
             }
-            let addr = (raw as usize).next_multiple_of(HUGE);
-            if addr > raw as usize {
-                libc::munmap(raw, addr - raw as usize);
+            let raw_addr = raw as usize;
+            let Some(addr) = raw_addr.checked_next_multiple_of(HUGE) else {
+                libc::munmap(raw, mapping_size);
+                arena_capacity_overflow();
+            };
+            let Some(mapping_end) = raw_addr.checked_add(mapping_size) else {
+                libc::munmap(raw, mapping_size);
+                arena_capacity_overflow();
+            };
+            let Some(used_end) = addr.checked_add(size) else {
+                libc::munmap(raw, mapping_size);
+                arena_capacity_overflow();
+            };
+            let Some(tail) = mapping_end.checked_sub(used_end) else {
+                libc::munmap(raw, mapping_size);
+                arena_capacity_overflow();
+            };
+            if addr > raw_addr {
+                libc::munmap(raw, addr - raw_addr);
             }
-            let tail = (raw as usize + size + HUGE) - (addr + size);
             if tail > 0 {
                 libc::munmap((addr + size) as *mut libc::c_void, tail);
             }
@@ -424,7 +480,9 @@ impl AlignArena {
             MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
         };
 
-        let size = bytes.next_multiple_of(64 * 1024);
+        let size = bytes
+            .checked_next_multiple_of(64 * 1024)
+            .unwrap_or_else(|| arena_capacity_overflow());
         let raw = unsafe {
             VirtualAlloc(
                 std::ptr::null_mut(),
@@ -502,9 +560,10 @@ struct HeapBlock {
 
 impl HeapBlock {
     fn new(bytes: usize) -> Self {
+        debug_assert!(bytes <= MAX_ARENA_BYTES && bytes.is_multiple_of(8));
         Self {
             drop_head: DropHead::new(),
-            words: vec![0u64; bytes.div_ceil(8)],
+            words: vec![0u64; bytes / 8],
         }
     }
 }
@@ -705,7 +764,7 @@ pub fn arena_box<'link, T: 'link>(storage: &'link LinkStorage, val: T) -> &'link
         } else {
             0
         };
-        let bytes = a.alloc(storage, record_size + size_of::<T>());
+        let bytes = a.alloc(storage, checked_arena_add(record_size, size_of::<T>()));
         // SAFETY: fresh, exclusive, suitably aligned arena memory; the value
         // is moved in before the reference is formed. Drop-bearing values
         // carry an intrusive record in the same bump allocation, so reusable
@@ -747,7 +806,7 @@ pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, len * size_of::<T>());
+        let bytes = a.alloc(storage, arena_array_size::<T>(len));
         // SAFETY: fresh, aligned, never-reused arena memory; anonymous-map
         // virgin pages are zero, and T: Zeroable makes all-zero bytes a
         // valid T.
@@ -771,7 +830,7 @@ pub fn arena_slice_uninit<T>(storage: &LinkStorage, len: usize) -> &mut [std::me
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, len * size_of::<T>());
+        let bytes = a.alloc(storage, arena_array_size::<T>(len));
         // SAFETY: the arena returned fresh, 8-byte-aligned storage of exactly
         // the requested size. `MaybeUninit<T>` permits arbitrary contents.
         unsafe {
@@ -840,7 +899,8 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
             return Err(allocator_api2::alloc::AllocError);
         }
         let extra = align.saturating_sub(8);
-        let raw = ALIGN_ARENA.with(|a| a.alloc(&self.storage, layout.size() + extra));
+        let raw =
+            ALIGN_ARENA.with(|a| a.alloc(&self.storage, checked_arena_add(layout.size(), extra)));
         let p = (raw.as_mut_ptr() as usize + align - 1) & !(align - 1);
         // SAFETY: p is non-null (arena pointers are), aligned, and
         // p + size stays within the raw allocation (see `extra`).
@@ -870,7 +930,7 @@ pub fn arena_slice<T: Copy>(storage: &LinkStorage, len: usize, fill: T) -> &mut 
         );
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.alloc(storage, len * size_of::<T>());
+        let bytes = a.alloc(storage, arena_array_size::<T>(len));
         // SAFETY: the arena hands out fresh, 8-byte-aligned (≥ align_of::<T>,
         // checked above), never-reused memory of exactly the right size;
         // every element is initialized before the slice is formed.
@@ -906,6 +966,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "link arena allocation exceeds the addressable slice size")]
+    fn arena_rounding_rejects_unaddressable_slices() {
+        rounded_arena_size(MAX_ARENA_BYTES + 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "link arena allocation exceeds the addressable slice size")]
+    fn arena_array_size_rejects_multiplication_overflow() {
+        arena_array_size::<u64>(usize::MAX);
+    }
+
+    #[test]
+    fn zero_sized_arena_arrays_do_not_overflow() {
+        assert_eq!(arena_array_size::<()>(usize::MAX), 0);
+    }
 
     #[test]
     fn compact_arena_seeds_distinct_worker_blocks() {
