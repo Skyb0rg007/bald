@@ -299,6 +299,10 @@ fn parse_section<'link>(
     // Input offset of each CIE in this section to its bytes and (once some
     // FDE has needed it) its parsed FDE pointer encoding.
     let mut local_cies: FxHashMap<u32, (&'link [u8], Option<u8>)> = FxHashMap::default();
+    // Both streams are ordered by section offset. Consume the relocation
+    // stream once instead of binary-searching the whole table for every CIE
+    // and FDE; a large Rust object can have thousands of each.
+    let mut next_rela = 0;
     for entry in bald_eh_frame_read::records(data) {
         let record = match entry? {
             bald_eh_frame_read::Entry::Terminator { .. } => {
@@ -319,11 +323,18 @@ fn parse_section<'link>(
             u32::try_from(total).context(".eh_frame record length does not fit u32")?;
         let bytes = record.bytes();
         let cie_ptr = u32::try_from(record.id()).context(".eh_frame record id exceeds u32")?;
+        // Checked records are contiguous, and the previous iteration consumed
+        // every relocation below its end (which is this record's start).
+        let record_rela_start = next_rela;
+        while next_rela < relas.len() && (relas[next_rela].r_offset as usize) < end {
+            next_rela += 1;
+        }
+        let record_relas = &relas[record_rela_start..next_rela];
 
         if cie_ptr == 0 {
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
-            for r in relas_in(relas, pos, end) {
+            for r in record_relas {
                 let target = resolve_target(section.file(), obj, resolution, r.sym())?;
                 let record_offset = r
                     .r_offset
@@ -360,10 +371,10 @@ fn parse_section<'link>(
             let pc_start = pos
                 .checked_add(8)
                 .context("FDE pc_begin offset overflows usize")?;
-            let pc_end = pc_start
-                .checked_add(1)
-                .context("FDE pc_begin range overflows usize")?;
-            let pc_rela = relas_in(relas, pc_start, pc_end).first().copied();
+            let pc_rela = record_relas
+                .iter()
+                .find(|rela| rela.r_offset as usize == pc_start)
+                .copied();
             if let Some(r) = pc_rela
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
@@ -400,13 +411,6 @@ fn parse_section<'link>(
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
     let data = files[frag.section.file().index()].section_bytes(frag.section.section().index())?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
-}
-
-fn relas_in(relas: &[bald_elf_abi::Rela], start: usize, end: usize) -> &[bald_elf_abi::Rela] {
-    // Relocations are sorted by r_offset (standard for compiler output).
-    let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
-    let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
-    &relas[lo..hi]
 }
 
 pub fn relas_for_frag<'link>(

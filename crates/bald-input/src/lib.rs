@@ -559,6 +559,13 @@ fn expand_archive<'link>(
     thin: bool,
     whole_archive: bool,
 ) -> Result<RawGroup<'link>> {
+    #[derive(Clone, Copy)]
+    enum ExpansionMode {
+        Regular,
+        RustArchive,
+        WholeArchive,
+    }
+
     let storage = input_context.storage();
     let archive::ExpandedArchive {
         members,
@@ -570,45 +577,54 @@ fn expand_archive<'link>(
         data.len(),
         rayon::current_num_threads,
     );
-    let rust_rlib = path.ends_with(".rlib");
+    let mode = if whole_archive {
+        ExpansionMode::WholeArchive
+    } else if path.ends_with(".rlib") {
+        ExpansionMode::RustArchive
+    } else {
+        ExpansionMode::Regular
+    };
     members
         .into_par_iter()
         .with_min_len(min_len)
         .map(|member| {
-            if whole_archive {
-                return Ok(
-                    match parse_object_or_lto(
-                        storage,
-                        cache::CacheRecorder::disabled(),
-                        member.name,
-                        member.data,
-                        None,
-                    )? {
-                        Some(object) => RawInput::Object(object),
-                        None => {
-                            let scan = scan_member_retained(storage, member.name, member.data)?;
-                            RawInput::Lto(storage.with_arena(|arena| {
-                                arena.boxed(LtoUnit {
-                                    name: member.name,
-                                    data: member.data,
-                                    syms: scan.summary_known.then_some(scan.symbols),
-                                    meta: scan.metadata,
-                                    lazy: false,
-                                })
-                            }))
-                        }
-                    },
-                );
-            }
-            if rust_rlib && member.name.ends_with("(lib.rmeta)") {
-                return Ok(RawInput::Member(storage.with_arena(|arena| {
-                    arena.boxed(MemberUnit {
-                        name: member.name,
-                        data: member.data,
-                        syms: &[],
-                        meta: &[],
-                    })
-                })));
+            match mode {
+                ExpansionMode::WholeArchive => {
+                    return Ok(
+                        match parse_object_or_lto(
+                            storage,
+                            cache::CacheRecorder::disabled(),
+                            member.name,
+                            member.data,
+                            None,
+                        )? {
+                            Some(object) => RawInput::Object(object),
+                            None => {
+                                let scan = scan_member_retained(storage, member.name, member.data)?;
+                                RawInput::Lto(storage.with_arena(|arena| {
+                                    arena.boxed(LtoUnit {
+                                        name: member.name,
+                                        data: member.data,
+                                        syms: scan.summary_known.then_some(scan.symbols),
+                                        meta: scan.metadata,
+                                        lazy: false,
+                                    })
+                                }))
+                            }
+                        },
+                    );
+                }
+                ExpansionMode::RustArchive if member.name.ends_with("(lib.rmeta)") => {
+                    return Ok(RawInput::Member(storage.with_arena(|arena| {
+                        arena.boxed(MemberUnit {
+                            name: member.name,
+                            data: member.data,
+                            syms: &[],
+                            meta: &[],
+                        })
+                    })));
+                }
+                ExpansionMode::Regular | ExpansionMode::RustArchive => {}
             }
             let scan = scan_member_retained(storage, member.name, member.data)?;
             if scan.is_lto {

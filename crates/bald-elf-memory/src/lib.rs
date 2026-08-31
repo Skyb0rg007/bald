@@ -182,13 +182,12 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
+            let discarded = discarded[fi].as_deref();
             obj.sections
                 .iter()
                 .enumerate()
                 .filter(|(si, _)| {
-                    !discarded[fi]
-                        .as_ref()
-                        .is_some_and(|mask| mask.get(*si).copied().unwrap_or(false))
+                    !discarded.is_some_and(|mask| mask.get(*si).copied().unwrap_or(false))
                 })
                 .filter(|(_, shdr)| {
                     !matches!(
