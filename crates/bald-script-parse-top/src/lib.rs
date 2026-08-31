@@ -707,7 +707,7 @@ fn parse_memory_attributes(parser: &mut Parser<'_>) -> Result<MemoryAttributes> 
     while !parser.eat(")") {
         text.push_str(&parser.word()?);
     }
-    Ok(MemoryAttributes::parse(&text)?)
+    MemoryAttributes::parse(&text)
 }
 
 fn parse_memory_region(
