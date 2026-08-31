@@ -119,7 +119,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 if relocation.virtual_address != 12 {
                     continue;
                 }
-                let symbol = &object.symbols[relocation.symbol_index as usize];
+                let symbol = &object.symbols[relocation.symbol.index()];
                 tail_group.insert(object.symbol_name(symbol).to_vec(), group.clone());
             }
         }
@@ -134,7 +134,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 continue;
             }
             for relocation in object.relocs(section_index) {
-                let symbol = &object.symbols[relocation.symbol_index as usize];
+                let symbol = &object.symbols[relocation.symbol.index()];
                 let name = object.symbol_name(symbol);
                 if import_heads.contains(name) {
                     group = Some(name.to_vec());

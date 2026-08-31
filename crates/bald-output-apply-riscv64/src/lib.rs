@@ -256,7 +256,9 @@ pub fn apply_section<'link>(
                 "{}: riscv relocation {} against `{}` {}",
                 obj.name,
                 rtype,
-                String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize])),
+                String::from_utf8_lossy(obj.sym_name(
+                    &obj.symbols[bald_input_types::SymbolId::from_u32(rela.sym()).index()],
+                )),
                 what
             )
         };

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-error = { path = "../bald-error" }
+bald-id = { path = "../bald-id" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-version-script = { path = "../bald-version-script" }
 rustc-hash.workspace = true

@@ -254,7 +254,7 @@ pub(super) fn bin<'link>(
                     offset: 0,
                 },
                 SecClass::Normal { chunk, rel } => {
-                    let (idx, base) = places[chunk as usize];
+                    let (idx, base) = places[chunk.index()];
                     Placement {
                         out_sec: idx.into(),
                         offset: base + rel as u64,
@@ -298,11 +298,11 @@ pub(super) fn bin<'link>(
                         let SecClass::Normal { chunk, .. } = fb.classes[shndx] else {
                             return;
                         };
-                        let (out_sec, _) = places[chunk as usize];
+                        let (out_sec, _) = places[chunk.index()];
                         if !named.contains(&out_sec) {
                             return;
                         }
-                        let c = &fb.chunks.as_slice()[chunk as usize];
+                        let c = &fb.chunks.as_slice()[chunk.index()];
                         let shdr = &obj.sections[shndx];
                         let (sec_size, align) = obj.section_geometry(shndx);
                         let sec_size = sec_size

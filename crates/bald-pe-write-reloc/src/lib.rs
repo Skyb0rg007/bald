@@ -36,15 +36,16 @@ pub struct RelocTargetContext<'a, 'data> {
 pub fn resolve_target(
     o: &CoffObject,
     sym: &Symbol,
-    idx: u32,
+    idx: bald_coff::SymbolId,
     context: &RelocTargetContext<'_, '_>,
 ) -> Result<RelocTarget> {
     // Bound the parallel local-symbol table independently rather than assume
     // it stayed in lockstep with the object's symbol table.
-    let slot = context.local_rvas.get(idx as usize).with_context(|| {
+    let slot = context.local_rvas.get(idx.index()).with_context(|| {
         format!(
-            "{}: relocation names symbol {idx} but the table has {}",
+            "{}: relocation names symbol {} but the table has {}",
             o.name,
+            idx.get(),
             context.local_rvas.len()
         )
     })?;
@@ -92,8 +93,8 @@ pub fn resolve_target(
             // from `defs` (they have no output section), so resolve that aux
             // target directly instead of reporting the weak name undefined.
             if name == original
-                && let Some(fallback_index) = o.weak_fallback_index(idx as usize)
-                && let Some(fallback) = o.symbols.get(fallback_index as usize)
+                && let Some(fallback_index) = o.weak_fallback_index(idx)
+                && let Some(fallback) = o.symbols.get(fallback_index.index())
                 && fallback.section_number == IMAGE_SYM_ABSOLUTE
             {
                 return Ok(RelocTarget {

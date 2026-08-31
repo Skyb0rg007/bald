@@ -65,7 +65,11 @@ pub fn why_live(
                 continue;
             }
             for rela in obj.relas_for(si)? {
-                let Some(target) = target_of(fi, obj, rela.sym() as usize) else {
+                let Some(target) = target_of(
+                    fi,
+                    obj,
+                    bald_input_types::SymbolId::from_u32(rela.sym()).index(),
+                ) else {
                     continue;
                 };
                 if target == source || !live(target) {

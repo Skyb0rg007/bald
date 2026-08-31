@@ -247,6 +247,7 @@ dependencies = [
  "bald-binary-read",
  "bald-coff-archive",
  "bald-error",
+ "bald-id",
  "bytemuck",
 ]
 
@@ -717,6 +718,10 @@ dependencies = [
  "rayon",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-id"
+version = "0.1.0"
 
 [[package]]
 name = "bald-input"
@@ -1199,6 +1204,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf",
  "bald-error",
+ "bald-id",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-merge-core",
@@ -1495,6 +1501,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-error",
+ "bald-id",
  "bald-input-storage",
  "bald-input-types",
  "bald-parallel-write",
@@ -1629,6 +1636,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
+ "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
@@ -1787,6 +1795,7 @@ name = "bald-macho-driver-dylibs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-storage",
  "bald-macho-core",
  "bald-macho-driver-load",
@@ -1805,6 +1814,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-macho",
  "bald-binary-read",
+ "bald-error",
  "bald-input-archive",
  "bald-input-cache-state",
  "bald-input-load",
@@ -1928,6 +1938,9 @@ dependencies = [
 [[package]]
 name = "bald-macho-ids"
 version = "0.1.0"
+dependencies = [
+ "bald-id",
+]
 
 [[package]]
 name = "bald-macho-input"
@@ -2812,6 +2825,9 @@ dependencies = [
 [[package]]
 name = "bald-pe-write-types"
 version = "0.1.0"
+dependencies = [
+ "bald-id",
+]
 
 [[package]]
 name = "bald-performance-policy"
@@ -3054,6 +3070,7 @@ name = "bald-script-sections"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-id",
  "bald-script-expr",
  "bald-version-script",
  "rustc-hash",

@@ -9,6 +9,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
+bald-id = { path = "../bald-id" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-performance-policy = { path = "../bald-performance-policy" }

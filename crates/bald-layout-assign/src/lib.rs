@@ -251,7 +251,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             return Ok(None);
                         }
                         if placement.out_sec == MERGE_SEC {
-                            let fragment = &merge[placement.offset as usize];
+                            let fragment = &merge[placement.merge_map().index()];
                             self.prep.sec_shndx[fragment.outsec.index()]
                         } else {
                             self.prep.sec_shndx[placement.out_sec.output_index()]
@@ -611,7 +611,7 @@ fn build_file_symbols<'link>(
                         continue;
                     };
                     if placement.out_sec == MERGE_SEC {
-                        let fragment = &merge[placement.offset as usize];
+                        let fragment = &merge[placement.merge_map().index()];
                         context.prep.sec_shndx[fragment.outsec.index()]
                     } else {
                         context.prep.sec_shndx[placement.out_sec.output_index()]

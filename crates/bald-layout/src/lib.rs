@@ -3,6 +3,7 @@
 //! value, and assemble the final Layout.
 
 use anyhow::Result;
+use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_elf::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_storage::LinkStorage;
@@ -277,6 +278,16 @@ where
 /// than mutable configuration, so the shared `LayoutInputs` remains immutable
 /// and independent layout computations cannot interfere with one another.
 pub fn compute<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    inputs: LayoutInputs<'_, '_, 'link>,
+    resolution: &mut Resolution<'link>,
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+) -> bald_error::Result<Layout<'link>> {
+    compute_impl(diagnostics, cache, inputs, resolution, pre).with_kind(ErrorKind::MalformedInput)
+}
+
+fn compute_impl<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRecorder<'link>,
     inputs: LayoutInputs<'_, '_, 'link>,

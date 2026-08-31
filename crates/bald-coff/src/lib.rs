@@ -8,7 +8,13 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{FixedRecord, FixedRecordTable};
+use bald_error::{ErrorKind, ResultExt as _};
 use bytemuck::{Pod, Zeroable};
+
+bald_id::define_u32_id! {
+    /// Index of one entry in a COFF object's symbol table.
+    pub struct SymbolId;
+}
 
 // --- Machine types ---------------------------------------------------------
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
@@ -128,7 +134,7 @@ pub const RELOC_SIZE: usize = 10;
 #[derive(Clone, Copy, Debug)]
 pub struct Reloc {
     pub virtual_address: u32,
-    pub symbol_index: u32,
+    pub symbol: SymbolId,
     pub rtype: u16,
 }
 
@@ -140,7 +146,7 @@ impl RelocationRecord<'_> {
     fn decode(self) -> Reloc {
         Reloc {
             virtual_address: self.0.u32_le::<0>(),
-            symbol_index: self.0.u32_le::<4>(),
+            symbol: SymbolId::from_u32(self.0.u32_le::<4>()),
             rtype: self.0.u16_le::<8>(),
         }
     }
@@ -298,8 +304,11 @@ pub struct CoffObject<'a> {
 }
 
 impl<'a> CoffObject<'a> {
-    pub fn parse(name: impl Into<String>, data: &'a [u8]) -> Result<CoffObject<'a>> {
-        let name = name.into();
+    pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error::Result<CoffObject<'a>> {
+        Self::parse_impl(name.into(), data).with_kind(ErrorKind::MalformedInput)
+    }
+
+    fn parse_impl(name: String, data: &'a [u8]) -> Result<CoffObject<'a>> {
         if data.len() < std::mem::size_of::<FileHeader>() {
             bail!("{name}: too small for a COFF header");
         }
@@ -537,17 +546,19 @@ impl<'a> CoffObject<'a> {
         }
     }
 
-    /// Raw symbol-table index named by a weak external's auxiliary record.
+    /// Symbol-table identity named by a weak external's auxiliary record.
     /// COFF uses this for aliases such as clang's `__attribute__((weak))`:
     /// resolve the public name normally first, then use the linked symbol when
     /// no strong definition exists.
-    pub fn weak_fallback_index(&self, index: usize) -> Option<u32> {
-        let sym = self.symbols.get(index)?;
+    pub fn weak_fallback_index(&self, index: SymbolId) -> Option<SymbolId> {
+        let sym = self.symbols.get(index.index())?;
         if sym.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
             return None;
         }
-        let aux = self.aux.get(index)?.as_ref()?;
-        Some(u32::from_le_bytes([aux[0], aux[1], aux[2], aux[3]]))
+        let aux = self.aux.get(index.index())?.as_ref()?;
+        Some(SymbolId::from_u32(u32::from_le_bytes([
+            aux[0], aux[1], aux[2], aux[3],
+        ])))
     }
 
     /// A section's name (same encoding: inline, or `/<decimal>` string offset).

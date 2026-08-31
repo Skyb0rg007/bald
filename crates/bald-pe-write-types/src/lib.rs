@@ -1,51 +1,13 @@
 //! Shared PE writer output records.
 
-/// Identity of an output section within one PE link.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct OutputSectionId(u32);
-
-impl OutputSectionId {
-    #[inline]
-    pub const fn from_usize_unchecked(index: usize) -> Self {
-        debug_assert!(index <= u32::MAX as usize);
-        Self(index as u32)
-    }
-
-    #[inline]
-    pub const fn index(self) -> usize {
-        self.0 as usize
-    }
+bald_id::define_u32_id! {
+    #[derive(Default)]
+    /// Identity of an output section within one PE link.
+    pub struct OutputSectionId;
 }
-
-const _: [(); 4] = [(); std::mem::size_of::<OutputSectionId>()];
-
-macro_rules! entity_id {
-    ($name:ident) => {
-        #[repr(transparent)]
-        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-        pub struct $name(u32);
-
-        impl $name {
-            #[inline]
-            pub const fn from_usize_unchecked(index: usize) -> Self {
-                debug_assert!(index <= u32::MAX as usize);
-                Self(index as u32)
-            }
-
-            #[inline]
-            pub const fn index(self) -> usize {
-                self.0 as usize
-            }
-        }
-
-        const _: [(); 4] = [(); std::mem::size_of::<$name>()];
-    };
-}
-
-entity_id!(ObjectId);
-entity_id!(InputSectionId);
-entity_id!(RelocationId);
+bald_id::define_u32_id! { pub struct ObjectId; }
+bald_id::define_u32_id! { pub struct InputSectionId; }
+bald_id::define_u32_id! { pub struct RelocationId; }
 
 /// Object-qualified identity of one COFF input section.
 #[repr(C)]

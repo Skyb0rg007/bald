@@ -45,8 +45,8 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
             // this to pull the underlying short-import member).
             if s.storage_class == coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 && let Some(fallback) = o
-                    .weak_fallback_index(index)
-                    .and_then(|raw| o.symbols.get(raw as usize))
+                    .weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
+                    .and_then(|fallback| o.symbols.get(fallback.index()))
             {
                 symbols.undefined.push(o.symbol_name(fallback).to_vec());
             }
@@ -128,7 +128,10 @@ fn extract_coff_inputs<'a>(
 
     let mut objects: Vec<coff::CoffObject> = object_slots
         .iter()
-        .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
+        .map(|&i| {
+            coff::CoffObject::parse(paths[i].display().to_string(), &datas[i])
+                .map_err(bald_error::Error::into_anyhow)
+        })
         .collect::<Result<_>>()?;
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
@@ -188,7 +191,8 @@ fn extract_coff_inputs<'a>(
                     let object = coff::CoffObject::parse(
                         format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
                         bytes,
-                    )?;
+                    )
+                    .map_err(bald_error::Error::into_anyhow)?;
                     let symbols = coff_archive_symbols(&object);
                     objects.push(object);
                     Ok(symbols)
@@ -230,7 +234,10 @@ fn extract_coff_inputs<'a>(
             live.defined.extend(symbols.defined);
             live.undefined.extend(symbols.undefined);
             for (index, symbol) in object.symbols.iter().enumerate() {
-                if object.weak_fallback_index(index).is_some() {
+                if object
+                    .weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
+                    .is_some()
+                {
                     coff_weak.insert(object.symbol_name(symbol).to_vec());
                 }
             }

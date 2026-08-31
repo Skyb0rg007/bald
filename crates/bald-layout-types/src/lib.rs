@@ -3,7 +3,7 @@
 //! the merged-fragment maps, and the final Layout.
 
 use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
+    FragMap, LinkOrderTarget, MergeMapId, MergeWritePlan, OutputSection, OutputSectionId,
 };
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -106,6 +106,24 @@ pub struct Placement {
     pub out_sec: PlacementTarget,
     /// Byte offset within the output section.
     pub offset: u64,
+}
+
+impl Placement {
+    /// Decode `offset` as a merge-map ID after `out_sec == MERGE_SEC` has
+    /// established this placement's representation.
+    #[inline(always)]
+    pub const fn merge_map(self) -> MergeMapId {
+        debug_assert!(self.out_sec.0 == PlacementTarget::MERGE.0);
+        debug_assert!(self.offset <= u32::MAX as u64);
+        MergeMapId::from_usize_unchecked(self.offset as usize)
+    }
+
+    /// Install the finalized map identity for an SHF_MERGE placement.
+    #[inline(always)]
+    pub fn set_merge_map(&mut self, map: MergeMapId) {
+        debug_assert!(self.out_sec.0 == PlacementTarget::MERGE.0);
+        self.offset = u64::from(map.get());
+    }
 }
 
 /// riscv64 linker relaxation removes instruction bytes from sections (an
@@ -409,38 +427,28 @@ impl GotOffset {
     }
 }
 
-/// IFUNC canonical-address table: every referenced STT_GNU_IFUNC symbol gets
-/// a 16-byte .iplt stub jumping through a writable .igot slot, patched at
-/// startup by libc processing the R_X86_64_IRELATIVE records in .rela.iplt.
-macro_rules! slot_id {
-    ($name:ident) => {
-        #[repr(transparent)]
-        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-        pub struct $name(u32);
-
-        impl $name {
-            #[inline]
-            pub fn try_from_usize(index: usize) -> Option<Self> {
-                Some(Self(u32::try_from(index).ok()?))
-            }
-
-            #[inline]
-            pub const fn from_u32(index: u32) -> Self {
-                Self(index)
-            }
-
-            #[inline]
-            pub const fn byte_offset(self, entry_size: u64) -> u64 {
-                self.0 as u64 * entry_size
-            }
-        }
-
-        const _: [(); 4] = [(); std::mem::size_of::<$name>()];
-    };
+bald_id::define_u32_id! {
+    /// Slot in the IFUNC canonical-address table (`.iplt`/`.igot`).
+    pub struct IpltSlotId;
+}
+bald_id::define_u32_id! {
+    /// Slot in the procedure linkage table.
+    pub struct PltSlotId;
 }
 
-slot_id!(IpltSlotId);
-slot_id!(PltSlotId);
+impl IpltSlotId {
+    #[inline]
+    pub const fn byte_offset(self, entry_size: u64) -> u64 {
+        self.get() as u64 * entry_size
+    }
+}
+
+impl PltSlotId {
+    #[inline]
+    pub const fn byte_offset(self, entry_size: u64) -> u64 {
+        self.get() as u64 * entry_size
+    }
+}
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

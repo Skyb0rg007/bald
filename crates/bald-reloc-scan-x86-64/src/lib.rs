@@ -231,19 +231,21 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     }
 
     #[inline(always)]
-    fn global(&self, symbol: usize) -> Option<GlobalId> {
-        if symbol < self.object.first_global {
+    fn global(&self, symbol: SymbolId) -> Option<GlobalId> {
+        if symbol.index() < self.object.first_global {
             None
         } else {
-            self.globals.get(symbol - self.object.first_global).copied()
+            self.globals
+                .get(symbol.index() - self.object.first_global)
+                .copied()
         }
     }
 
-    fn record_ifunc(&self, symbol: u32, global: Option<GlobalId>, demands: &mut Demands) {
+    fn record_ifunc(&self, symbol: SymbolId, global: Option<GlobalId>, demands: &mut Demands) {
         if !self.inputs.has_ifuncs {
             return;
         }
-        let index = symbol as usize;
+        let index = symbol.index();
         match global {
             Some(global) if self.inputs.global_flags[global.index()] & GF_IFUNC != 0 => {
                 demands.ifuncs.push(GotTarget::global(global));
@@ -252,9 +254,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 && index < self.object.symbols.len()
                 && self.object.symbols[index].sym_type() == STT_GNU_IFUNC =>
             {
-                demands
-                    .ifuncs
-                    .push(GotTarget::local(self.file, SymbolId::from_u32(symbol)));
+                demands.ifuncs.push(GotTarget::local(self.file, symbol));
             }
             _ => {}
         }
@@ -263,7 +263,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
     fn scan_eh_frame(&self, section: usize, demands: &mut Demands) -> Result<()> {
         for relocation in self.object.relas_for(section)? {
             let Some(global) = self
-                .global(relocation.sym() as usize)
+                .global(SymbolId::from_u32(relocation.sym()))
                 .filter(|&global| self.inputs.global_flags[global.index()] & GF_DYNAMIC != 0)
             else {
                 continue;
@@ -285,8 +285,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         if !self.options.has_interposable && !self.inputs.has_ifuncs {
             return Ok(());
         }
-        let global = self.global(relocation.sym() as usize);
-        self.record_ifunc(relocation.sym(), global, demands);
+        let symbol = SymbolId::from_u32(relocation.sym());
+        let global = self.global(symbol);
+        self.record_ifunc(symbol, global, demands);
         let Some(global) = global
             .filter(|&global| self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0)
         else {
@@ -315,7 +316,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             rtype_name(relocation.rtype()),
             String::from_utf8_lossy(
                 self.object
-                    .sym_name(&self.object.symbols[relocation.sym() as usize])
+                    .sym_name(&self.object.symbols[SymbolId::from_u32(relocation.sym()).index()])
             )
         )))
     }
@@ -329,7 +330,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         {
             return Ok(());
         }
-        let symbol_index = relocation.sym() as usize;
+        let symbol_index = SymbolId::from_u32(relocation.sym()).index();
         let base_relative = match global {
             Some(global) => self.inputs.global_flags[global.index()] & GF_BASE_REL != 0,
             None => {
@@ -348,8 +349,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 self.object.name,
                 rtype_name(relocation.rtype()),
                 String::from_utf8_lossy(
-                    self.object
-                        .sym_name(&self.object.symbols[relocation.sym() as usize])
+                    self.object.sym_name(
+                        &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
+                    )
                 )
             );
         }
@@ -414,10 +416,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     bail!(
                         "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
                         self.object.name,
-                        String::from_utf8_lossy(
-                            self.object
-                                .sym_name(&self.object.symbols[relocation.sym() as usize])
-                        )
+                        String::from_utf8_lossy(self.object.sym_name(
+                            &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
+                        ))
                     );
                 }
                 if global.is_some_and(|global| {
@@ -447,10 +448,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     bail!(
                         "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
                         self.object.name,
-                        String::from_utf8_lossy(
-                            self.object
-                                .sym_name(&self.object.symbols[relocation.sym() as usize])
-                        )
+                        String::from_utf8_lossy(self.object.sym_name(
+                            &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
+                        ))
                     );
                 }
                 if global.is_some_and(|global| {
@@ -483,15 +483,13 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         demands: &mut Demands,
     ) -> Result<usize> {
         let relocation = cursor.relocation();
-        let symbol = relocation.sym();
+        let symbol = SymbolId::from_u32(relocation.sym());
         match relocation.rtype() {
             R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if self.inputs.shared => bail!(
                 "{}: local-exec TLS access against `{}` cannot be used in a shared \
                  library (recompile with -fPIC)",
                 self.object.name,
-                String::from_utf8_lossy(
-                    self.object.sym_name(&self.object.symbols[symbol as usize])
-                )
+                String::from_utf8_lossy(self.object.sym_name(&self.object.symbols[symbol.index()]))
             ),
             R_X86_64_NONE | R_X86_64_64 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32
             | R_X86_64_32S | R_X86_64_16 | R_X86_64_PC16 | R_X86_64_8 | R_X86_64_PC8
@@ -501,12 +499,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             R_X86_64_GOT64 => {
                 demands.got.push(GotEntry::Addr(target_of(
                     global,
-                    InputSymbolId::new(self.file, SymbolId::from_u32(symbol)),
+                    InputSymbolId::new(self.file, symbol),
                 )));
                 Ok(0)
             }
             relocation_type @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
-                let symbol_index = symbol as usize;
+                let symbol_index = symbol.index();
                 let relaxable = match global {
                     Some(global) => self.inputs.global_flags[global.index()] & GF_RELAXABLE != 0,
                     None => {
@@ -525,7 +523,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 {
                     demands.got.push(GotEntry::Addr(target_of(
                         global,
-                        InputSymbolId::new(self.file, SymbolId::from_u32(symbol)),
+                        InputSymbolId::new(self.file, symbol),
                     )));
                 }
                 Ok(0)
@@ -536,10 +534,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     "{}: unsupported relocation {} against {}",
                     self.object.name,
                     rtype_name(relocation.rtype()),
-                    String::from_utf8_lossy(
-                        self.object
-                            .sym_name(&self.object.symbols[relocation.sym() as usize])
-                    )
+                    String::from_utf8_lossy(self.object.sym_name(
+                        &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
+                    ))
                 ))),
             },
         }
@@ -563,8 +560,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 self.object.name,
                 rtype_name(relocation_type),
                 String::from_utf8_lossy(
-                    self.object
-                        .sym_name(&self.object.symbols[relocation.sym() as usize])
+                    self.object.sym_name(
+                        &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
+                    )
                 )
             )));
         }
@@ -580,8 +578,9 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             self.scan_fast(relocation, class, demands)?;
             return Ok(0);
         }
-        let global = self.global(relocation.sym() as usize);
-        self.record_ifunc(relocation.sym(), global, demands);
+        let symbol = SymbolId::from_u32(relocation.sym());
+        let global = self.global(symbol);
+        self.record_ifunc(symbol, global, demands);
         self.reject_pie_absolute(relocation, global)?;
         if let Some(global) =
             global.filter(|&global| self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0)

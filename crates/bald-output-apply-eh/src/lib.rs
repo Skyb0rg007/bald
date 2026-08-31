@@ -193,9 +193,11 @@ pub fn write_eh_frame<'link>(
                 _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
             };
             let field = dst_off + rel;
-            let s = values[rela.sym() as usize].get().with_context(|| {
-                format!("{}: undefined symbol in .eh_frame relocation", obj.name)
-            })?;
+            let s = values[bald_input_types::SymbolId::from_u32(rela.sym()).index()]
+                .get()
+                .with_context(|| {
+                    format!("{}: undefined symbol in .eh_frame relocation", obj.name)
+                })?;
             let a = rela.r_addend;
             let p = frag_addr.wrapping_add(rel as u64);
             let relocation_error =

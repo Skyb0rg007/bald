@@ -456,10 +456,10 @@ fn load_resolved_input<'link>(
         return load_archive(input_context, path, data, whole_archive, objc_load);
     }
 
-    Ok(LoadedInput::Object(macho_input::parse_bytes(
-        path.display().to_string(),
-        data,
-    )?))
+    Ok(LoadedInput::Object(
+        macho_input::parse_bytes(path.display().to_string(), data)
+            .map_err(bald_error::Error::into_anyhow)?,
+    ))
 }
 
 fn load_archive<'link>(
@@ -482,11 +482,10 @@ fn load_archive<'link>(
         .into_iter()
         .map(|member| (member.name.to_string(), member.data))
         .collect();
-    let parsed = par_collect_ok(
-        macho
-            .into_par_iter()
-            .map(|member| macho_input::parse_bytes(member.name.to_string(), member.data)),
-    )?;
+    let parsed = par_collect_ok(macho.into_par_iter().map(|member| {
+        macho_input::parse_bytes(member.name.to_string(), member.data)
+            .map_err(bald_error::Error::into_anyhow)
+    }))?;
 
     if !bitcode.is_empty() {
         return Ok(LoadedInput::ArchiveBitcode(parsed, bitcode, whole_archive));
@@ -619,9 +618,10 @@ fn run_lto<'link>(
     let preserve = lto_preserve_set(state, request, &lto)?;
     let object = lto.compile(&state.bitcode, preserve.iter())?;
     let generated = storage.retain(object).as_slice();
-    state
-        .objects
-        .push(macho_input::parse_bytes("<lto>".to_string(), generated)?);
+    state.objects.push(
+        macho_input::parse_bytes("<lto>".to_string(), generated)
+            .map_err(bald_error::Error::into_anyhow)?,
+    );
     phase("lto");
     Ok(())
 }

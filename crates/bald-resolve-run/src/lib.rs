@@ -1007,7 +1007,7 @@ fn diagnose_undefined<'link>(
                 continue;
             };
             for relocation in relocations {
-                let symbol = relocation.sym() as usize;
+                let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
                 if symbol >= object.first_global
                     && let Some(&global) =
                         file_globals[file_index].get(symbol - object.first_global)

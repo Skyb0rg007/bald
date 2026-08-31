@@ -7,6 +7,11 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, SectionId};
 use bald_parallel_write::SeededOnce;
 
+bald_id::define_u32_id! {
+    /// Index of one finalized SHF_MERGE fragment map.
+    pub struct MergeMapId;
+}
+
 /// Index of a real ELF output section.
 ///
 /// This is deliberately distinct from input-section indices and from the

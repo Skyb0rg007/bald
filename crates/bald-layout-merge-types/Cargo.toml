@@ -10,4 +10,5 @@ bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-id = { path = "../bald-id" }
 bald-parallel-write = { path = "../bald-parallel-write" }

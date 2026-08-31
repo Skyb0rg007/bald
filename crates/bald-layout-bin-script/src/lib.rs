@@ -13,6 +13,7 @@ use bald_layout_script_types::{
 };
 use bald_layout_types::Placement;
 use bald_script_expr::AssignId;
+use bald_script_sections::InputSpecId;
 
 /// One input section's contribution to a script-placed output section. The
 /// walk records these in input order; `apply_script_order` groups them by
@@ -42,8 +43,9 @@ impl ContribRank {
     pub const ORPHAN: Self = Self(None);
 
     #[inline]
-    pub fn named(spec: u32) -> Result<Self> {
+    pub fn named(spec: InputSpecId) -> Result<Self> {
         let encoded = spec
+            .get()
             .checked_add(1)
             .and_then(NonZeroU32::new)
             .ok_or_else(|| {
@@ -53,9 +55,9 @@ impl ContribRank {
     }
 
     #[inline]
-    pub const fn spec(self) -> Option<u32> {
+    pub const fn spec(self) -> Option<InputSpecId> {
         match self.0 {
-            Some(encoded) => Some(encoded.get() - 1),
+            Some(encoded) => Some(InputSpecId::from_u32(encoded.get() - 1)),
             None => None,
         }
     }
@@ -227,9 +229,10 @@ impl ScriptBuckets {
         let mut orphan_count = 0usize;
         for contribution in contribs {
             if let Some(spec) = contribution.rank.spec() {
-                if spec as usize >= spec_count {
+                if spec.index() >= spec_count {
                     return Err(bald_error::internal(format!(
-                        "internal error: contribution names script spec {spec}, but only {spec_count} exist"
+                        "internal error: contribution names script spec {}, but only {spec_count} exist",
+                        spec.get()
                     )));
                 }
                 continue;
@@ -255,9 +258,10 @@ impl ScriptBuckets {
     #[inline]
     fn bucket(&self, contribution: &Contrib<'_>) -> Result<usize> {
         match contribution.rank.spec() {
-            Some(spec) if (spec as usize) < self.spec_count => Ok(spec as usize),
+            Some(spec) if spec.index() < self.spec_count => Ok(spec.index()),
             Some(spec) => Err(bald_error::internal(format!(
-                "internal error: contribution names script spec {spec}, but only {} exist",
+                "internal error: contribution names script spec {}, but only {} exist",
+                spec.get(),
                 self.spec_count
             ))),
             None => {
@@ -296,15 +300,17 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
         )));
     }
     let mut seen = vec![false; count];
-    let mut validate = |rank: u32| -> Result<()> {
-        let slot = seen.get_mut(rank as usize).ok_or_else(|| {
+    let mut validate = |rank: InputSpecId| -> Result<()> {
+        let slot = seen.get_mut(rank.index()).ok_or_else(|| {
             bald_error::internal(format!(
-                "internal error: script input-spec rank {rank} is outside 0..{count}"
+                "internal error: script input-spec rank {} is outside 0..{count}",
+                rank.get()
             ))
         })?;
         if std::mem::replace(slot, true) {
             return Err(bald_error::internal(format!(
-                "internal error: script input-spec rank {rank} is duplicated"
+                "internal error: script input-spec rank {} is duplicated",
+                rank.get()
             )));
         }
         Ok(())
@@ -384,7 +390,7 @@ pub fn apply_script_order(
     }
     // Only a spec that asked for an order pays for one.
     for rank in 0..nspecs {
-        let kind = sc.sort_kind(rank as u32);
+        let kind = sc.sort_kind(InputSpecId::from_usize_unchecked(rank));
         if kind == bald_script_sections::SortKind::None {
             continue;
         }
@@ -408,7 +414,10 @@ pub fn apply_script_order(
     let contribs = sorted;
     // The range of `contribs` a spec owns, and the one an output section's
     // unnamed sections do.
-    let spec_range = |rank: u32| ends[rank as usize] as usize..ends[rank as usize + 1] as usize;
+    let spec_range = |rank: InputSpecId| {
+        let rank = rank.index();
+        ends[rank] as usize..ends[rank + 1] as usize
+    };
     let orphan_range = |osec: OutputSectionId| match buckets.orphan_slot(osec) {
         Some(slot) => {
             let slot = slot.get() - 1;
@@ -656,7 +665,12 @@ mod tests {
     #[test]
     fn contribution_rank_reserves_orphan_without_panicking_at_capacity() {
         assert_eq!(ContribRank::ORPHAN.spec(), None);
-        assert_eq!(ContribRank::named(17).unwrap().spec(), Some(17));
-        assert!(ContribRank::named(u32::MAX).is_err());
+        assert_eq!(
+            ContribRank::named(InputSpecId::from_u32(17))
+                .unwrap()
+                .spec(),
+            Some(InputSpecId::from_u32(17))
+        );
+        assert!(ContribRank::named(InputSpecId::from_u32(u32::MAX)).is_err());
     }
 }

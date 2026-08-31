@@ -165,25 +165,21 @@ fn relocate_debug_section(
         )
     })?;
     for reloc in object.relocs(section_index) {
-        let sym = object
-            .symbols
-            .get(reloc.symbol_index as usize)
-            .with_context(|| {
-                format!(
-                    "{}: debug relocation names symbol {} but the table has {}",
-                    object.name,
-                    reloc.symbol_index,
-                    object.symbols.len()
-                )
-            })?;
-        let local_rva = local_rvas
-            .get(reloc.symbol_index as usize)
-            .with_context(|| {
-                format!(
-                    "{}: debug symbol state is missing symbol {}",
-                    object.name, reloc.symbol_index
-                )
-            })?;
+        let sym = object.symbols.get(reloc.symbol.index()).with_context(|| {
+            format!(
+                "{}: debug relocation names symbol {} but the table has {}",
+                object.name,
+                reloc.symbol.get(),
+                object.symbols.len()
+            )
+        })?;
+        let local_rva = local_rvas.get(reloc.symbol.index()).with_context(|| {
+            format!(
+                "{}: debug symbol state is missing symbol {}",
+                object.name,
+                reloc.symbol.get()
+            )
+        })?;
         let target = if let Some(rva) = *local_rva {
             let input = sym
                 .section_number

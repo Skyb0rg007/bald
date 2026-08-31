@@ -195,7 +195,7 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
         if rtype == R_X86_64_NONE {
             continue;
         }
-        let sym_idx = rela.sym() as usize;
+        let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
         // Guard against `values.len()` (== `obj.symbols.len()` by construction).
         // `merge_sym` was resliced to the same length above, so this one check
         // also dominates both indexed loads below.

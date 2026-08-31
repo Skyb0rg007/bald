@@ -46,7 +46,7 @@ pub fn relocation_globals(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    let si = rela.sym() as usize;
+                    let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                     if si >= obj.first_global {
                         named.push(resolution.file_globals[fi][si - obj.first_global]);
                     }
@@ -174,7 +174,7 @@ pub fn section_sym_value(
         }
     };
     if p.out_sec == MERGE_SEC {
-        let fm = &merge[p.offset as usize];
+        let fm = &merge[p.merge_map().index()];
         // Every non-empty mergeable input starts with a fragment at offset
         // zero. Section symbols name that offset, so answer the overwhelmingly
         // common zero value directly and keep the fragment radix lazy until a

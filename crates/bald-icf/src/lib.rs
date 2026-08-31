@@ -384,7 +384,7 @@ fn relocation_target(
     obj: &ObjectFile,
     rela: &Rela,
 ) -> Option<Target> {
-    let symbol_index = rela.sym() as usize;
+    let symbol_index = bald_input_types::SymbolId::from_u32(rela.sym()).index();
     let symbol = obj.symbols.get(symbol_index)?;
     let addend = rela.r_addend as u64;
     // Resolve to (file, section, st_value, is_section_symbol), or a stable

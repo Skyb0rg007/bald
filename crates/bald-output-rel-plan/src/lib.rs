@@ -506,7 +506,7 @@ pub fn plan<'link>(
                         input_section_size
                     );
                 }
-                let si = rela.sym() as usize;
+                let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                 // Non-alloc (debug) relocations are exempt from parse-time
                 // symbol validation; check here.
                 let Some(sym) = obj.symbols.get(si) else {
@@ -518,7 +518,9 @@ pub fn plan<'link>(
                     if sym.sym_type() == STT_SECTION {
                         // Redirect to the output section's symbol; the input
                         // section's position inside it moves into the addend.
-                        let Some(teff) = obj.sym_real_shndx(rela.sym() as usize) else {
+                        let Some(teff) = obj.sym_real_shndx(
+                            bald_input_types::SymbolId::from_u32(rela.sym()).index(),
+                        ) else {
                             bail!("{}: section symbol with reserved index", obj.name);
                         };
                         let tp = placements[fi].get(teff as usize).with_context(|| {

@@ -248,7 +248,7 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
                 let off = rela.r_offset;
                 match rela.rtype() {
                     R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
-                        let sym = rela.sym() as usize;
+                        let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                         let Some(value) = values.get(sym).and_then(|value| value.get()) else {
                             continue;
                         };

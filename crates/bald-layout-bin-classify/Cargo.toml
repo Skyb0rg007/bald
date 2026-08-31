@@ -11,6 +11,7 @@ rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
+bald-id = { path = "../bald-id" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }

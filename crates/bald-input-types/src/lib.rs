@@ -7,6 +7,11 @@ use bald_elf::{
 use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash, c_str_hash2};
 
+// Keep these foundational IDs defined at their call site. Nearly every ELF
+// hot path inlines their accessors, and an exported macro gives those methods
+// definition-site spans in another crate, perturbing PGO identity across the
+// linker despite identical IR. The API matches `bald-id`; the local macro's
+// only specialization is the bytemuck contract used by cached ELF records.
 macro_rules! index_type {
     ($name:ident, $description:literal) => {
         #[doc = $description]
@@ -31,14 +36,11 @@ macro_rules! index_type {
                 Self(value)
             }
 
-            /// Construct after the owning collection's length has been
-            /// validated to fit this ID's `u32` representation.
-            ///
-            /// This is intentionally a safe, explicitly named unchecked
-            /// conversion: truncation cannot itself violate Rust's memory
-            /// safety, while the debug assertion catches broken phase
-            /// invariants without charging every hot-loop conversion in
-            /// release builds.
+            #[inline]
+            pub fn try_from_usize(value: usize) -> Option<Self> {
+                Some(Self(u32::try_from(value).ok()?))
+            }
+
             #[inline(always)]
             pub const fn from_usize_unchecked(value: usize) -> Self {
                 debug_assert!(value <= u32::MAX as usize);
@@ -55,6 +57,8 @@ macro_rules! index_type {
                 self.0 as usize
             }
         }
+
+        const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<$name>()];
     };
 }
 
@@ -79,16 +83,6 @@ index_type!(
     DynamicSymbolId,
     "Index of a symbol in the output dynamic-symbol table."
 );
-
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<FileId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DsoId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SectionId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<ComdatGroupId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<RelocationId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<GlobalId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<SymbolTableId>()];
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<DynamicSymbolId>()];
 
 /// A symbol's link-time value. Deferred undefined symbols deliberately
 /// survive resolution so relocation application can report only references

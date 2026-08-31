@@ -11,7 +11,7 @@ use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, Secti
 use bald_layout_bin_merge_core::MergeInputId;
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
-    FragMap, MergeFrag, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
+    FragMap, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
     OutputSectionId,
 };
 use bald_layout_script_types::OutSecs;
@@ -180,7 +180,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     let mut scan_source = |fi: usize, obj: &ObjectFile, source: usize| -> Result<()> {
         for rela in obj.relas_for(source)? {
-            let input_sym = rela.sym() as usize;
+            let input_sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             let target = if input_sym < obj.first_global {
                 Some(InputSymbolId::from_usize_unchecked(fi, input_sym))
             } else {
@@ -585,7 +585,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         frag_tables.into_iter().map(|frags| &*frags).collect();
     for (si, &rep) in representatives.iter().enumerate() {
         let section = merge_inputs[si];
-        placements[section.file().index()][section.section().index()].offset = merge.len() as u64;
+        placements[section.file().index()][section.section().index()]
+            .set_merge_map(MergeMapId::from_usize_unchecked(merge.len()));
         let frags = frag_tables[frag_table_of[si].index()];
         merge.push(if rep.index() == si {
             FragMap::new(storage, sec_out[si], frags, compact_merge_radix)

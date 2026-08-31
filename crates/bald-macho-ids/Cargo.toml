@@ -2,3 +2,6 @@
 name = "bald-macho-ids"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+bald-id = { path = "../bald-id" }

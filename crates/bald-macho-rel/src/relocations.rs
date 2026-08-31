@@ -102,7 +102,7 @@ fn rewrite_external(
             object.name,
             section.segname,
             section.sectname,
-            symbol_id.raw(),
+            symbol_id.get(),
         );
     };
     let new = new.raw();
@@ -161,7 +161,7 @@ fn rewrite_section(
             object.name,
             section.segname,
             section.sectname,
-            target_section_id.raw() + 1,
+            target_section_id.get() + 1,
         );
     };
     if !field_is_plain_integer(arch, relocation_type) {

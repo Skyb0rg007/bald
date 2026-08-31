@@ -2,7 +2,7 @@ use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
 use bald_script_parse_state::{Parser, Result, section_flag};
-use bald_script_sections::{DataCommand, Fill, InputSpec, SecCommand, SortKind};
+use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand, SortKind};
 use bald_version_script::Pattern;
 
 pub trait ExprParser {
@@ -31,7 +31,7 @@ impl<'a> ExprParser for Parser<'a> {
                 let mut spec = self.input_item()?;
                 self.expect(")")?;
                 spec.keep = true;
-                self.st.spec_flags[spec.rank as usize].0 = true;
+                self.st.spec_flags[spec.rank.index()].0 = true;
                 return Ok(SecCommand::Input(spec));
             }
             "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
@@ -126,7 +126,7 @@ impl<'a> ExprParser for Parser<'a> {
             })?;
         self.st.spec_flags.push((false, SortKind::None));
         let mut spec = InputSpec {
-            rank,
+            rank: InputSpecId::from_u32(rank),
             file: Pattern::parse("*"),
             exclude: Vec::new(),
             sections: Vec::new(),
@@ -192,7 +192,7 @@ impl<'a> ExprParser for Parser<'a> {
                     };
                     if kind != SortKind::None {
                         spec.sort = kind;
-                        self.st.spec_flags[rank as usize].1 = kind;
+                        self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
                     }
                     self.expect("(")?;
                     let mut depth = 1usize;

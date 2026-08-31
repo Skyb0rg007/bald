@@ -367,15 +367,19 @@ fn write_pie_relative(
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[site.relocation().index()];
             let address = output_section.addr + placement.offset + relocation.r_offset;
-            let target = InputSymbolId::from_usize_unchecked(file_index, relocation.sym() as usize);
+            let target = InputSymbolId::new(
+                bald_input_types::FileId::from_usize_unchecked(file_index),
+                bald_input_types::SymbolId::from_u32(relocation.sym()),
+            );
             if bald_reloc::base_relative_target_cached(
                 object,
                 resolution,
                 layout.global_flags,
                 target,
             ) {
-                let symbol = &object.symbols[relocation.sym() as usize];
-                let effective_section = object.sym_real_shndx(relocation.sym() as usize);
+                let symbol_id = bald_input_types::SymbolId::from_u32(relocation.sym());
+                let symbol = &object.symbols[symbol_id.index()];
+                let effective_section = object.sym_real_shndx(symbol_id.index());
                 let value = match effective_section {
                     Some(section_index)
                         if symbol.sym_type() == STT_SECTION
@@ -383,14 +387,14 @@ fn write_pie_relative(
                                 == MERGE_SEC =>
                     {
                         let placement = &layout.placements[file_index][section_index as usize];
-                        layout.merge[placement.offset as usize]
+                        layout.merge[placement.merge_map().index()]
                             .map_addr(
                                 layout.outsecs,
                                 symbol.st_value.wrapping_add(relocation.r_addend as u64),
                             )
                             .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
                     }
-                    _ => layout.values[file_index][relocation.sym() as usize]
+                    _ => layout.values[file_index][symbol_id.index()]
                         .resolved_value()
                         .wrapping_add(relocation.r_addend as u64),
                 };
@@ -469,7 +473,10 @@ fn collect_non_pie_symbolic(
             let placement = &layout.placements[file_index][section_index];
             let output_section = &layout.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section_index)?[site.relocation().index()];
-            let target = InputSymbolId::from_usize_unchecked(file_index, relocation.sym() as usize);
+            let target = InputSymbolId::new(
+                bald_input_types::FileId::from_usize_unchecked(file_index),
+                bald_input_types::SymbolId::from_u32(relocation.sym()),
+            );
             let Some(global_index) =
                 bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
             else {

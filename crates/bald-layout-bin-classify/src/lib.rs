@@ -16,6 +16,11 @@ use bald_layout_bin_script::ContribRank;
 use bald_layout_types::{Deletions, LinkWarning};
 use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 
+bald_id::define_u32_id! {
+    /// Index of one file-local output-name chunk.
+    pub struct ChunkId;
+}
+
 /// Per-section binning verdict from the parallel classification pass.
 #[derive(Clone, Copy)]
 pub enum SecClass {
@@ -32,7 +37,7 @@ pub enum SecClass {
     /// mold-scale link; every fresh table page is a fault on the
     /// THP-less machines this linker targets).
     Normal {
-        chunk: u32,
+        chunk: ChunkId,
         rel: u32,
     },
 }
@@ -617,7 +622,7 @@ pub fn pack_file<'link>(
                     )));
                 }
                 classes[shndx] = SecClass::Normal {
-                    chunk: ci as u32,
+                    chunk: ChunkId::from_usize_unchecked(ci),
                     rel: c.size as u32,
                 };
                 c.size +=
@@ -856,7 +861,7 @@ pub fn classify_file<'link>(
             )));
         }
         classes[shndx] = SecClass::Normal {
-            chunk: ci as u32,
+            chunk: ChunkId::from_usize_unchecked(ci),
             rel: c.size as u32,
         };
         c.size += if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name) {

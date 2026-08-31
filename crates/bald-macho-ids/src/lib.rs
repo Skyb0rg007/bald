@@ -1,47 +1,19 @@
 //! Zero-cost identities for entities within one Mach-O link.
 
-macro_rules! entity_id {
-    ($name:ident) => {
-        #[repr(transparent)]
-        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-        pub struct $name(u32);
-
-        impl $name {
-            #[inline]
-            pub const fn from_usize_unchecked(index: usize) -> Self {
-                debug_assert!(index <= u32::MAX as usize);
-                Self(index as u32)
-            }
-
-            #[inline]
-            pub const fn raw(self) -> u32 {
-                self.0
-            }
-
-            #[inline]
-            pub const fn index(self) -> usize {
-                self.0 as usize
-            }
-        }
-
-        const _: [(); 4] = [(); std::mem::size_of::<$name>()];
-    };
-}
-
-entity_id!(ObjectId);
-entity_id!(InputSectionId);
-entity_id!(SymbolId);
-entity_id!(OutputSectionId);
-entity_id!(GlobalId);
-entity_id!(LocalGotSlotId);
-entity_id!(TlvpSlotId);
-entity_id!(PersonalityId);
+bald_id::define_u32_id! { pub struct ObjectId; }
+bald_id::define_u32_id! { pub struct InputSectionId; }
+bald_id::define_u32_id! { pub struct SymbolId; }
+bald_id::define_u32_id! { pub struct OutputSectionId; }
+bald_id::define_u32_id! { pub struct GlobalId; }
+bald_id::define_u32_id! { pub struct LocalGotSlotId; }
+bald_id::define_u32_id! { pub struct TlvpSlotId; }
+bald_id::define_u32_id! { pub struct PersonalityId; }
 
 impl SymbolId {
     /// Decode the zero-based symbol-table index carried by an extern relocation.
     #[inline]
     pub const fn from_raw(raw: u32) -> Self {
-        Self(raw)
+        Self::from_u32(raw)
     }
 }
 
@@ -50,7 +22,7 @@ impl InputSectionId {
     #[inline]
     pub const fn from_macho_ordinal(ordinal: u32) -> Option<Self> {
         match ordinal.checked_sub(1) {
-            Some(index) => Some(Self(index)),
+            Some(index) => Some(Self::from_u32(index)),
             None => None,
         }
     }

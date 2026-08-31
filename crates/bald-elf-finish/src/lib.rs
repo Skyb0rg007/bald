@@ -333,7 +333,8 @@ pub fn finish_link_expanded<'link>(
         },
         &mut resolution,
         pre_core,
-    )?;
+    )
+    .map_err(bald_error::Error::into_anyhow)?;
     timer.phase("layout");
 
     bald_elf_diagnostics::check(

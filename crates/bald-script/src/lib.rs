@@ -159,7 +159,7 @@ mod tests {
             sec.place("a.o", b".text.hot", 0x2),
             Some(Place::Into {
                 name: b".text",
-                rank: 0,
+                rank: bald_script_sections::InputSpecId::from_u32(0),
                 sort: SortKind::None,
                 keep: false
             })

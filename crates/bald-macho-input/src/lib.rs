@@ -6,6 +6,7 @@
 //! section; we flatten that into one section list.
 
 use anyhow::{Context, Result, bail};
+use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
 use bald_macho::{
@@ -325,13 +326,21 @@ fn parse_dotted(v: &str) -> Option<u32> {
     Some((major << 16) | (minor << 8) | patch)
 }
 
-pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
-    let whole = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let name = path.display().to_string();
-    parse_dylib_bytes(&name, &whole, cputype)
+pub fn parse_dylib(path: &Path, cputype: i32) -> bald_error::Result<MachoDylib> {
+    parse_dylib_impl(path, cputype).with_kind(ErrorKind::MalformedInput)
 }
 
-pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<MachoDylib> {
+fn parse_dylib_impl(path: &Path, cputype: i32) -> Result<MachoDylib> {
+    let whole = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let name = path.display().to_string();
+    parse_dylib_bytes_impl(&name, &whole, cputype)
+}
+
+pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> bald_error::Result<MachoDylib> {
+    parse_dylib_bytes_impl(name, whole, cputype).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<MachoDylib> {
     let data = if is_fat(whole) {
         fat_slice(name, whole, cputype)?
     } else {
@@ -525,7 +534,11 @@ fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
 // driver, which already owns it for every other input kind; this crate only
 // turns bytes into a MachoObject.
 
-pub fn parse_bytes(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
+pub fn parse_bytes(name: String, data: &[u8]) -> bald_error::Result<MachoObject<'_>> {
+    parse_bytes_impl(name, data).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     if !is_macho(data) || data.len() < 32 {
         bail!("{name}: not a 64-bit Mach-O object");
     }
@@ -870,10 +883,18 @@ pub fn parse_tbd(
     path: &Path,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+) -> bald_error::Result<MachoDylib> {
+    parse_tbd_impl(path, arch, keep).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_tbd_impl(
+    path: &Path,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text::<true>(&text, arch, keep)
+    parse_tbd_text_impl::<true>(&text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
@@ -882,16 +903,29 @@ pub fn parse_tbd_bytes(
     data: &[u8],
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
+) -> bald_error::Result<MachoDylib> {
+    parse_tbd_bytes_impl(path, data, arch, keep).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_tbd_bytes_impl(
+    path: &Path,
+    data: &[u8],
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
     let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text::<true>(text, arch, keep)
+    parse_tbd_text_impl::<true>(text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
-pub fn parse_tbd_metadata(path: &Path, arch: Option<&str>) -> Result<MachoDylib> {
+pub fn parse_tbd_metadata(path: &Path, arch: Option<&str>) -> bald_error::Result<MachoDylib> {
+    parse_tbd_metadata_impl(path, arch).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_tbd_metadata_impl(path: &Path, arch: Option<&str>) -> Result<MachoDylib> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text::<false>(&text, arch, &|_| false)
+    parse_tbd_text_impl::<false>(&text, arch, &|_| false)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
@@ -899,9 +933,17 @@ pub fn parse_tbd_metadata_bytes(
     path: &Path,
     data: &[u8],
     arch: Option<&str>,
+) -> bald_error::Result<MachoDylib> {
+    parse_tbd_metadata_bytes_impl(path, data, arch).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_tbd_metadata_bytes_impl(
+    path: &Path,
+    data: &[u8],
+    arch: Option<&str>,
 ) -> Result<MachoDylib> {
     let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text::<false>(text, arch, &|_| false)
+    parse_tbd_text_impl::<false>(text, arch, &|_| false)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
@@ -960,6 +1002,14 @@ fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
 
 #[doc(hidden)]
 pub fn parse_tbd_text<const EXPORTS: bool>(
+    text: &str,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> bald_error::Result<MachoDylib> {
+    parse_tbd_text_impl::<EXPORTS>(text, arch, keep).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_tbd_text_impl<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,

@@ -759,7 +759,7 @@ fn precompute_impl<'link>(
                         // input FDE; dead-FDE filtering happens independently in
                         // the unwind rebuilder.
                         for rela in relas {
-                            let sym_idx = rela.sym() as usize;
+                            let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                             if sym_idx >= obj.first_global {
                                 continue;
                             }
@@ -872,7 +872,7 @@ fn precompute_impl<'link>(
                     // only lets a duplicate through, which costs the drain an
                     // idempotent no-op mark.
                     for rela in relas {
-                        let sym_idx = rela.sym() as usize;
+                        let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                         if obj.symbols.get(sym_idx).is_none() {
                             continue;
                         };

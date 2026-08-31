@@ -1,6 +1,11 @@
 use bald_script_expr::{Assign, Expr};
 use bald_version_script::Pattern;
 
+bald_id::define_u32_id! {
+    /// Document-order identity of an input-section specification.
+    pub struct InputSpecId;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKind {
     /// Input order (command line, then section index).
@@ -21,7 +26,7 @@ pub struct InputSpec {
     /// Position of this spec in the whole script, in document order: the
     /// sort key that makes `*(.text.hot) *(.text)` place every hot section
     /// before every cold one, across all input files.
-    pub rank: u32,
+    pub rank: InputSpecId,
     /// The file the sections must come from (`*` for any).
     pub file: Pattern,
     /// `EXCLUDE_FILE(...)`: files this spec skips.
@@ -61,8 +66,8 @@ impl InputSpec {
 /// decides which spec claims a section — is the order of this pair.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 struct SpecAt {
-    cmd: u32,
-    item: u32,
+    cmd_index: usize,
+    item_index: usize,
 }
 
 /// An index from a section name to the specs that could match it.
@@ -114,14 +119,13 @@ impl SpecIndex {
             }
         };
         for (ci, cmd) in commands.iter().enumerate() {
-            let ci = ci as u32;
             match cmd {
                 Command::Discard(specs) => {
                     for (ii, spec) in specs.iter().enumerate() {
                         add(
                             SpecAt {
-                                cmd: ci,
-                                item: ii as u32,
+                                cmd_index: ci,
+                                item_index: ii,
                             },
                             spec,
                         );
@@ -132,8 +136,8 @@ impl SpecIndex {
                         if let SecCommand::Input(spec) = c {
                             add(
                                 SpecAt {
-                                    cmd: ci,
-                                    item: ii as u32,
+                                    cmd_index: ci,
+                                    item_index: ii,
                                 },
                                 spec,
                             );
@@ -520,7 +524,7 @@ pub enum Place<'a> {
     /// Into this output section, as the `rank`th input spec of the script.
     Into {
         name: &'a [u8],
-        rank: u32,
+        rank: InputSpecId,
         sort: SortKind,
         keep: bool,
     },
@@ -561,14 +565,14 @@ impl Sections {
         }
         let writable = flags & 0x1 != 0;
         for at in self.index.candidates(section) {
-            let cmd = &self.commands[at.cmd as usize];
+            let cmd = &self.commands[at.cmd_index];
             let (spec, place) = match cmd {
-                Command::Discard(specs) => (&specs[at.item as usize], Place::Discard),
+                Command::Discard(specs) => (&specs[at.item_index], Place::Discard),
                 Command::Output(os) => {
                     if os.only_if_write.is_some_and(|w| w != writable) {
                         continue;
                     }
-                    let SecCommand::Input(spec) = &os.body[at.item as usize] else {
+                    let SecCommand::Input(spec) = &os.body[at.item_index] else {
                         continue;
                     };
                     (
@@ -741,9 +745,9 @@ impl Sections {
     }
 
     /// Is the section matched by this spec rank kept against `--gc-sections`?
-    pub fn keeps(&self, rank: u32) -> bool {
+    pub fn keeps(&self, rank: InputSpecId) -> bool {
         self.spec_flags
-            .get(rank as usize)
+            .get(rank.index())
             .map(|f| f.0)
             .unwrap_or(false)
     }
@@ -812,9 +816,9 @@ impl Sections {
     }
 
     /// How the sections matched by this spec rank are ordered.
-    pub fn sort_kind(&self, rank: u32) -> SortKind {
+    pub fn sort_kind(&self, rank: InputSpecId) -> SortKind {
         self.spec_flags
-            .get(rank as usize)
+            .get(rank.index())
             .map(|f| f.1)
             .unwrap_or_default()
     }

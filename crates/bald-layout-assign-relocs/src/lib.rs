@@ -155,7 +155,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         }
                         t => t,
                     };
-                    let si = rela.sym() as usize;
+                    let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                     let (sym, extra) = if si == 0 {
                         (0, 0)
                     } else if si < obj.first_global {
@@ -168,7 +168,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         // the output section plus that offset.
                         let merged = |in_off: i64| -> Option<(u32, i64)> {
                             let tp = target?;
-                            let fm = &merge[tp.offset as usize];
+                            let fm = &merge[tp.merge_map().index()];
                             let addr = fm.map_addr(outsecs, in_off.max(0) as u64).ok()?;
                             Some((
                                 section_sym[fm.outsec.index()],

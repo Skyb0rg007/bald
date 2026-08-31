@@ -3,3 +3,5 @@ name = "bald-pe-write-types"
 version.workspace = true
 edition.workspace = true
 
+[dependencies]
+bald-id = { path = "../bald-id" }

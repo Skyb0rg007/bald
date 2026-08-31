@@ -261,7 +261,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    let si = rela.sym() as usize;
+                    let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                     // Where the target lives: a global's definition, or the
                     // local symbol's own section.
                     let target = match mapped_global(file_globals, obj.first_global, si) {
@@ -381,7 +381,10 @@ pub fn relr_addresses(
                     obj,
                     resolution,
                     layout.global_flags,
-                    InputSymbolId::from_usize_unchecked(fi, rela.sym() as usize),
+                    InputSymbolId::new(
+                        FileId::from_usize_unchecked(fi),
+                        bald_input_types::SymbolId::from_u32(rela.sym()),
+                    ),
                 ) {
                     addrs.push(osec.addr + pl.offset + rela.r_offset);
                 }

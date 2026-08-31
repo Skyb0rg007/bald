@@ -9,3 +9,4 @@ bald-coff-archive = { path = "../bald-coff-archive" }
 bytemuck.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
+bald-id = { path = "../bald-id" }

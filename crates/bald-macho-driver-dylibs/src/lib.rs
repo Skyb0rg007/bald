@@ -121,44 +121,55 @@ pub fn parse(request: DylibRequest<'_>) -> Result<Vec<MachoDylib>> {
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
     use rayon::prelude::*;
-    let pending = inputs.par_iter().map(|(path, kind, _, data)| match kind {
-        DylibKind::Binary => {
-            macho_input::parse_dylib_bytes(&path.display().to_string(), data, target_cputype)
-        }
-        DylibKind::Tbd => {
-            let mut dylib = if metadata_only {
-                macho_input::parse_tbd_metadata_bytes(path, data, arch_name)?
-            } else {
-                macho_input::parse_tbd_bytes(path, data, arch_name, &|name| wanted.contains(name))?
-            };
+    let pending = inputs
+        .par_iter()
+        .map(|(path, kind, _, data)| -> anyhow::Result<_> {
+            match kind {
+                DylibKind::Binary => Ok(macho_input::parse_dylib_bytes(
+                    &path.display().to_string(),
+                    data,
+                    target_cputype,
+                )
+                .map_err(bald_error::Error::into_anyhow)?),
+                DylibKind::Tbd => {
+                    let mut dylib = if metadata_only {
+                        macho_input::parse_tbd_metadata_bytes(path, data, arch_name)
+                            .map_err(bald_error::Error::into_anyhow)?
+                    } else {
+                        macho_input::parse_tbd_bytes(path, data, arch_name, &|name| {
+                            wanted.contains(name)
+                        })
+                        .map_err(bald_error::Error::into_anyhow)?
+                    };
 
-            // A re-exporting library publishes the nested library's
-            // exports under its own ordinal. Follow that graph with cycle
-            // detection and a breadth cap for malformed SDKs.
-            let mut queue: Vec<String> = std::mem::take(&mut dylib.reexported);
-            let mut seen: rustc_hash::FxHashSet<String> = Default::default();
-            let mut budget = 64usize;
-            while let Some(install_name) = queue.pop() {
-                if budget == 0 || !seen.insert(install_name.clone()) {
-                    continue;
+                    // A re-exporting library publishes the nested library's
+                    // exports under its own ordinal. Follow that graph with cycle
+                    // detection and a breadth cap for malformed SDKs.
+                    let mut queue: Vec<String> = std::mem::take(&mut dylib.reexported);
+                    let mut seen: rustc_hash::FxHashSet<String> = Default::default();
+                    let mut budget = 64usize;
+                    while let Some(install_name) = queue.pop() {
+                        if budget == 0 || !seen.insert(install_name.clone()) {
+                            continue;
+                        }
+                        budget -= 1;
+                        let Some(stub) = tbd_for_install_name(syslibroot, &install_name) else {
+                            continue;
+                        };
+                        let parsed = if metadata_only {
+                            macho_input::parse_tbd_metadata(&stub, arch_name)
+                        } else {
+                            macho_input::parse_tbd(&stub, arch_name, &|name| wanted.contains(name))
+                        };
+                        let Ok(mut nested) = parsed else {
+                            continue;
+                        };
+                        dylib.exports.append(&mut nested.exports);
+                        queue.append(&mut nested.reexported);
+                    }
+                    Ok(dylib)
                 }
-                budget -= 1;
-                let Some(stub) = tbd_for_install_name(syslibroot, &install_name) else {
-                    continue;
-                };
-                let parsed = if metadata_only {
-                    macho_input::parse_tbd_metadata(&stub, arch_name)
-                } else {
-                    macho_input::parse_tbd(&stub, arch_name, &|name| wanted.contains(name))
-                };
-                let Ok(mut nested) = parsed else {
-                    continue;
-                };
-                dylib.exports.append(&mut nested.exports);
-                queue.append(&mut nested.reexported);
             }
-            Ok(dylib)
-        }
-    });
+        });
     par_collect_ok(pending)
 }

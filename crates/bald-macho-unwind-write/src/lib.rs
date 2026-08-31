@@ -168,7 +168,7 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                     ));
                     if let Some(&pi) = pers_idx.get(&name) {
                         let pi = pi
-                            .raw()
+                            .get()
                             .checked_add(1)
                             .context("Mach-O compact-unwind personality index overflows u32")?;
                         if pi > UNWIND_PERSONALITY_MASK >> UNWIND_PERSONALITY_SHIFT {

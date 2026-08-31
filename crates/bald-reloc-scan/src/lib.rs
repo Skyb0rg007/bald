@@ -315,7 +315,7 @@ pub fn scan_file_aarch64(
             // reuse it across the dynamic / interposable / GOT-target
             // classifications below, instead of each wrapper recomputing it.
             // Mirrors the fused x86 scan.
-            let si = rela.sym() as usize;
+            let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
@@ -527,7 +527,7 @@ pub fn scan_file_i386(
             if alloc && rtype == R_386_32 {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
-            let si = rela.sym() as usize;
+            let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
@@ -665,7 +665,7 @@ pub fn scan_file_riscv64(
             // Resolve the global index once and reuse it across the dynamic /
             // interposable / GOT-target classifications, as scan_file_aarch64
             // does (parse validated rela.sym() < symbols.len()).
-            let si = rela.sym() as usize;
+            let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
