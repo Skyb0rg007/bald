@@ -1,8 +1,8 @@
 use std::sync::atomic::Ordering;
 
 use bald_input_cache_fingerprint::{
-    Fingerprint, PatchBlobInputs, decode_patch_blob, eh_records, encode_patch_blob, fingerprint,
-    patch_blob_len, probe_hash,
+    Fingerprint, PatchBlobInputs, PatchBlobPlan, decode_patch_blob, eh_records, fingerprint,
+    probe_hash,
 };
 use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, GcPreParts, Key,
@@ -335,31 +335,56 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         let sg = layout.take(std::mem::size_of_val(r.sig))?;
         let sl = layout.take(std::mem::size_of_val(r.seclens))?;
         layout.align(8)?;
-        let gp_len = match r.gcpre {
-            Some(parts) => parts
-                .encoded_len()
-                .ok_or_else(|| std::io::Error::other("GC cache record size overflow"))?,
-            None => 0,
+        let gc_plan = match r.gcpre {
+            Some(parts) => Some(
+                parts
+                    .encode_plan()
+                    .ok_or_else(|| std::io::Error::other("invalid GC cache record layout"))?,
+            ),
+            None => None,
         };
+        let gp_len = gc_plan.map_or(0, |plan| plan.encoded_len());
         let gp = layout.take(gp_len)?;
         layout.align(8)?;
-        let ms_len = mergescan_encoded_len(&r.mergescan)
-            .ok_or_else(|| std::io::Error::other("merge-scan cache record size overflow"))?;
+        let mergescan_plan = MergeScanEncodePlan::new(&r.mergescan)
+            .ok_or_else(|| std::io::Error::other("invalid merge-scan cache record layout"))?;
+        let ms_len = mergescan_plan.encoded_len();
         let ms = layout.take(ms_len)?;
         layout.align(8)?;
-        let pb_len = match fp {
-            Some(fingerprint) => patch_blob_len(
-                fingerprint,
-                r.jobs.len(),
-                r.sym_slots.len(),
-                r.dynsym_slots.len(),
-                incremental,
-            )
-            .ok_or_else(|| std::io::Error::other("patch cache record size overflow"))?,
-            None => 0,
+        let patch_plan = match fp {
+            Some(fingerprint) => Some(
+                PatchBlobPlan::new(PatchBlobInputs {
+                    fingerprint,
+                    jobs: &r.jobs,
+                    symtab_slots: &r.sym_slots,
+                    dynsym_slots: &r.dynsym_slots,
+                    fde_slots: &r.fde_slots,
+                    incremental,
+                    data: r.data,
+                    has_dynsym,
+                    symtab_off,
+                    dynsym_off,
+                })
+                .ok_or_else(|| std::io::Error::other("invalid patch cache record layout"))?,
+            ),
+            None => None,
         };
+        let pb_len = patch_plan.map_or(0, |plan| plan.encoded_len());
         let pb = layout.take(pb_len)?;
-        entry_meta_offs.push((m, sg, sl, gp, gp_len, ms, ms_len, pb, pb_len));
+        entry_meta_offs.push((
+            m,
+            sg,
+            sl,
+            gp,
+            gp_len,
+            ms,
+            ms_len,
+            pb,
+            pb_len,
+            gc_plan,
+            mergescan_plan,
+            patch_plan,
+        ));
         layout.align(8)?;
     }
     let notes_off = layout.position();
@@ -406,13 +431,21 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
     )
     .ok_or_else(|| std::io::Error::other("cache notes exceed their wire representation"))?;
     let mut path_cursor = paths_off;
-    for (i, ((r, fingerprint), offsets)) in records
-        .iter()
-        .zip(&fingerprints)
-        .zip(&entry_meta_offs)
-        .enumerate()
-    {
-        let &(moff, soff, sloff, gpoff, gplen, msoff, mslen, pboff, pblen) = offsets;
+    for (i, (r, offsets)) in records.iter().zip(&entry_meta_offs).enumerate() {
+        let &(
+            moff,
+            soff,
+            sloff,
+            gpoff,
+            gplen,
+            msoff,
+            mslen,
+            pboff,
+            pblen,
+            gc_plan,
+            mergescan_plan,
+            patch_plan,
+        ) = offsets;
         CacheEntryRecord {
             path_offset: path_cursor,
             path_len: r.path.len(),
@@ -449,28 +482,18 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
         cache_range_mut(&mut buf, soff, sb.len())?.copy_from_slice(sb);
         let slb: &[u8] = bytemuck::cast_slice(r.seclens);
         cache_range_mut(&mut buf, sloff, slb.len())?.copy_from_slice(slb);
-        if let Some(p) = r.gcpre {
-            p.encode_into(cache_range_mut(&mut buf, gpoff, gplen)?);
+        if let Some(plan) = gc_plan {
+            plan.encode_into(cache_range_mut(&mut buf, gpoff, gplen)?)
+                .ok_or_else(|| std::io::Error::other("GC cache write diverged from its plan"))?;
         }
-        if mslen > 0 {
-            mergescan_encode_into(&r.mergescan, cache_range_mut(&mut buf, msoff, mslen)?);
-        }
-        if let Some(fingerprint) = fingerprint {
-            encode_patch_blob(
-                &PatchBlobInputs {
-                    fingerprint,
-                    jobs: &r.jobs,
-                    symtab_slots: &r.sym_slots,
-                    dynsym_slots: &r.dynsym_slots,
-                    fde_slots: &r.fde_slots,
-                    incremental,
-                    data: r.data,
-                    has_dynsym,
-                    symtab_off,
-                    dynsym_off,
-                },
-                cache_range_mut(&mut buf, pboff, pblen)?,
-            );
+        mergescan_plan
+            .encode_into(cache_range_mut(&mut buf, msoff, mslen)?)
+            .ok_or_else(|| {
+                std::io::Error::other("merge-scan cache write diverged from its plan")
+            })?;
+        if let Some(plan) = patch_plan {
+            plan.encode_into(cache_range_mut(&mut buf, pboff, pblen)?)
+                .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
         }
     }
     replace_cache_atomically(path, &buf)
@@ -518,42 +541,78 @@ fn replace_cache_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
 /// u64 hashes, so every frags run starts 8-aligned within the 8-aligned
 /// blob. The width tag lets one binary safely select either monomorphized
 /// shard count after an input-set change; mismatched records are ignored.
-fn mergescan_encoded_len(secs: &[MergeScanSec]) -> Option<usize> {
-    if secs.is_empty() {
-        return Some(0);
-    }
-    u32::try_from(secs.len()).ok()?;
-    let offsets_bytes = secs.first()?.offsets.len();
-    if secs
-        .iter()
-        .any(|section| section.offsets.len() != offsets_bytes)
-    {
-        return None;
-    }
-    let mut n = 8usize;
-    for s in secs {
-        u32::try_from(s.offsets.len()).ok()?;
-        n = n.checked_add(8)?.checked_add(s.offsets.len())?;
-        n = n.checked_next_multiple_of(8)?;
-        n = n.checked_add(s.frags.len())?;
-    }
-    Some(n)
+#[derive(Clone, Copy)]
+struct MergeScanEncodePlan<'records, 'link> {
+    sections: &'records [MergeScanSec<'link>],
+    section_count: u32,
+    offsets_bytes: u32,
+    encoded_len: usize,
 }
 
-fn mergescan_encode_into(secs: &[MergeScanSec], buf: &mut [u8]) {
-    buf[0..4].copy_from_slice(&(secs.len() as u32).to_le_bytes());
-    let offsets_bytes = secs.first().map_or(0, |s| s.offsets.len());
-    debug_assert!(secs.iter().all(|s| s.offsets.len() == offsets_bytes));
-    buf[4..8].copy_from_slice(&(offsets_bytes as u32).to_le_bytes());
-    let mut off = 8usize;
-    for s in secs {
-        buf[off..off + 4].copy_from_slice(&s.shndx.get().to_le_bytes());
-        buf[off + 4..off + 8].copy_from_slice(&s.nfrags.to_le_bytes());
-        off += 8;
-        buf[off..off + s.offsets.len()].copy_from_slice(s.offsets);
-        off = (off + s.offsets.len()).next_multiple_of(8);
-        buf[off..off + s.frags.len()].copy_from_slice(s.frags);
-        off += s.frags.len();
+impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
+    fn new(sections: &'records [MergeScanSec<'link>]) -> Option<Self> {
+        if sections.is_empty() {
+            return Some(Self {
+                sections,
+                section_count: 0,
+                offsets_bytes: 0,
+                encoded_len: 0,
+            });
+        }
+        let section_count = u32::try_from(sections.len()).ok()?;
+        let offsets_len = sections.first()?.offsets.len();
+        let offsets_bytes = u32::try_from(offsets_len).ok()?;
+        if sections
+            .iter()
+            .any(|section| section.offsets.len() != offsets_len)
+        {
+            return None;
+        }
+        let mut encoded_len = 8usize;
+        for section in sections {
+            encoded_len = encoded_len.checked_add(8)?.checked_add(offsets_len)?;
+            encoded_len = encoded_len.checked_next_multiple_of(8)?;
+            encoded_len = encoded_len.checked_add(section.frags.len())?;
+        }
+        Some(Self {
+            sections,
+            section_count,
+            offsets_bytes,
+            encoded_len,
+        })
+    }
+
+    fn encoded_len(self) -> usize {
+        self.encoded_len
+    }
+
+    fn encode_into(self, buf: &mut [u8]) -> Option<()> {
+        if buf.len() != self.encoded_len {
+            return None;
+        }
+        if self.sections.is_empty() {
+            return Some(());
+        }
+        let write = |buf: &mut [u8], offset: usize, bytes: &[u8]| -> Option<()> {
+            let end = offset.checked_add(bytes.len())?;
+            buf.get_mut(offset..end)?.copy_from_slice(bytes);
+            Some(())
+        };
+        write(buf, 0, &self.section_count.to_le_bytes())?;
+        write(buf, 4, &self.offsets_bytes.to_le_bytes())?;
+        let mut offset = 8usize;
+        for section in self.sections {
+            write(buf, offset, &section.shndx.get().to_le_bytes())?;
+            write(buf, offset.checked_add(4)?, &section.nfrags.to_le_bytes())?;
+            offset = offset.checked_add(8)?;
+            write(buf, offset, section.offsets)?;
+            offset = offset
+                .checked_add(section.offsets.len())?
+                .checked_next_multiple_of(8)?;
+            write(buf, offset, section.frags)?;
+            offset = offset.checked_add(section.frags.len())?;
+        }
+        (offset == self.encoded_len).then_some(())
     }
 }
 
@@ -615,8 +674,11 @@ mod mergescan_tests {
             offsets: &OFFSETS,
             frags: &FRAGS,
         }];
-        let mut blob = vec![0; mergescan_encoded_len(&secs).unwrap()];
-        mergescan_encode_into(&secs, &mut blob);
+        let plan = MergeScanEncodePlan::new(&secs).unwrap();
+        let mut short = vec![0; plan.encoded_len() - 1];
+        assert!(plan.encode_into(&mut short).is_none());
+        let mut blob = vec![0; plan.encoded_len()];
+        plan.encode_into(&mut blob).unwrap();
         assert_eq!(u32::from_le_bytes(blob[0..4].try_into().unwrap()), 1);
         assert_eq!(
             u32::from_le_bytes(blob[4..8].try_into().unwrap()),

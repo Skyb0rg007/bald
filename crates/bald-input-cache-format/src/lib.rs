@@ -61,16 +61,16 @@ impl<'link> GcPreParts<'link> {
         })
     }
 
-    pub fn encoded_len(&self) -> Option<usize> {
-        u32::try_from(self.offsets.len().checked_sub(1)?).ok()?;
-        u32::try_from(self.edges.len()).ok()?;
-        u32::try_from(self.referenced.len()).ok()?;
-        u32::try_from(self.pinned.len()).ok()?;
-        u32::try_from(self.fdes.len()).ok()?;
+    pub fn encode_plan(self) -> Option<GcPreEncodePlan<'link>> {
+        let section_count = u32::try_from(self.offsets.len().checked_sub(1)?).ok()?;
+        let edge_count = u32::try_from(self.edges.len()).ok()?;
+        let referenced_count = u32::try_from(self.referenced.len()).ok()?;
+        let pinned_count = u32::try_from(self.pinned.len()).ok()?;
+        let fde_word_count = u32::try_from(self.fdes.len()).ok()?;
         if self.rank.len() != self.referenced.len().checked_add(1)? {
             return None;
         }
-        [
+        let encoded_len = [
             self.edges.len().checked_mul(8)?,
             self.referenced.len().checked_mul(8)?,
             self.offsets.len().checked_mul(4)?,
@@ -79,26 +79,66 @@ impl<'link> GcPreParts<'link> {
             self.fdes.len().checked_mul(4)?,
         ]
         .into_iter()
-        .try_fold(24usize, usize::checked_add)
+        .try_fold(24usize, usize::checked_add)?;
+        Some(GcPreEncodePlan {
+            parts: self,
+            section_count,
+            edge_count,
+            referenced_count,
+            pinned_count,
+            fde_word_count,
+            encoded_len,
+        })
+    }
+}
+
+/// A validated GC-precompute wire plan. Counts and total size are checked
+/// together once; the writer consumes that same proof instead of repeating
+/// unchecked casts and assuming a separately calculated buffer length.
+#[derive(Clone, Copy)]
+pub struct GcPreEncodePlan<'link> {
+    parts: GcPreParts<'link>,
+    section_count: u32,
+    edge_count: u32,
+    referenced_count: u32,
+    pinned_count: u32,
+    fde_word_count: u32,
+    encoded_len: usize,
+}
+
+impl GcPreEncodePlan<'_> {
+    pub fn encoded_len(self) -> usize {
+        self.encoded_len
     }
 
-    pub fn encode_into(&self, buf: &mut [u8]) {
-        buf[0..4].copy_from_slice(&((self.offsets.len() - 1) as u32).to_le_bytes());
-        buf[4..8].copy_from_slice(&(self.edges.len() as u32).to_le_bytes());
-        buf[8..12].copy_from_slice(&(self.referenced.len() as u32).to_le_bytes());
-        buf[12..16].copy_from_slice(&(self.pinned.len() as u32).to_le_bytes());
-        buf[16..20].copy_from_slice(&(self.fdes.len() as u32).to_le_bytes());
+    pub fn encode_into(self, buf: &mut [u8]) -> Option<()> {
+        if buf.len() != self.encoded_len {
+            return None;
+        }
+        buf.get_mut(0..4)?
+            .copy_from_slice(&self.section_count.to_le_bytes());
+        buf.get_mut(4..8)?
+            .copy_from_slice(&self.edge_count.to_le_bytes());
+        buf.get_mut(8..12)?
+            .copy_from_slice(&self.referenced_count.to_le_bytes());
+        buf.get_mut(12..16)?
+            .copy_from_slice(&self.pinned_count.to_le_bytes());
+        buf.get_mut(16..20)?
+            .copy_from_slice(&self.fde_word_count.to_le_bytes());
         let mut off = 24usize;
-        let mut put = |bytes: &[u8], buf: &mut [u8]| {
-            buf[off..off + bytes.len()].copy_from_slice(bytes);
-            off += bytes.len();
+        let mut put = |bytes: &[u8], buf: &mut [u8]| -> Option<()> {
+            let end = off.checked_add(bytes.len())?;
+            buf.get_mut(off..end)?.copy_from_slice(bytes);
+            off = end;
+            Some(())
         };
-        put(bytemuck::cast_slice(self.edges), buf);
-        put(bytemuck::cast_slice(self.referenced), buf);
-        put(bytemuck::cast_slice(self.offsets), buf);
-        put(bytemuck::cast_slice(self.rank), buf);
-        put(bytemuck::cast_slice(self.pinned), buf);
-        put(bytemuck::cast_slice(self.fdes), buf);
+        put(bytemuck::cast_slice(self.parts.edges), buf)?;
+        put(bytemuck::cast_slice(self.parts.referenced), buf)?;
+        put(bytemuck::cast_slice(self.parts.offsets), buf)?;
+        put(bytemuck::cast_slice(self.parts.rank), buf)?;
+        put(bytemuck::cast_slice(self.parts.pinned), buf)?;
+        put(bytemuck::cast_slice(self.parts.fdes), buf)?;
+        (off == self.encoded_len).then_some(())
     }
 }
 
@@ -721,7 +761,7 @@ pub struct EntryView<'link> {
     pub seclens: &'link [SectionNameLength],
     pub gcpre: &'link [u8],
     pub mergescan: &'link [u8],
-    /// Patch-support blob (see `encode_patch_blob`); empty when absent.
+    /// Patch-support blob (written by `PatchBlobPlan`); empty when absent.
     pub patch: &'link [u8],
     /// Absolute file offset of this entry's fixed record, for in-place
     /// mtime repair after a successful patch.
@@ -936,14 +976,27 @@ mod wire_format_tests {
             pinned: &[],
             fdes: &[],
         };
-        assert_eq!(empty_offsets.encoded_len(), None);
+        assert!(empty_offsets.encode_plan().is_none());
 
         let mismatched_rank = GcPreParts {
             offsets: &[0],
             rank: &[],
             ..empty_offsets
         };
-        assert_eq!(mismatched_rank.encoded_len(), None);
+        assert!(mismatched_rank.encode_plan().is_none());
+
+        let valid = GcPreParts {
+            offsets: &[0],
+            rank: &[0],
+            ..empty_offsets
+        }
+        .encode_plan()
+        .unwrap();
+        let mut short = vec![0; valid.encoded_len() - 1];
+        assert!(valid.encode_into(&mut short).is_none());
+        let mut exact = vec![0; valid.encoded_len()];
+        valid.encode_into(&mut exact).unwrap();
+        assert!(GcPreParts::decode(&exact, 0, 0).is_some());
     }
     use bald_input_name::NameHashContext;
 

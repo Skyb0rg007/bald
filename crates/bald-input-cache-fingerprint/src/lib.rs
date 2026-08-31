@@ -510,67 +510,7 @@ impl PatchBlobHeader {
     }
 }
 
-pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> Option<usize> {
-    if !incremental {
-        return Some(0);
-    }
-    let mut total = 0usize;
-    for span in fp
-        .secs
-        .iter()
-        .filter_map(|section| section.rela.filter(|_| section.eligible))
-    {
-        u32::try_from(span.len).ok()?;
-        total = total.checked_add(span.len.checked_next_multiple_of(8)?)?;
-    }
-    Some(total)
-}
-
-pub fn patch_blob_len(
-    fp: &Fingerprint,
-    njobs: usize,
-    nslots: usize,
-    ndynslots: usize,
-    incremental: bool,
-) -> Option<usize> {
-    let nsec = fp.secs.len();
-    let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
-    let nfdes = if incremental {
-        fp.eh.as_ref().map_or(0, |e| e.fdes.len())
-    } else {
-        0
-    };
-    u32::try_from(nsec).ok()?;
-    u32::try_from(nsyms).ok()?;
-    u32::try_from(nslots).ok()?;
-    u32::try_from(ndynslots).ok()?;
-    u32::try_from(nfdes).ok()?;
-    u32::try_from(njobs).ok()?;
-    if fp
-        .secs
-        .iter()
-        .any(|section| u32::try_from(section.body.len).is_err())
-    {
-        return None;
-    }
-    let u32_sections = nsec.checked_mul(4)?.checked_next_multiple_of(8)?;
-    let total = [
-        nsec.checked_next_multiple_of(8)?, // flags
-        u32_sections,                      // sizes
-        nsec.checked_mul(16)?,             // sechash + winhash
-        u32_sections.checked_mul(2)?,      // rela_off + rela_len
-        nsyms.checked_mul(4)?.checked_next_multiple_of(8)?,
-        nslots.checked_mul(8)?,    // (in_idx, out_entry)
-        ndynslots.checked_mul(8)?, // (in_idx, out_dynsym_entry)
-        nfdes.checked_mul(16)?,    // FDE records
-        njobs.checked_mul(24)?,
-        snapshot_len(fp, incremental)?,
-    ]
-    .into_iter()
-    .try_fold(PATCH_BLOB_HEADER_LEN, usize::checked_add)?;
-    (total <= u32::MAX as usize).then_some(total)
-}
-
+#[derive(Clone, Copy)]
 pub struct PatchBlobInputs<'a> {
     pub fingerprint: &'a Fingerprint,
     pub jobs: &'a [SectionCopyRecord],
@@ -584,116 +524,282 @@ pub struct PatchBlobInputs<'a> {
     pub dynsym_off: u64,
 }
 
-pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
-    let &PatchBlobInputs {
-        fingerprint: fp,
-        jobs,
-        symtab_slots,
-        dynsym_slots,
-        fde_slots,
-        incremental,
-        data,
-        has_dynsym,
-        symtab_off,
-        dynsym_off,
-    } = input;
-    let nsec = fp.secs.len();
-    let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
-    let nfdes = if incremental {
-        fp.eh.as_ref().map_or(0, |e| e.fdes.len())
-    } else {
-        0
-    };
-    let eh = fp.eh.as_ref().filter(|_| incremental);
-    let header = PatchBlobHeader {
-        section_count: nsec,
-        job_count: jobs.len(),
-        shdr_hash: fp.shdr_hash,
-        strtab_hash: fp.strtab_hash,
-        incremental,
-        has_dynsym,
-        arch: fp.arch,
-        symtab_idx: fp.symtab_idx,
-        symbol_size_count: nsyms,
-        symtab_slot_count: symtab_slots.len(),
-        out_symtab_off: symtab_off,
-        dynsym_slot_count: dynsym_slots.len(),
-        masked_symtab_hash: fp.masked_symtab_hash,
-        eh_struct_hash: eh.map_or(0, |eh| eh.struct_hash),
-        eh_shndx: eh.map(|eh| eh.shndx),
-        fde_count: nfdes,
-        out_dynsym_off: dynsym_off,
-    };
-    buf[..PATCH_BLOB_HEADER_LEN].copy_from_slice(&header.encode());
-    let mut off = PATCH_BLOB_HEADER_LEN;
-    for (i, s) in fp.secs.iter().enumerate() {
-        buf[off + i] = s.eligible as u8 | (s.pad as u8) << 1;
-    }
-    off += nsec.next_multiple_of(8);
-    for s in &fp.secs {
-        buf[off..off + 4].copy_from_slice(&(s.body.len as u32).to_le_bytes());
-        off += 4;
-    }
-    off = off.next_multiple_of(8);
-    for s in &fp.secs {
-        buf[off..off + 8].copy_from_slice(&s.sechash.to_le_bytes());
-        off += 8;
-    }
-    for s in &fp.secs {
-        buf[off..off + 8].copy_from_slice(&s.winhash.to_le_bytes());
-        off += 8;
-    }
-    let rela_off_pos = off;
-    off += (nsec * 4).next_multiple_of(8);
-    let rela_len_pos = off;
-    off += (nsec * 4).next_multiple_of(8);
-    for (i, &sz) in fp.sym_sizes.iter().take(nsyms).enumerate() {
-        buf[off + i * 4..off + i * 4 + 4].copy_from_slice(&sz.to_le_bytes());
-    }
-    off = (off + nsyms * 4).next_multiple_of(8);
-    for &slot in symtab_slots {
-        buf[off..off + 4].copy_from_slice(&slot.input.get().to_le_bytes());
-        buf[off + 4..off + 8].copy_from_slice(&slot.output.get().to_le_bytes());
-        off += 8;
-    }
-    for &slot in dynsym_slots {
-        buf[off..off + 4].copy_from_slice(&slot.input.get().to_le_bytes());
-        buf[off + 4..off + 8].copy_from_slice(&slot.output.get().to_le_bytes());
-        off += 8;
-    }
-    if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
-        for f in &eh.fdes {
-            // Where this FDE landed in the output, when its function survived.
-            let out_off = fde_slots
-                .iter()
-                .find(|slot| slot.input_offset == f.in_off)
-                .map_or(u64::MAX, |slot| slot.output_offset);
-            buf[off..off + 4].copy_from_slice(&f.in_off.to_le_bytes());
-            buf[off + 4..off + 8].copy_from_slice(&f.len.to_le_bytes());
-            buf[off + 8..off + 16].copy_from_slice(&out_off.to_le_bytes());
-            off += 16;
+#[derive(Clone, Copy)]
+struct PatchBlobLayout {
+    flags: usize,
+    sizes: usize,
+    section_hashes: usize,
+    window_hashes: usize,
+    relocation_offsets: usize,
+    relocation_lengths: usize,
+    symbol_sizes: usize,
+    symtab_slots: usize,
+    dynsym_slots: usize,
+    fdes: usize,
+    jobs: usize,
+    snapshots: usize,
+    encoded_len: usize,
+}
+
+/// A patch-blob writer coupled to the exact validated wire layout it sized.
+/// The input slices, wire-width checks, snapshot bounds, and region offsets
+/// cannot diverge between a separate sizing pass and emission.
+#[derive(Clone, Copy)]
+pub struct PatchBlobPlan<'a> {
+    input: PatchBlobInputs<'a>,
+    header: PatchBlobHeader,
+    layout: PatchBlobLayout,
+}
+
+impl<'a> PatchBlobPlan<'a> {
+    pub fn new(input: PatchBlobInputs<'a>) -> Option<Self> {
+        let PatchBlobInputs {
+            fingerprint: fp,
+            jobs,
+            symtab_slots,
+            dynsym_slots,
+            incremental,
+            data,
+            has_dynsym,
+            symtab_off,
+            dynsym_off,
+            ..
+        } = input;
+        let nsec = fp.secs.len();
+        let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
+        let eh = fp.eh.as_ref().filter(|_| incremental);
+        let nfdes = eh.map_or(0, |value| value.fdes.len());
+        for count in [
+            nsec,
+            nsyms,
+            symtab_slots.len(),
+            dynsym_slots.len(),
+            nfdes,
+            jobs.len(),
+        ] {
+            u32::try_from(count).ok()?;
         }
-    }
-    for job in jobs {
-        buf[off..off + 4].copy_from_slice(&job.section.get().to_le_bytes());
-        buf[off + 8..off + 16].copy_from_slice(&job.output_offset.to_le_bytes());
-        buf[off + 16..off + 24].copy_from_slice(&job.size.to_le_bytes());
-        off += 24;
-    }
-    off = off.next_multiple_of(8);
-    for (i, s) in fp.secs.iter().enumerate() {
-        let (ro, rl) = match (incremental && s.eligible, s.rela) {
-            (true, Some(span)) => {
-                buf[off..off + span.len]
-                    .copy_from_slice(&data[span.offset..span.offset + span.len]);
-                let here = off;
-                off += span.len.next_multiple_of(8);
-                (here as u32, span.len as u32)
+        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64)
+            || fp
+                .symtab_idx
+                .is_some_and(|section| section.get() >= u32::from(u16::MAX))
+            || fp
+                .secs
+                .iter()
+                .any(|section| u32::try_from(section.body.len).is_err())
+        {
+            return None;
+        }
+
+        let mut snapshot_len = 0usize;
+        if incremental {
+            for span in fp
+                .secs
+                .iter()
+                .filter_map(|section| section.rela.filter(|_| section.eligible))
+            {
+                u32::try_from(span.len).ok()?;
+                let end = span.offset.checked_add(span.len)?;
+                data.get(span.offset..end)?;
+                snapshot_len = snapshot_len.checked_add(span.len.checked_next_multiple_of(8)?)?;
             }
-            _ => (0, 0),
+        }
+
+        fn take(cursor: &mut usize, len: usize) -> Option<usize> {
+            let start = *cursor;
+            *cursor = start.checked_add(len)?;
+            Some(start)
+        }
+        let mut cursor = PATCH_BLOB_HEADER_LEN;
+        let flags = take(&mut cursor, nsec.checked_next_multiple_of(8)?)?;
+        let u32_sections = nsec.checked_mul(4)?.checked_next_multiple_of(8)?;
+        let sizes = take(&mut cursor, u32_sections)?;
+        let section_hashes = take(&mut cursor, nsec.checked_mul(8)?)?;
+        let window_hashes = take(&mut cursor, nsec.checked_mul(8)?)?;
+        let relocation_offsets = take(&mut cursor, u32_sections)?;
+        let relocation_lengths = take(&mut cursor, u32_sections)?;
+        let symbol_sizes = take(
+            &mut cursor,
+            nsyms.checked_mul(4)?.checked_next_multiple_of(8)?,
+        )?;
+        let symtab_slots_offset = take(&mut cursor, symtab_slots.len().checked_mul(8)?)?;
+        let dynsym_slots_offset = take(&mut cursor, dynsym_slots.len().checked_mul(8)?)?;
+        let fdes = take(&mut cursor, nfdes.checked_mul(16)?)?;
+        let jobs_offset = take(&mut cursor, jobs.len().checked_mul(24)?)?;
+        cursor = cursor.checked_next_multiple_of(8)?;
+        let snapshots = take(&mut cursor, snapshot_len)?;
+        if cursor > u32::MAX as usize {
+            return None;
+        }
+        let header = PatchBlobHeader {
+            section_count: nsec,
+            job_count: jobs.len(),
+            shdr_hash: fp.shdr_hash,
+            strtab_hash: fp.strtab_hash,
+            incremental,
+            has_dynsym,
+            arch: fp.arch,
+            symtab_idx: fp.symtab_idx,
+            symbol_size_count: nsyms,
+            symtab_slot_count: symtab_slots.len(),
+            out_symtab_off: symtab_off,
+            dynsym_slot_count: dynsym_slots.len(),
+            masked_symtab_hash: fp.masked_symtab_hash,
+            eh_struct_hash: eh.map_or(0, |value| value.struct_hash),
+            eh_shndx: eh.map(|value| value.shndx),
+            fde_count: nfdes,
+            out_dynsym_off: dynsym_off,
         };
-        buf[rela_off_pos + i * 4..rela_off_pos + i * 4 + 4].copy_from_slice(&ro.to_le_bytes());
-        buf[rela_len_pos + i * 4..rela_len_pos + i * 4 + 4].copy_from_slice(&rl.to_le_bytes());
+        Some(Self {
+            input,
+            header,
+            layout: PatchBlobLayout {
+                flags,
+                sizes,
+                section_hashes,
+                window_hashes,
+                relocation_offsets,
+                relocation_lengths,
+                symbol_sizes,
+                symtab_slots: symtab_slots_offset,
+                dynsym_slots: dynsym_slots_offset,
+                fdes,
+                jobs: jobs_offset,
+                snapshots,
+                encoded_len: cursor,
+            },
+        })
+    }
+
+    pub fn encoded_len(self) -> usize {
+        self.layout.encoded_len
+    }
+
+    pub fn encode_into(self, buf: &mut [u8]) -> Option<()> {
+        if buf.len() != self.layout.encoded_len {
+            return None;
+        }
+        let write = |buf: &mut [u8], offset: usize, bytes: &[u8]| -> Option<()> {
+            let end = offset.checked_add(bytes.len())?;
+            buf.get_mut(offset..end)?.copy_from_slice(bytes);
+            Some(())
+        };
+        let &PatchBlobInputs {
+            fingerprint: fp,
+            jobs,
+            symtab_slots,
+            dynsym_slots,
+            fde_slots,
+            incremental,
+            data,
+            has_dynsym: _,
+            symtab_off: _,
+            dynsym_off: _,
+        } = &self.input;
+        let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
+        write(buf, 0, &self.header.encode())?;
+        for (i, s) in fp.secs.iter().enumerate() {
+            *buf.get_mut(self.layout.flags.checked_add(i)?)? =
+                s.eligible as u8 | (s.pad as u8) << 1;
+        }
+        for (i, section) in fp.secs.iter().enumerate() {
+            write(
+                buf,
+                self.layout.sizes.checked_add(i.checked_mul(4)?)?,
+                &(section.body.len as u32).to_le_bytes(),
+            )?;
+        }
+        for (i, section) in fp.secs.iter().enumerate() {
+            write(
+                buf,
+                self.layout.section_hashes.checked_add(i.checked_mul(8)?)?,
+                &section.sechash.to_le_bytes(),
+            )?;
+        }
+        for (i, section) in fp.secs.iter().enumerate() {
+            write(
+                buf,
+                self.layout.window_hashes.checked_add(i.checked_mul(8)?)?,
+                &section.winhash.to_le_bytes(),
+            )?;
+        }
+        for (i, &sz) in fp.sym_sizes.iter().take(nsyms).enumerate() {
+            write(
+                buf,
+                self.layout.symbol_sizes.checked_add(i.checked_mul(4)?)?,
+                &sz.to_le_bytes(),
+            )?;
+        }
+        for (i, &slot) in symtab_slots.iter().enumerate() {
+            let offset = self.layout.symtab_slots.checked_add(i.checked_mul(8)?)?;
+            write(buf, offset, &slot.input.get().to_le_bytes())?;
+            write(
+                buf,
+                offset.checked_add(4)?,
+                &slot.output.get().to_le_bytes(),
+            )?;
+        }
+        for (i, &slot) in dynsym_slots.iter().enumerate() {
+            let offset = self.layout.dynsym_slots.checked_add(i.checked_mul(8)?)?;
+            write(buf, offset, &slot.input.get().to_le_bytes())?;
+            write(
+                buf,
+                offset.checked_add(4)?,
+                &slot.output.get().to_le_bytes(),
+            )?;
+        }
+        if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
+            for (i, f) in eh.fdes.iter().enumerate() {
+                // Where this FDE landed in the output, when its function survived.
+                let out_off = fde_slots
+                    .iter()
+                    .find(|slot| slot.input_offset == f.in_off)
+                    .map_or(u64::MAX, |slot| slot.output_offset);
+                let offset = self.layout.fdes.checked_add(i.checked_mul(16)?)?;
+                write(buf, offset, &f.in_off.to_le_bytes())?;
+                write(buf, offset.checked_add(4)?, &f.len.to_le_bytes())?;
+                write(buf, offset.checked_add(8)?, &out_off.to_le_bytes())?;
+            }
+        }
+        for (i, job) in jobs.iter().enumerate() {
+            let offset = self.layout.jobs.checked_add(i.checked_mul(24)?)?;
+            write(buf, offset, &job.section.get().to_le_bytes())?;
+            write(
+                buf,
+                offset.checked_add(8)?,
+                &job.output_offset.to_le_bytes(),
+            )?;
+            write(buf, offset.checked_add(16)?, &job.size.to_le_bytes())?;
+        }
+        let mut snapshot_offset = self.layout.snapshots;
+        for (i, s) in fp.secs.iter().enumerate() {
+            let (ro, rl) = match (incremental && s.eligible, s.rela) {
+                (true, Some(span)) => {
+                    let input_end = span.offset.checked_add(span.len)?;
+                    write(buf, snapshot_offset, data.get(span.offset..input_end)?)?;
+                    let here = snapshot_offset;
+                    snapshot_offset =
+                        snapshot_offset.checked_add(span.len.checked_next_multiple_of(8)?)?;
+                    (here as u32, span.len as u32)
+                }
+                _ => (0, 0),
+            };
+            write(
+                buf,
+                self.layout
+                    .relocation_offsets
+                    .checked_add(i.checked_mul(4)?)?,
+                &ro.to_le_bytes(),
+            )?;
+            write(
+                buf,
+                self.layout
+                    .relocation_lengths
+                    .checked_add(i.checked_mul(4)?)?,
+                &rl.to_le_bytes(),
+            )?;
+        }
+        (snapshot_offset == self.layout.encoded_len).then_some(())
     }
 }
 
@@ -975,5 +1081,65 @@ mod tests {
         let mut blob = vec![0u8; 80];
         blob[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(decode_patch_blob(&blob).is_none());
+    }
+
+    #[test]
+    fn patch_blob_plan_couples_validation_size_and_encoding() {
+        let fingerprint = Fingerprint {
+            arch: Arch::X86_64,
+            shdr_hash: 11,
+            strtab_hash: 13,
+            masked_symtab_hash: 17,
+            symtab_idx: Some(SectionId::from_u32(1)),
+            sym_sizes: vec![19],
+            eh: None,
+            secs: vec![SecFp {
+                sechash: 23,
+                winhash: 29,
+                eligible: true,
+                pad: false,
+                body: FileSpan { offset: 0, len: 3 },
+                rela: Some(FileSpan { offset: 1, len: 3 }),
+            }],
+            rela_target: vec![None],
+        };
+        let data = [0, 1, 2, 3, 4];
+        let jobs = [SectionCopyRecord::new(SectionId::from_u32(0), 31, 37)];
+        let symtab_slots = [SymbolSlot::new(
+            SymbolId::from_u32(0),
+            SymbolTableId::from_u32(1),
+        )];
+        let input = PatchBlobInputs {
+            fingerprint: &fingerprint,
+            jobs: &jobs,
+            symtab_slots: &symtab_slots,
+            dynsym_slots: &[],
+            fde_slots: &[],
+            incremental: true,
+            data: &data,
+            has_dynsym: false,
+            symtab_off: 41,
+            dynsym_off: 0,
+        };
+        let plan = PatchBlobPlan::new(input).unwrap();
+        let mut short = vec![0; plan.encoded_len() - 1];
+        assert!(plan.encode_into(&mut short).is_none());
+        let mut exact = vec![0; plan.encoded_len()];
+        plan.encode_into(&mut exact).unwrap();
+        let decoded = decode_patch_blob(&exact).unwrap();
+        assert_eq!(decoded.shdr_hash, fingerprint.shdr_hash);
+        assert_eq!(
+            decoded
+                .relocation_snapshot(SectionId::from_u32(0))
+                .unwrap()
+                .bytes,
+            &data[1..4]
+        );
+
+        let out_of_bounds = PatchBlobInputs {
+            data: &data[..2],
+            ..input
+        };
+        assert!(PatchBlobPlan::new(out_of_bounds).is_none());
     }
 }
