@@ -1,0 +1,44 @@
+# Developer scripts
+
+The script directory is intentionally flat: commands invoke one another by
+stable `scripts/<name>` paths, and moving them into nested directories would
+add import/path plumbing without changing what they do. The filename prefixes
+are the catalog.
+
+## Main entry points
+
+| Task | Command | Purpose |
+| --- | --- | --- |
+| Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
+| Build the release linker | `scripts/build-pgo.sh` | Build with the committed, source/toolchain-keyed PGO profile. |
+| Accept a new PGO profile | `scripts/pgo-select.sh` | Train candidates and accept one only through the performance comparison. |
+| Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
+| Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers. |
+| Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
+| Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
+
+## Families
+
+- `bench-*` measures a linker or transforms benchmark results. Shared Python
+  process/argument helpers are `bench_env.py`, `bench_exec.py`,
+  `bench_manifest.py`, `bench_rwargs.py`, and `bench_stats.py`.
+- `pgo-*` and `build-*pgo*` train, key, select, and consume optimization
+  profiles. Their `test-pgo-*` files test that tooling itself.
+- `route-*`, `run-route-*`, `gen-route-*`, and `validate-*route*` capture,
+  replay, analyze, and validate automatic performance-routing data. Production
+  decisions live in Rust; these scripts only produce evidence.
+- `difftest-*` compare Bald with a reference linker for ELF cross targets,
+  Mach-O, PE, ICF, and scale cases.
+- `fuzz-*` are semantic or subprocess fuzzers. `fuzz_support.py` contains their
+  common helpers. Coverage-guided parser fuzzing lives separately under
+  `fuzz/` and is described in `fuzz/corpus/README.md`.
+- `generate-*corpus*` creates maintained performance corpora; `capture-*` and
+  `real-macho.py` capture real linker invocations.
+- `soak-*`, `selfhost.sh`, and `corpus-check.sh` are longer-running correctness
+  checks.
+- `test-*.py` tests developer tooling without running a link benchmark.
+
+New scripts should join an existing prefix family, reuse the shared helpers,
+and be added to the table above only if they are a human-facing entry point.
+Use `printf '%s\n' scripts/* | sed 's#scripts/##' | sort` for the exhaustive
+machine-readable list.

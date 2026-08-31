@@ -824,9 +824,10 @@ machine's libc, which is what gold reports).
 
 `--time-trace` reuses the phase timer that `--stats` prints, so the spans in
 the trace are the spans the linker already measures, with the per-phase CPU,
-fault and arena numbers attached as event arguments. Recording into a
-process-global keeps every exit path — relocatable, Mach-O, the two fast
-relinks — covered by one writer in `main` rather than one per return.
+fault and arena numbers attached as event arguments. `main` owns one `Timer`
+and passes `&mut Timer` through the backend boundary; relocatable, Mach-O, and
+the fast-relink exits therefore record into explicit per-link state rather
+than relying on process-global initialization order.
 
 **`--reproduce=FILE`.** The input layer already records every path it opens,
 for `--dependency-file`; the argument parser now records the files IT reads,

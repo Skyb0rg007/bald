@@ -1,0 +1,27 @@
+# Coverage-guided parser corpora
+
+These directories are seed corpora for the `cargo fuzz` targets in
+`../fuzz_targets`. The data files are intentionally content-addressed:
+libFuzzer/corpus minimization names inputs by their digest, so the filenames
+are opaque and must not be given descriptive aliases.
+
+| Corpus | Target | Boundary exercised |
+| --- | --- | --- |
+| `parse_object/` | `parse_object` | Full ELF object decoding |
+| `scan_member/` | `scan_member` | Lazy archive-member scanning |
+| `parse_archive/` | `parse_archive` | GNU and thin archive envelopes |
+| `shared_object/` | `shared_object` | ELF dynamic-object decoding |
+| `cache_decoders/` | `cache_decoders` | Persistent cache record decoders |
+
+The remaining fuzz targets start effectively from generated/default inputs and
+do not yet have committed seed directories. To run or minimize a corpus:
+
+```sh
+cargo +nightly fuzz run parse_object fuzz/corpus/parse_object
+cargo +nightly fuzz cmin parse_object
+```
+
+Commit a new input only when it adds coverage, preserves a regression, or
+survives `cmin`. Do not edit or rename corpus files by hand. Ordinary workspace
+tests do not build this separate cargo-fuzz package; `scripts/test-all.sh`
+explicitly checks all fuzz targets so crate-boundary drift is caught.

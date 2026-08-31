@@ -581,6 +581,10 @@ cargo build --release # binary lands in target/release/bald
 scripts/bench.sh      # synthetic benchmark vs system linkers
 ```
 
+See [scripts/README.md](scripts/README.md) for the developer-tooling catalog
+and [fuzz/corpus/README.md](fuzz/corpus/README.md) for the coverage-guided
+parser corpora and their content-addressed filenames.
+
 The project is a cargo workspace of small crates (each under ~1000
 lines) so release builds parallelize codegen across crates and an edit
 only recompiles its crate and dependents. `crates/bald` is the CLI
