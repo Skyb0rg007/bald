@@ -45,11 +45,7 @@ pub fn link(
         arch,
         page,
         stub_size,
-        bundle,
-        dylib,
-        dynamic_exe,
-        base,
-        has_dyld,
+        mode,
         weak_dylib,
         names,
         object_names,
@@ -81,6 +77,8 @@ pub fn link(
         weak_dylibs,
         phase,
     )?;
+    let dylib = mode.is_dylib_like();
+    let base = mode.base();
     let mut globals = globals;
     let Discovery {
         stub_names,
@@ -98,7 +96,7 @@ pub fn link(
         tlvp_local,
     } = discover(DiscoveryInputs {
         arch,
-        has_dyld,
+        has_dyld: mode.has_dyld(),
         objects: &objects,
         live: live.as_ref(),
         names: &names,
@@ -154,11 +152,7 @@ pub fn link(
         out_secs: &mut out_secs,
         arch,
         page,
-        base,
-        dylib,
-        bundle,
-        dynamic_exe,
-        has_dyld,
+        mode,
     })?;
     let addresses = addresses::resolve(AddressRequest {
         options: AddressOptions {
@@ -275,17 +269,13 @@ pub fn link(
         },
         config: FinishConfig {
             arch,
-            dylib,
-            dynamic_exe,
-            has_dyld,
-            base,
+            mode,
             page,
             arm64e,
             chained,
             flat_ok,
             install_name,
             sizeofcmds,
-            bundle,
             weak_dylib,
         },
         fixups: FinishFixups {

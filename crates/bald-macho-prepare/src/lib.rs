@@ -4,7 +4,7 @@ mod sections;
 mod symbols;
 
 use anyhow::{Context, Result};
-use bald_macho_core::{Arch, Def, OutSec, OutputKind, TEXT_BASE, validate_architecture};
+use bald_macho_core::{Arch, Def, OutSec, OutputKind, OutputMode, validate_architecture};
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -14,11 +14,7 @@ pub struct Prepared<'link> {
     pub arch: Arch,
     pub page: u64,
     pub stub_size: usize,
-    pub bundle: bool,
-    pub dylib: bool,
-    pub dynamic_exe: bool,
-    pub base: u64,
-    pub has_dyld: bool,
+    pub mode: OutputMode,
     pub weak_dylib: Vec<bool>,
     pub names: NameTable,
     pub object_names: ObjectNames,
@@ -96,10 +92,9 @@ pub fn prepare<'link>(
             .iter()
             .map(|object| (object.name.as_str(), object.cputype)),
     )?;
-    let bundle = opts.kind == OutputKind::Bundle;
-    let dylib = opts.kind == OutputKind::Dylib || bundle;
-    let dynamic_exe = !dylib && !dylibs.is_empty();
-    let base = if dylib { 0 } else { TEXT_BASE };
+    let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
+    let dylib = mode.is_dylib_like();
+    let base = mode.base();
     let mut names = NameTable::default();
     let mut object_names = ObjectNames::with_capacity(objects.len(), total_symbols);
     for object in &objects {
@@ -159,11 +154,7 @@ pub fn prepare<'link>(
         arch,
         page: arch.page(),
         stub_size: arch.stub_size(),
-        bundle,
-        dylib,
-        dynamic_exe,
-        base,
-        has_dyld: dylib || dynamic_exe,
+        mode,
         weak_dylib: dylib_plan.weak,
         names,
         object_names,

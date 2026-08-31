@@ -13,7 +13,7 @@ use bald_macho::{
 };
 use bald_macho_core::{
     ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
-    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, PAGEZERO_SIZE,
+    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, PAGEZERO_SIZE,
     SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, command_string_size,
     put, put_load_dylib_kind, put_rpath,
 };
@@ -42,10 +42,8 @@ pub struct CommandInputs<'a> {
 }
 
 pub struct CommandHeader<'a> {
-    pub dylib: bool,
-    pub dynamic_exe: bool,
+    pub mode: OutputMode,
     pub install_name: &'a str,
-    pub bundle: bool,
     /// `-flat_namespace`: clears MH_TWOLEVEL in the header flags.
     pub flat_namespace: bool,
     /// LC_ID_DYLIB versions; `None` keeps ld64's 1.0.0 default.
@@ -151,16 +149,16 @@ pub fn write_header_and_commands(
     write_symbol_commands(out, &mut offset, linkedit);
     write_dylib_identity(out, &mut offset, header)?;
 
-    if header.dylib {
+    if header.mode.is_dylib_like() {
         write_dependencies(out, &mut offset, header);
     }
 
     write_function_starts(out, &mut offset, linkedit);
     write_uuid_and_build_version(out, &mut offset, header);
 
-    if header.dynamic_exe {
+    if header.mode.is_dynamic_executable() {
         write_dynamic_executable_commands(out, &mut offset, header, segments)?;
-    } else if !header.dylib {
+    } else if matches!(header.mode, OutputMode::StaticExecutable) {
         write_unix_thread(out, &mut offset, header.arch, segments.entry_addr);
     }
 
@@ -212,26 +210,28 @@ fn build_mach_header(
         MH_TWOLEVEL
     };
 
-    let (filetype, flags, ncmds) = if header.dylib {
-        let flags = if linkedit.nundef == 0 {
-            MH_NOUNDEFS | MH_DYLDLINK | two_level
-        } else {
-            MH_DYLDLINK | two_level
-        } | tlv_flag;
-        (
-            if header.bundle { MH_BUNDLE } else { MH_DYLIB },
-            flags,
-            adjust(
-                11u32
-                    .checked_sub(u32::from(header.bundle))
-                    .and_then(|count| count.checked_add(u32::from(header.chained)))
-                    .and_then(|count| count.checked_add(dependency_count))
-                    .and_then(|count| count.checked_add(rpath_count))
-                    .context("Mach-O load-command count exceeds u32")?,
-            )?,
-        )
-    } else if header.dynamic_exe {
-        (
+    let (filetype, flags, ncmds) = match header.mode {
+        OutputMode::Dylib | OutputMode::Bundle => {
+            let bundle = header.mode.is_bundle();
+            let flags = if linkedit.nundef == 0 {
+                MH_NOUNDEFS | MH_DYLDLINK | two_level
+            } else {
+                MH_DYLDLINK | two_level
+            } | tlv_flag;
+            (
+                if bundle { MH_BUNDLE } else { MH_DYLIB },
+                flags,
+                adjust(
+                    11u32
+                        .checked_sub(u32::from(bundle))
+                        .and_then(|count| count.checked_add(u32::from(header.chained)))
+                        .and_then(|count| count.checked_add(dependency_count))
+                        .and_then(|count| count.checked_add(rpath_count))
+                        .context("Mach-O load-command count exceeds u32")?,
+                )?,
+            )
+        }
+        OutputMode::DynamicExecutable => (
             MH_EXECUTE,
             MH_DYLDLINK | two_level | MH_PIE | tlv_flag,
             adjust(
@@ -241,9 +241,8 @@ fn build_mach_header(
                     .and_then(|count| count.checked_add(rpath_count))
                     .context("Mach-O load-command count exceeds u32")?,
             )?,
-        )
-    } else {
-        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(11)?)
+        ),
+        OutputMode::StaticExecutable => (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(11)?),
     };
 
     Ok(MachHeader64 {
@@ -266,7 +265,7 @@ fn write_segment_commands(
     out_secs: &[OutSec],
     text_out: &[OutputSectionId],
 ) -> Result<()> {
-    if !header.dylib {
+    if !header.mode.is_dylib_like() {
         let page_zero = SegmentCommand64 {
             cmd: LC_SEGMENT_64,
             cmdsize: 72,
@@ -342,7 +341,7 @@ fn write_dyld_commands(
     header: &CommandHeader<'_>,
     linkedit: &CommandLinkedit,
 ) {
-    if !(header.dylib || header.dynamic_exe) {
+    if !header.mode.has_dyld() {
         return;
     }
     if header.chained {
@@ -443,7 +442,7 @@ fn write_dylib_identity(
     offset: &mut usize,
     header: &CommandHeader<'_>,
 ) -> Result<()> {
-    if !header.dylib || header.bundle {
+    if !matches!(header.mode, OutputMode::Dylib) {
         return Ok(());
     }
     let name = header.install_name.as_bytes();
@@ -679,10 +678,8 @@ mod tests {
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {
         CommandInputs {
             header: CommandHeader {
-                dylib: false,
-                dynamic_exe: false,
+                mode: OutputMode::StaticExecutable,
                 install_name: "a.out",
-                bundle: false,
                 flat_namespace: false,
                 compatibility_version: None,
                 current_version: None,

@@ -4,7 +4,9 @@ use std::collections::hash_map::Entry;
 
 use anyhow::{Context, Result};
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
-use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
+use bald_macho_core::{
+    Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut, matches_symbol_pattern,
+};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSegmentId, TlvpSlotId};
 use bald_macho_input::MachoObject;
@@ -49,9 +51,7 @@ pub struct DyldFixups<'a> {
 }
 
 pub struct DyldMode<'a> {
-    pub dylib: bool,
-    pub dynamic_executable: bool,
-    pub has_dyld: bool,
+    pub output: OutputMode,
     pub chained: bool,
     pub arm64e: bool,
     pub aliases: &'a [(String, String)],
@@ -113,9 +113,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
             },
         mode:
             DyldMode {
-                dylib,
-                dynamic_executable,
-                has_dyld,
+                output: output_mode,
                 chained,
                 arm64e,
                 aliases,
@@ -123,6 +121,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 unexported_symbols,
             },
     } = input;
+    let dylib = output_mode.is_dylib_like();
 
     let text_segment = OutputSegmentId::from_usize_unchecked(if dylib { 0 } else { 1 });
     let segment_of = |address: u64| -> (OutputSegmentId, u64) {
@@ -161,7 +160,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
     let mut import_symbols: Vec<NameId> = Vec::new();
     let mut seen_imports: FxHashSet<NameId> = FxHashSet::default();
 
-    if dylib || dynamic_executable {
+    if output_mode.has_dyld() {
         let mut rebases = collect_rebases(&RebaseInputs {
             out_sections: sections,
             placements,
@@ -211,7 +210,7 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
         export_blob = macho_dyld::encode_exports(exports);
     }
 
-    if has_dyld {
+    if output_mode.has_dyld() {
         let mut binds = Vec::new();
         for (index, name) in got_names.iter().enumerate() {
             push_import(*name, &mut import_symbols, &mut seen_imports);

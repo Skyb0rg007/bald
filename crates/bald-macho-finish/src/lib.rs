@@ -1,7 +1,7 @@
 //! Final Mach-O image orchestration.
 
 use anyhow::Result;
-use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, SegOut};
+use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_finish_dyld::{
     DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, build as build_dyld,
 };
@@ -57,17 +57,13 @@ pub struct FinishPolicies<'a> {
 
 pub struct FinishConfig {
     pub arch: Arch,
-    pub dylib: bool,
-    pub dynamic_exe: bool,
-    pub has_dyld: bool,
-    pub base: u64,
+    pub mode: OutputMode,
     pub page: u64,
     pub arm64e: bool,
     pub chained: bool,
     pub flat_ok: bool,
     pub install_name: String,
     pub sizeofcmds: u32,
-    pub bundle: bool,
     pub weak_dylib: Vec<bool>,
 }
 
@@ -108,6 +104,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         fixups,
         mut image,
     } = input;
+    let base = config.mode.base();
 
     relocate(RelocateInput {
         output: &mut image.out,
@@ -132,7 +129,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         object_names: context.link.object_names,
         personality_indices: context.dynamic.pers_idx,
         unwind_section: fixups.unwind_sec,
-        base: config.base,
+        base,
     })?;
     (context.phase)("macho-unwind");
 
@@ -150,7 +147,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             output: &mut image.out,
             sections: &image.out_secs,
             data_segments: &image.data_segs,
-            base: config.base,
+            base,
             page: config.page,
             text_vmsize: image.text_vmsize,
             data_fileoff: image.data_fileoff,
@@ -168,9 +165,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             tlvp_addr: fixups.tlvp_addr,
         },
         mode: DyldMode {
-            dylib: config.dylib,
-            dynamic_executable: config.dynamic_exe,
-            has_dyld: config.has_dyld,
+            output: config.mode,
             chained: config.chained,
             arm64e: config.arm64e,
             aliases: context.policies.emit.symbols.aliases,
@@ -220,14 +215,11 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             },
             config: EmitConfig {
                 arch: config.arch,
-                dylib: config.dylib,
-                dynamic_executable: config.dynamic_exe,
-                base: config.base,
+                mode: config.mode,
                 page: config.page,
                 chained: config.chained,
                 install_name: config.install_name,
                 sizeofcmds: config.sizeofcmds,
-                bundle: config.bundle,
                 weak_dylibs: config.weak_dylib,
             },
         },

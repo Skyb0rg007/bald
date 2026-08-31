@@ -99,6 +99,57 @@ pub enum OutputKind {
     Bundle,
 }
 
+/// Fully resolved Mach-O image mode.
+///
+/// `OutputKind::Executable` is a command-line choice; whether it uses dyld is
+/// only known after dependency discovery. Carry this enum after that point so
+/// impossible combinations of `dylib`, `bundle`, `dynamic_executable`, and
+/// `has_dyld` booleans cannot enter layout or emission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputMode {
+    StaticExecutable,
+    DynamicExecutable,
+    Dylib,
+    Bundle,
+}
+
+impl OutputMode {
+    #[inline]
+    pub const fn resolve(kind: OutputKind, has_dependencies: bool) -> Self {
+        match kind {
+            OutputKind::Executable if has_dependencies => Self::DynamicExecutable,
+            OutputKind::Executable => Self::StaticExecutable,
+            OutputKind::Dylib => Self::Dylib,
+            OutputKind::Bundle => Self::Bundle,
+        }
+    }
+
+    #[inline]
+    pub const fn is_dylib_like(self) -> bool {
+        matches!(self, Self::Dylib | Self::Bundle)
+    }
+
+    #[inline]
+    pub const fn is_bundle(self) -> bool {
+        matches!(self, Self::Bundle)
+    }
+
+    #[inline]
+    pub const fn is_dynamic_executable(self) -> bool {
+        matches!(self, Self::DynamicExecutable)
+    }
+
+    #[inline]
+    pub const fn has_dyld(self) -> bool {
+        !matches!(self, Self::StaticExecutable)
+    }
+
+    #[inline]
+    pub const fn base(self) -> u64 {
+        if self.is_dylib_like() { 0 } else { TEXT_BASE }
+    }
+}
+
 pub struct MachoOpts<'a> {
     pub kind: OutputKind,
     pub entry: &'a str,
@@ -537,7 +588,35 @@ pub fn write_field(out: &mut [u8], off: usize, width: usize, v: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::matches_symbol_pattern;
+    use super::{OutputKind, OutputMode, matches_symbol_pattern};
+
+    #[test]
+    fn output_mode_resolves_executable_dependencies_without_invalid_states() {
+        assert_eq!(
+            OutputMode::resolve(OutputKind::Executable, false),
+            OutputMode::StaticExecutable
+        );
+        assert_eq!(
+            OutputMode::resolve(OutputKind::Executable, true),
+            OutputMode::DynamicExecutable
+        );
+        assert_eq!(
+            OutputMode::resolve(OutputKind::Dylib, false),
+            OutputMode::Dylib
+        );
+        assert_eq!(
+            OutputMode::resolve(OutputKind::Bundle, false),
+            OutputMode::Bundle
+        );
+        for mode in [
+            OutputMode::DynamicExecutable,
+            OutputMode::Dylib,
+            OutputMode::Bundle,
+        ] {
+            assert!(mode.has_dyld());
+        }
+        assert!(!OutputMode::StaticExecutable.has_dyld());
+    }
 
     #[test]
     fn symbol_patterns_match_raw_names() {

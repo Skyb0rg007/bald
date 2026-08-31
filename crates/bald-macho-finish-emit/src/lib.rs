@@ -6,7 +6,7 @@ use bald_macho::INDIRECT_SYMBOL_LOCAL;
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
-use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, SegOut};
+use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::{MachoDylib, MachoObject};
@@ -83,14 +83,11 @@ pub struct EmitImage {
 
 pub struct EmitConfig {
     pub arch: Arch,
-    pub dylib: bool,
-    pub dynamic_executable: bool,
-    pub base: u64,
+    pub mode: OutputMode,
     pub page: u64,
     pub chained: bool,
     pub install_name: String,
     pub sizeofcmds: u32,
-    pub bundle: bool,
     pub weak_dylibs: Vec<bool>,
 }
 
@@ -150,17 +147,16 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
         config:
             EmitConfig {
                 arch,
-                dylib,
-                dynamic_executable,
-                base,
+                mode,
                 page,
                 chained,
                 install_name,
                 sizeofcmds,
-                bundle,
                 weak_dylibs,
             },
     } = input;
+    let dylib = mode.is_dylib_like();
+    let base = mode.base();
     let DyldBlobs {
         rebase,
         bind,
@@ -271,10 +267,8 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
             compatibility_version: options.commands.compatibility_version,
             current_version: options.commands.current_version,
             platform_version: options.commands.platform_version,
-            dylib,
-            dynamic_exe: dynamic_executable,
+            mode,
             install_name: &install_name,
-            bundle,
             weak_dylibs,
             dylib_names: dylibs
                 .iter()

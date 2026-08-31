@@ -5,7 +5,7 @@ use bald_macho::{
 };
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
-    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, SYMTAB_CMD_SIZE, SegOut,
+    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE, SegOut,
     X86_THREAD_STATE64_COUNT, command_string_size, rpaths_size, seg_rank,
 };
 use bald_macho_ids::OutputSectionId;
@@ -47,11 +47,7 @@ pub struct LayoutRequest<'a> {
     pub out_secs: &'a mut [OutSec],
     pub arch: Arch,
     pub page: u64,
-    pub base: u64,
-    pub dylib: bool,
-    pub bundle: bool,
-    pub dynamic_exe: bool,
-    pub has_dyld: bool,
+    pub mode: OutputMode,
 }
 
 fn checked_align_up(value: u64, alignment: u64, field: &str) -> Result<u64> {
@@ -94,12 +90,12 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         out_secs,
         arch,
         page,
-        base,
-        dylib,
-        bundle,
-        dynamic_exe,
-        has_dyld,
+        mode,
     } = request;
+    let base = mode.base();
+    let dylib = mode.is_dylib_like();
+    let bundle = mode.is_bundle();
+    let dynamic_exe = mode.is_dynamic_executable();
     // -sectalign raises a section's alignment. It is applied after every
     // section exists (including the synthetic ones) and before addresses are
     // assigned, which is the only window where it can still take effect.
@@ -264,7 +260,7 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         && objects
             .iter()
             .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
-    let chained = has_dyld && opts.chained_fixups;
+    let chained = mode.has_dyld() && opts.chained_fixups;
     let dyld_meta_size = if chained {
         2 * LINKEDIT_DATA_CMD_SIZE
     } else {
@@ -555,11 +551,7 @@ mod tests {
             out_secs,
             arch: Arch::Arm64,
             page: 0x4000,
-            base: 0x1_0000_0000,
-            dylib: false,
-            bundle: false,
-            dynamic_exe: false,
-            has_dyld: false,
+            mode: OutputMode::StaticExecutable,
         }
     }
 
