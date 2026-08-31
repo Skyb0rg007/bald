@@ -14,6 +14,7 @@ use bald_coff::{
     IMAGE_REL_ARM64_SECREL_LOW12A, IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION,
     IMAGE_SYM_ABSOLUTE, Symbol,
 };
+use bald_output_field::Field;
 use bald_pe_write_plan::{
     Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, Placement,
     RelocTarget,
@@ -131,30 +132,26 @@ pub fn resolve_target(
 /// check is by WIDTH rather than a single worst-case guard at the top: an
 /// image whose last 4 bytes hold a legitimate 4-byte relocation must still
 /// link, so demanding 8 bytes everywhere would reject valid input.
-pub fn check_field(file_len: usize, field: usize, width: usize) -> Result<()> {
-    match field.checked_add(width) {
-        Some(end) if end <= file_len => Ok(()),
-        _ => bail!(
-            "relocation field at {field:#x} (+{width} bytes) is outside the {file_len:#x}-byte image"
-        ),
-    }
+fn output_field<const N: usize>(file: &mut [u8], offset: usize) -> Result<Field<'_, N>> {
+    let file_len = file.len();
+    Field::at(file, offset).with_context(|| {
+        format!(
+            "relocation field at {offset:#x} (+{N} bytes) is outside the {file_len:#x}-byte image"
+        )
+    })
 }
 
-pub fn read_i32(b: &[u8], o: usize) -> i32 {
-    i32::from_le_bytes(b[o..o + 4].try_into().unwrap())
-}
-
-fn write_checked_i32(b: &mut [u8], o: usize, value: i128, name: &str) -> Result<()> {
+fn write_checked_i32(mut field: Field<'_, 4>, value: i128, name: &str) -> Result<()> {
     let value = i32::try_from(value)
         .with_context(|| format!("{name} relocation value {value:#x} exceeds signed 32 bits"))?;
-    b[o..o + 4].copy_from_slice(&value.to_le_bytes());
+    field.write_signed_le(value);
     Ok(())
 }
 
-fn write_checked_u32(b: &mut [u8], o: usize, value: i128, name: &str) -> Result<()> {
+fn write_checked_u32(mut field: Field<'_, 4>, value: i128, name: &str) -> Result<()> {
     let value = u32::try_from(value)
         .with_context(|| format!("{name} relocation value {value:#x} exceeds 32 bits"))?;
-    b[o..o + 4].copy_from_slice(&value.to_le_bytes());
+    field.write_le(value);
     Ok(())
 }
 
@@ -188,15 +185,6 @@ pub fn apply_reloc(
         site_rva,
         image_base,
     } = input;
-    // ABSOLUTE touches no bytes; SECTION takes two, ADDR64 eight, and the
-    // remaining implemented AMD64 forms four. An unsupported type still falls
-    // to the bail! arm below.
-    match rtype {
-        IMAGE_REL_AMD64_ABSOLUTE => {}
-        IMAGE_REL_AMD64_SECTION => check_field(file.len(), field, 2)?,
-        IMAGE_REL_AMD64_ADDR64 => check_field(file.len(), field, 8)?,
-        _ => check_field(file.len(), field, 4)?,
-    }
     match rtype {
         IMAGE_REL_AMD64_ABSOLUTE => {}
         IMAGE_REL_AMD64_REL32
@@ -205,44 +193,51 @@ pub fn apply_reloc(
         | IMAGE_REL_AMD64_REL32_3
         | IMAGE_REL_AMD64_REL32_4
         | IMAGE_REL_AMD64_REL32_5 => {
+            let output = output_field::<4>(file, field)?;
             let extra = (rtype - IMAGE_REL_AMD64_REL32) as i64;
-            let value = i128::from(read_i32(file, field)) + i128::from(target_rva)
+            let value = i128::from(output.read_signed_le()) + i128::from(target_rva)
                 - i128::from(site_rva)
                 - 4
                 - i128::from(extra);
-            write_checked_i32(file, field, value, "AMD64 REL32")?;
+            write_checked_i32(output, value, "AMD64 REL32")?;
         }
         IMAGE_REL_AMD64_ADDR32NB => {
-            let value = i128::from(read_i32(file, field)) + i128::from(target_rva);
-            write_checked_u32(file, field, value, "AMD64 ADDR32NB")?;
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le()) + i128::from(target_rva);
+            write_checked_u32(output, value, "AMD64 ADDR32NB")?;
         }
         IMAGE_REL_AMD64_ADDR32 => {
-            let value =
-                i128::from(read_i32(file, field)) + i128::from(target_rva) + i128::from(image_base);
-            write_checked_u32(file, field, value, "AMD64 ADDR32")?;
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le())
+                + i128::from(target_rva)
+                + i128::from(image_base);
+            write_checked_u32(output, value, "AMD64 ADDR32")?;
             base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
         }
         IMAGE_REL_AMD64_ADDR64 => {
-            let a = i64::from_le_bytes(file[field..field + 8].try_into().unwrap());
+            let mut output = output_field::<8>(file, field)?;
+            let a = output.read_signed_le();
             let v = a
                 .wrapping_add(target_rva as i64)
                 .wrapping_add(image_base as i64);
-            file[field..field + 8].copy_from_slice(&v.to_le_bytes());
+            output.write_signed_le(v);
             base_relocs.push((site_rva, IMAGE_REL_BASED_DIR64));
         }
         IMAGE_REL_AMD64_SECREL => {
             let offset = target_section_offset
                 .context("AMD64 SECREL relocation targets a non-section symbol")?;
-            let value = i128::from(offset) + i128::from(read_i32(file, field));
-            write_checked_u32(file, field, value, "AMD64 SECREL")?;
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(offset) + i128::from(output.read_signed_le());
+            write_checked_u32(output, value, "AMD64 SECREL")?;
         }
         IMAGE_REL_AMD64_SECTION => {
             let section = target_section_number
                 .context("AMD64 SECTION relocation targets a non-section symbol")?;
-            let addend = i16::from_le_bytes(file[field..field + 2].try_into().unwrap());
+            let mut output = output_field::<2>(file, field)?;
+            let addend = output.read_signed_le();
             let value = u16::try_from(i32::from(section) + i32::from(addend))
                 .context("AMD64 SECTION relocation value exceeds 16 bits")?;
-            file[field..field + 2].copy_from_slice(&value.to_le_bytes());
+            output.write_le(value);
         }
         other => {
             return Err(bald_error::unsupported(format!(
@@ -253,9 +248,6 @@ pub fn apply_reloc(
     Ok(())
 }
 
-pub fn read_u32(b: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
-}
 pub fn write_u32(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
@@ -263,19 +255,20 @@ pub fn write_u32(b: &mut [u8], o: usize, v: u32) {
 /// Add an ARM64 instruction relocation value to an existing imm12 field.
 /// `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.
-pub fn apply_arm64_imm12(file: &mut [u8], field: usize, imm: u64, range_limit: u32) {
-    let mut orig = read_u32(file, field);
+fn apply_arm64_imm12(mut output: Field<'_, 4>, imm: u64, range_limit: u32) {
+    let mut orig = output.read_le();
     let encoded = imm.wrapping_add(((orig >> 10) & 0xfff) as u64);
     orig &= !(0xfff << 10);
     let mask = 0xfff >> range_limit;
-    write_u32(file, field, orig | (((encoded as u32) & mask) << 10));
+    output.write_le(orig | (((encoded as u32) & mask) << 10));
 }
 
 /// Patch an ARM64 unsigned-immediate load/store. Scalar accesses encode
 /// log2(size) in bits 31:30; a 128-bit SIMD/FP access uses an additional pair
 /// of opcode bits and therefore has scale 4 despite size bits 00.
 pub fn apply_arm64_ldr_offset(file: &mut [u8], field: usize, byte_offset: u64) -> Result<()> {
-    let orig = read_u32(file, field);
+    let output = output_field::<4>(file, field)?;
+    let orig = output.read_le();
     let mut scale = orig >> 30;
     if orig & 0x0480_0000 == 0x0480_0000 {
         scale += 4;
@@ -283,7 +276,7 @@ pub fn apply_arm64_ldr_offset(file: &mut [u8], field: usize, byte_offset: u64) -
     if byte_offset & ((1u64 << scale) - 1) != 0 {
         bail!("misaligned ARM64 load/store relocation offset {byte_offset:#x}");
     }
-    apply_arm64_imm12(file, field, byte_offset >> scale, scale);
+    apply_arm64_imm12(output, byte_offset >> scale, scale);
     Ok(())
 }
 
@@ -297,7 +290,8 @@ pub fn apply_arm64_addr(
     shift: u32,
     name: &str,
 ) -> Result<()> {
-    let orig = read_u32(file, field);
+    let mut output = output_field::<4>(file, field)?;
+    let orig = output.read_le();
     let encoded = (((orig >> 29) & 0x3) | ((orig >> 3) & 0x1f_fffc)) as i64;
     let addend = (encoded << 43) >> 43;
     let imm =
@@ -308,11 +302,7 @@ pub fn apply_arm64_addr(
     }
     let imm = imm as u32;
     let cleared = orig & !((0x3 << 29) | (0x7ffff << 5));
-    write_u32(
-        file,
-        field,
-        cleared | ((imm & 0x3) << 29) | (((imm >> 2) & 0x7ffff) << 5),
-    );
+    output.write_le(cleared | ((imm & 0x3) << 29) | (((imm >> 2) & 0x7ffff) << 5));
     Ok(())
 }
 
@@ -354,7 +344,16 @@ pub fn write_arm64_range_thunk(
     thunk_rva: u64,
     target_rva: u64,
 ) -> Result<()> {
-    check_field(file.len(), field, 12)?;
+    let file_len = file.len();
+    let end = field
+        .checked_add(12)
+        .filter(|&end| end <= file_len)
+        .with_context(|| {
+            format!(
+                "relocation field at {field:#x} (+12 bytes) is outside the {file_len:#x}-byte image"
+            )
+        })?;
+    let output = &mut file[field..end];
     let target32 = u32::try_from(target_rva).context("ARM64 thunk target exceeds 32-bit PE RVA")?;
     let page_delta = (target_rva as i64 >> 12) - (thunk_rva as i64 >> 12);
     if !fits_signed(page_delta, 21) {
@@ -363,9 +362,9 @@ pub fn write_arm64_range_thunk(
     let encoded = page_delta as u32;
     let adrp = 0x9000_0010u32 | ((encoded & 0x3) << 29) | (((encoded >> 2) & 0x7ffff) << 5);
     let add = 0x9100_0210u32 | ((target32 & 0xfff) << 10);
-    write_u32(file, field, adrp);
-    write_u32(file, field + 4, add);
-    write_u32(file, field + 8, 0xd61f_0200); // br x16
+    output[..4].copy_from_slice(&adrp.to_le_bytes());
+    output[4..8].copy_from_slice(&add.to_le_bytes());
+    output[8..].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
     Ok(())
 }
 
@@ -388,32 +387,28 @@ pub fn apply_reloc_arm64(
         site_rva,
         image_base,
     } = input;
-    // Same width rule as the AMD64 path: ABSOLUTE touches nothing, SECTION
-    // takes two, ADDR64 eight, and every other implemented form four.
-    match rtype {
-        IMAGE_REL_ARM64_ABSOLUTE => {}
-        IMAGE_REL_ARM64_SECTION => check_field(file.len(), field, 2)?,
-        IMAGE_REL_ARM64_ADDR64 => check_field(file.len(), field, 8)?,
-        _ => check_field(file.len(), field, 4)?,
-    }
     match rtype {
         IMAGE_REL_ARM64_ABSOLUTE => {}
         IMAGE_REL_ARM64_ADDR32NB => {
-            let value = i128::from(read_i32(file, field)) + i128::from(target_rva);
-            write_checked_u32(file, field, value, "ARM64 ADDR32NB")?;
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le()) + i128::from(target_rva);
+            write_checked_u32(output, value, "ARM64 ADDR32NB")?;
         }
         IMAGE_REL_ARM64_ADDR32 => {
-            let value =
-                i128::from(read_i32(file, field)) + i128::from(target_rva) + i128::from(image_base);
-            write_checked_u32(file, field, value, "ARM64 ADDR32")?;
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le())
+                + i128::from(target_rva)
+                + i128::from(image_base);
+            write_checked_u32(output, value, "ARM64 ADDR32")?;
             base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
         }
         IMAGE_REL_ARM64_ADDR64 => {
-            let a = i64::from_le_bytes(file[field..field + 8].try_into().unwrap());
+            let mut output = output_field::<8>(file, field)?;
+            let a = output.read_signed_le();
             let v = a
                 .wrapping_add(target_rva as i64)
                 .wrapping_add(image_base as i64);
-            file[field..field + 8].copy_from_slice(&v.to_le_bytes());
+            output.write_signed_le(v);
             base_relocs.push((site_rva, IMAGE_REL_BASED_DIR64));
         }
         // ADRP: 21-bit page delta, encoded as immlo (bits 30:29) + immhi (23:5).
@@ -426,7 +421,7 @@ pub fn apply_reloc_arm64(
         }
         // ADD/SUB imm12 — the low 12 bits of the target, into bits 21:10.
         IMAGE_REL_ARM64_PAGEOFFSET_12A => {
-            apply_arm64_imm12(file, field, target_rva & 0xfff, 0);
+            apply_arm64_imm12(output_field::<4>(file, field)?, target_rva & 0xfff, 0);
         }
         // LDR/STR imm12 — low 12 bits scaled by the access size (bits 31:30).
         IMAGE_REL_ARM64_PAGEOFFSET_12L => {
@@ -438,8 +433,9 @@ pub fn apply_reloc_arm64(
                 .context("ARM64 BRANCH26 relocation offset exceeds i64")?;
             check_arm64_branch_offset(delta, 28, "BRANCH26")?;
             let imm = ((delta >> 2) & 0x3ff_ffff) as u32;
-            let orig = read_u32(file, field);
-            write_u32(file, field, (orig & !0x3ff_ffff) | imm);
+            let mut output = output_field::<4>(file, field)?;
+            let orig = output.read_le();
+            output.write_le((orig & !0x3ff_ffff) | imm);
         }
         // B.cond / CBZ: 19-bit offset into bits 23:5.
         IMAGE_REL_ARM64_BRANCH19 => {
@@ -447,8 +443,9 @@ pub fn apply_reloc_arm64(
                 .context("ARM64 BRANCH19 relocation offset exceeds i64")?;
             check_arm64_branch_offset(delta, 21, "BRANCH19")?;
             let imm = ((delta >> 2) & 0x7ffff) as u32;
-            let orig = read_u32(file, field);
-            write_u32(file, field, (orig & !(0x7ffff << 5)) | (imm << 5));
+            let mut output = output_field::<4>(file, field)?;
+            let orig = output.read_le();
+            output.write_le((orig & !(0x7ffff << 5)) | (imm << 5));
         }
         // TBZ/TBNZ: 14-bit offset into bits 18:5.
         IMAGE_REL_ARM64_BRANCH14 => {
@@ -456,39 +453,43 @@ pub fn apply_reloc_arm64(
                 .context("ARM64 BRANCH14 relocation offset exceeds i64")?;
             check_arm64_branch_offset(delta, 16, "BRANCH14")?;
             let imm = ((delta >> 2) & 0x3fff) as u32;
-            let orig = read_u32(file, field);
-            write_u32(file, field, (orig & !(0x3fff << 5)) | (imm << 5));
+            let mut output = output_field::<4>(file, field)?;
+            let orig = output.read_le();
+            output.write_le((orig & !(0x3fff << 5)) | (imm << 5));
         }
         IMAGE_REL_ARM64_REL32 => {
-            let value = i128::from(read_i32(file, field)) + i128::from(target_rva)
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(output.read_signed_le()) + i128::from(target_rva)
                 - i128::from(site_rva)
                 - 4;
-            write_checked_i32(file, field, value, "ARM64 REL32")?;
+            write_checked_i32(output, value, "ARM64 REL32")?;
         }
         IMAGE_REL_ARM64_SECREL => {
             let offset = target_section_offset
                 .context("ARM64 SECREL relocation targets a non-section symbol")?;
-            let value = i128::from(offset) + i128::from(read_i32(file, field));
-            write_checked_u32(file, field, value, "ARM64 SECREL")?;
+            let output = output_field::<4>(file, field)?;
+            let value = i128::from(offset) + i128::from(output.read_signed_le());
+            write_checked_u32(output, value, "ARM64 SECREL")?;
         }
         // ADD/ADDS immediate: bits 0:11 or 12:23 of the target's offset in
         // its output section are inserted into instruction bits 21:10.
         IMAGE_REL_ARM64_SECREL_LOW12A => {
             let offset = target_section_offset
                 .context("ARM64 split SECREL relocation targets a non-section symbol")?;
-            apply_arm64_imm12(file, field, offset & 0xfff, 0);
+            apply_arm64_imm12(output_field::<4>(file, field)?, offset & 0xfff, 0);
         }
         IMAGE_REL_ARM64_SECREL_HIGH12A => {
             let offset = target_section_offset
                 .context("ARM64 split SECREL relocation targets a non-section symbol")?;
-            let mut orig = read_u32(file, field);
+            let mut output = output_field::<4>(file, field)?;
+            let mut orig = output.read_le();
             let addend = ((orig >> 10) & 0xfff) as u64;
             let imm = (offset + addend) >> 12;
             if imm > 0xfff {
                 bail!("ARM64 SECREL_HIGH12A target exceeds 24-bit section offset");
             }
             orig &= !(0xfff << 10);
-            write_u32(file, field, orig | ((imm as u32) << 10));
+            output.write_le(orig | ((imm as u32) << 10));
         }
         // LDR/STR unsigned immediate: the low 12 bits of the section offset,
         // scaled by the access size encoded in instruction bits 31:30.
@@ -500,10 +501,11 @@ pub fn apply_reloc_arm64(
         IMAGE_REL_ARM64_SECTION => {
             let section = target_section_number
                 .context("ARM64 SECTION relocation targets a non-section symbol")?;
-            let addend = i16::from_le_bytes(file[field..field + 2].try_into().unwrap());
+            let mut output = output_field::<2>(file, field)?;
+            let addend = output.read_signed_le();
             let value = u16::try_from(i32::from(section) + i32::from(addend))
                 .context("ARM64 SECTION relocation value exceeds 16 bits")?;
-            file[field..field + 2].copy_from_slice(&value.to_le_bytes());
+            output.write_le(value);
         }
         other => {
             return Err(bald_error::unsupported(format!(

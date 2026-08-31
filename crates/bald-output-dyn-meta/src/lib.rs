@@ -74,13 +74,12 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             let bucket =
                 usize::try_from(elf_h % nbucket).context("ELF hash bucket index exceeds usize")?;
             let b = buckets + bucket * 4;
-            let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
+            let mut bucket = bald_output_field::Field::<4>::at(out, b)
+                .context("ELF hash bucket is outside its validated table")?;
+            let head = bucket.read_le();
+            let symbol = u32::try_from(i).context("ELF dynamic-symbol index exceeds u32")?;
+            bucket.write_le(symbol);
             write32(out, chains + i * 4, head);
-            write32(
-                out,
-                b,
-                u32::try_from(i).context("ELF dynamic-symbol index exceeds u32")?,
-            );
         }
     }
 

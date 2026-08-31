@@ -17,3 +17,4 @@ bald-macho-reloc = { path = "../bald-macho-reloc" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }
 bald-macho-unwind-write = { path = "../bald-macho-unwind-write" }
 bald-parallel-write = { path = "../bald-parallel-write" }
+bald-output-field = { path = "../bald-output-field" }

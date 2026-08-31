@@ -15,3 +15,4 @@ bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+bald-output-field = { path = "../bald-output-field" }

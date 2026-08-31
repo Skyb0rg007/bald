@@ -148,16 +148,22 @@ fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Res
 
     let offset = sections[descriptors].offset as usize;
     let size = sections[descriptors].size as usize;
+    let end = offset
+        .checked_add(size)
+        .filter(|&end| end <= output.len())
+        .context("Mach-O TLS descriptor section is outside the output")?;
+    let mut records = output[offset..end].chunks_exact_mut(24);
     // A tlv_descriptor is { thunk, key, offset }: three pointer-sized words.
-    for descriptor in (0..size).step_by(24) {
-        let field = offset + descriptor + 16;
-        if field + 8 > offset + size {
-            break;
-        }
-        let value = u64::from_le_bytes(output[field..field + 8].try_into().unwrap());
+    for record in &mut records {
+        let mut field = bald_output_field::Field::<8>::at(record, 16)
+            .context("truncated Mach-O TLS descriptor")?;
+        let value = field.read_le();
         if value >= tls_base && value < tls_end {
-            output[field..field + 8].copy_from_slice(&(value - tls_base).to_le_bytes());
+            field.write_le(value - tls_base);
         }
+    }
+    if !records.into_remainder().is_empty() {
+        bail!("Mach-O TLS descriptor section has a partial descriptor");
     }
     Ok(())
 }

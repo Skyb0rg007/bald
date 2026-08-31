@@ -17,12 +17,13 @@ use bald_macho::{
 };
 use bald_macho_core::{
     Arch, Def, Imports, MachoPlacements, OutSec, Placement, check_i32, is_tlvp_reloc, read_field,
-    read32, write_field, write32,
+    read32, write32,
 };
 use bald_macho_ids::{DylibOrdinal, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{addr_in_object, reloc_target, section_in_addr};
+use bald_output_field::{Field, LeField};
 
 /// Link-wide tables shared by every per-section relocation job.
 #[derive(Clone, Copy)]
@@ -33,6 +34,32 @@ pub struct RelocContext<'a> {
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub imports: &'a Imports,
+}
+
+fn relocation_field<'a>(
+    out: &'a mut [u8],
+    offset: usize,
+    width: usize,
+    object_name: &str,
+) -> Result<LeField<'a>> {
+    LeField::at(out, offset, width).with_context(|| {
+        format!(
+            "{object_name}: relocation field at {offset:#x} (+{width} bytes) is outside the output"
+        )
+    })
+}
+
+fn relocation_field32<'a>(
+    out: &'a mut [u8],
+    offset: usize,
+    object_name: &str,
+) -> Result<Field<'a, 4>> {
+    let output_len = out.len();
+    Field::at(out, offset).with_context(|| {
+        format!(
+            "{object_name}: relocation field at {offset:#x} (+4 bytes) is outside the {output_len:#x}-byte output"
+        )
+    })
 }
 
 #[repr(C)]
@@ -578,17 +605,15 @@ pub fn apply_relocs_arm64(
             // Ignoring it left every FDE pointing at some other address: only
             // 20 of 1406 pc_begin values in a Rust link landed on a function,
             // against 1406 of 1406 for ld64.
-            let addend = match r.field_width() {
-                8 => i64::from_le_bytes(out[field..field + 8].try_into().unwrap()),
-                4 => i32::from_le_bytes(out[field..field + 4].try_into().unwrap()) as i64,
-                w => bail!("{}: SUBTRACTOR width {w}", obj.name),
-            };
-            let value = to as i64 - from as i64 + addend + pending_addend;
-            match r.field_width() {
-                8 => out[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes()),
-                4 => out[field..field + 4].copy_from_slice(&(value as i32 as u32).to_le_bytes()),
+            let width = r.field_width();
+            match width {
+                4 | 8 => {}
                 w => bail!("{}: SUBTRACTOR width {w}", obj.name),
             }
+            let mut output = relocation_field(out, field, width, &obj.name)?;
+            let addend = output.read_signed();
+            let value = to as i64 - from as i64 + addend + pending_addend;
+            output.write_signed(value);
             pending_addend = 0;
             idx += 2;
             continue;
@@ -702,9 +727,10 @@ pub fn apply_relocs_arm64(
             // the field's LOW half only — the high half is the signing
             // scheme, which the chained record carries instead.
             ARM64_RELOC_AUTHENTICATED_POINTER => {
-                let f = read_field(out, field, 8);
+                let mut output = relocation_field(out, field, 8, &obj.name)?;
+                let f = output.read();
                 let (_, addend) = bald_macho_chained::decode_auth(f);
-                write_field(out, field, 8, s.wrapping_add(addend as u64));
+                output.write(s.wrapping_add(addend as u64));
             }
             ARM64_RELOC_UNSIGNED => {
                 // The addend is IMPLICIT — Mach-O keeps it in the field, not
@@ -735,7 +761,8 @@ pub fn apply_relocs_arm64(
                 } else {
                     section_in_addr(objects, oi, r)
                 };
-                let implicit = read_field(out, field, r.field_width()).wrapping_sub(baseline);
+                let mut output = relocation_field(out, field, r.field_width(), &obj.name)?;
+                let implicit = output.read().wrapping_sub(baseline);
                 // Same rule as above, for the addend UNSIGNED keeps in its
                 // field rather than in a companion relocation.
                 let mut v = s.wrapping_add(implicit);
@@ -750,7 +777,7 @@ pub fn apply_relocs_arm64(
                         v = a;
                     }
                 }
-                write_field(out, field, r.field_width(), v);
+                output.write(v);
             }
             ARM64_RELOC_BRANCH26 => {
                 let disp = s as i64 - p as i64;
@@ -758,8 +785,9 @@ pub fn apply_relocs_arm64(
                     bail!("{}: BRANCH26 out of range", obj.name);
                 }
                 let imm = ((disp >> 2) & 0x03ff_ffff) as u32;
-                let insn = read32(out, field) & 0xfc00_0000;
-                write32(out, field, insn | imm);
+                let mut output = relocation_field32(out, field, &obj.name)?;
+                let insn = output.read_le() & 0xfc00_0000;
+                output.write_le(insn | imm);
             }
             ARM64_RELOC_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGE21 => {
                 let page_s = s & !0xfff;
@@ -768,14 +796,16 @@ pub fn apply_relocs_arm64(
                 let imm = (disp >> 12) as u32;
                 let immlo = (imm & 3) << 29;
                 let immhi = ((imm >> 2) & 0x7ffff) << 5;
-                let insn = read32(out, field) & 0x9f00_001f;
-                write32(out, field, insn | immlo | immhi);
+                let mut output = relocation_field32(out, field, &obj.name)?;
+                let insn = output.read_le() & 0x9f00_001f;
+                output.write_le(insn | immlo | immhi);
             }
             ARM64_RELOC_PAGEOFF12
             | ARM64_RELOC_GOT_LOAD_PAGEOFF12
             | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => {
                 let off = (s & 0xfff) as u32;
-                let insn = read32(out, field);
+                let mut output = relocation_field32(out, field, &obj.name)?;
+                let insn = output.read_le();
                 // The imm12 of an unsigned-offset LDR/STR counts ACCESS UNITS,
                 // not bytes, so the byte offset has to be shifted down by the
                 // access size. An ADD immediate counts bytes and is left alone.
@@ -807,7 +837,7 @@ pub fn apply_relocs_arm64(
                     off
                 };
                 let insn = insn & !(0xfff << 10);
-                write32(out, field, insn | ((scaled & 0xfff) << 10));
+                output.write_le(insn | ((scaled & 0xfff) << 10));
             }
             ARM64_RELOC_POINTER_TO_GOT => {
                 // The value of the GOT slot itself: pc-relative 32-bit (used in
@@ -818,9 +848,9 @@ pub fn apply_relocs_arm64(
                     check_i32(v).map_err(|_| {
                         anyhow::anyhow!("{}: POINTER_TO_GOT out of range", obj.name)
                     })?;
-                    write32(out, field, v as u32);
+                    relocation_field32(out, field, &obj.name)?.write_le(v as u32);
                 } else {
-                    write_field(out, field, 8, s);
+                    relocation_field(out, field, 8, &obj.name)?.write(s);
                 }
             }
             other => {
@@ -870,9 +900,10 @@ pub fn apply_relocs_x86_64(
             let from = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
             let to = reloc_target(out_secs, placements, objects, object_names, globals, oi, r2)?;
             let w = r.field_width();
-            let addend = read_field(out, field, w) as i64;
+            let mut output = relocation_field(out, field, w, &obj.name)?;
+            let addend = output.read_signed();
             let value = to as i64 - from as i64 + addend;
-            write_field(out, field, w, value as u64);
+            output.write_signed(value);
             idx += 2;
             continue;
         }
@@ -923,13 +954,14 @@ pub fn apply_relocs_x86_64(
             X86_64_RELOC_UNSIGNED => {
                 let w = r.field_width();
                 let s = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
+                let mut output = relocation_field(out, field, w, &obj.name)?;
                 // Non-extern fields hold the target's in-object address; rebase.
                 let implicit = if r.is_extern() {
-                    read_field(out, field, w) // extern: addend is in the field
+                    output.read() // extern: addend is in the field
                 } else {
-                    read_field(out, field, w).wrapping_sub(section_in_addr(objects, oi, r))
+                    output.read().wrapping_sub(section_in_addr(objects, oi, r))
                 };
-                write_field(out, field, w, s.wrapping_add(implicit));
+                output.write(s.wrapping_add(implicit));
             }
             X86_64_RELOC_BRANCH
             | X86_64_RELOC_SIGNED
@@ -948,7 +980,8 @@ pub fn apply_relocs_x86_64(
                     X86_64_RELOC_SIGNED_4 => 4,
                     _ => 0,
                 };
-                let addend = read32(out, field) as i32 as i64;
+                let mut output = relocation_field32(out, field, &obj.name)?;
+                let addend = i64::from(output.read_signed_le());
                 let next_pc_out = out_addr as i64 + r.r_address as i64 + 4 + extra;
                 let value = if let Some(t) = import_target {
                     t as i64 + addend - next_pc_out
@@ -971,7 +1004,7 @@ pub fn apply_relocs_x86_64(
                 check_i32(value).map_err(|_| {
                     anyhow::anyhow!("{}: x86-64 pc-relative relocation out of range", obj.name)
                 })?;
-                write32(out, field, value as u32);
+                output.write_le(value as u32);
             }
             other => {
                 return Err(bald_error::unsupported(format!(
@@ -1013,5 +1046,14 @@ mod tests {
         let store_w0_x8 = 0xb900_0100;
         let folded = fold_pageoff_into_memory(store_w0_x8, 0x1_0000_0004, false).unwrap();
         assert_eq!((folded >> 10) & 0xfff, 1);
+    }
+
+    #[test]
+    fn relocation_fields_reject_truncated_output() {
+        let mut output = [0u8; 7];
+        let error = relocation_field(&mut output, 2, 8, "sample.o")
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("outside the output"), "{error}");
     }
 }

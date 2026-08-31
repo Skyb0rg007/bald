@@ -6,6 +6,7 @@ use bald_coff::{
     IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32NB,
     IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL,
 };
+use bald_output_field::Field;
 use bald_pe_pdb as pdb;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -14,6 +15,16 @@ use std::ops::Range;
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
     bald_arithmetic::checked_range(start, width)
         .with_context(|| format!("{what} range overflows usize"))
+}
+
+fn relocation_field<'a, const N: usize>(
+    debug: &'a mut [u8],
+    at: usize,
+    object_name: &str,
+    name: &str,
+) -> Result<Field<'a, N>> {
+    Field::at(debug, at)
+        .with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
 }
 
 pub fn collect_pdb_modules(
@@ -211,39 +222,27 @@ fn relocate_debug_section(
         match (object.header.machine, reloc.rtype) {
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECREL)
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECREL) => {
-                let field = debug
-                    .get_mut(checked_range(at, 4, "debug SECREL field")?)
-                    .with_context(|| {
-                        format!("{}: debug SECREL field is out of bounds", object.name)
-                    })?;
-                let addend = i32::from_le_bytes(field.try_into().unwrap());
+                let mut field = relocation_field::<4>(debug, at, &object.name, "SECREL")?;
+                let addend = field.read_signed_le();
                 let value = u32::try_from(i128::from(section_offset) + i128::from(addend))
                     .context("debug SECREL relocation value exceeds 32 bits")?;
-                field.copy_from_slice(&value.to_le_bytes());
+                field.write_le(value);
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECTION)
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECTION) => {
-                let field = debug
-                    .get_mut(checked_range(at, 2, "debug SECTION field")?)
-                    .with_context(|| {
-                        format!("{}: debug SECTION field is out of bounds", object.name)
-                    })?;
-                let addend = i16::from_le_bytes(field.try_into().unwrap());
+                let mut field = relocation_field::<2>(debug, at, &object.name, "SECTION")?;
+                let addend = field.read_signed_le();
                 let value = u16::try_from(i32::from(section_number) + i32::from(addend))
                     .context("debug SECTION relocation value exceeds 16 bits")?;
-                field.copy_from_slice(&value.to_le_bytes());
+                field.write_le(value);
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB)
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB) => {
-                let field = debug
-                    .get_mut(checked_range(at, 4, "debug ADDR32NB field")?)
-                    .with_context(|| {
-                        format!("{}: debug ADDR32NB field is out of bounds", object.name)
-                    })?;
-                let addend = i32::from_le_bytes(field.try_into().unwrap());
+                let mut field = relocation_field::<4>(debug, at, &object.name, "ADDR32NB")?;
+                let addend = field.read_signed_le();
                 let value = u32::try_from(i128::from(target.rva) + i128::from(addend))
                     .context("debug ADDR32NB relocation value exceeds 32 bits")?;
-                field.copy_from_slice(&value.to_le_bytes());
+                field.write_le(value);
             }
             _ => {}
         }

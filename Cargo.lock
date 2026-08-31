@@ -1867,6 +1867,7 @@ dependencies = [
  "bald-macho-link-util",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-output-field",
  "rustc-hash",
 ]
 
@@ -1905,6 +1906,7 @@ dependencies = [
  "bald-macho-reloc",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
+ "bald-output-field",
  "bald-parallel-write",
  "rayon",
  "rustc-hash",
@@ -2134,6 +2136,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-output-field",
  "rustc-hash",
 ]
 
@@ -2459,6 +2462,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-util",
+ "bald-output-field",
  "bytemuck",
 ]
 
@@ -2479,6 +2483,10 @@ dependencies = [
  "bytemuck",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-output-field"
+version = "0.1.0"
 
 [[package]]
 name = "bald-output-gdb-index"
@@ -2710,6 +2718,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-binary-read",
  "bald-coff",
+ "bald-output-field",
  "bald-pe-pdb",
  "bald-pe-write-plan",
  "rustc-hash",
@@ -2783,6 +2792,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-error",
+ "bald-output-field",
  "bald-pe-write-plan",
  "rustc-hash",
 ]

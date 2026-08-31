@@ -2,7 +2,7 @@
 
 use std::collections::hash_map::Entry;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, SegOut, matches_symbol_pattern};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
@@ -482,7 +482,11 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
     for rebase in rebases {
         let (segment_vmaddr, segment_fileoff) = segment_address(rebase.seg);
         let file_offset = (segment_fileoff + rebase.seg_off) as usize;
-        let target = u64::from_le_bytes(output[file_offset..file_offset + 8].try_into().unwrap());
+        let target = bald_output_field::Field::<8>::at(output, file_offset)
+            .with_context(|| {
+                format!("Mach-O rebase field at {file_offset:#x} is outside the output")
+            })?
+            .read_le();
         fixups.push(Fixup {
             offset: segment_vmaddr + rebase.seg_off - base,
             kind: FixupKind::Rebase {
