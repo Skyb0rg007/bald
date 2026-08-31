@@ -96,6 +96,9 @@ fn run() -> std::result::Result<(), CliFailure> {
         Err(error) => return Err(error.into()),
     };
     let worker_environment = bald_env::workers();
+    if worker_environment.invalid() {
+        return Err(invalid_worker_count());
+    }
     let route_config = route::Config::new(bald_env::route());
     // --verbose: the banner first, then every open the link attempts.
     if parsed.elf.verbose {
@@ -332,20 +335,20 @@ fn run() -> std::result::Result<(), CliFailure> {
     let fixed_macho_pool = input_format == InputFormat::Macho
         && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
             || pool::threads(worker_environment, parsed.common.threads) <= 4);
-    let allow_archive_rescue =
+    let allow_automatic_route =
         elf_input && pool::allows_automatic_route(worker_environment, parsed.common.threads);
     let input_estimate = if defer_pool || fixed_macho_pool {
         None
     } else {
         Some(bald_elf_estimate::input_bytes_estimate(
             &parsed.common.inputs,
-            allow_archive_rescue,
+            allow_automatic_route,
         ))
     };
     let automatic_route = input_estimate.and_then(|estimate| {
         elf_input
             .then(|| {
-                (!estimate.small_dynamic_link)
+                (allow_automatic_route && !estimate.small_dynamic_link)
                     .then(|| {
                         pool::automatic_route(
                             worker_environment,
@@ -523,6 +526,15 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
     }
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn invalid_worker_count() -> CliFailure {
+    CliFailure::new(bald_error::message(
+        ErrorKind::InvalidInvocation,
+        "invalid RAYON_NUM_THREADS: expected a positive integer",
+    ))
 }
 
 #[expect(

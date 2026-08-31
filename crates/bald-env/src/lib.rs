@@ -58,6 +58,10 @@ impl WorkerConfig {
     pub fn configured(self) -> bool {
         self.configured
     }
+
+    pub fn invalid(self) -> bool {
+        self.configured && self.threads.is_none()
+    }
 }
 
 pub fn workers() -> WorkerConfig {
@@ -65,9 +69,7 @@ pub fn workers() -> WorkerConfig {
 }
 
 fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
-    // Match Rayon's own contract: invalid, non-Unicode, and zero values mean
-    // "use the default". Crucially, they also leave Bald's automatic routing
-    // enabled instead of pretending an unusable explicit width was supplied.
+    let configured = raw.is_some();
     let threads = raw
         .as_deref()
         .and_then(OsStr::to_str)
@@ -75,7 +77,7 @@ fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
         .filter(|&threads| threads > 0);
     WorkerConfig {
         threads,
-        configured: threads.is_some(),
+        configured,
     }
 }
 
@@ -130,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_valid_positive_worker_count_is_explicit() {
+    fn worker_count_requires_a_valid_positive_integer() {
         assert_eq!(worker_config_value(None), WorkerConfig::default());
         assert_eq!(
             worker_config_value(Some(OsString::from("12"))),
@@ -140,11 +142,16 @@ mod tests {
             }
         );
         for invalid in ["", "not-a-number", "0", "-4"] {
-            assert_eq!(
-                worker_config_value(Some(OsString::from(invalid))),
-                WorkerConfig::default(),
-                "{invalid:?} must not disable automatic routing"
-            );
+            assert!(worker_config_value(Some(OsString::from(invalid))).invalid());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_worker_count_is_rejected() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let value = OsString::from_vec(vec![0xff]);
+        assert!(worker_config_value(Some(value)).invalid());
     }
 }

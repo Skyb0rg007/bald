@@ -72,6 +72,17 @@ fn cli_errors_expose_stable_categories() {
 
     let malformed = t.path("malformed.o");
     std::fs::write(&malformed, b"not an object").unwrap();
+    let invalid_workers = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .arg("--no-fork")
+        .arg(&malformed)
+        .arg("-o")
+        .arg(&output)
+        .env("RAYON_NUM_THREADS", "not-a-number")
+        .output()
+        .unwrap();
+    category(&invalid_workers, "invalid-invocation");
+    assert!(String::from_utf8_lossy(&invalid_workers.stderr).contains("RAYON_NUM_THREADS"));
+
     category(
         &run(&[
             malformed.as_os_str(),

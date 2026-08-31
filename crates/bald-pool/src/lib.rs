@@ -76,7 +76,7 @@ pub fn explicit_wide_route(
     inputs: usize,
     bytes: Option<u64>,
 ) -> Option<AutomaticRoute> {
-    let requested_workers = requested.or_else(|| environment.threads().filter(|&value| value > 0));
+    let requested_workers = requested.or_else(|| environment.threads());
     PRODUCTION.explicit_wide_route(
         requested_workers,
         Workload {
@@ -160,7 +160,7 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
     if let Some(n) = requested {
         return n.max(1);
     }
-    if let Some(n) = environment.threads().filter(|&n| n > 0) {
+    if let Some(n) = environment.threads() {
         return n;
     }
     automatic_threads(TopologySnapshot::current())
