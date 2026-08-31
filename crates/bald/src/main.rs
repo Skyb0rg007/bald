@@ -3,7 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::{InputFormat, detect as detect_input_format};
+use bald_input_format::{Detection, InputFormat, detect as detect_input_format};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
@@ -273,7 +273,49 @@ fn run() -> std::result::Result<(), CliFailure> {
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
-    let input_format = detect_input_format(&parsed.common.inputs, &parsed.pe.definitions);
+    let input_format = match detect_input_format(&parsed.common.inputs, &parsed.pe.definitions) {
+        Detection::Recognized(format) => format,
+        // Plain text can be a GNU linker script. The ELF input layer owns
+        // that content-level decision, so weak/unknown evidence retains the
+        // established ELF fallback.
+        Detection::Unknown { .. } => InputFormat::Elf,
+        Detection::Unreadable(error) => {
+            // Backend-only options have a stable diagnostic even when no
+            // input header is available to select a backend. Preserve that
+            // argument contract before reporting the independent I/O error.
+            if uses_pe_only_options(&parsed) {
+                return Err(CliFailure::categorized(
+                    ErrorKind::UnsupportedFeature,
+                    pe_only_options_error(),
+                    1,
+                ));
+            }
+            let (path, source) = error.into_parts();
+            let source = anyhow::Error::new(source).context(format!(
+                "cannot read input {} while detecting its format",
+                path.display()
+            ));
+            return Err(CliFailure::categorized(ErrorKind::Environment, source, 1));
+        }
+        Detection::AmbiguousBitcode { path } => {
+            if parsed.macho.lto_library.is_some() || parsed.macho.arch.is_some() {
+                InputFormat::Macho
+            } else if !parsed.pe.definitions.is_empty() {
+                InputFormat::Coff
+            } else if parsed.elf.plugin.is_some() {
+                InputFormat::Elf
+            } else {
+                return Err(CliFailure::categorized(
+                    ErrorKind::InvalidInvocation,
+                    anyhow::anyhow!(
+                        "cannot infer the target object format of raw LLVM bitcode {}; pass the target backend's plugin or architecture option",
+                        path.display()
+                    ),
+                    1,
+                ));
+            }
+        }
+    };
     let elf_input = input_format == InputFormat::Elf;
     let layout_tuning = if elf_input {
         let environment = bald_env::layout();
@@ -659,17 +701,8 @@ fn link<'arg: 'link, 'link>(
         }
         InputFormat::Elf => {}
     }
-    if args.pe.pdb.is_some()
-        || args.pe.out_implib.is_some()
-        || args.pe.output_def.is_some()
-        || args.pe.export_all_symbols
-        || !args.pe.exports.is_empty()
-        || !args.pe.definitions.is_empty()
-    {
-        return Err(bald_error::message(
-            ErrorKind::UnsupportedFeature,
-            "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",
-        ));
+    if uses_pe_only_options(args) {
+        return Err(pe_only_options_error());
     }
     bald_elf_driver::link(
         input_context,
@@ -679,6 +712,22 @@ fn link<'arg: 'link, 'link>(
         timer,
         execution,
         cache_commit,
+    )
+}
+
+fn uses_pe_only_options(args: &Args<'_>) -> bool {
+    args.pe.pdb.is_some()
+        || args.pe.out_implib.is_some()
+        || args.pe.output_def.is_some()
+        || args.pe.export_all_symbols
+        || !args.pe.exports.is_empty()
+        || !args.pe.definitions.is_empty()
+}
+
+fn pe_only_options_error() -> bald_error::Error {
+    bald_error::message(
+        ErrorKind::UnsupportedFeature,
+        "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",
     )
 }
 

@@ -7,6 +7,7 @@ use bald_input_archive as archive;
 #[cfg(test)]
 use bald_macho as macho;
 use bald_macho_input as macho_input;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
@@ -15,45 +16,86 @@ pub enum InputFormat {
     Coff,
 }
 
-/// Recognize an object format from a small header. `None` means that the
-/// bytes do not identify a supported object format; callers decide whether
-/// that is an archive envelope or the ELF/default path.
-fn recognized_input_format(data: &[u8]) -> Option<InputFormat> {
+/// Evidence gathered while choosing a linker backend.
+///
+/// Detection deliberately does not turn weak evidence into a backend choice:
+/// a caller may use [`Detection::Unknown`] for the ELF/linker-script fallback,
+/// while an ambiguous raw-bitcode input needs an explicit target hint.
+#[cfg_attr(test, derive(Debug))]
+pub enum Detection<'input> {
+    Recognized(InputFormat),
+    Unknown { path: Option<&'input Path> },
+    Unreadable(UnreadableInput<'input>),
+    AmbiguousBitcode { path: &'input Path },
+}
+
+/// A direct input whose header could not be read during backend detection.
+#[cfg_attr(test, derive(Debug))]
+pub struct UnreadableInput<'input> {
+    path: &'input Path,
+    source: std::io::Error,
+}
+
+impl<'input> UnreadableInput<'input> {
+    pub fn path(&self) -> &Path {
+        self.path
+    }
+
+    pub fn into_parts(self) -> (&'input Path, std::io::Error) {
+        (self.path, self.source)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeaderEvidence {
+    Recognized(InputFormat),
+    Bitcode,
+    Unknown,
+}
+
+/// Classify the evidence in one small object header without applying a
+/// backend fallback.
+fn header_evidence(data: &[u8]) -> HeaderEvidence {
     if macho_input::is_macho(data) || bald_macho_fat::is_fat(data) {
-        Some(InputFormat::Macho)
+        HeaderEvidence::Recognized(InputFormat::Macho)
     } else if coff::is_coff(data) {
-        Some(InputFormat::Coff)
+        HeaderEvidence::Recognized(InputFormat::Coff)
     } else if data.starts_with(&bald_elf::ELF_MAGIC) {
-        Some(InputFormat::Elf)
+        HeaderEvidence::Recognized(InputFormat::Elf)
     } else if bald_macho_lto::is_bitcode(data) {
-        // Pure LLVM bitcode carries no container format. Preserve the old
-        // host-based routing rule until target triples are decoded here.
-        Some(if cfg!(target_os = "macos") {
-            InputFormat::Macho
-        } else {
-            InputFormat::Elf
-        })
+        // Raw LLVM bitcode is format-neutral. The command normally carries a
+        // backend-specific plugin/LTO option, but the host OS is not evidence
+        // of the module's target.
+        HeaderEvidence::Bitcode
     } else {
-        None
+        HeaderEvidence::Unknown
     }
 }
 
 /// An ar envelope is format-neutral. Inspect members only when every concrete
 /// command-line input was an archive, so ordinary links pay only one tiny
-/// header read. The data is retained because thin-archive parsing and member
-/// names use the linker's process-lifetime borrowing model.
-fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
-    let data = std::fs::read(path).ok()?;
+/// header read. Local storage keeps the archive bytes alive while the parser's
+/// borrowed member views are inspected.
+fn archive_input_format(path: &Path) -> Detection<'_> {
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(source) => {
+            return Detection::Unreadable(UnreadableInput { path, source });
+        }
+    };
     let thin = data.starts_with(archive::THIN_MAGIC);
     let storage = bald_input_storage::LinkStorage::new();
     let archive_path = storage.retain(path.display().to_string());
     let data = storage.retain(data);
     let input_context =
         bald_input_load::InputContext::new(&storage, Default::default(), false, false, None);
+    let mut saw_bitcode = false;
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
-            if let Some(format) = recognized_input_format(member.data) {
-                return Some(format);
+            match header_evidence(member.data) {
+                HeaderEvidence::Recognized(format) => return Detection::Recognized(format),
+                HeaderEvidence::Bitcode => saw_bitcode = true,
+                HeaderEvidence::Unknown => {}
             }
         }
     }
@@ -67,62 +109,97 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
             .iter()
             .any(|(_, member)| matches!(member, coff_archive::Member::Import(_)))
     {
-        return Some(InputFormat::Coff);
+        return Detection::Recognized(InputFormat::Coff);
     }
-    None
+    if saw_bitcode {
+        Detection::AmbiguousBitcode { path }
+    } else {
+        Detection::Unknown { path: Some(path) }
+    }
 }
 
-fn is_module_definition_path(path: &std::path::Path) -> bool {
+fn is_module_definition_path(path: &Path) -> bool {
     path.extension()
         .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|extension| extension.eq_ignore_ascii_case("def"))
 }
 
-pub fn is_module_definition_input(
-    definitions: &[std::path::PathBuf],
-    path: &std::path::Path,
-) -> bool {
+pub fn is_module_definition_input(definitions: &[PathBuf], path: &Path) -> bool {
     is_module_definition_path(path) || definitions.iter().any(|definition| definition == path)
 }
 
 /// Determine the backend once. Archives are skipped while looking for an
 /// ordinary object because the same `!<arch>` magic is used by every format;
 /// only an archive-only invocation needs the member fallback above.
-pub fn detect(inputs: &[Input], pe_definitions: &[std::path::PathBuf]) -> InputFormat {
-    let mut first_archive: Option<std::path::PathBuf> = None;
+pub fn detect<'input>(
+    inputs: &'input [Input<'_>],
+    pe_definitions: &[PathBuf],
+) -> Detection<'input> {
+    let mut first_archive: Option<&Path> = None;
+    let mut first_unknown: Option<&Path> = None;
+    let mut first_bitcode: Option<&Path> = None;
     let mut saw_module_definition = false;
     for input in inputs {
         let path = match &input.kind {
-            InputKind::Framework(_) => return InputFormat::Macho,
+            InputKind::Framework(_) => return Detection::Recognized(InputFormat::Macho),
             InputKind::Lib(_) => continue,
-            InputKind::File(path) => std::path::Path::new(path.as_ref()),
+            InputKind::File(path) => Path::new(path.as_ref()),
         };
         if is_module_definition_input(pe_definitions, path) {
             saw_module_definition = true;
             continue;
         }
-        let Ok(mut file) = std::fs::File::open(path) else {
-            continue;
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(source) => {
+                return Detection::Unreadable(UnreadableInput { path, source });
+            }
         };
         use std::io::Read;
         // COFF needs 20 bytes; Mach-O, fat, ELF, bitcode and ar need at most
         // eight. One read replaces the old Mach-O and COFF reads.
         let mut header = [0u8; 20];
-        let Ok(n) = file.read(&mut header) else {
-            continue;
+        let n = match file.read(&mut header) {
+            Ok(n) => n,
+            Err(source) => {
+                return Detection::Unreadable(UnreadableInput { path, source });
+            }
         };
         let header = &header[..n];
         if header.starts_with(archive::ARCHIVE_MAGIC) || header.starts_with(archive::THIN_MAGIC) {
-            first_archive.get_or_insert_with(|| path.to_path_buf());
+            first_archive.get_or_insert(path);
             continue;
         }
-        return recognized_input_format(header).unwrap_or(InputFormat::Elf);
+        match header_evidence(header) {
+            HeaderEvidence::Recognized(format) => return Detection::Recognized(format),
+            HeaderEvidence::Bitcode => {
+                first_bitcode.get_or_insert(path);
+            }
+            HeaderEvidence::Unknown => {
+                first_unknown.get_or_insert(path);
+            }
+        }
     }
-    first_archive
-        .as_deref()
-        .and_then(archive_input_format)
-        .or_else(|| saw_module_definition.then_some(InputFormat::Coff))
-        .unwrap_or(InputFormat::Elf)
+    if let Some(path) = first_archive {
+        match archive_input_format(path) {
+            Detection::Unknown { .. } => {
+                first_unknown.get_or_insert(path);
+            }
+            Detection::AmbiguousBitcode { path } => {
+                first_bitcode.get_or_insert(path);
+            }
+            conclusive => return conclusive,
+        };
+    }
+    if saw_module_definition {
+        Detection::Recognized(InputFormat::Coff)
+    } else if let Some(path) = first_bitcode {
+        Detection::AmbiguousBitcode { path }
+    } else {
+        Detection::Unknown {
+            path: first_unknown,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -148,7 +225,10 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        archive_input_format(&path).unwrap()
+        match archive_input_format(&path) {
+            Detection::Recognized(format) => format,
+            other => panic!("expected recognized archive, got {other:?}"),
+        }
     }
 
     #[test]
@@ -156,18 +236,19 @@ mod input_format_tests {
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         assert_eq!(
-            recognized_input_format(&bald_elf::ELF_MAGIC),
-            Some(InputFormat::Elf)
+            header_evidence(&bald_elf::ELF_MAGIC),
+            HeaderEvidence::Recognized(InputFormat::Elf)
         );
         assert_eq!(
-            recognized_input_format(&macho::MH_MAGIC_64.to_le_bytes()),
-            Some(InputFormat::Macho)
+            header_evidence(&macho::MH_MAGIC_64.to_le_bytes()),
+            HeaderEvidence::Recognized(InputFormat::Macho)
         );
         assert_eq!(
-            recognized_input_format(&coff_header),
-            Some(InputFormat::Coff)
+            header_evidence(&coff_header),
+            HeaderEvidence::Recognized(InputFormat::Coff)
         );
-        assert_eq!(recognized_input_format(b"not an object"), None);
+        assert_eq!(header_evidence(b"not an object"), HeaderEvidence::Unknown);
+        assert_eq!(header_evidence(b"BC\xc0\xde"), HeaderEvidence::Bitcode);
     }
 
     #[test]
@@ -205,10 +286,10 @@ mod input_format_tests {
         else {
             unreachable!()
         };
-        assert_eq!(
+        assert!(matches!(
             detect(&args.common.inputs, &args.pe.definitions,),
-            InputFormat::Coff
-        );
+            Detection::Recognized(InputFormat::Coff)
+        ));
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
@@ -220,9 +301,51 @@ mod input_format_tests {
         else {
             unreachable!()
         };
-        assert_eq!(
+        assert!(matches!(
             detect(&args.common.inputs, &args.pe.definitions,),
-            InputFormat::Coff
-        );
+            Detection::Recognized(InputFormat::Coff)
+        ));
+    }
+
+    #[test]
+    fn reports_unknown_unreadable_and_ambiguous_inputs_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let unknown = dir.path().join("script.ld");
+        std::fs::write(&unknown, "SECTIONS {}\n").unwrap();
+        let unknown_arg = unknown.display().to_string();
+        let std::ops::ControlFlow::Continue(args) =
+            bald_args::parse([unknown_arg.as_str()].into_iter()).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(matches!(
+            detect(&args.common.inputs, &[]),
+            Detection::Unknown { path: Some(path) } if path == unknown
+        ));
+
+        let bitcode = dir.path().join("input.bc");
+        std::fs::write(&bitcode, b"BC\xc0\xde").unwrap();
+        let bitcode_arg = bitcode.display().to_string();
+        let std::ops::ControlFlow::Continue(args) =
+            bald_args::parse([bitcode_arg.as_str()].into_iter()).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(matches!(
+            detect(&args.common.inputs, &[]),
+            Detection::AmbiguousBitcode { path } if path == bitcode
+        ));
+
+        let missing = dir.path().join("missing.o");
+        let missing_arg = missing.display().to_string();
+        let std::ops::ControlFlow::Continue(args) =
+            bald_args::parse([missing_arg.as_str()].into_iter()).unwrap()
+        else {
+            unreachable!()
+        };
+        assert!(matches!(
+            detect(&args.common.inputs, &[]),
+            Detection::Unreadable(error) if error.path() == missing
+        ));
     }
 }
