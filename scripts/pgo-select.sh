@@ -26,6 +26,12 @@
 # when nothing beats it, which is the outcome to expect when the committed
 # profile came from a good draw. The scoring is the worst row each candidate
 # produces, because the gate's ceiling is a per-row rule.
+#
+# Across same-toolchain source edits, unchanged functions keep the incumbent's
+# counters when both their normalized Rust symbol and LLVM control-flow hash
+# still match. Changed functions always use fresh counters. This prevents an
+# unrelated edit from randomly re-laying out established hot loops while still
+# making stale records structurally ineligible.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -38,21 +44,33 @@ CORPUS='scripts/pgo-corpus.sh "$PWD/target-pgo/release/bald"'
 WORK=$(mktemp -d)
 INCUMBENT="$WORK/incumbent.profdata"
 INCUMBENT_KEY="$WORK/incumbent.source-key"
+INCUMBENT_TOOLCHAIN="$WORK/incumbent.toolchain-key"
 cp pgo/bald.profdata "$INCUMBENT"
 cp pgo/bald.source-key "$INCUMBENT_KEY"
+[ ! -f pgo/bald.toolchain-key ] || cp pgo/bald.toolchain-key "$INCUMBENT_TOOLCHAIN"
 CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
+CURRENT_TOOLCHAIN_KEY=$(./scripts/pgo-source-key.py --toolchain)
 INCUMBENT_FRESH=0
 [ "$(cat "$INCUMBENT_KEY")" = "$CURRENT_SOURCE_KEY" ] && INCUMBENT_FRESH=1
+INCUMBENT_TOOLCHAIN_FRESH=0
+[ ! -f "$INCUMBENT_TOOLCHAIN" ] \
+    || [ "$(cat "$INCUMBENT_TOOLCHAIN")" != "$CURRENT_TOOLCHAIN_KEY" ] \
+    || INCUMBENT_TOOLCHAIN_FRESH=1
 
 install_profile() {
     cp "$1" pgo/bald.profdata
     cp "$2" pgo/bald.source-key
+    if [ -n "${3:-}" ] && [ -f "$3" ]; then
+        cp "$3" pgo/bald.toolchain-key
+    else
+        rm -f pgo/bald.toolchain-key
+    fi
 }
 
 SUCCESS=0
 cleanup() {
     if [ "$SUCCESS" != 1 ]; then
-        install_profile "$INCUMBENT" "$INCUMBENT_KEY"
+        install_profile "$INCUMBENT" "$INCUMBENT_KEY" "$INCUMBENT_TOOLCHAIN"
     fi
     rm -rf "$WORK"
 }
@@ -97,12 +115,24 @@ echo "worst row ${INCUMBENT_SCORE}%"
 BEST=""
 BEST_PROFILE=""
 BEST_KEY=""
+BEST_TOOLCHAIN=""
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
-    install_profile "$INCUMBENT" "$INCUMBENT_KEY"
+    install_profile "$INCUMBENT" "$INCUMBENT_KEY" "$INCUMBENT_TOOLCHAIN"
     ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
+    if [ "$INCUMBENT_FRESH" != 1 ] && [ "$INCUMBENT_TOOLCHAIN_FRESH" = 1 ]; then
+        # A source edit changes Rust crate disambiguators even for functions
+        # whose control flow is byte-for-byte unchanged. Throwing away their
+        # counters made retraining randomly perturb established hot loops.
+        # Keep an old record only when its normalized symbol and LLVM function
+        # hash both match; changed functions retain this run's fresh counters.
+        ./scripts/pgo_retain_unchanged.py \
+            "$INCUMBENT" pgo/bald.profdata "$WORK/retained-$i.profdata"
+        cp "$WORK/retained-$i.profdata" pgo/bald.profdata
+    fi
     cp pgo/bald.profdata "$WORK/candidate-$i.profdata"
     cp pgo/bald.source-key "$WORK/candidate-$i.source-key"
+    cp pgo/bald.toolchain-key "$WORK/candidate-$i.toolchain-key"
     printf 'candidate %s  ' "$i"
     THIS=$(score)
     echo "worst row ${THIS}%"
@@ -111,6 +141,7 @@ while [ "$i" -le "$CANDIDATES" ]; do
         BEST=$THIS
         BEST_PROFILE="$WORK/candidate-$i.profdata"
         BEST_KEY="$WORK/candidate-$i.source-key"
+        BEST_TOOLCHAIN="$WORK/candidate-$i.toolchain-key"
     fi
     i=$((i + 1))
 done
@@ -123,9 +154,10 @@ if [ "$INCUMBENT_FRESH" = 1 ] \
     BEST=$INCUMBENT_SCORE
     BEST_PROFILE=$INCUMBENT
     BEST_KEY=$INCUMBENT_KEY
+    BEST_TOOLCHAIN=$INCUMBENT_TOOLCHAIN
 fi
 
-install_profile "$BEST_PROFILE" "$BEST_KEY"
+install_profile "$BEST_PROFILE" "$BEST_KEY" "$BEST_TOOLCHAIN"
 ./scripts/build-pgo.sh >/dev/null 2>&1
 case "$BEST_PROFILE" in
     "$INCUMBENT") echo "kept the incumbent profile (worst row ${BEST}%)" ;;

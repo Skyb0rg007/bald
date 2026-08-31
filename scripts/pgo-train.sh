@@ -23,6 +23,7 @@ if [ "$#" -eq 0 ]; then
 fi
 cd "$(dirname "$0")/.."
 SOURCE_KEY_BEFORE=$(./scripts/pgo-source-key.py)
+TOOLCHAIN_KEY=$(./scripts/pgo-source-key.py --toolchain)
 PGO_TMPROOT=${BALD_PGO_TMPDIR:-}
 if [ -z "$PGO_TMPROOT" ]; then
     # Instrumented links retain one raw profile per forked process until the
@@ -40,10 +41,12 @@ fi
 PROF=$(mktemp -d "$PGO_TMPROOT/bald-pgo-prof.XXXXXX")
 PROFILE_STAGE=""
 KEY_STAGE=""
+TOOLCHAIN_STAGE=""
 cleanup() {
     rm -rf "$PROF"
     [ -z "$PROFILE_STAGE" ] || rm -f "$PROFILE_STAGE"
     [ -z "$KEY_STAGE" ] || rm -f "$KEY_STAGE"
+    [ -z "$TOOLCHAIN_STAGE" ] || rm -f "$TOOLCHAIN_STAGE"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -81,15 +84,20 @@ fi
 
 PROFILE_STAGE="pgo/.bald.profdata.$$.tmp"
 KEY_STAGE="pgo/.bald.source-key.$$.tmp"
+TOOLCHAIN_STAGE="pgo/.bald.toolchain-key.$$.tmp"
 cp "$PROF/bald.profdata" "$PROFILE_STAGE"
 printf '%s\n' "$SOURCE_KEY_AFTER" > "$KEY_STAGE"
+printf '%s\n' "$TOOLCHAIN_KEY" > "$TOOLCHAIN_STAGE"
 # Profile first is the safe ordering: a concurrent build seeing the previous
 # key either rejects the new profile or knows both profiles match the source.
 mv "$PROFILE_STAGE" pgo/bald.profdata
 PROFILE_STAGE=""
 mv "$KEY_STAGE" pgo/bald.source-key
 KEY_STAGE=""
+mv "$TOOLCHAIN_STAGE" pgo/bald.toolchain-key
+TOOLCHAIN_STAGE=""
 cleanup
 trap - EXIT HUP INT TERM
 echo "wrote pgo/bald.profdata"
 echo "source $SOURCE_KEY_AFTER"
+echo "toolchain $TOOLCHAIN_KEY"

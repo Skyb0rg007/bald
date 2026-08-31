@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 SCHEMA = b"bald.pgo-source-key.v1\0"
+TOOLCHAIN_SCHEMA = b"bald.pgo-toolchain-key.v1\0"
 ROOT_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 
 
@@ -61,6 +62,14 @@ def source_key(root: Path, rustc_identity: bytes, cargo_identity: bytes) -> str:
     return digest.hexdigest()
 
 
+def toolchain_key(rustc_identity: bytes, cargo_identity: bytes) -> str:
+    digest = hashlib.sha256()
+    digest.update(TOOLCHAIN_SCHEMA)
+    digest.update(b"rustc\0" + rustc_identity + b"\0")
+    digest.update(b"cargo\0" + cargo_identity + b"\0")
+    return digest.hexdigest()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -70,13 +79,22 @@ def main() -> None:
         help="workspace root (defaults to the script's workspace)",
     )
     parser.add_argument("--check", type=Path, help="fail unless this file contains the key")
+    parser.add_argument(
+        "--toolchain",
+        action="store_true",
+        help="print only the compiler/tooling identity used by the profile",
+    )
     args = parser.parse_args()
 
-    key = source_key(
-        args.root,
-        command_identity("rustc", "-vV"),
-        command_identity("cargo", "-Vv"),
-    )
+    rustc_identity = command_identity("rustc", "-vV")
+    cargo_identity = command_identity("cargo", "-Vv")
+    if args.toolchain:
+        if args.check is not None:
+            parser.error("--toolchain and --check cannot be used together")
+        print(toolchain_key(rustc_identity, cargo_identity))
+        return
+
+    key = source_key(args.root, rustc_identity, cargo_identity)
     if args.check is None:
         print(key)
         return

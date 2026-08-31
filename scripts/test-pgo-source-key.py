@@ -57,6 +57,13 @@ class SourceKeyTests(unittest.TestCase):
         self.write("crates/example/tests/integration.rs", "new test\n")
         self.assertEqual(original, self.key())
 
+    def test_toolchain_key_excludes_source_but_includes_tools(self) -> None:
+        original = MODULE.toolchain_key(b"rustc one", b"cargo one")
+        self.write("crates/example/src/lib.rs", "pub fn changed() {}\n")
+        self.assertEqual(original, MODULE.toolchain_key(b"rustc one", b"cargo one"))
+        self.assertNotEqual(original, MODULE.toolchain_key(b"rustc two", b"cargo one"))
+        self.assertNotEqual(original, MODULE.toolchain_key(b"rustc one", b"cargo two"))
+
 
 if __name__ == "__main__":
     unittest.main()
