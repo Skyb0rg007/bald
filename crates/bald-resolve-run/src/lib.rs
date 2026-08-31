@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use bald_elf::{SHF_ALLOC, STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
-use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SectionId, SymbolValue};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolValue};
 use bald_parallel_write::{SharedMut, UninitVec, assume_init_prefix};
 use bald_resolve_types::{
     Definition, DynamicSource, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory,
@@ -51,8 +51,6 @@ pub fn resolve_phase1<'link>(
     let wrap_rename = build_wrap_rename(storage, wrap);
 
     // Establish representation bounds before the parallel counting/scatter.
-    // The workers can then keep their compact plain-item iterator instead of
-    // paying Result collection machinery for every input file.
     u32::try_from(files.len()).context("regular input-file count exceeds u32")?;
     for obj in files {
         u32::try_from(obj.symbols.len())
@@ -489,8 +487,8 @@ pub fn resolve_mid<'link>(
                     // A definition inside a discarded COMDAT group section does
                     // not exist for resolution purposes; the winning group's
                     // copy (identical by the ODR) defines the symbol instead.
-                    if let Some(x) = obj.sym_real_shndx(sym_idx)
-                        && comdat_mask.is_some_and(|m| m[SectionId::from_u32(x).index()])
+                    if let Some(x) = obj.sym_real_section(sym_idx)
+                        && comdat_mask.is_some_and(|m| m[x.index()])
                     {
                         continue;
                     }

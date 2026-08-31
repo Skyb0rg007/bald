@@ -55,8 +55,8 @@ pub fn why_live(
         } else {
             InputSymbolId::from_usize_unchecked(fi, sym)
         };
-        let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
-        Some(InputSectionId::from_u32(r.file.get(), shndx))
+        let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
+        Some(InputSectionId::new(r.file, shndx))
     };
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
@@ -87,8 +87,8 @@ pub fn why_live(
         .lookup(entry.as_bytes())
         .and_then(|g| match g.def {
             Definition::Section(r) => files[r.file.index()]
-                .sym_real_shndx(r.sym.index())
-                .map(|s| InputSectionId::from_u32(r.file.get(), s)),
+                .sym_real_section(r.sym.index())
+                .map(|s| InputSectionId::new(r.file, s)),
             _ => None,
         });
     let patterns: Vec<bald_version_script::Pattern> = patterns
@@ -103,10 +103,10 @@ pub fn why_live(
         let Definition::Section(r) = global.def else {
             continue;
         };
-        let Some(shndx) = files[r.file.index()].sym_real_shndx(r.sym.index()) else {
+        let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index()) else {
             continue;
         };
-        let section = InputSectionId::from_u32(r.file.get(), shndx);
+        let section = InputSectionId::new(r.file, shndx);
         if !live(section) {
             continue;
         }

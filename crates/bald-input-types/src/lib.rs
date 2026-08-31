@@ -204,6 +204,16 @@ impl InputSectionId {
 
 const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSectionId>()];
 
+/// A validated ELF `SHT_GROUP` record.
+///
+/// The flags remain an ELF bitfield; member words become section identities
+/// as soon as their bounds have been checked against the owning object.
+#[derive(Clone, Copy)]
+pub struct GroupContent<'link> {
+    pub flags: u32,
+    pub members: &'link [SectionId],
+}
+
 /// A relocation within one input file. The outer per-file table carries the
 /// file identity, keeping this hot scan result at the same two-word size as
 /// the old `(section, relocation)` tuple.
@@ -373,6 +383,13 @@ pub struct ComdatGroup<'link> {
     pub shard: u8,
 }
 
+impl ComdatGroup<'_> {
+    #[inline]
+    pub const fn shard_index(self) -> usize {
+        self.shard as usize
+    }
+}
+
 const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup<'static>>()];
 
 /// Cached section-name length. Zero means the name was deliberately left for
@@ -387,13 +404,16 @@ impl SectionNameLength {
     pub const LAZY: Self = Self(0);
 
     #[inline]
-    pub fn known(length: usize) -> Self {
-        Self(
-            u32::try_from(length)
-                .ok()
-                .and_then(|length| length.checked_add(1))
-                .expect("section name is too long"),
-        )
+    pub fn try_known(length: usize) -> Option<Self> {
+        Some(Self(u32::try_from(length).ok()?.checked_add(1)?))
+    }
+
+    /// Constructs a length derived from a string table whose total size was
+    /// accepted by the compact-name phase-entry check.
+    #[inline(always)]
+    pub fn from_validated_length(length: usize) -> Self {
+        debug_assert!(length < u32::MAX as usize);
+        Self(length as u32 + 1)
     }
 
     #[inline]
@@ -608,12 +628,12 @@ impl<'link> ObjectFile<'link> {
     /// XINDEX-aware form of the ubiquitous
     /// `st_shndx != SHN_UNDEF && st_shndx < SHN_LORESERVE` test.
     #[inline]
-    pub fn sym_real_shndx(&self, i: usize) -> Option<u32> {
+    pub fn sym_real_section(&self, i: usize) -> Option<SectionId> {
         let raw = self.symbols[i].st_shndx;
         if raw != SHN_UNDEF && raw < SHN_LORESERVE {
-            Some(raw as u32)
+            Some(SectionId::from_u32(raw as u32))
         } else if raw == SHN_XINDEX {
-            Some(self.shndx_ext[i])
+            Some(SectionId::from_u32(self.shndx_ext[i]))
         } else {
             None
         }
@@ -766,16 +786,34 @@ impl<'link> ObjectFile<'link> {
         (shdr.sh_size, shdr.sh_addralign.max(1))
     }
 
-    /// Contents of a SHT_GROUP section: [flags, member section indices...].
+    /// Validated contents of a `SHT_GROUP` section.
     pub fn group_content(
         &self,
         storage: &'link bald_input_storage::LinkStorage,
         idx: usize,
-    ) -> Result<&'link [u32]> {
+    ) -> Result<GroupContent<'link>> {
         let shdr = &self.sections[idx];
         let count = (shdr.sh_size / 4) as usize;
-        aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
-            .with_context(|| format!("{}: bad section group", self.name))
+        let content =
+            aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
+                .with_context(|| format!("{}: bad section group", self.name))?;
+        let (&flags, members) = content
+            .split_first()
+            .with_context(|| format!("{}: empty section group", self.name))?;
+        if let Some(member) = members
+            .iter()
+            .copied()
+            .find(|&member| member as usize >= self.sections.len())
+        {
+            bail!(
+                "{}: section group references missing section {member}",
+                self.name
+            );
+        }
+        Ok(GroupContent {
+            flags,
+            members: bytemuck::cast_slice(members),
+        })
     }
 
     /// Relocations targeting section `idx`, if any. Precomputed at parse, so
@@ -787,7 +825,7 @@ impl<'link> ObjectFile<'link> {
 
 #[cfg(all(test, target_pointer_width = "64"))]
 mod tests {
-    use super::CacheRecordId;
+    use super::{CacheRecordId, SectionNameLength};
 
     #[test]
     fn cache_record_id_preserves_index_and_option_niche() {
@@ -795,6 +833,15 @@ mod tests {
         assert_eq!(id.index(), 37);
         assert_eq!(std::mem::size_of::<Option<CacheRecordId>>(), 4);
         assert!(CacheRecordId::from_index(u32::MAX as usize).is_none());
+    }
+
+    #[test]
+    fn compact_section_name_lengths_reject_the_reserved_boundary() {
+        assert_eq!(
+            SectionNameLength::try_known(17).and_then(|len| len.get()),
+            Some(17)
+        );
+        assert!(SectionNameLength::try_known(u32::MAX as usize).is_none());
     }
 }
 

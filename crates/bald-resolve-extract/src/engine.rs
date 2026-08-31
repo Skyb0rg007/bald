@@ -167,12 +167,19 @@ impl LazyTable {
     }
 
     #[inline]
-    fn raise_existing(&self, hash: u64, confirm: u64, name_len: usize, state: u8) {
-        let target = self
-            .find(hash, confirm, name_len)
-            .expect("lazy definition is missing from its extraction table");
+    fn raise_existing(&self, hash: u64, confirm: u64, name_len: usize, state: u8) -> Result<()> {
+        let Some(target) = self.find(hash, confirm, name_len) else {
+            return Err(missing_lazy_definition());
+        };
         raise_definition_state(target.state, state);
+        Ok(())
     }
+}
+
+#[cold]
+#[inline(never)]
+fn missing_lazy_definition() -> anyhow::Error {
+    bald_error::internal("lazy definition is missing from its extraction table")
 }
 
 struct FileSeed<'link, 'table> {
@@ -268,7 +275,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             why,
         },
         &mut worklist,
-    );
+    )?;
     Ok(worklist.live)
 }
 
@@ -682,7 +689,8 @@ fn scan_member<'link, R>(
     want_why: bool,
     referrer: WhyReferrer,
     worklist: &mut Worklist<'link>,
-) where
+) -> Result<()>
+where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     debug_assert_eq!(symbols.len(), metadata.len());
@@ -708,7 +716,7 @@ fn scan_member<'link, R>(
             LazySym::Common(name) => {
                 worklist
                     .lazy
-                    .raise_existing(meta.h, meta.c, name.len(), COMMON_DEF);
+                    .raise_existing(meta.h, meta.c, name.len(), COMMON_DEF)?;
                 worklist
                     .queue
                     .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, true));
@@ -719,15 +727,16 @@ fn scan_member<'link, R>(
             LazySym::Def(name) => {
                 worklist
                     .lazy
-                    .raise_existing(meta.h, meta.c, name.len(), WEAK_DEF);
+                    .raise_existing(meta.h, meta.c, name.len(), WEAK_DEF)?;
             }
             LazySym::StrongDef(name) => {
                 worklist
                     .lazy
-                    .raise_existing(meta.h, meta.c, name.len(), REAL_DEF);
+                    .raise_existing(meta.h, meta.c, name.len(), REAL_DEF)?;
             }
         }
     }
+    Ok(())
 }
 
 #[expect(
@@ -743,7 +752,8 @@ fn drain_with_pipeline<'link, T, R>(
     want_why: bool,
     pipeline: Pipeline<'_, 'link>,
     worklist: &mut Worklist<'link>,
-) where
+) -> Result<()>
+where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
@@ -777,7 +787,7 @@ fn drain_with_pipeline<'link, T, R>(
                         });
                     }
                 },
-            );
+            )
         }),
         None => drain(
             name_hash_keys,
@@ -805,7 +815,8 @@ fn drain<'link, T, R, S>(
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
     worklist: &mut Worklist<'link>,
     mut spawn: S,
-) where
+) -> Result<()>
+where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]>,
     S: FnMut(usize, &'link str, &'link [u8]),
@@ -864,8 +875,9 @@ fn drain<'link, T, R, S>(
                 want_why,
                 WhyReferrer::File(FileId::from_usize_unchecked(member_index)),
                 worklist,
-            );
+            )?;
             spawn(member_index, name, data);
         }
     }
+    Ok(())
 }

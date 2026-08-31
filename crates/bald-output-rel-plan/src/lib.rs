@@ -9,7 +9,7 @@ use bald_elf_abi::{Rela, Sym};
 use rustc_hash::FxHashMap;
 
 use bald_input_storage::LinkStorage;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_types::DROPPED;
 use bald_resolve_types::{Definition, Resolution};
@@ -108,25 +108,20 @@ pub fn plan<'link>(
     // Surviving COMDAT groups are re-emitted (SHT_GROUP before their member
     // sections, per convention) so a later link still deduplicates against
     // other objects. Count them first: they shift every header index.
-    let mut surviving_group: Vec<Vec<u32>> = Vec::with_capacity(files.len());
+    let mut surviving_group: Vec<Vec<SectionId>> = Vec::with_capacity(files.len());
     for (file_index, object) in files.iter().enumerate() {
         let mut groups = Vec::new();
         for (section_index, header) in object.sections.iter().enumerate() {
             if header.sh_type != SHT_GROUP {
                 continue;
             }
-            let group_index = u32::try_from(section_index)
+            let group_index = SectionId::try_from_usize(section_index)
                 .context("input COMDAT group section index exceeds u32")?;
             let content = object.group_content(storage, section_index)?;
-            let members = content
-                .get(1..)
-                .with_context(|| format!("{}: empty section group {section_index}", object.name))?;
-            if content
-                .first()
-                .is_some_and(|&flags| flags & GRP_COMDAT != 0)
-                && members.iter().any(|&member| {
+            if content.flags & GRP_COMDAT != 0
+                && content.members.iter().any(|&member| {
                     placements[file_index]
-                        .get(member as usize)
+                        .get(member.index())
                         .is_some_and(|placement| placement.out_sec != DROPPED)
                 })
             {
@@ -211,11 +206,14 @@ pub fn plan<'link>(
             let (shndx, value) = if sym.is_abs() {
                 (SecIdx::Reserved(SHN_ABS), sym.st_value)
             } else {
-                let input_section = files[fi].sym_shndx(i) as usize;
-                let p = placements[fi].get(input_section).with_context(|| {
+                let input_section = files[fi].sym_real_section(i).with_context(|| {
+                    format!("{}: local symbol {i} has no input section", obj.name)
+                })?;
+                let p = placements[fi].get(input_section.index()).with_context(|| {
                     format!(
-                        "{}: local symbol {i} references missing input section {input_section}",
-                        obj.name
+                        "{}: local symbol {i} references missing input section {}",
+                        obj.name,
+                        input_section.index()
                     )
                 })?;
                 if p.out_sec == DROPPED {
@@ -270,15 +268,22 @@ pub fn plan<'link>(
                         sym.st_size,
                     )
                 } else {
-                    let input_section = obj.sym_shndx(r.sym.index()) as usize;
+                    let input_section = obj.sym_real_section(r.sym.index()).with_context(|| {
+                        format!(
+                            "{}: global symbol {} has no input section",
+                            obj.name,
+                            r.sym.index()
+                        )
+                    })?;
                     let p = placements
                         .get(r.file.index())
-                        .and_then(|object_placements| object_placements.get(input_section))
+                        .and_then(|object_placements| object_placements.get(input_section.index()))
                         .with_context(|| {
                             format!(
-                                "{}: global symbol {} references missing input section {input_section}",
+                                "{}: global symbol {} references missing input section {}",
                                 obj.name,
-                                r.sym.index()
+                                r.sym.index(),
+                                input_section.index()
                             )
                         })?;
                     if p.out_sec == DROPPED {
@@ -387,15 +392,16 @@ pub fn plan<'link>(
             .get(fi)
             .context("relocatable group plan is missing an input file")?;
         for &gsec in object_groups {
-            let content = obj.group_content(storage, gsec as usize)?;
+            let content = obj.group_content(storage, gsec.index())?;
             let mut members = Vec::new();
             let mut rela_members = Vec::new();
-            let group_members = content
-                .get(1..)
-                .with_context(|| format!("{}: empty section group {gsec}", obj.name))?;
-            for &m in group_members {
-                let p = placements[fi].get(m as usize).with_context(|| {
-                    format!("{}: COMDAT group references missing section {m}", obj.name)
+            for &m in content.members {
+                let p = placements[fi].get(m.index()).with_context(|| {
+                    format!(
+                        "{}: COMDAT group references missing section {}",
+                        obj.name,
+                        m.index()
+                    )
                 })?;
                 if p.out_sec == DROPPED {
                     continue;
@@ -409,10 +415,13 @@ pub fn plan<'link>(
                 })?);
                 rela_members.push(output_index);
             }
-            let group_header = obj
-                .sections
-                .get(gsec as usize)
-                .with_context(|| format!("{}: missing COMDAT group section {gsec}", obj.name))?;
+            let group_header = obj.sections.get(gsec.index()).with_context(|| {
+                format!(
+                    "{}: missing COMDAT group section {}",
+                    obj.name,
+                    gsec.index()
+                )
+            })?;
             let si = group_header.sh_info as usize;
             let sig_sym = if si >= obj.first_global {
                 let global = resolution
@@ -518,15 +527,16 @@ pub fn plan<'link>(
                     if sym.sym_type() == STT_SECTION {
                         // Redirect to the output section's symbol; the input
                         // section's position inside it moves into the addend.
-                        let Some(teff) = obj.sym_real_shndx(
+                        let Some(teff) = obj.sym_real_section(
                             bald_input_types::SymbolId::from_u32(rela.sym()).index(),
                         ) else {
                             bail!("{}: section symbol with reserved index", obj.name);
                         };
-                        let tp = placements[fi].get(teff as usize).with_context(|| {
+                        let tp = placements[fi].get(teff.index()).with_context(|| {
                             format!(
-                                "{}: section symbol references missing input section {teff}",
-                                obj.name
+                                "{}: section symbol references missing input section {}",
+                                obj.name,
+                                teff.index()
                             )
                         })?;
                         if tp.out_sec == DROPPED {
@@ -540,10 +550,11 @@ pub fn plan<'link>(
                             // still in the output and still needs a target.
                             let holder_alloc = input_section.sh_flags & SHF_ALLOC != 0;
                             let target_section =
-                                obj.sections.get(teff as usize).with_context(|| {
+                                obj.sections.get(teff.index()).with_context(|| {
                                     format!(
-                                        "{}: section symbol references missing section {teff}",
-                                        obj.name
+                                        "{}: section symbol references missing section {}",
+                                        obj.name,
+                                        teff.index()
                                     )
                                 })?;
                             let name = obj.section_name(target_section);

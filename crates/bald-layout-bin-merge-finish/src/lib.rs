@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile};
 use bald_layout_bin_merge_core::MergeInputId;
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
@@ -111,10 +111,10 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
                 continue;
             }
-            let Some(shndx) = obj.sym_real_shndx(sym_idx) else {
+            let Some(shndx) = obj.sym_real_section(sym_idx) else {
                 continue;
             };
-            let Some(si) = merge_index[fi][shndx as usize] else {
+            let Some(si) = merge_index[fi][shndx.index()] else {
                 continue;
             };
             // A name is relevant only after the symbol has proved to belong
@@ -200,10 +200,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             let Some(sym) = target_obj.symbols.get(target.sym.index()) else {
                 continue;
             };
-            let Some(target_section) = target_obj
-                .sym_real_shndx(target.sym.index())
-                .map(SectionId::from_u32)
-            else {
+            let Some(target_section) = target_obj.sym_real_section(target.sym.index()) else {
                 continue;
             };
             if merge_index[target.file.index()][target_section.index()].is_none() {

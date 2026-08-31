@@ -103,8 +103,11 @@ pub fn parse_archive_with_stats<'link>(
         }
         spans.push((pos, size));
         if !thin {
-            inline_member_bytes =
-                inline_member_bytes.saturating_add(size.saturating_sub(bsd_name_len) as u64);
+            // Inline member bodies are disjoint ranges of this one mapped
+            // archive, so their total cannot exceed `data.len()` and therefore
+            // cannot overflow u64. Keep overflow machinery out of the serial
+            // per-header critical path.
+            inline_member_bytes += size.saturating_sub(bsd_name_len) as u64;
         }
         // Thin members carry no inline body, so the next header follows
         // immediately.

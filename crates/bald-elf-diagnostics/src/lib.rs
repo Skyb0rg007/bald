@@ -297,7 +297,7 @@ fn check_cross_references<'link>(
         files,
         resolution,
         placements,
-        &|output_section: u32| &outsecs[output_section as usize].name,
+        &|output_section| &outsecs[output_section.index()].name,
         rules,
     )
 }

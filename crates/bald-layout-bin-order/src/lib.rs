@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Placement};
 
@@ -119,11 +119,8 @@ pub fn collect_call_graph(
         } else {
             InputSymbolId::from_usize_unchecked(file, sym)
         };
-        let shndx = files[sym_ref.file.index()].sym_real_shndx(sym_ref.sym.index())?;
-        Some(InputSectionId::new(
-            sym_ref.file,
-            SectionId::from_u32(shndx),
-        ))
+        let shndx = files[sym_ref.file.index()].sym_real_section(sym_ref.sym.index())?;
+        Some(InputSectionId::new(sym_ref.file, shndx))
     };
     let live = |sec: InputSectionId| -> bool {
         placements
@@ -201,8 +198,8 @@ pub fn collect_call_graph(
         let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
                 bald_resolve_types::Definition::Section(r) => {
-                    let shndx = files[r.file.index()].sym_real_shndx(r.sym.index())?;
-                    Some(InputSectionId::new(r.file, SectionId::from_u32(shndx)))
+                    let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
+                    Some(InputSectionId::new(r.file, shndx))
                 }
                 _ => None,
             }
@@ -241,10 +238,10 @@ pub fn write_symbol_order(
     let mut by_section: FxHashMap<InputSectionId, Vec<&[u8]>> = FxHashMap::default();
     for global in &resolution.globals {
         if let bald_resolve_types::Definition::Section(r) = global.def
-            && let Some(shndx) = files[r.file.index()].sym_real_shndx(r.sym.index())
+            && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
         {
             by_section
-                .entry(InputSectionId::new(r.file, SectionId::from_u32(shndx)))
+                .entry(InputSectionId::new(r.file, shndx))
                 .or_default()
                 .push(global.name);
         }

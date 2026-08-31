@@ -766,9 +766,7 @@ fn precompute_impl<'link>(
                             let Some(sym) = obj.symbols.get(sym_idx) else {
                                 continue;
                             };
-                            let Some(target_section) =
-                                obj.sym_real_shndx(sym_idx).map(SectionId::from_u32)
-                            else {
+                            let Some(target_section) = obj.sym_real_section(sym_idx) else {
                                 continue;
                             };
                             if obj.sections[target_section.index()].sh_flags & SHF_MERGE == 0 {
@@ -826,9 +824,8 @@ fn precompute_impl<'link>(
                                     if sym >= obj.first_global {
                                         referenced_bits.mark(sym);
                                     }
-                                    let target = obj.sym_shndx(sym);
-                                    if target != 0 && (target as usize) < obj.sections.len() {
-                                        pinned.push(target);
+                                    if let Some(target) = obj.sym_real_section(sym) {
+                                        pinned.push(target.get());
                                     }
                                 }
                             }
@@ -879,8 +876,7 @@ fn precompute_impl<'link>(
                         let edge = if sym_idx >= obj.first_global {
                             referenced_bits.mark(sym_idx);
                             GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
-                        } else if let Some(x) = obj.sym_real_shndx(sym_idx).map(SectionId::from_u32)
-                        {
+                        } else if let Some(x) = obj.sym_real_section(sym_idx) {
                             // A local symbol's section is always in the OWNING
                             // file — the expander knows which file it is walking,
                             // so direct edges carry only the section index. That

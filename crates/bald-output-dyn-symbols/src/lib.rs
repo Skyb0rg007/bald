@@ -138,16 +138,16 @@ pub fn write_symbols<'link>(
                 let sym = obj.symbols.get(r.sym.index()).internal_context(
                     "internal error: dynamic symbol references missing input symbol",
                 )?;
-                let eff = obj.sym_shndx(r.sym.index());
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
-                    let section_index = usize::try_from(eff)
-                        .context("input section index exceeds address space")?;
+                    let section = obj.sym_real_section(r.sym.index()).internal_context(
+                        "internal error: dynamic symbol definition has no input section",
+                    )?;
                     let p = layout
                         .placements
                         .get(file_index)
-                        .and_then(|placements| placements.get(section_index))
+                        .and_then(|placements| placements.get(section.index()))
                         .internal_context(
                             "internal error: dynamic symbol references missing placement",
                         )?;

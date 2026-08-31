@@ -421,13 +421,40 @@ pub struct Occ {
     pub sym: u32,
     /// Name byte length; the slice itself is rebuilt from the symbol's
     /// strtab offset in phase 2 (16-byte entries instead of 40 — these
-    /// tables are fresh arena pages, and pages are faults). `None` marks a
-    /// --wrap-renamed occurrence whose name lives in the side list. The
-    /// stored non-zero value is `length + 1`, preserving the 16-byte record.
-    encoded_name_len: Option<std::num::NonZeroU32>,
+    /// tables are fresh arena pages, and pages are faults).
+    name_len: OccNameLength,
     /// Keyed identity for an original name, or the direct side-table index
     /// for a wrapped name. The private discriminant above controls access.
     identity_or_wrapped: u64,
+}
+
+/// Compact name state for one resolution occurrence.
+///
+/// Input parsing rejects string tables large enough to produce `u32::MAX`,
+/// so that otherwise-unreachable value denotes a --wrap side-table name.
+/// Keeping the encoding private prevents it from escaping as a section or
+/// symbol index, and preserves the benchmarked 16-byte occurrence record.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct OccNameLength(u32);
+
+impl OccNameLength {
+    const WRAPPED: Self = Self(u32::MAX);
+
+    #[inline(always)]
+    const fn original(length: u32) -> Self {
+        debug_assert!(length != u32::MAX);
+        Self(length)
+    }
+
+    #[inline(always)]
+    const fn original_len(self) -> Option<usize> {
+        if self.0 == Self::WRAPPED.0 {
+            None
+        } else {
+            Some(self.0 as usize)
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -437,15 +464,11 @@ pub enum OccName {
 }
 
 impl Occ {
-    #[inline]
-    pub fn original(sym: u32, name_len: u32, confirm: u64) -> Self {
-        let encoded_name_len = name_len
-            .checked_add(1)
-            .and_then(std::num::NonZeroU32::new)
-            .expect("symbol name is too long");
+    #[inline(always)]
+    pub const fn original(sym: u32, name_len: u32, confirm: u64) -> Self {
         Self {
             sym,
-            encoded_name_len: Some(encoded_name_len),
+            name_len: OccNameLength::original(name_len),
             identity_or_wrapped: confirm,
         }
     }
@@ -454,16 +477,16 @@ impl Occ {
     pub const fn wrapped(sym: u32, index: u32) -> Self {
         Self {
             sym,
-            encoded_name_len: None,
+            name_len: OccNameLength::WRAPPED,
             identity_or_wrapped: index as u64,
         }
     }
 
     #[inline]
     pub fn name(self) -> OccName {
-        match self.encoded_name_len {
-            Some(encoded) => OccName::Original {
-                len: (encoded.get() - 1) as usize,
+        match self.name_len.original_len() {
+            Some(len) => OccName::Original {
+                len,
                 confirm: self.identity_or_wrapped,
             },
             None => OccName::Wrapped {
@@ -493,3 +516,24 @@ pub struct WrappedOccurrence<'link> {
 
 const _: [(); size_of::<WrappedOccurrence<'static>>()] =
     [(); size_of::<(u32, &'static [u8], u64, u64)>()];
+
+#[cfg(test)]
+mod tests {
+    use super::{Occ, OccName};
+
+    #[test]
+    fn occurrence_name_state_round_trips_without_growing_the_record() {
+        let occurrence = Occ::original(3, 17, 23);
+        assert!(matches!(
+            occurrence.name(),
+            OccName::Original {
+                len: 17,
+                confirm: 23
+            }
+        ));
+        assert!(matches!(
+            Occ::wrapped(3, 7).name(),
+            OccName::Wrapped { index: 7 }
+        ));
+    }
+}

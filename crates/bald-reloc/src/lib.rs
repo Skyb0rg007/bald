@@ -6,7 +6,7 @@
 use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{
     CopyRelocation, GlobalSet, GotEntry, GotTable, GotTarget, Placement, PltSlotId,
 };
@@ -237,12 +237,12 @@ pub fn check_no_cross_refs<'link, 'names>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
-    outsec_name: &dyn Fn(u32) -> &'names [u8],
+    outsec_name: &dyn Fn(OutputSectionId) -> &'names [u8],
     groups: &[(bool, Vec<Vec<u8>>)],
 ) -> Result<()> {
     for (to_only, sections) in groups {
         // Output section indices in this group, by their position in it.
-        let member = |osec: u32| -> Option<usize> {
+        let member = |osec: OutputSectionId| -> Option<usize> {
             let name = outsec_name(osec);
             sections.iter().position(|s| s.as_slice() == name)
         };
@@ -252,7 +252,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                 let Some(from_section) = placement.out_sec.output_section() else {
                     continue;
                 };
-                let Some(from) = member(from_section.get()) else {
+                let Some(from) = member(from_section) else {
                     continue;
                 };
                 // Under NOCROSSREFS_TO only the sections after the first may
@@ -267,13 +267,13 @@ pub fn check_no_cross_refs<'link, 'names>(
                     let target = match mapped_global(file_globals, obj.first_global, si) {
                         Some(g) => match resolution.globals[g.index()].def {
                             Definition::Section(r) => files[r.file.index()]
-                                .sym_real_shndx(r.sym.index())
-                                .and_then(|s| placements[r.file.index()].get(s as usize)),
+                                .sym_real_section(r.sym.index())
+                                .and_then(|s| placements[r.file.index()].get(s.index())),
                             _ => None,
                         },
                         None => obj
-                            .sym_real_shndx(si)
-                            .and_then(|s| placements[fi].get(s as usize)),
+                            .sym_real_section(si)
+                            .and_then(|s| placements[fi].get(s.index())),
                     };
                     let Some((_target, target_section)) = target.and_then(|target| {
                         target
@@ -283,7 +283,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                     }) else {
                         continue;
                     };
-                    let Some(to) = member(target_section.get()) else {
+                    let Some(to) = member(target_section) else {
                         continue;
                     };
                     if to == from || (*to_only && to != 0) {
@@ -298,8 +298,8 @@ pub fn check_no_cross_refs<'link, 'names>(
                         "{}: NOCROSSREFS: `{}` in section {} references `{sym}` in section {}",
                         obj.name,
                         String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
-                        String::from_utf8_lossy(outsec_name(from_section.get())),
-                        String::from_utf8_lossy(outsec_name(target_section.get())),
+                        String::from_utf8_lossy(outsec_name(from_section)),
+                        String::from_utf8_lossy(outsec_name(target_section)),
                     );
                 }
             }

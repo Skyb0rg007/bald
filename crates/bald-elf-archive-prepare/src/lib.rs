@@ -284,7 +284,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         timer.exclude(|| population.observe_extraction(record, &live));
     }
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
-        let name_of = |index: u32| P::unit_name(&population.units()[index as usize]);
+        let name_of =
+            |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
         write_extraction_reports(
             options.reports,
             output_transaction,

@@ -153,9 +153,9 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 GotTarget::Local(file, sym) => InputSymbolId::new(file, sym),
             };
             let obj = &files[origin.file.index()];
-            let placed = obj.sym_real_shndx(origin.sym.index()).and_then(|x| {
+            let placed = obj.sym_real_section(origin.sym.index()).and_then(|x| {
                 placements[origin.file.index()]
-                    .get(x as usize)
+                    .get(x.index())
                     .map(|p| (x, p))
             });
             section_sym_value(obj, origin, placed, &outsecs, &merge, &deletions)

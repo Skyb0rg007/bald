@@ -122,6 +122,20 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
     }
 
     #[inline(always)]
+    pub const fn i64_le<const OFFSET: usize>(self) -> i64 {
+        i64::from_le_bytes([
+            self.bytes[OFFSET],
+            self.bytes[OFFSET + 1],
+            self.bytes[OFFSET + 2],
+            self.bytes[OFFSET + 3],
+            self.bytes[OFFSET + 4],
+            self.bytes[OFFSET + 5],
+            self.bytes[OFFSET + 6],
+            self.bytes[OFFSET + 7],
+        ])
+    }
+
+    #[inline(always)]
     pub const fn u32_be<const OFFSET: usize>(self) -> u32 {
         u32::from_be_bytes([
             self.bytes[OFFSET],
@@ -384,6 +398,7 @@ mod tests {
         let record = FixedRecord::<8>::at(&bytes, 1).unwrap();
         assert_eq!(record.u16_le::<0>(), 0x0302);
         assert_eq!(record.u32_be::<2>(), 0x0405_0607);
+        assert_eq!(record.i64_le::<0>(), 0x0908_0706_0504_0302);
         assert_eq!(record.u8::<7>(), 9);
 
         let table = FixedRecordTable::<4>::new(&bytes, 1, 2).unwrap();

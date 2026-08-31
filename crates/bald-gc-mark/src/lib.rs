@@ -203,9 +203,9 @@ fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<Inp
             if !matches!(sym.st_other & 0x3, 0 | 3) {
                 return None;
             }
-            let si = obj.sym_real_shndx(r.sym.index())?;
-            (obj.sections.get(si as usize)?.sh_flags & SHF_ALLOC != 0)
-                .then_some(InputSectionId::from_u32(r.file.get(), si))
+            let si = obj.sym_real_section(r.sym.index())?;
+            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
+                .then_some(InputSectionId::new(r.file, si))
         })
         .collect()
 }
@@ -356,8 +356,8 @@ fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSection
         return None;
     };
     files[r.file.index()]
-        .sym_real_shndx(r.sym.index())
-        .map(|section| InputSectionId::from_u32(r.file.get(), section))
+        .sym_real_section(r.sym.index())
+        .map(|section| InputSectionId::new(r.file, section))
 }
 
 /// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
@@ -382,12 +382,10 @@ pub fn gc_early<'link>(
             .and_then(|def| definition_section(files, *def))
     });
     if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
-        && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
-        && early.live.mark(InputSectionId::from_u32(r.file.get(), x))
+        && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
+        && early.live.mark(InputSectionId::new(r.file, x))
     {
-        early
-            .worklist
-            .push(InputSectionId::from_u32(r.file.get(), x));
+        early.worklist.push(InputSectionId::new(r.file, x));
     }
     early
 }
@@ -526,8 +524,8 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
                 obj.symbols.get(i)?;
                 if i < obj.first_global {
                     return obj
-                        .sym_real_shndx(i)
-                        .map(|section| InputSectionId::new(file, SectionId::from_u32(section)));
+                        .sym_real_section(i)
+                        .map(|section| InputSectionId::new(file, section));
                 }
                 // FDE skeletons carry RAW symbol indices; the table is
                 // dense, so translate through the referenced-bit rank.
@@ -637,9 +635,9 @@ pub fn gc_finish<'link>(
     // alias copying a section definition) — cheap to re-check.
     if let Some(g) = resolution.lookup(entry.as_bytes())
         && let Definition::Section(r) = g.def
-        && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
+        && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
     {
-        late_roots.push(InputSectionId::from_u32(r.file.get(), x));
+        late_roots.push(InputSectionId::new(r.file, x));
     }
     // -u/--undefined/--require-defined is both an archive-extraction request
     // and a GC root. Extraction happens before this phase; retain the selected
@@ -647,9 +645,9 @@ pub fn gc_finish<'link>(
     for name in undefined {
         if let Some(g) = resolution.lookup(name.as_bytes())
             && let Definition::Section(r) = g.def
-            && let Some(x) = files[r.file.index()].sym_real_shndx(r.sym.index())
+            && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
         {
-            late_roots.push(InputSectionId::from_u32(r.file.get(), x));
+            late_roots.push(InputSectionId::new(r.file, x));
         }
     }
     let GcEarly {

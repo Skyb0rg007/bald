@@ -9,6 +9,11 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_expr::{AssignId, DataCommandId};
 use rustc_hash::FxHashMap;
 
+bald_id::define_u32_id! {
+    /// Index of one rebuilt CIE/FDE record in `EhFrames::frags`.
+    pub struct EhFrameFragmentId;
+}
+
 /// A run of bytes a linker script contributes to an output section: the
 /// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
 /// made of. Everything else in an output section comes from an input file.
@@ -229,7 +234,7 @@ pub enum FragKind {
     Cie,
     Fde {
         /// Index into `EhFrames::frags` of the (deduplicated) owning CIE.
-        cie: u32,
+        cie: EhFrameFragmentId,
         /// pc_begin pointer encoding, from the CIE's 'R' augmentation.
         pc_enc: u8,
     },

@@ -1,5 +1,6 @@
 use anyhow::Result;
-use bald_binary_read::{read_i64_le, read_u32_le, read_u64_le};
+use bald_binary_read::{FixedRecord, read_u32_le};
+use bald_error::InternalErrorExt as _;
 use bald_macho::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
 };
@@ -11,14 +12,10 @@ use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{import_ord, reloc_is_import};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[inline]
-fn validated_relocation_u64(bytes: &[u8], offset: usize) -> u64 {
-    read_u64_le(bytes, offset).expect("Mach-O parser validated the relocation field bounds")
-}
-
-#[inline]
-fn validated_relocation_i64(bytes: &[u8], offset: usize) -> i64 {
-    read_i64_le(bytes, offset).expect("Mach-O parser validated the relocation field bounds")
+#[inline(always)]
+fn relocation_field(bytes: &[u8], offset: usize) -> Result<FixedRecord<'_, 8>> {
+    FixedRecord::at(bytes, offset)
+        .internal_context("Mach-O relocation field escaped its validated section bounds")
 }
 
 pub fn image_digest(data: &[u8]) -> [u8; 32] {
@@ -132,12 +129,14 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                 }
                 // Lifted from the INPUT's field: relocation has already
                 // replaced the output slot with the resolved address.
-                let auth = authed.then(|| {
+                let auth = if authed {
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
-                    let f = validated_relocation_u64(b, at);
-                    bald_macho_chained::decode_auth(f).0
-                });
+                    let f = relocation_field(b, at)?.u64_le::<0>();
+                    Some(bald_macho_chained::decode_auth(f).0)
+                } else {
+                    None
+                };
                 if r.is_extern() {
                     let symbol_id = SymbolId::from_raw(r.symbolnum());
                     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
@@ -242,12 +241,14 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                 }
                 // Lifted from the INPUT's field: relocation has already
                 // replaced the output slot with the resolved address.
-                let auth_and_addend = authed.then(|| {
+                let auth_and_addend = if authed {
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
-                    let f = validated_relocation_u64(b, at);
-                    bald_macho_chained::decode_auth(f)
-                });
+                    let f = relocation_field(b, at)?.u64_le::<0>();
+                    Some(bald_macho_chained::decode_auth(f))
+                } else {
+                    None
+                };
                 let symbol_id = SymbolId::from_raw(r.symbolnum());
                 let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                 let Some(ord) = import_ord(obj, *r, name, imports) else {
@@ -271,7 +272,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                     None => {
                         let bytes = obj.section_bytes(sec);
                         let off = r.r_address as usize;
-                        validated_relocation_i64(bytes, off)
+                        relocation_field(bytes, off)?.i64_le::<0>()
                     }
                 };
                 let field_addr = out_addr + r.r_address as u64;

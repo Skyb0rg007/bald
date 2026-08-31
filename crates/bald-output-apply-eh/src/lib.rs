@@ -248,7 +248,7 @@ pub fn write_eh_frame<'link>(
         if let bald_layout_script_types::FragKind::Fde { cie, pc_enc } = frag.kind {
             // Rewrite the CIE pointer: distance from this field back to the
             // (possibly deduplicated, relocated) owning CIE.
-            let cie_addr = osec.addr + layout.eh.frags[cie as usize].out_off;
+            let cie_addr = osec.addr + layout.eh.frags[cie.index()].out_off;
             let delta = (frag_addr + 4)
                 .checked_sub(cie_addr)
                 .and_then(|delta| u32::try_from(delta).ok())

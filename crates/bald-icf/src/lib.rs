@@ -154,10 +154,10 @@ fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
             }
         }
         if (v as usize) < obj.symbols.len()
-            && let Some(x) = obj.sym_real_shndx(v as usize)
-            && (x as usize) < sig.len()
+            && let Some(x) = obj.sym_real_section(v as usize)
+            && x.index() < sig.len()
         {
-            sig[x as usize] = true;
+            sig[x.index()] = true;
         }
     }
     Some(sig)
@@ -222,16 +222,14 @@ fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> {
                 if si >= obj.symbols.len() {
                     return None;
                 }
-                let target = obj.sym_real_shndx(si)?;
-                map.entry(SectionId::from_u32(target))
-                    .or_default()
-                    .push(FdeRef {
-                        eh_shndx: SectionId::from_usize_unchecked(ei),
-                        off: pos_u32,
-                        len: record_len,
-                        cie_off,
-                        cie_len,
-                    });
+                let target = obj.sym_real_section(si)?;
+                map.entry(target).or_default().push(FdeRef {
+                    eh_shndx: SectionId::from_usize_unchecked(ei),
+                    off: pos_u32,
+                    len: record_len,
+                    cie_off,
+                    cie_len,
+                });
             }
         }
     }
@@ -392,9 +390,9 @@ fn relocation_target(
     // fragment (section symbol) or is an addressing artifact applied after a
     // named symbol.
     let section_target = if symbol_index < obj.first_global {
-        match obj.sym_real_shndx(symbol_index) {
+        match obj.sym_real_section(symbol_index) {
             Some(section) => Ok((
-                InputSectionId::new(file, SectionId::from_u32(section)),
+                InputSectionId::new(file, section),
                 symbol.st_value,
                 symbol.sym_type() == STT_SECTION,
             )),
@@ -406,9 +404,9 @@ fn relocation_target(
             Definition::Section(reference) => {
                 let defining_object = &context.files[reference.file.index()];
                 let defining_symbol = &defining_object.symbols[reference.sym.index()];
-                match defining_object.sym_real_shndx(reference.sym.index()) {
+                match defining_object.sym_real_section(reference.sym.index()) {
                     Some(section) => Ok((
-                        InputSectionId::new(reference.file, SectionId::from_u32(section)),
+                        InputSectionId::new(reference.file, section),
                         defining_symbol.st_value,
                         defining_symbol.sym_type() == STT_SECTION,
                     )),

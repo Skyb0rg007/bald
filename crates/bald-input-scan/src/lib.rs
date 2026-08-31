@@ -122,6 +122,23 @@ const _: [();
     std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool)>()] =
     [(); std::mem::size_of::<MemberScan<'static>>()];
 
+#[inline]
+fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
+    if data.len() >= u32::MAX as usize {
+        return Err(compact_object_error(name));
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn compact_object_error(name: &str) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{name}: ELF object exceeds the supported {}-byte size limit",
+        u32::MAX as u64 - 1
+    ))
+}
+
 /// Archive-member probe whose immutable summary already has the process
 /// lifetime required by `MemberUnit` and `LtoUnit`. ELF LTO members retain
 /// GCC's real IR summary so archive reachability can be decided before the
@@ -132,6 +149,7 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
+    validate_compact_object(name, data)?;
     scan_member_impl(storage, name, data, true)
 }
 
@@ -143,6 +161,7 @@ pub fn scan_elf_member<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
+    validate_compact_object(name, data)?;
     scan_member_impl(storage, name, data, false)
 }
 
@@ -262,7 +281,6 @@ fn scan_member_impl<'link>(
             .map(|range| &data[range])
             .with_context(|| format!("{name}: bad strtab"))?;
         validate_elf_string_table(name, strtab, "symbol string table")?;
-
         let nglobals = symtab.global_count();
         // SAFETY: the count comes from a validated suffix of the ELF Sym
         // table; LazySym and GsymMeta are each the same width as Sym.

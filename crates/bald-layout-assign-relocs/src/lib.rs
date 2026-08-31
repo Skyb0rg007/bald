@@ -161,8 +161,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     } else if si < obj.first_global {
                         let local = &obj.symbols[si];
                         let target = obj
-                            .sym_real_shndx(si)
-                            .and_then(|t| placements[fi].get(t as usize));
+                            .sym_real_section(si)
+                            .and_then(|t| placements[fi].get(t.index()));
                         // Where a reference into a merged section ended up:
                         // the fragment map answers it, and the record names
                         // the output section plus that offset.

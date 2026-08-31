@@ -155,7 +155,7 @@ where
 pub fn section_sym_value(
     obj: &ObjectFile,
     origin: InputSymbolId,
-    placed: Option<(u32, &Placement)>,
+    placed: Option<(SectionId, &Placement)>,
     outsecs: &[OutputSection],
     merge: &[FragMap],
     deletions: &Deletions,
@@ -165,7 +165,7 @@ pub fn section_sym_value(
         return Ok(sym.st_value);
     }
     let (shndx, p) = match placed {
-        Some((x, p)) => (x as usize, p),
+        Some((x, p)) => (x.index(), p),
         _ => {
             // Copied to a local: `sym` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).

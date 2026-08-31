@@ -75,17 +75,16 @@ pub(super) fn bin<'link>(
                 .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
             {
                 let content = obj.group_content(storage, gsec)?;
-                if content.first().is_none_or(|&f| f & GRP_COMDAT == 0) {
+                if content.flags & GRP_COMDAT == 0 {
                     continue;
                 }
-                let survives = !content[1..]
+                let survives = !content
+                    .members
                     .iter()
-                    .any(|&m| comdat_mask.is_some_and(|msk| msk[m as usize]));
+                    .any(|&m| comdat_mask.is_some_and(|msk| msk[m.index()]));
                 if survives {
-                    for &m in &content[1..] {
-                        if (m as usize) < group_member.len() {
-                            group_member[m as usize] = true;
-                        }
+                    for &m in content.members {
+                        group_member[m.index()] = true;
                     }
                 }
             }

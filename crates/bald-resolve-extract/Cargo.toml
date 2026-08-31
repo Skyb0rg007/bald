@@ -8,6 +8,7 @@ anyhow.workspace = true
 rayon.workspace = true
 hashbrown.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
+bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-materialize = { path = "../bald-input-materialize" }

@@ -379,14 +379,14 @@ fn write_pie_relative(
             ) {
                 let symbol_id = bald_input_types::SymbolId::from_u32(relocation.sym());
                 let symbol = &object.symbols[symbol_id.index()];
-                let effective_section = object.sym_real_shndx(symbol_id.index());
+                let effective_section = object.sym_real_section(symbol_id.index());
                 let value = match effective_section {
                     Some(section_index)
                         if symbol.sym_type() == STT_SECTION
-                            && layout.placements[file_index][section_index as usize].out_sec
+                            && layout.placements[file_index][section_index.index()].out_sec
                                 == MERGE_SEC =>
                     {
-                        let placement = &layout.placements[file_index][section_index as usize];
+                        let placement = &layout.placements[file_index][section_index.index()];
                         layout.merge[placement.merge_map().index()]
                             .map_addr(
                                 layout.outsecs,

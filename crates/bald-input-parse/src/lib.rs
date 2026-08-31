@@ -160,7 +160,10 @@ fn parse_headers<'link>(
     } else {
         data
     };
-    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
+    // The u32-backed IDs and compact name lengths can represent every
+    // contained table, record, offset, and name once the whole object fits.
+    // Validate that capability once, before any parse-phase hot loop.
+    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 - 1;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
         bail!(
             "{name}: ELF object exceeds the supported {}-byte size limit",
@@ -362,7 +365,6 @@ fn parse_symbol_tables<'link>(
         }
         strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
         validate_elf_string_table(name, strtab, "symbol string table")?;
-
         // Prove both compact indices in one pass. Name access and placement
         // lookup downstream can then remain branch-free.
         for (i, symbol) in symbols.iter().enumerate() {
@@ -702,7 +704,7 @@ fn parse_comdat_tables<'link>(
                 sig_len: sig.len() as u32,
                 shard,
             };
-            shard_counts[shard as usize] += 1;
+            shard_counts[usize::from(shard)] += 1;
             n += 1;
         }
         let mut offsets = [0u32; NAME_SHARDS + 1];
@@ -718,7 +720,7 @@ fn parse_comdat_tables<'link>(
         });
         let mut cursor = offsets;
         for (gi, g) in out[..n].iter().enumerate() {
-            let sh = g.shard as usize;
+            let sh = g.shard_index();
             order[cursor[sh] as usize] = ComdatGroupId::from_usize_unchecked(gi);
             cursor[sh] += 1;
         }
@@ -757,7 +759,9 @@ fn section_name_lengths<'link>(
                 lengths[i] = if section_name_is_lazy(shdr.sh_type) {
                     SectionNameLength::LAZY
                 } else {
-                    SectionNameLength::known(c_str_link(headers.shstrtab, shdr.sh_name).len())
+                    SectionNameLength::from_validated_length(
+                        c_str_link(headers.shstrtab, shdr.sh_name).len(),
+                    )
                 };
             }
             lengths

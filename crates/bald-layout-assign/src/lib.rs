@@ -200,10 +200,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let object = &self.files[reference.file.index()];
                 let symbol = &object.symbols[reference.sym.index()];
                 let placed = object
-                    .sym_real_shndx(reference.sym.index())
+                    .sym_real_section(reference.sym.index())
                     .and_then(|index| {
                         placements[reference.file.index()]
-                            .get(index as usize)
+                            .get(index.index())
                             .map(|placement| (index, placement))
                     });
                 // Globals whose defining section was garbage-collected are
@@ -551,9 +551,9 @@ fn build_file_symbols<'link>(
             for (index, symbol) in object.symbols[..local_capacity].iter().enumerate() {
                 let symbol_type = symbol.sym_type();
                 let undefined = symbol.is_undef();
-                let placed = object.sym_real_shndx(index).and_then(|section_index| {
+                let placed = object.sym_real_section(index).and_then(|section_index| {
                     placements[file_index]
-                        .get(section_index as usize)
+                        .get(section_index.index())
                         .map(|placement| (section_index, placement))
                 });
                 merge_flags[index].write(
@@ -641,9 +641,9 @@ fn build_file_symbols<'link>(
                 let index = local_capacity + global_offset;
                 let symbol_type = symbol.sym_type();
                 let placed = if symbol_type == STT_SECTION {
-                    object.sym_real_shndx(index).and_then(|section_index| {
+                    object.sym_real_section(index).and_then(|section_index| {
                         placements[file_index]
-                            .get(section_index as usize)
+                            .get(section_index.index())
                             .map(|placement| (section_index, placement))
                     })
                 } else {

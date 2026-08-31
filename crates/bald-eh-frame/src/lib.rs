@@ -16,7 +16,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
-use bald_layout_script_types::{EhFrames, Frag, FragKind};
+use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotTarget, Placement};
 use bald_resolve_types::Resolution;
 
@@ -224,9 +224,9 @@ pub fn collect<'link>(
         .collect();
 
     let mut eh = EhFrames::default();
-    let mut cie_dedup: FxHashMap<CieKey<'link>, u32> = FxHashMap::default();
+    let mut cie_dedup: FxHashMap<CieKey<'link>, EhFrameFragmentId> = FxHashMap::default();
     // Input offset of each kept-or-deduped CIE to its frag index, per section.
-    let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut local_cies: FxHashMap<u32, EhFrameFragmentId> = FxHashMap::default();
     for (&section, parsed) in sections.iter().zip(parsed) {
         let (recs, keys) = parsed?;
         let mut keys: Vec<Option<CieKey<'link>>> = keys.into_iter().map(Some).collect();
@@ -247,7 +247,8 @@ pub fn collect<'link>(
                 let frag_idx = match cie_dedup.entry(key) {
                     std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                     std::collections::hash_map::Entry::Vacant(e) => {
-                        let idx = eh.frags.len() as u32;
+                        let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
+                            .context("too many rebuilt .eh_frame records")?;
                         eh.frags.push(Frag {
                             section,
                             in_off,
@@ -379,8 +380,8 @@ fn parse_section<'link>(
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
                 let pl = obj
-                    .sym_real_shndx(r.sym() as usize)
-                    .and_then(|x| placements[section.file().index()].get(x as usize));
+                    .sym_real_section(r.sym() as usize)
+                    .and_then(|x| placements[section.file().index()].get(x.index()));
                 if !sym.is_undef() && pl.is_some_and(|p| p.out_sec == DROPPED) {
                     continue;
                 }

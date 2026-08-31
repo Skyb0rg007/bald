@@ -1603,6 +1603,7 @@ name = "bald-layout-script-types"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-script-expr",
@@ -2013,6 +2014,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-macho",
  "bald-macho-chained",
  "bald-macho-core",
@@ -2936,6 +2938,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-error",
  "bald-input-materialize",
  "bald-input-name",
  "bald-input-storage",

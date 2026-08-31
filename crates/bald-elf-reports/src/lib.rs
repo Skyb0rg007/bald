@@ -103,7 +103,7 @@ pub fn write_extraction_reports<'a>(
     live: &[bool],
     why: &[WhyExtract],
     units: usize,
-    name_of: &dyn Fn(u32) -> &'a str,
+    name_of: &dyn Fn(input::FileId) -> &'a str,
 ) -> Result<Vec<(String, usize, usize)>> {
     use std::io::Write as _;
     if let Some(path) = reports.why_extract {
@@ -115,12 +115,12 @@ pub fn write_extraction_reports<'a>(
         for record in why {
             let reference = match record.referrer {
                 WhyReferrer::CommandLine => "<internal>",
-                WhyReferrer::File(file) => name_of(file.get()),
+                WhyReferrer::File(file) => name_of(file),
             };
             writeln!(
                 out,
                 "{reference}\t{}\t{}",
-                name_of(record.member.get()),
+                name_of(record.member),
                 String::from_utf8_lossy(record.symbol)
             )?;
         }
@@ -150,12 +150,12 @@ pub fn write_extraction_reports<'a>(
 pub fn archive_extraction_counts<'a>(
     live: &[bool],
     units: usize,
-    name_of: &dyn Fn(u32) -> &'a str,
+    name_of: &dyn Fn(input::FileId) -> &'a str,
 ) -> Vec<(String, usize, usize)> {
     let mut order: Vec<&str> = Vec::new();
     let mut counts: rustc_hash::FxHashMap<&str, (usize, usize)> = Default::default();
     for (i, &is_live) in live.iter().take(units).enumerate() {
-        let name = name_of(i as u32);
+        let name = name_of(input::FileId::from_usize_unchecked(i));
         let Some(open) = name.rfind('(') else {
             continue;
         };
