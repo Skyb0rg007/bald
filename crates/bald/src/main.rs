@@ -14,12 +14,50 @@ use bald_timing::Timer;
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
-use anyhow::Result;
+use anyhow::Result as AnyResult;
+
+struct CliFailure {
+    error: bald_error::Error,
+    exit_code: i32,
+}
+
+impl CliFailure {
+    fn new(error: bald_error::Error) -> Self {
+        Self {
+            error,
+            exit_code: 1,
+        }
+    }
+
+    fn categorized(kind: ErrorKind, error: impl Into<anyhow::Error>, exit_code: i32) -> Self {
+        Self {
+            error: bald_error::categorize(kind, error),
+            exit_code,
+        }
+    }
+}
+
+impl From<bald_error::Error> for CliFailure {
+    fn from(error: bald_error::Error) -> Self {
+        Self::new(error)
+    }
+}
+
 fn main() {
+    if let Err(failure) = run() {
+        report_error(&failure.error);
+        std::process::exit(failure.exit_code);
+    }
+}
+
+fn run() -> std::result::Result<(), CliFailure> {
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
         let exit_code = error.exit_code();
-        report_boundary_error(ErrorKind::Environment, error);
-        std::process::exit(exit_code);
+        return Err(CliFailure::categorized(
+            ErrorKind::Environment,
+            error,
+            exit_code,
+        ));
     }
     let timing_start = std::time::Instant::now();
     // glibc serves every allocation past 128KB with a fresh mmap and
@@ -40,31 +78,22 @@ fn main() {
     // its hash (with aux-input content folded in after parse) keys the
     // null-link fast path.
     let diagnostics = Diagnostics::default();
-    let arguments = match Arguments::load() {
-        Ok(arguments) => arguments,
-        Err(error) => {
-            report_error(&error);
-            std::process::exit(1);
-        }
-    };
+    let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
     let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
             use std::io::Write as _;
             if let Err(error) = std::io::stdout().lock().write_all(text.as_bytes()) {
-                report_boundary_error(
+                return Err(CliFailure::categorized(
                     ErrorKind::Environment,
                     anyhow::Error::new(error).context("cannot write command output"),
-                );
-                std::process::exit(1);
+                    1,
+                ));
             }
-            return;
+            return Ok(());
         }
-        Err(error) => {
-            report_error(&error);
-            std::process::exit(1);
-        }
+        Err(error) => return Err(error.into()),
     };
     let worker_environment = bald_env::workers();
     let route_config = route::Config::new(bald_env::route());
@@ -310,24 +339,23 @@ fn main() {
     } else {
         Ok(None)
     };
-    let initial_pool = match initial_pool {
-        Ok(pool) => pool,
-        Err(error) => {
-            report_boundary_error(
-                ErrorKind::Environment,
-                anyhow::Error::new(error).context("cannot create worker pool"),
-            );
-            std::process::exit(1);
-        }
-    };
-    let link_storage = arena_counter
-        .map_or_else(bald_input_storage::LinkStorage::new_one_shot, |counter| {
+    let initial_pool = initial_pool.map_err(|error| {
+        CliFailure::categorized(
+            ErrorKind::Environment,
+            anyhow::Error::new(error).context("cannot create worker pool"),
+            1,
+        )
+    })?;
+    let link_storage = ProcessLifetime::new(
+        arena_counter.map_or_else(bald_input_storage::LinkStorage::new_one_shot, |counter| {
             bald_input_storage::LinkStorage::new_one_shot().with_arena_counter(counter)
-        });
+        }),
+    );
+    let link_storage = link_storage.value();
     let cache_session = if input_format != InputFormat::Coff {
         let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(
-            &link_storage,
+            link_storage,
             &cache_mode,
             &parsed.common.output,
             args_hash,
@@ -342,7 +370,7 @@ fn main() {
     };
     let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
     let input_context = bald_input_load::InputContext::new(
-        &link_storage,
+        link_storage,
         cache_handles.recorder(),
         record_dependencies,
         parsed.elf.verbose,
@@ -385,60 +413,20 @@ fn main() {
     };
     match link_result {
         Ok(()) => {
-            if let Err(error) = bald_input_cache_state::validate_recording(cache_handles.commit()) {
-                report_boundary_error(ErrorKind::InternalInvariant, error);
-                rollback_output_reporting(&output_transaction);
-                std::process::exit(1);
-            }
             let dependencies = input_context.dependencies();
-            if let Err(error) = write_side_reports(
+            let completion = complete_link(
+                cache_handles.commit(),
                 &diagnostics,
                 &output_transaction,
                 &parsed,
                 &argv,
                 &dependencies,
                 timer.samples(),
-            ) {
-                report_boundary_error(ErrorKind::Environment, error);
+                done_fd,
+            );
+            if let Err(error) = completion {
                 rollback_output_reporting(&output_transaction);
-                std::process::exit(1);
-            }
-            // --dependency-file: the make rule, written before the caller is
-            // released so the build system finds it the moment the link is
-            // reported done.
-            if let Some(path) = &parsed.common.dependency_file
-                && let Err(error) = bald_elf_driver_inputs::write_dependency_file(
-                    path,
-                    &parsed.common.output,
-                    &dependencies,
-                    &output_transaction,
-                )
-            {
-                report_boundary_error(ErrorKind::Environment, error);
-                rollback_output_reporting(&output_transaction);
-                std::process::exit(1);
-            }
-            // --fatal-warnings: the link ran, but a link that warned did not
-            // succeed. Remove the output rather than leave a file behind that
-            // a build would happily use.
-            if parsed.common.fatal_warnings && diagnostics.warnings() > 0 {
-                let n = diagnostics.warnings();
-                report_error(&bald_error::message(
-                    ErrorKind::MalformedInput,
-                    format!("{n} warning(s) treated as errors (--fatal-warnings)"),
-                ));
-                rollback_output_reporting(&output_transaction);
-                std::process::exit(1);
-            }
-            if let Some(fd) = done_fd
-                && let Err(error) = subprocess::notify_parent(fd)
-            {
-                report_boundary_error(
-                    ErrorKind::Environment,
-                    anyhow::Error::new(error).context("cannot signal completed link"),
-                );
-                rollback_output_reporting(&output_transaction);
-                std::process::exit(1);
+                return Err(error.into());
             }
             output_transaction.commit();
             // Delete the renamed-aside previous output only AFTER the parent
@@ -467,7 +455,6 @@ fn main() {
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
         }
         Err(error) => {
-            report_error(&error);
             rollback_output_reporting(&output_transaction);
             // A link that failed is exactly the one worth reproducing
             // elsewhere, so the tar and the trace are written before the
@@ -490,13 +477,64 @@ fn main() {
                     remove_file_after_success(&path);
                 }
             }
-            std::process::exit(1);
+            return Err(error.into());
         }
     }
-    // The CLI is a one-shot process. Retain the single owner so process exit
-    // remains the bulk reclamation boundary; reusable callers can instead
-    // drop their `LinkStorage` after all borrowed link data is gone.
-    let _retained_storage = ProcessLifetime::new(link_storage);
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "completion consumes independent reporting and transaction capabilities"
+)]
+fn complete_link(
+    cache_commit: bald_input_cache_state::CacheCommit<'_>,
+    diagnostics: &Diagnostics,
+    output_transaction: &OutputTransaction,
+    args: &Args<'_>,
+    argv: &[&str],
+    dependencies: &[std::path::PathBuf],
+    phases: &[bald_timing::PhaseSample],
+    done_fd: Option<i32>,
+) -> bald_error::Result<()> {
+    use bald_error::ResultExt as _;
+
+    bald_input_cache_state::validate_recording(cache_commit)
+        .with_kind(ErrorKind::InternalInvariant)?;
+    write_side_reports(
+        diagnostics,
+        output_transaction,
+        args,
+        argv,
+        dependencies,
+        phases,
+    )
+    .with_kind(ErrorKind::Environment)?;
+    // --dependency-file: the make rule, written before the caller is released
+    // so the build system finds it the moment the link is reported done.
+    if let Some(path) = &args.common.dependency_file {
+        bald_elf_driver_inputs::write_dependency_file(
+            path,
+            &args.common.output,
+            dependencies,
+            output_transaction,
+        )
+        .with_kind(ErrorKind::Environment)?;
+    }
+    // --fatal-warnings: the link ran, but a link that warned did not succeed.
+    if args.common.fatal_warnings && diagnostics.warnings() > 0 {
+        let warnings = diagnostics.warnings();
+        return Err(bald_error::message(
+            ErrorKind::MalformedInput,
+            format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),
+        ));
+    }
+    if let Some(fd) = done_fd {
+        subprocess::notify_parent(fd)
+            .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
+            .with_kind(ErrorKind::Environment)?;
+    }
+    Ok(())
 }
 
 fn rollback_output_reporting(transaction: &OutputTransaction) {
@@ -654,7 +692,7 @@ fn write_side_reports(
     argv: &[&str],
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
-) -> Result<()> {
+) -> AnyResult<()> {
     if let Some(path) = &args.common.time_trace {
         bald_timing::write_time_trace(
             path,
