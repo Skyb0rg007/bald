@@ -10,6 +10,7 @@ pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str =
     "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
 #[cfg(target_os = "linux")]
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
+#[cfg(unix)]
 const LTO_WRAPPER_NAME: &str = "lto-wrapper";
 const MAKE_ROUTE_ENV: &str = "BALD_INTERNAL_GCC_MAKE_ROUTE";
 const LTRANS_ROUTE_NAME: &str = "ltrans-route";
@@ -100,7 +101,9 @@ pub fn route_gcc_lto_tunables(
 pub struct GccLtoWrapper {
     directory: PathBuf,
     proxy: PathBuf,
+    #[cfg(unix)]
     real_wrapper: PathBuf,
+    #[cfg(unix)]
     bald_executable: PathBuf,
     collect_gcc_options: Option<String>,
     glibc_tunables: Option<String>,
@@ -112,10 +115,10 @@ impl GccLtoWrapper {
         #[cfg(not(unix))]
         {
             let _ = real_wrapper;
-            return Err(std::io::Error::new(
+            Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "GCC LTO wrapper proxies require Unix exec semantics",
-            ));
+            ))
         }
         #[cfg(unix)]
         {
@@ -676,6 +679,7 @@ pub fn route_gcc_relocatable_options(options: &str, has_regular: bool) -> Option
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::GccLtoWrapper;
 
     #[cfg(unix)]

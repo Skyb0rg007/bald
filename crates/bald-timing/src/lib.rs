@@ -98,8 +98,10 @@ fn usage(who: i32) -> Usage {
             0.0
         };
 
-        let mut memory = PROCESS_MEMORY_COUNTERS::default();
-        memory.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let mut memory = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
         let minor_faults = if K32GetProcessMemoryInfo(process, &mut memory, memory.cb) != 0 {
             memory.PageFaultCount as i64
         } else {

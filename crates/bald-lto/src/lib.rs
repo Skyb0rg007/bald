@@ -382,7 +382,7 @@ unsafe extern "C" fn cb_get_input_file(
     #[cfg(windows)]
     {
         let _ = (handle, file);
-        return LDPS_ERR;
+        LDPS_ERR
     }
     #[cfg(unix)]
     {

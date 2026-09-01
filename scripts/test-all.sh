@@ -48,6 +48,13 @@ echo "== native fuzz harness check =="
 cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked || exit 1
 echo
 
+echo "== production release build =="
+# Build the shipping ThinLTO configuration once. Tests use the ci-test profile
+# below so Cargo does not repeat whole-program optimization for every crate's
+# independently linked test harness.
+cargo build --release --locked -p bald || exit 1
+echo
+
 echo "== test suite =="
 # NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
 # failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is
@@ -56,7 +63,7 @@ echo "== test suite =="
 # not -e, so a non-zero pipeline here does not exit early on its own; the
 # `|| true` was never needed for that, only for suppressing an exit code
 # nothing was reading.
-cargo test --release --locked -- --nocapture 2>&1 | tee "$LOG" \
+cargo test --profile ci-test --locked -- --nocapture 2>&1 | tee "$LOG" \
     | grep -E "^(test result|running [0-9]+ tests|error)"
 suite_rc=${PIPESTATUS[0]}
 

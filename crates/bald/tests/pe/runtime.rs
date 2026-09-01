@@ -2,6 +2,8 @@
 
 use bald_test_support::pe::*;
 use std::{path::Path, process::Command};
+#[cfg(windows)]
+use std::time::Duration;
 
 /// The absolute VA a function pointer holds after an ADDR64 relocation must be
 /// `ImageBase + <a code RVA>` — self-consistent and layout-independent, so it

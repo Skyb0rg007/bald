@@ -65,3 +65,48 @@ jobs:
             --require objc_cat \
             --require swift \
             --require swift_dynamic
+
+  windows:
+    # Pin the OS/toolchain baseline. The hosted image supplies MSVC and the
+    # standalone LLVM tools used as PE/COFF structural and linker oracles.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: LLVM tools
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path $llvm)) {
+            throw "hosted LLVM installation not found at $llvm"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $llvm
+          $env:PATH = "$llvm;$env:PATH"
+          foreach ($tool in @("clang", "llvm-readobj", "llvm-dlltool", "llvm-lib", "lld-link")) {
+            $command = Get-Command $tool -ErrorAction Stop
+            Write-Host "$tool -> $($command.Source)"
+          }
+          clang --version | Select-Object -First 1
+          llvm-readobj --version | Select-Object -First 1
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain
+          rustc --version --verbose
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Production release build
+        run: cargo build --release --locked -p bald
+      - name: Workspace unit tests
+        run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
+      - name: Native PE integration tests
+        run: >-
+          cargo test --profile ci-test --locked -p bald
+          --test pe
+          --test pe_archives_comdat
+          --test pe_arm64
+          --test pe_core_runtime
+          --test pe_exports
+          --test pe_imports
+          --test pe_options_debug
+          --test pe_runtime
+          -- --nocapture

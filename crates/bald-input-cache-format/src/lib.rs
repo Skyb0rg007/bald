@@ -1,7 +1,9 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys, metadata_identity};
+#[cfg(unix)]
+use bald_input_name::metadata_identity;
+use bald_input_name::{MetadataIdentity, NH_KEY_WORDS, NameHashKeys};
 use bald_input_types::{GsymMeta, SectionId, SectionNameLength};
 use std::mem::{align_of, size_of};
 use std::sync::OnceLock;
