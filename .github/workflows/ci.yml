@@ -21,5 +21,5 @@ jobs:
         run: rustup show active-toolchain
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Unit tests
-        run: cargo test --workspace --lib --locked
+      - name: Validation suite
+        run: scripts/test-all.sh

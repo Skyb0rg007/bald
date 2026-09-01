@@ -9,6 +9,9 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
+# This package is outside the main workspace, so it has its own committed
+# lockfile. The ordinary validation gate checks it with `--locked`.
+
 [dependencies]
 libfuzzer-sys = "0.4"
 bald-dynamic = { path = "../crates/bald-dynamic" }

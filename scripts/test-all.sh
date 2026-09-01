@@ -44,7 +44,7 @@ echo "== native fuzz harness check =="
 # workspace checks cannot notice when parser ownership or crate boundaries
 # change underneath it. Compilation is cheap and requires neither nightly nor
 # the cargo-fuzz command itself.
-cargo check --manifest-path fuzz/Cargo.toml --all-targets || exit 1
+cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked || exit 1
 echo
 
 echo "== test suite =="
@@ -55,7 +55,7 @@ echo "== test suite =="
 # not -e, so a non-zero pipeline here does not exit early on its own; the
 # `|| true` was never needed for that, only for suppressing an exit code
 # nothing was reading.
-cargo test --release -- --nocapture 2>&1 | tee "$LOG" \
+cargo test --release --locked -- --nocapture 2>&1 | tee "$LOG" \
     | grep -E "^(test result|running [0-9]+ tests|error)"
 suite_rc=${PIPESTATUS[0]}
 

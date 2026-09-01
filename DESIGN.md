@@ -1384,36 +1384,23 @@ accepted by valgrind and gdb.
 
 ## Performance techniques adopted from the references
 
-From **mold**:
-- Fused copy+relocate; trap-instruction padding in exec sections (later)
-- Intern-once symbols; resolution as a commutative rank function so parallel
-  resolution is order-independent (planned for the parallel-resolve upgrade)
-- Output file reuse: overwriting an existing output's already-allocated
-  blocks is ~free vs fresh allocation; write to `.file.pid` then `rename()`
-  (planned)
-- `fork()` early-exit: parent returns to the build system the moment the
-  output is written; page teardown happens in the orphaned child (planned)
-- HyperLogLog-sized concurrent maps for string merging (planned with §6)
-- Count → serial prefix over files → parallel fill for symtab/strtab
-- Thread cap (~16–32): linking stops scaling past memory bandwidth
+The current implementation borrows several broad shapes from mold and wild,
+then routes them according to Bald's own measurements:
 
-From **wild**:
-- Size-then-split parallel output writing with per-range `&mut [u8]`
-- Group-based sharding (~5 groups per thread, packed FileIds) as the unit
-  of parallelism once file counts get large (planned)
-- Prehashed, sharded symbol hash maps (`PassThroughHasher`) (planned for
-  parallel resolution)
-- Background output-file creation overlapped with layout (planned)
-- `linker-diff`-style differential testing against reference linkers
-  (planned; see Testing)
+- copy and relocation are fused, with executable gaps filled by trap
+  instructions beside the copy jobs;
+- symbol and COMDAT work is prehashed and sharded, and output writers receive
+  disjoint ranges after a sizing pass;
+- existing output storage is reused when safe, with transactional rollback on
+  failure and byte-identical null-link and patch-link fast paths;
+- Unix builds can fork before worker creation so the parent returns once the
+  output is committed while the child pays teardown costs; and
+- worker counts and phase strategies are selected from measured workload
+  shapes rather than a single global thread count.
 
-Deliberately **rejected** (with the references' scars as evidence):
-- Preloading/daemon mode — mold abandoned it; cold links are fast enough
-- Incremental linking — cascading-semantics hazard; gold's null-incremental
-  took 30s. Revisit only with hard evidence
-- Full linker-script language — the subset real scripts use
-  (SECTIONS and its expressions; see above), not memory regions, PHDRS,
-  load addresses or generated section contents
+Preloading/daemon mode remains a non-goal. Features Bald does not implement
+are rejected explicitly when accepting them would change link semantics; the
+bounded current limitations are listed above.
 
 ## Testing strategy
 
@@ -1422,17 +1409,21 @@ Deliberately **rejected** (with the references' scars as evidence):
   not byte-diffs, is ground truth.
 - Error-path tests assert diagnostics (undefined/duplicate symbols) name the
   symbol and file.
-- `readelf` structural validation.
-- Planned: differential testing against GNU ld/mold outputs (wild's
-  `linker-diff` approach), fuzzing the parser, and linking real-world
-  corpora (musl libc, then full applications) as gates for each roadmap
-  milestone.
+- Format-aware structural checks use the GNU and LLVM object tools.
+- Differential suites compare ELF, Mach-O, and PE/COFF behavior and metadata
+  with the relevant reference linkers.
+- Coverage-guided parser targets and semantic fuzzers exercise malformed
+  inputs as well as valid resolution, layout, relocation, and incremental
+  behavior.
+- `scripts/test-all.sh` is the ordinary project gate. It runs the test and
+  harness suites, compiles the separate fuzz workspace, and reports every
+  dependency-gated test body that skip-passed. `--full` adds the differential,
+  fuzz, incremental-soak, self-host, and execute-what-you-link sweeps.
 
 ## Benchmarking
 
-`scripts/bench.sh` generates a synthetic N-object corpus and compares bald
-against every linker on the machine. Current status (201 objects, 4 cores,
-debug-free release build): **bald ~9ms vs GNU ld ~30-35ms**. This corpus is
-tiny — the point today is catching regressions, not bragging. Real
-benchmarks (mold's and wild's corpora: clang, chromium, rustc artifacts)
-come with archive + dynamic linking support.
+`scripts/bench.sh` is the small synthetic entry point. The benchmark tooling
+also covers captured applications, real linker corpora, cold and warm links,
+thread scaling, instruction counts, and interleaved A/B runs. Current results,
+methodology, and the harness-trap ledger live in `BENCHMARKS.md`; keeping the
+numbers there avoids turning this design record into a second stale scorecard.

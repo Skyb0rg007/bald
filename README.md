@@ -556,9 +556,8 @@ binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
 normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
 are checked alongside explicit runtime results.
 
-See [DESIGN.md](DESIGN.md) for the architecture, the performance
-techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
-support is the next major target).
+See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
+record behind the ELF, Mach-O, and PE/COFF backends.
 
 ## Usage
 
@@ -576,7 +575,7 @@ separate there.
 ## Development
 
 ```
-cargo test            # integration tests: compile with cc, link, run, assert
+scripts/test-all.sh   # project gate: tests, skip census, harnesses, fuzz build
 cargo build --release # binary lands in target/release/bald
 scripts/bench.sh      # synthetic benchmark vs system linkers
 ```
@@ -585,9 +584,9 @@ See [scripts/README.md](scripts/README.md) for the developer-tooling catalog
 and [fuzz/corpus/README.md](fuzz/corpus/README.md) for the coverage-guided
 parser corpora and their content-addressed filenames.
 
-The project is a cargo workspace of small crates (each under ~1000
-lines) so release builds parallelize codegen across crates and an edit
-only recompiles its crate and dependents. `crates/bald` is the CLI
+The project is a cargo workspace of small crates so release builds parallelize
+codegen across crates and an edit only recompiles its crate and dependents.
+`crates/bald` is the CLI
 driver and owns the integration tests; the ELF pipeline flows
 elf → args/input → resolve → gc → layout-{types,bin,dyn} + reloc +
 eh-frame → layout → output-{apply,dyn} → output, and the Mach-O backend
