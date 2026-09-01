@@ -180,6 +180,7 @@ fn end_to_end_mingw_crt_program_runs() {
                 "-lmingwex",
                 "-lmsvcrt",
                 "-lkernel32",
+                "-lpthread",
                 "-ladvapi32",
                 "-lshell32",
                 "-luser32",
