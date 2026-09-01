@@ -50,6 +50,86 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-27 (round 374): narrow the 1-2 GiB output writer
+
+The durable application corpus supplied the output shape the older synthetic
+gate did not. Rainfrog emits a 1,449,121,832-byte executable. An exact
+round-372 phase trace spends roughly 380-420 ms in output writing, and a
+36,000-sample cycle profile attributes **71.5%** of process cycles to
+`native_queued_spin_lock_slowpath`. The call chains lead through ext4 shared-
+mapping write faults from both the content writers and the early output
+prepopulation crew. The existing giant route widened the final writer from 16
+to 32 workers at 1 GiB, precisely where extra concurrency increased contention
+on the inode and page-cache locks.
+
+An environment-selected same-binary sweep isolated writer width from PGO and
+code-layout effects. Over 21 paired Rainfrog links, 16 workers divided by the
+existing 32-worker route was **0.95820** (`0.93960-0.98559`). Going narrower
+lost the copy and relocation parallelism: eight divided by 16 was **1.06369**
+(`1.03151-1.08757`). Twelve alternating phase pairs put median write time at
+419.125 ms with 32 workers and 399.837 ms with 16, while complete internal time
+fell from 622.300 to 601.894 ms. Both widths emitted the identical SHA-256
+`6ea0eb24fb58b55e14cb306de671a5bc7022df5e2f2f684374867fde8c6234de`.
+
+The production rule therefore moves only the 32-worker cutoff from 1 GiB to
+2 GiB. Outputs from 1-2 GiB retain the established giant 8-MiB ordered chunks
+and early reservation but use 16 final writers; genuinely larger, currently
+unrepresented outputs conservatively retain 32. The branch shape around the
+choice is deliberately unchanged. Simplifying it to an unconditional 16
+changed `finish_link_expanded`'s control-flow hash, caused LLVM to discard that
+large function's PGO counts, and produced a 2.5% non-LTO corpus regression.
+Changing only the comparison immediate preserves the profile hash and removes
+that regression.
+
+The final direct-ELF, production-PGO comparison against the exact round-372
+binary is **0.95894** (`0.91959-0.98159`) over 31 Rainfrog pairs: **4.1% lower
+latency**. The complete refreshed-input screen linked and validated all
+**144/144** applications for five pairs. The 135 non-LTO rows aggregate to
+0.99401 (`0.97970-1.01399`), and the nine full-LTO rows to 0.99853
+(`0.98565-1.01157`). Cargo-udeps, Just, and Ninja LTO were the only individual
+five-pair intervals above one. Their 31-pair confirmations were respectively
+1.01920 (`0.93970-1.08564`), 1.02894 (`0.97380-1.05835`), and 0.99233
+(`0.98309-0.99659`): no confirmed regression remains.
+
+One harness error was caught before accepting those population numbers. The
+first candidate directory contained a shell wrapper while the round-372 arm
+was a direct ELF. Charging the extra shell process made unchanged short links
+look roughly 2.5% slower. The final focused and corpus results above invoke
+hard-linked ELF binaries directly on both arms. The cached invocation audit
+was also refreshed after the host's OpenSSL libraries changed; input identity
+checking stopped the stale audit before any timed round rather than silently
+mixing different inputs.
+
+Several architectural merge/output candidates were built and rejected in the
+same session:
+
+- Allocating fragment liveness only for names not proven wholly live was
+  neutral-to-worse across Rainfrog and UV at 1.00730
+  (`0.99563-1.03077`). Reusing placement offsets as the fragment index as well
+  made the geomean 1.00867 (`0.98310-1.02238`); the dense matrix and sequential
+  initialization buy useful hot lookup locality.
+- Carrying the merge shard in existing fragment-record padding and streaming
+  the rebase from that table avoided rereading the hash-sorted scan, but was
+  neutral-to-worse at 1.00972 (`0.98874-1.03350`). The old shard-sorted pass
+  has better locality.
+- Raising Rustic's early output-prefault width from 16 to 20 was only 0.98929
+  over 61 pairs with an interval spanning neutral (`0.97817-1.00777`).
+  Distributing the same prefault work into per-writer bands was decisively
+  wrong at 1.10708 (`1.06099-1.13307`): it recreated simultaneous inode-lock
+  contention instead of letting a contiguous prefix advance.
+
+The committed PGO profile remains unchanged at SHA-256
+`e4890d4f21f2ab711c68654e258e199be63b75ea57d4de5edd08fbb07f4f625f`;
+the measured candidate binary is
+`d29b64413f716783a62763f4e54ccf12a3da0d7e08c3709c8671362b9615ae69`.
+`scripts/test-all.sh` is green, including benchmark/routing harness checks and
+the complete workspace suite; 82 macOS/SDK-dependent test bodies remain loud
+Linux-host skips. The final reports are durable under
+`/home/user/reference/bald-captured-apps/reports/session-20260827` as
+`bald-r374-write16-vs-r372-rainfrog-31.json`,
+`bald-r374-write16-vs-r372-corpus-5.json`, and
+`bald-r374-write16-vs-r372-flagged-31.json`.
+
 ## Update - 2026-08-25 (round 372): stop hashing the entire displaced-symbol history
 
 Restoring the 144-application corpus exposed a scale failure outside the giant
