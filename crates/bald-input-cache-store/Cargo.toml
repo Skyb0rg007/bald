@@ -5,10 +5,8 @@ edition.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
-rayon.workspace = true
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }

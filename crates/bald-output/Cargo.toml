@@ -6,19 +6,14 @@ edition.workspace = true
 [dependencies]
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
-rustc-hash.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bytemuck.workspace = true
 libc.workspace = true
-memmap2.workspace = true
-miniz_oxide.workspace = true
-ruzstd.workspace = true
 rayon.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-version-script = { path = "../bald-version-script" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
@@ -29,7 +24,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
-bald-output-code-fill = { path = "../bald-output-code-fill" }
 bald-output-content = { path = "../bald-output-content" }
 bald-output-dyn = { path = "../bald-output-dyn" }
 bald-output-io = { path = "../bald-output-io" }

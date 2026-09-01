@@ -7,7 +7,6 @@ edition.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bytemuck.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }

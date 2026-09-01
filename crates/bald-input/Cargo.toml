@@ -9,9 +9,6 @@ bald-error = { path = "../bald-error" }
 bytemuck.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
-rustc-hash.workspace = true
-miniz_oxide.workspace = true
-ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-abi = { path = "../bald-elf-abi" }
@@ -24,8 +21,6 @@ bald-input-scan = { path = "../bald-input-scan" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-parse = { path = "../bald-input-parse" }
@@ -33,7 +28,6 @@ bald-input-load = { path = "../bald-input-load" }
 bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-performance-policy = { path = "../bald-performance-policy" }
-libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4.3"

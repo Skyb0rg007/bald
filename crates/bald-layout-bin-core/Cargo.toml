@@ -13,7 +13,6 @@ bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
-bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
@@ -21,7 +20,6 @@ bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }

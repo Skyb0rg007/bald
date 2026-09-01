@@ -9,7 +9,6 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf-driver = { path = "../bald-elf-driver" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
-bald-elf-memory = { path = "../bald-elf-memory" }
 bald-env = { path = "../bald-env" }
 bald-error = { path = "../bald-error" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }

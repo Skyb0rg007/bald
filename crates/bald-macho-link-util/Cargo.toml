@@ -15,7 +15,6 @@ bald-macho-dyld = { path = "../bald-macho-dyld" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc = { path = "../bald-macho-reloc" }
-bald-macho-write = { path = "../bald-macho-write" }
 bald-sha256 = { path = "../bald-sha256" }
 rayon.workspace = true
 rustc-hash.workspace = true

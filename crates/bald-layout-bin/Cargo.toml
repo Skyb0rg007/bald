@@ -10,15 +10,12 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-hashbrown.workspace = true
-rayon.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bytemuck.workspace = true
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }

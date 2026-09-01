@@ -34,12 +34,9 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
- "bald-args-macho",
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
- "bald-args-pe",
- "bald-args-script",
  "bald-args-state",
  "bald-args-types",
  "bald-args-values",
@@ -82,8 +79,6 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
- "bald-elf",
- "bald-version-script",
 ]
 
 [[package]]
@@ -99,7 +94,6 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-elf",
- "bald-version-script",
 ]
 
 [[package]]
@@ -116,8 +110,6 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-call-graph-types",
- "bald-elf",
- "bald-version-script",
 ]
 
 [[package]]
@@ -344,7 +336,6 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
- "rustc-hash",
 ]
 
 [[package]]
@@ -355,10 +346,8 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-state",
- "bald-input-name",
  "bald-input-types",
  "bytemuck",
- "rayon",
 ]
 
 [[package]]
@@ -582,7 +571,6 @@ dependencies = [
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-types",
- "bald-version-script",
 ]
 
 [[package]]

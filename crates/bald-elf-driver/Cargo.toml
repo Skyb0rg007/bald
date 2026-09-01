@@ -9,7 +9,6 @@ bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-env = { path = "../bald-env" }
@@ -18,35 +17,25 @@ bald-elf-memory = { path = "../bald-elf-memory" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
-bald-elf = { path = "../bald-elf" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-icf = { path = "../bald-icf" }
 bald-input = { path = "../bald-input" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout = { path = "../bald-layout" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-link-lto = { path = "../bald-link-lto" }
 bald-output-io = { path = "../bald-output-io" }
-bald-output-rel = { path = "../bald-output-rel" }
 bald-pool = { path = "../bald-pool" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-reloc = { path = "../bald-reloc" }
 bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
-bald-version-script = { path = "../bald-version-script" }
-bytemuck.workspace = true
-memmap2.workspace = true
 rayon.workspace = true
-rustc-hash.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
