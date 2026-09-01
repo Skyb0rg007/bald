@@ -80,7 +80,7 @@ pub fn widen<'link>(
     let e_shentsize = u16_at(data, 46)? as usize;
     let mut shnum = u16_at(data, 48)? as usize;
     let mut shstrndx = u16_at(data, 50)? as usize;
-    if e_shoff == 0 || shnum == 0 && e_shoff == 0 {
+    if e_shoff == 0 {
         bail!("{name}: no section header table");
     }
     if e_shentsize != SHDR32 {
@@ -135,10 +135,14 @@ pub fn widen<'link>(
     let mut new_type = vec![0u32; shnum];
     let mut new_entsize = vec![0u64; shnum];
     for (i, h) in headers.iter().enumerate() {
-        let (sh_type, sh_link, sh_info) = (h[1], h[6], h[7]);
+        let (sh_type, sh_info) = (h[1], h[7]);
         new_type[i] = sh_type;
-        // Align every table to 8 so the parser's aligned casts hold.
-        let align = (h[8] as u64).max(8);
+        // This is an internal parse image, not the final ELF file. Its table
+        // records need native alignment, while sh_addralign remains the
+        // section's semantic alignment for final layout. Padding this byte
+        // buffer to an untrusted sh_addralign let a tiny ELF32 object demand
+        // gigabytes of transient storage before validation reached layout.
+        let align = 8u64;
         let pad = (align - (out.len() as u64 % align)) % align;
         out.resize(out.len() + pad as usize, 0);
         new_off[i] = out.len() as u64;
@@ -251,7 +255,6 @@ pub fn widen<'link>(
             SHT_NOBITS => h[5] as u64,
             _ => out.len() as u64 - new_off[i],
         };
-        let _ = sh_link;
     }
     let pad = (8 - (out.len() % 8)) % 8;
     out.resize(out.len() + pad, 0);
@@ -330,5 +333,26 @@ mod tests {
         let storage = LinkStorage::new();
         let error = widen(&storage, "huge.o", &data).unwrap_err().to_string();
         assert!(error.contains("section header table"), "{error}");
+    }
+
+    #[test]
+    fn large_section_alignment_does_not_expand_transcoded_storage() {
+        let mut data = vec![0u8; 52 + 40];
+        data[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        data[16..18].copy_from_slice(&ET_REL.to_le_bytes());
+        data[18..20].copy_from_slice(&EM_386.to_le_bytes());
+        data[32..36].copy_from_slice(&(52u32).to_le_bytes());
+        data[46..48].copy_from_slice(&(40u16).to_le_bytes());
+        data[48..50].copy_from_slice(&(1u16).to_le_bytes());
+        // Even an empty section used to pad the internal image out to this
+        // attacker-controlled alignment. Larger values could exhaust memory.
+        data[52 + 32..52 + 36].copy_from_slice(&(1u32 << 20).to_le_bytes());
+
+        let storage = LinkStorage::new();
+        let widened = widen(&storage, "aligned.o", &data).unwrap();
+        assert!(widened.len() < 1024, "widened to {} bytes", widened.len());
+        let shoff = u64::from_le_bytes(widened[40..48].try_into().unwrap()) as usize;
+        let align = u64::from_le_bytes(widened[shoff + 48..shoff + 56].try_into().unwrap());
+        assert_eq!(align, 1 << 20, "semantic section alignment was lost");
     }
 }

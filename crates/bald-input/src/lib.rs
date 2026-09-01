@@ -4,7 +4,7 @@
 //! that storage until process exit, preserving the one-shot linker's cheap
 //! teardown, while library callers can drop it after all derived views die.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
@@ -687,7 +687,9 @@ fn expand_input_script<'link>(
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
-    let Some(script) = parse_input_script(data) else {
+    let Some(script) =
+        parse_input_script(data).with_context(|| format!("{path}: invalid linker script"))?
+    else {
         bail!("{path}: unrecognized file type");
     };
     if script.sections.is_some() {
@@ -794,27 +796,32 @@ struct ScriptEntry {
 /// script. Parsed in full (`bald_script`) so a real script's braces and
 /// commands are understood, but only its INPUT/GROUP file list is used from
 /// here — a script that also lays out the image has to arrive through `-T`,
-/// where layout can see it. Returns None for anything that is not a script,
-/// which is what turns a genuinely unrecognized file into a clear error.
-fn parse_input_script(data: &[u8]) -> Option<bald_script_types::Script> {
+/// where layout can see it. Returns None for text that parses but contains no
+/// script commands, or for data that cannot be a script. Syntax and feature
+/// errors remain errors so their precise parser diagnostics are not replaced
+/// by a generic "unrecognized file type" message.
+fn parse_input_script(data: &[u8]) -> Result<Option<bald_script_types::Script>> {
     // Scripts are text and small; the bound keeps a stray binary out of the
     // parser rather than describing any real script.
     if data.len() > (1 << 20) || !data.is_ascii() {
-        return None;
+        return Ok(None);
     }
-    let script = bald_script::parse(&String::from_utf8_lossy(data)).ok()?;
+    let text = std::str::from_utf8(data).expect("ASCII input is valid UTF-8");
+    let script = bald_script::parse(text).map_err(bald_error::Error::into_anyhow)?;
     let empty = script.inputs.is_empty() && script.sections.is_none() && script.entry.is_none();
-    (!empty).then_some(script)
+    Ok((!empty).then_some(script))
 }
 
 /// The INPUT/GROUP file list of a script, with each entry's AS_NEEDED scope.
 #[cfg(test)]
-fn parse_script_file_list(data: &[u8]) -> Option<Vec<ScriptEntry>> {
-    let script = parse_input_script(data)?;
+fn parse_script_file_list(data: &[u8]) -> Result<Option<Vec<ScriptEntry>>> {
+    let Some(script) = parse_input_script(data)? else {
+        return Ok(None);
+    };
     if script.inputs.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(
+    Ok(Some(
         script
             .inputs
             .into_iter()
@@ -823,7 +830,7 @@ fn parse_script_file_list(data: &[u8]) -> Option<Vec<ScriptEntry>> {
                 as_needed: i.as_needed,
             })
             .collect(),
-    )
+    ))
 }
 
 #[derive(PartialEq)]
@@ -999,6 +1006,7 @@ mod hash_tests {
         let entries = parse_script_file_list(
             b"OUTPUT_FORMAT(\"elf64-x86-64\") GROUP(\"a path.o\" AS_NEEDED(libx.so liby.so) elf-helper.o)",
         )
+        .unwrap()
         .unwrap();
         let got: Vec<_> = entries
             .iter()
@@ -1016,8 +1024,13 @@ mod hash_tests {
     }
 
     #[test]
-    fn input_script_rejects_unbalanced_groups() {
-        assert!(parse_script_file_list(b"GROUP(a.o AS_NEEDED(libx.so)").is_none());
-        assert!(parse_script_file_list(b"GROUP a.o").is_none());
+    fn input_script_preserves_syntax_errors() {
+        for malformed in [&b"GROUP(a.o AS_NEEDED(libx.so)"[..], &b"GROUP a.o"[..]] {
+            let error = parse_script_file_list(malformed).unwrap_err().to_string();
+            assert!(
+                error.contains("expected"),
+                "parser diagnostic was lost: {error}"
+            );
+        }
     }
 }

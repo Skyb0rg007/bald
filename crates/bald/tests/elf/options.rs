@@ -92,6 +92,29 @@ fn cli_errors_expose_stable_categories() {
         "malformed-input",
     );
 
+    let malformed_script = t.path("malformed-script.ld");
+    std::fs::write(&malformed_script, "GROUP(a.o AS_NEEDED(libx.so)").unwrap();
+    let malformed_script_error = run(&[
+        malformed_script.as_os_str(),
+        std::ffi::OsStr::new("-o"),
+        output.as_os_str(),
+    ]);
+    category(&malformed_script_error, "malformed-input");
+    let stderr = String::from_utf8_lossy(&malformed_script_error.stderr);
+    assert!(
+        stderr.contains("invalid linker script") && stderr.contains("expected"),
+        "linker-script diagnostic was lost: {stderr}"
+    );
+
+    let unsupported_script = t.path("unsupported-script.ld");
+    std::fs::write(&unsupported_script, "INCLUDE child.ld").unwrap();
+    let unsupported_script_error = run(&[
+        unsupported_script.as_os_str(),
+        std::ffi::OsStr::new("-o"),
+        output.as_os_str(),
+    ]);
+    category(&unsupported_script_error, "unsupported-feature");
+
     let malformed_version = t.path("malformed.version");
     std::fs::write(&malformed_version, "VERSION { global:").unwrap();
     category(
