@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fingerprint every input that can change Bald's release machine code."""
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ ROOT_FILES = (
     # These scripts define release code-generation and link flags. Omitting
     # them lets a materially different executable masquerade as profile-exact.
     "scripts/build-pgo.sh",
+    "scripts/pgo-profile-paths.sh",
     "scripts/pgo-train.sh",
 )
 

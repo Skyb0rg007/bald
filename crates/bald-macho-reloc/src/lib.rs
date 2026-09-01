@@ -22,7 +22,7 @@ use bald_macho_core::{
 use bald_macho_ids::{DylibOrdinal, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_reloc_target::{addr_in_object, reloc_target, section_in_addr};
+use bald_macho_reloc_target::{RelocTargetContext, addr_in_object, reloc_target, section_in_addr};
 use bald_output_field::{Field, LeField};
 
 /// Link-wide tables shared by every per-section relocation job.
@@ -34,6 +34,7 @@ pub struct RelocContext<'a> {
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
     pub imports: &'a Imports,
+    pub demangle: bool,
 }
 
 fn relocation_field<'a>(
@@ -549,6 +550,14 @@ pub fn apply_relocs_arm64(
     let object_names = context.object_names;
     let globals = context.globals;
     let imports = context.imports;
+    let target_context = RelocTargetContext {
+        out_secs,
+        placements,
+        objects,
+        object_names,
+        globals,
+        demangle: context.demangle,
+    };
     let obj = &objects[oi.index()];
     let sec = &obj.sections[si.index()];
     let in_addr = sec.addr;
@@ -590,8 +599,8 @@ pub fn apply_relocs_arm64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let from = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
-            let to = reloc_target(out_secs, placements, objects, object_names, globals, oi, r2)?;
+            let from = reloc_target(&target_context, oi, r)?;
+            let to = reloc_target(&target_context, oi, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field, and dropping it is not a
             // rounding error — it is usually the whole distance. An FDE's
@@ -696,7 +705,7 @@ pub fn apply_relocs_arm64(
             .or(tlv_target)
         {
             Some(t) => t,
-            None => reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?,
+            None => reloc_target(&target_context, oi, r)?,
         };
         let addend = pending_addend;
         pending_addend = 0;
@@ -879,6 +888,14 @@ pub fn apply_relocs_x86_64(
     let object_names = context.object_names;
     let globals = context.globals;
     let imports = context.imports;
+    let target_context = RelocTargetContext {
+        out_secs,
+        placements,
+        objects,
+        object_names,
+        globals,
+        demangle: context.demangle,
+    };
     let obj = &objects[oi.index()];
     let sec = &obj.sections[si.index()];
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
@@ -897,8 +914,8 @@ pub fn apply_relocs_x86_64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let from = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
-            let to = reloc_target(out_secs, placements, objects, object_names, globals, oi, r2)?;
+            let from = reloc_target(&target_context, oi, r)?;
+            let to = reloc_target(&target_context, oi, r2)?;
             let w = r.field_width();
             let mut output = relocation_field(out, field, w, &obj.name)?;
             let addend = output.read_signed();
@@ -953,7 +970,7 @@ pub fn apply_relocs_x86_64(
         match rtype {
             X86_64_RELOC_UNSIGNED => {
                 let w = r.field_width();
-                let s = reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
+                let s = reloc_target(&target_context, oi, r)?;
                 let mut output = relocation_field(out, field, w, &obj.name)?;
                 // Non-extern fields hold the target's in-object address; rebase.
                 let implicit = if r.is_extern() {
@@ -986,8 +1003,7 @@ pub fn apply_relocs_x86_64(
                 let value = if let Some(t) = import_target {
                     t as i64 + addend - next_pc_out
                 } else if r.is_extern() {
-                    let s =
-                        reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?;
+                    let s = reloc_target(&target_context, oi, r)?;
                     s as i64 + addend - next_pc_out
                 } else {
                     // Non-extern: the field holds a relative displacement built
@@ -995,9 +1011,7 @@ pub fn apply_relocs_x86_64(
                     let next_pc_in = sec.addr as i64 + r.r_address as i64 + 4 + extra;
                     let target_in = addend + next_pc_in;
                     let sec_base = section_in_addr(objects, oi, r) as i64;
-                    let sec_out =
-                        reloc_target(out_secs, placements, objects, object_names, globals, oi, r)?
-                            as i64;
+                    let sec_out = reloc_target(&target_context, oi, r)? as i64;
                     let target_out = sec_out + (target_in - sec_base);
                     target_out - next_pc_out
                 };

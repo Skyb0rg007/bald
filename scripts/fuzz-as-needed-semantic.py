@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz positional --as-needed decisions over DSO graphs.
 
 Whether a shared object receives a DT_NEEDED entry is decided at the point it
@@ -50,7 +50,7 @@ Libraries are produced by both linkers, then consumed in all four GNU/Bald
 producer-consumer combinations.  This checks the candidate's DSO writer and
 reader as well as its final --as-needed decision.
 
-Usage: python3 scripts/fuzz-as-needed-semantic.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-as-needed-semantic.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

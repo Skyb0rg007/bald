@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz valid ELF identical-code-folding graphs.
 
 Each case builds a graph of independently sectioned functions and read-only
@@ -9,7 +9,7 @@ merge fragments, and read-only data under `all`. LLD and Gold independently
 validate that the generated links execute correctly; their more conservative
 or output-equivalence-based folding policies are not treated as identical.
 
-Usage: python3 scripts/fuzz-icf-semantic.py [seconds] [random-seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-icf-semantic.py [seconds] [random-seed] [--bald PATH]
 """
 
 import hashlib

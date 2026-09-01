@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz `--emit-relocs`: every kept record must describe the bytes written.
 
 `--emit-relocs` keeps the input relocations in the output, rewritten against
@@ -17,7 +17,7 @@ reads every record back against the bytes. GNU ld's output is put through
 the same check, so a disagreement about what the contract means shows up as
 the oracle failing rather than as a finding against bald.
 
-Usage: python3 scripts/fuzz-emit-relocs.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-emit-relocs.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

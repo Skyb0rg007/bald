@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay one compiler capture through a selected linker directory.
 
 This is the companion to ``route-capture-compiler.py``.  It removes the

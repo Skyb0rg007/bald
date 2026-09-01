@@ -45,8 +45,13 @@ fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) 
 }
 
 fn validate_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
-    if table.first() != Some(&0) || table.last() != Some(&0) {
-        bail!("{name}: {what} must begin and end with a NUL byte");
+    // Mach-O defines n_strx == 0 to mean the empty name; it does not require
+    // byte zero of the table itself to be NUL. In particular, current
+    // Homebrew libz3 dylibs put padding there and are accepted by both
+    // Apple's and LLVM's Mach-O readers. The final NUL is still required so
+    // every in-range nonzero index has a bounded terminator.
+    if table.last() != Some(&0) {
+        bail!("{name}: {what} must end with a NUL byte");
     }
     Ok(())
 }

@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz bald's ar/thin-archive parser (archive.rs): mutate member headers
 (ASCII size/name fields), the long-name table, and the magic. Flags
 panic/signal/hang.
 
-Usage:  python3 scripts/fuzz-archive.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-archive.py [seconds] [random-seed]
 """
 import os, sys, random, subprocess, tempfile, time, hashlib, shutil
 

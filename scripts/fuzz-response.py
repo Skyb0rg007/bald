@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantic and robustness fuzzer for GNU-style ``@file`` expansion.
 
 Valid cases place a freestanding two-object program behind whole and mid-token
@@ -9,7 +9,7 @@ non-UTF-8/binary/NUL input, unmatched quotes, dangling escapes, long argument
 lists and random text; Bald must reject or accept them without a panic, signal
 or hang.
 
-Usage: python3 scripts/fuzz-response.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-response.py [seconds] [seed] [--bald PATH]
 """
 
 from __future__ import annotations

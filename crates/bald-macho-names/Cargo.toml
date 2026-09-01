@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+cpp_demangle.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true
 bald-macho-ids = { path = "../bald-macho-ids" }

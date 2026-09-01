@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz C++ unwinding through GC, ICF and partial links.
 
 A throw walks `.eh_frame` to find the frame that handles it, and consults
@@ -20,7 +20,7 @@ through a relocatable partial link — by GNU ld and by Bald. All eight images
 must agree with the model: folding, collecting and merging must not change
 which handler runs.
 
-Usage: python3 scripts/fuzz-unwind-semantic.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-unwind-semantic.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

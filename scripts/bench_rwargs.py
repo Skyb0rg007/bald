@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Extract a wild `run-with` capture's argv so a replay can exec the linker
 directly instead of going through bash.
 

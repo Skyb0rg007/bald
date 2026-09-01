@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Transparently record compiler-driver argv for routing experiments.
 
 Set ``BALD_CAPTURE_COMPILER`` to the real compiler and

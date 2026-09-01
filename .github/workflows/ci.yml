@@ -17,9 +17,51 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - name: Install uv-managed Python
+        run: uv python install
       - name: Toolchain
         run: rustup show active-toolchain
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Validation suite
         run: scripts/test-all.sh
+
+  macos:
+    # The unsuffixed macos-15 GitHub runner is Apple silicon. Pinning the OS
+    # keeps the Xcode/SDK baseline deliberate while still executing Bald's
+    # arm64 output natively and its x86-64 output through Rosetta.
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: LLVM tools
+        # llvm@18 is part of the hosted image but keg-only. It supplies both
+        # the structural oracles and ld64.lld without a network install.
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: Toolchain
+        run: |
+          uname -m
+          rustup show active-toolchain
+          ld64.lld --version
+          llvm-config --version
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Validation suite
+        run: scripts/test-all.sh
+      - name: Real Mach-O applications
+        run: |
+          cargo build --release --locked -p bald
+          uv run --script scripts/real-macho.py \
+            --require rust \
+            --require llvm \
+            --require cpp_thread \
+            --require objc \
+            --require objc_cat \
+            --require swift \
+            --require swift_dynamic

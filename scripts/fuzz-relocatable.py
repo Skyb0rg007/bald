@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantic fuzzer for multi-stage ELF relocatable links.
 
 Every generated case is valid source, not damaged bytes.  Bald and GNU ld
@@ -14,7 +14,7 @@ archive extraction live in every case. Strong and weak undefined declarations
 also carry hidden/protected/internal visibility across the partial link, so the
 final consumer can enforce local-zero binding and propagated export metadata.
 
-Usage: python3 scripts/fuzz-relocatable.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-relocatable.py [seconds] [seed] [--bald PATH]
 """
 
 from __future__ import annotations

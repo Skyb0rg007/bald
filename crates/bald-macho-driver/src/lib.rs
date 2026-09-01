@@ -130,7 +130,11 @@ fn link_inner(
                 "-r ignores dynamic libraries on the command line"
             ));
         }
-        let image = bald_macho_rel::build(&mut objects, macho_args.platform_version)?;
+        let image = bald_macho_rel::build(
+            &mut objects,
+            macho_args.platform_version,
+            macho_args.demangle,
+        )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
         timer.phase("write");
         return Ok(());
@@ -164,6 +168,7 @@ fn link_inner(
             OutputKind::Executable
         },
         entry,
+        demangle: macho_args.demangle,
         platform_version: macho_args.platform_version,
         install_name: soname,
         chained_fixups: !macho_args.no_fixup_chains,

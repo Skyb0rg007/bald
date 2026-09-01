@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Generate one ELF assembly input with a very large exported symbol table.
 
 The fixture is shared by the scale differential and PGO training.  Most

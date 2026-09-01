@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Mutation fuzzer for bald's Mach-O reader (macho_input.rs / macho_layout.rs).
 
 Feeds malformed arm64/x86-64 Mach-O objects and dylibs to the release binary
@@ -6,7 +6,7 @@ and flags any run that crashes (signal), panics (Rust unwind, exit 101), or
 hangs. Builds its own corpus with clang's Apple cross target; skips cleanly if
 that target is unavailable.
 
-Usage:  python3 scripts/fuzz-macho.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-macho.py [seconds] [random-seed]
 """
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 

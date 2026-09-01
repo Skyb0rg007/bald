@@ -32,6 +32,8 @@ pub struct MachoArgs {
     pub exported_symbols: Option<Vec<String>>,
     /// `-why_load`: report the symbol that selected each archive member.
     pub why_load: bool,
+    /// `-demangle`: render C++ symbol names readably in diagnostics.
+    pub demangle: bool,
 }
 
 impl Default for MachoArgs {
@@ -62,6 +64,7 @@ impl Default for MachoArgs {
             ignore_optimization_hints: false,
             exported_symbols: None,
             why_load: false,
+            demangle: false,
         }
     }
 }

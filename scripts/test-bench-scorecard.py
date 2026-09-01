@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Focused accounting-boundary checks for the canonical scorecard."""
 
 from __future__ import annotations
@@ -40,6 +40,13 @@ def load_pgo_key():
 
 def main() -> None:
     scorecard = load_scorecard()
+    with tempfile.TemporaryDirectory() as temporary_text:
+        manifest = Path(temporary_text) / "Cargo.toml"
+        manifest.write_text(
+            "[workspace.package]\n"
+            "rust-version = '1.97.1' # accepted by the fallback parser\n"
+        )
+        assert scorecard.workspace_rust_version(manifest, None) == "1.97.1"
     saved = dict(os.environ)
     try:
         os.environ.update({

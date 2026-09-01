@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build and measure deliberately linker-heavy, non-LTO programs.
 
 Unlike the canonical scorecard, this is a size-scalable showcase corpus.  Its

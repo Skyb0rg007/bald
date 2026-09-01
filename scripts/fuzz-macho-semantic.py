@@ -1,10 +1,10 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantic Mach-O fuzzer: keep the object parseable but corrupt relocation
 packed fields (type / length / pcrel / extern) and r_address, plus symbol
 values, to drive apply_relocs_arm64 / apply_relocs_x86_64. Builds its own corpus
 with clang's Apple cross target; skips cleanly if unavailable.
 
-Usage:  python3 scripts/fuzz-macho-semantic.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-macho-semantic.py [seconds] [random-seed]
 """
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 

@@ -14,7 +14,7 @@ blank lines and `#` comments are allowed. The entire population can then be
 selected without copying a long list of arguments:
 
 ```sh
-python3 scripts/bench-captured-apps.py \
+uv run --script scripts/bench-captured-apps.py \
   --capture-root-list /home/user/reference/bald-captured-apps/capture-roots.txt \
   --linker-a /path/to/control-driver \
   --linker-b /path/to/candidate-driver \
@@ -423,7 +423,7 @@ For a direct linker invocation, sweep widths in interleaved order and execute
 every resulting program:
 
 ```sh
-python3 scripts/route-sweep.py \
+uv run --script scripts/route-sweep.py \
   --record-dir /home/user/reference/bald-routing/records \
   --output-root /dev/shm \
   --threads default,1,2,4,8,12,16 --runs 11 \
@@ -442,7 +442,7 @@ controls through `-Wl,` and still takes phase timings from Bald's record rather
 than timing the driver process. For example:
 
 ```sh
-python3 scripts/route-sweep.py \
+uv run --script scripts/route-sweep.py \
   --compiler-driver \
   --record-dir /home/user/reference/bald-routing/records \
   --threads 1,2,4,8 --runs 11 \
@@ -483,7 +483,7 @@ Per-invocation files make concurrent capture atomic but are inefficient for
 long-term storage. Validate and compact a completed batch with:
 
 ```sh
-python3 scripts/route-pack.py \
+uv run --script scripts/route-pack.py \
   /home/user/reference/bald-routing/records \
   /home/user/reference/bald-routing/batch-001.jsonl.gz
 ```
@@ -497,7 +497,7 @@ Summarize one or more raw or packed workload sessions and price the regret of
 one fixed width across them with:
 
 ```sh
-python3 scripts/route-analyze.py \
+uv run --script scripts/route-analyze.py \
   --json /home/user/reference/bald-routing/pilot-analysis.json \
   /home/user/reference/bald-routing/zlib.jsonl.gz \
   /home/user/reference/bald-routing/lua.jsonl.gz
@@ -523,7 +523,7 @@ credible label.
   object/release storage. Track its schema version, byte size, SHA-256, and
   retrieval instructions—not the payload. Git LFS should be an explicit
   repository-wide decision, not an accidental escape hatch.
-- Run `python3 scripts/check-git-size.py` before committing. It examines both
+- Run `uv run --script scripts/check-git-size.py` before committing. It examines both
   tracked and untracked, non-ignored files and rejects anything over 10 MiB.
 
 ## Sampling discipline

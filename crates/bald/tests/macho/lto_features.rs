@@ -601,7 +601,7 @@ fn bundle_output_loads_through_dlopen() {
             "dlopen of the bundle did not return 42: {}",
             String::from_utf8_lossy(&o.stderr)
         ),
-        _ => eprintln!("skipping the dlopen half: python3 unavailable"),
+        _ => eprintln!("skipping the dlopen half: uv-managed Python unavailable"),
     }
 }
 
@@ -847,8 +847,8 @@ fn objc_flag_pulls_category_members_from_an_archive() {
 /// `-x` omits local symbols; without it they stay.
 ///
 /// Part of an audit of the flags bald "accepts and ignores". Most of that
-/// list is genuinely cosmetic — `-demangle` changes only diagnostics,
-/// `-no_deduplicate` asks for behaviour bald already has — but `-x` changes
+/// list is genuinely cosmetic — `-no_deduplicate` asks for behaviour bald
+/// already has — but `-x` changes
 /// the output and was being dropped: on one link ld64 emitted 4 symbols where
 /// bald emitted 6. It matters more since bald started emitting local symbols
 /// at all, which it did not use to.
@@ -964,7 +964,6 @@ fn ignored_flags_are_actually_inert() {
     // The flags bald accepts and discards, each with the reason it is
     // believed inert. A flag that takes an argument is written with it.
     let claimed_inert: &[&[&str]] = &[
-        &["-demangle"],                      // diagnostics only
         &["-no_deduplicate"],                // bald does not deduplicate anyway
         &["-dynamic"],                       // the default bald already produces
         &["-no_dead_strip_inits_and_terms"], // bald roots initialisers always

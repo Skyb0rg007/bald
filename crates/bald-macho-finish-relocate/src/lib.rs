@@ -24,6 +24,7 @@ pub struct RelocateInput<'a> {
     pub imports: &'a Imports,
     pub arch: Arch,
     pub optimize_hints: bool,
+    pub demangle: bool,
 }
 
 pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
@@ -38,6 +39,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         imports,
         arch,
         optimize_hints,
+        demangle,
     } = input;
 
     // Each input section patches only its own output range, so the jobs can
@@ -75,6 +77,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             object_names,
             globals,
             imports,
+            demangle,
         };
         jobs.into_par_iter().try_for_each(
             |(object_index, section_index, placement)| -> Result<()> {

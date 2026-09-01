@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Summarize workload-routing sweeps and price fixed-width regret.
 
 Each positional input is one workload session: either a directory containing

@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""Link REAL macOS programs with bald, run them, and compare against ld64.lld.
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
+"""Link REAL macOS programs with bald, run them, and compare against Apple ld.
 
 The synthetic corpora are all the same program written many ways: C, one
 translation unit shape, no frameworks. Every bug found so far that mattered
@@ -32,11 +32,11 @@ companion object into one relocatable object, which is then linked and run.
 That is the only coverage `-r` gets against Objective-C metadata, Swift
 runtime sections, thread-locals and unwind tables, and it is where the
 relocation rewriting — the one part of the linker that has to get relocations
-right twice — is exercised on real inputs. ld64.lld has no Mach-O `-r`, so
-the oracle is the program's own behaviour, not a byte comparison.
+right twice — is exercised on real inputs. The oracle is the final program's
+behaviour, not a byte comparison against another linker's relocatable output.
 
 Every target is RUN, and its exit code and stdout compared against the same
-program linked by ld64.lld. A link that "succeeds" and produces a program
+program linked by the host's Apple linker. A link that "succeeds" and produces a program
 that crashes is the failure mode this exists to catch — it is what the LLVM
 link did.
 
@@ -58,11 +58,13 @@ Swift metadata defect it was created for is fixed (an extern UNSIGNED
 relocation was dropping its implicit addend, which cost Swift class metadata
 the SWIFT_CLASS_IS_SWIFT_MASK bit).
 
-Usage: real-macho.py [--keep] [--only NAME]
+Usage: real-macho.py [--keep] [--only NAME] [--require NAME ...]
 
 Skips loudly off macOS, and per target when its library is not installed.
+`--require` turns those environment-dependent skips into failures, so CI can
+state exactly which toolchain/application lanes it promises to exercise.
 """
-import os, platform, shlex, shutil, subprocess, sys, tempfile
+import argparse, os, platform, shlex, shutil, subprocess, sys, tempfile
 
 RUST_SRC = r"""
 use std::collections::HashMap;
@@ -116,7 +118,7 @@ fn main() {
 """
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.path.join(ROOT, "target", "release", "bald")
+BALD = os.environ.get("BALD", os.path.join(ROOT, "target", "release", "bald"))
 
 
 def llvm_cflags():
@@ -133,7 +135,7 @@ def llvm_libs():
         )
     # llvm-config --ldflags mixes DRIVER flags in with linker ones
     # (-Wl,-search_paths_first and friends); a linker invoked directly does
-    # not understand those, and ld64.lld refuses the whole link over them.
+    # not understand driver-wrapped spellings.
     # -L/opt/homebrew/lib: llvm-config names -lzstd et al without saying where
     # Homebrew put them.
     ld = [x for x in cfg("--ldflags") if not x.startswith("-Wl,")]
@@ -430,24 +432,44 @@ int main(void) {
 
 
 def main():
-    keep = "--keep" in sys.argv
-    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--only")
+    parser.add_argument("--require", action="append", default=[])
+    args = parser.parse_args()
+    keep = args.keep
+    only = args.only
+    required = set(args.require)
     if platform.system() != "Darwin":
         print("skipping: macOS only — these link against the system frameworks")
         print("skipping: this is a loud skip, not a pass: no real programs were linked")
         return 0
     if not os.path.exists(BALD):
         sys.exit(f"build the release binary first ({BALD} missing)")
-    for tool in ("clang", "clang++", "ld64.lld"):
-        if shutil.which(tool) is None:
-            print(f"skipping: {tool} not installed")
-            print("skipping: this is a loud skip, not a pass: no real programs were linked")
-            return 0
     sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True)
     if sdk.returncode != 0:
         print("skipping: no SDK (xcrun --show-sdk-path)")
         return 0
     sdk = sdk.stdout.strip()
+    sdk_version = subprocess.run(
+        ["xcrun", "--show-sdk-version"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    native_macos_version = subprocess.run(
+        ["sw_vers", "-productVersion"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    native_macos_min = native_macos_version.split(".", 1)[0] + ".0"
+    apple_ld = subprocess.run(
+        ["xcrun", "--find", "ld"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    apple_clang = subprocess.run(
+        ["xcrun", "--find", "clang"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    apple_clangxx = subprocess.run(
+        ["xcrun", "--find", "clang++"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    apple_swiftc = subprocess.run(
+        ["xcrun", "--find", "swiftc"], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
     work = tempfile.mkdtemp(prefix="bald-realmacho-")
     module_cache = os.path.join(work, "module-cache")
@@ -455,9 +477,23 @@ def main():
     os.environ.setdefault("CLANG_MODULE_CACHE_PATH", module_cache)
     os.environ.setdefault("SWIFT_MODULECACHE_PATH", module_cache)
     tgts = targets(sdk)
+    available = set(tgts)
+    if shutil.which("rustc"):
+        available.add("rust")
+    requested = required | ({only} if only else set())
+    unavailable = sorted(requested - available)
+    if unavailable:
+        shutil.rmtree(work, ignore_errors=True)
+        sys.exit(f"required real Mach-O target unavailable: {', '.join(unavailable)}")
     if only:
         tgts = {k: v for k, v in tgts.items() if k == only}
-    print(f"== {len(tgts)} real programs, linked by bald and by ld64.lld, then RUN\n")
+    rust_selected = shutil.which("rustc") is not None and (only is None or only == "rust")
+    program_count = len(tgts) + int(rust_selected)
+    program_word = "program" if program_count == 1 else "programs"
+    print(
+        f"== {program_count} real {program_word}, "
+        "linked by bald and by Apple ld, then RUN\n"
+    )
 
     new_bugs, chained_only, ok, known = [], [], [], []
     # rustc drives the whole link itself (it knows where its rlibs and its
@@ -465,7 +501,7 @@ def main():
     # ELF self-host: a directory holding an `ld` that IS bald, handed to the
     # compiler with -B. rustc also links with `-Wl,-dead_strip`, which is how
     # the 25x size difference below shows up.
-    if shutil.which("rustc") and (only is None or only == "rust"):
+    if rust_selected:
         rd = os.path.join(work, "rust")
         os.makedirs(rd, exist_ok=True)
         stage = os.path.join(rd, "stage")
@@ -520,13 +556,25 @@ def main():
         open(src, "w").write(spec["src"])
         obj = os.path.join(d, "p.o")
         if spec["ext"] == "swift":
-            cmd = ["swiftc", "-c", src, "-o", obj]
+            # Swift's back-deployment objects require compatibility archives
+            # that its compiler driver normally force-loads. This direct-
+            # linker harness instead compiles for the native major release;
+            # C/ObjC/C++ retain the macOS 11 deployment coverage below.
+            cmd = [apple_swiftc, "-sdk", sdk, "-c", src, "-o", obj]
         else:
-            cc = "clang++" if spec["ext"] == "cpp" else "clang"
-            cmd = [cc, "-isysroot", sdk, "-O1", *spec["cflags"], "-c", src, "-o", obj]
+            cc = apple_clangxx if spec["ext"] == "cpp" else apple_clang
+            cmd = [cc, "-target", "arm64-apple-macos11", "-isysroot", sdk,
+                   "-O1", *spec["cflags"], "-c", src, "-o", obj]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"  {name:12s} SKIPPED (loudly): will not compile here — {r.stderr.splitlines()[:1]}")
+            if name in required:
+                print(f"  {name:12s} FAILS     required target will not compile — "
+                      f"{r.stderr.splitlines()[:1]}")
+                new_bugs.append(name + " (compile)")
+                keep = True
+            else:
+                print(f"  {name:12s} SKIPPED (loudly): will not compile here — "
+                      f"{r.stderr.splitlines()[:1]}")
             continue
 
         libdir = f"{sdk}/usr/lib"
@@ -550,7 +598,8 @@ def main():
         )
         pad_obj = os.path.join(d, "pad.o")
         partial = os.path.join(d, "partial.o")
-        pr = subprocess.run(["clang", "-isysroot", sdk, "-O1", "-c", pad_src, "-o", pad_obj],
+        pr = subprocess.run([apple_clang, "-target", "arm64-apple-macos11",
+                             "-isysroot", sdk, "-O1", "-c", pad_src, "-o", pad_obj],
                             capture_output=True, text=True)
         rr = subprocess.run([BALD, "--no-fork", "-r", obj, pad_obj, "-o", partial],
                             capture_output=True, text=True)
@@ -563,8 +612,10 @@ def main():
             new_bugs.append(name + " (-r)")
 
         runs = {}
+        min_version = native_macos_min if spec["ext"] == "swift" else "11.0"
         for label, argv in (
-            ("ref", ["ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
+            ("ref", [apple_ld, "-arch", "arm64", "-platform_version", "macos",
+                     min_version, sdk_version,
                      "-syslibroot", sdk, "-o", os.path.join(d, "ref"), *common]),
             ("bald", [BALD, "--no-fork", "-syslibroot", sdk, "-o", os.path.join(d, "bald"), *common]),
             # -dead_strip is where a linker most easily removes something the
@@ -598,8 +649,14 @@ def main():
 
         ref = runs["ref"]
         if ref[0] != spec["want"]:
-            print(f"  {name:12s} SKIPPED (loudly): ld64.lld itself gives {ref[0]}, not {spec['want']}"
-                  f" — nothing to compare against")
+            if name in required:
+                print(f"  {name:12s} FAILS     required Apple ld reference gives {ref[0]}, "
+                      f"not {spec['want']} — {ref[1]}")
+                new_bugs.append(name + " (reference)")
+                keep = True
+            else:
+                print(f"  {name:12s} SKIPPED (loudly): Apple ld itself gives {ref[0]}, "
+                      f"not {spec['want']} — nothing to compare against")
             continue
         b, nc = runs["bald"], runs["bald-nochain"]
         ds = runs.get("bald-strip")

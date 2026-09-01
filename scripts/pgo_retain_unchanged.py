@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Carry valid counters for unchanged functions into a freshly trained profile.
 
 Rust crate disambiguators change when an upstream package changes, so an

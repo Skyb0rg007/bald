@@ -1,10 +1,10 @@
 use bald_macho::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL,
-    CPU_TYPE_ARM64, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT,
-    N_INDR, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64,
-    SymtabCommand,
+    CPU_TYPE_ARM64, LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64,
+    N_ABS, N_EXT, N_INDR, N_SECT, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64,
+    SegmentCommand64, SymtabCommand,
 };
-use bald_macho_input::parse_bytes;
+use bald_macho_input::{parse_bytes, parse_dylib_bytes};
 
 fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
     const COMMAND_SIZE: u32 = 72 + 80;
@@ -187,11 +187,62 @@ fn symbol_string_table_must_be_terminated() {
     let error = parse_bytes("unterminated.o".into(), &bytes)
         .err()
         .expect("unterminated string table must be rejected");
-    assert!(
-        error
-            .to_string()
-            .contains("must begin and end with a NUL byte")
-    );
+    assert!(error.to_string().contains("must end with a NUL byte"));
+}
+
+#[test]
+fn symbol_string_table_byte_zero_need_not_be_nul() {
+    let symbol = Nlist64 {
+        n_strx: 2,
+        n_type: N_EXT | N_ABS,
+        n_sect: 0,
+        n_desc: 0,
+        n_value: 0,
+    };
+    let bytes = object_with_symbol(symbol, b" \0name\0");
+    let object = parse_bytes("padded-first-byte.o".into(), &bytes).unwrap();
+    assert_eq!(object.sym_name(&object.symbols[0]), b"name");
+}
+
+#[test]
+fn dylib_string_table_byte_zero_need_not_be_nul() {
+    const COMMAND_SIZE: u32 = std::mem::size_of::<SymtabCommand>() as u32;
+    const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;
+    const STRING_OFFSET: u32 = SYMBOL_OFFSET + std::mem::size_of::<Nlist64>() as u32;
+    let strings = b" \0_export\0";
+    let header = MachHeader64 {
+        magic: MH_MAGIC_64,
+        cputype: CPU_TYPE_ARM64,
+        cpusubtype: CPU_SUBTYPE_ARM64_ALL,
+        filetype: MH_DYLIB,
+        ncmds: 1,
+        sizeofcmds: COMMAND_SIZE,
+        flags: 0,
+        reserved: 0,
+    };
+    let command = SymtabCommand {
+        cmd: LC_SYMTAB,
+        cmdsize: COMMAND_SIZE,
+        symoff: SYMBOL_OFFSET,
+        nsyms: 1,
+        stroff: STRING_OFFSET,
+        strsize: strings.len() as u32,
+    };
+    let symbol = Nlist64 {
+        n_strx: 2,
+        n_type: N_EXT | N_SECT,
+        n_sect: 1,
+        n_desc: 0,
+        n_value: 0,
+    };
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(bytemuck::bytes_of(&header));
+    bytes.extend_from_slice(bytemuck::bytes_of(&command));
+    bytes.extend_from_slice(bytemuck::bytes_of(&symbol));
+    bytes.extend_from_slice(strings);
+
+    let dylib = parse_dylib_bytes("padded-first-byte.dylib", &bytes, CPU_TYPE_ARM64).unwrap();
+    assert_eq!(dylib.exports, vec![b"_export".to_vec()]);
 }
 
 #[test]

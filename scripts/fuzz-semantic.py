@@ -1,11 +1,11 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantic ELF fuzzer: keep the object parseable (section headers intact) but
 corrupt relocation entries (type / offset / addend) and symbol values, driving
 bald's relocation-apply, GOT/PLT, and TLS-relaxation logic with adversarial-but-
 valid input — the paths a purely structural fuzzer rarely reaches because its
 mutations fail at parse. Flags panic/signal/hang.
 
-Usage:  python3 scripts/fuzz-semantic.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-semantic.py [seconds] [random-seed]
 """
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 

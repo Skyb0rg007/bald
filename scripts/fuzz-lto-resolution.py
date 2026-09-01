@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz LTO symbol resolution: which definitions survive a link.
 
 Every case mixes IR objects, ordinary objects and an archive of IR members,
@@ -19,7 +19,7 @@ every symbol, the effect of each wrap, and therefore the program's exact exit
 status. GNU ld must reproduce the model before its result is accepted as a
 reference, and Bald must then match it.
 
-Usage: python3 scripts/fuzz-lto-resolution.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-lto-resolution.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

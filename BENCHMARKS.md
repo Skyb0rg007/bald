@@ -50,6 +50,66 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-09-01 (round 375): correct the Mach-O cold-link headline
+
+The README's 11.8 ms Mach-O number was a real measurement of the wrong output
+state. The old harness relinked to the same existing output inode on every
+sample. The maintained cold protocol now unlinks each output immediately
+before releasing the linker, in addition to disabling Bald's cache. The
+harness now also resolves the real Xcode linker and compiler with `xcrun`
+instead of timing `/usr/bin/ld`'s dispatcher, and gives both reference linkers
+the inputs' macOS 11 minimum plus the current SDK version. Repeating the
+2000-object M4 comparison against Homebrew `ld64.lld` 23.1.0 and Xcode
+`ld-1230.1` produced two independent 15-sample rounds:
+
+| round | bald best / median | ld64.lld best / median | Apple ld best / median |
+|---|---:|---:|---:|
+| A | **26.88 / 28.65 ms** | 69.34 / 70.62 ms | 62.11 / 63.22 ms |
+| B | **27.71 / 28.36 ms** | 69.08 / 70.35 ms | 60.99 / 63.20 ms |
+
+The reproducible claim is therefore **2.2–2.3x against the fastest alternative**
+and 2.5–2.6x against LLD, not 3.7x. The unchanged-input null-link path remains a
+separate capability at 2.60–2.66 ms best and 3.00–3.02 ms median. Every output
+from every arm was executed and returned the corpus-derived exit code. The
+harness also now includes exit and descendant-drain state in a timed-sample
+failure. Darwin can transiently return `EPERM` for an already-empty orphaned
+process group; that exceptional path now verifies the PGID against the process
+table instead of rejecting a valid sample or allowing unverified overlap.
+
+A host-native PGO profile was trained on the ten-application Mach-O execution
+corpus and compared to the plain release in two interleaved 31-sample no-fork
+rounds. The combined result was inside noise (individual median ratios 0.9890
+and 0.9968; mean ratios 1.0102 and 0.9845), so the profile was rejected. The
+training/build scripts now select profiles by compiler host, but macOS remains
+plain-release until a native profile clears a measured acceptance margin.
+
+The Mac validation surface is no longer dependent on somebody remembering to
+run it locally. CI now has a pinned Apple-silicon `macos-15` job with strict
+Clippy, the ordinary validation suite, and required Rust, LLVM, C++ threads,
+Objective-C/category, and Swift/static+dylib application lanes. Locally, all
+115 Mach-O integration tests passed with LLVM 23 available, followed by ten
+real programs linked and executed against Apple ld references. The real-app
+harness resolves Xcode's compilers and linker explicitly: putting a newer
+standalone LLVM first in `PATH` can otherwise mix object features with an
+older Apple linker that cannot consume them.
+
+That corpus found a valid Homebrew `libz3.dylib` whose Mach-O string table has
+padding rather than NUL at byte zero. `n_strx == 0` itself means the empty name;
+the format does not require the stored byte to be NUL. The reader now requires
+the terminating NUL only, with object and dylib regression tests. This pass
+also completes `-demangle` for Mach-O undefined/duplicate diagnostics (final
+and `-r` links), accepts LLD 23's legacy `--android-memtag-note` spelling, and
+pins runtime-facing Objective-C tests to Xcode's matched compiler.
+
+Making LLVM 23 visible also activated a previously skipped RISC-V structural
+test. Its scheduler interleaves two TLS local-exec `lui`/`add tp` pairs; the
+relaxer paired them by adjacent offsets, relaxed the wrong symbol, and left the
+other sequence long. Pairing and deleting by relocation symbol fixes both the
+simple and interleaved forms; all 20 RISC-V integration tests now pass. The
+scorecard's one TOML lookup also has a narrow fallback for older Python
+versions. Developer tooling now runs exclusively through uv with a pinned,
+uv-managed interpreter; the system Python is never selected.
+
 ## Update - 2026-08-27 (round 374): narrow the 1-2 GiB output writer
 
 The durable application corpus supplied the output shape the older synthetic

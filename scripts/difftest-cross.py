@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential AArch64/RISC-V ELF correctness under qemu-user.
 
 Identical cross-compiled objects are linked by bald and GNU ld.bfd. Both

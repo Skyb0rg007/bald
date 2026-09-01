@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Focused tests for captured-application corpus discovery."""
 
 from __future__ import annotations
@@ -6,7 +6,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -100,7 +103,7 @@ def main() -> None:
     ) == Path("/work/out")
     assert BENCHMARK.recorded_output(
         ["--output=/tmp/out", "a.o"], Path("/work")
-    ) == Path("/tmp/out")
+    ) == Path("/tmp/out").resolve()
     assert BENCHMARK.reroute_output(
         ["ld", "a.o", "-o", "/old/out"], Path("/new/out")
     ) == ["ld", "a.o", "-o", "/new/out"]
@@ -348,22 +351,80 @@ def main() -> None:
         source = direct / "main.c"
         source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
         obj = direct / "main.o"
-        subprocess.run(["cc", "-c", str(source), "-o", str(obj)], check=True)
+        target_arguments: list[str] = []
+        linker = Path("/usr/bin/ld")
+        if sys.platform == "darwin":
+            target_arguments = ["--target=x86_64-linux-gnu", "-nostdlib"]
+            linker_text = shutil.which("ld.lld")
+            assert linker_text is not None, "ld.lld is required for the ELF probe on macOS"
+            linker = Path(linker_text)
+        subprocess.run(
+            ["cc", *target_arguments, "-c", str(source), "-o", str(obj)],
+            check=True,
+        )
         driver = direct / "driver"
         driver.mkdir()
-        (driver / "ld").symlink_to("/usr/bin/ld")
+        driver_linker = driver / "ld"
+        if sys.platform == "darwin":
+            driver_linker.write_text(
+                f"#!/bin/sh\nexec {shlex.quote(str(linker))} \"$@\"\n",
+                encoding="utf-8",
+            )
+            driver_linker.chmod(0o755)
+        else:
+            driver_linker.symlink_to(linker)
         output = direct / "output"
-        invocation, valid, _, diagnostic = BENCHMARK.probe_invocation(
-            driver=driver,
-            capture={
-                "compiler": "/usr/bin/cc",
-                "cwd": str(direct),
-                "arguments": [str(obj), "-o", str(direct / "captured")],
-            },
-            output=output,
-            probe_root=direct / "probe",
-            timeout=30,
-        )
+        saved_path = os.environ.get("PATH")
+        if shutil.which("strace") is None:
+            trace_tools = direct / "trace-tools"
+            trace_tools.mkdir()
+            tracer = trace_tools / "strace"
+            tracer.write_text(
+                """#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
+import os
+import sys
+from pathlib import Path
+
+arguments = sys.argv[1:]
+trace = Path(arguments[arguments.index("-o") + 1])
+command = arguments[arguments.index("--") + 1:]
+opened = []
+for argument in command:
+    path = Path(argument)
+    if path.is_file():
+        opened.append(path.resolve())
+trace.write_text("".join(
+    f'openat(AT_FDCWD, "{path}", O_RDONLY) = 3<{path}>\\n'
+    for path in opened
+))
+os.execve(command[0], command, os.environ)
+""",
+                encoding="utf-8",
+            )
+            tracer.chmod(0o755)
+            os.environ["PATH"] = f"{trace_tools}{os.pathsep}{saved_path or ''}"
+        try:
+            invocation, valid, _, diagnostic = BENCHMARK.probe_invocation(
+                driver=driver,
+                capture={
+                    "compiler": "/usr/bin/cc",
+                    "cwd": str(direct),
+                    "arguments": [
+                        *target_arguments,
+                        str(obj),
+                        "-o",
+                        str(direct / "captured"),
+                    ],
+                },
+                output=output,
+                probe_root=direct / "probe",
+                timeout=30,
+            )
+        finally:
+            if saved_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = saved_path
         assert valid and invocation is not None, diagnostic
         assert str(obj.resolve()) in invocation["input_files"]
         assert invocation["input_manifest_sha256"]
@@ -398,7 +459,7 @@ def main() -> None:
         assert cached["command"][0] == str((driver / "ld").resolve())
         assert BENCHMARK.recorded_output(
             cached["command"], cached["cwd"]
-        ) == cached_output
+        ) == cached_output.resolve()
         elapsed, valid, size, diagnostic = BENCHMARK.run_one(
             invocation=cached,
             output=cached_output,

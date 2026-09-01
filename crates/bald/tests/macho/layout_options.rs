@@ -401,7 +401,9 @@ fn dylib_versions_are_recorded_and_validated() {
 /// The ELF `-m<emulation>` prefix rule matched them first, so
 /// `-multiply_defined suppress` failed the link with "unsupported emulation
 /// ultiply_defined" — the flag's own name with its first letter eaten. `-map`
-/// had already been fixed this way; these are the rest of the family.
+/// had already been fixed this way; these are the rest of the family. Options
+/// Bald deliberately does not implement must still reach their named error,
+/// rather than the generic ELF-emulation path.
 #[test]
 fn macho_flags_starting_with_m_are_not_read_as_emulations() {
     if !can_execute_macho() {
@@ -415,11 +417,9 @@ fn macho_flags_starting_with_m_are_not_read_as_emulations() {
     let t = Md::new();
     let o = t.cc("m.c", "int main(void){ return 42; }\n");
     let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
-    for extra in [
-        vec!["-multiply_defined", "suppress"],
-        vec!["-max_default_common_align", "8"],
-        vec!["-map", "/dev/null"],
-    ] {
+    let map = t.path("m.map");
+    let map = map.to_str().unwrap();
+    for extra in [vec!["-multiply_defined", "suppress"], vec!["-map", map]] {
         let args: Vec<&str> = extra.iter().copied().chain(libs.iter().copied()).collect();
         let (exe, out) = t.link_to(&format!("m{}.out", extra[0].len()), &[&o], &args);
         assert!(
@@ -430,6 +430,22 @@ fn macho_flags_starting_with_m_are_not_read_as_emulations() {
         let run = Command::new(&exe).output().unwrap();
         assert_eq!(run.status.code(), Some(42), "{extra:?} changed the output");
     }
+
+    let (_, out) = t.link_to(
+        "max-common-align.out",
+        &[&o],
+        &["-max_default_common_align", "8"],
+    );
+    assert!(
+        !out.status.success(),
+        "an unimplemented alignment cap was ignored"
+    );
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains("-max_default_common_align is not implemented")
+            && !error.contains("unsupported emulation"),
+        "the Mach-O option was misclassified:\n{error}"
+    );
 }
 
 /// `-dependency_info` writes the file Xcode reads back to decide what to

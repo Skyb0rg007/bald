@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz ELF COMDAT selection across direct and partial links.
 
 Each case creates conflicting copies of several multi-section COMDAT groups.
@@ -8,7 +8,7 @@ it directly and through every GNU/Bald producer-consumer combination around a
 relocatable (`-r`) link. Partial outputs must also preserve exactly the modeled
 set of SHT_GROUP signatures.
 
-Usage: python3 scripts/fuzz-comdat-semantic.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-comdat-semantic.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

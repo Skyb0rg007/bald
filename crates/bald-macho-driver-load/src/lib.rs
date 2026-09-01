@@ -12,7 +12,7 @@ use bald_macho as macho;
 use bald_macho_core::Arch;
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_input as macho_input;
-use bald_macho_names::{NameId, NameTable};
+use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 use rayon::prelude::*;
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
@@ -213,6 +213,7 @@ fn extract_archive_members<'link>(
     // only knowable HERE — by the time the member is an ordinary object,
     // nothing records why it joined.
     why_load: bool,
+    demangle: bool,
     // Symbols named directly by linker options. They are roots even though no
     // relocation names them: the linker itself is the thing that needs them.
     //
@@ -255,7 +256,7 @@ fn extract_archive_members<'link>(
             if why_load {
                 println!(
                     "'{}' caused load of {}",
-                    String::from_utf8_lossy(reason),
+                    diagnostic_symbol(reason, demangle),
                     members[i].name
                 );
             }
@@ -353,6 +354,7 @@ pub fn load<'link>(
         &mut state.objects,
         state.archive_members,
         request.why_load,
+        request.options.demangle,
         &roots,
     )?;
     phase("extract");

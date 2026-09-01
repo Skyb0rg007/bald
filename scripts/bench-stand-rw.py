@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Interleaved standings for a captured run-with link, execing the linker
 DIRECTLY (no bash): the capture script costs 4.53 ms per sample, identical
 for every linker, which compresses the very ratios it is used to measure."""

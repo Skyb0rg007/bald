@@ -43,11 +43,11 @@ export LANG=C LC_ALL=C TZ=UTC
     exit 1
 }
 
-TOOLCHAIN=$(python3 -c \
+TOOLCHAIN=$(uv run --managed-python --no-project python -c \
     'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
     "$WILD_REPO/Cargo.toml")
 RUSTC_VERSION=$(rustup run "$TOOLCHAIN" rustc -Vv)
-TRAINING_KEY=$(python3 "$(dirname "$0")/pgo-training-key.py" \
+TRAINING_KEY=$(uv run --managed-python --script "$(dirname "$0")/pgo-training-key.py" \
     --wild-repo "$WILD_REPO" \
     --wild-pgo-root "$PGO_ROOT" \
     --bench "$BENCH" \

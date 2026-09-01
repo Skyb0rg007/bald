@@ -115,7 +115,7 @@ if [ "$AR_COUNT" -ne "$AR_MEMBERS" ] || [ ! -f "$BENCH/archive-density/libmember
    || [ ! -f "$BENCH/archive-density/main100.o" ]; then
     log "AR: generating $AR_MEMBERS independent archive members"
     mkdir -p "$BENCH/archive-density"
-    python3 - "$BENCH/archive-density" "$AR_MEMBERS" <<'PYEOF'
+    uv run --managed-python --no-project python - "$BENCH/archive-density" "$AR_MEMBERS" <<'PYEOF'
 import os, sys
 d, n = sys.argv[1], int(sys.argv[2])
 for i in range(n):
@@ -175,7 +175,7 @@ inline __attribute__((noinline)) T polymorphic_transformation_kernel(T input) {
 }
 }}}}
 EOF
-    python3 - "$dir" "$TUS" <<'PYEOF'
+    uv run --managed-python --no-project python - "$dir" "$TUS" <<'PYEOF'
 import sys
 d, tus = sys.argv[1], int(sys.argv[2])
 R = 12
@@ -247,7 +247,7 @@ DSO_COUNT=$(find "$BENCH/dso-rel" -maxdepth 1 -name 'unit*.o' 2>/dev/null | wc -
 if [ "$DSO_COUNT" -ne "$DSO_OBJECTS" ] || [ ! -f "$BENCH/dso-rel/score.o" ]; then
     log "DSO: generating $DSO_OBJECTS PIC release objects"
     mkdir -p "$BENCH/dso-rel"
-    python3 - "$BENCH/dso-rel" "$DSO_OBJECTS" <<'PYEOF'
+    uv run --managed-python --no-project python - "$BENCH/dso-rel" "$DSO_OBJECTS" <<'PYEOF'
 import os, sys
 d, n = sys.argv[1], int(sys.argv[2])
 for i in range(n):
@@ -288,7 +288,7 @@ fi
 # file with any missing absolute input as stale and recapture it; merely testing
 # for link.rsp let PGO training fail much later with a dead libstd path.
 W10_RSP_CURRENT=0
-if [ -f "$BENCH/rgd/link.rsp" ] && python3 - "$BENCH/rgd/link.rsp" <<'PYEOF'
+if [ -f "$BENCH/rgd/link.rsp" ] && uv run --managed-python --no-project python - "$BENCH/rgd/link.rsp" <<'PYEOF'
 import os, sys
 arguments = open(sys.argv[1]).read().splitlines()
 missing = [arg for arg in arguments if arg.startswith("/")
@@ -319,7 +319,7 @@ SHIMEOF
     # Touching main forces a relink without recompiling the dependency graph.
     ( cd "$REF/ripgrep" && touch crates/core/main.rs &&
       RUSTFLAGS="-Clinker=$BENCH/rgd/cc-shim" cargo build >/dev/null 2>&1 )
-    RGD="$BENCH/rgd" python3 - <<'PYEOF'
+    RGD="$BENCH/rgd" uv run --managed-python --no-project python - <<'PYEOF'
 import os, re, shlex, subprocess, sys
 rgd = os.environ["RGD"]
 blocks = open(f"{rgd}/cc-argv.log").read().split("=== LINK\n")[1:]
@@ -363,7 +363,7 @@ if [ -x "$REF/mold/build/mold" ] && [ ! -f "$BENCH/mold-link.rsp" ]; then
         | sed 's/^: && //' | awk -F' && ' '{print $1}' > /tmp/moldlink.cmd &&
       # -### prints the collect2/ld argv (quoted); convert to one-arg-per-line.
       bash -c "$(cat /tmp/moldlink.cmd) -###" 2>&1 | grep -E "collect2|/ld " | tail -1 \
-        | python3 -c '
+        | uv run --managed-python --no-project python -c '
 import shlex, sys
 args = shlex.split(sys.stdin.read())
 # Drop the linker path itself and any LTO plugin arguments; keep -o (callers

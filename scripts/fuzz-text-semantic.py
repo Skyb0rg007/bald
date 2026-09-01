@@ -1,10 +1,10 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz valid GNU version and input linker scripts.
 
 Unlike fuzz-text.py, which mutates arbitrary bytes and looks for crashes, this
 fuzzer generates valid scripts and uses GNU ld plus execution as its oracle.
 
-Usage: python3 scripts/fuzz-text-semantic.py [seconds] [random-seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-text-semantic.py [seconds] [random-seed] [--bald PATH]
 """
 
 import hashlib

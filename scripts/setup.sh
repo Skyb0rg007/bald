@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+command -v uv >/dev/null 2>&1 || {
+    echo "setup: uv is required; install it before running this script" >&2
+    exit 1
+}
+uv --directory "$ROOT" python install
+
 REF=${BALD_REFERENCE:-/home/user/reference}
 mkdir -p "$REF"
 
@@ -91,7 +98,7 @@ fi
 # Build the ordinary reference binary with the exact minimum toolchain declared
 # by this Wild checkout. Competitive benchmarks use build-wild-pgo.sh instead;
 # this unprofiled build remains useful for compatibility and differential tests.
-WILD_TOOLCHAIN=$(python3 -c \
+WILD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
     'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
     "$REF/wild/Cargo.toml")
 log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use PGO Wild)"

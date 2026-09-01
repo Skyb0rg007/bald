@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Interleaved linker standings harness (round-94 protocol).
 
 - alternates linkers sample by sample so system drift cancels

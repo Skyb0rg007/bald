@@ -21,15 +21,23 @@ real linker takes it. The symbol table carries what ld64's does — the
 synthesized `__mh_execute_header`/`__mh_dylib_header`, local functions and
 local data, minus the assembler's `L`/`l` temporaries — so a backtrace
 through a `static` function resolves to its own name instead of the
-nearest preceding global. Verified structurally with the LLVM binutils and
+nearest preceding global. Mach-O diagnostics also honor `-demangle`, including
+undefined and duplicate C++ symbols in final and `-r` partial links. Verified
+structurally with the LLVM binutils and
 differentially against `ld64.lld`, both for the instruction stream and,
 separately, for the symbol table.
 
 Speed, on the 2000-object Mach-O corpus (M4, 4 performance + 6 efficiency
-cores), COLD links with the cache off: bald 11.8 ms against `ld64.lld`'s
-46.9 ms and Apple's `ld` 48.2 ms — **3.7x**. A warm relink of unchanged
-inputs takes 2.7 ms, but that is the null-link fast path and not a link, so
-it is reported apart from the comparison rather than inside it. The worker
+cores), with a fresh output and the cache off for every sample: two
+independent best/median-of-15 rounds put bald at 26.9–27.7 ms best
+(28.4–28.7 ms median), Xcode's actual `ld` at 61.0–62.1 ms
+(63.2 ms median), and `ld64.lld` 23.1 at 69.1–69.3 ms
+(70.4–70.6 ms median). That is **2.2–2.3x** versus the fastest alternative and
+**2.5–2.6x** versus LLD.
+The old 11.8 ms headline reused the existing output inode and was not a true
+fresh-output cold link. A warm relink of unchanged inputs takes 2.6–2.7 ms best,
+but that is the null-link fast path and not a link, so it is reported apart
+from the comparison rather than inside it. The worker
 pool is sized to the machine's PERFORMANCE cores on Apple silicon: these
 links are dominated by opening input files, which stops scaling at about
 four threads, and giving the efficiency cores a worker each cost 18-30%.
@@ -573,6 +581,14 @@ benchmark-only overrides, and private subprocess handshakes are kept
 separate there.
 
 ## Development
+
+Install uv, then provision the repository's pinned, uv-managed Python once:
+
+```
+uv python install
+```
+
+Python developer tooling never uses the system interpreter.
 
 ```
 scripts/test-all.sh   # project gate: tests, skip census, harnesses, fuzz build

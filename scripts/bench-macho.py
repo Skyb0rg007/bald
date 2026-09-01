@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Mach-O link benchmark for macOS: bald vs ld64.lld vs Apple ld (ld-prime).
 
 BENCHMARKS.md has carried the note "a Mach-O benchmark is worth adding once a
@@ -24,7 +24,7 @@ three linkers make different (all legal) layout choices, so only behaviour
 is comparable.
 
 Usage:
-    scripts/bench-macho.py [--n 500] [--runs 11] [--corpus DIR] [--keep]
+    scripts/bench-macho.py [--n 500] [--runs 11] [--corpus DIR] [--bald PATH] [--keep]
 """
 
 import argparse
@@ -64,6 +64,12 @@ def sdk_path() -> str:
     ).stdout.strip()
 
 
+def sdk_version() -> str:
+    return subprocess.run(
+        ["xcrun", "--show-sdk-version"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -72,7 +78,7 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build_corpus(d: Path, n: int) -> None:
+def build_corpus(d: Path, n: int, clang: str) -> None:
     """A chain of n objects that call each other, plus data and rodata.
 
     The chain matters: it makes every object genuinely reachable, so no
@@ -100,12 +106,13 @@ def build_corpus(d: Path, n: int) -> None:
     srcs = sorted(str(p.name) for p in d.glob("*.c"))
     subprocess.run(
         ["xargs", "-P", str(os.cpu_count() or 4), "-n", "16",
-         "clang", "-target", "arm64-apple-macos11", "-c", "-O1"],
+         clang, "-target", "arm64-apple-macos11", "-c", "-O1"],
         input="\n".join(srcs), text=True, cwd=d, check=True,
     )
 
 
-def linkers(sdk: str, objs: list, out_stem: Path) -> dict:
+def linkers(sdk: str, sdk_ver: str, objs: list, out_stem: Path,
+            apple_ld: str, bald: Path) -> dict:
     """argv per linker. Each gets the minimal set it needs for the same job.
 
     The flag sets differ because the drivers differ (bald infers the arch and
@@ -114,15 +121,15 @@ def linkers(sdk: str, objs: list, out_stem: Path) -> dict:
     """
     libdir = f"{sdk}/usr/lib"
     common_ld64 = ["-syslibroot", sdk, "-arch", "arm64",
-                   "-platform_version", "macos", "15.0", "15.0"]
+                   "-platform_version", "macos", "11.0", sdk_ver]
     return {
-        "bald": [str(ROOT / "target/release/bald"), "-o", f"{out_stem}.bald",
+        "bald": [str(bald), "-o", f"{out_stem}.bald",
                  *objs, "-lSystem", "-L", libdir],
-        "bald --no-fork": [str(ROOT / "target/release/bald"), "--no-fork",
+        "bald --no-fork": [str(bald), "--no-fork",
                            "-o", f"{out_stem}.baldnf", *objs, "-lSystem", "-L", libdir],
         "ld64.lld": ["ld64.lld", "-o", f"{out_stem}.lld", *objs,
                      "-lSystem", "-L", libdir, *common_ld64],
-        "ld (Apple)": ["ld", "-o", f"{out_stem}.ld", *objs,
+        "ld (Apple)": [apple_ld, "-o", f"{out_stem}.ld", *objs,
                        "-lSystem", "-L", libdir, *common_ld64],
     }
 
@@ -162,7 +169,10 @@ def sample(argv: list, output: Path, want: int, environment: dict,
         argv, cwd=Path.cwd(), environment=environment, timeout=120.0
     )
     if returncode != 0 or not drained:
-        raise SystemExit(f"timed link failed: {argv[0]}\n{diagnostic}")
+        raise SystemExit(
+            f"timed link failed: {argv[0]} "
+            f"(exit={returncode}, descendants_drained={drained})\n{diagnostic}"
+        )
     if subprocess.run(
         [str(output)], capture_output=True, env=environment
     ).returncode != want:
@@ -194,17 +204,27 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=500, help="objects in the corpus")
     ap.add_argument("--runs", type=int, default=11)
     ap.add_argument("--corpus", default=None)
+    ap.add_argument("--bald", default=str(ROOT / "target/release/bald"),
+                    help="Bald executable to benchmark (default: target/release/bald)")
     ap.add_argument("--keep", action="store_true", help="keep linked outputs")
     args = ap.parse_args()
 
-    for tool in ("clang", "ld", "ld64.lld"):
+    for tool in ("xcrun", "ld64.lld"):
         if shutil.which(tool) is None:
             raise SystemExit(f"missing {tool}; ld64.lld comes from `brew install lld`")
 
     sdk = sdk_path()
+    sdk_ver = sdk_version()
+    apple_clang = subprocess.run(
+        ["xcrun", "--find", "clang"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    apple_ld = subprocess.run(
+        ["xcrun", "--find", "ld"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    bald = Path(args.bald).expanduser().resolve(strict=True)
     corpus = Path(args.corpus) if args.corpus else Path(
         os.environ.get("TMPDIR", "/tmp")) / "bald-bench-macho" / f"w{args.n}"
-    build_corpus(corpus, args.n)
+    build_corpus(corpus, args.n, apple_clang)
 
     objs = ["main.o"] + sorted(
         (p.name for p in corpus.glob("s*.o")), key=lambda s: int(s[1:-2])
@@ -214,7 +234,7 @@ def main() -> int:
     print(f"\n== corpus: {args.n} objects, {corpus}")
     print(f"== host:   {os.uname().machine}, {os.cpu_count()} logical CPUs, SDK {Path(sdk).name}")
     print(f"\n== correctness (every linker's output is executed)")
-    cmds = linkers(sdk, objs, out_stem)
+    cmds = linkers(sdk, sdk_ver, objs, out_stem, apple_ld, bald)
     outs = {"bald": f"{out_stem}.bald", "bald --no-fork": f"{out_stem}.baldnf",
             "ld64.lld": f"{out_stem}.lld", "ld (Apple)": f"{out_stem}.ld"}
     cwd = os.getcwd()

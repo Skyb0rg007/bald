@@ -65,6 +65,7 @@ pub fn link(
         PrepareOptions {
             kind: opts.kind,
             entry: opts.entry,
+            demangle: opts.demangle,
             order_file: opts.order_file,
             icf: opts.icf,
             dead_strip: opts.dead_strip,
@@ -158,6 +159,7 @@ pub fn link(
         options: AddressOptions {
             dylib,
             entry: opts.entry,
+            demangle: opts.demangle,
             stub_size,
         },
         image: AddressImage {
@@ -197,6 +199,7 @@ pub fn link(
             page,
             base,
             init: opts.init,
+            demangle: opts.demangle,
             sectcreate: opts.sectcreate,
             stub_size,
             linkedit_fileoff,
@@ -248,6 +251,7 @@ pub fn link(
             },
             policies: FinishPolicies {
                 optimize_hints: opts.optimize_hints,
+                demangle: opts.demangle,
                 emit: EmitOptions {
                     symbols: EmitSymbolOptions {
                         discard_locals: opts.discard_locals,

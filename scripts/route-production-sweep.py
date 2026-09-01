@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Interleaved production-router audit for one Bald link invocation.
 
 The action classes are the normal automatic policy and one or more explicit

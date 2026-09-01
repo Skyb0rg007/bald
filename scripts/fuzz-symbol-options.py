@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz interacting ELF symbol-resolution options.
 
 The byte fuzzers exercise the readers and relocation machinery.  This harness
@@ -6,7 +6,7 @@ instead generates valid links and compares GNU ld with bald while composing
 --defsym aliases, --wrap, forced archive extraction, --whole-archive,
 --gc-sections, and --exclude-libs.
 
-Usage: python3 scripts/fuzz-symbol-options.py [seconds] [random-seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-symbol-options.py [seconds] [random-seed] [--bald PATH]
 """
 
 import hashlib

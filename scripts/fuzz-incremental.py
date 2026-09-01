@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz the incremental patcher: a patched link must be a full link.
 
 `soak-incremental.py` drives six fixed target shapes through one kind of edit
@@ -20,7 +20,7 @@ Verdicts are tallied. A run where every cycle fell back to a full link proves
 nothing about patching, so the summary reports how many cycles actually took
 the patch and null paths.
 
-Usage: python3 scripts/fuzz-incremental.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-incremental.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

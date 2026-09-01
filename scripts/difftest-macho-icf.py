@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential fuzzing for Mach-O identical code folding.
 
 The oracle here cannot be another linker: ld64 folds a different set, so

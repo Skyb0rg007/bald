@@ -24,19 +24,20 @@ LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT
 
 echo "== Git file-size guard =="
-python3 scripts/check-git-size.py || exit 1
+uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo
 
 echo "== benchmark and routing harness checks =="
-python3 scripts/test-bench-rwargs.py || exit 1
-python3 scripts/test-bench-captured-apps.py || exit 1
-python3 scripts/test-bench-scorecard.py || exit 1
-python3 scripts/test-pgo-source-key.py || exit 1
-python3 scripts/test-pgo-retain-unchanged.py || exit 1
-python3 scripts/test-route-capture-compiler.py || exit 1
-python3 scripts/test-route-replay-compiler.py || exit 1
-python3 scripts/test-route-production-sweep.py || exit 1
-python3 scripts/test-route-prevalence.py || exit 1
+uv run --managed-python --script scripts/test-bench-rwargs.py || exit 1
+uv run --managed-python --script scripts/test-bench-captured-apps.py || exit 1
+uv run --managed-python --script scripts/test-bench-exec.py || exit 1
+uv run --managed-python --script scripts/test-bench-scorecard.py || exit 1
+uv run --managed-python --script scripts/test-pgo-source-key.py || exit 1
+uv run --managed-python --script scripts/test-pgo-retain-unchanged.py || exit 1
+uv run --managed-python --script scripts/test-route-capture-compiler.py || exit 1
+uv run --managed-python --script scripts/test-route-replay-compiler.py || exit 1
+uv run --managed-python --script scripts/test-route-production-sweep.py || exit 1
+uv run --managed-python --script scripts/test-route-prevalence.py || exit 1
 echo
 
 echo "== native fuzz harness check =="
@@ -75,26 +76,26 @@ fi
 if [ "$FULL" = 1 ]; then
     echo
     echo "== differential sweep (7 semantic + 50 randomized vs GNU ld) =="
-    python3 scripts/difftest.py 50 || exit 1
+    uv run --managed-python --script scripts/difftest.py 50 || exit 1
     echo
     echo "== differential sweep (AArch64/RISC-V, 8 semantic each vs GNU ld) =="
-    python3 scripts/difftest-cross.py || exit 1
+    uv run --managed-python --script scripts/difftest-cross.py || exit 1
     echo
     echo "== differential scale corpus (262k globals vs GNU ld) =="
-    python3 scripts/difftest-scale.py || exit 1
+    uv run --managed-python --script scripts/difftest-scale.py || exit 1
     echo
     echo "== differential sweep (PE, 8 semantic + 30 randomized vs lld-link) =="
-    python3 scripts/difftest-pe.py 30 || exit 1
+    uv run --managed-python --script scripts/difftest-pe.py 30 || exit 1
     echo
     echo "== differential sweep (Mach-O, 30 iterations vs ld64.lld) =="
-    python3 scripts/difftest-macho.py 30 || exit 1
+    uv run --managed-python --script scripts/difftest-macho.py 30 || exit 1
     echo
     # ICF has no reference linker to compare against — ld64 folds a different
     # set — so the oracle is the program itself: same sources, linked with and
     # without --icf=all, run both, compare. It also reports how many programs
     # actually folded, because one that folded nothing proves nothing.
     echo "== differential sweep (Mach-O ICF, 30 iterations, run with/without folding) =="
-    python3 scripts/difftest-macho-icf.py 30 || exit 1
+    uv run --managed-python --script scripts/difftest-macho-icf.py 30 || exit 1
     echo
     # The fuzzers used to be manual, which is how the COFF reader reached
     # round 161 with no fuzzer at all and six reachable panics in it. A short
@@ -113,14 +114,14 @@ if [ "$FULL" = 1 ]; then
              fuzz-response.py fuzz-macho.py \
              fuzz-macho-semantic.py fuzz-coff.py; do
         printf '  %-24s ' "$f"
-        out=$(python3 "scripts/$f" "$FUZZ_SECS" 2>&1) || fuzz_fail=1
+        out=$(uv run --managed-python --script "scripts/$f" "$FUZZ_SECS" 2>&1) || fuzz_fail=1
         echo "$out" | tail -1
         echo "$out" | grep -E "^(skipping|\[)" | head -3 | sed 's/^/      /'
     done
     [ "$fuzz_fail" = 0 ] || { echo "FUZZ SWEEP FAILED"; exit 1; }
     echo
     echo "== incremental soak =="
-    python3 scripts/soak-incremental.py || exit 1
+    uv run --managed-python --script scripts/soak-incremental.py || exit 1
     echo
     echo "== self-host =="
     ./scripts/selfhost.sh || exit 1

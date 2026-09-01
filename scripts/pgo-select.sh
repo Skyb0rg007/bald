@@ -35,6 +35,14 @@
 set -e
 cd "$(dirname "$0")/.."
 
+PGO_SELECT_HOST=$(rustc -vV | sed -n 's/^host: //p')
+if [ "$PGO_SELECT_HOST" != x86_64-unknown-linux-gnu ]; then
+    echo "pgo-select: the maintained acceptance gate is x86-64 Linux only" >&2
+    echo "  host: ${PGO_SELECT_HOST:-<unknown>}" >&2
+    echo "use scripts/pgo-train.sh with a host-native corpus and comparison" >&2
+    exit 2
+fi
+
 CONTROL=${1:?usage: pgo-select.sh <control-binary> [candidates]}
 CANDIDATES=${2:-3}
 case $CANDIDATES in

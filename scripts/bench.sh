@@ -67,15 +67,15 @@ bench() {
     # The helper starts its clock at a ready/go boundary immediately before
     # exec, so shell/environment setup is not charged to sub-10ms links.
     rm -f "$output" "$output.bald-cache"
-    controlled python3 "$ROOT/scripts/bench_exec.py" -- "$@" >/dev/null \
+    controlled uv run --managed-python --script "$ROOT/scripts/bench_exec.py" -- "$@" >/dev/null \
         || { echo "$name: failed"; return 1; }
     verify_output "$name warm-up" "$output"
     local best=999999999999 measurement us rc
     for ((r = 0; r < RUNS; r++)); do
         rm -f "$output" "$output.bald-cache"
-        measurement=$(controlled python3 "$ROOT/scripts/bench_exec.py" -- "$@") \
+        measurement=$(controlled uv run --managed-python --script "$ROOT/scripts/bench_exec.py" -- "$@") \
             || { echo "$name: failed"; return 1; }
-        us=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["wall_us"])' \
+        us=$(uv run --managed-python --no-project python -c 'import json,sys; print(json.loads(sys.argv[1])["wall_us"])' \
             "$measurement")
         verify_output "$name sample $r" "$output"
         ((us < best)) && best=$us

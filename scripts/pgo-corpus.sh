@@ -87,7 +87,7 @@ fi
 # and generated API servers. Share the exact fixture with difftest-scale.py so
 # training cannot drift away from the correctness oracle.
 mkdir -p "$T/scale"
-python3 "$SCRIPT_DIR/gen-scale-symbols.py" "$T/scale/scale.s" >/dev/null
+uv run --managed-python --script "$SCRIPT_DIR/gen-scale-symbols.py" "$T/scale/scale.s" >/dev/null
 cc -c -fPIC "$T/scale/scale.s" -o "$T/scale/scale.o"
 BALD_CACHE=0 run_bald -shared --hash-style=gnu \
     -o "$T/scale/scale.so" "$T/scale/scale.o"

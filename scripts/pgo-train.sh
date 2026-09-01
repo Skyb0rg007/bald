@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerate pgo/bald.profdata: build instrumented, link a training corpus,
+# Regenerate this compiler host's PGO profile: build instrumented, link a training corpus,
 # merge. Usage: scripts/pgo-train.sh <linker-invocation> [...]
 #   e.g. scripts/pgo-train.sh 'target-pgo/release/bald -o /tmp/out @link.rsp'
 # Each argument is run as a shell command with the instrumented binary at
@@ -12,7 +12,7 @@
 # profile in the running, rather than accepting one unlabelled sample.
 #
 # Train on links that look like your real ones —
-# the committed profile was trained on the benchmark suite's six workloads
+# the committed x86-64 Linux profile was trained on the benchmark suite's six workloads
 # (many-object, archive, C++ -g, mold self-link with and without
 # --gc-sections), one giant-symbol DSO, and the incremental ladder.
 set -e
@@ -22,6 +22,7 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 cd "$(dirname "$0")/.."
+. "$PWD/scripts/pgo-profile-paths.sh"
 SOURCE_KEY_BEFORE=$(./scripts/pgo-source-key.py)
 TOOLCHAIN_KEY=$(./scripts/pgo-source-key.py --toolchain)
 PGO_TMPROOT=${BALD_PGO_TMPDIR:-}
@@ -72,7 +73,7 @@ for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/%p-%m.profraw" sh -c "$cmd"; done
 # llvm-profdata. Globbing the toolchain dir and taking the first hit picked
 # whatever sorted first — here a 1.89-era Solana toolchain (LLVM 20) merging
 # profiles emitted by stable (LLVM 21). Ask rustc where it lives instead.
-PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
+PROFDATA="$(rustc --print sysroot)/lib/rustlib/$PGO_HOST/bin/llvm-profdata"
 [ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
 "$PROFDATA" merge -o "$PROF/bald.profdata" "$PROF"/*.profraw
 
@@ -87,22 +88,22 @@ if [ "$SOURCE_KEY_BEFORE" != "$SOURCE_KEY_AFTER" ]; then
     exit 1
 fi
 
-PROFILE_STAGE="pgo/.bald.profdata.$$.tmp"
-KEY_STAGE="pgo/.bald.source-key.$$.tmp"
-TOOLCHAIN_STAGE="pgo/.bald.toolchain-key.$$.tmp"
+PROFILE_STAGE="pgo/.$PGO_PROFILE_STEM.profdata.$$.tmp"
+KEY_STAGE="pgo/.$PGO_PROFILE_STEM.source-key.$$.tmp"
+TOOLCHAIN_STAGE="pgo/.$PGO_PROFILE_STEM.toolchain-key.$$.tmp"
 cp "$PROF/bald.profdata" "$PROFILE_STAGE"
 printf '%s\n' "$SOURCE_KEY_AFTER" > "$KEY_STAGE"
 printf '%s\n' "$TOOLCHAIN_KEY" > "$TOOLCHAIN_STAGE"
 # Profile first is the safe ordering: a concurrent build seeing the previous
 # key either rejects the new profile or knows both profiles match the source.
-mv "$PROFILE_STAGE" pgo/bald.profdata
+mv "$PROFILE_STAGE" "$PGO_PROFILE"
 PROFILE_STAGE=""
-mv "$KEY_STAGE" pgo/bald.source-key
+mv "$KEY_STAGE" "$PGO_SOURCE_KEY_FILE"
 KEY_STAGE=""
-mv "$TOOLCHAIN_STAGE" pgo/bald.toolchain-key
+mv "$TOOLCHAIN_STAGE" "$PGO_TOOLCHAIN_KEY_FILE"
 TOOLCHAIN_STAGE=""
 cleanup
 trap - EXIT HUP INT TERM
-echo "wrote pgo/bald.profdata"
+echo "wrote $PGO_PROFILE"
 echo "source $SOURCE_KEY_AFTER"
 echo "toolchain $TOOLCHAIN_KEY"

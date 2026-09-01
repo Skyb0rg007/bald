@@ -13,13 +13,13 @@ use std::ffi::c_int;
 use std::path::Path;
 
 use bald_args_common::{Input, InputKind};
-#[cfg(test)]
-use bald_gcc_lto_route::{
-    GCC_LTO_ROUTE_GLIBC_TUNABLES, gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile,
-};
+#[cfg(all(test, target_os = "linux"))]
+use bald_gcc_lto_route::GCC_LTO_ROUTE_GLIBC_TUNABLES;
 use bald_gcc_lto_route::{
     GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
 };
+#[cfg(test)]
+use bald_gcc_lto_route::{gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile};
 use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_name::archive_member_is_excluded;

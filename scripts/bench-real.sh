@@ -78,4 +78,4 @@ log "replaying link: $RW"
 # corpus. Reconstruct argv once and launch each linker directly instead.
 log "direct-exec COLD links (output on $OUTDIR)"
 BALD="$BALD" WILD="$WILD" MOLD="$MOLD" OUTD="$OUTDIR/bald-real" \
-    python3 "$ROOT/scripts/bench-stand-rw.py" "$RW" "${RUNS:-15}"
+    uv run --managed-python --script "$ROOT/scripts/bench-stand-rw.py" "$RW" "${RUNS:-15}"

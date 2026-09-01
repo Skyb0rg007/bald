@@ -1,10 +1,10 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz bald's shared-object reader and .eh_frame parser with structure-rich
 seeds: a versioned DSO (.gnu.version_d / verdef), the system libc (a heavily
 versioned DSO), and a C++ object carrying rich .eh_frame / .gcc_except_table /
 COMDAT groups. Exercises dynamic.rs and eh_frame.rs. Flags panic/signal/hang.
 
-Usage:  python3 scripts/fuzz-dso.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-dso.py [seconds] [random-seed]
 """
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 

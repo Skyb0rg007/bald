@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Paired A/B over final application links in compiler-capture corpora.
 
 The capture population is intentionally external to the repository: complete

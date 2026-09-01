@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential linker fuzzing for PE/COFF: random multi-TU programs linked by
 bald and by lld-link must agree on what every instruction in `.text` REFERS
 TO, once each image's own layout is accounted for.

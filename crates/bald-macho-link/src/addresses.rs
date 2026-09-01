@@ -2,7 +2,7 @@ use super::{Def, FxHashMap, Imports, MachoObject, OutSec, Result, final_addr, ou
 
 use bald_macho_ids::OutputSectionId;
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
-use bald_macho_names::{NameId, NameTable};
+use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
 pub(super) struct AddressRequest<'a> {
     pub options: AddressOptions<'a>,
@@ -15,6 +15,7 @@ pub(super) struct AddressRequest<'a> {
 pub(super) struct AddressOptions<'a> {
     pub dylib: bool,
     pub entry: &'a str,
+    pub demangle: bool,
     pub stub_size: usize,
 }
 
@@ -56,6 +57,7 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
             AddressOptions {
                 dylib,
                 entry,
+                demangle,
                 stub_size,
             },
         image:
@@ -156,7 +158,12 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
                     .and_then(|name| globals.get(&name))
             })
             .copied()
-            .ok_or_else(|| anyhow::anyhow!("entry symbol `{entry}` (or _main) not found"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "entry symbol `{}` (or _main) not found",
+                    diagnostic_symbol(entry.as_bytes(), demangle)
+                )
+            })?;
         final_addr(out_secs, placements, objects, definition)
     };
     Ok(ResolvedAddresses {

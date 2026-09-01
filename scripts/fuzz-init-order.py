@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz static initialization and finalization order.
 
 Nothing about `.init_array` ordering is checkable by eye. The linker sorts
@@ -21,7 +21,7 @@ initialization.
 
 GNU ld must reproduce the model before Bald is judged against it.
 
-Usage: python3 scripts/fuzz-init-order.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-init-order.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

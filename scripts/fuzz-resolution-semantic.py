@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz ELF symbol resolution and archive extraction.
 
 Cases combine weak, common and strong definitions with strong/weak undefined
@@ -8,7 +8,7 @@ alignment, and an exact 64-bit runtime checksum.  GNU ld validates each
 generated case; Bald must agree directly and through every GNU/Bald producer-
 consumer combination around a relocatable (`-r`) link.
 
-Usage: python3 scripts/fuzz-resolution-semantic.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-resolution-semantic.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

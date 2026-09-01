@@ -2,10 +2,30 @@
 
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
+use std::borrow::Cow;
 use std::hash::Hasher;
 use std::ops::Index;
 
 use bald_macho_ids::{InputSymbolId, ObjectId};
+
+/// Render a Mach-O symbol for a linker diagnostic.
+///
+/// Mach-O adds a leading underscore to external C/C++ symbols, so an Itanium
+/// name such as `_Z3foov` is stored as `__Z3foov`. The demangler expects the
+/// ABI spelling after removing that platform prefix. Names from other
+/// languages, malformed names, and non-UTF-8 names retain their raw spelling.
+pub fn diagnostic_symbol(name: &[u8], demangle: bool) -> Cow<'_, str> {
+    let raw = String::from_utf8_lossy(name);
+    if !demangle {
+        return raw;
+    }
+    let abi_name = name.strip_prefix(b"_").unwrap_or(name);
+    cpp_demangle::Symbol::new(abi_name)
+        .ok()
+        .and_then(|symbol| symbol.demangle().ok())
+        .map(Cow::Owned)
+        .unwrap_or(raw)
+}
 
 /// Identity of one symbol name within a Mach-O link.
 #[repr(transparent)]
@@ -206,5 +226,13 @@ mod tests {
             object_names.get(InputSymbolId::from_indices_unchecked(1, 0)),
             NameId::from_usize_unchecked(9)
         );
+    }
+
+    #[test]
+    fn diagnostic_symbols_demangle_macho_cpp_names_only_when_requested() {
+        assert_eq!(diagnostic_symbol(b"__Z3foov", true), "foo()");
+        assert_eq!(diagnostic_symbol(b"__Z3foov", false), "__Z3foov");
+        assert_eq!(diagnostic_symbol(b"_plain_c", true), "_plain_c");
+        assert_eq!(diagnostic_symbol(b"_\xff", true), "_\u{fffd}");
     }
 }

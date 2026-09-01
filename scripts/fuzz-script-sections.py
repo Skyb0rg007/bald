@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz linker-script SECTIONS layout.
 
 A SECTIONS block decides which input sections land in which output section,
@@ -20,7 +20,7 @@ GNU ld must reproduce the model before Bald is judged against it. Cases vary
 the number of output sections, their order, per-chunk alignment, the alignment
 requested on an output section, and whether a chunk is sent to /DISCARD/.
 
-Usage: python3 scripts/fuzz-script-sections.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-script-sections.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

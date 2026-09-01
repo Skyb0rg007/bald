@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz bald's text parsers: --version-script (version_script.rs) and the
 GROUP/INPUT linker-script subset (input.rs). Flags panic/signal/hang.
 
-Usage:  python3 scripts/fuzz-text.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-text.py [seconds] [random-seed]
 """
 import os, sys, random, subprocess, tempfile, time, hashlib, shutil
 

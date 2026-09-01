@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz MEMORY regions and load addresses against GNU ld.
 
 The firmware shape — code in flash, data that RUNS from RAM but is STORED in
@@ -16,7 +16,7 @@ Cases vary the regions, the number of sections and which region each takes
 its address and its load address from, alignments, data commands, fills and
 NOLOAD.
 
-Usage: python3 scripts/fuzz-script-lma.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-script-lma.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

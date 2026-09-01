@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Analyze a real-build route-prevalence replay manifest."""
 
 from __future__ import annotations

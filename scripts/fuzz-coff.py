@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Mutation fuzzer for bald's COFF/PE reader (bald-coff, bald-pe-write).
 
 Feeds malformed COFF objects AND malformed import libraries to the release
@@ -23,7 +23,7 @@ object to link against, or the import path is never entered and the .lib is
 just an archive nobody reads. Both arms skip loudly when their tools are
 missing rather than passing silently.
 
-Usage:  python3 scripts/fuzz-coff.py [seconds] [random-seed]
+Usage:  uv run --script scripts/fuzz-coff.py [seconds] [random-seed]
 """
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 

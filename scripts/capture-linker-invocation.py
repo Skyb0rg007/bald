@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Untimed compiler-probe shim: record the final linker's argv, then exec it.
 
 This is an implementation detail of bench-captured-apps.py.  The compiler

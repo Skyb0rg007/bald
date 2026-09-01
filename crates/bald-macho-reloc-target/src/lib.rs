@@ -5,7 +5,7 @@ use bald_macho::RelocationInfo;
 use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_names::{NameId, ObjectNames, diagnostic_symbol};
 use rustc_hash::FxHashMap;
 
 pub fn final_addr(
@@ -67,15 +67,29 @@ pub fn section_in_addr(objects: &[MachoObject], oi: ObjectId, r: RelocationInfo)
         .map_or(0, |s| s.addr)
 }
 
+#[derive(Clone, Copy)]
+pub struct RelocTargetContext<'a> {
+    pub out_secs: &'a [OutSec],
+    pub placements: &'a MachoPlacements,
+    pub objects: &'a [MachoObject<'a>],
+    pub object_names: &'a ObjectNames,
+    pub globals: &'a FxHashMap<NameId, Def>,
+    pub demangle: bool,
+}
+
 pub fn reloc_target(
-    out_secs: &[OutSec],
-    placements: &MachoPlacements,
-    objects: &[MachoObject],
-    object_names: &ObjectNames,
-    globals: &FxHashMap<NameId, Def>,
+    context: &RelocTargetContext<'_>,
     oi: ObjectId,
     r: RelocationInfo,
 ) -> Result<u64> {
+    let RelocTargetContext {
+        out_secs,
+        placements,
+        objects,
+        object_names,
+        globals,
+        demangle,
+    } = context;
     let obj = &objects[oi.index()];
     if r.is_extern() {
         let symbol_id = SymbolId::from_raw(r.symbolnum());
@@ -101,7 +115,7 @@ pub fn reloc_target(
             None => bail!(
                 "{}: undefined symbol {}",
                 obj.name,
-                String::from_utf8_lossy(obj.sym_name(sym))
+                diagnostic_symbol(obj.sym_name(sym), *demangle)
             ),
         }
     } else {

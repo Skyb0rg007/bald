@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Deterministic GNU/Bald compatibility audit for ELF shared objects.
 
 This is a discovery harness, not a pass/fail regression suite. It constructs a

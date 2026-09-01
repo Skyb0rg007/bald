@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Canonical Bald-versus-Wild performance scorecard.
 
 There are deliberately no workload, run-count, linker, or thread-count
@@ -42,8 +42,12 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # macOS ships Python 3.9; tomllib starts in 3.11.
+    tomllib = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_env
@@ -64,8 +68,6 @@ WILD_PGO_PROFILE = WILD_PGO_ROOT / "wild.profdata"
 WILD_PGO_STAMP = WILD_PGO_ROOT / "use.profile-sha256"
 WILD_PGO_TRAINING_STAMP = WILD_PGO_ROOT / "training-input.sha256"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
-with (WILD_REPO / "Cargo.toml").open("rb") as f:
-    WILD_TOOLCHAIN = tomllib.load(f)["workspace"]["package"]["rust-version"]
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
 PGO_PROFILE = ROOT / "pgo" / "bald.profdata"
 OUTD = Path("/dev/shm/bald-scorecard")
@@ -76,6 +78,40 @@ BOOTSTRAPS = 4000
 LINKERS = ("bald", "wild")
 LINKER_ENV_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
+
+
+def workspace_rust_version(manifest: Path, toml_module=tomllib) -> str:
+    if toml_module is not None:
+        with manifest.open("rb") as source:
+            return toml_module.load(source)["workspace"]["package"]["rust-version"]
+
+    # The scorecard needs one scalar from one known section. Keep the stock
+    # macOS Python usable without vendoring a TOML package solely for that
+    # lookup; malformed or non-string values still fail loudly.
+    in_workspace_package = False
+    for raw_line in manifest.read_text().splitlines():
+        line = raw_line.strip()
+        if line.startswith("["):
+            in_workspace_package = line == "[workspace.package]"
+            continue
+        if not in_workspace_package or not line.startswith("rust-version"):
+            continue
+        name, separator, raw_value = line.partition("=")
+        value = raw_value.split("#", 1)[0].strip()
+        if (
+            separator
+            and name.strip() == "rust-version"
+            and len(value) >= 2
+            and value[0] == value[-1]
+            and value[0] in "\"'"
+        ):
+            return value[1:-1]
+        break
+    raise RuntimeError(f"{manifest}: [workspace.package] rust-version is missing or invalid")
+
+
+def wild_toolchain() -> str:
+    return workspace_rust_version(WILD_REPO / "Cargo.toml")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -990,7 +1026,7 @@ def main() -> int:
         "host_controls_start": host_controls(),
         "bald_rustc": subprocess.run(["rustc", "--version", "--verbose"], capture_output=True,
                                      text=True, check=True).stdout.strip(),
-        "wild_rustc": subprocess.run(["rustup", "run", WILD_TOOLCHAIN, "rustc", "--version", "--verbose"],
+        "wild_rustc": subprocess.run(["rustup", "run", wild_toolchain(), "rustc", "--version", "--verbose"],
                                      capture_output=True, text=True, check=True).stdout.strip(),
         "bald_git": git_identity(ROOT),
         "bald_source_sha256": preparation["bald_source_sha256"],

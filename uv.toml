@@ -1,0 +1,2 @@
+required-version = "==0.12.8"
+python-preference = "only-managed"

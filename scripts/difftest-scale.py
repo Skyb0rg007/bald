@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential ELF correctness at giant symbol-table scale.
 
 The ordinary randomized sweep is intentionally small and fast.  This case

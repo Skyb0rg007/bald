@@ -7,6 +7,7 @@ use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_REF, Nlist64};
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
 use bald_macho_input::MachoObject;
+use bald_macho_names::diagnostic_symbol;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
 use bald_ragged_table::RaggedTable;
 
@@ -32,7 +33,7 @@ impl MergedGlobals<'_> {
     }
 }
 
-pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
+pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlobals<'a>> {
     // --- Merge external symbols. -------------------------------------------
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();
@@ -97,7 +98,7 @@ pub fn merge<'a>(objects: &'a [MachoObject]) -> Result<MergedGlobals<'a>> {
                         (_, true) => demoted.push(definition),
                         (false, false) => bail!(
                             "duplicate symbol '{}' in {} and {}",
-                            String::from_utf8_lossy(name),
+                            diagnostic_symbol(name, demangle),
                             objects[previous.object().index()].name,
                             obj.name,
                         ),

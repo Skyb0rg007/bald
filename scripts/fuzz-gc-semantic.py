@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz valid --gc-sections reachability graphs.
 
 Each case generates one function section per node, randomized strong and weak
@@ -7,7 +7,7 @@ relocation edges, an archive subset, and roots supplied by the entry point,
 An independent model computes archive extraction and the live-section closure;
 GNU ld validates that model before bald is compared and both outputs execute.
 
-Usage: python3 scripts/fuzz-gc-semantic.py [seconds] [random-seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-gc-semantic.py [seconds] [random-seed] [--bald PATH]
 """
 
 import hashlib

@@ -52,6 +52,7 @@ pub struct FinishDynamic<'a> {
 
 pub struct FinishPolicies<'a> {
     pub optimize_hints: bool,
+    pub demangle: bool,
     pub emit: EmitOptions<'a>,
 }
 
@@ -117,6 +118,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         imports: &fixups.imports,
         arch: config.arch,
         optimize_hints: context.policies.optimize_hints,
+        demangle: context.policies.demangle,
     })?;
     (context.phase)("macho-relocate");
 

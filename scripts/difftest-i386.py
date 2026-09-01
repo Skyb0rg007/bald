@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Randomized i386 differential testing against GNU ld.bfd.
 
 The same ELF32 objects are linked by bald and ld, then both programs run on

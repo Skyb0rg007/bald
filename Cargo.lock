@@ -2006,6 +2006,7 @@ name = "bald-macho-names"
 version = "0.1.0"
 dependencies = [
  "bald-macho-ids",
+ "cpp_demangle",
  "hashbrown",
  "rustc-hash",
 ]
@@ -2070,6 +2071,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-names",
  "bald-macho-rel-support",
  "bald-ragged-table",
  "rustc-hash",

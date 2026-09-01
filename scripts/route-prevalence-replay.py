@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay complete-build compiler captures through the production router.
 
 The input populations contain one directory per project and a ``capture``

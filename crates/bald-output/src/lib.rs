@@ -22,14 +22,14 @@ use bald_output_dyn::{DynamicLayout, write_dynamic};
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
-#[cfg(all(test, target_arch = "x86_64"))]
-use bald_output_patch::digest_chunk_aes;
+#[cfg(test)]
+use bald_output_patch::digest_partials_from;
 use bald_output_patch::{
     DIGEST_CHUNK, DigestPartial, DynamicHeaderSections, ElfHeaderLayout, RelroSegment,
     build_id_digest, digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
 };
-#[cfg(test)]
-use bald_output_patch::{digest_chunk_scalar, digest_partials_from};
+#[cfg(all(test, target_arch = "x86_64"))]
+use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
@@ -975,9 +975,9 @@ mod tests {
         drop(std::fs::remove_dir(dir));
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn digest_chunk_aes_matches_scalar() {
-        #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("aes") {
             for &len in &[0, 1, 3, 4, 7, 31, 32, 33, 127, 1024, 1 << 20] {
                 let data: Vec<u8> = (0..len)

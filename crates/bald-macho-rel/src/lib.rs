@@ -73,7 +73,11 @@ use bald_macho_rel_symbols::{
 };
 
 /// Build the merged relocatable object.
-pub fn build(objects: &mut [MachoObject], platform_version: (u32, u32, u32)) -> Result<Vec<u8>> {
+pub fn build(
+    objects: &mut [MachoObject],
+    platform_version: (u32, u32, u32),
+    demangle: bool,
+) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
     let arch = validate_architecture(
         objects
@@ -83,7 +87,7 @@ pub fn build(objects: &mut [MachoObject], platform_version: (u32, u32, u32)) -> 
     bald_macho_atoms::split_atoms(objects);
     let objects: &[MachoObject] = objects;
 
-    let merged_globals = merge_globals(objects)?;
+    let merged_globals = merge_globals(objects, demangle)?;
     let live = reachability::plan(objects, arch, merged_globals.demoted());
     let mut layout = layout::plan(objects, &live)?;
     let SymbolPlan {

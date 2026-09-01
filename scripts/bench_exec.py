@@ -6,10 +6,34 @@ import json
 import os
 import select
 import signal
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+
+def darwin_process_group_exists(process_group: int) -> bool | None:
+    """Resolve Darwin's occasional spurious EPERM from ``killpg(..., 0)``.
+
+    A completed orphaned process group can briefly return EPERM even though
+    the process table has no member for that PGID.  Only use this slower
+    process-table check on that exceptional path; ``False`` is proof that the
+    measured descendants are gone, while an unavailable/ambiguous result
+    remains a hard drain failure.
+    """
+    try:
+        completed = subprocess.run(
+            ["/bin/ps", "-axo", "pgid="], capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    try:
+        return any(int(value) == process_group for value in completed.stdout.split())
+    except ValueError:
+        return None
 
 
 def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
@@ -21,6 +45,8 @@ def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
         except ProcessLookupError:
             return True
         except PermissionError:
+            if sys.platform == "darwin" and darwin_process_group_exists(process_group) is False:
+                return True
             return False
         time.sleep(0.0005)
     return False

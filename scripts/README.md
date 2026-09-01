@@ -1,5 +1,11 @@
 # Developer scripts
 
+Python tooling is run exclusively through [uv](https://docs.astral.sh/uv/).
+The repository pins uv and Python in `uv.toml` and `.python-version`, and uv is
+configured to reject system interpreters. Run files with `uv run --script`, or
+execute a Python script directly through its uv shebang. CI installs both uv
+and the pinned uv-managed Python before running validation.
+
 The script directory is intentionally flat: commands invoke one another by
 stable `scripts/<name>` paths, and moving them into nested directories would
 add import/path plumbing without changing what they do. The filename prefixes
@@ -10,8 +16,8 @@ are the catalog.
 | Task | Command | Purpose |
 | --- | --- | --- |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
-| Build the release linker | `scripts/build-pgo.sh` | Build with the committed, source/toolchain-keyed PGO profile. |
-| Accept a new PGO profile | `scripts/pgo-select.sh` | Train candidates and accept one only through the performance comparison. |
+| Build the release linker | `scripts/build-pgo.sh` | Build with the committed, host/source/toolchain-keyed PGO profile when that host has one. Linux retains the legacy unsuffixed profile; other hosts use target-suffixed profiles. |
+| Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers. |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |

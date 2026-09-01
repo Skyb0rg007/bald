@@ -3,6 +3,54 @@
 use bald_test_support::macho::*;
 use std::{path::Path, process::Command};
 
+/// `-demangle` changes C++ spellings in diagnostics without changing the
+/// symbol names stored in the object or output. Exercise both failure paths:
+/// undefined references are found while applying relocations, while duplicate
+/// definitions are rejected during symbol resolution (including under `-r`).
+#[test]
+fn demangle_renders_cpp_symbols_in_diagnostics() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let missing = t.cc(
+        "missing.cpp",
+        "int missing(int);\nint main(){ return missing(42); }\n",
+    );
+
+    let (_, raw) = t.link_to("missing-raw.out", &[&missing], &[]);
+    assert!(!raw.status.success(), "an undefined C++ symbol linked");
+    let raw = String::from_utf8_lossy(&raw.stderr);
+    assert!(
+        raw.contains("__Z7missingi") && !raw.contains("missing(int)"),
+        "raw diagnostic did not retain the Mach-O symbol spelling:\n{raw}"
+    );
+
+    let (_, readable) = t.link_to("missing-readable.out", &[&missing], &["-demangle"]);
+    assert!(!readable.status.success(), "an undefined C++ symbol linked");
+    let readable = String::from_utf8_lossy(&readable.stderr);
+    assert!(
+        readable.contains("missing(int)") && !readable.contains("__Z7missingi"),
+        "-demangle did not render the undefined C++ symbol:\n{readable}"
+    );
+
+    let a = t.cc("duplicate-a.cpp", "int duplicate(int x){ return x + 1; }\n");
+    let b = t.cc("duplicate-b.cpp", "int duplicate(int x){ return x + 2; }\n");
+    for (label, extra) in [
+        ("final", &["-demangle"][..]),
+        ("partial", &["-r", "-demangle"][..]),
+    ] {
+        let (_, output) = t.link_to(&format!("duplicate-{label}.out"), &[&a, &b], extra);
+        assert!(!output.status.success(), "{label} link accepted duplicates");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("duplicate(int)") && !error.contains("__Z9duplicatei"),
+            "{label} link did not demangle its duplicate diagnostic:\n{error}"
+        );
+    }
+}
+
 /// A debug map is read by whoever consumes it, not by the linker, so both the
 /// source it names and the object it points at have to make sense from
 /// somewhere else.

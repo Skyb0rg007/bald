@@ -10,8 +10,6 @@ pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str =
     "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
 #[cfg(target_os = "linux")]
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
-#[cfg(not(target_os = "linux"))]
-const CPU_SET_CAPACITY: usize = 1024;
 const LTO_WRAPPER_NAME: &str = "lto-wrapper";
 const MAKE_ROUTE_ENV: &str = "BALD_INTERNAL_GCC_MAKE_ROUTE";
 const LTRANS_ROUTE_NAME: &str = "ltrans-route";
@@ -359,6 +357,7 @@ fn gcc_ltrans_cpu_sets() -> Option<(String, String)> {
     None
 }
 
+#[cfg(target_os = "linux")]
 fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
     let mut out = Vec::new();
     for item in list.split(',') {
@@ -375,6 +374,7 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
     (!out.is_empty()).then_some(out)
 }
 
+#[cfg(target_os = "linux")]
 fn format_cpu_list(cpus: &[usize]) -> String {
     cpus.iter()
         .map(usize::to_string)
@@ -462,34 +462,39 @@ fn exec(_command: &mut std::process::Command, executable: PathBuf) -> Result<(),
 
 fn run_gcc_make_wrapper(route_path: &Path) -> Result<(), GccWrapperError> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let route =
-        std::fs::read_to_string(route_path).map_err(|source| GccWrapperError::ReadConfig {
-            path: route_path.to_owned(),
-            source,
-        })?;
-    let cpu_sets = {
-        let mut lines = route.lines();
-        lines.next().zip(lines.next())
-    };
-    if let Some(makefile) = argv
-        .windows(2)
-        .find(|pair| pair[0] == "-f")
-        .map(|pair| PathBuf::from(&pair[1]))
-        && let Ok(contents) = std::fs::read_to_string(&makefile)
-        && let Some((critical, others)) = cpu_sets
-        && gcc_ltrans_makefile_has_cache_pressure(&contents)
-        && let Some(routed) = route_gcc_ltrans_makefile(&contents, critical, others)
+    #[cfg(target_os = "linux")]
     {
-        // This scheduling route is optional. A read-only temporary directory
-        // or an unfamiliar makefile must fall back to GCC's normal schedule,
-        // never make an otherwise valid link fail.
-        if let Err(error) = replace_makefile_atomically(&makefile, routed.as_bytes()) {
-            eprintln!(
-                "bald: cannot route GCC LTO makefile {}: {error}; using GCC's default schedule",
-                makefile.display()
-            );
+        let route =
+            std::fs::read_to_string(route_path).map_err(|source| GccWrapperError::ReadConfig {
+                path: route_path.to_owned(),
+                source,
+            })?;
+        let cpu_sets = {
+            let mut lines = route.lines();
+            lines.next().zip(lines.next())
+        };
+        if let Some(makefile) = argv
+            .windows(2)
+            .find(|pair| pair[0] == "-f")
+            .map(|pair| PathBuf::from(&pair[1]))
+            && let Ok(contents) = std::fs::read_to_string(&makefile)
+            && let Some((critical, others)) = cpu_sets
+            && gcc_ltrans_makefile_has_cache_pressure(&contents)
+            && let Some(routed) = route_gcc_ltrans_makefile(&contents, critical, others)
+        {
+            // This scheduling route is optional. A read-only temporary directory
+            // or an unfamiliar makefile must fall back to GCC's normal schedule,
+            // never make an otherwise valid link fail.
+            if let Err(error) = replace_makefile_atomically(&makefile, routed.as_bytes()) {
+                eprintln!(
+                    "bald: cannot route GCC LTO makefile {}: {error}; using GCC's default schedule",
+                    makefile.display()
+                );
+            }
         }
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = route_path;
     let real = PathBuf::from("/usr/bin/make");
     if !real.is_file() {
         return Err(GccWrapperError::MissingRealMake);

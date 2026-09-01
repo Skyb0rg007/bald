@@ -3,7 +3,7 @@ use bald_macho::N_WEAK_REF;
 use bald_macho_core::Def;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_names::{NameId, NameTable, ObjectNames, diagnostic_symbol};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Plan {
@@ -22,6 +22,7 @@ pub struct ResolveInputs<'a> {
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub names: &'a mut NameTable,
     pub object_names: &'a ObjectNames,
+    pub demangle: bool,
 }
 
 pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
@@ -34,8 +35,9 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         import_ordinal,
         names,
         object_names,
+        demangle,
     } = input;
-    let mut globals = defined_symbols(objects, object_names)?;
+    let mut globals = defined_symbols(objects, object_names, demangle)?;
     globals
         .entry(names.intern_unchecked(b"___dso_handle"))
         .or_insert(Def::Common { addr: base });
@@ -46,7 +48,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
     });
     globals.entry(header).or_insert(Def::Common { addr: base });
     let commons = common_symbols(objects, &globals, object_names);
-    let alias_common_targets = resolve_aliases(aliases, &commons, &mut globals, names)?;
+    let alias_common_targets = resolve_aliases(aliases, &commons, &mut globals, names, demangle)?;
     let weak_imports = weak_imports(objects, weak_dylibs, import_ordinal, object_names);
     Ok(Plan {
         globals,
@@ -59,6 +61,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
 fn defined_symbols(
     objects: &[MachoObject],
     object_names: &ObjectNames,
+    demangle: bool,
 ) -> Result<FxHashMap<NameId, Def>> {
     let mut globals = FxHashMap::default();
     let mut weak_defs: FxHashSet<NameId> = FxHashSet::default();
@@ -82,7 +85,10 @@ fn defined_symbols(
                 Some(_) if weak_defs.remove(&name) => {
                     globals.insert(name, definition);
                 }
-                Some(_) => bail!("duplicate symbol: {}", String::from_utf8_lossy(name_bytes)),
+                Some(_) => bail!(
+                    "duplicate symbol: {}",
+                    diagnostic_symbol(name_bytes, demangle)
+                ),
                 None => {
                     if symbol.is_weak_def() {
                         weak_defs.insert(name);
@@ -126,6 +132,7 @@ fn resolve_aliases(
     commons: &FxHashMap<NameId, (u64, u32)>,
     globals: &mut FxHashMap<NameId, Def>,
     names: &mut NameTable,
+    demangle: bool,
 ) -> Result<FxHashMap<NameId, NameId>> {
     let mut common_targets = FxHashMap::default();
     let mut alias_names = FxHashSet::default();
@@ -135,7 +142,10 @@ fn resolve_aliases(
             || globals.contains_key(&alias_id)
             || commons.contains_key(&alias_id)
         {
-            bail!("duplicate symbol: {alias}");
+            bail!(
+                "duplicate symbol: {}",
+                diagnostic_symbol(alias.as_bytes(), demangle)
+            );
         }
     }
     let mut pending: Vec<_> = aliases
@@ -165,7 +175,12 @@ fn resolve_aliases(
         }
         if !progressed {
             let (real, alias) = next[0];
-            bail!("-alias {real} {alias}: no definition of {real} in this link");
+            bail!(
+                "-alias {} {}: no definition of {} in this link",
+                diagnostic_symbol(real.as_bytes(), demangle),
+                diagnostic_symbol(alias.as_bytes(), demangle),
+                diagnostic_symbol(real.as_bytes(), demangle),
+            );
         }
         pending = next;
     }

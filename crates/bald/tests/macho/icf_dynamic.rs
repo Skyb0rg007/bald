@@ -503,7 +503,12 @@ int main(void) {
     )
     .unwrap();
     let obj = t.path("g.o");
-    let cc = Command::new("clang")
+    // Compile runtime-facing Objective-C with Xcode's compiler. A newer
+    // standalone LLVM can emit objc_msgSendClass stubs that this Xcode's ld
+    // cannot consume. That version skew is unrelated to the framework
+    // re-export/class-registration contract under test.
+    let cc = Command::new("xcrun")
+        .arg("clang")
         .args([
             "-target",
             "arm64-apple-macos11",

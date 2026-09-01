@@ -153,6 +153,8 @@ impl OutputMode {
 pub struct MachoOpts<'a> {
     pub kind: OutputKind,
     pub entry: &'a str,
+    /// Render C++ symbol names readably in diagnostics.
+    pub demangle: bool,
     /// LC_BUILD_VERSION: (platform id, minimum OS, SDK version).
     pub platform_version: (u32, u32, u32),
     /// LC_ID_DYLIB install name for a dylib (defaults to the output path).

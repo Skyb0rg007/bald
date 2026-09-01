@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Interleaved worker-width sweep for one direct Bald link invocation.
 
 The linked output is always temporary. Workload records go to the explicitly

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """End-to-end checks for automatic and explicit production-sweep routes."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).with_name("route-production-sweep.py")
-FAKE_LINKER = r'''#!/usr/bin/env python3
+FAKE_LINKER = r'''#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 import json
 import os
 import sys

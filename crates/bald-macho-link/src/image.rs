@@ -9,7 +9,7 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{DylibOrdinal, OutputSectionId, TlvpSlotId};
 use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
-use bald_macho_names::{NameId, NameTable};
+use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
 pub(super) struct ImageRequest<'a> {
     pub options: ImageOptions<'a>,
@@ -24,6 +24,7 @@ pub(super) struct ImageOptions<'a> {
     pub page: u64,
     pub base: u64,
     pub init: Option<&'a str>,
+    pub demangle: bool,
     pub sectcreate: &'a [(String, String, Vec<u8>)],
     pub stub_size: usize,
     pub linkedit_fileoff: u64,
@@ -84,6 +85,7 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
                 page,
                 base,
                 init,
+                demangle,
                 sectcreate,
                 stub_size,
                 linkedit_fileoff,
@@ -128,7 +130,7 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         objects,
         out_secs: &out_secs,
     };
-    write_init(&mut output, init, synthetic.init, base, &linked)?;
+    write_init(&mut output, init, synthetic.init, base, demangle, &linked)?;
     write_stubs(
         &mut output,
         arch,
@@ -203,6 +205,7 @@ fn write_init(
     init_name: Option<&str>,
     section: Option<OutputSectionId>,
     base: u64,
+    demangle: bool,
     linked: &LinkView<'_>,
 ) -> Result<()> {
     let (Some(section), Some(name)) = (section, init_name) else {
@@ -225,7 +228,10 @@ fn write_init(
         None => None,
     };
     let Some(address) = address else {
-        bail!("-init symbol `{name}` is not defined in this link");
+        bail!(
+            "-init symbol `{}` is not defined in this link",
+            diagnostic_symbol(name.as_bytes(), demangle)
+        );
     };
     write32(
         output,

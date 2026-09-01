@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Total CPU time per link, including work the linker forks off.
 
 Wall clock says who finishes first; it cannot say whether the loser is doing

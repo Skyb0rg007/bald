@@ -109,6 +109,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-gnu-unique" => state.elf_link.gnu_unique = false,
         "--use-android-relr-tags" => state.optimization.android_relr_tags = true,
         "--no-use-android-relr-tags" => state.optimization.android_relr_tags = false,
+        // LLD 23 makes emission of its legacy Android note explicit. Bald's
+        // existing --android-memtag-mode path already emits exactly that note;
+        // without a mode LLD warns and treats this switch as a no-op too.
+        "--android-memtag-note" => {}
         "--android-memtag-heap" => state.optimization.memtag_heap = true,
         "--no-android-memtag-heap" => state.optimization.memtag_heap = false,
         "--android-memtag-stack" => state.optimization.memtag_stack = true,

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz ELF dynamic-symbol export and interposition.
 
 Every case builds one shared library and one executable from generated x86-64
@@ -40,7 +40,7 @@ exception without that binding.  Export comparisons are restricted to
 generated names (`sym_*`, `probe_*`), so linker-provided symbols such as
 `__bss_start`/`_edata`/`_end` are out of scope here.
 
-Usage: python3 scripts/fuzz-dynamic-semantic.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-dynamic-semantic.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

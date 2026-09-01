@@ -11,7 +11,7 @@
 #      shape of mold's many small objects) linked by bald as an
 #      executable: run real SQL including an integrity check.
 #   3. sqlite linked by bald as a shared library: load through the real
-#      dynamic loader (python ctypes) and run a query.
+#      dynamic loader (uv-managed Python ctypes) and run a query.
 #
 # Missing prerequisites SKIP LOUDLY per part (round 74's rule); any
 # executed part that fails fails the script.
@@ -60,10 +60,10 @@ else
 fi
 
 echo "== 3. sqlite shared library linked by bald, loaded by the real loader =="
-if [ -f "$SQLITE/sqlite3.c" ] && command -v python3 >/dev/null; then
+if [ -f "$SQLITE/sqlite3.c" ] && command -v uv >/dev/null; then
     ln -sf "$BALD" "$T/ld"
     gcc -O1 -fpic -shared -B"$T" -o "$T/libsq.so" "$SQLITE/sqlite3.c" -lpthread -ldl -lm || fail=1
-    python3 - "$T/libsq.so" <<'EOF' && echo "OK: bald-linked .so serves queries through the loader" || fail=1
+    uv run --managed-python --no-project python - "$T/libsq.so" <<'EOF' && echo "OK: bald-linked .so serves queries through the loader" || fail=1
 import ctypes, sys
 lib = ctypes.CDLL(sys.argv[1])
 db = ctypes.c_void_p()
@@ -74,7 +74,7 @@ assert lib.sqlite3_prepare_v2(db, b"SELECT x+1 FROM t", -1, ctypes.byref(s), Non
 assert lib.sqlite3_step(s) == 100 and lib.sqlite3_column_int(s, 0) == 42
 EOF
 else
-    echo "SKIPPED (loudly): sqlite source or python3 missing — shared-lib test NOT run"
+    echo "SKIPPED (loudly): sqlite source or uv-managed Python missing — shared-lib test NOT run"
 fi
 
 echo "== 3b. ICF at scale: template-heavy C++ folds and still runs correctly =="

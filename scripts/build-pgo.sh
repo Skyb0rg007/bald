@@ -7,10 +7,18 @@
 # instruction regressions after otherwise small control-flow changes.
 set -e
 cd "$(dirname "$0")/.."
-PROFILE="$PWD/pgo/bald.profdata"
-SOURCE_KEY_FILE="$PWD/pgo/bald.source-key"
+. "$PWD/scripts/pgo-profile-paths.sh"
+PROFILE=$PGO_PROFILE
+SOURCE_KEY_FILE=$PGO_SOURCE_KEY_FILE
 STAMP=target/release/bald.pgo-stamp
-PROFILE_HASH=$(sha256sum "$PROFILE" | awk '{print $1}')
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
 
 ALLOW_STALE=0
 case ${1:-} in
@@ -20,14 +28,30 @@ case ${1:-} in
         exit 0
         ;;
 esac
+
+if [ ! -f "$PROFILE" ] || [ ! -f "$SOURCE_KEY_FILE" ]; then
+    echo "build-pgo: no committed profile for $PGO_HOST" >&2
+    echo "  expected: $PROFILE" >&2
+    echo "train it with scripts/pgo-train.sh and a host-native corpus" >&2
+    exit 1
+fi
+PROFILE_HASH=$(sha256_file "$PROFILE")
 CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
 TRAINED_SOURCE_KEY=$(cat "$SOURCE_KEY_FILE" 2>/dev/null || true)
 if [ "$CURRENT_SOURCE_KEY" != "$TRAINED_SOURCE_KEY" ]; then
-    echo "build-pgo: PGO profile is stale for this source/toolchain" >&2
+    echo "build-pgo: PGO profile for $PGO_HOST is stale for this source/toolchain" >&2
     echo "  trained: ${TRAINED_SOURCE_KEY:-<missing>}" >&2
     echo "  current: $CURRENT_SOURCE_KEY" >&2
     if [ "$ALLOW_STALE" != 1 ]; then
-        echo "retrain with scripts/pgo-select.sh, or use --allow-stale-profile only for an explicit comparison" >&2
+        case $PGO_HOST in
+            x86_64-unknown-linux-gnu)
+                echo "retrain with scripts/pgo-select.sh, or use --allow-stale-profile only for an explicit comparison" >&2
+                ;;
+            *)
+                echo "retrain with scripts/pgo-train.sh and accept it through a host-native comparison" >&2
+                echo "or use --allow-stale-profile only for an explicit comparison" >&2
+                ;;
+        esac
         exit 1
     fi
     echo "build-pgo: WARNING: explicitly building with stale counters" >&2

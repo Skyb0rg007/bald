@@ -149,7 +149,7 @@ fn relr_shared_library_loads_and_runs() {
         return;
     }
     if !relr_prereqs() || !bald_test_support::python::available() {
-        eprintln!("skipping: gcc/python3 unavailable");
+        eprintln!("skipping: gcc/uv-managed Python unavailable");
         return;
     }
     let t = TestDir::new();

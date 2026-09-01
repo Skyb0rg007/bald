@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Paired A/B of two bald binaries over the benchmark corpus.
 
     scripts/bench-ab.py <binary-A> <binary-B> w6,w8 21 [threads]

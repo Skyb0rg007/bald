@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential soak for the incremental patch ladder (rounds 57-58).
 
 Random edit cycles over several target types. After every relink through

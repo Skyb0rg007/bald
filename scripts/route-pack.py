@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Validate and pack per-link routing records into compressed JSON Lines."""
 
 from __future__ import annotations

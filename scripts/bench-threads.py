@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Sweep bald's worker count on a workload, interleaved.
 
 Same protocol as bench-stand.py (unique output per run so nothing null-links,

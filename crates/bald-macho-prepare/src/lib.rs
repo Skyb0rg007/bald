@@ -36,6 +36,7 @@ pub struct Prepared<'link> {
 pub struct PrepareOptions<'a> {
     pub kind: OutputKind,
     pub entry: &'a str,
+    pub demangle: bool,
     pub order_file: Option<&'a [String]>,
     pub icf: bald_macho_atoms::IcfMode,
     pub dead_strip: bool,
@@ -147,6 +148,7 @@ pub fn prepare<'link>(
         import_ordinal: &dylib_plan.import_ordinal,
         names: &mut names,
         object_names: &object_names,
+        demangle: opts.demangle,
     })?;
     phase("macho-resolve");
 

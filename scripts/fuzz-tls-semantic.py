@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz thread-local storage: models, relaxation and isolation.
 
 A linker rewrites thread-local accesses. General-dynamic becomes initial-exec
@@ -20,7 +20,7 @@ GNU ld must reproduce the model before Bald is judged against it. Cases vary
 PIE, the TLS dialect (`-mtls-dialect=gnu2` produces TLSDESC sequences), which
 side defines each variable, alignment, and how many threads run.
 
-Usage: python3 scripts/fuzz-tls-semantic.py [seconds] [seed] [--bald PATH]
+Usage: uv run --script scripts/fuzz-tls-semantic.py [seconds] [seed] [--bald PATH]
 """
 
 import hashlib

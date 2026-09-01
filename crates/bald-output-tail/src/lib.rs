@@ -133,6 +133,8 @@ pub fn write_tail(
                 giant_write,
             },
     } = request;
+    #[cfg(not(target_os = "linux"))]
+    let _ = (streaming_write, giant_write);
     let tail_off = usize::try_from(symtab_off).context("symbol-table offset exceeds usize")?;
     // --- Symbol table and string table.
     if !strip {

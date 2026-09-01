@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Deterministic A/B of two bald binaries — usable on a BUSY box.
 
     scripts/bench-det.py <binary-A> <binary-B> w6,w8 [threads]

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Concurrent links: makespan and total machine CPU under contention.
 
 Every workload in this repo (W1/W5/W6/W7/W8/W10/musl/MID) is a *solo* link on

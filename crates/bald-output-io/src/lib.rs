@@ -381,6 +381,8 @@ impl LayoutPrepopulate {
     }
 
     fn start_impl(path: &Path, len: usize, workers: usize, reserve: bool) -> Result<Option<Self>> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = reserve;
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]

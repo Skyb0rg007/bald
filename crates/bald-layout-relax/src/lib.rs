@@ -219,30 +219,23 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
             // register up, and to feed several accesses from one pair, so
             // this too is decided per symbol over the whole section rather
             // than by position.
-            let mut tls_syms: FxHashMap<u32, (bool, bool)> = FxHashMap::default();
+            // (all parts relaxable/in range, HI20 count, ADD count). A
+            // scheduler may interleave several symbols' high and add parts,
+            // so pair them by symbol rather than assuming ADD is HI20+4.
+            let mut tls_syms: FxHashMap<u32, (bool, u32, u32)> = FxHashMap::default();
             for (i, r) in relas.iter().enumerate() {
                 let ok = match r.rtype() {
-                    // A `lui` whose `add tp` does not carry its own marker
-                    // cannot be identified as the pair it belongs to, so the
-                    // sequence stays as written.
-                    R_RISCV_TPREL_HI20 => {
-                        relaxable(relas, i)
-                            && relas.iter().enumerate().any(|(j, a)| {
-                                a.rtype() == R_RISCV_TPREL_ADD
-                                    && a.r_offset == r.r_offset + 4
-                                    && relaxable(relas, j)
-                            })
-                            && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
-                    }
-                    R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
+                    R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
+                    | R_RISCV_TPREL_LO12_S => {
                         relaxable(relas, i)
                             && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
                     }
                     _ => continue,
                 };
-                let e = tls_syms.entry(r.sym()).or_insert((true, false));
+                let e = tls_syms.entry(r.sym()).or_insert((true, 0, 0));
                 e.0 &= ok;
-                e.1 |= r.rtype() == R_RISCV_TPREL_HI20;
+                e.1 += u32::from(r.rtype() == R_RISCV_TPREL_HI20);
+                e.2 += u32::from(r.rtype() == R_RISCV_TPREL_ADD);
             }
             for (i, rela) in relas.iter().enumerate() {
                 let off = rela.r_offset;
@@ -261,18 +254,23 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
                             deleted += 4;
                         }
                     }
-                    // TLS local-exec: `lui`, `add tp`, then the access.
-                    // When the variable sits within 2 KB of the thread
-                    // pointer — which is where nearly every one of them is —
-                    // the first two instructions are dead weight and the
-                    // access can name `tp` directly.
-                    R_RISCV_TPREL_HI20 if tls_syms.get(&rela.sym()) == Some(&(true, true)) => {
-                        dels.push((off as u32, 4)); // the lui
-                        dels.push((off as u32 + 4, 4)); // the add tp
-                        deleted += 8;
+                    // TLS local-exec: a `lui`, an `add tp`, and one or more
+                    // accesses. When the variable sits within 2 KB of the
+                    // thread pointer — which is where nearly every one of
+                    // them is — the high/add instructions are dead weight
+                    // and every access can name `tp` directly.
+                    R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD
+                        if tls_syms
+                            .get(&rela.sym())
+                            .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add) =>
+                    {
+                        dels.push((off as u32, 4));
+                        deleted += 4;
                     }
                     R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S
-                        if tls_syms.get(&rela.sym()) == Some(&(true, true)) =>
+                        if tls_syms
+                            .get(&rela.sym())
+                            .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add) =>
                     {
                         rebase.push((off as u32, TP_REG));
                     }

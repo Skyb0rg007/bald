@@ -180,6 +180,12 @@ pub unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) 
 
 #[cfg(not(target_arch = "x86_64"))]
 #[inline(always)]
+/// Equality fallback for long merge strings on targets without the x86-64
+/// vectorized implementation.
+///
+/// # Safety
+///
+/// Both pointers must address readable ranges of at least `len` bytes.
 pub unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) -> bool {
     // SAFETY: the caller supplies two readable `len`-byte ranges.
     unsafe { std::slice::from_raw_parts(a, len) == std::slice::from_raw_parts(b, len) }

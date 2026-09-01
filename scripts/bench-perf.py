@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Hardware counters per link — the instrument the simulators cannot replace.
 
 callgrind counts instructions but models no machine; cachegrind counts misses
