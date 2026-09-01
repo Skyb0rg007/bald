@@ -330,6 +330,15 @@ mod tests {
         path
     }
 
+    fn response_reference(path: &std::path::Path) -> String {
+        let escaped = path
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        format!("\"@{escaped}\"")
+    }
+
     #[test]
     fn expands_borrowed_and_decoded_tokens() {
         let path = response_file("one \"two three\" four\\ five 'six seven'\x0b eight");
@@ -373,7 +382,7 @@ mod tests {
         assert!(error.to_string().contains("cannot open"));
 
         let path = response_file("");
-        std::fs::write(&path, format!("@{}", path.display())).unwrap();
+        std::fs::write(&path, response_reference(&path)).unwrap();
         let response = format!("@{}", path.display());
         let error = Arguments::from_strings(&[&response]).err().unwrap();
         assert!(error.to_string().contains("nesting exceeds"));
