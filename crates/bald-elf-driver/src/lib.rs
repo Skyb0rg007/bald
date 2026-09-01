@@ -107,9 +107,9 @@ fn link_inner<'arg: 'link, 'link>(
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
     if args.common.map_file.is_some()
-        || args.elf.print_map
-        || args.elf.separate_debug_file.is_some()
-        || args.elf.gdb_index
+        || args.elf.diagnostics.print_map
+        || args.elf.diagnostics.separate_debug_file.is_some()
+        || args.elf.diagnostics.gdb_index
     {
         input_cache::veto_null(input_context.cache_recorder());
     }
@@ -319,7 +319,7 @@ fn link_full<'arg: 'link, 'link>(
         &args.common.inputs,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
-        args.elf.gc_sections,
+        args.elf.layout.gc_sections,
         workers,
     )?;
     input_context.set_random_mmap_input(random_mmap_input);
@@ -328,24 +328,24 @@ fn link_full<'arg: 'link, 'link>(
             input_context,
             &args.common.inputs,
             &args.common.lib_dirs,
-            args.elf.static_mode,
+            args.elf.linking.static_mode,
         )?
     } else {
         input::expand_inputs_with_stats(
             input_context,
             &args.common.inputs,
             &args.common.lib_dirs,
-            args.elf.static_mode,
+            args.elf.linking.static_mode,
         )?
     };
     timer.phase("expand");
     let mut raw = expanded.units;
     append_dependent_libraries(
         input_context,
-        args.elf.dependent_libraries,
+        args.elf.linking.dependent_libraries,
         &args.common.inputs,
-        args.elf.static_mode,
-        args.elf.verbose,
+        args.elf.linking.static_mode,
+        args.elf.linking.verbose,
         &args.common.lib_dirs,
         &mut raw,
     )?;
@@ -527,7 +527,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         &args.common.inputs,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
-        args.elf.gc_sections,
+        args.elf.layout.gc_sections,
         plan.post_workers,
     )?;
     input_context.set_random_mmap_input(random_mmap_input);
@@ -542,14 +542,14 @@ fn link_full_two_stage<'arg: 'link, 'link>(
                 input_context,
                 &args.common.inputs,
                 &args.common.lib_dirs,
-                args.elf.static_mode,
+                args.elf.linking.static_mode,
             )
         } else {
             input::expand_inputs_with_stats(
                 input_context,
                 &args.common.inputs,
                 &args.common.lib_dirs,
-                args.elf.static_mode,
+                args.elf.linking.static_mode,
             )
         };
         (compact_arena, expanded)
@@ -679,25 +679,25 @@ fn prepare_link_expanded<'link>(
                     requested_threads: args.common.threads,
                     command,
                     semantics: route::SemanticShape {
-                        gc_sections: args.elf.gc_sections,
+                        gc_sections: args.elf.layout.gc_sections,
                         icf: match args.common.icf {
                             IcfArg::None => route::IcfMode::None,
                             IcfArg::Safe => route::IcfMode::Safe,
                             IcfArg::All => route::IcfMode::All,
                         },
-                        static_mode: args.elf.static_mode,
+                        static_mode: args.elf.linking.static_mode,
                         pie: args.elf.output_kind.is_pie(),
                         shared: args.elf.output_kind.is_shared(),
                         relocatable: args.elf.output_kind.is_relocatable(),
-                        incremental: args.elf.incremental,
+                        incremental: args.elf.linking.incremental,
                         strip_all: args.common.strip_all,
                         strip_debug: args.common.strip_debug,
-                        compress_debug: match args.elf.compress_debug {
+                        compress_debug: match args.elf.layout.compress_debug {
                             bald_args_elf::DebugCompress::None => route::DebugCompression::None,
                             bald_args_elf::DebugCompress::Zlib => route::DebugCompression::Zlib,
                             bald_args_elf::DebugCompress::Zstd => route::DebugCompression::Zstd,
                         },
-                        build_id: args.elf.build_id.is_some(),
+                        build_id: args.elf.layout.build_id.is_some(),
                     },
                 },
                 input_estimate.bytes,
@@ -727,26 +727,26 @@ fn prepare_link_expanded<'link>(
         raw,
         lto::RunOptions {
             plugin: lto::PluginOptions {
-                path: args.elf.plugin.as_deref(),
-                arguments: &args.elf.plugin_opts,
+                path: args.elf.linking.plugin.as_deref(),
+                arguments: &args.elf.linking.plugin_opts,
                 output: &args.common.output,
                 kind: lto_output_kind,
-                save_temps: args.elf.save_temps,
+                save_temps: args.elf.diagnostics.save_temps,
             },
             symbols: lto::SymbolOptions {
                 entry: &args.common.entry,
-                undefined: &args.elf.undefined,
-                wrap: &args.elf.wrap,
-                defsym_aliases: &args.elf.defsym_aliases,
-                exclude_libs: &args.elf.exclude_libs,
+                undefined: &args.elf.dynamic.undefined,
+                wrap: &args.elf.dynamic.wrap,
+                defsym_aliases: &args.elf.dynamic.defsym_aliases,
+                exclude_libs: &args.elf.dynamic.exclude_libs,
                 exports_all: args.elf.output_kind.is_shared()
-                    || args.elf.export_dynamic
+                    || args.elf.linking.export_dynamic
                     || args.elf.output_kind.is_relocatable(),
-                dynamic_list: args.elf.dynamic_list.as_ref(),
+                dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
             },
             libraries: lto::LibraryOptions {
                 directories: &args.common.lib_dirs,
-                link_static: args.elf.static_mode,
+                link_static: args.elf.linking.static_mode,
             },
         },
     )?;
@@ -763,17 +763,17 @@ fn prepare_link_expanded<'link>(
         pipelines: bald_elf_archive_prepare::PipelineOptions {
             merge: !args.elf.output_kind.is_relocatable(),
             strip_debug: args.common.strip_debug || args.common.strip_all,
-            gc: args.elf.gc_sections && !args.elf.output_kind.is_relocatable(),
+            gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         },
         roots: bald_elf_archive_prepare::Roots {
-            undefined: &args.elf.undefined,
-            undefined_glob: &args.elf.undefined_glob,
-            wrap: &args.elf.wrap,
+            undefined: &args.elf.dynamic.undefined,
+            undefined_glob: &args.elf.dynamic.undefined_glob,
+            wrap: &args.elf.dynamic.wrap,
         },
         reports: ExtractionReports {
-            why_extract: args.elf.why_extract.as_deref(),
-            archive_stats: args.elf.print_archive_stats.as_deref(),
-            count_symbols: args.elf.print_symbol_counts.is_some(),
+            why_extract: args.elf.diagnostics.why_extract.as_deref(),
+            archive_stats: args.elf.diagnostics.print_archive_stats.as_deref(),
+            count_symbols: args.elf.diagnostics.print_symbol_counts.is_some(),
         },
     };
     // A huge sparse archive otherwise pays a serial wide-enum repack for

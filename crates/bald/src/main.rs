@@ -101,7 +101,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     }
     let route_config = route::Config::new(bald_env::route());
     // --verbose: the banner first, then every open the link attempts.
-    if parsed.elf.verbose {
+    if parsed.elf.linking.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
     }
     // --print-output-format: the name of what this link would write.
@@ -115,28 +115,30 @@ fn run() -> std::result::Result<(), CliFailure> {
     // rewrites. The glob is the same matcher version scripts and
     // --compress-sections use, so one spelling of `*` serves the whole
     // command line.
-    let input_remap: Option<bald_input_load::Remap> = if parsed.elf.remap_inputs.is_empty() {
-        None
-    } else {
-        let rules: Vec<(bald_version_script::Pattern, std::path::PathBuf)> = parsed
-            .elf
-            .remap_inputs
-            .iter()
-            .map(|(from, to)| {
-                (
-                    bald_version_script::Pattern::parse(from),
-                    std::path::PathBuf::from(to),
-                )
-            })
-            .collect();
-        Some(Box::new(move |path: &std::path::Path| {
-            let name = path.to_string_lossy();
-            rules
+    let input_remap: Option<bald_input_load::Remap> =
+        if parsed.elf.optimization.remap_inputs.is_empty() {
+            None
+        } else {
+            let rules: Vec<(bald_version_script::Pattern, std::path::PathBuf)> = parsed
+                .elf
+                .optimization
+                .remap_inputs
                 .iter()
-                .find(|(from, _)| from.matches(name.as_bytes()))
-                .map(|(_, to)| to.clone())
-        }))
-    };
+                .map(|(from, to)| {
+                    (
+                        bald_version_script::Pattern::parse(from),
+                        std::path::PathBuf::from(to),
+                    )
+                })
+                .collect();
+            Some(Box::new(move |path: &std::path::Path| {
+                let name = path.to_string_lossy();
+                rules
+                    .iter()
+                    .find(|(from, _)| from.matches(name.as_bytes()))
+                    .map(|(_, to)| to.clone())
+            }))
+        };
     // Rust gives every codegen object a fresh hash-bearing path after an
     // edit. Keep a second command identity which replaces only DIRECT input
     // path tokens with an impossible UTF-8 marker. The cache still proves
@@ -221,7 +223,10 @@ fn run() -> std::result::Result<(), CliFailure> {
                 }
             }
         }
-        (strict ^ parsed.elf.aux_hash, rename ^ parsed.elf.aux_hash)
+        (
+            strict ^ parsed.elf.dynamic.aux_hash,
+            rename ^ parsed.elf.dynamic.aux_hash,
+        )
     };
     // Preserve the coordinator's startup resources before a measurement-enabled
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
@@ -305,7 +310,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 InputFormat::Macho
             } else if !parsed.pe.definitions.is_empty() {
                 InputFormat::Coff
-            } else if parsed.elf.plugin.is_some() {
+            } else if parsed.elf.linking.plugin.is_some() {
                 InputFormat::Elf
             } else {
                 return Err(CliFailure::categorized(
@@ -406,7 +411,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             args_hash,
             rename_args_hash,
             input_format == InputFormat::Elf
-                && parsed.elf.incremental
+                && parsed.elf.linking.incremental
                 && !parsed.common.relocatable
                 && parsed.common.icf == Default::default(),
         )
@@ -418,7 +423,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         link_storage,
         cache_handles.recorder(),
         record_dependencies,
-        parsed.elf.verbose,
+        parsed.elf.linking.verbose,
         input_remap,
     );
     let output_transaction = OutputTransaction::default();
@@ -634,7 +639,7 @@ fn link<'arg: 'link, 'link>(
         common: &args.common,
         elf: &args.elf,
     };
-    if !args.elf.script_targets.is_empty() && input_format != InputFormat::Elf {
+    if !args.elf.script.script_targets.is_empty() && input_format != InputFormat::Elf {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             format!(
@@ -647,7 +652,7 @@ fn link<'arg: 'link, 'link>(
     // A SECTIONS command is an ELF layout: the Mach-O and PE backends have
     // no place to apply one, and applying nothing quietly would produce an
     // image that ignores what the script asked for.
-    if args.elf.script_sections.is_some() && input_format != InputFormat::Elf {
+    if args.elf.script.script_sections.is_some() && input_format != InputFormat::Elf {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             "a linker script's SECTIONS command is an ELF feature; this link is not ELF",

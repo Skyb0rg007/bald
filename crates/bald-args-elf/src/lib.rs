@@ -198,22 +198,29 @@ impl OutputKind {
     }
 }
 
+/// Parsed ELF configuration, retained in concern-specific groups.
+///
+/// Keeping the validated output discriminant at the root makes the image
+/// shape visible without granting every phase access to unrelated settings.
 pub struct ElfArgs {
+    pub output_kind: OutputKind,
+    pub layout: LayoutArgs,
+    pub linking: LinkingArgs,
+    pub dynamic: DynamicArgs,
+    pub diagnostics: DiagnosticsArgs,
+    pub script: ScriptArgs,
+    pub optimization: OptimizationArgs,
+}
+
+/// Section and whole-image layout controls.
+pub struct LayoutArgs {
     /// Discard unreferenced sections.
     pub gc_sections: bool,
-    /// Forbid shared objects; prefer .a in -l search.
-    pub static_mode: bool,
     /// PT_INTERP contents for dynamic executables.
     pub dynamic_linker: String,
-    /// Validated ELF image shape. This is resolved before input loading so
-    /// later phases cannot observe contradictory output flags.
-    pub output_kind: OutputKind,
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,
-    /// What an undefined reference does: fail (the default),
-    /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
-    pub undef_action: UndefAction,
     /// `-z nosectionheader`: write no section header table (and, since
     /// nothing could reach them without one, none of the tables it would
     /// have described).
@@ -245,61 +252,6 @@ pub struct ElfArgs {
     pub rosegment: bool,
     /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
     pub magic: Magic,
-    /// `--verbose`: report the version and every file the link opens.
-    pub verbose: bool,
-    /// `--gc-keep-exported`: keep exported symbols alive under
-    /// `--gc-sections` even when the output is an executable.
-    pub gc_keep_exported: bool,
-    /// `--ignore-unresolved-symbol=SYM`: this name being undefined is not an
-    /// error and not a warning.
-    pub ignore_unresolved: Vec<String>,
-    /// Executable stack and RWX-segment diagnostics. Warning is the default,
-    /// as in ld; the error forms fail the link.
-    pub warn_execstack: bool,
-    pub error_execstack: bool,
-    pub warn_rwx_segments: bool,
-    pub error_rwx_segments: bool,
-    /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
-    /// and for its dependencies (DT_DEPAUDIT).
-    pub audit: Vec<String>,
-    pub depaudit: Vec<String>,
-    /// `--filter`/`--auxiliary`: objects the loader consults for a symbol
-    /// instead of (DT_FILTER) or before (DT_AUXILIARY) this one.
-    pub filter: Vec<String>,
-    pub auxiliary: Vec<String>,
-    /// `--print-archive-stats=FILE`: how many members each archive holds and
-    /// how many the link extracted.
-    pub print_archive_stats: Option<PathBuf>,
-    /// `--why-extract=FILE`: for each extracted archive member, the
-    /// reference and the symbol that pulled it in.
-    pub why_extract: Option<PathBuf>,
-    /// `--print-symbol-counts=FILE`: gold's per-file symbol accounting.
-    pub print_symbol_counts: Option<PathBuf>,
-    /// `--gdb-index`: build the `.gdb_index` section gdb reads instead of
-    /// scanning every compilation unit at startup.
-    pub gdb_index: bool,
-    /// `--separate-debug-file[=FILE]`: move the debug sections into a file
-    /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
-    /// the path defaults to `<output>.dbg`.
-    pub separate_debug_file: Option<PathBuf>,
-    /// `--orphan-handling`: what a section the script never named does.
-    pub orphan_handling: OrphanHandling,
-    /// `--print-gc-sections`: report each section `--gc-sections` removed.
-    pub print_gc_sections: bool,
-    /// The `-z` requests that carry a value: loader flag bits and the stack
-    /// size.
-    pub z_flags: ZFlags,
-    /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
-    /// program as absolute addresses, without linking any of its content.
-    pub just_symbols: Vec<String>,
-    /// `--allow-shlib-undefined`: do not check that the shared libraries on
-    /// the line can bind their own references. ld's default is to check for
-    /// an executable and to skip it for a shared library, and so is this.
-    pub allow_shlib_undefined: bool,
-    /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
-    /// file is read at parse time so a missing one fails the command line,
-    /// not the link.
-    pub retain_symbols: Option<Vec<Vec<u8>>>,
     /// `--package-metadata=JSON`: emit a `.note.package` note carrying the
     /// distribution's description of what built this binary. A crash handler
     /// reads it out of the core dump to name the package to report against.
@@ -325,6 +277,48 @@ pub struct ElfArgs {
     /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
     /// format. --compress-debug-sections=zlib|zstd.
     pub compress_debug: DebugCompress,
+    /// --section-start=NAME=ADDR, and the -Ttext/-Tdata/-Tbss spellings: an
+    /// explicit virtual address for one output section. GNU ld gives such a
+    /// section a LOAD segment of its own so the file offset stays compact
+    /// while the address jumps, and Bald does the same.
+    pub section_start: Vec<(String, u64)>,
+    /// -z max-page-size=N: loadable-segment alignment.
+    pub max_page_size: Option<u64>,
+}
+
+/// Input selection and symbol-resolution controls.
+pub struct LinkingArgs {
+    /// Forbid shared objects; prefer .a in -l search.
+    pub static_mode: bool,
+    /// What an undefined reference does: fail (the default),
+    /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
+    pub undef_action: UndefAction,
+    /// `--verbose`: report the version and every file the link opens.
+    pub verbose: bool,
+    /// `--gc-keep-exported`: keep exported symbols alive under
+    /// `--gc-sections` even when the output is an executable.
+    pub gc_keep_exported: bool,
+    /// `--ignore-unresolved-symbol=SYM`: this name being undefined is not an
+    /// error and not a warning.
+    pub ignore_unresolved: Vec<String>,
+    /// `--orphan-handling`: what a section the script never named does.
+    pub orphan_handling: OrphanHandling,
+    /// `--print-gc-sections`: report each section `--gc-sections` removed.
+    pub print_gc_sections: bool,
+    /// The `-z` requests that carry a value: loader flag bits and the stack
+    /// size.
+    pub z_flags: ZFlags,
+    /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
+    /// program as absolute addresses, without linking any of its content.
+    pub just_symbols: Vec<String>,
+    /// `--allow-shlib-undefined`: do not check that the shared libraries on
+    /// the line can bind their own references. ld's default is to check for
+    /// an executable and to skip it for a shared library, and so is this.
+    pub allow_shlib_undefined: bool,
+    /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
+    /// file is read at parse time so a missing one fails the command line,
+    /// not the link.
+    pub retain_symbols: Option<Vec<Vec<u8>>>,
     /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
     /// SEARCH_DIR entries using those spellings.
     pub sysroot: Option<PathBuf>,
@@ -332,6 +326,52 @@ pub struct ElfArgs {
     /// executable (-E / --export-dynamic), so a dlopen'd module or a DSO can
     /// bind back to the main program. Always true for a shared library.
     pub export_dynamic: bool,
+    /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
+    pub no_undefined: bool,
+    /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
+    /// which post-link tools use to add tags without moving the section.
+    pub spare_dynamic_tags: u64,
+    /// --unresolved-symbols=<mode>.
+    pub unresolved: Unresolved,
+    /// -fini: symbol whose address DT_FINI carries.
+    pub fini: Option<String>,
+    /// --incremental: lay out .text-class sections with growth slack so
+    /// future size-drifting edits can be patched in place. Deterministic;
+    /// costs output size.
+    pub incremental: bool,
+    /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
+    pub force_common: bool,
+    /// `--dependent-libraries` (the default): add the libraries an object
+    /// asks for in its `.deplibs` section, the way lld does.
+    pub dependent_libraries: bool,
+    /// `--no-gnu-unique`: write STB_GNU_UNIQUE symbols as ordinary globals,
+    /// for a loader (or a `dlclose`-heavy program) that does not want the
+    /// once-only semantics.
+    pub gnu_unique: bool,
+    /// `--no-define-common` / `INHIBIT_COMMON_ALLOCATION`: do not give common
+    /// symbols addresses. Only meaningful for a shared library, where they
+    /// become imports the loader binds to whoever does define them — which is
+    /// why ld rejects the option for anything else, and so does this.
+    pub no_define_common: bool,
+    /// `NOCROSSREFS` groups from a script: (to_only, output section names).
+    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
+    /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
+    /// or LLVM's LLVMgold.so). collect2 passes this on every link.
+    pub plugin: Option<String>,
+    /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
+    pub plugin_opts: Vec<String>,
+}
+
+/// Dynamic symbol and loader metadata controls.
+pub struct DynamicArgs {
+    /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
+    /// and for its dependencies (DT_DEPAUDIT).
+    pub audit: Vec<String>,
+    pub depaudit: Vec<String>,
+    /// `--filter`/`--auxiliary`: objects the loader consults for a symbol
+    /// instead of (DT_FILTER) or before (DT_AUXILIARY) this one.
+    pub filter: Vec<String>,
+    pub auxiliary: Vec<String>,
     /// Parsed --version-script: controls which defined globals are exported and
     /// assigns them symbol versions.
     pub version_script: Option<bald_version_script::VersionScript>,
@@ -369,28 +409,55 @@ pub struct ElfArgs {
     /// --exclude-libs: archives whose symbols are not exported from a shared
     /// library's dynsym ("ALL" covers every archive).
     pub exclude_libs: Vec<String>,
-    /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
-    pub no_undefined: bool,
-    /// --section-start=NAME=ADDR, and the -Ttext/-Tdata/-Tbss spellings: an
-    /// explicit virtual address for one output section. GNU ld gives such a
-    /// section a LOAD segment of its own so the file offset stays compact
-    /// while the address jumps, and Bald does the same.
-    pub section_start: Vec<(String, u64)>,
-    /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
-    /// which post-link tools use to add tags without moving the section.
-    pub spare_dynamic_tags: u64,
-    /// --unresolved-symbols=<mode>.
-    pub unresolved: Unresolved,
-    /// -fini: symbol whose address DT_FINI carries.
-    pub fini: Option<String>,
-    /// --incremental: lay out .text-class sections with growth slack so
-    /// future size-drifting edits can be patched in place. Deterministic;
-    /// costs output size.
-    pub incremental: bool,
+    /// `--undefined-glob=<pattern>`: `-u` over a glob, extracting every
+    /// archive member that defines a matching symbol.
+    pub undefined_glob: Vec<String>,
+}
+
+/// Optional reports, diagnostics, and side outputs.
+pub struct DiagnosticsArgs {
+    /// Executable stack and RWX-segment diagnostics. Warning is the default,
+    /// as in ld; the error forms fail the link.
+    pub warn_execstack: bool,
+    pub error_execstack: bool,
+    pub warn_rwx_segments: bool,
+    pub error_rwx_segments: bool,
+    /// `--print-archive-stats=FILE`: how many members each archive holds and
+    /// how many the link extracted.
+    pub print_archive_stats: Option<PathBuf>,
+    /// `--why-extract=FILE`: for each extracted archive member, the
+    /// reference and the symbol that pulled it in.
+    pub why_extract: Option<PathBuf>,
+    /// `--print-symbol-counts=FILE`: gold's per-file symbol accounting.
+    pub print_symbol_counts: Option<PathBuf>,
+    /// `--gdb-index`: build the `.gdb_index` section gdb reads instead of
+    /// scanning every compilation unit at startup.
+    pub gdb_index: bool,
+    /// `--separate-debug-file[=FILE]`: move the debug sections into a file
+    /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
+    /// the path defaults to `<output>.dbg`.
+    pub separate_debug_file: Option<PathBuf>,
     /// -M/--print-map: write the link map to stdout.
     pub print_map: bool,
-    /// -z max-page-size=N: loadable-segment alignment.
-    pub max_page_size: Option<u64>,
+    /// `--why-live=<glob>`: for each matching symbol that survived
+    /// `--gc-sections`, the chain of references that kept it.
+    pub why_live: Vec<String>,
+    /// `--error-limit=N`: how many of a list of errors to print (0: all).
+    pub error_limit: usize,
+    /// `--save-temps`: keep the LTO plugin's intermediate objects.
+    pub save_temps: bool,
+    /// `--print-symbol-order=FILE`: write the order the call graph produced,
+    /// in the form `--symbol-ordering-file` reads back.
+    pub print_symbol_order: Option<PathBuf>,
+    /// `-y`/`--trace-symbol`: report every file that defines or references
+    /// these names.
+    pub trace_symbols: Vec<String>,
+    /// `--cref`: print the cross-reference table.
+    pub cref: bool,
+}
+
+/// Validated linker-script state retained for layout.
+pub struct ScriptArgs {
     /// `-T`/`--script`: the SECTIONS command of a linker script — which
     /// output section each input section joins, in what order, at what
     /// address (see `bald_script`), or, with INSERT, a block added to the
@@ -403,18 +470,10 @@ pub struct ElfArgs {
     /// `-T` script. Each is checked against the architecture the objects turn
     /// out to be, so a later script cannot silently weaken an earlier one.
     pub script_targets: Vec<String>,
-    /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
-    pub force_common: bool,
-    /// `--why-live=<glob>`: for each matching symbol that survived
-    /// `--gc-sections`, the chain of references that kept it.
-    pub why_live: Vec<String>,
-    /// `--dependent-libraries` (the default): add the libraries an object
-    /// asks for in its `.deplibs` section, the way lld does.
-    pub dependent_libraries: bool,
-    /// `--no-gnu-unique`: write STB_GNU_UNIQUE symbols as ordinary globals,
-    /// for a loader (or a `dlclose`-heavy program) that does not want the
-    /// once-only semantics.
-    pub gnu_unique: bool,
+}
+
+/// Optional transformations and target-specific optimizations.
+pub struct OptimizationArgs {
     /// `--use-android-relr-tags`: spell the RELR tags the way Android's
     /// loader learned them, before the generic ABI adopted the feature.
     pub android_relr_tags: bool,
@@ -426,13 +485,6 @@ pub struct ElfArgs {
     pub memtag_stack: bool,
     /// `--execute-only`: the text segment is executable and not readable.
     pub execute_only: bool,
-    /// `--undefined-glob=<pattern>`: `-u` over a glob, extracting every
-    /// archive member that defines a matching symbol.
-    pub undefined_glob: Vec<String>,
-    /// `--error-limit=N`: how many of a list of errors to print (0: all).
-    pub error_limit: usize,
-    /// `--save-temps`: keep the LTO plugin's intermediate objects.
-    pub save_temps: bool,
     /// `--call-graph-profile-sort`: order text sections by the call graph
     /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
     /// lld — a link whose inputs have no such section pays nothing.
@@ -440,9 +492,6 @@ pub struct ElfArgs {
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.
     pub call_graph_order: Vec<NamedCallGraphEdge>,
-    /// `--print-symbol-order=FILE`: write the order the call graph produced,
-    /// in the form `--symbol-ordering-file` reads back.
-    pub print_symbol_order: Option<PathBuf>,
     /// `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=<file>`:
     /// rewrite an input path just before it is opened, so a link can be
     /// re-run against files that have moved.
@@ -457,13 +506,6 @@ pub struct ElfArgs {
     /// register. Neither means anything on a target that does not relax.
     pub relax: bool,
     pub relax_gp: bool,
-    /// `--no-define-common` / `INHIBIT_COMMON_ALLOCATION`: do not give common
-    /// symbols addresses. Only meaningful for a shared library, where they
-    /// become imports the loader binds to whoever does define them — which is
-    /// why ld rejects the option for anything else, and so does this.
-    pub no_define_common: bool,
-    /// `NOCROSSREFS` groups from a script: (to_only, output section names).
-    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.
@@ -471,11 +513,6 @@ pub struct ElfArgs {
     /// `--print-memory-usage`: report how much of each MEMORY region the
     /// link spent.
     pub print_memory_usage: bool,
-    /// `-y`/`--trace-symbol`: report every file that defines or references
-    /// these names.
-    pub trace_symbols: Vec<String>,
-    /// `--cref`: print the cross-reference table.
-    pub cref: bool,
     /// `--emit-relocs`/`-q`: keep the relocations in the output, rewritten
     /// against the output's sections and symbols. What the Linux kernel's
     /// build reads to relocate itself, and what any tool that wants to know
@@ -485,11 +522,6 @@ pub struct ElfArgs {
     /// On by default, as in GNU ld — a script places sections by hand, and
     /// two of them landing on the same bytes is a mistake worth a name.
     pub check_sections: bool,
-    /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
-    /// or LLVM's LLVMgold.so). collect2 passes this on every link.
-    pub plugin: Option<String>,
-    /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
-    pub plugin_opts: Vec<String>,
 }
 
 /// Borrowed argument view passed through the ELF linker pipeline.

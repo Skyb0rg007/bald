@@ -52,7 +52,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // permission bit exists in every ELF; the hardware that honours it does
     // not, and an x86-64 kernel maps an execute-only segment readable
     // anyway — which would make the option a lie rather than a hardening.
-    if args.elf.execute_only && arch != bald_elf::Arch::Aarch64 {
+    if args.elf.optimization.execute_only && arch != bald_elf::Arch::Aarch64 {
         return Err(bald_error::unsupported(
             "--execute-only is only supported on aarch64 targets",
         ));
@@ -74,7 +74,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // A script's OUTPUT_FORMAT/OUTPUT_ARCH names the target it was written
     // for. bald takes the real one from the objects, so every declaration
     // must agree; a later included script cannot erase an earlier mismatch.
-    for want in &args.elf.script_targets {
+    for want in &args.elf.script.script_targets {
         let ok = match arch {
             bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
@@ -123,53 +123,57 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         gnu_osabi,
         page_size: args
             .elf
+            .layout
             .max_page_size
             .unwrap_or_else(|| arch.default_max_page_size()),
-        relax: args.elf.relax,
-        relax_gp: args.elf.relax_gp,
+        relax: args.elf.optimization.relax,
+        relax_gp: args.elf.optimization.relax_gp,
     };
     let image = ImageOptions {
         entry: &args.common.entry,
         pie: args.elf.output_kind.is_pie(),
-        execstack: args.elf.execstack,
-        build_id: args.elf.build_id.as_ref(),
-        package_metadata: args.elf.package_metadata.as_deref(),
-        no_section_headers: args.elf.no_section_headers,
-        magic: args.elf.magic,
-        rosegment: args.elf.rosegment,
-        spare_program_headers: args.elf.spare_program_headers,
-        memtag_mode: args.elf.memtag_mode,
-        memtag_heap: args.elf.memtag_heap,
-        memtag_stack: args.elf.memtag_stack,
-        execute_only: args.elf.execute_only,
-        stack_size: args.elf.z_flags.stack_size,
+        execstack: args.elf.layout.execstack,
+        build_id: args.elf.layout.build_id.as_ref(),
+        package_metadata: args.elf.layout.package_metadata.as_deref(),
+        no_section_headers: args.elf.layout.no_section_headers,
+        magic: args.elf.layout.magic,
+        rosegment: args.elf.layout.rosegment,
+        spare_program_headers: args.elf.layout.spare_program_headers,
+        memtag_mode: args.elf.optimization.memtag_mode,
+        memtag_heap: args.elf.optimization.memtag_heap,
+        memtag_stack: args.elf.optimization.memtag_stack,
+        execute_only: args.elf.optimization.execute_only,
+        stack_size: args.elf.linking.z_flags.stack_size,
         shared: args.elf.output_kind.is_shared(),
-        incremental: args.elf.incremental && !args.elf.output_kind.is_relocatable(),
+        incremental: args.elf.linking.incremental && !args.elf.output_kind.is_relocatable(),
         relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args.common.image_base,
-        check_sections: args.elf.check_sections,
+        check_sections: args.elf.optimization.check_sections,
     };
     let sections = SectionOptions {
-        section_order: args.elf.section_order,
+        section_order: args.elf.layout.section_order,
         unique: args
             .elf
+            .layout
             .unique
             .as_deref()
             .map(bald_version_script::Pattern::parse),
-        call_graph_profile_sort: args.elf.call_graph_profile_sort,
-        call_graph_order: &args.elf.call_graph_order,
-        print_symbol_order: args.elf.print_symbol_order.as_deref(),
+        call_graph_profile_sort: args.elf.optimization.call_graph_profile_sort,
+        call_graph_order: &args.elf.optimization.call_graph_order,
+        print_symbol_order: args.elf.diagnostics.print_symbol_order.as_deref(),
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
-        compress_debug: if args.elf.output_kind.is_relocatable() || args.elf.incremental {
+        compress_debug: if args.elf.output_kind.is_relocatable() || args.elf.linking.incremental {
             DebugCompress::None
         } else {
-            args.elf.compress_debug
+            args.elf.layout.compress_debug
         },
-        compress_sections: if args.elf.output_kind.is_relocatable() || args.elf.incremental {
+        compress_sections: if args.elf.output_kind.is_relocatable() || args.elf.linking.incremental
+        {
             Vec::new()
         } else {
             args.elf
+                .layout
                 .compress_rules
                 .iter()
                 .map(|(glob, scheme)| (bald_version_script::Pattern::parse(glob), *scheme))
@@ -178,36 +182,37 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         strip_debug: args.common.strip_debug || args.common.strip_all,
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,
-        gc_sections: args.elf.gc_sections && !args.elf.output_kind.is_relocatable(),
-        unique_orphans: args.elf.unique_orphans,
-        emit_relocs: args.elf.emit_relocs,
-        eh_frame_hdr: args.elf.eh_frame_hdr,
+        gc_sections: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
+        unique_orphans: args.elf.optimization.unique_orphans,
+        emit_relocs: args.elf.optimization.emit_relocs,
+        eh_frame_hdr: args.elf.layout.eh_frame_hdr,
     };
     let dynamic = DynamicOptions {
-        interp: &args.elf.dynamic_linker,
-        android_relr_tags: args.elf.android_relr_tags,
-        dt_flags_1: args.elf.z_flags.dt_flags_1,
-        dt_flags: args.elf.z_flags.dt_flags,
-        relro: args.elf.relro,
-        now: args.elf.now,
-        pack_relative_relocs: args.elf.pack_relative_relocs,
-        hash_style: args.elf.hash_style,
+        interp: &args.elf.layout.dynamic_linker,
+        android_relr_tags: args.elf.optimization.android_relr_tags,
+        dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
+        dt_flags: args.elf.linking.z_flags.dt_flags,
+        relro: args.elf.layout.relro,
+        now: args.elf.layout.now,
+        pack_relative_relocs: args.elf.layout.pack_relative_relocs,
+        hash_style: args.elf.layout.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
         positional_input_order: !has_lto,
-        unresolved: args.elf.unresolved,
-        no_undefined: args.elf.no_undefined,
-        allow_shlib_undefined: args.elf.allow_shlib_undefined,
+        unresolved: args.elf.linking.unresolved,
+        no_undefined: args.elf.linking.no_undefined,
+        allow_shlib_undefined: args.elf.linking.allow_shlib_undefined,
         soname: args.common.soname.as_deref(),
-        export_dynamic: args.elf.export_dynamic,
+        export_dynamic: args.elf.linking.export_dynamic,
         rpath,
         // The tags carry a colon-separated list, which is how the loader
         // reads several audit libraries out of one entry.
-        audit: (!args.elf.audit.is_empty()).then(|| args.elf.audit.join(":")),
-        depaudit: (!args.elf.depaudit.is_empty()).then(|| args.elf.depaudit.join(":")),
-        filter: &args.elf.filter,
-        auxiliary: &args.elf.auxiliary,
-        spare_dynamic_tags: args.elf.spare_dynamic_tags,
+        audit: (!args.elf.dynamic.audit.is_empty()).then(|| args.elf.dynamic.audit.join(":")),
+        depaudit: (!args.elf.dynamic.depaudit.is_empty())
+            .then(|| args.elf.dynamic.depaudit.join(":")),
+        filter: &args.elf.dynamic.filter,
+        auxiliary: &args.elf.dynamic.auxiliary,
+        spare_dynamic_tags: args.elf.linking.spare_dynamic_tags,
         output_basename: args
             .common
             .output
@@ -215,27 +220,27 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .and_then(|n| n.to_str())
             .unwrap_or("a.out"),
         init: args.common.init.as_deref(),
-        fini: args.elf.fini.as_deref(),
+        fini: args.elf.linking.fini.as_deref(),
     };
     let symbols = SymbolOptions {
-        retain_symbols: args.elf.retain_symbols.as_deref(),
-        symbol_order: &args.elf.symbol_order,
-        warn_symbol_ordering: args.elf.warn_symbol_ordering,
-        gnu_unique: args.elf.gnu_unique,
-        version_script: args.elf.version_script.as_ref(),
-        dynamic_list: args.elf.dynamic_list.as_ref(),
-        dynamic_list_symbolic: args.elf.dynamic_list_symbolic,
-        dynamic_data: args.elf.dynamic_data,
-        no_undefined_version: args.elf.no_undefined_version,
-        bsymbolic: args.elf.bsymbolic,
+        retain_symbols: args.elf.linking.retain_symbols.as_deref(),
+        symbol_order: &args.elf.layout.symbol_order,
+        warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,
+        gnu_unique: args.elf.linking.gnu_unique,
+        version_script: args.elf.dynamic.version_script.as_ref(),
+        dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+        dynamic_list_symbolic: args.elf.dynamic.dynamic_list_symbolic,
+        dynamic_data: args.elf.dynamic.dynamic_data,
+        no_undefined_version: args.elf.dynamic.no_undefined_version,
+        bsymbolic: args.elf.dynamic.bsymbolic,
         excluded_lto_symbols,
-        exclude_libs: &args.elf.exclude_libs,
+        exclude_libs: &args.elf.dynamic.exclude_libs,
     };
     let script = ScriptOptions {
-        orphan_handling: args.elf.orphan_handling,
-        section_start: &args.elf.section_start,
-        sections: args.elf.script_sections.as_deref(),
-        force_common: args.elf.force_common,
+        orphan_handling: args.elf.linking.orphan_handling,
+        section_start: &args.elf.layout.section_start,
+        sections: args.elf.script.script_sections.as_deref(),
+        force_common: args.elf.linking.force_common,
     };
     let opts = Options {
         target,
