@@ -144,11 +144,10 @@ its IAT slot.
   **1.54×**, but the mold self-link is a **loss** — wild 1.23× (1.36×
   with `-ffunction-sections`). bald still does ~27% less work there
   (it wins single-threaded) and loses on parallel scaling: it saturates
-  around 3× where wild reaches 6.25×. Round 99 in BENCHMARKS.md has the
-  diagnosis, what closed the gap from 1.6× to 1.23×, and what is left.
-  mold, lld, gold and bfd trail further on every host measured
-  (BENCHMARKS.md has the full history, methodology, and the
-  harness-trap ledger that keeps these numbers honest). In the edit-compile-link loop bald is in a
+  around 3× where wild reaches 6.25×. The diagnosis is retained in the
+  historical benchmark log; [BENCHMARKS.md](BENCHMARKS.md) contains the current
+  measurement contract, published results, and Git recovery instructions.
+  mold, lld, gold and bfd trail further on every host measured. In the edit-compile-link loop bald is in a
   different class: a cached repeat of the mold link is **2.8 ms** vs
   a ~60 ms wild relink (~21×), and one-object edits patch in place
   in ~3-12 ms (see incremental relinking below). Release builds use the committed PGO profile

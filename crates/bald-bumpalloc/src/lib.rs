@@ -4,8 +4,8 @@
 //! glibc malloc's bookkeeping — arena locks, size bins, chunk
 //! consolidation, free-list surgery — measured ~18% of the instruction
 //! count of a small static link, almost all of it per-call overhead on
-//! small allocations. Two earlier designs recorded in BENCHMARKS.md:
-//! a pure bump allocator (no free) won on instructions but lost the win
+//! small allocations. An earlier pure bump allocator (no free) won on
+//! instructions but lost the win
 //! to cold pages — never reusing memory marches linearly through the
 //! address space, so every allocation misses cache while glibc's
 //! recycled chunks stay hot. This design keeps both properties:
@@ -30,8 +30,8 @@
 //! `dealloc`/`realloc` route by address range. If the region reservation
 //! fails, everything falls back to the system allocator. To benchmark
 //! against the system allocator, comment out the `#[global_allocator]`
-//! attribute in main.rs — the A/B that settled this design is recorded
-//! in BENCHMARKS.md round 46.
+//! attribute in main.rs. The design was settled by an end-to-end A/B, not the
+//! allocator's instruction count alone.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, UnsafeCell};

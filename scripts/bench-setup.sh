@@ -6,8 +6,8 @@
 #
 #   W1   $BENCH/w1        2000 synthetic C objects (many-objects regime)
 #   MID  $BENCH/mid{9,61,201} same shape at small/mid sizes (pool-width
-#                        regime: the optimal worker count turns between 61
-#                        and 201 inputs — see BENCHMARKS.md round 132-133)
+#                        regime: the measured optimum turns between 61
+#                        and 201 inputs)
 #   musl $BENCH/musl      one object + musl libc.a  (archive regime)
 #   W5   $BENCH/cpp-dbg   300 C++ -g TUs, long mangled names
 #   W7   $BENCH/fs        same TUs, -ffunction-sections -fdata-sections

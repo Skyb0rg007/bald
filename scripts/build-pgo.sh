@@ -1,7 +1,7 @@
 #!/bin/sh
-# Release build with the committed PGO profile (see BENCHMARKS.md round 52:
-# -13% instructions on small static links, -1.6% on the mold self-link,
-# wall-clock minimums improved on every workload at 1 and 4 threads).
+# Release build with the committed PGO profile. Its acceptance measurements
+# reduced instructions on both small static links and the mold self-link and
+# improved wall-clock minimums at one and four threads.
 # A profile is valid only for the source and toolchain recorded beside it.
 # Refuse stale counters: LLVM's partial fallback has caused double-digit
 # instruction regressions after otherwise small control-flow changes.

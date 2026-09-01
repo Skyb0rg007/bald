@@ -1,10 +1,8 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Mach-O link benchmark for macOS: bald vs ld64.lld vs Apple ld (ld-prime).
 
-BENCHMARKS.md has carried the note "a Mach-O benchmark is worth adding once a
-comparable macOS toolchain is available here" since the ELF standings were
-first written. This is that benchmark. It deliberately repeats the rules the
-ELF rounds paid for:
+This benchmark applies the same direct-execution, output-validation, and
+order-balancing rules as the canonical ELF scorecard:
 
   * exec each linker DIRECTLY. A bash `run-with` wrapper adds a fixed ~4.5 ms
     to every sample, which pulls every ratio toward 1 (round 114).

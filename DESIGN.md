@@ -4,7 +4,8 @@ Goal: the world's fastest linker. Correctness is non-negotiable; speed is the
 product. This document starts with the architecture that exists today, then
 keeps the implementation history that explains why less-obvious linker
 features and performance choices exist. `README.md` is the concise status and
-user-facing feature summary; `BENCHMARKS.md` is the measurement record.
+user-facing feature summary; `BENCHMARKS.md` is the current measurement
+contract and published-results summary.
 
 ## Where the time goes
 
@@ -1425,5 +1426,6 @@ bounded current limitations are listed above.
 `scripts/bench.sh` is the small synthetic entry point. The benchmark tooling
 also covers captured applications, real linker corpora, cold and warm links,
 thread scaling, instruction counts, and interleaved A/B runs. Current results,
-methodology, and the harness-trap ledger live in `BENCHMARKS.md`; keeping the
-numbers there avoids turning this design record into a second stale scorecard.
+methodology, and published results live in `BENCHMARKS.md`; its Git recovery
+instructions lead to the full historical experiment log. Keeping the numbers
+there avoids turning this design record into a second stale scorecard.
