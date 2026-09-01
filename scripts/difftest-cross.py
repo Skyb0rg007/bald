@@ -113,8 +113,14 @@ def target_available(t):
     return True
 
 
-def linkers(stage):
-    return (("bald", [f"-B{stage}"]), ("ref", ["-fuse-ld=bfd"]))
+def linkers(t, stage):
+    bald_flags = [f"-B{stage}"]
+    if t.name == "aarch64":
+        # Ubuntu's AArch64 GCC enables this rewrite in its built-in specs.
+        # Keep the generic differential suite from requesting a linker pass
+        # that Bald deliberately does not implement.
+        bald_flags.insert(0, "-mno-fix-cortex-a53-843419")
+    return (("bald", bald_flags), ("ref", ["-fuse-ld=bfd"]))
 
 
 def header(path):
@@ -223,7 +229,7 @@ def relocatable_roundtrip(t, d, stage):
         )
 
     input_flags = elf_flags(start)
-    for producer, producer_picker in linkers(stage):
+    for producer, producer_picker in linkers(t, stage):
         partial = os.path.join(d, f"partial.{producer}.o")
         native.link_output(
             d,
@@ -244,7 +250,7 @@ def relocatable_roundtrip(t, d, stage):
                 f"{t.name}/{producer}: partial link lost STO_AARCH64_VARIANT_PCS"
             )
 
-        for consumer, consumer_picker in linkers(stage):
+        for consumer, consumer_picker in linkers(t, stage):
             exe = os.path.join(d, f"partial.{producer}-final.{consumer}")
             native.link_output(
                 d,
@@ -268,7 +274,7 @@ def relocatable_roundtrip(t, d, stage):
                 ".section .note.GNU-stack,\"\",@progbits\n",
                 flags=("-march=" + march, "-mabi=lp64" + ("f" if abi == "single" else "")),
             )
-            for linker, picker in linkers(stage):
+            for linker, picker in linkers(t, stage):
                 out = os.path.join(d, f"incompatible-{abi}.{linker}.o")
                 result = subprocess.run(
                     [t.cc, "-nostdlib", "-r", "-o", out, incompatible, start, *picker],
@@ -297,7 +303,7 @@ def static_relocations(t, d, stage):
             raise native.SemanticFailure("riscv64 static fixture lacks CALL_PLT+RELAX")
 
     outputs = {}
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         exe = os.path.join(d, f"static.{linker}")
         native.link_output(
             d,
@@ -342,7 +348,7 @@ def dynamic_imports(t, d, stage):
     )
     signatures = {}
     names = {"feature_fn", "feature_data", "feature_tls"}
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         outdir = os.path.join(d, linker)
         os.makedirs(outdir)
         so = os.path.join(outdir, "libfeatures.so")
@@ -406,7 +412,7 @@ def lazy_interposition(t, d, stage):
     native.link_output(d, t.cc, pre_so, [preload], ["-fuse-ld=bfd"], ("-shared",))
 
     signatures = {}
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         outdir = os.path.join(d, linker)
         os.makedirs(outdir)
         so = os.path.join(outdir, "libinterpose.so")
@@ -456,7 +462,7 @@ def ifunc_irelative(t, d, stage):
         "int main(void){int v=chosen(5)+fp(6);printf(\"ifunc=%d\\n\",v);return v==211?0:1;}\n",
         flags=("-O2", "-fPIE"),
     )
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         exe = os.path.join(d, f"ifunc.{linker}")
         native.link_output(d, t.cc, exe, [definition, use], picker, ("-pie",))
         t.execute(exe, "ifunc=211\n")
@@ -494,7 +500,7 @@ def dso_ifunc_import(t, d, stage):
             )
         return matches.pop()
 
-    for producer, producer_picker in linkers(stage):
+    for producer, producer_picker in linkers(t, stage):
         outdir = os.path.join(d, producer)
         os.makedirs(outdir)
         so = os.path.join(outdir, "libremote.so")
@@ -511,7 +517,7 @@ def dso_ifunc_import(t, d, stage):
                 f"{t.name}/{producer}: provider did not publish a GNU IFUNC"
             )
 
-        for consumer, consumer_picker in linkers(stage):
+        for consumer, consumer_picker in linkers(t, stage):
             exe = os.path.join(outdir, f"dso-ifunc.{consumer}")
             native.link_output(
                 d,
@@ -551,7 +557,7 @@ def cxx_exceptions(t, d, stage):
         cxx=True,
         flags=("-O2",),
     )
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         outdir = os.path.join(d, linker)
         os.makedirs(outdir)
         so = os.path.join(outdir, "libthrow.so")
@@ -592,7 +598,7 @@ def dso_machine(t, d, stage):
     )
 
     # With no regular object, the first DSO still selects the output machine.
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         out = os.path.join(d, f"dso-only.{linker}.so")
         native.link_output(d, t.cc, out, [target_so], picker, ("-shared", "-nostdlib"))
         assert_machine(t, out, "DYN")
@@ -641,7 +647,7 @@ def dso_machine(t, d, stage):
         image[60:62] = b"\0\0"
         f.seek(0)
         f.write(image)
-    for linker, picker in linkers(stage):
+    for linker, picker in linkers(t, stage):
         out = os.path.join(d, f"extended-shnum.{linker}")
         native.link_output(
             d,
@@ -697,7 +703,7 @@ def dso_machine(t, d, stage):
         incompatible.append(("soft-float", soft_so))
 
     for reason, incompatible_so in incompatible:
-        for linker, picker in linkers(stage):
+        for linker, picker in linkers(t, stage):
             out = os.path.join(d, f"incompatible-{reason}.{linker}")
             result = subprocess.run(
                 [
