@@ -209,14 +209,31 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: LLVM tools
+      - name: Install LLVM-MinGW
+        # The gnullvm Rust host expects the target-prefixed clang driver and
+        # MinGW CRT. Match the LLVM-MinGW release pinned by rustup's own CI.
         shell: pwsh
         run: |
-          $llvm = "C:\Program Files\LLVM\bin"
-          if (-not (Test-Path $llvm)) {
-            throw "hosted LLVM installation not found at $llvm"
+          $version = "20260616"
+          $archive = "llvm-mingw-$version-ucrt-x86_64.zip"
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$version/$archive"
+          $destination = Join-Path $env:RUNNER_TEMP $archive
+          $install = Join-Path $env:RUNNER_TEMP "llvm-mingw-$version-ucrt-x86_64"
+
+          & aria2c --max-connection-per-server=8 --split=8 `
+            --dir="$env:RUNNER_TEMP" --out="$archive" "$url"
+          if ($LASTEXITCODE -ne 0) {
+            throw "failed to download LLVM-MinGW $version"
           }
-          Add-Content -Path $env:GITHUB_PATH -Value $llvm
+          & 7z x "$destination" "-o$env:RUNNER_TEMP" -y
+          if ($LASTEXITCODE -ne 0) {
+            throw "failed to extract LLVM-MinGW $version"
+          }
+          $bin = Join-Path $install "bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          $env:PATH = "$bin;$env:PATH"
+          Get-Command x86_64-w64-mingw32-clang -ErrorAction Stop
+          x86_64-w64-mingw32-clang --version | Select-Object -First 1
       - name: Install GNU/LLVM Rust host
         run: rustup toolchain install 1.97.1-x86_64-pc-windows-gnullvm --profile minimal
       - name: Real gnullvm standard-library link
