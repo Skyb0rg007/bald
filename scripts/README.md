@@ -48,3 +48,19 @@ New scripts should join an existing prefix family, reuse the shared helpers,
 and be added to the table above only if they are a human-facing entry point.
 Use `printf '%s\n' scripts/* | sed 's#scripts/##' | sort` for the exhaustive
 machine-readable list.
+
+## CI tiers
+
+Pull requests and pushes run deterministic validation on Linux, macOS, and
+Windows. Cross-architecture, musl, i386, and Windows gnullvm jobs install their
+toolchains explicitly and fail if one of their assigned tests skip-passes. The
+coverage-guided targets under `fuzz/` are compiled here, but not run.
+
+The `Deep validation` workflow runs nightly. It gives each subprocess or
+semantic fuzzer a 20-second budget, runs differential sweeps and soaks on
+Linux, and exercises the native Mach-O differential and semantic campaigns on
+macOS. The separate `Coverage-guided fuzzing` workflow runs cargo-fuzz weekly
+in two shards, with 60 seconds per target and crash artifacts retained for 14
+days. A second wall-clock limit also covers corpus startup. Both scheduled
+workflows can be started manually; the cargo-fuzz budget is configurable for
+a manual run.

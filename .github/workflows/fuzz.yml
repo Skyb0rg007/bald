@@ -1,0 +1,65 @@
+name: Coverage-guided fuzzing
+
+on:
+  schedule:
+    - cron: "43 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds to run each fuzz target
+        required: false
+        type: number
+        default: 60
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-guided-fuzzing
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: object-inputs
+            targets: parse_object scan_member parse_archive shared_object cache_decoders
+          - shard: formats-and-cli
+            targets: macho_input coff_input arguments response_file linker_script
+    env:
+      FUZZ_SECONDS: ${{ inputs.seconds || 60 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - name: Run bounded fuzz targets
+        run: |
+          # libFuzzer's max_total_time starts after corpus initialization.
+          # Keep a second, hard wall-clock bound so a pathological seed cannot
+          # hold a runner indefinitely before that timer becomes effective.
+          # Function-name reporting is disabled because it invokes a separate
+          # symbolizer and does not add coverage or crash information.
+          wall_seconds=$((FUZZ_SECONDS + 120))
+          for target in ${{ matrix.targets }}
+          do
+            echo "== $target (${FUZZ_SECONDS}s) =="
+            timeout --signal=INT --kill-after=15s "${wall_seconds}s" \
+              cargo +nightly fuzz run "$target" --target x86_64-unknown-linux-gnu -- \
+                -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=4096 \
+                -print_funcs=0
+          done
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.shard }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 14

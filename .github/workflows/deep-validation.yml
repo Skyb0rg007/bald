@@ -1,0 +1,58 @@
+name: Deep validation
+
+on:
+  schedule:
+    # Scheduled workflows run from the default branch. Avoid the busy top of
+    # the hour, when GitHub warns that cron jobs are more likely to be delayed.
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-validation
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install validation toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang lld llvm mingw-w64 wine musl-tools \
+            g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
+      - name: Full differential and semantic campaign
+        env:
+          FUZZ_SECS: 20
+        run: scripts/test-all.sh --full
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: LLVM tools
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: Build release linker
+        run: cargo build --release --locked -p bald
+      - name: Mach-O differential campaign
+        run: |
+          uv run --managed-python --script scripts/difftest-macho.py 30
+          uv run --managed-python --script scripts/difftest-macho-icf.py 30
+      - name: Mach-O semantic fuzzers
+        run: |
+          uv run --managed-python --script scripts/fuzz-macho.py 60
+          uv run --managed-python --script scripts/fuzz-macho-semantic.py 60

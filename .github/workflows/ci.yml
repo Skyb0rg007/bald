@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -23,10 +23,101 @@ jobs:
         run: uv python install
       - name: Toolchain
         run: rustup show active-toolchain
+      - name: Format
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+          cargo fmt --manifest-path third-party/rayon-core/Cargo.toml -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Excluded package gates
+        run: |
+          cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path third-party/rayon-core/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path third-party/rayon-core/Cargo.toml --locked
       - name: Validation suite
         run: scripts/test-all.sh
+
+  linux-cross:
+    # Cross compilers and QEMU turn the AArch64/RISC-V integration tests from
+    # green skip-passes into real links and executions. Keep this separate
+    # from the multilib job because Ubuntu's cross-GCC and multilib packages
+    # conflict with one another.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross and PE toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang lld llvm mingw-w64 wine \
+            g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
+      - name: Toolchain preflight
+        run: |
+          for tool in \
+            clang llvm-readobj llvm-objdump llvm-nm llvm-dlltool lld-link \
+            x86_64-w64-mingw32-dlltool aarch64-linux-gnu-g++ \
+            riscv64-linux-gnu-g++ qemu-aarch64-static qemu-riscv64-static wine
+          do
+            command -v "$tool"
+          done
+          rustup target add aarch64-unknown-linux-gnu
+      - name: Cross-architecture and PE integration tests
+        run: |
+          set -o pipefail
+          cargo test --profile ci-test --locked -p bald \
+            --test aarch64 \
+            --test aarch64_features \
+            --test aarch64_runtime \
+            --test aarch64_tls_ifunc \
+            --test aarch64_veneers \
+            --test riscv64 \
+            --test elf_cross_arch \
+            --test pe_arm64 \
+            --test pe_imports \
+            -- --nocapture 2>&1 | tee cross-tests.log
+          if grep -q "skipping:" cross-tests.log; then
+            echo "A required cross-platform test skip-passed" >&2
+            grep "skipping:" cross-tests.log >&2
+            exit 1
+          fi
+      - name: ARMv8 SHA-256 implementation
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64-static -L /usr/aarch64-linux-gnu
+          QEMU_CPU: max
+        run: cargo test --locked -p bald-sha256 --target aarch64-unknown-linux-gnu
+
+  linux-compat:
+    # The hosted image does not promise either musl or 32-bit glibc. Install
+    # both explicitly and reject skips in the tests assigned to this lane.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compatibility toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            musl-tools gcc-multilib g++-multilib libc6-dev-i386
+      - name: Toolchain preflight
+        run: |
+          command -v musl-gcc
+          printf 'int main(void) { return 0; }\n' | cc -m32 -x c - -o /tmp/bald-ci-i386
+          /tmp/bald-ci-i386
+      - name: musl and i386 integration tests
+        run: |
+          set -o pipefail
+          cargo test --profile ci-test --locked -p bald \
+            --test i386 \
+            --test elf_static_runtime \
+            -- --nocapture 2>&1 | tee compat-tests.log
+          if grep -q "skipping:" compat-tests.log; then
+            echo "A required compatibility test skip-passed" >&2
+            grep "skipping:" compat-tests.log >&2
+            exit 1
+          fi
 
   macos:
     # The unsuffixed macos-15 GitHub runner is Apple silicon. Pinning the OS
@@ -110,3 +201,27 @@ jobs:
           --test pe_options_debug
           --test pe_runtime
           -- --nocapture
+
+  windows-gnullvm:
+    # MSVC rustc speaks link.exe syntax. This host toolchain exercises the
+    # GNU-style command line used when Bald links a real Rust std application.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: LLVM tools
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path $llvm)) {
+            throw "hosted LLVM installation not found at $llvm"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $llvm
+      - name: Install GNU/LLVM Rust host
+        run: rustup toolchain install 1.97.1-x86_64-pc-windows-gnullvm --profile minimal
+      - name: Real gnullvm standard-library link
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.1-x86_64-pc-windows-gnullvm
+        run: |
+          rustc --version --verbose
+          cargo test --profile ci-test --locked -p bald --test pe_runtime rust_gnullvm_standard_library_program_links_and_runs -- --exact --nocapture
