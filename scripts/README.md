@@ -19,7 +19,7 @@ are the catalog.
 | Build the release linker | `scripts/build-pgo.sh` | Build with the committed, host/source/toolchain-keyed PGO profile when that host has one. Linux retains the legacy unsuffixed profile; other hosts use target-suffixed profiles. |
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
-| Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers. |
+| Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
 

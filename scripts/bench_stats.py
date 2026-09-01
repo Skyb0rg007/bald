@@ -1,9 +1,9 @@
-"""Shared paired statistics for benchmark harnesses.
+"""Shared paired statistics and balanced orders for benchmark harnesses.
 
-The comparison unit is one adjacent, order-balanced A/B pair.  Ratios are
-combined in log space so swapping the arms produces the exact reciprocal.
-Bootstrap intervals resample whole pairs and therefore retain the covariance
-created by host drift or interference within a pair.
+The comparison unit is one order-balanced round. Ratios are combined in log
+space so swapping two arms produces the exact reciprocal. Bootstrap intervals
+resample whole rounds and therefore retain the covariance created by host
+drift or interference within a round.
 """
 
 from __future__ import annotations
@@ -32,6 +32,50 @@ def balanced_pair_orders(rounds: int, key: str) -> list[str]:
     orders = ["AB", "BA"] * (rounds // 2)
     if rounds % 2:
         orders.append(extra)
+    rng.shuffle(orders)
+    return orders
+
+
+def balanced_arm_orders(
+    arms: Sequence[str], rounds: int, key: str
+) -> list[tuple[str, ...]]:
+    """Return seeded cyclic/reverse orders for a multi-arm comparison.
+
+    Each complete block contains every cyclic rotation in both directions.
+    That balances position and pairwise before/after order without factorial
+    growth. Partial blocks consume consecutive rotations from one direction
+    before the other; a complete ``len(arms)``-round half-block still places
+    every arm in every position exactly once.
+    """
+    if rounds < 1:
+        raise ValueError("arm schedule requires at least one round")
+    if len(arms) < 2 or len(set(arms)) != len(arms):
+        raise ValueError("arm schedule requires at least two distinct arms")
+
+    names = tuple(arms)
+    forward = [names[offset:] + names[:offset] for offset in range(len(names))]
+    reverse_names = tuple(reversed(names))
+    reverse = [
+        reverse_names[offset:] + reverse_names[:offset]
+        for offset in range(len(reverse_names))
+    ]
+    block = forward + reverse
+    rng = random.Random(_seed(f"arm-order:{key}"))
+    orders = block * (rounds // len(block))
+    remainder = rounds % len(block)
+    if remainder:
+        halves = (forward, reverse)
+        first = rng.randrange(2)
+        start = rng.randrange(len(names))
+        for half_index in (first, 1 - first):
+            take = min(remainder, len(names))
+            orders.extend(
+                halves[half_index][(start + offset) % len(names)]
+                for offset in range(take)
+            )
+            remainder -= take
+            if not remainder:
+                break
     rng.shuffle(orders)
     return orders
 

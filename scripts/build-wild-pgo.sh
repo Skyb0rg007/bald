@@ -24,7 +24,7 @@ RAW=$PGO_ROOT/raw
 # Bald does not; inherited MAKEFLAGS would train a different worker policy.
 for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
     case "$name" in
-        BALD_*|WILD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*|CARGO_BUILD_*|CARGO_PROFILE_*)
+        BALD_*|WILD_*|RELD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*|CARGO_BUILD_*|CARGO_PROFILE_*)
             unset "$name"
             ;;
     esac

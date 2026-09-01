@@ -564,6 +564,8 @@ def validate_linkers(scorecard) -> None:
             raise SystemExit(f"{name} binary is newer than its PGO stamp")
     if not scorecard.WILD_PGO_TRAINING_STAMP.is_file():
         raise SystemExit("Wild PGO corpus/source training stamp is missing")
+    if not scorecard.RELD.is_file():
+        raise SystemExit("Reld release binary is missing")
 
 
 def corpus_size(workload: dict) -> int:
@@ -653,10 +655,10 @@ def main() -> int:
     host_controls_start = scorecard.host_controls()
     runner = scorecard.Runner()
     rows = []
-    print(f"\n== linker-heavy showcase ({args.rounds} paired rounds) ==")
+    print(f"\n== linker-heavy showcase ({args.rounds} balanced rounds) ==")
     print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
-    print("workload          bald med/min   wild med/min   W/B speedup 95% CI  "
-          " CPU ms B/W     memory MiB B/W out MiB B/W")
+    print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
+          " CPU ms B/R     memory MiB B/R out MiB B/R")
     for wl in scorecard_workloads:
         row = scorecard.benchmark_cell(runner, wl, args.rounds, None, "default")
         rows.append(row)
@@ -666,7 +668,7 @@ def main() -> int:
 
     report = {
         "schema": "bald.linker-heavy-showcase",
-        "version": 2,
+        "version": 3,
         "provenance": {
             "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": platform.node(),
@@ -684,12 +686,16 @@ def main() -> int:
             "wild_source_sha256": preparation["wild_source_sha256"],
             "wild_sha256": scorecard.sha256(scorecard.WILD),
             "wild_pgo_sha256": scorecard.sha256(scorecard.WILD_PGO_PROFILE),
+            "reld_git": scorecard.git_identity(scorecard.RELD_REPO),
+            "reld_source_sha256": preparation["reld_source_sha256"],
+            "reld_sha256": scorecard.sha256(scorecard.RELD),
+            "reld_engine": "native reld forced with --engine=reld",
             "corpus": str(args.corpus),
             "corpus_fingerprints": corpus_fingerprints(workloads),
             "resolved_input_manifests": resolved_manifests,
             "manifest": manifest,
             "protocol": ("precompiled non-LTO inputs; direct linker exec; fresh outputs; "
-                         "BALD_CACHE=0; warm inputs; balanced seeded paired rounds; "
+                         "BALD_CACHE=0; warm inputs; balanced seeded arm rounds; "
                          "outputs executed; resolved inputs revalidated after measurement; "
                          f"estimand={scorecard.bench_stats.ESTIMAND}"),
         },

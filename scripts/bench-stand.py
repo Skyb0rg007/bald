@@ -23,6 +23,7 @@ BALD = os.environ.get("BALD", os.path.join(os.path.dirname(os.path.dirname(os.pa
 WILD = os.environ.get(
     "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
 )
+RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
 MOLD = f"{MOLDB}/mold"
 OUTD = os.environ.get("OUTD", "/dev/shm/bstand")
 MUSL = "/usr/lib/x86_64-linux-musl"
@@ -51,7 +52,12 @@ WORKLOADS = {
     "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, ("version",)),
 }
 
-LINKERS = {"bald": [BALD], "wild": [WILD], "mold": [MOLD]}
+LINKERS = {
+    "bald": [BALD],
+    "wild": [WILD],
+    "reld": [RELD, "--engine=reld"],
+    "mold": [MOLD],
+}
 
 # W9: a real Rust link (ripgrep), captured with wild's WILD_SAVE_BASE and
 # replayed through each linker. Rust links look nothing like the synthetic
@@ -125,7 +131,7 @@ def stats(v):
 def main():
     wls = sys.argv[1].split(",") if len(sys.argv) > 1 else ["musl", "w1", "w5", "w6", "w8", "w10", "rg"]
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 15
-    linkers = sys.argv[3].split(",") if len(sys.argv) > 3 else ["bald", "wild", "mold"]
+    linkers = sys.argv[3].split(",") if len(sys.argv) > 3 else list(LINKERS)
 
     for wl in wls:
         res = {l: [] for l in linkers}

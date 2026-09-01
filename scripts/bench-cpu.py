@@ -5,7 +5,7 @@ Wall clock says who finishes first; it cannot say whether the loser is doing
 more work or the same work with less parallelism. Those need opposite fixes,
 so the distinction decides where to look.
 
-`/usr/bin/time` cannot answer it here: bald, wild and mold all fork a child to
+`/usr/bin/time` cannot answer it here: bald, wild, reld and mold all fork a child to
 carry the teardown (munmap of the arenas and the output mapping) off the
 critical path, and getrusage only accounts for children that were waited for.
 Measured that way wild reports 0.00s of CPU for a 25 ms link.
@@ -20,7 +20,7 @@ numerator and denominator cover the same interval.
 Usage: bench-cpu.py <workload>[,<workload>...] [runs] [arm[,arm...]]
 
 An arm is a linker name, optionally with a bald worker count: "bald",
-"bald@24", "wild", "mold". Default arms are bald,wild,mold.
+"bald@24", "wild", "reld", "mold". Default arms are bald,wild,reld,mold.
 
 By default this includes Bald's asynchronous cache construction because the
 question is total machine cost. Set BALD_CACHE=0 when comparing cold-link work
@@ -42,10 +42,16 @@ BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
 WILD = os.environ.get(
     "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
 )
+RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
 MOLD = f"{MOLDB}/mold"
 MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bcpu"
-LINKERS = {"bald": [BALD], "wild": [WILD], "mold": [MOLD]}
+LINKERS = {
+    "bald": [BALD],
+    "wild": [WILD],
+    "reld": [RELD, "--engine=reld"],
+    "mold": [MOLD],
+}
 
 
 objs = bench_env.matching_files
@@ -172,8 +178,9 @@ def run_one(cg, linker, wl, tag):
     base, _, threads = linker.partition("@")
     cmd = list(LINKERS[base])
     if threads:
-        # wild spells it --thread-count; mold takes no such flag.
-        cmd.append(f"--thread-count={threads}" if base == "wild" else f"--threads={threads}")
+        # Wild spells it --thread-count; Bald and Reld accept --threads.
+        option = "thread-count" if base == "wild" else "threads"
+        cmd.append(f"--{option}={threads}")
     if needs_entry and base != "bald":
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]

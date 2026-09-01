@@ -16,7 +16,7 @@ run_bald() {
     cache_value=${BALD_CACHE-}
     for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
         case "$name" in
-            BALD_*|WILD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*)
+            BALD_*|WILD_*|RELD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*)
                 unset "$name"
                 ;;
         esac

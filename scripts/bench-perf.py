@@ -8,7 +8,7 @@ exactly that). Only the PMU can say whether a cycle retired or stalled.
 
 Two things make this harder than `perf stat -- linker`:
 
-1. **The fork.** bald, wild and mold all fork a child to carry teardown off the
+1. **The fork.** bald, wild, reld and mold all fork a child to carry teardown off the
    critical path, and `perf stat` stops counting when the process it launched
    exits. So the link runs in a cgroup and perf is pointed at the cgroup
    (`-a -G`), which counts every descendant for as long as they live. The
@@ -41,10 +41,16 @@ BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
 WILD = os.environ.get(
     "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
 )
+RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
 MOLD = f"{MOLDB}/mold"
 MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bperf"
-LINKERS = {"bald": [BALD], "wild": [WILD], "mold": [MOLD]}
+LINKERS = {
+    "bald": [BALD],
+    "wild": [WILD],
+    "reld": [RELD, "--engine=reld"],
+    "mold": [MOLD],
+}
 
 PERF = os.environ.get("PERF") or next(
     (p for p in (
@@ -165,7 +171,8 @@ def run_one(cg, cgrel, linker, wl, tag, events):
     base, _, threads = linker.partition("@")
     cmd = list(LINKERS[base])
     if threads:
-        cmd.append(f"--thread-count={threads}" if base == "wild" else f"--threads={threads}")
+        option = "thread-count" if base == "wild" else "threads"
+        cmd.append(f"--{option}={threads}")
     if needs_entry and base != "bald":
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]

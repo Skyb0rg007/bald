@@ -19,7 +19,9 @@ uv run --script scripts/bench-scorecard.py
 The command has no workload, linker, run-count, or thread-count options. A
 score is comparable only when the complete fixed matrix runs. The command
 rebuilds Bald from the measured source tree with its committed shipping PGO
-profile and trains Wild on the common full-link subset.
+profile, trains Wild on the common full-link subset, and builds Reld's locked
+release configuration. Reld is invoked with `--engine=reld`, so an unsupported
+request fails instead of silently turning its arm into an LLD measurement.
 
 ## Measurement contract
 
@@ -37,13 +39,15 @@ Canonical competitive measurements follow these rules:
   linker opens, including library-search results, scripts, plugins, and thin
   archive members. Rehash inputs after the suite and reject changed inputs.
 - Remove ambient linker, allocator, Rayon, compiler, and loader tuning from
-  both arms. Record host, toolchain, affinity, cgroup controls, source hashes,
-  binary hashes, PGO hashes, load, and the seeded AB/BA order.
+  all arms. Record host, toolchain, affinity, cgroup controls, source hashes,
+  binary hashes, PGO hashes, load, and the seeded arm order.
 - Execute every executable output. Load and call shared-library outputs.
   Structural-only verification must be stated explicitly.
-- Report `exp(median(log(B/A)))` over adjacent, order-balanced pairs and a
-  paired bootstrap 95% interval. Aggregate intervals describe run noise for
-  the fixed workload set, not uncertainty over all possible programs.
+- Report `exp(median(log(B/A)))` over order-balanced rounds and a paired
+  bootstrap 95% interval. Three-arm rounds use cyclic and reverse orders to
+  balance position and pairwise before/after order. Aggregate intervals
+  describe run noise for the fixed workload set, not uncertainty over all
+  possible programs.
 - Keep non-LTO, ThinLTO, full-LTO, and unknown-LTO populations separate. There
   is no latency aggregate across those strata.
 
@@ -67,6 +71,9 @@ Rerun the scorecard for a current source comparison.
 The latest fully audited fixed-matrix publication was collected on 2026-08-14
 after correcting launcher, process-tree, cache-isolation, PGO-training, and
 input-identity accounting. Bald's default policy won all 13 rows:
+
+That publication predates the Reld arm. Its Wild figures remain comparable,
+but no canonical Bald/Reld result has been published yet.
 
 | Population | Workloads | Equal-workload `Wild/Bald` geomean |
 |---|---:|---:|
@@ -152,7 +159,7 @@ The architecture and the rationale retained from these measurements live in
 
 ## Benchmark tools
 
-- `scripts/bench-scorecard.py`: canonical Bald/Wild fixed matrix.
+- `scripts/bench-scorecard.py`: canonical Bald/Wild/Reld fixed matrix.
 - `scripts/bench-captured-apps.py`: captured real-application links.
 - `scripts/bench-linker-showcase.py`: large non-LTO linker-heavy cases.
 - `scripts/bench-macho.py`: macOS cold-link comparison.

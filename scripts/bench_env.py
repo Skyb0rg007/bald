@@ -10,6 +10,7 @@ from collections.abc import Iterable
 SCRUB_PREFIXES = (
     "BALD_",
     "WILD_",
+    "RELD_",
     "RAYON_",
     "OMP_",
     "GOMP_",

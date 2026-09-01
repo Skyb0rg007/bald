@@ -41,7 +41,7 @@ EXPECTED=$((N & 255))
 
 controlled() {
     local prefix name
-    for prefix in BALD_ WILD_ RAYON_ OMP_ GOMP_ MALLOC_ MIMALLOC_ JEMALLOC_ \
+    for prefix in BALD_ WILD_ RELD_ RAYON_ OMP_ GOMP_ MALLOC_ MIMALLOC_ JEMALLOC_ \
         KMP_ MOLD_ DYLD_ Malloc; do
         while IFS= read -r name; do
             unset "$name"
@@ -89,6 +89,10 @@ bench bald out.bald "$ROOT/target/release/bald" -o out.bald ./*.o
 WILD=${WILD:-/home/user/reference/wild/target-bald-pgo/use/release/wild}
 if [ -x "$WILD" ]; then
     bench wild out.wild "$WILD" -o out.wild -e _start ./*.o
+fi
+RELD=${RELD:-/home/user/reference/reld/target/release/reld}
+if [ -x "$RELD" ]; then
+    bench reld out.reld "$RELD" --engine=reld -o out.reld -e _start ./*.o
 fi
 for ld in ld ld.gold ld.lld mold; do
     if command -v "$ld" >/dev/null; then

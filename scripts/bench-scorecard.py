@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Canonical Bald-versus-Wild performance scorecard.
+"""Canonical Bald-versus-Wild-versus-Reld performance scorecard.
 
 There are deliberately no workload, run-count, linker, or thread-count
 switches. A competitive result is only comparable when every invocation runs
@@ -10,13 +10,14 @@ the same matrix:
   and 1/25/100-percent archive extraction;
 * matched scaling: 1, 4, and all available CPUs on the representative large
   workloads;
-* edited relink: Bald's one-object incremental patch versus Wild's full relink.
+* edited relink: Bald's one-object incremental patch versus full Wild and Reld
+  relinks.
 
 Each sample gets a unique output and BALD_CACHE=0, so no full-link row can turn
-into a null relink. Seeded AB/BA order is balanced and recorded per cell. Every
-output is run (or loaded and called for the DSO). Caller latency stops at
-linker-parent exit; completion time and total cgroup CPU continue through
-descendant drain. Cgroup
+into a null relink. Seeded cyclic/reverse arm order is balanced and recorded
+per cell. Every output is run (or loaded and called for the DSO). Caller
+latency stops at linker-parent exit; completion time and total cgroup CPU
+continue through descendant drain. Cgroup
 memory peak is preferred when delegated, with explicitly labelled sampled
 aggregate RSS retained as a fallback. Untimed tracing content-addresses every
 regular file the linkers actually open, including resolved libraries, scripts,
@@ -60,6 +61,7 @@ REF = Path("/home/user/reference")
 BENCH = REF / "bench"
 MOLD_BUILD = REF / "mold" / "build"
 WILD_REPO = REF / "wild"
+RELD_REPO = Path(os.environ.get("BALD_RELD_REPO", str(REF / "reld")))
 BALD = ROOT / "target" / "release" / "bald"
 WILD_PGO_ROOT = Path(os.environ.get(
     "BALD_WILD_PGO_ROOT", str(WILD_REPO / "target-bald-pgo")))
@@ -67,6 +69,9 @@ WILD = WILD_PGO_ROOT / "use" / "release" / "wild"
 WILD_PGO_PROFILE = WILD_PGO_ROOT / "wild.profdata"
 WILD_PGO_STAMP = WILD_PGO_ROOT / "use.profile-sha256"
 WILD_PGO_TRAINING_STAMP = WILD_PGO_ROOT / "training-input.sha256"
+RELD_TARGET_ROOT = Path(os.environ.get(
+    "BALD_RELD_TARGET_ROOT", str(RELD_REPO / "target")))
+RELD = RELD_TARGET_ROOT / "release" / "reld"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
 PGO_PROFILE = ROOT / "pgo" / "bald.profdata"
@@ -75,7 +80,8 @@ RESULT_JSON = Path("/tmp/bald-scorecard.json")
 DEFAULT_ROUNDS = 15
 SCALING_ROUNDS = 9
 BOOTSTRAPS = 4000
-LINKERS = ("bald", "wild")
+LINKERS = ("bald", "wild", "reld")
+COMPETITORS = ("wild", "reld")
 LINKER_ENV_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
 
@@ -112,6 +118,10 @@ def workspace_rust_version(manifest: Path, toml_module=tomllib) -> str:
 
 def wild_toolchain() -> str:
     return workspace_rust_version(WILD_REPO / "Cargo.toml")
+
+
+def reld_toolchain() -> str:
+    return workspace_rust_version(RELD_REPO / "Cargo.toml")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -198,8 +208,12 @@ def sha256(path: Path) -> str:
 
 
 def prepare() -> dict[str, str]:
-    print("== preparing canonical corpus and PGO artifacts ==", flush=True)
+    print("== preparing canonical corpus and linker artifacts ==", flush=True)
     env = build_env()
+    if not (RELD_REPO / "Cargo.toml").is_file():
+        raise SystemExit(
+            f"scorecard: no Reld checkout at {RELD_REPO}; run scripts/setup.sh"
+        )
     bald_source_before = bench_manifest.source_tree_fingerprint(ROOT)
     run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
     run_checked([str(ROOT / "scripts" / "build-pgo.sh")], env=env)
@@ -253,9 +267,27 @@ def prepare() -> dict[str, str]:
         raise SystemExit("scorecard: Wild PGO stamp does not match the profile content")
     if WILD.stat().st_mtime_ns > WILD_PGO_STAMP.stat().st_mtime_ns:
         raise SystemExit("scorecard: Wild binary is newer than its PGO stamp")
+
+    reld_env = dict(env)
+    reld_env["CARGO_TARGET_DIR"] = str(RELD_TARGET_ROOT)
+    reld_source_before = bench_manifest.source_tree_fingerprint(
+        RELD_REPO, excluded_roots=(RELD_TARGET_ROOT,)
+    )
+    run_checked([
+        "rustup", "run", reld_toolchain(), "cargo", "build", "--locked",
+        "--release", "--package", "reld", "--bin", "reld",
+    ], cwd=RELD_REPO, env=reld_env)
+    reld_source_after = bench_manifest.source_tree_fingerprint(
+        RELD_REPO, excluded_roots=(RELD_TARGET_ROOT,)
+    )
+    if reld_source_before != reld_source_after:
+        raise SystemExit("scorecard: Reld source tree changed while its artifact was built")
+    if not RELD.is_file():
+        raise SystemExit("scorecard: Reld release binary is missing after build")
     return {
         "bald_source_sha256": bald_source_after,
         "wild_source_sha256": wild_source_after,
+        "reld_source_sha256": reld_source_after,
     }
 
 _FILE_DIGESTS: dict[Path, str] = {}
@@ -430,12 +462,19 @@ def rss_monitor(
 
 def command(linker: str, wl: Workload, out: Path, threads: int | None,
             *, no_fork: bool = False, incremental: bool = False) -> list[str]:
-    binary = BALD if linker == "bald" else WILD
+    binaries = {"bald": BALD, "wild": WILD, "reld": RELD}
+    binary = binaries[linker]
     cmd = [str(binary)]
+    if linker == "reld":
+        # Reld can route unsupported ELF requests to LLD. The scorecard is a
+        # comparison of its native forked-Wild engine, so fallback must never
+        # silently turn this arm into an LLD measurement.
+        cmd.append("--engine=reld")
     if no_fork:
         cmd.append("--no-fork")
     if threads is not None:
-        cmd.append(f"--threads={threads}" if linker == "bald" else f"--thread-count={threads}")
+        option = "thread-count" if linker == "wild" else "threads"
+        cmd.append(f"--{option}={threads}")
     if incremental and linker == "bald":
         cmd.append("--incremental")
     if wl.needs_entry and linker != "bald":
@@ -476,7 +515,7 @@ def verify_output(wl: Workload, out: Path) -> bool:
 
 
 def linker_env(incremental: bool) -> dict[str, str]:
-    """Controlled environment shared by both linkers and output verification."""
+    """Controlled environment shared by all linkers and output verification."""
     env = bench_env.controlled_environment()
     if not incremental:
         env["BALD_CACHE"] = "0"
@@ -829,11 +868,13 @@ class Runner:
         )
 
 
-def paired_speedup(bald: list[Sample], wild: list[Sample], key: str) -> tuple[float, float, float]:
-    """Geometric paired-median Wild/Bald with a paired bootstrap."""
+def paired_speedup(
+    bald: list[Sample], competitor: list[Sample], key: str
+) -> tuple[float, float, float]:
+    """Geometric paired-median competitor/Bald with a paired bootstrap."""
     return bench_stats.paired_ratio(
         [sample.wall_ms for sample in bald],
-        [sample.wall_ms for sample in wild],
+        [sample.wall_ms for sample in competitor],
         key,
         BOOTSTRAPS,
     )
@@ -885,64 +926,88 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
     for linker in LINKERS:
         runner.run(linker, wl, f"{label}-warm", threads)
     rows = {linker: [] for linker in LINKERS}
-    pair_orders = bench_stats.balanced_pair_orders(rounds, f"{wl.name}:{label}")
-    for i, pair_order in enumerate(pair_orders):
-        order = LINKERS if pair_order == "AB" else tuple(reversed(LINKERS))
+    arm_orders = bench_stats.balanced_arm_orders(LINKERS, rounds, f"{wl.name}:{label}")
+    for i, order in enumerate(arm_orders):
         for linker in order:
             rows[linker].append(runner.run(linker, wl, f"{label}-{i}", threads))
-    speedup, lo, hi = paired_speedup(rows["bald"], rows["wild"], f"{wl.name}:{label}")
-    return {
+    comparisons = {}
+    for competitor in COMPETITORS:
+        speedup, low, high = paired_speedup(
+            rows["bald"], rows[competitor], f"{wl.name}:{label}:{competitor}"
+        )
+        comparisons[competitor] = {
+            "speedup_over_bald": speedup,
+            "ci95": [low, high],
+            "estimand": bench_stats.ESTIMAND.replace(
+                "B_wall/A_wall", f"{competitor.title()}_wall/Bald_wall"
+            ),
+        }
+    result = {
         "workload": wl.name,
         "population": wl.population,
         "threads": threads,
         "rounds": rounds,
-        "pair_orders": pair_orders,
-        "bald": sample_summary(rows["bald"]),
-        "wild": sample_summary(rows["wild"]),
-        "speedup_wild_over_bald": speedup,
-        "speedup_ci95": [lo, hi],
-        "speedup_estimand": bench_stats.ESTIMAND.replace("B_wall/A_wall", "Wild_wall/Bald_wall"),
+        "arm_orders": [list(order) for order in arm_orders],
+        **{linker: sample_summary(rows[linker]) for linker in LINKERS},
+        "comparisons": comparisons,
     }
+    # Retain the version-3 Wild fields for existing report consumers.
+    result.update({
+        "speedup_wild_over_bald": comparisons["wild"]["speedup_over_bald"],
+        "speedup_ci95": comparisons["wild"]["ci95"],
+        "speedup_estimand": comparisons["wild"]["estimand"],
+    })
+    return result
 
 
 def print_cell(row: dict) -> None:
-    b, w = row["bald"], row["wild"]
-    lo, hi = row["speedup_ci95"]
-    b_memory = b["cgroup_memory_peak_median_mib"]
-    w_memory = w["cgroup_memory_peak_median_mib"]
-    if b_memory is None or w_memory is None:
-        b_memory = b["aggregate_rss_peak_median_mib"]
-        w_memory = w["aggregate_rss_peak_median_mib"]
-    print(f"{row['workload']:<17} {row['population']:<8} "
-          f"{b['wall_median_ms']:7.2f}/{b['wall_min_ms']:6.2f} "
-          f"{w['wall_median_ms']:7.2f}/{w['wall_min_ms']:6.2f} "
-          f"{row['speedup_wild_over_bald']:6.3f} [{lo:5.3f},{hi:5.3f}] "
-          f"{b['cpu_median_ms']:7.1f}/{w['cpu_median_ms']:7.1f} "
-          f"{b_memory:6.1f}/{w_memory:6.1f} "
-          f"{b['output_median_mib']:6.1f}/{w['output_median_mib']:6.1f}")
+    bald = row["bald"]
+    for competitor in COMPETITORS:
+        contender = row[competitor]
+        comparison = row["comparisons"][competitor]
+        low, high = comparison["ci95"]
+        bald_memory = bald["cgroup_memory_peak_median_mib"]
+        contender_memory = contender["cgroup_memory_peak_median_mib"]
+        if bald_memory is None or contender_memory is None:
+            bald_memory = bald["aggregate_rss_peak_median_mib"]
+            contender_memory = contender["aggregate_rss_peak_median_mib"]
+        print(f"{row['workload']:<17} {row['population']:<8} {competitor:<5} "
+              f"{bald['wall_median_ms']:7.2f}/{bald['wall_min_ms']:6.2f} "
+              f"{contender['wall_median_ms']:7.2f}/{contender['wall_min_ms']:6.2f} "
+              f"{comparison['speedup_over_bald']:6.3f} [{low:5.3f},{high:5.3f}] "
+              f"{bald['cpu_median_ms']:7.1f}/{contender['cpu_median_ms']:7.1f} "
+              f"{bald_memory:6.1f}/{contender_memory:6.1f} "
+              f"{bald['output_median_mib']:6.1f}/{contender['output_median_mib']:6.1f}")
 
 
-def aggregate_speedup(rows: list[dict], population: str) -> dict:
+def aggregate_speedup(rows: list[dict], population: str, competitor: str) -> dict:
     """Equal-workload geomean with paired resampling within each workload."""
     selected = [r for r in rows if r["population"] == population]
     pairs = [
         (
             [sample["wall_ms"] for sample in row["bald"]["samples"]],
-            [sample["wall_ms"] for sample in row["wild"]["samples"]],
+            [sample["wall_ms"] for sample in row[competitor]["samples"]],
         )
         for row in selected
     ]
     point, low, high = bench_stats.aggregate_paired_ratio(
-        pairs, f"aggregate:{population}", BOOTSTRAPS
+        pairs, f"aggregate:{population}:{competitor}", BOOTSTRAPS
     )
-    return {
+    result = {
         "population": population,
+        "competitor": competitor,
         "workloads": [r["workload"] for r in selected],
-        "geomean_wild_over_bald": point,
+        "geomean_over_bald": point,
         "ci95": [low, high],
-        "estimand": f"equal-workload geomean of {bench_stats.ESTIMAND}",
+        "estimand": (
+            f"equal-workload geomean of {bench_stats.ESTIMAND}"
+            .replace("B_wall/A_wall", f"{competitor.title()}_wall/Bald_wall")
+        ),
         "ci_scope": "paired run noise conditional on this fixed workload set",
     }
+    if competitor == "wild":
+        result["geomean_wild_over_bald"] = point
+    return result
 
 
 def prime_edit(linker: str, wl: Workload, current: Path, out: Path,
@@ -967,10 +1032,11 @@ def benchmark_edit(runner: Runner) -> dict:
     source_args = [str(base / f"s{i}.o") for i in range(200)] + [str(base / "main.o")]
     wl = Workload("edit-one-object", "held-out", base, (), ("exit", 4), True)
     rows = {linker: [] for linker in LINKERS}
-    pair_orders = bench_stats.balanced_pair_orders(DEFAULT_ROUNDS, "edit-one-object")
+    arm_orders = bench_stats.balanced_arm_orders(
+        LINKERS, DEFAULT_ROUNDS, "edit-one-object"
+    )
     for i in range(DEFAULT_ROUNDS + 1):
-        pair_order = "AB" if i == 0 else pair_orders[i - 1]
-        order = LINKERS if pair_order == "AB" else tuple(reversed(LINKERS))
+        order = LINKERS if i == 0 else arm_orders[i - 1]
         for linker in order:
             current = OUTD / f"edit-current.{linker}.{i}.o"
             out = OUTD / f"edit-prime.{linker}.{i}"
@@ -985,19 +1051,33 @@ def benchmark_edit(runner: Runner) -> dict:
             current.unlink(missing_ok=True)
             out.unlink(missing_ok=True)
             Path(str(out) + ".bald-cache").unlink(missing_ok=True)
-    speedup, lo, hi = paired_speedup(rows["bald"], rows["wild"], "edit-one-object")
-    return {
+    comparisons = {}
+    for competitor in COMPETITORS:
+        speedup, low, high = paired_speedup(
+            rows["bald"], rows[competitor], f"edit-one-object:{competitor}"
+        )
+        comparisons[competitor] = {
+            "speedup_over_bald": speedup,
+            "ci95": [low, high],
+            "estimand": bench_stats.ESTIMAND.replace(
+                "B_wall/A_wall", f"{competitor.title()}_wall/Bald_wall"
+            ),
+        }
+    result = {
         "workload": wl.name,
         "population": wl.population,
         "threads": None,
         "rounds": DEFAULT_ROUNDS,
-        "pair_orders": pair_orders,
-        "bald": sample_summary(rows["bald"]),
-        "wild": sample_summary(rows["wild"]),
-        "speedup_wild_over_bald": speedup,
-        "speedup_ci95": [lo, hi],
-        "speedup_estimand": bench_stats.ESTIMAND.replace("B_wall/A_wall", "Wild_wall/Bald_wall"),
+        "arm_orders": [list(order) for order in arm_orders],
+        **{linker: sample_summary(rows[linker]) for linker in LINKERS},
+        "comparisons": comparisons,
     }
+    result.update({
+        "speedup_wild_over_bald": comparisons["wild"]["speedup_over_bald"],
+        "speedup_ci95": comparisons["wild"]["ci95"],
+        "speedup_estimand": comparisons["wild"]["estimand"],
+    })
+    return result
 
 
 def main() -> int:
@@ -1028,6 +1108,8 @@ def main() -> int:
                                      text=True, check=True).stdout.strip(),
         "wild_rustc": subprocess.run(["rustup", "run", wild_toolchain(), "rustc", "--version", "--verbose"],
                                      capture_output=True, text=True, check=True).stdout.strip(),
+        "reld_rustc": subprocess.run(["rustup", "run", reld_toolchain(), "rustc", "--version", "--verbose"],
+                                     capture_output=True, text=True, check=True).stdout.strip(),
         "bald_git": git_identity(ROOT),
         "bald_source_sha256": preparation["bald_source_sha256"],
         "bald_sha256": sha256(BALD),
@@ -1037,7 +1119,12 @@ def main() -> int:
         "wild_sha256": sha256(WILD),
         "wild_pgo_sha256": sha256(WILD_PGO_PROFILE),
         "wild_pgo_training_key": WILD_PGO_TRAINING_STAMP.read_text().strip(),
-        "protocol": ("source-bound PGO builds; resolved-input manifests; fresh output; "
+        "reld_git": git_identity(RELD_REPO),
+        "reld_source_sha256": preparation["reld_source_sha256"],
+        "reld_sha256": sha256(RELD),
+        "reld_engine": "native reld forced with --engine=reld",
+        "protocol": ("source-bound release builds with PGO where applicable; "
+                     "resolved-input manifests; fresh output; "
                      "BALD_CACHE=0; warm input page cache; direct exec; fork included; "
                      "controlled linker environment"),
         "measurement": {
@@ -1065,13 +1152,22 @@ def main() -> int:
             "bald_cache": False,
             "input_page_cache": "warm",
             "validation": "behavioral-execution",
+            "speedup_estimands": {
+                competitor: bench_stats.ESTIMAND.replace(
+                    "B_wall/A_wall", f"{competitor.title()}_wall/Bald_wall"
+                )
+                for competitor in COMPETITORS
+            },
             "speedup_estimand": bench_stats.ESTIMAND.replace(
                 "B_wall/A_wall", "Wild_wall/Bald_wall"
             ),
             "confidence_interval": (
                 "paired percentile bootstrap; workload aggregates condition on fixed matrix"
             ),
-            "pair_order": "seeded AB/BA schedule balanced to within one and recorded per cell",
+            "arm_order": (
+                "seeded cyclic/reverse schedule balancing position and pairwise order; "
+                "recorded per cell"
+            ),
             "scrubbed_environment": sorted(LINKER_ENV_EXACT),
             "scrubbed_environment_prefixes": list(LINKER_ENV_PREFIXES),
             "full_link_environment_sha256": bench_manifest.environment_fingerprint(
@@ -1097,10 +1193,11 @@ def main() -> int:
     }
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
-                "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc",
+                "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc", "reld_rustc",
                 "bald_git", "bald_source_sha256", "bald_sha256", "bald_pgo_sha256",
                 "wild_git", "wild_source_sha256", "wild_sha256", "wild_pgo_sha256",
-                "wild_pgo_training_key"):
+                "wild_pgo_training_key", "reld_git", "reld_source_sha256",
+                "reld_sha256", "reld_engine"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
     print(" input fingerprints:")
@@ -1108,10 +1205,10 @@ def main() -> int:
         print(f"   {name:<17} {fingerprint}")
 
     runner = Runner()
-    print(f"\n== default-policy standings ({DEFAULT_ROUNDS} paired rounds) ==")
+    print(f"\n== default-policy standings ({DEFAULT_ROUNDS} balanced rounds) ==")
     print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
-    print("workload          set      bald med/min   wild med/min   W/B speedup 95% CI  "
-          " CPU ms B/W     memory MiB B/W out MiB B/W")
+    print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
+          " CPU ms B/R     memory MiB B/R out MiB B/R")
     standings = []
     for wl in matrix:
         row = benchmark_cell(runner, wl, DEFAULT_ROUNDS, None, "default")
@@ -1119,40 +1216,46 @@ def main() -> int:
         print_cell(row)
     population_summaries = []
     for population in ("trained", "held-out"):
-        summary = aggregate_speedup(standings, population)
-        population_summaries.append(summary)
-        lo, hi = summary["ci95"]
-        print(f"{population:>18} equal-workload geomean Wild/Bald: "
-              f"{summary['geomean_wild_over_bald']:.3f}x [{lo:.3f},{hi:.3f}]")
+        for competitor in COMPETITORS:
+            summary = aggregate_speedup(standings, population, competitor)
+            population_summaries.append(summary)
+            low, high = summary["ci95"]
+            print(f"{population:>18} equal-workload geomean "
+                  f"{competitor.title()}/Bald: "
+                  f"{summary['geomean_over_bald']:.3f}x [{low:.3f},{high:.3f}]")
 
     by_name = {w.name: w for w in matrix}
     scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "cxx-release", "archive-100")
     thread_counts = tuple(dict.fromkeys((1, min(4, cpus), cpus)))
-    print(f"\n== matched thread scaling ({SCALING_ROUNDS} paired rounds; threads={thread_counts}) ==")
-    print("workload          threads   bald median   wild median   paired Wild/Bald [95% CI]")
+    print(f"\n== matched thread scaling ({SCALING_ROUNDS} balanced rounds; threads={thread_counts}) ==")
+    print("workload          threads rival  bald median  rival median  paired Rival/Bald [95% CI]")
     scaling = []
     for name in scale_names:
         for threads in thread_counts:
             row = benchmark_cell(runner, by_name[name], SCALING_ROUNDS, threads, f"t{threads}")
             scaling.append(row)
-            lo, hi = row["speedup_ci95"]
-            print(f"{name:<17} {threads:>7} {row['bald']['wall_median_ms']:11.2f} "
-                  f"{row['wild']['wall_median_ms']:11.2f} "
-                  f"{row['speedup_wild_over_bald']:10.3f} [{lo:5.3f},{hi:5.3f}]")
+            for competitor in COMPETITORS:
+                comparison = row["comparisons"][competitor]
+                low, high = comparison["ci95"]
+                print(f"{name:<17} {threads:>7} {competitor:<5} "
+                      f"{row['bald']['wall_median_ms']:11.2f} "
+                      f"{row[competitor]['wall_median_ms']:12.2f} "
+                      f"{comparison['speedup_over_bald']:10.3f} "
+                      f"[{low:5.3f},{high:5.3f}]")
 
-    print(f"\n== edited relink ({DEFAULT_ROUNDS} paired rounds) ==")
-    print("Bald: --incremental one-object patch; Wild: full link after the same edit.")
+    print(f"\n== edited relink ({DEFAULT_ROUNDS} balanced rounds) ==")
+    print("Bald: --incremental one-object patch; Wild and Reld: full link after the same edit.")
     print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
     edit = benchmark_edit(runner)
-    print("workload          set      bald med/min   wild med/min   W/B speedup 95% CI  "
-          " CPU ms B/W     memory MiB B/W out MiB B/W")
+    print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
+          " CPU ms B/R     memory MiB B/R out MiB B/R")
     print_cell(edit)
 
     assert_manifest_inputs_unchanged([*resolved_manifests.values(), edit_manifest])
     provenance["load_average_end"] = list(os.getloadavg())
     provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
-    report = {"schema": "bald.performance-scorecard", "version": 3,
+    report = {"schema": "bald.performance-scorecard", "version": 4,
               "provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
               "scaling": scaling, "edited_relink": edit}

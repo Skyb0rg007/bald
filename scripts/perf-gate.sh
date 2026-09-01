@@ -137,7 +137,7 @@ controlled() {
     local name
     while IFS= read -r name; do
         case "$name" in
-            BALD_*|WILD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*)
+            BALD_*|WILD_*|RELD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*)
                 unset "$name"
                 ;;
         esac

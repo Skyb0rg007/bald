@@ -20,6 +20,7 @@ log() { echo "==> $*"; }
 # --- reference checkouts --------------------------------------------------
 [ -d "$REF/mold/.git" ] || git clone --depth 1 https://github.com/rui314/mold.git "$REF/mold"
 [ -d "$REF/wild/.git" ] || git clone --depth 1 https://github.com/davidlattimore/wild.git "$REF/wild"
+[ -d "$REF/reld/.git" ] || git clone --depth 1 https://github.com/zackees/reld.git "$REF/reld"
 
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
@@ -105,6 +106,15 @@ log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use PGO Wild)"
 ( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
     cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1
+
+# --- build reld (cargo, release) ------------------------------------------
+RELD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
+    'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
+    "$REF/reld/Cargo.toml")
+log "building reld (Rust $RELD_TOOLCHAIN, locked)"
+( cd "$REF/reld" && rustup run "$RELD_TOOLCHAIN" \
+    cargo build --release --locked --package reld --bin reld )
+"$REF/reld/target/release/reld" --version | head -1
 
 # --- ld64.lld symlink (Mach-O flavor of LLD) ------------------------------
 # lld is a multiplexer selected by argv[0]; Ubuntu ships lld-NN but not the

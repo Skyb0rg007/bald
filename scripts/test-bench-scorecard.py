@@ -55,12 +55,14 @@ def main() -> None:
             "BALD_CACHE": "1",
             "BALD_THREADS": "7",
             "WILD_THREADS": "9",
+            "RELD_ENGINE": "lld",
             "MIMALLOC_PURGE_DELAY": "0",
             "LD_PRELOAD": "/does/not/exist.so",
         })
         environment = scorecard.linker_env(False)
         for key in (
             "MAKEFLAGS", "CARGO_MAKEFLAGS", "BALD_THREADS", "WILD_THREADS",
+            "RELD_ENGINE",
             "MIMALLOC_PURGE_DELAY", "LD_PRELOAD",
         ):
             assert key not in environment
@@ -151,6 +153,51 @@ def main() -> None:
     orders = bench_stats.balanced_pair_orders(15, "orders")
     assert orders == bench_stats.balanced_pair_orders(15, "orders")
     assert abs(orders.count("AB") - orders.count("BA")) == 1
+
+    arms = ("bald", "wild", "reld")
+    for round_count in range(1, 20):
+        scheduled = bench_stats.balanced_arm_orders(arms, round_count, "sizes")
+        assert len(scheduled) == round_count
+        assert all(set(order) == set(arms) for order in scheduled)
+    arm_orders = bench_stats.balanced_arm_orders(arms, 15, "arm-orders")
+    assert arm_orders == bench_stats.balanced_arm_orders(arms, 15, "arm-orders")
+    assert all(set(order) == set(arms) for order in arm_orders)
+    for position in range(len(arms)):
+        assert {arm: sum(order[position] == arm for order in arm_orders)
+                for arm in arms} == {arm: 5 for arm in arms}
+    for left_index, left in enumerate(arms):
+        for right in arms[left_index + 1:]:
+            left_first = sum(order.index(left) < order.index(right) for order in arm_orders)
+            assert abs(left_first - (len(arm_orders) - left_first)) <= 1
+
+    workload = scorecard.Workload(
+        "command-test", "test", Path("/tmp"), ("input.o",), ("exit", 0), True
+    )
+    reld_command = scorecard.command(
+        "reld", workload, Path("/tmp/reld.out"), 4, no_fork=True
+    )
+    assert reld_command[:4] == [
+        str(scorecard.RELD), "--engine=reld", "--no-fork", "--threads=4"
+    ]
+    assert reld_command[-5:] == ["-e", "_start", "input.o", "-o", "/tmp/reld.out"]
+    wild_command = scorecard.command(
+        "wild", workload, Path("/tmp/wild.out"), 4
+    )
+    assert "--thread-count=4" in wild_command
+
+    class FakeRunner:
+        def run(self, linker, _workload, _tag, _threads=None, **_kwargs):
+            wall = {"bald": 10.0, "wild": 20.0, "reld": 30.0}[linker]
+            return scorecard.Sample(
+                wall, wall, wall, wall, 0.0, wall, None, None, 1.0
+            )
+
+    cell = scorecard.benchmark_cell(FakeRunner(), workload, 3, None, "test")
+    assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
+    assert math.isclose(cell["comparisons"]["reld"]["speedup_over_bald"], 3.0)
+    assert math.isclose(cell["speedup_wild_over_bald"], 2.0)
+    reld_aggregate = scorecard.aggregate_speedup([cell], "test", "reld")
+    assert math.isclose(reld_aggregate["geomean_over_bald"], 3.0)
 
     with tempfile.TemporaryDirectory() as temporary_text:
         temporary = Path(temporary_text)

@@ -30,6 +30,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REF=/home/user/reference
 BALD="$ROOT/target/release/bald"
 WILD="${WILD:-$REF/wild/target-bald-pgo/use/release/wild}"
+RELD="${RELD:-$REF/reld/target/release/reld}"
 MOLD="$REF/mold/build/mold"
 OUTDIR="${OUTDIR:-/dev/shm}"          # tmpfs; override if /dev/shm is absent
 CRATE="${1:-/tmp/bench-ripgrep}"
@@ -38,10 +39,21 @@ log() { echo "==> $*"; }
 
 "$ROOT/scripts/build-pgo.sh" >/dev/null 2>&1
 ( BALD_WILD_REPO="$REF/wild" "$ROOT/scripts/build-wild-pgo.sh" >/dev/null 2>&1 )
+[ -f "$REF/reld/Cargo.toml" ] \
+    || { echo "reld checkout missing; run scripts/setup.sh" >&2; exit 1; }
+RELD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
+    'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
+    "$REF/reld/Cargo.toml")
+( cd "$REF/reld" && rustup run "$RELD_TOOLCHAIN" \
+    cargo build --release --locked --package reld --bin reld >/dev/null 2>&1 )
 [ -x "$WILD" ] || { echo "wild not built; run scripts/setup.sh" >&2; exit 1; }
+[ -x "$RELD" ] || { echo "reld not built; run scripts/setup.sh" >&2; exit 1; }
 printf '    bald sha256 %s\n' "$(sha256sum "$BALD" | awk '{print $1}')"
 printf '    wild sha256 %s  git %s\n' "$(sha256sum "$WILD" | awk '{print $1}')" \
     "$(git -C "$REF/wild" rev-parse HEAD)"
+printf '    reld sha256 %s  git %s  engine native\n' \
+    "$(sha256sum "$RELD" | awk '{print $1}')" \
+    "$(git -C "$REF/reld" rev-parse HEAD)"
 
 # --- Obtain a captured link ("run-with" replay script) --------------------
 if [ -n "${RUNWITH:-}" ]; then
@@ -77,5 +89,5 @@ log "replaying link: $RW"
 # same multi-millisecond bash/parser cost that once contaminated the captured
 # corpus. Reconstruct argv once and launch each linker directly instead.
 log "direct-exec COLD links (output on $OUTDIR)"
-BALD="$BALD" WILD="$WILD" MOLD="$MOLD" OUTD="$OUTDIR/bald-real" \
+BALD="$BALD" WILD="$WILD" RELD="$RELD" MOLD="$MOLD" OUTD="$OUTDIR/bald-real" \
     uv run --managed-python --script "$ROOT/scripts/bench-stand-rw.py" "$RW" "${RUNS:-15}"
