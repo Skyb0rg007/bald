@@ -22,6 +22,7 @@ use bald_reloc_scan::{
     ScanResult, X86ScanOptions, classify_gotpcrel, target_of, tlsdesc_relaxable, tlsgd_relaxable,
     tlsld_form,
 };
+use std::mem::MaybeUninit;
 
 // Per-type class byte, so the common scan path settles most relocations with
 // one table load. RC_KNOWN also defines the validation set.
@@ -123,7 +124,7 @@ struct Demands {
     ifuncs: Vec<GotTarget>,
     imports: Vec<(GlobalId, ImportKind)>,
     absolute: Vec<SectionRelocationId>,
-    import_filter: [ImportCacheKey; 128],
+    import_filter: ImportFilter,
 }
 
 #[repr(transparent)]
@@ -139,6 +140,56 @@ impl ImportCacheKey {
     }
 }
 
+// A fully static link has no interposable symbol, so no scan can record an
+// import. Keep the 1 KiB table uninitialized in that common case instead of
+// clearing or moving inactive bytes for every input. `finish` remains the
+// exact deduplication boundary.
+#[repr(C)]
+struct ImportFilter {
+    #[cfg(debug_assertions)]
+    enabled: bool,
+    keys: MaybeUninit<[ImportCacheKey; 128]>,
+}
+
+impl ImportFilter {
+    #[inline(always)]
+    fn disabled() -> Self {
+        Self {
+            #[cfg(debug_assertions)]
+            enabled: false,
+            keys: MaybeUninit::uninit(),
+        }
+    }
+
+    #[inline(always)]
+    fn enable(&mut self) {
+        self.keys.write([ImportCacheKey::EMPTY; 128]);
+        #[cfg(debug_assertions)]
+        {
+            self.enabled = true;
+        }
+    }
+
+    #[inline(always)]
+    fn seen_or_insert(&mut self, slot: usize, key: u64) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(self.enabled);
+        }
+        // SAFETY: `enabled` becomes true only after `enable` writes every
+        // key. In release builds the flag and assertion disappear: FileScan
+        // calls `import` only for GF_INTERPOSABLE globals, and the link-wide
+        // `has_interposable` proof enables the filter before scanning.
+        let keys = unsafe { self.keys.assume_init_mut() };
+        if keys[slot].matches(key) {
+            true
+        } else {
+            keys[slot] = ImportCacheKey(key);
+            false
+        }
+    }
+}
+
 impl Demands {
     fn new() -> Self {
         Self {
@@ -146,7 +197,7 @@ impl Demands {
             ifuncs: Vec::new(),
             imports: Vec::new(),
             absolute: Vec::new(),
-            import_filter: [ImportCacheKey::EMPTY; 128],
+            import_filter: ImportFilter::disabled(),
         }
     }
 
@@ -156,10 +207,10 @@ impl Demands {
         // correctness-owning deduplication pass.
         let key = ((global.get() as u64) << 3) | kind as u64;
         let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
-        if !self.import_filter[slot].matches(key) {
-            self.import_filter[slot] = ImportCacheKey(key);
-            self.imports.push((global, kind));
+        if self.import_filter.seen_or_insert(slot, key) {
+            return;
         }
+        self.imports.push((global, kind));
     }
 
     fn finish(mut self) -> ScanResult {
@@ -632,6 +683,9 @@ pub fn scan_file_x86_64(
 ) -> Result<ScanResult> {
     let scan = FileScan::new(inputs, options, file, object);
     let mut demands = Demands::new();
+    if options.has_interposable {
+        demands.import_filter.enable();
+    }
     scan.scan_sections(placements, &mut demands)?;
     Ok(demands.finish())
 }
