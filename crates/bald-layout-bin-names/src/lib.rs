@@ -5,7 +5,40 @@ use bald_elf::{
     SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::Shdr;
-use bald_input_types::incremental_slot_of;
+use bald_input_types::{ObjectFile, incremental_slot_of};
+
+/// Suffix of a legacy `.zdebug_*` name whose contents were decompressed while
+/// parsing. Callers retain the reconstructed `.debug_*` name in their link
+/// arena; keeping allocation out of this predicate preserves the hot loop's
+/// existing ownership and control flow.
+#[inline(always)]
+pub fn decompressed_debug_suffix<'link>(
+    obj: &ObjectFile<'link>,
+    shndx: usize,
+    name: &'link [u8],
+) -> Option<&'link [u8]> {
+    const PREFIX: &[u8] = b".zdebug_";
+    (name.starts_with(PREFIX)
+        && obj
+            .decompressed
+            .is_some_and(|map| map.contains_key(&(shndx as u32))))
+    .then(|| &name[PREFIX.len()..])
+}
+
+#[inline(always)]
+pub fn is_gnu_property_section(name: &[u8]) -> bool {
+    name == b".note.gnu.property"
+}
+
+#[inline(always)]
+pub fn is_riscv_attributes_section(name: &[u8]) -> bool {
+    name == b".riscv.attributes"
+}
+
+#[inline(always)]
+pub fn is_eh_frame_section(name: &[u8]) -> bool {
+    name == b".eh_frame" || (name.starts_with(b".eh_frame") && name.get(9) == Some(&b'.'))
+}
 
 /// Map an input section name to its output section name (mold-style binning).
 /// --incremental: the padded slot a section of `size` bytes occupies, so a

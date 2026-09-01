@@ -4,14 +4,17 @@ use anyhow::{Result, bail};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{
-    GRP_COMDAT, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_WRITE, SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
+    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
+    SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_bin_classify::{SectionRoute, classify_section};
+use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    incremental_pad_eligible, incremental_slot, name_irrelevant_type, named_by_default_script,
-    output_name_from,
+    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
+    is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
+    is_riscv_attributes_section, name_irrelevant_type, named_by_default_script, output_name_from,
+    section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -97,44 +100,108 @@ pub(super) fn bin<'link>(
                 };
                 continue;
             }
-            let semantics =
-                classify_section(storage, obj, shndx, strip_debug, relocatable, script)?;
-            let in_name = semantics.input_name;
-            if let Some(symbol) = semantics.warning_symbol {
+            // Legacy -gz=zlib-gnu sections decompress at parse; their output
+            // section carries the modern name (.zdebug_info → .debug_info),
+            // since the contents are no longer in the ZLIB-header format.
+            let raw_name = obj.section_name(shdr);
+            let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
+                Some(suffix) => {
+                    let renamed = [b".debug_", suffix].concat();
+                    storage.retain(renamed).as_slice()
+                }
+                None => raw_name,
+            };
+            let disposition = section_disposition(shdr, in_name, strip_debug);
+            if let SectionDisposition::LinkWarning(symbol) = disposition {
                 link_warnings.push(LinkWarning {
                     symbol,
                     text: obj.section_bytes(shndx)?,
                 });
             }
-            let script_place = match semantics.route {
-                SectionRoute::Dropped => continue,
-                SectionRoute::Merge => {
-                    merge_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                    file_placements[shndx] = Placement {
-                        out_sec: MERGE_SEC,
-                        offset: 0,
-                    };
-                    continue;
-                }
-                SectionRoute::Property => {
-                    property_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                    continue;
-                }
-                SectionRoute::RiscvAttrs => {
-                    riscv_attribute_inputs
-                        .push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                    continue;
-                }
-                SectionRoute::EhFrame => {
-                    file_placements[shndx] = Placement {
-                        out_sec: EH_FRAME_SEC,
-                        offset: 0,
-                    };
-                    has_eh_frame = true;
-                    continue;
-                }
-                SectionRoute::Place(placed) => placed,
-            };
+            if !matches!(disposition, SectionDisposition::Placed)
+                && !(relocatable
+                    && (is_linker_ir_section(in_name)
+                        || shdr.sh_flags & SHF_EXCLUDE != 0
+                        // A `-r` output is an input to a later link, and
+                        // that link is the one meant to deliver the message.
+                        || in_name.starts_with(b".gnu.warning.")))
+            {
+                file_placements[shndx] = Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                };
+                continue;
+            }
+            // Where the script sends this section, asked once: the answer
+            // is a walk over its input specs, and the walk below needs it
+            // too. `/DISCARD/` outranks every special case in between — a
+            // script that discards `.note.*` means the merged property note
+            // as well.
+            let script_place = script.and_then(|sc| sc.place(obj.name, in_name, shdr.sh_flags));
+            if script_place == Some(bald_script_sections::Place::Discard) {
+                file_placements[shndx] = Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                };
+                continue;
+            }
+            // A section a script explicitly routed is placed where the
+            // script put it, whole: the dedup machinery names output
+            // sections for itself, deep inside a parallel scan that never
+            // sees the script, and its fragments would land at the end of
+            // the output section rather than between the specs that asked
+            // for them — inside any symbols the script wrapped around them.
+            // Everything the script did NOT name still deduplicates, which
+            // is what keeps an `INSERT` script's ordinary `.rodata` from
+            // growing by every duplicated string in the link.
+            //
+            // Gate on the SHF_MERGE flag before fetching the section bytes and
+            // relocations: is_mergeable needs them, but only ~1% of sections
+            // are mergeable, and `&&` short-circuits, so the other 99% skip the
+            // section_bytes hashmap lookup and the relas_for slice build.
+            if !relocatable
+                && !matches!(script_place, Some(bald_script_sections::Place::Into { .. }))
+                && shdr.sh_flags & SHF_MERGE != 0
+                && is_mergeable(
+                    shdr,
+                    obj.section_bytes(shndx)?,
+                    !obj.relas_for(shndx)?.is_empty(),
+                )
+            {
+                merge_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
+                file_placements[shndx] = Placement {
+                    out_sec: MERGE_SEC,
+                    offset: 0,
+                };
+                continue;
+            }
+            // Program property notes are not concatenated: their properties
+            // merge (AND for feature bits, OR for ISA sets) into one
+            // synthetic note built below.
+            if is_gnu_property_section(in_name) {
+                property_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
+                file_placements[shndx] = Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                };
+                continue;
+            }
+            if is_riscv_attributes_section(in_name) {
+                riscv_attribute_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
+                file_placements[shndx] = Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                };
+                continue;
+            }
+            if !relocatable && is_eh_frame_section(in_name) {
+                file_placements[shndx] = Placement {
+                    out_sec: EH_FRAME_SEC,
+                    offset: 0,
+                };
+                has_eh_frame = true;
+                continue;
+            }
             // A relocatable output is an input to a later link, and every
             // input section name it collapses is granularity that link can
             // never get back. GNU ld merges only exactly-equal names in -r,

@@ -4,12 +4,13 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
+use bald_elf::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    SectionDisposition, incremental_pad_eligible, incremental_slot, is_linker_ir_section,
+    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
+    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
     name_irrelevant_type, output_name_from, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
@@ -19,110 +20,6 @@ use bald_parallel_write::{assume_init_prefix, assume_init_prefix_mut};
 bald_id::define_u32_id! {
     /// Index of one file-local output-name chunk.
     pub struct ChunkId;
-}
-
-/// The semantic destination of an input section, before either the serial
-/// or parallel packer chooses its storage and output-offset strategy.
-#[derive(Clone, Copy)]
-pub enum SectionRoute<'script> {
-    Dropped,
-    Merge,
-    Property,
-    RiscvAttrs,
-    EhFrame,
-    Place(Option<bald_script_sections::Place<'script>>),
-}
-
-/// Classification facts shared by the serial walk and both parallel paths.
-/// Keeping this result small lets the helper inline away while ensuring the
-/// three execution strategies cannot acquire different section semantics.
-#[derive(Clone, Copy)]
-pub struct SectionSemantics<'link, 'script> {
-    pub input_name: &'link [u8],
-    pub warning_symbol: Option<&'link [u8]>,
-    pub route: SectionRoute<'script>,
-}
-
-/// Decode the effective input name and decide its semantic destination.
-///
-/// This deliberately includes the potentially expensive mergeability probe:
-/// all callers retain the SHF_MERGE short circuit, so ordinary sections do
-/// not fetch bytes or relocations. The serial and parallel callers remain
-/// separate only for their materially different storage and packing loops.
-#[inline]
-pub fn classify_section<'link, 'script>(
-    storage: &'link LinkStorage,
-    obj: &ObjectFile<'link>,
-    shndx: usize,
-    strip_debug: bool,
-    relocatable: bool,
-    script: Option<&'script bald_script_sections::Sections>,
-) -> Result<SectionSemantics<'link, 'script>> {
-    let shdr = &obj.sections[shndx];
-    debug_assert!(!name_irrelevant_type(shdr.sh_type));
-    let input_name = match obj.section_name(shdr) {
-        name if name.starts_with(b".zdebug_")
-            && obj
-                .decompressed
-                .is_some_and(|map| map.contains_key(&(shndx as u32))) =>
-        {
-            let renamed = [b".debug_", &name[b".zdebug_".len()..]].concat();
-            storage.retain(renamed)
-        }
-        name => name,
-    };
-    let disposition = section_disposition(shdr, input_name, strip_debug);
-    let warning_symbol = match disposition {
-        SectionDisposition::LinkWarning(symbol) => Some(symbol),
-        _ => None,
-    };
-    let retained_by_relocatable = relocatable
-        && (is_linker_ir_section(input_name)
-            || shdr.sh_flags & SHF_EXCLUDE != 0
-            || warning_symbol.is_some());
-    if !matches!(disposition, SectionDisposition::Placed) && !retained_by_relocatable {
-        return Ok(SectionSemantics {
-            input_name,
-            warning_symbol,
-            route: SectionRoute::Dropped,
-        });
-    }
-
-    let placed = script.and_then(|sections| sections.place(obj.name, input_name, shdr.sh_flags));
-    if placed == Some(bald_script_sections::Place::Discard) {
-        return Ok(SectionSemantics {
-            input_name,
-            warning_symbol,
-            route: SectionRoute::Dropped,
-        });
-    }
-    let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
-    let route = if !relocatable
-        && !claimed
-        && shdr.sh_flags & SHF_MERGE != 0
-        && is_mergeable(
-            shdr,
-            obj.section_bytes(shndx)?,
-            !obj.relas_for(shndx)?.is_empty(),
-        ) {
-        SectionRoute::Merge
-    } else if input_name == b".note.gnu.property" {
-        SectionRoute::Property
-    } else if input_name == b".riscv.attributes" {
-        SectionRoute::RiscvAttrs
-    } else if !relocatable
-        && (input_name == b".eh_frame"
-            || (input_name.starts_with(b".eh_frame") && input_name.get(9) == Some(&b'.')))
-    {
-        SectionRoute::EhFrame
-    } else {
-        SectionRoute::Place(placed)
-    };
-    Ok(SectionSemantics {
-        input_name,
-        warning_symbol,
-        route,
-    })
 }
 
 /// Per-section binning verdict from the parallel classification pass.
@@ -442,60 +339,90 @@ fn prepass_file<'link>(
             }
             continue;
         }
-        let semantics = classify_section(storage, obj, shndx, strip_debug, false, script)?;
-        let in_name = semantics.input_name;
-        if let Some(symbol) = semantics.warning_symbol {
-            warning_secs.push((
-                SectionId::from_usize_unchecked(shndx),
-                LinkWarning {
-                    symbol,
-                    text: obj.section_bytes(shndx)?,
-                },
-            ));
-        }
-        let class = match semantics.route {
-            SectionRoute::Dropped => {
+        let raw_name = obj.section_name(shdr);
+        let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
+            Some(suffix) => {
+                let renamed = [b".debug_", suffix].concat();
+                storage.retain(renamed)
+            }
+            None => raw_name,
+        };
+        match section_disposition(shdr, in_name, strip_debug) {
+            SectionDisposition::Placed => {}
+            SectionDisposition::LinkWarning(symbol) => {
+                warning_secs.push((
+                    SectionId::from_usize_unchecked(shndx),
+                    LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    },
+                ));
+                continue;
+            }
+            SectionDisposition::Dropped => {
                 if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                     stack_exec = true;
                 }
                 continue;
             }
-            SectionRoute::Merge => PreSec::Merge,
-            SectionRoute::Property => PreSec::Property,
-            SectionRoute::RiscvAttrs => PreSec::RiscvAttrs,
-            SectionRoute::EhFrame => PreSec::EhFrame,
-            SectionRoute::Place(placed) => {
-                let (oname, rank) = match placed {
-                    Some(bald_script_sections::Place::Into { name, rank, .. }) => (
-                        retain_script_name(storage, &mut script_names, name),
-                        ContribRank::named(rank)?,
-                    ),
-                    _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
-                };
-                // Under a script the priority sort does not run: the script's
-                // own SORT_BY_INIT_PRIORITY is what orders these.
-                if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
-                    priority_secs.push(SectionId::from_usize_unchecked(shndx));
-                }
-                if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                    link_order_secs.push(SectionId::from_usize_unchecked(shndx));
-                }
-                let ni = match onames
-                    .iter()
-                    .position(|n| (std::ptr::eq(n.0, oname) || n.0 == oname) && n.1 == rank)
-                {
-                    Some(i) => i,
-                    None => {
-                        onames.push((oname, rank));
-                        onames.len() - 1
-                    }
-                };
-                PreSec::Place(if ni >= PLACE_OVERFLOW as usize {
-                    PLACE_OVERFLOW
-                } else {
-                    ni as u8
-                })
+        }
+        // Where a script sends this section, asked once. `/DISCARD/`
+        // outranks every special case below it, and a section a spec claims
+        // is placed whole rather than merge-deduplicated (see the serial
+        // walk for why).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script_sections::Place::Discard) {
+            continue;
+        }
+        let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
+        let class = if !claimed
+            && shdr.sh_flags & SHF_MERGE != 0
+            && is_mergeable(
+                shdr,
+                obj.section_bytes(shndx)?,
+                !obj.relas_for(shndx)?.is_empty(),
+            ) {
+            PreSec::Merge
+        } else if is_gnu_property_section(in_name) {
+            PreSec::Property
+        } else if is_riscv_attributes_section(in_name) {
+            PreSec::RiscvAttrs
+        } else if is_eh_frame_section(in_name) {
+            PreSec::EhFrame
+        } else {
+            let (oname, rank) = match placed {
+                Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                    retain_script_name(storage, &mut script_names, name),
+                    ContribRank::named(rank)?,
+                ),
+                _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
+            };
+            // Under a script the priority sort does not run: the script's
+            // own SORT_BY_INIT_PRIORITY is what orders these.
+            if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
+                priority_secs.push(SectionId::from_usize_unchecked(shndx));
             }
+            if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+                link_order_secs.push(SectionId::from_usize_unchecked(shndx));
+            }
+            let ni = match onames
+                .iter()
+                .position(|n| (std::ptr::eq(n.0, oname) || n.0 == oname) && n.1 == rank)
+            {
+                Some(i) => i,
+                None => {
+                    onames.push((oname, rank));
+                    onames.len() - 1
+                }
+            };
+            PreSec::Place(if ni >= PLACE_OVERFLOW as usize {
+                PLACE_OVERFLOW
+            } else {
+                ni as u8
+            })
         };
         let code = class.packed();
         match &mut active_buf {
@@ -794,49 +721,75 @@ pub fn classify_file<'link>(
             }
             continue;
         }
-        let semantics = classify_section(storage, obj, shndx, strip_debug, false, script)?;
-        let in_name = semantics.input_name;
-        if let Some(symbol) = semantics.warning_symbol {
-            warning_secs.push((
-                SectionId::from_usize_unchecked(shndx),
-                LinkWarning {
-                    symbol,
-                    text: obj.section_bytes(shndx)?,
-                },
-            ));
-        }
-        let placed = match semantics.route {
-            SectionRoute::Dropped => {
+        let raw_name = obj.section_name(shdr);
+        let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
+            Some(suffix) => {
+                let renamed = [b".debug_", suffix].concat();
+                storage.retain(renamed)
+            }
+            None => raw_name,
+        };
+        match section_disposition(shdr, in_name, strip_debug) {
+            SectionDisposition::Placed => {}
+            SectionDisposition::LinkWarning(symbol) => {
+                warning_secs.push((
+                    SectionId::from_usize_unchecked(shndx),
+                    LinkWarning {
+                        symbol,
+                        text: obj.section_bytes(shndx)?,
+                    },
+                ));
+                classes[shndx] = SecClass::Dropped;
+                continue;
+            }
+            SectionDisposition::Dropped => {
                 if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                     fb.stack_exec = true;
                 }
+                classes[shndx] = SecClass::Dropped;
                 continue;
             }
-            SectionRoute::Merge => {
-                classes[shndx] = SecClass::Merge;
-                merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
-                merge_n += 1;
-                continue;
-            }
-            SectionRoute::Property => {
-                classes[shndx] = SecClass::Property;
-                special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
-                special_n += 1;
-                continue;
-            }
-            SectionRoute::RiscvAttrs => {
-                classes[shndx] = SecClass::RiscvAttrs;
-                special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
-                special_n += 1;
-                continue;
-            }
-            SectionRoute::EhFrame => {
-                classes[shndx] = SecClass::EhFrame;
-                fb.has_eh_frame = true;
-                continue;
-            }
-            SectionRoute::Place(placed) => placed,
+        }
+        // Where a script sends this section (see `prepass_file`).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
         };
+        if placed == Some(bald_script_sections::Place::Discard) {
+            classes[shndx] = SecClass::Dropped;
+            continue;
+        }
+        let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
+        if !claimed
+            && shdr.sh_flags & SHF_MERGE != 0
+            && is_mergeable(
+                shdr,
+                obj.section_bytes(shndx)?,
+                !obj.relas_for(shndx)?.is_empty(),
+            )
+        {
+            classes[shndx] = SecClass::Merge;
+            merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
+            merge_n += 1;
+            continue;
+        }
+        if is_gnu_property_section(in_name) {
+            classes[shndx] = SecClass::Property;
+            special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
+            special_n += 1;
+            continue;
+        }
+        if is_riscv_attributes_section(in_name) {
+            classes[shndx] = SecClass::RiscvAttrs;
+            special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
+            special_n += 1;
+            continue;
+        }
+        if is_eh_frame_section(in_name) {
+            classes[shndx] = SecClass::EhFrame;
+            fb.has_eh_frame = true;
+            continue;
+        }
         let (name, rank) = match placed {
             Some(bald_script_sections::Place::Into { name, rank, .. }) => (
                 retain_script_name(storage, &mut script_names, name),
