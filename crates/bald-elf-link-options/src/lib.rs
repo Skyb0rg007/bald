@@ -130,7 +130,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     let image = ImageOptions {
         entry: &args.common.entry,
-        pie: args.elf.pie,
+        pie: args.elf.output_kind.is_pie(),
         execstack: args.elf.execstack,
         build_id: args.elf.build_id.as_ref(),
         package_metadata: args.elf.package_metadata.as_deref(),
@@ -143,9 +143,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         memtag_stack: args.elf.memtag_stack,
         execute_only: args.elf.execute_only,
         stack_size: args.elf.z_flags.stack_size,
-        shared: args.common.shared,
-        incremental: args.elf.incremental && !args.common.relocatable,
-        relocatable: args.common.relocatable,
+        shared: args.elf.output_kind.is_shared(),
+        incremental: args.elf.incremental && !args.elf.output_kind.is_relocatable(),
+        relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args.common.image_base,
         check_sections: args.elf.check_sections,
     };
@@ -161,12 +161,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         print_symbol_order: args.elf.print_symbol_order.as_deref(),
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
-        compress_debug: if args.common.relocatable || args.elf.incremental {
+        compress_debug: if args.elf.output_kind.is_relocatable() || args.elf.incremental {
             DebugCompress::None
         } else {
             args.elf.compress_debug
         },
-        compress_sections: if args.common.relocatable || args.elf.incremental {
+        compress_sections: if args.elf.output_kind.is_relocatable() || args.elf.incremental {
             Vec::new()
         } else {
             args.elf
@@ -178,7 +178,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         strip_debug: args.common.strip_debug || args.common.strip_all,
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,
-        gc_sections: args.elf.gc_sections && !args.common.relocatable,
+        gc_sections: args.elf.gc_sections && !args.elf.output_kind.is_relocatable(),
         unique_orphans: args.elf.unique_orphans,
         emit_relocs: args.elf.emit_relocs,
         eh_frame_hdr: args.elf.eh_frame_hdr,

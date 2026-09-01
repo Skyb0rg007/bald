@@ -150,6 +150,54 @@ pub enum HashStyle {
     Both,
 }
 
+/// Mutually exclusive ELF image shape selected by the command line.
+///
+/// `-static` is deliberately not part of this enum: it controls dependency
+/// selection, while every one of these output kinds can be linked without
+/// dynamic dependencies.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutputKind {
+    Executable,
+    Pie,
+    Shared,
+    Relocatable,
+}
+
+impl OutputKind {
+    /// Resolve the parser's compatibility flags while rejecting the one
+    /// combination that has no coherent output semantics. `-shared` retains
+    /// its historical precedence over `-pie` when both are supplied.
+    pub const fn resolve(shared: bool, pie: bool, relocatable: bool) -> Option<Self> {
+        if relocatable && (shared || pie) {
+            None
+        } else if relocatable {
+            Some(Self::Relocatable)
+        } else if shared {
+            Some(Self::Shared)
+        } else if pie {
+            Some(Self::Pie)
+        } else {
+            Some(Self::Executable)
+        }
+    }
+
+    #[inline]
+    pub const fn is_pie(self) -> bool {
+        matches!(self, Self::Pie)
+    }
+
+    #[inline]
+    pub const fn is_shared(self) -> bool {
+        matches!(self, Self::Shared)
+    }
+
+    #[inline]
+    pub const fn is_relocatable(self) -> bool {
+        matches!(self, Self::Relocatable)
+    }
+}
+
 pub struct ElfArgs {
     /// Discard unreferenced sections.
     pub gc_sections: bool,
@@ -157,8 +205,9 @@ pub struct ElfArgs {
     pub static_mode: bool,
     /// PT_INTERP contents for dynamic executables.
     pub dynamic_linker: String,
-    /// Produce a position-independent executable (ET_DYN, base 0).
-    pub pie: bool,
+    /// Validated ELF image shape. This is resolved before input loading so
+    /// later phases cannot observe contradictory output flags.
+    pub output_kind: OutputKind,
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,

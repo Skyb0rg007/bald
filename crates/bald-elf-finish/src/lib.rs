@@ -81,7 +81,7 @@ pub fn finish_link_expanded<'link>(
             )
         },
         || -> anyhow::Result<resolution::GcWork<'link>> {
-            if !args.elf.gc_sections || args.common.relocatable {
+            if !args.elf.gc_sections || args.elf.output_kind.is_relocatable() {
                 return Ok(resolution::GcWork::Disabled);
             }
             let pre = match gc_pipeline {
@@ -109,7 +109,7 @@ pub fn finish_link_expanded<'link>(
     // and start the sparse mapping while resolve and layout are still ahead.
     // Other links retain the post-GC route below.
     let exact_early_liveness = automatic_sparse_candidate
-        && !args.common.relocatable
+        && !args.elf.output_kind.is_relocatable()
         && !args.elf.incremental
         && !args.elf.gc_sections
         && args.common.icf == IcfArg::None;
@@ -152,8 +152,8 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
-                shared: args.common.shared || args.common.relocatable,
-                relocatable: args.common.relocatable,
+                shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
+                relocatable: args.elf.output_kind.is_relocatable(),
                 allow_multiple_definitions: args.common.allow_multiple_def,
                 defsyms: &args.elf.defsyms,
                 defsym_aliases: &args.elf.defsym_aliases,
@@ -165,16 +165,16 @@ pub fn finish_link_expanded<'link>(
                 script: args.elf.script_sections.as_deref(),
             },
             gc: resolution::GcOptions {
-                enabled: args.elf.gc_sections && !args.common.relocatable,
+                enabled: args.elf.gc_sections && !args.elf.output_kind.is_relocatable(),
                 entry: &args.common.entry,
-                keep_exported: args.common.shared || args.elf.gc_keep_exported,
+                keep_exported: args.elf.output_kind.is_shared() || args.elf.gc_keep_exported,
                 print_collected_sections: args.elf.print_gc_sections
                     && args.elf.gc_sections
-                    && !args.common.relocatable,
+                    && !args.elf.output_kind.is_relocatable(),
                 script: args.elf.script_sections.as_deref(),
             },
             pre_layout: resolution::PreLayoutOptions {
-                enabled: !args.common.relocatable,
+                enabled: !args.elf.output_kind.is_relocatable(),
                 strip_debug: args.common.strip_debug || args.common.strip_all,
                 prescan_merges: args.elf.gc_sections || args.common.icf != IcfArg::None,
                 script: args.elf.script_sections.as_deref(),
@@ -204,7 +204,7 @@ pub fn finish_link_expanded<'link>(
                 symbol_counts: args.elf.print_symbol_counts.as_deref(),
                 icf: post_resolution::IcfOptions {
                     mode: args.common.icf,
-                    relocatable: args.common.relocatable,
+                    relocatable: args.elf.output_kind.is_relocatable(),
                     keep_unique: &args.elf.keep_unique,
                     print_sections: args.elf.print_icf_sections,
                 },
@@ -223,15 +223,10 @@ pub fn finish_link_expanded<'link>(
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
     // assigned.
-    if args.common.relocatable {
+    if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty() {
             return Err(bald_error::invalid_invocation(
                 "shared libraries cannot appear in a relocatable (-r) link",
-            ));
-        }
-        if args.common.shared || args.elf.pie {
-            return Err(bald_error::invalid_invocation(
-                "-r cannot be combined with -shared or -pie",
             ));
         }
         // -r keeps relocations, so nothing is relaxed.
@@ -360,8 +355,8 @@ pub fn finish_link_expanded<'link>(
                 },
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
                     check_undefined: !args.elf.allow_shlib_undefined
-                        && !args.common.shared
-                        && !args.common.relocatable,
+                        && !args.elf.output_kind.is_shared()
+                        && !args.elf.output_kind.is_relocatable(),
                     dynamic_linker: &args.elf.dynamic_linker,
                     library_paths: &args.common.lib_dirs,
                 },

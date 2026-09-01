@@ -13,7 +13,7 @@ use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 #[cfg(test)]
 use bald_args_elf::HashStyle;
-use bald_args_elf::{Bsymbolic, ElfArgs, OrphanHandling};
+use bald_args_elf::{Bsymbolic, ElfArgs, OrphanHandling, OutputKind};
 use bald_args_types::Args;
 
 use bald_args_state::{
@@ -369,6 +369,7 @@ struct ElfBuildStates {
 
 fn build_elf_args(
     states: ElfBuildStates,
+    output_kind: OutputKind,
     separate_debug_file: Option<PathBuf>,
     aux_hash: u64,
 ) -> ElfArgs {
@@ -384,7 +385,7 @@ fn build_elf_args(
         gc_sections,
         static_mode,
         dynamic_linker,
-        pie,
+        pie: _,
         build_id,
         package_metadata,
         magic,
@@ -495,7 +496,7 @@ fn build_elf_args(
         gc_sections,
         static_mode,
         dynamic_linker,
-        pie,
+        output_kind,
         execstack: z.execstack,
         build_id,
         package_metadata,
@@ -638,6 +639,8 @@ fn finish_parse<'arg>(
     let no_section_headers = elf_link.z.no_section_headers;
     let allow_multiple_def = elf_link.z.allow_multiple_def;
     let aux_hash = common.aux_hash;
+    let output_kind = OutputKind::resolve(common.shared, elf_layout.pie, common.relocatable)
+        .ok_or_else(|| anyhow::anyhow!("-r cannot be combined with -shared or -pie"))?;
     let common = build_common_args(
         inputs,
         lib_dirs,
@@ -656,6 +659,7 @@ fn finish_parse<'arg>(
             script,
             optimization,
         },
+        output_kind,
         separate_debug_file,
         aux_hash,
     );

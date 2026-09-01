@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use bald_args_common::IcfArg;
-use bald_args_elf::LinkArgs;
+use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
 use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::{PreparedLink, TwoStagePlan};
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
@@ -318,7 +318,7 @@ fn link_full<'arg: 'link, 'link>(
     let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(
         &args.common.inputs,
         &args.common.output,
-        args.common.relocatable,
+        args.elf.output_kind.is_relocatable(),
         args.elf.gc_sections,
         workers,
     )?;
@@ -526,7 +526,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(
         &args.common.inputs,
         &args.common.output,
-        args.common.relocatable,
+        args.elf.output_kind.is_relocatable(),
         args.elf.gc_sections,
         plan.post_workers,
     )?;
@@ -686,9 +686,9 @@ fn prepare_link_expanded<'link>(
                             IcfArg::All => route::IcfMode::All,
                         },
                         static_mode: args.elf.static_mode,
-                        pie: args.elf.pie,
-                        shared: args.common.shared,
-                        relocatable: args.common.relocatable,
+                        pie: args.elf.output_kind.is_pie(),
+                        shared: args.elf.output_kind.is_shared(),
+                        relocatable: args.elf.output_kind.is_relocatable(),
                         incremental: args.elf.incremental,
                         strip_all: args.common.strip_all,
                         strip_debug: args.common.strip_debug,
@@ -712,14 +712,11 @@ fn prepare_link_expanded<'link>(
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_expanded(&raw));
     }
-    let lto_output_kind = if args.common.relocatable {
-        lto::OutputKind::Relocatable
-    } else if args.common.shared {
-        lto::OutputKind::Shared
-    } else if args.elf.pie {
-        lto::OutputKind::Pie
-    } else {
-        lto::OutputKind::Executable
+    let lto_output_kind = match args.elf.output_kind {
+        ElfOutputKind::Executable => lto::OutputKind::Executable,
+        ElfOutputKind::Pie => lto::OutputKind::Pie,
+        ElfOutputKind::Shared => lto::OutputKind::Shared,
+        ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
     };
     let lto::RunOutput {
         raw_inputs: raw,
@@ -742,9 +739,9 @@ fn prepare_link_expanded<'link>(
                 wrap: &args.elf.wrap,
                 defsym_aliases: &args.elf.defsym_aliases,
                 exclude_libs: &args.elf.exclude_libs,
-                exports_all: args.common.shared
+                exports_all: args.elf.output_kind.is_shared()
                     || args.elf.export_dynamic
-                    || args.common.relocatable,
+                    || args.elf.output_kind.is_relocatable(),
                 dynamic_list: args.elf.dynamic_list.as_ref(),
             },
             libraries: lto::LibraryOptions {
@@ -764,9 +761,9 @@ fn prepare_link_expanded<'link>(
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
         pipelines: bald_elf_archive_prepare::PipelineOptions {
-            merge: !args.common.relocatable,
+            merge: !args.elf.output_kind.is_relocatable(),
             strip_debug: args.common.strip_debug || args.common.strip_all,
-            gc: args.elf.gc_sections && !args.common.relocatable,
+            gc: args.elf.gc_sections && !args.elf.output_kind.is_relocatable(),
         },
         roots: bald_elf_archive_prepare::Roots {
             undefined: &args.elf.undefined,
