@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Content key for Wild's source-matched PGO training inputs."""
+"""Content key for an external linker's source-matched PGO training inputs."""
 
 from __future__ import annotations
 
@@ -145,8 +145,9 @@ def update_response(digest, response: Path, cwd: Path, seen: set[Path]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--wild-repo", type=Path, required=True)
-    parser.add_argument("--wild-pgo-root", type=Path, required=True)
+    parser.add_argument("--linker-name", choices=("wild", "reld"), required=True)
+    parser.add_argument("--linker-repo", type=Path, required=True)
+    parser.add_argument("--linker-pgo-root", type=Path, required=True)
     parser.add_argument("--bench", type=Path, required=True)
     parser.add_argument("--mold-build", type=Path, required=True)
     parser.add_argument("--w10-rsp", type=Path, required=True)
@@ -157,14 +158,15 @@ def main() -> None:
 
     digest = hashlib.sha256()
     seen: set[Path] = set()
-    digest.update(b"bald.wild-pgo-training-key.v2\0")
+    digest.update(b"bald.external-linker-pgo-training-key.v3\0")
+    digest.update(args.linker_name.encode() + b"\0")
     digest.update(args.rustc_version.encode() + b"\0")
     update_file(digest, Path(__file__), seen)
     update_file(digest, Path(bench_manifest.__file__), seen)
     update_file(digest, args.recipe, seen)
 
     digest.update(bench_manifest.source_tree_fingerprint(
-        args.wild_repo, excluded_roots=(args.wild_pgo_root,)
+        args.linker_repo, excluded_roots=(args.linker_pgo_root,)
     ).encode() + b"\0")
 
     for path in sorted((args.bench / "w1").glob("*.o")):

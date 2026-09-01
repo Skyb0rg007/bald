@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import hashlib
+import inspect
 import math
 import os
 import subprocess
@@ -40,6 +41,22 @@ def load_pgo_key():
 
 def main() -> None:
     scorecard = load_scorecard()
+    command_parameters = inspect.signature(scorecard.command).parameters
+    runner_parameters = inspect.signature(scorecard.Runner.run).parameters
+    assert "incremental" not in command_parameters
+    assert "incremental" not in runner_parameters
+    assert "args_override" not in runner_parameters
+    assert "out_override" not in runner_parameters
+    assert scorecard.RELD == scorecard.RELD_PGO_ROOT / "use" / "release" / "reld"
+    custom = next(
+        workload
+        for workload in scorecard.workload_matrix()
+        if workload.name == "custom-sections"
+    )
+    assert custom.population == "held-out"
+    assert custom.verify == ("exit-sections", 23)
+    assert "--no-gc-sections" in custom.args
+    assert scorecard.elf_section_count(Path("/bin/true")) > 0
     with tempfile.TemporaryDirectory() as temporary_text:
         manifest = Path(temporary_text) / "Cargo.toml"
         manifest.write_text(
@@ -59,7 +76,7 @@ def main() -> None:
             "MIMALLOC_PURGE_DELAY": "0",
             "LD_PRELOAD": "/does/not/exist.so",
         })
-        environment = scorecard.linker_env(False)
+        environment = scorecard.linker_env()
         for key in (
             "MAKEFLAGS", "CARGO_MAKEFLAGS", "BALD_THREADS", "WILD_THREADS",
             "RELD_ENGINE",
@@ -67,8 +84,7 @@ def main() -> None:
         ):
             assert key not in environment
         assert environment["BALD_CACHE"] == "0"
-        incremental_environment = scorecard.linker_env(True)
-        assert "BALD_CACHE" not in incremental_environment
+        assert scorecard.filesystem_type(Path("/tmp"))
     finally:
         os.environ.clear()
         os.environ.update(saved)
@@ -87,7 +103,7 @@ def main() -> None:
             result = scorecard.Runner.fork_exec(
                 ["/bin/sleep", "0.02"],
                 Path("/"),
-                scorecard.linker_env(False),
+                scorecard.linker_env(),
                 cgroup,
                 error_file.fileno(),
             )
@@ -116,7 +132,7 @@ def main() -> None:
                          "os._exit(0)"),
                     ],
                     Path("/"),
-                    scorecard.linker_env(False),
+                    scorecard.linker_env(),
                     descendant,
                     error_file.fileno(),
                 )
@@ -180,10 +196,15 @@ def main() -> None:
         str(scorecard.RELD), "--engine=reld", "--no-fork", "--threads=4"
     ]
     assert reld_command[-5:] == ["-e", "_start", "input.o", "-o", "/tmp/reld.out"]
+    assert "--incremental" not in reld_command
     wild_command = scorecard.command(
         "wild", workload, Path("/tmp/wild.out"), 4
     )
     assert "--thread-count=4" in wild_command
+    bald_command = scorecard.command(
+        "bald", workload, Path("/tmp/bald.out"), 4
+    )
+    assert "--incremental" not in bald_command
 
     class FakeRunner:
         def run(self, linker, _workload, _tag, _threads=None, **_kwargs):
@@ -205,7 +226,7 @@ def main() -> None:
         rc, diagnostic, inputs = bench_manifest.trace_command_inputs(
             ["/bin/true"],
             cwd=Path("/"),
-            environment=scorecard.linker_env(False),
+            environment=scorecard.linker_env(),
             trace=trace,
         )
         assert rc == 0, diagnostic

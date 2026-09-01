@@ -19,9 +19,10 @@ uv run --script scripts/bench-scorecard.py
 The command has no workload, linker, run-count, or thread-count options. A
 score is comparable only when the complete fixed matrix runs. The command
 rebuilds Bald from the measured source tree with its committed shipping PGO
-profile, trains Wild on the common full-link subset, and builds Reld's locked
-release configuration. Reld is invoked with `--engine=reld`, so an unsupported
-request fails instead of silently turning its arm into an LLD measurement.
+profile and trains both Wild and Reld on the same common full-link subset.
+Reld is invoked with `--engine=reld`, so an unsupported request fails instead
+of silently turning its arm into an LLD measurement. The three PGO profile and
+training-input hashes are retained in provenance.
 
 ## Measurement contract
 
@@ -56,10 +57,14 @@ fallback is sampled aggregate RSS and is labelled as such because it can miss
 transients and double-count shared pages.
 
 The fixed scorecard separates six PGO-trained workloads from held-out C++
-release/function-section, Rust release, shared-library, and archive-extraction
-cases. It also includes matched 1/4/all-CPU scaling and a one-object edited
-relink. Inputs are warm in the kernel page cache; “fresh” means a new output
-with no Bald incremental-cache reuse.
+release/function-section, Rust release, shared-library, custom-output-section,
+and archive-extraction cases. The custom-section row preserves 12,288 distinct
+allocated sections and explicitly disables GC for every linker. The scorecard
+also includes matched 1/4/all-CPU scaling. Every competitive row is a cold full
+link with a fresh output and `BALD_CACHE=0`; inputs remain warm in the kernel
+page cache so the score measures linker work rather than storage latency.
+Incremental comparison is omitted because neither Wild nor Reld exposes a
+compatible incremental-link mode.
 
 ## Latest published results
 
@@ -68,21 +73,22 @@ Rerun the scorecard for a current source comparison.
 
 ### ELF canonical scorecard
 
-The latest fully audited fixed-matrix publication was collected on 2026-08-14
-after correcting launcher, process-tree, cache-isolation, PGO-training, and
-input-identity accounting. Bald's default policy won all 13 rows:
+The latest fully audited fixed-matrix publication was collected on 2026-09-01
+after adding source-matched PGO for Reld and a structurally verified
+custom-section workload. Bald's default policy won all 14 rows against both
+competitors:
 
-That publication predates the Reld arm. Its Wild figures remain comparable,
-but no canonical Bald/Reld result has been published yet.
+| Population | Workloads | `Wild/Bald` geomean | `Reld/Bald` geomean |
+|---|---:|---:|---:|
+| PGO-trained | 6 | **2.643x** [2.570, 2.692] | **2.549x** [2.484, 2.619] |
+| Held out | 8 | **3.513x** [3.419, 3.625] | **3.345x** [3.269, 3.439] |
 
-| Population | Workloads | Equal-workload `Wild/Bald` geomean |
-|---|---:|---:|
-| PGO-trained | 6 | **2.879x** |
-| Held out | 7 | **3.372x** |
-
-The weakest row was held-out Rust release at `1.008x`; its paired interval
-crossed parity, so that row was a statistical tie. The corrected one-object
-edited relink measured 8.22 ms for Bald and 36.55 ms for Wild (`4.448x`).
+The custom-section row measured `Wild/Bald = 3.615x` and
+`Reld/Bald = 3.350x`; all three outputs retained at least 12,288 sections and
+executed successfully. The weakest default-policy row was the PGO-trained
+GC self-link against Reld at `1.669x` [1.526, 1.772]. A formerly reported
+edited-relink ratio remains withdrawn because it compared Bald's incremental
+patch path with a competitor's cold full link.
 
 Later reporting audits changed the aggregate estimator and strengthened input
 provenance but did not overturn this ranking. Results from older schemas,

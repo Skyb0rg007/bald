@@ -13,6 +13,7 @@
 #   W7   $BENCH/fs        same TUs, -ffunction-sections -fdata-sections
 #   CXXR $BENCH/cpp-rel   same C++ program without debug information (held out)
 #   AR   $BENCH/archive-density 1200-member archive at 1/25/100% extraction
+#   CSEC $BENCH/custom-sections  one object with 12,288 custom output sections
 #   DSO  $BENCH/dso-rel   400 PIC C objects linked as a shared library
 #   W6   $BENCH/mold-link.rsp     mold self-link (real 700-object link)
 #   W8   $BENCH/mold-fs-link.rsp  same + --gc-sections
@@ -89,19 +90,6 @@ EOF
     fi
 done
 
-# A stable edited-object pair for the competitive relink measurement. The
-# canonical scorecard primes bald's incremental cache with s30.base.o, swaps
-# the same pathname to s30.edit.o, and compares that patch against Wild's full
-# relink of the edited input. Keeping the two variants here means compilation
-# is outside the timed window and identical in every round.
-if [ ! -f "$BENCH/mid201/s30.base.o" ] || [ ! -f "$BENCH/mid201/s30.edit.o" ]; then
-    log "MID: building stable base/edit variants for s30"
-    cp "$BENCH/mid201/s30.o" "$BENCH/mid201/s30.base.o"
-    printf 'int step31(int); int step30(int x) { return step31(x + 37); }\n' \
-        > "$BENCH/mid201/s30.edit.c"
-    cc -c -O1 -o "$BENCH/mid201/s30.edit.o" "$BENCH/mid201/s30.edit.c"
-fi
-
 # --- held-out archive extraction-density workloads -----------------------
 # One archive is replayed with three mains that reference a uniformly-spaced
 # 1%, 25%, or 100% of its members. These workloads are deliberately absent
@@ -141,6 +129,43 @@ PYEOF
       printf '%s\n' member*.c | TMPDIR=/tmp xargs -P "$(nproc)" -n 32 cc -c -O2 -fno-asynchronous-unwind-tables &&
       ar crs libmembers.a member*.o &&
       cc -c -O2 -fno-asynchronous-unwind-tables main01.c main25.c main100.c )
+fi
+
+# --- held-out custom-output-section workload -----------------------------
+# Reld's sparse-part-map work exposed a useful adversarial shape: one input
+# can contribute thousands of distinct orphan sections. Keep it held out of
+# every PGO profile and explicitly disable GC in the scorecard so competitors
+# cannot win by silently discarding the sections under test.
+CUSTOM_SECTION_COUNT=12288
+CUSTOM_SECTION_DIR="$BENCH/custom-sections"
+mkdir -p "$CUSTOM_SECTION_DIR"
+if [ ! -f "$CUSTOM_SECTION_DIR/custom-sections.o" ] \
+   || [ "$(cat "$CUSTOM_SECTION_DIR/count" 2>/dev/null || true)" != "$CUSTOM_SECTION_COUNT" ]; then
+    log "CSEC: generating $CUSTOM_SECTION_COUNT distinct allocated sections"
+    uv run --managed-python --no-project python - "$CUSTOM_SECTION_DIR" "$CUSTOM_SECTION_COUNT" <<'PYEOF'
+import os, sys
+
+directory, count = sys.argv[1], int(sys.argv[2])
+lines = [
+    ".global _start",
+    ".text",
+    "_start:",
+    "    mov $60, %rax",
+    "    mov $23, %rdi",
+    "    syscall",
+]
+for index in range(count):
+    lines += [
+        f'.section .bald_custom_{index:05d},"a",@progbits',
+        f".quad {index}",
+    ]
+with open(os.path.join(directory, "custom-sections.s"), "w") as source:
+    source.write("\n".join(lines) + "\n")
+with open(os.path.join(directory, "count"), "w") as stamp:
+    stamp.write(f"{count}\n")
+PYEOF
+    cc -c -o "$CUSTOM_SECTION_DIR/custom-sections.o" \
+        "$CUSTOM_SECTION_DIR/custom-sections.s"
 fi
 
 # --- musl workload --------------------------------------------------------

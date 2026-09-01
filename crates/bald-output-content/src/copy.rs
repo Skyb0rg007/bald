@@ -97,7 +97,7 @@ impl JobWriter<'_, '_> {
             let object = &self.files[job.section.file().index()];
             let section_index = job.section.section().index();
             let source = object.section_bytes(section_index)?;
-            copy_bytes(
+            copy_section_bytes(
                 destination,
                 &self.layout.deletions.relaxed(job.section, source),
             );
@@ -118,6 +118,20 @@ impl JobWriter<'_, '_> {
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
         }
     }
+}
+
+fn copy_section_bytes(destination: &mut [u8], source: &[u8]) {
+    let workers = rayon::current_num_threads();
+    let Some(chunk) =
+        bald_performance_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
+    else {
+        copy_bytes(destination, source);
+        return;
+    };
+    source
+        .par_chunks(chunk)
+        .zip(destination.par_chunks_mut(chunk))
+        .for_each(|(source, destination)| destination.copy_from_slice(source));
 }
 
 #[derive(Clone, Copy)]

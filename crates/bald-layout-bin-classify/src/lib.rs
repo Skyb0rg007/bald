@@ -2,6 +2,7 @@
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
@@ -122,6 +123,88 @@ impl<'link> Chunks<'link> {
                 v.push(c);
                 v.len() - 1
             }
+        }
+    }
+}
+
+/// Files almost always contribute to fewer than this many output names, where
+/// pointer-first linear lookup is cheaper than allocating a table. Exotic
+/// objects with thousands of orphan/custom sections must not turn the two
+/// per-file classification passes into quadratic name walks, however.
+const HASHED_NAME_LOOKUP_THRESHOLD: usize = 32;
+type NameKey<'link> = (&'link [u8], ContribRank);
+
+#[derive(Default)]
+struct NameLookup<'link> {
+    hashed: Option<FxHashMap<NameKey<'link>, usize>>,
+}
+
+impl<'link> NameLookup<'link> {
+    fn intern(
+        &mut self,
+        names: &mut Vec<NameKey<'link>>,
+        name: &'link [u8],
+        rank: ContribRank,
+    ) -> usize {
+        let key = (name, rank);
+        if let Some(hashed) = &mut self.hashed {
+            if let Some(&index) = hashed.get(&key) {
+                return index;
+            }
+            let index = names.len();
+            names.push(key);
+            hashed.insert(key, index);
+            return index;
+        }
+        if let Some(index) = names.iter().position(|candidate| {
+            (std::ptr::eq(candidate.0, name) || candidate.0 == name) && candidate.1 == rank
+        }) {
+            return index;
+        }
+        let index = names.len();
+        names.push(key);
+        if names.len() == HASHED_NAME_LOOKUP_THRESHOLD {
+            self.hashed = Some(
+                names
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(index, key)| (key, index))
+                    .collect(),
+            );
+        }
+        index
+    }
+}
+
+#[derive(Default)]
+struct ChunkLookup<'link> {
+    hashed: Option<FxHashMap<NameKey<'link>, usize>>,
+}
+
+impl<'link> ChunkLookup<'link> {
+    fn find(&self, chunks: &Chunks<'link>, name: &'link [u8], rank: ContribRank) -> Option<usize> {
+        if let Some(hashed) = &self.hashed {
+            return hashed.get(&(name, rank)).copied();
+        }
+        chunks.as_slice().iter().position(|chunk| {
+            (std::ptr::eq(chunk.name, name) || chunk.name == name) && chunk.rank == rank
+        })
+    }
+
+    fn inserted(&mut self, chunks: &Chunks<'link>, index: usize) {
+        let chunk = &chunks.as_slice()[index];
+        if let Some(hashed) = &mut self.hashed {
+            hashed.insert((chunk.name, chunk.rank), index);
+        } else if chunks.as_slice().len() == HASHED_NAME_LOOKUP_THRESHOLD {
+            self.hashed = Some(
+                chunks
+                    .as_slice()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, chunk)| ((chunk.name, chunk.rank), index))
+                    .collect(),
+            );
         }
     }
 }
@@ -321,6 +404,7 @@ fn prepass_file<'link>(
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<(&'link [u8], ContribRank)> = Vec::new();
+    let mut oname_lookup = NameLookup::default();
     let mut script_names = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // These types are never placed, and their names are deliberately
@@ -408,16 +492,7 @@ fn prepass_file<'link>(
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
                 link_order_secs.push(SectionId::from_usize_unchecked(shndx));
             }
-            let ni = match onames
-                .iter()
-                .position(|n| (std::ptr::eq(n.0, oname) || n.0 == oname) && n.1 == rank)
-            {
-                Some(i) => i,
-                None => {
-                    onames.push((oname, rank));
-                    onames.len() - 1
-                }
-            };
+            let ni = oname_lookup.intern(&mut onames, oname, rank);
             PreSec::Place(if ni >= PLACE_OVERFLOW as usize {
                 PLACE_OVERFLOW
             } else {
@@ -533,6 +608,7 @@ pub fn pack_file<'link>(
     });
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
+    let mut chunk_lookup = ChunkLookup::default();
     for (shndx, p) in active.iter() {
         if comdat_mask.is_some_and(|m| m[shndx]) {
             continue; // gc-sections addition; classes[shndx] stays Dropped
@@ -588,12 +664,10 @@ pub fn pack_file<'link>(
                         align
                     );
                 }
-                let ci =
-                    match fb.chunks.as_slice().iter().position(|c| {
-                        (std::ptr::eq(c.name, name) || c.name == name) && c.rank == rank
-                    }) {
-                        Some(ci) => ci,
-                        None => fb.chunks.push(Chunk {
+                let ci = match chunk_lookup.find(&fb.chunks, name, rank) {
+                    Some(ci) => ci,
+                    None => {
+                        let ci = fb.chunks.push(Chunk {
                             name,
                             rank,
                             first_flags: shdr.sh_flags,
@@ -601,8 +675,11 @@ pub fn pack_file<'link>(
                             sh_type: shdr.sh_type,
                             size: 0,
                             align: 1,
-                        }),
-                    };
+                        });
+                        chunk_lookup.inserted(&fb.chunks, ci);
+                        ci
+                    }
+                };
                 let c = &mut fb.chunks.as_mut_slice()[ci];
                 c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
                 if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
@@ -711,6 +788,7 @@ pub fn classify_file<'link>(
     let mut priority_secs: Vec<SectionId> = Vec::new();
     let mut link_order_secs: Vec<SectionId> = Vec::new();
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
+    let mut chunk_lookup = ChunkLookup::default();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if name_irrelevant_type(shdr.sh_type) {
             continue;
@@ -816,26 +894,21 @@ pub fn classify_file<'link>(
                 align
             );
         }
-        // Files contribute to a handful of output names; a linear scan beats
-        // a hash map at this size.
-        // Pointer identity first: `output_name` returns interned constants,
-        // so repeat names in a file compare in two instructions.
-        let ci = match fb
-            .chunks
-            .as_slice()
-            .iter()
-            .position(|c| (std::ptr::eq(c.name, name) || c.name == name) && c.rank == rank)
-        {
+        let ci = match chunk_lookup.find(&fb.chunks, name, rank) {
             Some(ci) => ci,
-            None => fb.chunks.push(Chunk {
-                name,
-                rank,
-                first_flags: shdr.sh_flags,
-                wx: 0,
-                sh_type: shdr.sh_type,
-                size: 0,
-                align: 1,
-            }),
+            None => {
+                let ci = fb.chunks.push(Chunk {
+                    name,
+                    rank,
+                    first_flags: shdr.sh_flags,
+                    wx: 0,
+                    sh_type: shdr.sh_type,
+                    size: 0,
+                    align: 1,
+                });
+                chunk_lookup.inserted(&fb.chunks, ci);
+                ci
+            }
         };
         let c = &mut fb.chunks.as_mut_slice()[ci];
         c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
@@ -888,4 +961,66 @@ pub fn classify_file<'link>(
     link_order_buf.copy_from_slice(&link_order_secs);
     fb.link_order_secs = link_order_buf;
     Ok(fb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn distinct_names(count: usize) -> Vec<&'static [u8]> {
+        (0..count)
+            .map(|index| {
+                let name: &'static mut [u8] =
+                    Box::leak(format!(".custom.{index}").into_bytes().into_boxed_slice());
+                &*name
+            })
+            .collect()
+    }
+
+    #[test]
+    fn name_lookup_switches_to_hashing_without_changing_first_use_order() {
+        let names = distinct_names(HASHED_NAME_LOOKUP_THRESHOLD + 4);
+        let mut entries = Vec::new();
+        let mut lookup = NameLookup::default();
+        for (index, &name) in names.iter().enumerate() {
+            assert_eq!(
+                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
+                index
+            );
+        }
+        assert!(lookup.hashed.is_some());
+        let equal_but_distinct: &'static [u8] = Box::leak(names[7].to_vec().into_boxed_slice());
+        assert_eq!(
+            lookup.intern(&mut entries, equal_but_distinct, ContribRank::ORPHAN),
+            7
+        );
+        assert_eq!(entries.len(), names.len());
+    }
+
+    #[test]
+    fn chunk_lookup_indexes_exotic_tail_and_preserves_content_equality() {
+        let names = distinct_names(HASHED_NAME_LOOKUP_THRESHOLD + 4);
+        let mut chunks = Chunks::new();
+        let mut lookup = ChunkLookup::default();
+        for (index, &name) in names.iter().enumerate() {
+            assert_eq!(lookup.find(&chunks, name, ContribRank::ORPHAN), None);
+            let inserted = chunks.push(Chunk {
+                name,
+                rank: ContribRank::ORPHAN,
+                first_flags: 0,
+                wx: 0,
+                sh_type: 1,
+                size: 0,
+                align: 1,
+            });
+            lookup.inserted(&chunks, inserted);
+            assert_eq!(inserted, index);
+        }
+        assert!(lookup.hashed.is_some());
+        let equal_but_distinct: &'static [u8] = Box::leak(names[11].to_vec().into_boxed_slice());
+        assert_eq!(
+            lookup.find(&chunks, equal_but_distinct, ContribRank::ORPHAN),
+            Some(11)
+        );
+    }
 }

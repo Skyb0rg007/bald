@@ -8,6 +8,7 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 rayon.workspace = true
+rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }

@@ -147,10 +147,12 @@ its IAT slot.
   around 3× where wild reaches 6.25×. The diagnosis is retained in the
   historical benchmark log; [BENCHMARKS.md](BENCHMARKS.md) contains the current
   measurement contract, published results, and Git recovery instructions.
-  mold, lld, gold and bfd trail further on every host measured. In the edit-compile-link loop bald is in a
-  different class: a cached repeat of the mold link is **2.8 ms** vs
-  a ~60 ms wild relink (~21×), and one-object edits patch in place
-  in ~3-12 ms (see incremental relinking below). Release builds use the committed PGO profile
+  mold, lld, gold and bfd trail further on every host measured. Bald-only
+  incremental measurements put a cached repeat of the mold link at **2.8 ms**
+  and one-object patches at ~3-12 ms (see incremental relinking below). These
+  are not compared with Wild or Reld because neither exposes a compatible
+  incremental-link mode; every competitive headline is a cold full link with
+  a fresh output and Bald's cache disabled. Release builds use the committed PGO profile
   (`scripts/build-pgo.sh`; trained on the benchmark suite): another
   ~13% fewer instructions on small static links and ~2% on the largest,
   with wall-clock minimums improved on every workload. The profile carries a

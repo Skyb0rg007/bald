@@ -22,9 +22,9 @@ Usage: bench-cpu.py <workload>[,<workload>...] [runs] [arm[,arm...]]
 An arm is a linker name, optionally with a bald worker count: "bald",
 "bald@24", "wild", "reld", "mold". Default arms are bald,wild,reld,mold.
 
-By default this includes Bald's asynchronous cache construction because the
-question is total machine cost. Set BALD_CACHE=0 when comparing cold-link work
-alone: unique output paths cannot reuse the cache.
+Every arm is a cold full link: each sample has a fresh output and Bald's cache
+is disabled. This keeps total CPU comparisons from charging Bald for building
+incremental state that the other linkers cannot consume.
 """
 import os
 import statistics
@@ -103,7 +103,10 @@ def drain(cg, timeout=10.0):
     return False
 
 
-controlled_env = bench_env.controlled_environment_with_cache
+def controlled_env():
+    environment = bench_env.controlled_environment()
+    environment["BALD_CACHE"] = "0"
+    return environment
 
 
 def fork_exec(cmd, cwd, env, cg):
@@ -190,8 +193,8 @@ def run_one(cg, linker, wl, tag):
         cmd, cwd, environment, cg
     )
     ok = rc == 0 and drained and verify_output(out, expected, environment)
-    # The cgroup is drained, so a forked cache child can no longer recreate
-    # either file after cleanup (the wall harnesses instead disable it).
+    # The cgroup is drained before cleanup so forked teardown cannot overlap
+    # the next arm.
     for f in (out, out + ".bald-cache"):
         try:
             os.unlink(f)

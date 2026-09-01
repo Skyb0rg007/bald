@@ -7,15 +7,15 @@ the same matrix:
 
 * trained set: the six workloads used by Bald's PGO profile;
 * held-out set: C++ release/function-sections, Rust release, a shared library,
-  and 1/25/100-percent archive extraction;
+  custom output sections, and 1/25/100-percent archive extraction;
 * matched scaling: 1, 4, and all available CPUs on the representative large
-  workloads;
-* edited relink: Bald's one-object incremental patch versus full Wild and Reld
-  relinks.
+  workloads.
 
-Each sample gets a unique output and BALD_CACHE=0, so no full-link row can turn
-into a null relink. Seeded cyclic/reverse arm order is balanced and recorded
-per cell. Every output is run (or loaded and called for the DSO). Caller
+Every competitive sample is a cold full link: it gets a unique output and
+BALD_CACHE=0. Incremental results are omitted because neither Wild nor Reld
+exposes a compatible incremental-link mode. Seeded cyclic/reverse arm order is
+balanced and recorded per cell. Every output is run (or loaded and called for
+the DSO). Caller
 latency stops at linker-parent exit; completion time and total cgroup CPU
 continue through descendant drain. Cgroup
 memory peak is preferred when delegated, with explicitly labelled sampled
@@ -69,9 +69,12 @@ WILD = WILD_PGO_ROOT / "use" / "release" / "wild"
 WILD_PGO_PROFILE = WILD_PGO_ROOT / "wild.profdata"
 WILD_PGO_STAMP = WILD_PGO_ROOT / "use.profile-sha256"
 WILD_PGO_TRAINING_STAMP = WILD_PGO_ROOT / "training-input.sha256"
-RELD_TARGET_ROOT = Path(os.environ.get(
-    "BALD_RELD_TARGET_ROOT", str(RELD_REPO / "target")))
-RELD = RELD_TARGET_ROOT / "release" / "reld"
+RELD_PGO_ROOT = Path(os.environ.get(
+    "BALD_RELD_PGO_ROOT", str(RELD_REPO / "target-bald-pgo")))
+RELD = RELD_PGO_ROOT / "use" / "release" / "reld"
+RELD_PGO_PROFILE = RELD_PGO_ROOT / "reld.profdata"
+RELD_PGO_STAMP = RELD_PGO_ROOT / "use.profile-sha256"
+RELD_PGO_TRAINING_STAMP = RELD_PGO_ROOT / "training-input.sha256"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
 PGO_PROFILE = ROOT / "pgo" / "bald.profdata"
@@ -84,6 +87,7 @@ LINKERS = ("bald", "wild", "reld")
 COMPETITORS = ("wild", "reld")
 LINKER_ENV_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
+CUSTOM_SECTION_COUNT = 12_288
 
 
 def workspace_rust_version(manifest: Path, toml_module=tomllib) -> str:
@@ -186,6 +190,10 @@ def workload_matrix() -> list[Workload]:
                  (), ("version", None), run_with=BENCH / "rg" / "run-with"),
         Workload("shared-dso", "held-out", BENCH / "dso-rel", dso,
                  ("dso", expected(BENCH / "dso-rel" / "score.expected"))),
+        Workload("custom-sections", "held-out", BENCH / "custom-sections",
+                 (str(BENCH / "custom-sections" / "custom-sections.o"),
+                  "--no-gc-sections"),
+                 ("exit-sections", 23), True),
         Workload("archive-01", "held-out", archive,
                  (str(archive / "main01.o"), str(archive / "libmembers.a")),
                  ("exit", expected(archive / "main01.expected")), True),
@@ -269,21 +277,31 @@ def prepare() -> dict[str, str]:
         raise SystemExit("scorecard: Wild binary is newer than its PGO stamp")
 
     reld_env = dict(env)
-    reld_env["CARGO_TARGET_DIR"] = str(RELD_TARGET_ROOT)
+    reld_env.update({
+        "BALD_RELD_REPO": str(RELD_REPO),
+        "BALD_RELD_PGO_ROOT": str(RELD_PGO_ROOT),
+        "BALD_BENCH_ROOT": str(BENCH),
+        "BALD_MOLD_BUILD": str(MOLD_BUILD),
+        "BALD_W10_RSP": str(W10_RSP),
+    })
     reld_source_before = bench_manifest.source_tree_fingerprint(
-        RELD_REPO, excluded_roots=(RELD_TARGET_ROOT,)
+        RELD_REPO, excluded_roots=(RELD_PGO_ROOT,)
     )
-    run_checked([
-        "rustup", "run", reld_toolchain(), "cargo", "build", "--locked",
-        "--release", "--package", "reld", "--bin", "reld",
-    ], cwd=RELD_REPO, env=reld_env)
+    run_checked([str(ROOT / "scripts" / "build-reld-pgo.sh")], env=reld_env)
     reld_source_after = bench_manifest.source_tree_fingerprint(
-        RELD_REPO, excluded_roots=(RELD_TARGET_ROOT,)
+        RELD_REPO, excluded_roots=(RELD_PGO_ROOT,)
     )
     if reld_source_before != reld_source_after:
         raise SystemExit("scorecard: Reld source tree changed while its artifact was built")
-    if not RELD.is_file():
-        raise SystemExit("scorecard: Reld release binary is missing after build")
+    if (not RELD.is_file() or not RELD_PGO_PROFILE.is_file()
+            or not RELD_PGO_STAMP.is_file() or not RELD_PGO_TRAINING_STAMP.is_file()):
+        raise SystemExit(
+            "scorecard: Reld PGO binary, profile, or training stamp is missing after build"
+        )
+    if RELD_PGO_STAMP.read_text().strip() != sha256(RELD_PGO_PROFILE):
+        raise SystemExit("scorecard: Reld PGO stamp does not match the profile content")
+    if RELD.stat().st_mtime_ns > RELD_PGO_STAMP.stat().st_mtime_ns:
+        raise SystemExit("scorecard: Reld binary is newer than its PGO stamp")
     return {
         "bald_source_sha256": bald_source_after,
         "wild_source_sha256": wild_source_after,
@@ -351,6 +369,17 @@ def cpu_model() -> str:
     except OSError:
         pass
     return platform.processor() or "unknown"
+
+
+def filesystem_type(path: Path) -> str:
+    """Return the kernel filesystem name for the competitive output directory."""
+    path.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(
+        ["stat", "--file-system", "--format=%T", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
 
 
 def available_cpu_ids() -> list[int]:
@@ -461,7 +490,7 @@ def rss_monitor(
 
 
 def command(linker: str, wl: Workload, out: Path, threads: int | None,
-            *, no_fork: bool = False, incremental: bool = False) -> list[str]:
+            *, no_fork: bool = False) -> list[str]:
     binaries = {"bald": BALD, "wild": WILD, "reld": RELD}
     binary = binaries[linker]
     cmd = [str(binary)]
@@ -475,8 +504,6 @@ def command(linker: str, wl: Workload, out: Path, threads: int | None,
     if threads is not None:
         option = "thread-count" if linker == "wild" else "threads"
         cmd.append(f"--{option}={threads}")
-    if incremental and linker == "bald":
-        cmd.append("--incremental")
     if wl.needs_entry and linker != "bald":
         cmd += ["-e", "_start"]
     if wl.run_with is not None:
@@ -491,15 +518,17 @@ def verify_output(wl: Workload, out: Path) -> bool:
         return False
     kind, value = wl.verify
     try:
-        if kind == "exit":
+        if kind in ("exit", "exit-sections"):
             p = subprocess.run([str(out)], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=30,
-                               env=linker_env(False))
-            return p.returncode == value
+                               env=linker_env())
+            if p.returncode != value:
+                return False
+            return kind == "exit" or elf_section_count(out) >= CUSTOM_SECTION_COUNT
         if kind == "version":
             p = subprocess.run([str(out), "--version"], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=30,
-                               env=linker_env(False))
+                               env=linker_env())
             return p.returncode == 0
         if kind == "dso":
             probe = ("import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); "
@@ -507,24 +536,53 @@ def verify_output(wl: Workload, out: Path) -> bool:
                      "raise SystemExit(0 if f()==int(sys.argv[2]) else 1)")
             p = subprocess.run([sys.executable, "-c", probe, str(out), str(value)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=30, env=linker_env(False))
+                               timeout=30, env=linker_env())
             return p.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
     raise AssertionError(kind)
 
 
-def linker_env(incremental: bool) -> dict[str, str]:
-    """Controlled environment shared by all linkers and output verification."""
+def elf_section_count(path: Path) -> int:
+    """Read ELF section count, including the extended-numbering form."""
+    with path.open("rb") as source:
+        header = source.read(64)
+        if len(header) < 52 or header[:4] != b"\x7fELF":
+            return 0
+        elf_class, encoding = header[4], header[5]
+        if encoding not in (1, 2):
+            return 0
+        byteorder = "little" if encoding == 1 else "big"
+        if elf_class == 2:
+            if len(header) < 64:
+                return 0
+            section_offset = int.from_bytes(header[40:48], byteorder)
+            section_count = int.from_bytes(header[60:62], byteorder)
+            extended_size_offset = 32
+        elif elf_class == 1:
+            section_offset = int.from_bytes(header[32:36], byteorder)
+            section_count = int.from_bytes(header[48:50], byteorder)
+            extended_size_offset = 20
+        else:
+            return 0
+        if section_count != 0 or section_offset == 0:
+            return section_count
+        source.seek(section_offset + extended_size_offset)
+        width = 8 if elf_class == 2 else 4
+        raw_count = source.read(width)
+        return int.from_bytes(raw_count, byteorder) if len(raw_count) == width else 0
+
+
+def linker_env() -> dict[str, str]:
+    """Controlled cold-link environment shared by every competitive arm."""
     env = bench_env.controlled_environment()
-    if not incremental:
-        env["BALD_CACHE"] = "0"
+    env["BALD_CACHE"] = "0"
     return env
 
 
 def build_env() -> dict[str, str]:
     """Remove ambient compiler choices while preserving tool/cache locations."""
-    env = linker_env(False)
+    env = linker_env()
     exact = {
         "AR", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS",
         "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR",
@@ -558,7 +616,7 @@ def resolved_input_manifest(wl: Workload) -> dict:
             returncode, stderr, paths = bench_manifest.trace_command_inputs(
                 traced_argv,
                 cwd=wl.cwd,
-                environment=linker_env(False),
+                environment=linker_env(),
                 trace=trace,
                 excluded=(out, cache, trace),
             )
@@ -591,71 +649,6 @@ def resolved_input_manifest(wl: Workload) -> dict:
         combined.update(linker.encode() + b"\0")
         combined.update(arms[linker]["sha256"].encode() + b"\0")
     return {"sha256": combined.hexdigest(), "arms": arms}
-
-
-def edited_relink_input_manifest() -> dict:
-    """Describe the immutable inputs and both phases of the edited-relink row.
-
-    The incremental cache and primed output are regenerated by the recorded
-    linker binary before every timed edit, so their identity is defined by the
-    prime argv and these content-addressed source objects rather than by a
-    reusable external fixture.
-    """
-    base = BENCH / "mid201"
-    stable_inputs = [
-        base / f"s{i}.o" for i in range(200) if i != 30
-    ] + [base / "main.o", base / "s30.base.o", base / "s30.edit.o"]
-    identities = bench_manifest.file_identities(stable_inputs)
-    wl = Workload("edit-one-object", "held-out", base, (), ("exit", 4), True)
-    current = Path("/EDIT_OBJECT")
-    out = Path("/EDIT_OUTPUT")
-    source_args = [str(base / f"s{i}.o") for i in range(200)] + [str(base / "main.o")]
-    args = tuple(str(current) if Path(arg).name == "s30.o" else arg
-                 for arg in source_args)
-    actual = dataclasses.replace(wl, args=args)
-    arms = {}
-    for linker in LINKERS:
-        prime = command(
-            linker,
-            actual,
-            out,
-            None,
-            no_fork=True,
-            incremental=(linker == "bald"),
-        )
-        measured = command(
-            linker,
-            actual,
-            out,
-            None,
-            incremental=(linker == "bald"),
-        )
-        arm_digest = hashlib.sha256()
-        arm_digest.update(b"bald.edited-relink-arm.v1\0")
-        for argv in (prime, measured):
-            arm_digest.update(bench_manifest.manifest_fingerprint(
-                cwd=base, argv=argv, identities=identities
-            ).encode() + b"\0")
-        arms[linker] = {
-            "cwd": str(base.resolve()),
-            "prime_argv_template": prime,
-            "measured_argv_template": measured,
-            "environment_sha256": bench_manifest.environment_fingerprint(
-                linker_env(linker == "bald")
-            ),
-            "sha256": arm_digest.hexdigest(),
-        }
-    combined = hashlib.sha256()
-    combined.update(b"bald.edited-relink-input.v1\0")
-    for linker in LINKERS:
-        combined.update(linker.encode() + b"\0")
-        combined.update(arms[linker]["sha256"].encode() + b"\0")
-    return {
-        "sha256": combined.hexdigest(),
-        "files": identities,
-        "arms": arms,
-        "prime_state": "regenerated from s30.base.o before every timed s30.edit.o link",
-    }
 
 
 def assert_manifest_inputs_unchanged(manifests: list[dict]) -> None:
@@ -820,28 +813,24 @@ class Runner:
                 total, user, system, peak_rss[0], memory_start,
                 cgroup_memory_peak)
 
-    def run(self, linker: str, wl: Workload, tag: str, threads: int | None = None,
-            *, incremental: bool = False, args_override: tuple[str, ...] | None = None,
-            out_override: Path | None = None) -> Sample:
+    def run(self, linker: str, wl: Workload, tag: str, threads: int | None = None) -> Sample:
         self.counter += 1
         cgroup = self.parent / f"bscore-{os.getpid()}-{self.counter}"
         cgroup.mkdir()
-        out = out_override or OUTD / f"{wl.name}.{linker}.{tag}.{self.counter}"
-        if out_override is None:
-            for path in (out, Path(str(out) + ".bald-cache")):
-                path.unlink(missing_ok=True)
-        actual = dataclasses.replace(wl, args=args_override) if args_override is not None else wl
-        argv = command(linker, actual, out, threads, incremental=incremental)
-        env = linker_env(incremental)
+        out = OUTD / f"{wl.name}.{linker}.{tag}.{self.counter}"
+        for path in (out, Path(str(out) + ".bald-cache")):
+            path.unlink(missing_ok=True)
+        argv = command(linker, wl, out, threads)
+        env = linker_env()
 
         with tempfile.TemporaryFile(mode="w+") as err:
             (rc, wall_ms, completion_ms, drained, total, user, system,
              peak_rss, cgroup_memory_start, cgroup_memory_peak) = self.fork_exec(
-                 argv, actual.cwd, env, cgroup, err.fileno())
+                 argv, wl.cwd, env, cgroup, err.fileno())
             err.seek(0)
             stderr = err.read()
 
-        ok = rc == 0 and drained and peak_rss > 0 and verify_output(actual, out)
+        ok = rc == 0 and drained and peak_rss > 0 and verify_output(wl, out)
         output_mib = out.stat().st_size / (1024 * 1024) if out.exists() else 0.0
         for path in (out, Path(str(out) + ".bald-cache")):
             path.unlink(missing_ok=True)
@@ -1010,76 +999,6 @@ def aggregate_speedup(rows: list[dict], population: str, competitor: str) -> dic
     return result
 
 
-def prime_edit(linker: str, wl: Workload, current: Path, out: Path,
-               args: tuple[str, ...]) -> None:
-    current.write_bytes((BENCH / "mid201" / "s30.base.o").read_bytes())
-    prime_wl = dataclasses.replace(wl, args=args)
-    argv = command(linker, prime_wl, out, None, no_fork=True,
-                   incremental=(linker == "bald"))
-    env = linker_env(linker == "bald")
-    p = subprocess.run(argv, cwd=wl.cwd, env=env, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, text=True)
-    cache = Path(str(out) + ".bald-cache")
-    valid = p.returncode == 0 and out.is_file() and out.stat().st_size > 0
-    if linker == "bald":
-        valid = valid and cache.is_file() and cache.stat().st_size > 0
-    if not valid:
-        raise SystemExit(f"scorecard: could not prime {linker} edited relink\n{p.stderr[-3000:]}")
-
-
-def benchmark_edit(runner: Runner) -> dict:
-    base = BENCH / "mid201"
-    source_args = [str(base / f"s{i}.o") for i in range(200)] + [str(base / "main.o")]
-    wl = Workload("edit-one-object", "held-out", base, (), ("exit", 4), True)
-    rows = {linker: [] for linker in LINKERS}
-    arm_orders = bench_stats.balanced_arm_orders(
-        LINKERS, DEFAULT_ROUNDS, "edit-one-object"
-    )
-    for i in range(DEFAULT_ROUNDS + 1):
-        order = LINKERS if i == 0 else arm_orders[i - 1]
-        for linker in order:
-            current = OUTD / f"edit-current.{linker}.{i}.o"
-            out = OUTD / f"edit-prime.{linker}.{i}"
-            args = tuple(str(current) if Path(a).name == "s30.o" else a for a in source_args)
-            prime_edit(linker, wl, current, out, args)
-            current.write_bytes((base / "s30.edit.o").read_bytes())
-            if i:
-                rows[linker].append(runner.run(
-                    linker, wl, f"edit-{i}", None,
-                    incremental=(linker == "bald"), args_override=args,
-                    out_override=out))
-            current.unlink(missing_ok=True)
-            out.unlink(missing_ok=True)
-            Path(str(out) + ".bald-cache").unlink(missing_ok=True)
-    comparisons = {}
-    for competitor in COMPETITORS:
-        speedup, low, high = paired_speedup(
-            rows["bald"], rows[competitor], f"edit-one-object:{competitor}"
-        )
-        comparisons[competitor] = {
-            "speedup_over_bald": speedup,
-            "ci95": [low, high],
-            "estimand": bench_stats.ESTIMAND.replace(
-                "B_wall/A_wall", f"{competitor.title()}_wall/Bald_wall"
-            ),
-        }
-    result = {
-        "workload": wl.name,
-        "population": wl.population,
-        "threads": None,
-        "rounds": DEFAULT_ROUNDS,
-        "arm_orders": [list(order) for order in arm_orders],
-        **{linker: sample_summary(rows[linker]) for linker in LINKERS},
-        "comparisons": comparisons,
-    }
-    result.update({
-        "speedup_wild_over_bald": comparisons["wild"]["speedup_over_bald"],
-        "speedup_ci95": comparisons["wild"]["ci95"],
-        "speedup_estimand": comparisons["wild"]["estimand"],
-    })
-    return result
-
-
 def main() -> int:
     if len(sys.argv) != 1:
         raise SystemExit("usage: scripts/bench-scorecard.py  (the canonical matrix has no options)")
@@ -1091,7 +1010,6 @@ def main() -> int:
     resolved_manifests = {
         workload.name: resolved_input_manifest(workload) for workload in matrix
     }
-    edit_manifest = edited_relink_input_manifest()
     cpu_ids = available_cpu_ids()
     cpus = len(cpu_ids)
     provenance = {
@@ -1102,6 +1020,8 @@ def main() -> int:
         "cpu": cpu_model(),
         "available_cpus": cpus,
         "cpu_affinity": cpu_ids,
+        "output_directory": str(OUTD),
+        "output_filesystem": filesystem_type(OUTD),
         "load_average_start": list(os.getloadavg()),
         "host_controls_start": host_controls(),
         "bald_rustc": subprocess.run(["rustc", "--version", "--verbose"], capture_output=True,
@@ -1122,9 +1042,11 @@ def main() -> int:
         "reld_git": git_identity(RELD_REPO),
         "reld_source_sha256": preparation["reld_source_sha256"],
         "reld_sha256": sha256(RELD),
+        "reld_pgo_sha256": sha256(RELD_PGO_PROFILE),
+        "reld_pgo_training_key": RELD_PGO_TRAINING_STAMP.read_text().strip(),
         "reld_engine": "native reld forced with --engine=reld",
         "protocol": ("source-bound release builds with PGO where applicable; "
-                     "resolved-input manifests; fresh output; "
+                     "resolved-input manifests; cold full links; fresh output; "
                      "BALD_CACHE=0; warm input page cache; direct exec; fork included; "
                      "controlled linker environment"),
         "measurement": {
@@ -1150,6 +1072,10 @@ def main() -> int:
             ),
             "fresh_output": True,
             "bald_cache": False,
+            "comparison_mode": "cold-full-link-only",
+            "incremental_comparison": (
+                "omitted: Wild and Reld expose no compatible incremental-link mode"
+            ),
             "input_page_cache": "warm",
             "validation": "behavioral-execution",
             "speedup_estimands": {
@@ -1171,33 +1097,27 @@ def main() -> int:
             "scrubbed_environment": sorted(LINKER_ENV_EXACT),
             "scrubbed_environment_prefixes": list(LINKER_ENV_PREFIXES),
             "full_link_environment_sha256": bench_manifest.environment_fingerprint(
-                linker_env(False)
-            ),
-            "incremental_environment_sha256": bench_manifest.environment_fingerprint(
-                linker_env(True)
+                linker_env()
             ),
             "build_environment_sha256": bench_manifest.environment_fingerprint(build_env()),
         },
         "input_fingerprints": {
-            **{
-                name: manifest["sha256"]
-                for name, manifest in resolved_manifests.items()
-            },
-            "edit-one-object": edit_manifest["sha256"],
+            name: manifest["sha256"]
+            for name, manifest in resolved_manifests.items()
         },
         "direct_argv_input_fingerprints": {
             wl.name: input_fingerprint(wl) for wl in matrix
         },
         "resolved_input_manifests": resolved_manifests,
-        "edited_relink_input_manifest": edit_manifest,
     }
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
-                "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc", "reld_rustc",
+                "cpu_affinity", "output_directory", "output_filesystem", "load_average_start",
+                "bald_rustc", "wild_rustc", "reld_rustc",
                 "bald_git", "bald_source_sha256", "bald_sha256", "bald_pgo_sha256",
                 "wild_git", "wild_source_sha256", "wild_sha256", "wild_pgo_sha256",
                 "wild_pgo_training_key", "reld_git", "reld_source_sha256",
-                "reld_sha256", "reld_engine"):
+                "reld_sha256", "reld_pgo_sha256", "reld_pgo_training_key", "reld_engine"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
     print(" input fingerprints:")
@@ -1205,7 +1125,7 @@ def main() -> int:
         print(f"   {name:<17} {fingerprint}")
 
     runner = Runner()
-    print(f"\n== default-policy standings ({DEFAULT_ROUNDS} balanced rounds) ==")
+    print(f"\n== cold full-link default-policy standings ({DEFAULT_ROUNDS} balanced rounds) ==")
     print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
     print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
           " CPU ms B/R     memory MiB B/R out MiB B/R")
@@ -1227,7 +1147,8 @@ def main() -> int:
     by_name = {w.name: w for w in matrix}
     scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "cxx-release", "archive-100")
     thread_counts = tuple(dict.fromkeys((1, min(4, cpus), cpus)))
-    print(f"\n== matched thread scaling ({SCALING_ROUNDS} balanced rounds; threads={thread_counts}) ==")
+    print(f"\n== matched cold full-link thread scaling "
+          f"({SCALING_ROUNDS} balanced rounds; threads={thread_counts}) ==")
     print("workload          threads rival  bald median  rival median  paired Rival/Bald [95% CI]")
     scaling = []
     for name in scale_names:
@@ -1243,22 +1164,14 @@ def main() -> int:
                       f"{comparison['speedup_over_bald']:10.3f} "
                       f"[{low:5.3f},{high:5.3f}]")
 
-    print(f"\n== edited relink ({DEFAULT_ROUNDS} balanced rounds) ==")
-    print("Bald: --incremental one-object patch; Wild and Reld: full link after the same edit.")
-    print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
-    edit = benchmark_edit(runner)
-    print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
-          " CPU ms B/R     memory MiB B/R out MiB B/R")
-    print_cell(edit)
-
-    assert_manifest_inputs_unchanged([*resolved_manifests.values(), edit_manifest])
+    assert_manifest_inputs_unchanged(list(resolved_manifests.values()))
     provenance["load_average_end"] = list(os.getloadavg())
     provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
-    report = {"schema": "bald.performance-scorecard", "version": 4,
+    report = {"schema": "bald.performance-scorecard", "version": 6,
               "provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
-              "scaling": scaling, "edited_relink": edit}
+              "scaling": scaling}
     RESULT_JSON.write_text(json.dumps(report, indent=2) + "\n")
     print(f"\nscorecard JSON: {RESULT_JSON}")
     print("scope: this host only; broad superiority requires the identical command on another CPU family.")

@@ -22,10 +22,9 @@ L = {"bald": [BALD],
 names = list(L)
 
 
-def controlled_env(cache: bool = False):
+def controlled_env():
     env = bench_env.controlled_environment()
-    if not cache:
-        env["BALD_CACHE"] = "0"
+    env["BALD_CACHE"] = "0"
     return env
 
 

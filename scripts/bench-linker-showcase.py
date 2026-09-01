@@ -553,6 +553,7 @@ def validate_linkers(scorecard) -> None:
     artifacts = (
         ("Bald", scorecard.BALD, scorecard.PGO_PROFILE, scorecard.PGO_STAMP),
         ("Wild", scorecard.WILD, scorecard.WILD_PGO_PROFILE, scorecard.WILD_PGO_STAMP),
+        ("Reld", scorecard.RELD, scorecard.RELD_PGO_PROFILE, scorecard.RELD_PGO_STAMP),
     )
     for name, binary, profile, stamp in artifacts:
         if not binary.is_file() or not profile.is_file() or not stamp.is_file():
@@ -562,10 +563,12 @@ def validate_linkers(scorecard) -> None:
             raise SystemExit(f"{name} PGO stamp does not match its profile")
         if binary.stat().st_mtime_ns > stamp.stat().st_mtime_ns:
             raise SystemExit(f"{name} binary is newer than its PGO stamp")
-    if not scorecard.WILD_PGO_TRAINING_STAMP.is_file():
-        raise SystemExit("Wild PGO corpus/source training stamp is missing")
-    if not scorecard.RELD.is_file():
-        raise SystemExit("Reld release binary is missing")
+    for name, stamp in (
+        ("Wild", scorecard.WILD_PGO_TRAINING_STAMP),
+        ("Reld", scorecard.RELD_PGO_TRAINING_STAMP),
+    ):
+        if not stamp.is_file():
+            raise SystemExit(f"{name} PGO corpus/source training stamp is missing")
 
 
 def corpus_size(workload: dict) -> int:
@@ -689,6 +692,8 @@ def main() -> int:
             "reld_git": scorecard.git_identity(scorecard.RELD_REPO),
             "reld_source_sha256": preparation["reld_source_sha256"],
             "reld_sha256": scorecard.sha256(scorecard.RELD),
+            "reld_pgo_sha256": scorecard.sha256(scorecard.RELD_PGO_PROFILE),
+            "reld_pgo_training_key": scorecard.RELD_PGO_TRAINING_STAMP.read_text().strip(),
             "reld_engine": "native reld forced with --engine=reld",
             "corpus": str(args.corpus),
             "corpus_fingerprints": corpus_fingerprints(workloads),

@@ -397,6 +397,16 @@ impl LayoutPrepopulate {
             return Ok(None);
         };
         let cleanup = || remove_if_same_file(path, identity);
+        // tmpfs fallocate eagerly allocates and zeroes memory. On a captured
+        // 28 MiB Rust link, reserving the 48 MiB estimate took 26 ms before
+        // useful output work could begin; late mmap faults were cheaper. Disk
+        // filesystems can still turn the reservation into cheap unwritten
+        // extents, so retain the measured prepopulation route everywhere else.
+        #[cfg(target_os = "linux")]
+        if !prepopulate_supported_on_file_system(&file) {
+            cleanup();
+            return Ok(None);
+        }
         #[cfg(target_os = "linux")]
         if !reserve {
             let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -508,6 +518,24 @@ impl LayoutPrepopulate {
         }
         bail!("output prepopulate thread was already joined")
     }
+}
+
+#[cfg(target_os = "linux")]
+const TMPFS_MAGIC: u64 = 0x0102_1994;
+
+#[cfg(target_os = "linux")]
+fn prepopulate_supported_for_type(file_system_type: u64) -> bool {
+    file_system_type != TMPFS_MAGIC
+}
+
+#[cfg(target_os = "linux")]
+fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
+    let mut information = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    let result = unsafe { libc::fstatfs(file.as_raw_fd(), information.as_mut_ptr()) };
+    // Preserve the established path when the kernel cannot identify the
+    // filesystem. The targeted regression is specifically known tmpfs.
+    result != 0
+        || prepopulate_supported_for_type(unsafe { information.assume_init() }.f_type as u64)
 }
 
 impl Drop for LayoutPrepopulate {
@@ -691,6 +719,18 @@ fn windows_single_link(file: &std::fs::File) -> bool {
 #[cfg(unix)]
 fn system_page_size() -> usize {
     unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speculative_prepopulation_skips_tmpfs() {
+        assert!(!prepopulate_supported_for_type(TMPFS_MAGIC));
+        assert!(prepopulate_supported_for_type(0xef53)); // ext2/3/4
+        assert!(prepopulate_supported_for_type(0x5846_5342)); // XFS
+    }
 }
 
 #[cfg(windows)]

@@ -20,7 +20,7 @@ two numbers a solo benchmark structurally cannot produce:
   makespan     wall from releasing every ready linker process together to the
                last original linker process exiting -- what a build waits for.
   total CPU    machine-seconds charged to the whole batch, split user/system,
-               INCLUDING forked teardown and cache children (the cgroup keeps
+               INCLUDING forked teardown descendants (the cgroup keeps
                counting after the parent exits; see bench-cpu.py).
 
 and the derived number that exposes a latency-for-CPU trade:
@@ -46,9 +46,10 @@ Every output is verified (trap 1: a failed link is fast and its timings look
 plausible). CPU is sampled after the cgroup drains but before verification, so
 the checks are not charged to the measurement.
 
-BALD_CACHE is left at the production default so the asynchronous cache child
-counts toward total machine cost -- that is one of the two hidden-CPU items
-being priced. Set BALD_CACHE=0 to measure cold-link work alone.
+Every arm is a cold full link: outputs are fresh and BALD_CACHE=0. Incremental
+cache construction is excluded because this harness can compare arbitrary
+linker binaries, and charging only Bald for reusable state would not be a
+like-for-like contention measurement.
 """
 import glob
 import os
@@ -82,10 +83,8 @@ WORKLOADS = {
 
 def controlled_env():
     """Remove ambient linker/thread/jobserver policy from measured children."""
-    cache = os.environ.get("BALD_CACHE")
     env = bench_env.controlled_environment()
-    if cache is not None:
-        env["BALD_CACHE"] = cache
+    env["BALD_CACHE"] = "0"
     return env
 
 
@@ -112,7 +111,7 @@ def make_cgroup(parent, name):
     bench-cpu.py uses one shared child cgroup for every run and takes deltas
     around each link, which is correct for its sequential single-link
     measurements. A batch here holds N concurrent links plus their forked
-    teardown and cache children, so a fresh cgroup per batch is easier to
+    teardown descendants, so a fresh cgroup per batch is easier to
     reason about: counters start at zero (no delta arithmetic), and the drain
     check has an unambiguous answer because nothing else was ever in it.
 
@@ -151,7 +150,7 @@ def cpu_usec(cg):
 
 
 def drain(cg, timeout=30.0):
-    """Wait until the cgroup empties -- the forked teardown/cache children."""
+    """Wait until the cgroup empties, including forked teardown."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         with open(os.path.join(cg, "cgroup.procs")) as f:
@@ -409,7 +408,7 @@ def main():
                 time.sleep(0.45)
 
     print(f"bench-parallel: {wl}, {jobs} concurrent, {rounds} rounds, "
-          f"BALD_CACHE={os.environ.get('BALD_CACHE', 'default')}")
+          "cold full links, BALD_CACHE=0")
     print(f"bench-parallel: {BALD}")
     if cc:
         print(f"bench-parallel: {cc} background compile jobs "

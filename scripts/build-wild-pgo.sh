@@ -48,8 +48,9 @@ TOOLCHAIN=$(uv run --managed-python --no-project python -c \
     "$WILD_REPO/Cargo.toml")
 RUSTC_VERSION=$(rustup run "$TOOLCHAIN" rustc -Vv)
 TRAINING_KEY=$(uv run --managed-python --script "$(dirname "$0")/pgo-training-key.py" \
-    --wild-repo "$WILD_REPO" \
-    --wild-pgo-root "$PGO_ROOT" \
+    --linker-name wild \
+    --linker-repo "$WILD_REPO" \
+    --linker-pgo-root "$PGO_ROOT" \
     --bench "$BENCH" \
     --mold-build "$MOLD_BUILD" \
     --w10-rsp "$W10_RSP" \

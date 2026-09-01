@@ -24,6 +24,8 @@ system-wide even when filtered to a cgroup):
     sudo setcap cap_perfmon+ep /usr/lib/linux-tools-<ver>/perf
 
 Usage: bench-perf.py <workload>[,...] [runs] [arm[,arm...]]
+
+Every arm is a cold full link with a fresh output and BALD_CACHE=0.
 """
 import os
 import re
@@ -105,7 +107,10 @@ def cgroups():
     return "/sys/fs/cgroup/" + rel, rel
 
 
-controlled_env = bench_env.controlled_environment_with_cache
+def controlled_env():
+    environment = bench_env.controlled_environment()
+    environment["BALD_CACHE"] = "0"
+    return environment
 
 
 def verify_output(out, expected, env):

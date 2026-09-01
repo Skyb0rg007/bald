@@ -33,7 +33,7 @@ pub struct Contrib<'link> {
 }
 
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ContribRank(Option<NonZeroU32>);
 
 const _: [(); 4] = [(); std::mem::size_of::<ContribRank>()];
