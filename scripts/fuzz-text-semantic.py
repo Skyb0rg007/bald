@@ -424,7 +424,11 @@ def write_linker_scripts(case, rng):
     elif shape == 1:
         leaf = "OUTPUT_FORMAT(elf64-x86-64)\nINPUT(main.o libproviders.a)\n"
     elif shape == 2:
-        leaf = "TARGET(elf64-x86-64)\nGROUP(main.o AS_NEEDED(libproviders.a))\n"
+        # TARGET changes how following input files are interpreted and Bald
+        # deliberately rejects it. OUTPUT_ARCH exercises the supported target
+        # constraint without turning an acknowledged feature gap into a fuzz
+        # finding.
+        leaf = "OUTPUT_ARCH(i386:x86-64)\nGROUP(main.o AS_NEEDED(libproviders.a))\n"
     elif shape == 3:
         leaf = "INPUT(main.o)\nGROUP(-lproviders)\n"
     elif shape == 4:

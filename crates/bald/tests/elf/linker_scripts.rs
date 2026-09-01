@@ -410,6 +410,63 @@ fn linker_script_memory_regions_and_load_addresses() {
 }
 
 #[test]
+fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "empty-orphan.c",
+        "__attribute__((section(\".payload\"), used)) int payload = 42;\n\
+         void _start(void) {}\n",
+        &[
+            "-fno-pic",
+            "-ffreestanding",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+    let script = t.path("empty-orphan.ld");
+    std::fs::write(
+        &script,
+        "MEMORY {\n\
+           flash (rx) : ORIGIN = 0x08000000, LENGTH = 64K\n\
+           ram  (rw) : ORIGIN = 0x20000000, LENGTH = 32K\n\
+         }\n\
+         SECTIONS {\n\
+           .text : { *(.text*) } > flash\n\
+           .payload : { *(.payload) } > ram AT> flash\n\
+         }\n",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+
+    let output = Command::new(readelf())
+        .arg("-SW")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "readelf failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let data = String::from_utf8_lossy(&output.stdout);
+    let file_size = std::fs::metadata(&exe).unwrap().len();
+    let data_line = data
+        .lines()
+        .find(|line| line.split_whitespace().any(|field| field == ".data"))
+        .unwrap_or_else(|| panic!("missing empty .data orphan:\n{data}"));
+    let fields: Vec<_> = data_line.split_whitespace().collect();
+    let name = fields.iter().position(|field| *field == ".data").unwrap();
+    let offset = u64::from_str_radix(fields[name + 3], 16).unwrap();
+    assert!(
+        offset <= file_size,
+        "empty .data offset {offset:#x} exceeds file size {file_size:#x}:\n{data}"
+    );
+}
+
+#[test]
 fn linker_script_data_commands_and_fill_write_bytes() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

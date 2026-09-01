@@ -191,10 +191,14 @@ def build(case, linker, name, plan, *, candidate=False):
     directory = linker_dir(case, linker, name)
     (case / name).mkdir(exist_ok=True)
     arch = ARCHES[plan["arch"]]
+    driver_flags = (
+        ["-mno-fix-cortex-a53-843419"] if plan["arch"] == "aarch64" else []
+    )
     dialect = [arch["descriptors"]] if plan["gnu2"] and arch["descriptors"] else []
     result = run(
         [
             arch["cc"],
+            *driver_flags,
             f"-B{directory}",
             "-O1",
             "-fpic",
@@ -212,6 +216,7 @@ def build(case, linker, name, plan, *, candidate=False):
     result = run(
         [
             arch["cc"],
+            *driver_flags,
             f"-B{directory}",
             "-O1",
             "-pie" if plan["pie"] else "-no-pie",

@@ -40,11 +40,11 @@ pub fn layout(
             outsecs[section].perm(),
         );
         if size == 0 {
-            outsecs[section].offset = segments
-                .last()
-                .filter(|segment| address >= segment.vaddr)
-                .map(|segment| segment.offset + (address - segment.vaddr))
-                .unwrap_or(offset);
+            // There are no bytes whose VMA-to-file mapping must be
+            // preserved. In particular, do not project an empty orphan in a
+            // distant MEMORY region through the previous segment: that can
+            // put sh_offset far beyond EOF, which objcopy correctly rejects.
+            outsecs[section].offset = offset;
             continue;
         }
         let nobits = outsecs[section].is_nobits();
