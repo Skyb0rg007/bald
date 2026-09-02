@@ -112,7 +112,9 @@ fn validate_id_capacities(objects: usize, input_sections: usize) -> Result<()> {
 
 #[cfg(test)]
 mod capacity_tests {
-    use super::validate_id_capacities;
+    use bald_pe_write_types::OutputSectionId;
+
+    use super::{Def, validate_id_capacities};
 
     #[test]
     fn compact_id_bounds_are_fallible() {
@@ -120,6 +122,19 @@ mod capacity_tests {
         let overflow = u32::MAX as usize + 1;
         assert!(validate_id_capacities(overflow, 0).is_err());
         assert!(validate_id_capacities(0, overflow).is_err());
+    }
+
+    #[test]
+    fn definition_sources_distinguish_inputs_from_synthetics() {
+        let out = OutputSectionId::from_u32(2);
+        let input = Def::from_input(10, out, 3, 4);
+        assert!(input.is_source(3, 4));
+        assert!(!input.is_source(3, 5));
+        assert_eq!(input.source_object(), Some(3));
+
+        let synthetic = Def::synthetic(10, out);
+        assert!(!synthetic.is_source(3, 4));
+        assert_eq!(synthetic.source_object(), None);
     }
 }
 
@@ -574,6 +589,36 @@ pub struct Def {
     pub rva: u64,
     // A defined symbol's containing output section, for SECREL.
     pub out: OutputSectionId,
+    source: u64,
+}
+
+impl Def {
+    const NO_SOURCE: u64 = u64::MAX;
+
+    pub fn from_input(rva: u64, out: OutputSectionId, object: usize, symbol: usize) -> Self {
+        debug_assert!(object < u32::MAX as usize && symbol < u32::MAX as usize);
+        Self {
+            rva,
+            out,
+            source: ((object as u64) << 32) | symbol as u64,
+        }
+    }
+
+    pub fn synthetic(rva: u64, out: OutputSectionId) -> Self {
+        Self {
+            rva,
+            out,
+            source: Self::NO_SOURCE,
+        }
+    }
+
+    pub fn is_source(self, object: usize, symbol: usize) -> bool {
+        self.source == (((object as u64) << 32) | symbol as u64)
+    }
+
+    pub fn source_object(self) -> Option<usize> {
+        (self.source != Self::NO_SOURCE).then_some((self.source >> 32) as usize)
+    }
 }
 
 /// A relocation target may be a section-backed definition or an absolute /

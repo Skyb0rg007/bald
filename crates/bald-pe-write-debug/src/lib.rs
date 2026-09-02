@@ -10,7 +10,7 @@ use bald_output_field::Field;
 use bald_pe_pdb as pdb;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
@@ -75,8 +75,6 @@ fn collect_pdb_module<'a>(
     })?;
     let public_capacity = object.defined_external_count();
     let mut symbols = Vec::with_capacity(public_capacity);
-    let mut seen = FxHashSet::default();
-    seen.reserve(public_capacity);
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;
@@ -91,7 +89,10 @@ fn collect_pdb_module<'a>(
             continue;
         };
         let name = object.symbol_name(symbol);
-        if defs.get(name).is_none_or(|def| def.rva != rva) || !seen.insert(name) {
+        if defs
+            .get(name)
+            .is_none_or(|def| !def.is_source(object_index, symbol_index))
+        {
             continue;
         }
         let input_section = symbol.section_number as usize - 1;
@@ -218,7 +219,7 @@ fn relocate_debug_section(
                     )
                 })?
                 .out;
-            Some(Def { rva, out })
+            Some(Def::synthetic(rva, out))
         } else {
             context.definitions.get(object.symbol_name(sym)).copied()
         };
