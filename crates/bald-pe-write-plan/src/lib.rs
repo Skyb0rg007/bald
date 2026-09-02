@@ -614,18 +614,9 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
     {
         return Ok(info);
     }
-    // GNU COFF can put all section definitions before all leaders. Index the
-    // first external per section once instead of rescanning the full symbol
-    // table for every COMDAT (large C++ objects have hundreds of each).
-    let mut first_external = vec![None; o.sections.len()];
-    for (index, symbol) in o.symbols.iter().enumerate() {
-        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
-            let section = symbol.section_number as usize - 1;
-            if section < first_external.len() && first_external[section].is_none() {
-                first_external[section] = Some(index);
-            }
-        }
-    }
+    // GNU COFF can put all section definitions before all leaders. Build its
+    // per-section fallback index only if the usual adjacent leader is absent.
+    let mut first_external = None;
     for (i, sym) in o.symbols.iter().enumerate() {
         if sym.aux_count == 0
             || sym.section_number <= 0
@@ -684,7 +675,25 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 leader.section_number as usize == sidx + 1
                     && leader.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             });
-            let leader = immediate.or_else(|| first_external[sidx].map(|index| &o.symbols[index]));
+            let leader = if let Some(leader) = immediate {
+                Some(leader)
+            } else {
+                let first_external = first_external.get_or_insert_with(|| {
+                    let mut index = vec![None; o.sections.len()];
+                    for (symbol_index, symbol) in o.symbols.iter().enumerate() {
+                        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && symbol.section_number > 0
+                        {
+                            let section = symbol.section_number as usize - 1;
+                            if section < index.len() && index[section].is_none() {
+                                index[section] = Some(symbol_index);
+                            }
+                        }
+                    }
+                    index
+                });
+                first_external[sidx].map(|index| &o.symbols[index])
+            };
             let key = if let Some(leader) = leader {
                 o.symbol_name(leader)
             } else if o.symbols.get(leader_idx).is_some_and(|leader| {
