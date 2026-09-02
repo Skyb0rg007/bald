@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Canonical Bald-versus-Wild-versus-Reld performance scorecard.
+"""Canonical Bald-versus-Wild-versus-Reld-versus-Mold scorecard.
 
 There are deliberately no workload, run-count, linker, or thread-count
 switches. A competitive result is only comparable when every invocation runs
@@ -8,12 +8,13 @@ the same matrix:
 * trained set: the six workloads used by Bald's PGO profile;
 * held-out set: C++ release/function-sections, Rust release, a shared library,
   custom output sections, and 1/25/100-percent archive extraction;
-* matched scaling: 1, 4, and all available CPUs on the representative large
-  workloads.
+* fixed four-thread headline standings over the complete matrix;
+* native-default policy diagnostics plus matched 1, 4, and all-CPU scaling on
+  the representative large workloads.
 
 Every competitive sample is a cold full link: it gets a unique output and
-BALD_CACHE=0. Incremental results are omitted because neither Wild nor Reld
-exposes a compatible incremental-link mode. Seeded cyclic/reverse arm order is
+BALD_CACHE=0. Incremental results are omitted because Wild, Reld, and Mold
+expose no compatible incremental-link mode. Seeded cyclic/reverse arm order is
 balanced and recorded per cell. Every output is run (or loaded and called for
 the DSO). Caller
 latency stops at linker-parent exit; completion time and total cgroup CPU
@@ -59,7 +60,8 @@ import bench_stats
 ROOT = Path(__file__).resolve().parent.parent
 REF = Path("/home/user/reference")
 BENCH = REF / "bench"
-MOLD_BUILD = REF / "mold" / "build"
+MOLD_REPO = REF / "mold"
+MOLD_BUILD = MOLD_REPO / "build"
 WILD_REPO = REF / "wild"
 RELD_REPO = Path(os.environ.get("BALD_RELD_REPO", str(REF / "reld")))
 BALD = ROOT / "target" / "release" / "bald"
@@ -75,16 +77,23 @@ RELD = RELD_PGO_ROOT / "use" / "release" / "reld"
 RELD_PGO_PROFILE = RELD_PGO_ROOT / "reld.profdata"
 RELD_PGO_STAMP = RELD_PGO_ROOT / "use.profile-sha256"
 RELD_PGO_TRAINING_STAMP = RELD_PGO_ROOT / "training-input.sha256"
+MOLD_PGO_ROOT = Path(os.environ.get(
+    "BALD_MOLD_PGO_ROOT", str(MOLD_REPO / "target-bald-pgo")))
+MOLD = MOLD_PGO_ROOT / "use" / "mold"
+MOLD_PGO_PROFILE = MOLD_PGO_ROOT / "mold.profdata"
+MOLD_PGO_STAMP = MOLD_PGO_ROOT / "use.profile-sha256"
+MOLD_PGO_TRAINING_STAMP = MOLD_PGO_ROOT / "training-input.sha256"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
 PGO_PROFILE = ROOT / "pgo" / "bald.profdata"
 OUTD = Path("/dev/shm/bald-scorecard")
 RESULT_JSON = Path("/tmp/bald-scorecard.json")
-DEFAULT_ROUNDS = 15
+HEADLINE_THREADS = 4
+HEADLINE_ROUNDS = 15
 SCALING_ROUNDS = 9
 BOOTSTRAPS = 4000
-LINKERS = ("bald", "wild", "reld")
-COMPETITORS = ("wild", "reld")
+LINKERS = ("bald", "wild", "reld", "mold")
+COMPETITORS = ("wild", "reld", "mold")
 LINKER_ENV_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
 CUSTOM_SECTION_COUNT = 12_288
@@ -222,6 +231,10 @@ def prepare() -> dict[str, str]:
         raise SystemExit(
             f"scorecard: no Reld checkout at {RELD_REPO}; run scripts/setup.sh"
         )
+    if not (MOLD_REPO / "CMakeLists.txt").is_file():
+        raise SystemExit(
+            f"scorecard: no Mold checkout at {MOLD_REPO}; run scripts/setup.sh"
+        )
     bald_source_before = bench_manifest.source_tree_fingerprint(ROOT)
     run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
     run_checked([str(ROOT / "scripts" / "build-pgo.sh")], env=env)
@@ -302,10 +315,38 @@ def prepare() -> dict[str, str]:
         raise SystemExit("scorecard: Reld PGO stamp does not match the profile content")
     if RELD.stat().st_mtime_ns > RELD_PGO_STAMP.stat().st_mtime_ns:
         raise SystemExit("scorecard: Reld binary is newer than its PGO stamp")
+
+    mold_env = dict(env)
+    mold_env.update({
+        "BALD_MOLD_REPO": str(MOLD_REPO),
+        "BALD_MOLD_PGO_ROOT": str(MOLD_PGO_ROOT),
+        "BALD_BENCH_ROOT": str(BENCH),
+        "BALD_MOLD_BUILD": str(MOLD_BUILD),
+        "BALD_W10_RSP": str(W10_RSP),
+    })
+    mold_source_before = bench_manifest.source_tree_fingerprint(
+        MOLD_REPO, excluded_roots=(MOLD_BUILD, MOLD_PGO_ROOT)
+    )
+    run_checked([str(ROOT / "scripts" / "build-mold-pgo.sh")], env=mold_env)
+    mold_source_after = bench_manifest.source_tree_fingerprint(
+        MOLD_REPO, excluded_roots=(MOLD_BUILD, MOLD_PGO_ROOT)
+    )
+    if mold_source_before != mold_source_after:
+        raise SystemExit("scorecard: Mold source tree changed while its artifact was built")
+    if (not MOLD.is_file() or not MOLD_PGO_PROFILE.is_file()
+            or not MOLD_PGO_STAMP.is_file() or not MOLD_PGO_TRAINING_STAMP.is_file()):
+        raise SystemExit(
+            "scorecard: Mold PGO binary, profile, or training stamp is missing after build"
+        )
+    if MOLD_PGO_STAMP.read_text().strip() != sha256(MOLD_PGO_PROFILE):
+        raise SystemExit("scorecard: Mold PGO stamp does not match the profile content")
+    if MOLD.stat().st_mtime_ns > MOLD_PGO_STAMP.stat().st_mtime_ns:
+        raise SystemExit("scorecard: Mold binary is newer than its PGO stamp")
     return {
         "bald_source_sha256": bald_source_after,
         "wild_source_sha256": wild_source_after,
         "reld_source_sha256": reld_source_after,
+        "mold_source_sha256": mold_source_after,
     }
 
 _FILE_DIGESTS: dict[Path, str] = {}
@@ -491,7 +532,7 @@ def rss_monitor(
 
 def command(linker: str, wl: Workload, out: Path, threads: int | None,
             *, no_fork: bool = False) -> list[str]:
-    binaries = {"bald": BALD, "wild": WILD, "reld": RELD}
+    binaries = {"bald": BALD, "wild": WILD, "reld": RELD, "mold": MOLD}
     binary = binaries[linker]
     cmd = [str(binary)]
     if linker == "reld":
@@ -1012,6 +1053,11 @@ def main() -> int:
     }
     cpu_ids = available_cpu_ids()
     cpus = len(cpu_ids)
+    if cpus < HEADLINE_THREADS:
+        raise SystemExit(
+            f"scorecard: canonical headline requires at least {HEADLINE_THREADS} CPUs; "
+            f"affinity exposes {cpus}"
+        )
     provenance = {
         "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "host": platform.node(),
@@ -1045,7 +1091,14 @@ def main() -> int:
         "reld_pgo_sha256": sha256(RELD_PGO_PROFILE),
         "reld_pgo_training_key": RELD_PGO_TRAINING_STAMP.read_text().strip(),
         "reld_engine": "native reld forced with --engine=reld",
-        "protocol": ("source-bound release builds with PGO where applicable; "
+        "mold_cxx": subprocess.run(["clang++", "--version"], capture_output=True,
+                                   text=True, check=True).stdout.strip(),
+        "mold_git": git_identity(MOLD_REPO),
+        "mold_source_sha256": preparation["mold_source_sha256"],
+        "mold_sha256": sha256(MOLD),
+        "mold_pgo_sha256": sha256(MOLD_PGO_PROFILE),
+        "mold_pgo_training_key": MOLD_PGO_TRAINING_STAMP.read_text().strip(),
+        "protocol": ("source-bound release builds with source/corpus-matched PGO; "
                      "resolved-input manifests; cold full links; fresh output; "
                      "BALD_CACHE=0; warm input page cache; direct exec; fork included; "
                      "controlled linker environment"),
@@ -1073,8 +1126,10 @@ def main() -> int:
             "fresh_output": True,
             "bald_cache": False,
             "comparison_mode": "cold-full-link-only",
+            "headline_thread_count": HEADLINE_THREADS,
+            "native_default_scope": "representative scaling workloads only",
             "incremental_comparison": (
-                "omitted: Wild and Reld expose no compatible incremental-link mode"
+                "omitted: Wild, Reld, and Mold expose no compatible incremental-link mode"
             ),
             "input_page_cache": "warm",
             "validation": "behavioral-execution",
@@ -1113,11 +1168,13 @@ def main() -> int:
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
                 "cpu_affinity", "output_directory", "output_filesystem", "load_average_start",
-                "bald_rustc", "wild_rustc", "reld_rustc",
+                "bald_rustc", "wild_rustc", "reld_rustc", "mold_cxx",
                 "bald_git", "bald_source_sha256", "bald_sha256", "bald_pgo_sha256",
                 "wild_git", "wild_source_sha256", "wild_sha256", "wild_pgo_sha256",
                 "wild_pgo_training_key", "reld_git", "reld_source_sha256",
-                "reld_sha256", "reld_pgo_sha256", "reld_pgo_training_key", "reld_engine"):
+                "reld_sha256", "reld_pgo_sha256", "reld_pgo_training_key", "reld_engine",
+                "mold_git", "mold_source_sha256", "mold_sha256", "mold_pgo_sha256",
+                "mold_pgo_training_key"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
     print(" input fingerprints:")
@@ -1125,13 +1182,17 @@ def main() -> int:
         print(f"   {name:<17} {fingerprint}")
 
     runner = Runner()
-    print(f"\n== cold full-link default-policy standings ({DEFAULT_ROUNDS} balanced rounds) ==")
+    print(f"\n== matched cold full-link headline standings "
+          f"({HEADLINE_ROUNDS} balanced rounds; threads={HEADLINE_THREADS}) ==")
     print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
     print("workload          set      rival bald med/min  rival med/min  R/B speedup 95% CI  "
           " CPU ms B/R     memory MiB B/R out MiB B/R")
     standings = []
     for wl in matrix:
-        row = benchmark_cell(runner, wl, DEFAULT_ROUNDS, None, "default")
+        row = benchmark_cell(
+            runner, wl, HEADLINE_ROUNDS, HEADLINE_THREADS,
+            f"headline-t{HEADLINE_THREADS}",
+        )
         standings.append(row)
         print_cell(row)
     population_summaries = []
@@ -1145,15 +1206,41 @@ def main() -> int:
                   f"{summary['geomean_over_bald']:.3f}x [{low:.3f},{high:.3f}]")
 
     by_name = {w.name: w for w in matrix}
+    headline_by_name = {row["workload"]: row for row in standings}
     scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "cxx-release", "archive-100")
-    thread_counts = tuple(dict.fromkeys((1, min(4, cpus), cpus)))
+    print(f"\n== native-default cold full-link policy diagnostic "
+          f"({SCALING_ROUNDS} balanced rounds) ==")
+    print("workload          threads rival  bald median  rival median  paired Rival/Bald [95% CI]")
+    default_policy = []
+    for name in scale_names:
+        row = benchmark_cell(
+            runner, by_name[name], SCALING_ROUNDS, None, "native-default"
+        )
+        default_policy.append(row)
+        for competitor in COMPETITORS:
+            comparison = row["comparisons"][competitor]
+            low, high = comparison["ci95"]
+            print(f"{name:<17} {'native':>7} {competitor:<5} "
+                  f"{row['bald']['wall_median_ms']:11.2f} "
+                  f"{row[competitor]['wall_median_ms']:12.2f} "
+                  f"{comparison['speedup_over_bald']:10.3f} "
+                  f"[{low:5.3f},{high:5.3f}]")
+
+    thread_counts = tuple(dict.fromkeys((1, HEADLINE_THREADS, cpus)))
     print(f"\n== matched cold full-link thread scaling "
-          f"({SCALING_ROUNDS} balanced rounds; threads={thread_counts}) ==")
+          f"({SCALING_ROUNDS} balanced rounds at endpoints; "
+          f"{HEADLINE_ROUNDS}-round headline rows reused at "
+          f"{HEADLINE_THREADS}; threads={thread_counts}) ==")
     print("workload          threads rival  bald median  rival median  paired Rival/Bald [95% CI]")
     scaling = []
     for name in scale_names:
         for threads in thread_counts:
-            row = benchmark_cell(runner, by_name[name], SCALING_ROUNDS, threads, f"t{threads}")
+            if threads == HEADLINE_THREADS:
+                row = headline_by_name[name]
+            else:
+                row = benchmark_cell(
+                    runner, by_name[name], SCALING_ROUNDS, threads, f"t{threads}"
+                )
             scaling.append(row)
             for competitor in COMPETITORS:
                 comparison = row["comparisons"][competitor]
@@ -1168,9 +1255,10 @@ def main() -> int:
     provenance["load_average_end"] = list(os.getloadavg())
     provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
-    report = {"schema": "bald.performance-scorecard", "version": 6,
+    report = {"schema": "bald.performance-scorecard", "version": 8,
               "provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
+              "default_policy": default_policy,
               "scaling": scaling}
     RESULT_JSON.write_text(json.dumps(report, indent=2) + "\n")
     print(f"\nscorecard JSON: {RESULT_JSON}")

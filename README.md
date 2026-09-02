@@ -133,24 +133,22 @@ its IAT slot.
 - COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
-- **Performance**: on the 4-core reference container bald leads **wild**
-  (the previous fastest) on **every workload**, measured interleaved:
-  2000 objects 2.02×, musl static 1.68×, C++ -g 1.40×, and the
-  ~110 MB mold self-link 1.06× (1.03× with `-ffunction-sections`) —
-  plus **1.32× single-threaded** on that largest link, where
-  instruction-bound runners track work volume. On a **32-thread
-  desktop host** (i9-14900K) the split is sharper and not all in
-  bald's favour: musl static **1.76×**, 2000 objects **1.63×**, C++ -g
-  **1.54×**, but the mold self-link is a **loss** — wild 1.23× (1.36×
-  with `-ffunction-sections`). bald still does ~27% less work there
-  (it wins single-threaded) and loses on parallel scaling: it saturates
-  around 3× where wild reaches 6.25×. The diagnosis is retained in the
-  historical benchmark log; [BENCHMARKS.md](BENCHMARKS.md) contains the current
-  measurement contract, published results, and Git recovery instructions.
-  mold, lld, gold and bfd trail further on every host measured. Bald-only
+- **Performance**: on the canonical fixed four-thread ELF matrix, Bald's
+  held-out cold full-link geomean is **1.57× versus Wild**, **1.53× versus
+  Reld**, and **1.81× versus Mold**. The six PGO-trained rows measure 1.44×,
+  1.42×, and 1.56× respectively. All four linkers use source/corpus-matched PGO
+  builds; the 2026-09-02 result uses the then-current upstream Wild, Reld, and
+  Mold commits, and Bald wins every one of the 14 matched four-thread rows.
+  Native-default policy is reported separately because the measurement host
+  exposes 96 logical CPUs, Wild and Reld use all available parallelism, and
+  Mold caps its default at 32 threads. Every sample
+  is a direct cold full link to a fresh output with `BALD_CACHE=0`, followed by
+  behavioral execution or loading. [BENCHMARKS.md](BENCHMARKS.md) contains the
+  exact measurement contract, confidence intervals, provenance requirements,
+  and Git recovery instructions. Bald-only
   incremental measurements put a cached repeat of the mold link at **2.8 ms**
   and one-object patches at ~3-12 ms (see incremental relinking below). These
-  are not compared with Wild or Reld because neither exposes a compatible
+  are not compared with Wild, Reld, or Mold because none exposes a compatible
   incremental-link mode; every competitive headline is a cold full link with
   a fresh output and Bald's cache disabled. Release builds use the committed PGO profile
   (`scripts/build-pgo.sh`; trained on the benchmark suite): another

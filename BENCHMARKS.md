@@ -16,12 +16,13 @@ Run the canonical scorecard with:
 uv run --script scripts/bench-scorecard.py
 ```
 
-The command has no workload, linker, run-count, or thread-count options. A
-score is comparable only when the complete fixed matrix runs. The command
-rebuilds Bald from the measured source tree with its committed shipping PGO
-profile and trains both Wild and Reld on the same common full-link subset.
+The command has no workload, linker, run-count, or thread-count options. The
+headline fixes every linker at four threads, and a score is comparable only
+when the complete fixed matrix runs. The command rebuilds Bald from the
+measured source tree with its committed shipping PGO profile and trains Wild,
+Reld, and Mold on the same common full-link subset.
 Reld is invoked with `--engine=reld`, so an unsupported request fails instead
-of silently turning its arm into an LLD measurement. The three PGO profile and
+of silently turning its arm into an LLD measurement. The four PGO profile and
 training-input hashes are retained in provenance.
 
 ## Measurement contract
@@ -45,7 +46,7 @@ Canonical competitive measurements follow these rules:
 - Execute every executable output. Load and call shared-library outputs.
   Structural-only verification must be stated explicitly.
 - Report `exp(median(log(B/A)))` over order-balanced rounds and a paired
-  bootstrap 95% interval. Three-arm rounds use cyclic and reverse orders to
+  bootstrap 95% interval. Multi-arm rounds use cyclic and reverse orders to
   balance position and pairwise before/after order. Aggregate intervals
   describe run noise for the fixed workload set, not uncertainty over all
   possible programs.
@@ -59,12 +60,14 @@ transients and double-count shared pages.
 The fixed scorecard separates six PGO-trained workloads from held-out C++
 release/function-section, Rust release, shared-library, custom-output-section,
 and archive-extraction cases. The custom-section row preserves 12,288 distinct
-allocated sections and explicitly disables GC for every linker. The scorecard
-also includes matched 1/4/all-CPU scaling. Every competitive row is a cold full
-link with a fresh output and `BALD_CACHE=0`; inputs remain warm in the kernel
-page cache so the score measures linker work rather than storage latency.
-Incremental comparison is omitted because neither Wild nor Reld exposes a
-compatible incremental-link mode.
+allocated sections and explicitly disables GC for every linker. Its headline
+uses matched four-thread links over all 14 workloads. Five representative
+workloads additionally retain native-default policy diagnostics and matched
+1/4/all-CPU scaling. Every competitive row is a cold full link with a fresh
+output and `BALD_CACHE=0`; inputs remain warm in the kernel page cache so the
+score measures linker work rather than storage latency. Incremental comparison
+is omitted because Wild, Reld, and Mold expose no compatible incremental-link
+mode.
 
 ## Latest published results
 
@@ -73,20 +76,28 @@ Rerun the scorecard for a current source comparison.
 
 ### ELF canonical scorecard
 
-The latest fully audited fixed-matrix publication was collected on 2026-09-01
-after adding source-matched PGO for Reld and a structurally verified
-custom-section workload. Bald's default policy won all 14 rows against both
-competitors:
+The latest fully audited fixed-matrix publication was collected on 2026-09-02
+after adding Mold at upstream commit `32626eba` and building all four linkers
+with source/corpus-matched PGO. Mold retained its upstream-default mimalloc;
+LTO remained off, matching its ordinary release default. With every linker
+fixed at four threads, Bald won all 14 rows against all three competitors:
 
-| Population | Workloads | `Wild/Bald` geomean | `Reld/Bald` geomean |
-|---|---:|---:|---:|
-| PGO-trained | 6 | **2.643x** [2.570, 2.692] | **2.549x** [2.484, 2.619] |
-| Held out | 8 | **3.513x** [3.419, 3.625] | **3.345x** [3.269, 3.439] |
+| Population | Workloads | `Wild/Bald` geomean | `Reld/Bald` geomean | `Mold/Bald` geomean |
+|---|---:|---:|---:|---:|
+| PGO-trained | 6 | **1.437x** [1.417, 1.458] | **1.423x** [1.397, 1.443] | **1.562x** [1.529, 1.590] |
+| Held out | 8 | **1.569x** [1.551, 1.591] | **1.534x** [1.511, 1.555] | **1.807x** [1.790, 1.834] |
 
-The custom-section row measured `Wild/Bald = 3.615x` and
-`Reld/Bald = 3.350x`; all three outputs retained at least 12,288 sections and
-executed successfully. The weakest default-policy row was the PGO-trained
-GC self-link against Reld at `1.669x` [1.526, 1.772]. A formerly reported
+The custom-section row measured `Wild/Bald = 2.745x`,
+`Reld/Bald = 2.617x`, and `Mold/Bald = 2.932x`; all four outputs retained at
+least 12,288 sections and executed successfully. The weakest four-thread
+headline row was the PGO-trained GC self-link against Reld at `1.147x`
+[1.110, 1.195].
+
+The host exposed 96 logical CPUs. Wild and Reld's native policy uses all
+available parallelism when no jobserver constrains it, while Mold caps its
+native default at 32 threads. The five-workload native-default diagnostic is
+therefore retained as a many-core policy result, not aggregated into the
+portable headline. A formerly reported
 edited-relink ratio remains withdrawn because it compared Bald's incremental
 patch path with a competitor's cold full link.
 
@@ -165,7 +176,7 @@ The architecture and the rationale retained from these measurements live in
 
 ## Benchmark tools
 
-- `scripts/bench-scorecard.py`: canonical Bald/Wild/Reld fixed matrix.
+- `scripts/bench-scorecard.py`: canonical Bald/Wild/Reld/Mold fixed matrix.
 - `scripts/bench-captured-apps.py`: captured real-application links.
 - `scripts/bench-linker-showcase.py`: large non-LTO linker-heavy cases.
 - `scripts/bench-macho.py`: macOS cold-link comparison.

@@ -41,6 +41,7 @@ def load_pgo_key():
 
 def main() -> None:
     scorecard = load_scorecard()
+    assert scorecard.HEADLINE_THREADS == 4
     command_parameters = inspect.signature(scorecard.command).parameters
     runner_parameters = inspect.signature(scorecard.Runner.run).parameters
     assert "incremental" not in command_parameters
@@ -48,6 +49,7 @@ def main() -> None:
     assert "args_override" not in runner_parameters
     assert "out_override" not in runner_parameters
     assert scorecard.RELD == scorecard.RELD_PGO_ROOT / "use" / "release" / "reld"
+    assert scorecard.MOLD == scorecard.MOLD_PGO_ROOT / "use" / "mold"
     custom = next(
         workload
         for workload in scorecard.workload_matrix()
@@ -170,7 +172,7 @@ def main() -> None:
     assert orders == bench_stats.balanced_pair_orders(15, "orders")
     assert abs(orders.count("AB") - orders.count("BA")) == 1
 
-    arms = ("bald", "wild", "reld")
+    arms = ("bald", "wild", "reld", "mold")
     for round_count in range(1, 20):
         scheduled = bench_stats.balanced_arm_orders(arms, round_count, "sizes")
         assert len(scheduled) == round_count
@@ -179,8 +181,8 @@ def main() -> None:
     assert arm_orders == bench_stats.balanced_arm_orders(arms, 15, "arm-orders")
     assert all(set(order) == set(arms) for order in arm_orders)
     for position in range(len(arms)):
-        assert {arm: sum(order[position] == arm for order in arm_orders)
-                for arm in arms} == {arm: 5 for arm in arms}
+        counts = [sum(order[position] == arm for order in arm_orders) for arm in arms]
+        assert max(counts) - min(counts) <= 1
     for left_index, left in enumerate(arms):
         for right in arms[left_index + 1:]:
             left_first = sum(order.index(left) < order.index(right) for order in arm_orders)
@@ -205,10 +207,14 @@ def main() -> None:
         "bald", workload, Path("/tmp/bald.out"), 4
     )
     assert "--incremental" not in bald_command
+    mold_command = scorecard.command(
+        "mold", workload, Path("/tmp/mold.out"), 4, no_fork=True
+    )
+    assert mold_command[:3] == [str(scorecard.MOLD), "--no-fork", "--threads=4"]
 
     class FakeRunner:
         def run(self, linker, _workload, _tag, _threads=None, **_kwargs):
-            wall = {"bald": 10.0, "wild": 20.0, "reld": 30.0}[linker]
+            wall = {"bald": 10.0, "wild": 20.0, "reld": 30.0, "mold": 40.0}[linker]
             return scorecard.Sample(
                 wall, wall, wall, wall, 0.0, wall, None, None, 1.0
             )
@@ -216,9 +222,14 @@ def main() -> None:
     cell = scorecard.benchmark_cell(FakeRunner(), workload, 3, None, "test")
     assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
     assert math.isclose(cell["comparisons"]["reld"]["speedup_over_bald"], 3.0)
+    assert math.isclose(cell["comparisons"]["mold"]["speedup_over_bald"], 4.0)
     assert math.isclose(cell["speedup_wild_over_bald"], 2.0)
     reld_aggregate = scorecard.aggregate_speedup([cell], "test", "reld")
     assert math.isclose(reld_aggregate["geomean_over_bald"], 3.0)
+    fixed_cell = scorecard.benchmark_cell(
+        FakeRunner(), workload, 3, scorecard.HEADLINE_THREADS, "headline"
+    )
+    assert fixed_cell["threads"] == 4
 
     with tempfile.TemporaryDirectory() as temporary_text:
         temporary = Path(temporary_text)

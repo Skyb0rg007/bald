@@ -554,6 +554,7 @@ def validate_linkers(scorecard) -> None:
         ("Bald", scorecard.BALD, scorecard.PGO_PROFILE, scorecard.PGO_STAMP),
         ("Wild", scorecard.WILD, scorecard.WILD_PGO_PROFILE, scorecard.WILD_PGO_STAMP),
         ("Reld", scorecard.RELD, scorecard.RELD_PGO_PROFILE, scorecard.RELD_PGO_STAMP),
+        ("Mold", scorecard.MOLD, scorecard.MOLD_PGO_PROFILE, scorecard.MOLD_PGO_STAMP),
     )
     for name, binary, profile, stamp in artifacts:
         if not binary.is_file() or not profile.is_file() or not stamp.is_file():
@@ -566,6 +567,7 @@ def validate_linkers(scorecard) -> None:
     for name, stamp in (
         ("Wild", scorecard.WILD_PGO_TRAINING_STAMP),
         ("Reld", scorecard.RELD_PGO_TRAINING_STAMP),
+        ("Mold", scorecard.MOLD_PGO_TRAINING_STAMP),
     ):
         if not stamp.is_file():
             raise SystemExit(f"{name} PGO corpus/source training stamp is missing")
@@ -671,7 +673,7 @@ def main() -> int:
 
     report = {
         "schema": "bald.linker-heavy-showcase",
-        "version": 3,
+        "version": 4,
         "provenance": {
             "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": platform.node(),
@@ -695,6 +697,11 @@ def main() -> int:
             "reld_pgo_sha256": scorecard.sha256(scorecard.RELD_PGO_PROFILE),
             "reld_pgo_training_key": scorecard.RELD_PGO_TRAINING_STAMP.read_text().strip(),
             "reld_engine": "native reld forced with --engine=reld",
+            "mold_git": scorecard.git_identity(scorecard.MOLD_REPO),
+            "mold_source_sha256": preparation["mold_source_sha256"],
+            "mold_sha256": scorecard.sha256(scorecard.MOLD),
+            "mold_pgo_sha256": scorecard.sha256(scorecard.MOLD_PGO_PROFILE),
+            "mold_pgo_training_key": scorecard.MOLD_PGO_TRAINING_STAMP.read_text().strip(),
             "corpus": str(args.corpus),
             "corpus_fingerprints": corpus_fingerprints(workloads),
             "resolved_input_manifests": resolved_manifests,
