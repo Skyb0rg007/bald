@@ -271,38 +271,22 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
         return Ok(());
     }
-    let mut subsections = Vec::new();
+    // Scanning the small headers twice is cheaper than allocating a subsection
+    // descriptor Vec for every function-level debug contribution.
     let mut at = 4usize;
+    let mut strings = None;
     while at < debug.len() {
-        let header = debug
-            .get(checked_range(at, 8, "CodeView debug subsection header")?)
-            .context("truncated CodeView debug subsection header")?;
-        let kind = bald_binary_read::read_u32_le(header, 0)
-            .context("truncated CodeView debug subsection header")?;
-        let len = bald_binary_read::read_u32_le(header, 4)
-            .context("truncated CodeView debug subsection header")? as usize;
-        let end = at
-            .checked_add(8)
-            .and_then(|value| value.checked_add(len))
-            .context("CodeView debug subsection size overflow")?;
-        let padded = end
-            .checked_add(3)
-            .map(|value| value & !3)
-            .context("CodeView debug subsection padding overflows usize")?;
-        let data_start = at
-            .checked_add(8)
-            .context("CodeView debug subsection offset overflows usize")?;
-        let data = debug
-            .get(data_start..end)
-            .context("truncated CodeView debug subsection")?;
-        subsections.push((kind, data));
-        at = padded;
+        let (kind, data, next) = c13_subsection_at(debug, at)?;
+        if kind == 0xf3 && strings.is_none() {
+            strings = Some(data);
+        }
+        at = next;
     }
-    let strings = subsections
-        .iter()
-        .find_map(|(kind, data)| (*kind == 0xf3).then_some(*data))
-        .unwrap_or(&[]);
-    for (kind, data) in subsections {
+    let strings = strings.unwrap_or(&[]);
+    at = 4;
+    while at < debug.len() {
+        let (kind, data, next) = c13_subsection_at(debug, at)?;
+        at = next;
         if kind != 0xf2 && kind != 0xf4 {
             continue;
         }
@@ -362,6 +346,31 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn c13_subsection_at(debug: &[u8], at: usize) -> Result<(u32, &[u8], usize)> {
+    let header = debug
+        .get(checked_range(at, 8, "CodeView debug subsection header")?)
+        .context("truncated CodeView debug subsection header")?;
+    let kind = bald_binary_read::read_u32_le(header, 0)
+        .context("truncated CodeView debug subsection header")?;
+    let len = bald_binary_read::read_u32_le(header, 4)
+        .context("truncated CodeView debug subsection header")? as usize;
+    let end = at
+        .checked_add(8)
+        .and_then(|value| value.checked_add(len))
+        .context("CodeView debug subsection size overflow")?;
+    let next = end
+        .checked_add(3)
+        .map(|value| value & !3)
+        .context("CodeView debug subsection padding overflows usize")?;
+    let data_start = at
+        .checked_add(8)
+        .context("CodeView debug subsection offset overflows usize")?;
+    let data = debug
+        .get(data_start..end)
+        .context("truncated CodeView debug subsection")?;
+    Ok((kind, data, next))
 }
 
 fn c13_string(strings: &[u8], offset: usize) -> &[u8] {
