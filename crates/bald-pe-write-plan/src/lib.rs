@@ -29,6 +29,8 @@ pub const DEFAULT_SECT_ALIGN: u32 = 0x1000;
 pub const IMAGE_REL_BASED_ABSOLUTE: u16 = 0;
 pub const IMAGE_REL_BASED_HIGHLOW: u16 = 3;
 pub const IMAGE_REL_BASED_DIR64: u16 = 10;
+/// Empty local-symbol slot; validated PE image RVAs are at most `u32::MAX`.
+pub const NO_RVA: u64 = u64::MAX;
 
 pub fn validate_options<'a>(
     objects: &'a [CoffObject<'a>],

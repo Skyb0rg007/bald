@@ -8,7 +8,7 @@ use bald_coff::{
 };
 use bald_output_field::Field;
 use bald_pe_pdb as pdb;
-use bald_pe_write_plan::{Def, OutSec, Placement};
+use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
@@ -32,7 +32,7 @@ pub fn collect_pdb_modules<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
     defs: &FxHashMap<&[u8], Def>,
-    local_rva: &[Vec<Option<u64>>],
+    local_rva: &[Vec<u64>],
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
 ) -> Result<Vec<pdb::Module<'a>>> {
@@ -79,15 +79,15 @@ fn collect_pdb_module<'a>(
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;
         }
-        let Some(rva) = object_rvas.get(symbol_index).copied().with_context(|| {
+        let rva = object_rvas.get(symbol_index).copied().with_context(|| {
             format!(
                 "{}: PDB symbol state is missing symbol {symbol_index}",
                 object.name
             )
-        })?
-        else {
+        })?;
+        if rva == NO_RVA {
             continue;
-        };
+        }
         let name = object.symbol_name(symbol);
         if defs
             .get(name)
@@ -164,7 +164,7 @@ fn collect_pdb_module<'a>(
 struct DebugRelocationContext<'a, 'data> {
     placements: &'a [Vec<Placement>],
     definitions: &'a FxHashMap<&'data [u8], Def>,
-    local_rvas: &'a [Vec<Option<u64>>],
+    local_rvas: &'a [Vec<u64>],
     output_sections: &'a [OutSec],
     pe_section_numbers: &'a [u16],
 }
@@ -197,14 +197,14 @@ fn relocate_debug_section(
                 object.symbols.len()
             )
         })?;
-        let local_rva = local_rvas.get(reloc.symbol.index()).with_context(|| {
+        let local_rva = *local_rvas.get(reloc.symbol.index()).with_context(|| {
             format!(
                 "{}: debug symbol state is missing symbol {}",
                 object.name,
                 reloc.symbol.get()
             )
         })?;
-        let target = if let Some(rva) = *local_rva {
+        let target = if local_rva != NO_RVA {
             let input = sym
                 .section_number
                 .checked_sub(1)
@@ -219,7 +219,7 @@ fn relocate_debug_section(
                     )
                 })?
                 .out;
-            Some(Def::synthetic(rva, out))
+            Some(Def::synthetic(local_rva, out))
         } else {
             context.definitions.get(object.symbol_name(sym)).copied()
         };

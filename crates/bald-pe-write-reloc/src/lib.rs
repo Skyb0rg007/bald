@@ -16,8 +16,8 @@ use bald_coff::{
 };
 use bald_output_field::Field;
 use bald_pe_write_plan::{
-    Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, Placement,
-    RelocTarget,
+    Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, NO_RVA,
+    Placement, RelocTarget,
 };
 use rustc_hash::FxHashMap;
 
@@ -25,7 +25,7 @@ pub struct RelocTargetContext<'a, 'data> {
     pub definitions: &'a FxHashMap<&'data [u8], Def>,
     pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
-    pub local_rvas: &'a [Option<u64>],
+    pub local_rvas: &'a [u64],
     pub placements: &'a [Placement],
     pub import_slot_rvas: &'a FxHashMap<String, u64>,
     pub thunk_rvas: &'a FxHashMap<String, u64>,
@@ -41,7 +41,7 @@ pub fn resolve_target(
 ) -> Result<RelocTarget> {
     // Bound the parallel local-symbol table independently rather than assume
     // it stayed in lockstep with the object's symbol table.
-    let slot = context.local_rvas.get(idx.index()).with_context(|| {
+    let rva = *context.local_rvas.get(idx.index()).with_context(|| {
         format!(
             "{}: relocation names symbol {} but the table has {}",
             o.name,
@@ -49,7 +49,7 @@ pub fn resolve_target(
             context.local_rvas.len()
         )
     })?;
-    if let Some(rva) = *slot {
+    if rva != NO_RVA {
         let input = usize::try_from(sym.section_number - 1)
             .with_context(|| format!("{}: local relocation target has no section", o.name))?;
         let placement = context.placements.get(input).with_context(|| {
