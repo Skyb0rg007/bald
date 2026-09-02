@@ -15,6 +15,7 @@ use bald_pe_write_plan::{
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
+const PARALLEL_COMDAT_MIN_SECTIONS: usize = 32 * 1024;
 const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
 const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
 const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
@@ -91,7 +92,14 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
     // placements[obj][sec] = where input section landed.
     let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(objects.len());
-    let comdat_info: Vec<_> = objects.iter().map(comdat_info).collect::<Result<_>>()?;
+    let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
+    let comdat_info: Vec<_> =
+        if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1 {
+            let classified: Vec<Result<_>> = objects.par_iter().map(comdat_info).collect();
+            classified.into_iter().collect::<Result<_>>()?
+        } else {
+            objects.iter().map(comdat_info).collect::<Result<_>>()?
+        };
     let comdat_kept = select_comdats(objects, &comdat_info)?;
     let mut contributions = Vec::new(); // (input section, output section)
 
