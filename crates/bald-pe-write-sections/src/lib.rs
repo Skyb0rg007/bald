@@ -10,8 +10,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_write_plan::{
-    Comdat, OutSec, Placement, TraditionalImportPlan, canonical, comdat_info, is_droppable,
-    select_comdats,
+    OutSec, Placement, TraditionalImportPlan, canonical, comdat_info, is_droppable, select_comdats,
 };
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
@@ -22,16 +21,6 @@ const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
 const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
 
 type Contribution = (InputSectionRef, OutputSectionId, u64);
-type ClassifiedObject<'a> = (Vec<Option<Comdat<'a>>>, Vec<u8>);
-
-fn classify_object<'a>(object: &'a CoffObject<'a>) -> Result<ClassifiedObject<'a>> {
-    // Keep one byte per section rather than a bit-packed Vec<bool>: the flags
-    // are small and direct indexing is measurably cheaper in both later passes.
-    let droppable = (0..object.sections.len())
-        .map(|section| u8::from(is_droppable(object, section)))
-        .collect();
-    Ok((comdat_info(object)?, droppable))
-}
 
 fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
     if contributions.len() < 2 {
@@ -108,24 +97,20 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // placements[obj][sec] = where input section landed.
     let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(objects.len());
     let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
-    let classified: Vec<Result<_>> =
+    let comdat_info: Vec<_> =
         if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1 {
-            objects.par_iter().map(classify_object).collect()
+            let classified: Vec<Result<_>> = objects.par_iter().map(comdat_info).collect();
+            classified.into_iter().collect::<Result<_>>()?
         } else {
-            objects.iter().map(classify_object).collect()
+            objects.iter().map(comdat_info).collect::<Result<_>>()?
         };
-    let (comdat_info, droppable): (Vec<_>, Vec<_>) = classified
-        .into_iter()
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .unzip();
-    let comdat_kept = select_comdats(objects, &comdat_info, &droppable)?;
+    let comdat_kept = select_comdats(objects, &comdat_info)?;
     let mut contributions = Vec::new(); // (input section, output section)
 
     for (oi, o) in objects.iter().enumerate() {
         let mut pl = vec![Placement::default(); o.sections.len()];
         for (si, sh) in o.sections.iter().enumerate() {
-            if droppable[oi][si] != 0 || !comdat_kept[oi][si] {
+            if is_droppable(o, si) || !comdat_kept[oi][si] {
                 pl[si].dropped = true;
                 continue;
             }

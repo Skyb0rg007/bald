@@ -13,8 +13,7 @@ use bald_coff::{
     CoffObject, IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_ASSOCIATIVE,
     IMAGE_COMDAT_SELECT_EXACT_MATCH, IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_NODUPLICATES,
     IMAGE_COMDAT_SELECT_SAME_SIZE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
-    IMAGE_SCN_LNK_COMDAT, IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
-    IMAGE_SYM_CLASS_STATIC,
+    IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
 };
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use rayon::prelude::*;
@@ -520,12 +519,7 @@ pub fn canonical(name: &[u8]) -> &[u8] {
 /// Should this input section be dropped rather than laid out? Link-info /
 /// removable / debug metadata that the loader never sees.
 pub fn is_droppable(o: &CoffObject, section: usize) -> bool {
-    let sh = &o.sections[section];
-    if sh.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0 {
-        return true;
-    }
-    let n = o.section_name_at(section);
-    n == b".llvm_addrsig" || n.starts_with(b".debug") || n == b".drectve"
+    o.is_droppable_section(section)
 }
 
 /// An output section accumulating input contributions.
@@ -787,7 +781,6 @@ struct ComdatWinner {
 pub fn select_comdats(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
-    droppable: &[Vec<u8>],
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .iter()
@@ -874,7 +867,7 @@ pub fn select_comdats(
     }
     for (object, input) in objects.iter().enumerate() {
         for (section, _) in input.sections.iter().enumerate() {
-            if droppable[object][section] != 0 {
+            if is_droppable(input, section) {
                 kept[object][section] = false;
             }
         }

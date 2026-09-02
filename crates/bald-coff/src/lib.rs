@@ -302,6 +302,7 @@ pub struct CoffObject<'a> {
     defined_external_count: usize,
     string_table_off: usize,
     section_names: Vec<SectionName>,
+    droppable_sections: Vec<u8>,
     directives: Vec<Directive<'a>>,
     relocations: Vec<RelocationTable<'a>>,
 }
@@ -502,6 +503,7 @@ impl<'a> CoffObject<'a> {
             i = next;
         }
         let mut section_names = Vec::with_capacity(sections.len());
+        let mut droppable_sections = Vec::with_capacity(sections.len());
         let mut directives = Vec::new();
         for (i, section) in sections.iter().enumerate() {
             if section.name[0] != b'/' {
@@ -510,9 +512,11 @@ impl<'a> CoffObject<'a> {
                     .iter()
                     .position(|&byte| byte == 0)
                     .unwrap_or(section.name.len());
-                if &section.name[..end] == b".drectve" {
+                let section_name = &section.name[..end];
+                if section_name == b".drectve" {
                     append_directives(section_bytes(data, section), &mut directives);
                 }
+                droppable_sections.push(u8::from(section_is_droppable(section, section_name)));
                 section_names.push(SectionName {
                     start: usize::MAX,
                     end,
@@ -541,9 +545,11 @@ impl<'a> CoffObject<'a> {
             let start = string_table_off + offset;
             let string = &data[start..string_table_end];
             let end = memchr::memchr(0, string).expect("validated COFF section name");
-            if &string[..end] == b".drectve" {
+            let section_name = &string[..end];
+            if section_name == b".drectve" {
                 append_directives(section_bytes(data, section), &mut directives);
             }
+            droppable_sections.push(u8::from(section_is_droppable(section, section_name)));
             section_names.push(SectionName {
                 start,
                 end: start + end,
@@ -559,6 +565,7 @@ impl<'a> CoffObject<'a> {
             defined_external_count,
             string_table_off,
             section_names,
+            droppable_sections,
             directives,
             relocations,
         })
@@ -635,6 +642,12 @@ impl<'a> CoffObject<'a> {
         }
     }
 
+    /// Whether a section contains metadata that is not laid out in the image.
+    #[inline]
+    pub fn is_droppable_section(&self, index: usize) -> bool {
+        self.droppable_sections[index] != 0
+    }
+
     fn string_at(&self, off: usize) -> &'a [u8] {
         let s = &self.data[off.min(self.data.len())..];
         let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
@@ -670,6 +683,13 @@ impl<'a> CoffObject<'a> {
     pub fn relocs(&self, section_index: usize) -> impl ExactSizeIterator<Item = Reloc> + '_ {
         self.relocations[section_index].iter()
     }
+}
+
+fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
+    section.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0
+        || name == b".llvm_addrsig"
+        || name.starts_with(b".debug")
+        || name == b".drectve"
 }
 
 fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> &'a [u8] {
