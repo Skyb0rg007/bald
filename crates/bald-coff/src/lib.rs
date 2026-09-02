@@ -296,9 +296,9 @@ pub struct CoffObject<'a> {
     pub header: FileHeader,
     pub sections: Vec<SectionHeader>,
     pub symbols: Vec<Symbol>,
-    /// The first aux record for symbol `i` (`None` when aux_count == 0). Only
-    /// the first is consumed (COMDAT selection), so we don't retain the rest.
-    pub aux: Vec<Option<[u8; SYMBOL_SIZE]>>,
+    // Retain the validated raw table so rarely used auxiliary records remain
+    // zero-copy and need no per-symbol storage.
+    symbol_records: FixedRecordTable<'a, SYMBOL_SIZE>,
     string_table_off: usize,
     section_names: Vec<SectionName>,
     directives: Vec<Directive<'a>>,
@@ -464,10 +464,6 @@ impl<'a> CoffObject<'a> {
             None
         };
         let mut symbols = vec![Symbol::placeholder(); nsym];
-        // Only the first aux record of a symbol is ever consumed (COMDAT
-        // selection), so keep it inline rather than a heap Vec per symbol —
-        // a COMDAT-heavy object has thousands of section symbols with aux.
-        let mut aux: Vec<Option<[u8; SYMBOL_SIZE]>> = vec![None; nsym];
         let mut i = 0;
         while i < nsym {
             let record = symbol_records
@@ -495,20 +491,8 @@ impl<'a> CoffObject<'a> {
                     i,
                 )?;
             }
-            // Validate every aux record's bounds (a malformed count must not
-            // slip through), but retain only the first.
-            let mut first_aux = None;
-            for a in 0..naux {
-                let ar = symbol_records
-                    .get(i + 1 + a)
-                    .with_context(|| format!("{name}: truncated aux record for symbol {i}"))?;
-                if a == 0 {
-                    first_aux = Some(ar.copied());
-                }
-            }
             symbols[i] = sym;
-            aux[i] = first_aux;
-            // The arrays were initialized with empty placeholders, so the aux
+            // The array was initialized with empty placeholders, so auxiliary
             // slots already line up with their raw symbol-table indices.
             i = next;
         }
@@ -566,7 +550,7 @@ impl<'a> CoffObject<'a> {
             header,
             sections,
             symbols,
-            aux,
+            symbol_records,
             string_table_off,
             section_names,
             directives,
@@ -596,10 +580,21 @@ impl<'a> CoffObject<'a> {
         if sym.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
             return None;
         }
-        let aux = self.aux.get(index.index())?.as_ref()?;
+        let aux = self.first_aux_record(index.index())?;
         Some(SymbolId::from_u32(u32::from_le_bytes([
             aux[0], aux[1], aux[2], aux[3],
         ])))
+    }
+
+    /// Borrow the first auxiliary record following a decoded primary symbol.
+    pub fn first_aux_record(&self, index: usize) -> Option<&[u8; SYMBOL_SIZE]> {
+        let symbol = self.symbols.get(index)?;
+        if symbol.aux_count == 0 {
+            return None;
+        }
+        self.symbol_records
+            .get(index.checked_add(1)?)
+            .map(|record| record.bytes())
     }
 
     /// A section's name (same encoding: inline, or `/<decimal>` string offset).

@@ -646,7 +646,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         {
             continue;
         }
-        let aux = o.aux[i].as_ref().with_context(|| {
+        let aux = o.first_aux_record(i).with_context(|| {
             format!("{}: COMDAT section {sidx} has no auxiliary record", o.name)
         })?;
         if info[sidx].is_some() {
