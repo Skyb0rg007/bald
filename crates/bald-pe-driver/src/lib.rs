@@ -100,8 +100,7 @@ fn extract_coff_inputs<'a>(
     // definer wins. And member bytes by (data index, offset).
     let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
     let mut ar_member: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
-    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), coff_archive::ShortImport> =
-        Default::default();
+    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
     for (i, d) in datas.iter().enumerate() {
         if coff_archive::is_archive(d) {
             let ar = coff_archive::Archive::parse(d)?;
@@ -110,8 +109,8 @@ fn extract_coff_inputs<'a>(
             }
             for (off, member) in ar.members {
                 match member {
-                    coff_archive::Member::Import(import) => {
-                        ar_import.insert((i, off), import);
+                    coff_archive::Member::Import(bytes) => {
+                        ar_import.insert((i, off), bytes);
                     }
                     coff_archive::Member::Coff(bytes) => {
                         ar_member.insert((i, off), bytes);
@@ -206,14 +205,14 @@ fn extract_coff_inputs<'a>(
                     Ok(symbols)
                 }
                 None => match ar_import.get(&loc) {
-                    Some(import) => {
+                    Some(&bytes) => {
                         // Import libraries participate in the same lazy,
                         // ordered archive resolution as regular object
                         // members. Recording every short-import member up
                         // front made a later DLL win when two libraries
                         // exported the same name, even though the first
                         // archive's symbol index was selected.
-                        imports.push(import.clone());
+                        imports.push(coff_archive::parse_short_import(bytes)?);
                         Ok(archive_extract::Symbols {
                             defined: vec![reason.clone()],
                             undefined: Vec::new(),
