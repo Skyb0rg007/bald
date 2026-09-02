@@ -2692,6 +2692,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
+ "bald-parallel-write",
  "bald-pe-export",
  "bald-pe-import",
  "bald-pe-pdb",
@@ -2701,6 +2702,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
 ]
 

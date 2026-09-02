@@ -91,6 +91,11 @@ fn copy_sections(
             if placement.dropped || !prepared.outsecs[placement.out.index()].has_raw {
                 continue;
             }
+            // Relocated contributions are copied by the relocation job so
+            // each worker touches its source and destination only once.
+            if object.relocs(section_index).len() != 0 {
+                continue;
+            }
             let data = object.section_data(section);
             let offset = prepared.outsecs[placement.out.index()]
                 .file_off
