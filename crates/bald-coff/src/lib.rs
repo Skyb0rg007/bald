@@ -463,11 +463,11 @@ impl<'a> CoffObject<'a> {
         } else {
             None
         };
-        let mut symbols = Vec::with_capacity(nsym);
+        let mut symbols = vec![Symbol::placeholder(); nsym];
         // Only the first aux record of a symbol is ever consumed (COMDAT
         // selection), so keep it inline rather than a heap Vec per symbol —
         // a COMDAT-heavy object has thousands of section symbols with aux.
-        let mut aux: Vec<Option<[u8; SYMBOL_SIZE]>> = Vec::with_capacity(nsym);
+        let mut aux: Vec<Option<[u8; SYMBOL_SIZE]>> = vec![None; nsym];
         let mut i = 0;
         while i < nsym {
             let record = symbol_records
@@ -506,14 +506,10 @@ impl<'a> CoffObject<'a> {
                     first_aux = Some(ar.copied());
                 }
             }
-            symbols.push(sym);
-            aux.push(first_aux);
-            // Aux slots are kept parallel to the primary symbol: push empty
-            // placeholders so indices line up with the raw symbol table.
-            for _ in 0..naux {
-                symbols.push(Symbol::placeholder());
-                aux.push(None);
-            }
+            symbols[i] = sym;
+            aux[i] = first_aux;
+            // The arrays were initialized with empty placeholders, so the aux
+            // slots already line up with their raw symbol-table indices.
             i = next;
         }
         let mut section_names = Vec::with_capacity(sections.len());
