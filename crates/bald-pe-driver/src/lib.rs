@@ -8,10 +8,13 @@ use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_format::is_module_definition_input;
+use bald_input_load::{InputContext, mmap_input};
+use bald_input_storage::par_collect_ok;
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
 use bald_pe_write_link::link_with_pdb;
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
+use rayon::prelude::*;
 
 /// Translate a COFF object's symbol table into the format-neutral state used
 /// by lazy archive extraction. A common symbol is a definition for this
@@ -87,7 +90,7 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
 /// views, and restart against the enlarged stable byte store.
 fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
-    datas: &'a [Vec<u8>],
+    datas: &[&'a [u8]],
     entry: &str,
     explicit_exports: &[String],
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
@@ -126,13 +129,12 @@ fn extract_coff_inputs<'a>(
         }
     }
 
-    let mut objects: Vec<coff::CoffObject> = object_slots
-        .iter()
-        .map(|&i| {
-            coff::CoffObject::parse(paths[i].display().to_string(), &datas[i])
-                .map_err(bald_error::Error::into_anyhow)
-        })
-        .collect::<Result<_>>()?;
+    // Indexed parallel collection preserves command-line order, which keeps
+    // first-definition and section-layout semantics deterministic.
+    let mut objects: Vec<coff::CoffObject> = par_collect_ok(object_slots.par_iter().map(|&i| {
+        coff::CoffObject::parse(paths[i].display().to_string(), datas[i])
+            .map_err(bald_error::Error::into_anyhow)
+    }))?;
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
@@ -399,11 +401,17 @@ pub struct LinkRequest<'view, 'arg> {
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
-pub fn link(request: LinkRequest<'_, '_>) -> bald_error::Result<()> {
-    link_inner(request).with_kind(ErrorKind::MalformedInput)
+pub fn link<'link>(
+    input_context: &InputContext<'link>,
+    request: LinkRequest<'_, '_>,
+) -> bald_error::Result<()> {
+    link_inner(input_context, request).with_kind(ErrorKind::MalformedInput)
 }
 
-fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
+fn link_inner<'link>(
+    input_context: &InputContext<'link>,
+    request: LinkRequest<'_, '_>,
+) -> Result<()> {
     let LinkRequest {
         inputs,
         lib_dirs,
@@ -462,11 +470,11 @@ fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
                     if module_definition.is_some() {
                         anyhow::bail!("a PE link accepts only one module-definition (.def) file");
                     }
-                    let data = std::fs::read(&path).with_context(|| {
+                    let data = mmap_input(input_context, &path).with_context(|| {
                         format!("cannot read module-definition file {}", path.display())
                     })?;
                     module_definition =
-                        Some(parse_module_definition(&path.display().to_string(), &data)?);
+                        Some(parse_module_definition(&path.display().to_string(), data)?);
                 } else {
                     paths.push(path);
                 }
@@ -493,14 +501,12 @@ fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
         }
     }
 
-    // Read every input. Object bytes are kept alive so the zero-copy
-    // CoffObject views can borrow them. Command-line objects are eager;
-    // archives contribute short-import records and lazily-extracted COFF
-    // members (a reachability fixpoint over the undefined-symbol set).
-    let mut datas: Vec<Vec<u8>> = paths
-        .iter()
-        .map(std::fs::read)
-        .collect::<std::io::Result<_>>()?;
+    // Stage every input through the shared link-owned loader. It reads small
+    // files into per-worker arenas and maps large files, so these zero-copy
+    // CoffObject views remain valid for the whole link. Indexed collection
+    // retains command-line order while independent opens run in parallel.
+    let mut datas: Vec<&'link [u8]> =
+        par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
     let mut explicit_exports = pe_args.exports.clone();
     if let Some(definition) = &module_definition {
         explicit_exports.extend(definition.exports.iter().cloned());
@@ -517,7 +523,7 @@ fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
         // directive-provided archive appended at the point it was requested.
         drop(objects);
         drop(imports);
-        let data = std::fs::read(&path).with_context(|| {
+        let data = mmap_input(input_context, &path).with_context(|| {
             format!(
                 "cannot read default library {} requested by {source}",
                 path.display()

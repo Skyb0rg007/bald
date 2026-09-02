@@ -2611,11 +2611,14 @@ dependencies = [
  "bald-coff-archive",
  "bald-error",
  "bald-input-format",
+ "bald-input-load",
+ "bald-input-storage",
  "bald-output-io",
  "bald-pe-definition",
  "bald-pe-implib",
  "bald-pe-write-link",
  "bald-pe-write-plan",
+ "rayon",
  "rustc-hash",
 ]
 
