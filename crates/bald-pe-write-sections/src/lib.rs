@@ -37,21 +37,32 @@ fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
     if contributions.len() < 2 {
         return;
     }
+    // One variability pass is cheaper than counting every invariant high byte
+    // in the section-name and output-section keys.
+    let first = contributions[0];
+    let mut output_diff = 0u32;
+    let mut key_diff = 0u64;
+    for &(_, output, key) in &contributions[1..] {
+        output_diff |= output.get() ^ first.1.get();
+        key_diff |= key ^ first.2;
+    }
     let mut scratch = vec![contributions[0]; contributions.len()];
     for shift in (0..64).step_by(8) {
-        if !radix_pass(contributions, &mut scratch, |contribution| {
-            (contribution.2 >> shift) as u8
-        }) {
+        if (key_diff >> shift) as u8 == 0 {
             continue;
         }
+        radix_pass(contributions, &mut scratch, |contribution| {
+            (contribution.2 >> shift) as u8
+        });
         std::mem::swap(contributions, &mut scratch);
     }
     for shift in (0..32).step_by(8) {
-        if !radix_pass(contributions, &mut scratch, |contribution| {
-            (contribution.1.get() >> shift) as u8
-        }) {
+        if (output_diff >> shift) as u8 == 0 {
             continue;
         }
+        radix_pass(contributions, &mut scratch, |contribution| {
+            (contribution.1.get() >> shift) as u8
+        });
         std::mem::swap(contributions, &mut scratch);
     }
 }
@@ -60,17 +71,11 @@ fn radix_pass(
     source: &[Contribution],
     destination: &mut [Contribution],
     byte: impl Fn(&Contribution) -> u8,
-) -> bool {
+) {
     let mut positions = [0usize; 256];
-    let first = byte(&source[0]);
-    let mut differs = false;
     for contribution in source {
         let bucket = byte(contribution);
-        differs |= bucket != first;
         positions[usize::from(bucket)] += 1;
-    }
-    if !differs {
-        return false;
     }
     let mut next = 0;
     for position in &mut positions {
@@ -83,7 +88,6 @@ fn radix_pass(
         destination[positions[bucket]] = contribution;
         positions[bucket] += 1;
     }
-    true
 }
 
 pub struct SectionPlan<'a> {
