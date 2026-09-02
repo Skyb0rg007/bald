@@ -6,12 +6,15 @@ use bald_coff::{
     CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL, align_of_characteristics,
 };
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_write_plan::{
     OutSec, Placement, TraditionalImportPlan, canonical, comdat_info, is_droppable, select_comdats,
 };
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
+
+const PARALLEL_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,
@@ -161,8 +164,10 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // A `$` suffix controls contribution order even when the objects arrived
     // in the opposite command-line order. Use a stable sort so every block of
     // identical full section names remains contiguous while retaining input
-    // order within that block, except for the GNU import groups above.
-    contributions.sort_by(|&(a_input, a_out), &(b_input, b_out)| {
+    // order within that block, except for the GNU import groups above. Parallel
+    // sorting only pays off for large contribution sets.
+    let compare = |&(a_input, a_out): &(InputSectionRef, OutputSectionId),
+                   &(b_input, b_out): &(InputSectionRef, OutputSectionId)| {
         let a_object = a_input.object().index();
         let a_section = a_input.section().index();
         let b_object = b_input.object().index();
@@ -181,7 +186,12 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                     std::cmp::Ordering::Equal
                 }
             })
-    });
+    };
+    if contributions.len() >= PARALLEL_SORT_MIN_CONTRIBUTIONS {
+        contributions.par_sort_by(compare);
+    } else {
+        contributions.sort_by(compare);
+    }
     for (input, out) in contributions {
         let object = input.object().index();
         let section = input.section().index();
