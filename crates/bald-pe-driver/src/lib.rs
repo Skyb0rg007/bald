@@ -135,6 +135,12 @@ fn extract_coff_inputs<'a>(
         coff::CoffObject::parse(paths[i].display().to_string(), datas[i])
             .map_err(bald_error::Error::into_anyhow)
     }))?;
+    // Pure object links have no lazy members to discover. Avoid walking and
+    // copying every object's symbol names twice to construct archive liveness
+    // sets that cannot select anything.
+    if ar_index.is_empty() {
+        return Ok((objects, imports));
+    }
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
