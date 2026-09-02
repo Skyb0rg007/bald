@@ -97,27 +97,18 @@ fn extract_coff_inputs<'a>(
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
-    // definer wins. And member bytes by (data index, offset).
+    // definer wins. Member vectors remain in file order, so selected offsets
+    // can be found without building another hash table for every member.
     let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
-    let mut ar_member: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
-    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
+    let mut archive_members: Vec<Vec<(u64, coff_archive::Member<'a>)>> =
+        (0..datas.len()).map(|_| Vec::new()).collect();
     for (i, d) in datas.iter().enumerate() {
         if coff_archive::is_archive(d) {
             let ar = coff_archive::Archive::parse(d)?;
             for (name, off) in ar.index {
                 ar_index.entry(name).or_insert((i, off));
             }
-            for (off, member) in ar.members {
-                match member {
-                    coff_archive::Member::Import(bytes) => {
-                        ar_import.insert((i, off), bytes);
-                    }
-                    coff_archive::Member::Coff(bytes) => {
-                        ar_member.insert((i, off), bytes);
-                    }
-                    coff_archive::Member::Meta => {}
-                }
-            }
+            archive_members[i] = ar.members;
         } else if coff::is_coff(d) {
             object_slots.push(i);
         } else {
@@ -193,8 +184,12 @@ fn extract_coff_inputs<'a>(
                     undefined: Vec::new(),
                 });
             }
-            match ar_member.get(&loc) {
-                Some(&bytes) => {
+            let member = archive_members[loc.0]
+                .binary_search_by_key(&loc.1, |(offset, _)| *offset)
+                .ok()
+                .map(|index| &archive_members[loc.0][index].1);
+            match member {
+                Some(coff_archive::Member::Coff(bytes)) => {
                     let object = coff::CoffObject::parse(
                         format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
                         bytes,
@@ -204,26 +199,23 @@ fn extract_coff_inputs<'a>(
                     objects.push(object);
                     Ok(symbols)
                 }
-                None => match ar_import.get(&loc) {
-                    Some(&bytes) => {
-                        // Import libraries participate in the same lazy,
-                        // ordered archive resolution as regular object
-                        // members. Recording every short-import member up
-                        // front made a later DLL win when two libraries
-                        // exported the same name, even though the first
-                        // archive's symbol index was selected.
-                        imports.push(coff_archive::parse_short_import(bytes)?);
-                        Ok(archive_extract::Symbols {
-                            defined: vec![reason.clone()],
-                            undefined: Vec::new(),
-                        })
-                    }
-                    None => anyhow::bail!(
-                        "{}: archive index names missing member at {:#x}",
-                        paths[loc.0].display(),
-                        loc.1
-                    ),
-                },
+                Some(coff_archive::Member::Import(bytes)) => {
+                    // Import libraries participate in the same lazy, ordered
+                    // archive resolution as regular object members. Recording
+                    // every short-import member up front made a later DLL win
+                    // when two libraries exported the same name, even though
+                    // the first archive's symbol index was selected.
+                    imports.push(coff_archive::parse_short_import(bytes)?);
+                    Ok(archive_extract::Symbols {
+                        defined: vec![reason.clone()],
+                        undefined: Vec::new(),
+                    })
+                }
+                Some(coff_archive::Member::Meta) | None => anyhow::bail!(
+                    "{}: archive index names missing member at {:#x}",
+                    paths[loc.0].display(),
+                    loc.1
+                ),
             }
         })?;
         if before != (objects.len(), imports.len()) {
