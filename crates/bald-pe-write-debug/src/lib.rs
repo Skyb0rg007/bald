@@ -73,8 +73,10 @@ fn collect_pdb_module<'a>(
             object.name
         )
     })?;
-    let mut symbols = Vec::new();
+    let public_capacity = object.defined_external_count();
+    let mut symbols = Vec::with_capacity(public_capacity);
     let mut seen = FxHashSet::default();
+    seen.reserve(public_capacity);
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;

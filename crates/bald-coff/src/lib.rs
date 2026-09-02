@@ -299,6 +299,7 @@ pub struct CoffObject<'a> {
     // Retain the validated raw table so rarely used auxiliary records remain
     // zero-copy and need no per-symbol storage.
     symbol_records: FixedRecordTable<'a, SYMBOL_SIZE>,
+    defined_external_count: usize,
     string_table_off: usize,
     section_names: Vec<SectionName>,
     directives: Vec<Directive<'a>>,
@@ -464,6 +465,7 @@ impl<'a> CoffObject<'a> {
             None
         };
         let mut symbols = vec![Symbol::placeholder(); nsym];
+        let mut defined_external_count = 0usize;
         let mut i = 0;
         while i < nsym {
             let record = symbol_records
@@ -490,6 +492,9 @@ impl<'a> CoffObject<'a> {
                     "symbol",
                     i,
                 )?;
+            }
+            if sym.storage_class == IMAGE_SYM_CLASS_EXTERNAL && sym.section_number > 0 {
+                defined_external_count += 1;
             }
             symbols[i] = sym;
             // The array was initialized with empty placeholders, so auxiliary
@@ -551,6 +556,7 @@ impl<'a> CoffObject<'a> {
             sections,
             symbols,
             symbol_records,
+            defined_external_count,
             string_table_off,
             section_names,
             directives,
@@ -595,6 +601,11 @@ impl<'a> CoffObject<'a> {
         self.symbol_records
             .get(index.checked_add(1)?)
             .map(|record| record.bytes())
+    }
+
+    /// Number of primary external symbols defined in an input section.
+    pub fn defined_external_count(&self) -> usize {
+        self.defined_external_count
     }
 
     /// A section's name (same encoding: inline, or `/<decimal>` string offset).
