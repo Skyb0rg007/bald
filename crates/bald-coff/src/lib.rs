@@ -446,6 +446,13 @@ impl<'a> CoffObject<'a> {
         } else {
             string_table_off
         };
+        let last_string_nul = if string_table_end > string_table_off {
+            let payload_start = string_table_off + 4;
+            memchr::memrchr(0, &data[payload_start..string_table_end])
+                .map(|relative| payload_start + relative)
+        } else {
+            None
+        };
         let mut symbols = Vec::with_capacity(nsym);
         // Only the first aux record of a symbol is ever consumed (COMDAT
         // selection), so keep it inline rather than a heap Vec per symbol —
@@ -470,9 +477,9 @@ impl<'a> CoffObject<'a> {
             if let Some(offset) = sym.long_name_offset() {
                 validate_string_offset(
                     &name,
-                    data,
                     string_table_off,
                     string_table_end,
+                    last_string_nul,
                     offset,
                     "symbol",
                     i,
@@ -515,9 +522,9 @@ impl<'a> CoffObject<'a> {
             })?;
             validate_string_offset(
                 &name,
-                data,
                 string_table_off,
                 string_table_end,
+                last_string_nul,
                 offset,
                 "section",
                 i,
@@ -764,9 +771,9 @@ pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
 
 fn validate_string_offset(
     object: &str,
-    data: &[u8],
     table_start: usize,
     table_end: usize,
+    last_nul: Option<usize>,
     offset: usize,
     kind: &str,
     index: usize,
@@ -777,10 +784,10 @@ fn validate_string_offset(
     let start = table_start
         .checked_add(offset)
         .context("COFF string offset overflow")?;
-    let string = data.get(start..table_end).with_context(|| {
-        format!("{object}: {kind} {index} string-table offset {offset} is out of bounds")
-    })?;
-    if !string.contains(&0) {
+    if start > table_end {
+        bail!("{object}: {kind} {index} string-table offset {offset} is out of bounds");
+    }
+    if !matches!(last_nul, Some(position) if position >= start) {
         bail!("{object}: {kind} {index} string is not NUL-terminated");
     }
     Ok(())
@@ -895,6 +902,19 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(error.contains("string-table offset"), "{error}");
+    }
+
+    #[test]
+    fn rejects_symbol_name_after_last_string_terminator() {
+        let mut bytes = object(45, 0, 20, 1);
+        put32(&mut bytes, 20 + 4, 6);
+        put32(&mut bytes, 38, 7);
+        bytes[42..45].copy_from_slice(b"a\0x");
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("not NUL-terminated"), "{error}");
     }
 
     #[test]
