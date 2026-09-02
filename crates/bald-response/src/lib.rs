@@ -74,10 +74,13 @@ impl Arguments {
             decoded: Vec::new(),
             expanded: Vec::new(),
         };
+        #[cfg(target_os = "linux")]
         let unexpanded = match std::fs::read("/proc/self/cmdline") {
             Ok(data) if !data.is_empty() => arguments.push_proc_cmdline(data)?,
             _ => arguments.push_environment_args()?,
         };
+        #[cfg(not(target_os = "linux"))]
+        let unexpanded = arguments.push_environment_args()?;
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
     }
@@ -110,6 +113,7 @@ impl Arguments {
         let _ = arguments.tokenize_response(0);
     }
 
+    #[cfg(target_os = "linux")]
     fn push_proc_cmdline(&mut self, data: Vec<u8>) -> Result<Vec<Span>> {
         // Validate the whole buffer once (one SIMD-friendly pass) rather than
         // once per argument. Splitting valid UTF-8 at ASCII NULs preserves it.
@@ -288,6 +292,7 @@ impl Arguments {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
     // A compiler-driver invocation nearly always crosses Vec's first
     // four-element growth boundary (argv[0], inputs/response, and `-o out`).
@@ -390,6 +395,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn proc_splitting_preserves_empty_arguments() {
         let mut arguments = Arguments {
             buffers: Vec::new(),
