@@ -140,7 +140,16 @@ fn info_stream(guid: [u8; 16]) -> Vec<u8> {
 }
 
 fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
+    // Most S_PUB32 records fit in 32 bytes. Use the already-known symbol count
+    // to avoid repeated growth without making a separate pass over names.
+    let capacity = module
+        .symbols
+        .len()
+        .checked_mul(32)
+        .and_then(|size| size.checked_add(module.name.len()))
+        .and_then(|size| size.checked_add(16))
+        .context("PDB module symbol capacity overflows usize")?;
+    let mut out = Vec::with_capacity(capacity);
     push32(&mut out, 4); // CV_SIGNATURE_C13
 
     let record = begin_symbol_record(&mut out, 0x1101); // S_OBJNAME
