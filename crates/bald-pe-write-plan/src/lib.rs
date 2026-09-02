@@ -787,6 +787,7 @@ struct ComdatWinner {
 pub fn select_comdats(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
+    droppable: &[Vec<u8>],
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .iter()
@@ -873,7 +874,7 @@ pub fn select_comdats(
     }
     for (object, input) in objects.iter().enumerate() {
         for (section, _) in input.sections.iter().enumerate() {
-            if is_droppable(input, section) {
+            if droppable[object][section] != 0 {
                 kept[object][section] = false;
             }
         }
