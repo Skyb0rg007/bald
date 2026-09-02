@@ -707,7 +707,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
     // `.text$...` COMDAT exactly, so model `.pdata$...` and `.xdata$...` as
     // associative with that code section. This also strengthens GNU objects
     // that encode these fragments as independent ANY COMDATs: the unwind
-    // record must follow the selected function body.
+    // record must follow the selected function body. Build the suffix index
+    // lazily: most MSVC objects do not need this fallback, while repeatedly
+    // scanning a large Clang/GNU object here would make this pass quadratic.
+    let mut text_sections = None;
     for (section, role) in info.iter_mut().enumerate() {
         if o.sections[section].characteristics & IMAGE_SCN_LNK_COMDAT == 0 {
             continue;
@@ -719,11 +722,16 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         let Some(suffix) = suffix else {
             continue;
         };
-        if let Some(parent) = o.sections.iter().position(|candidate| {
-            o.section_name(candidate)
-                .strip_prefix(b".text$")
-                .is_some_and(|candidate_suffix| candidate_suffix == suffix)
-        }) {
+        let text_sections = text_sections.get_or_insert_with(|| {
+            let mut sections = FxHashMap::default();
+            for (section, header) in o.sections.iter().enumerate() {
+                if let Some(suffix) = o.section_name(header).strip_prefix(b".text$") {
+                    sections.entry(suffix).or_insert(section);
+                }
+            }
+            sections
+        });
+        if let Some(&parent) = text_sections.get(suffix) {
             *role = Some(Comdat::Associative {
                 parent: InputSectionId::from_usize_unchecked(parent),
             });
