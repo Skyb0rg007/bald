@@ -333,11 +333,17 @@ fn pe_library_key(path: &std::path::Path) -> String {
 fn next_pe_default_library(
     objects: &[coff::CoffObject<'_>],
     paths: &[std::path::PathBuf],
+    datas: &[&[u8]],
     dirs: &[std::path::PathBuf],
     suppress_all: bool,
 ) -> Result<Option<(std::path::PathBuf, String)>> {
-    let loaded: rustc_hash::FxHashSet<String> =
-        paths.iter().map(|path| pe_library_key(path)).collect();
+    debug_assert_eq!(paths.len(), datas.len());
+    let loaded: rustc_hash::FxHashSet<String> = paths
+        .iter()
+        .zip(datas)
+        .filter(|(_, data)| coff_archive::is_archive(data))
+        .map(|(path, _)| pe_library_key(path))
+        .collect();
     let mut visited_names: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
     let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
     for object in objects {
@@ -508,8 +514,13 @@ fn link_inner<'link>(
     }
     let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &explicit_exports)?;
-        let Some((path, source)) =
-            next_pe_default_library(&objects, &paths, lib_dirs, pe_args.no_default_libraries)?
+        let Some((path, source)) = next_pe_default_library(
+            &objects,
+            &paths,
+            &datas,
+            lib_dirs,
+            pe_args.no_default_libraries,
+        )?
         else {
             break (objects, imports);
         };
