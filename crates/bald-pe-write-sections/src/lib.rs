@@ -14,10 +14,65 @@ use bald_pe_write_plan::{
 };
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
-const PARALLEL_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
+const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
 const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
 const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
 const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
+
+type Contribution = (InputSectionRef, OutputSectionId, u64);
+
+fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
+    if contributions.len() < 2 {
+        return;
+    }
+    let mut scratch = vec![contributions[0]; contributions.len()];
+    for shift in (0..64).step_by(8) {
+        if !radix_pass(contributions, &mut scratch, |contribution| {
+            (contribution.2 >> shift) as u8
+        }) {
+            continue;
+        }
+        std::mem::swap(contributions, &mut scratch);
+    }
+    for shift in (0..32).step_by(8) {
+        if !radix_pass(contributions, &mut scratch, |contribution| {
+            (contribution.1.get() >> shift) as u8
+        }) {
+            continue;
+        }
+        std::mem::swap(contributions, &mut scratch);
+    }
+}
+
+fn radix_pass(
+    source: &[Contribution],
+    destination: &mut [Contribution],
+    byte: impl Fn(&Contribution) -> u8,
+) -> bool {
+    let mut positions = [0usize; 256];
+    let first = byte(&source[0]);
+    let mut differs = false;
+    for contribution in source {
+        let bucket = byte(contribution);
+        differs |= bucket != first;
+        positions[usize::from(bucket)] += 1;
+    }
+    if !differs {
+        return false;
+    }
+    let mut next = 0;
+    for position in &mut positions {
+        let count = *position;
+        *position = next;
+        next += count;
+    }
+    for &contribution in source {
+        let bucket = usize::from(byte(&contribution));
+        destination[positions[bucket]] = contribution;
+        positions[bucket] += 1;
+    }
+    true
+}
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,
@@ -206,7 +261,17 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 .cmp(&import_group[b_object])
                 .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
         };
-    if contributions.len() >= PARALLEL_SORT_MIN_CONTRIBUTIONS {
+    let fixed_width_order = contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS
+        && contributions.iter().all(|&(_, _, key)| {
+            (key >> 56) as u8 != b'/' && !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY)
+        });
+    if fixed_width_order {
+        // Numeric order of the big-endian name key is bytewise COFF name
+        // order. A stable LSD radix sort retains input order for equal names
+        // and avoids repeatedly invoking the comparison closure on the large
+        // fixed-width contribution sets emitted by C++ and debug builds.
+        stable_radix_sort(&mut contributions);
+    } else if contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS {
         contributions.par_sort_by(compare);
     } else {
         contributions.sort_by(compare);
@@ -343,4 +408,42 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         placements,
         traditional_import,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radix_order_matches_stable_comparison_sort() {
+        let keys = [
+            0,
+            1,
+            0x100,
+            0x1_0000,
+            0x1_0000_0000,
+            u64::from_be_bytes(*b".debug$S"),
+            u64::from_be_bytes(*b".text\0\0\0"),
+            u64::MAX,
+        ];
+        let outputs = [0, 1, 255, 256, 65_535];
+        let mut actual = Vec::new();
+        for original in (0..3).rev() {
+            for &key in keys.iter().rev() {
+                for &output in outputs.iter().rev() {
+                    actual.push((
+                        InputSectionRef::from_indices_unchecked(original, actual.len()),
+                        OutputSectionId::from_u32(output),
+                        key,
+                    ));
+                }
+            }
+        }
+        let mut expected = actual.clone();
+        expected.sort_by_key(|&(_, output, key)| (output, key));
+
+        stable_radix_sort(&mut actual);
+
+        assert_eq!(actual, expected);
+    }
 }
