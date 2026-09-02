@@ -90,24 +90,32 @@ fn build_module_stream(
     module: &Module<'_>,
     name_ids: &FxHashMap<&str, u32>,
 ) -> Result<ModuleStream> {
-    let symbols = build_module_symbols(module)?;
-    let mut c13 = module.c13.clone();
+    let mut bytes = build_module_symbols(module)?;
+    let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
+    let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;
+    let extra = module
+        .c13
+        .len()
+        .checked_add(4)
+        .context("PDB module stream size overflows usize")?;
+    bytes.reserve(extra);
+    let c13_start = bytes.len();
+    bytes.extend_from_slice(&module.c13);
     for (at, name) in &module.checksum_names {
         let id = *name_ids
             .get(name.as_str())
             .with_context(|| format!("source file `{name}` is absent from the PDB name table"))?;
-        let end = at
+        let start = c13_start
+            .checked_add(*at)
+            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+        let end = start
             .checked_add(4)
             .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-        let dst = c13
-            .get_mut(*at..end)
+        let dst = bytes
+            .get_mut(start..end)
             .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
         dst.copy_from_slice(&id.to_le_bytes());
     }
-    let symbols_size = u32::try_from(symbols.len()).context("PDB module symbols are too large")?;
-    let c13_size = u32::try_from(c13.len()).context("PDB module lines are too large")?;
-    let mut bytes = symbols;
-    bytes.extend_from_slice(&c13);
     bytes.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
     Ok(ModuleStream {
         bytes,
