@@ -216,17 +216,18 @@ pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16
 }
 
 fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
-    let mut hash = GuidHash::new();
-    for (section_index, section) in object.sections.iter().enumerate() {
-        hash.mix(object.section_name_at(section_index));
-        hash.mix(object.section_data(section));
-    }
-    for symbol in &object.symbols {
-        hash.mix(object.symbol_name(symbol));
-        hash.mix(&symbol.value.to_le_bytes());
-        hash.mix(&symbol.section_number.to_le_bytes());
-    }
-    hash.finish()
+    // Parsing has already established that every COFF object has a complete
+    // 20-byte file header. Hash its validated representation directly instead
+    // of revisiting every parsed section and symbol. Besides avoiding many
+    // tiny hash calls, this covers relocation records and section attributes
+    // that also affect the linked image. TimeDateStamp occupies bytes 4..8 and
+    // is the one intentionally excluded input to a reproducible debug ID.
+    let header_identity = u32::from_le_bytes(
+        object.data[..4]
+            .try_into()
+            .expect("a parsed COFF object has a complete file header"),
+    ) as u64;
+    twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[8..]).to_le_bytes()
 }
 
 struct GuidHash {
@@ -281,7 +282,9 @@ fn avalanche(mut value: u64) -> u64 {
 
 #[cfg(test)]
 mod guid_hash_tests {
-    use super::GuidHash;
+    use bald_coff::{CoffObject, IMAGE_FILE_MACHINE_AMD64};
+
+    use super::{GuidHash, coff_content_digest};
 
     fn digest(parts: &[&[u8]]) -> [u8; 16] {
         let mut hash = GuidHash::new();
@@ -295,6 +298,27 @@ mod guid_hash_tests {
     fn debug_identity_distinguishes_content_and_field_boundaries() {
         assert_ne!(digest(&[b"abc"]), digest(&[b"abd"]));
         assert_ne!(digest(&[b"ab", b"c"]), digest(&[b"a", b"bc"]));
+    }
+
+    #[test]
+    fn coff_identity_ignores_only_the_timestamp() {
+        fn object(timestamp: u32, characteristics: u16) -> Vec<u8> {
+            let mut bytes = vec![0; 20];
+            bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+            bytes[4..8].copy_from_slice(&timestamp.to_le_bytes());
+            bytes[18..20].copy_from_slice(&characteristics.to_le_bytes());
+            bytes
+        }
+
+        let first_bytes = object(1, 0);
+        let timestamp_bytes = object(2, 0);
+        let content_bytes = object(1, 1);
+        let first = CoffObject::parse("first.obj", &first_bytes).unwrap();
+        let timestamp = CoffObject::parse("timestamp.obj", &timestamp_bytes).unwrap();
+        let content = CoffObject::parse("content.obj", &content_bytes).unwrap();
+
+        assert_eq!(coff_content_digest(&first), coff_content_digest(&timestamp));
+        assert_ne!(coff_content_digest(&first), coff_content_digest(&content));
     }
 }
 
