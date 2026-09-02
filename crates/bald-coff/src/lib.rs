@@ -154,9 +154,11 @@ impl RelocationRecord<'_> {
 
 #[derive(Clone, Copy)]
 struct RelocationTable<'a> {
-    records: FixedRecordTable<'a, RELOC_SIZE>,
-    first_real: usize,
+    bytes: &'a [u8],
+    first_real: u8,
 }
+
+const _: [(); 24] = [(); std::mem::size_of::<RelocationTable>()];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RelocationTableError {
@@ -179,8 +181,7 @@ impl<'a> RelocationTable<'a> {
             return Ok(Self {
                 // An empty table has no file location, so do not let an
                 // ignored relocation pointer affect validation.
-                records: FixedRecordTable::new(data, 0, 0)
-                    .ok_or(RelocationTableError::OutOfBounds)?,
+                bytes: &[],
                 first_real: 0,
             });
         }
@@ -188,32 +189,35 @@ impl<'a> RelocationTable<'a> {
             return Err(RelocationTableError::MissingPointer);
         }
 
-        let offset = section.pointer_to_relocations as usize;
+        let offset = section.pointer_to_relocations;
         let (count, first_real) = if extended {
-            let first = FixedRecord::<RELOC_SIZE>::at(data, offset)
+            let first = FixedRecord::<RELOC_SIZE>::at(data, offset as usize)
                 .ok_or(RelocationTableError::TruncatedExtendedCount)?;
-            let count = first.u32_le::<0>() as usize;
-            if count <= u16::MAX as usize {
-                return Err(RelocationTableError::ExtendedCountTooSmall(count));
+            let count = first.u32_le::<0>();
+            if count <= u16::MAX as u32 {
+                return Err(RelocationTableError::ExtendedCountTooSmall(count as usize));
             }
             (count, 1)
         } else {
-            (section.number_of_relocations as usize, 0)
+            (u32::from(section.number_of_relocations), 0)
         };
-        let records =
-            FixedRecordTable::new(data, offset, count).ok_or(RelocationTableError::OutOfBounds)?;
+        let records = FixedRecordTable::<RELOC_SIZE>::new(data, offset as usize, count as usize)
+            .ok_or(RelocationTableError::OutOfBounds)?;
         Ok(Self {
-            records,
+            bytes: records.bytes(),
             first_real,
         })
     }
 
     #[inline(always)]
     fn iter(self) -> impl ExactSizeIterator<Item = Reloc> + 'a {
-        self.records
-            .iter()
-            .skip(self.first_real)
-            .map(|record| RelocationRecord(record).decode())
+        self.bytes
+            .chunks_exact(RELOC_SIZE)
+            .skip(self.first_real as usize)
+            .map(|bytes| {
+                let record = FixedRecord::new(bytes).expect("fixed-size relocation chunk");
+                RelocationRecord(record).decode()
+            })
     }
 }
 
