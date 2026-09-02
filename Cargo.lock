@@ -2718,6 +2718,7 @@ dependencies = [
  "bald-error",
  "bald-pe-import",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
 ]
 

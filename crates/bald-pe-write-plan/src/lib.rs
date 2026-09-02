@@ -17,6 +17,7 @@ use bald_coff::{
     IMAGE_SYM_CLASS_STATIC, SectionHeader,
 };
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub const SUBSYSTEM_CONSOLE: u16 = 3;
@@ -191,40 +192,72 @@ impl Default for PeOptions {
 
 /// Deterministic identity shared by the PE CodeView record and PDB stream 1.
 pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16] {
-    let mut a = 0xcbf2_9ce4_8422_2325u64;
-    let mut b = 0x8422_2325_cbf2_9ce4u64;
-    let mut mix = |bytes: &[u8]| {
-        for &byte in bytes {
-            a = (a ^ byte as u64).wrapping_mul(0x100_0000_01b3);
-            b = (b ^ (byte as u64).rotate_left(1)).wrapping_mul(0x9e37_79b1_85eb_ca87);
-        }
-        a ^= bytes.len() as u64;
-        b ^= (bytes.len() as u64).rotate_left(32);
-    };
-    for object in objects {
-        for section in &object.sections {
-            mix(object.section_name(section));
-            mix(object.section_data(section));
-        }
-        for symbol in &object.symbols {
-            mix(object.symbol_name(symbol));
-            mix(&symbol.value.to_le_bytes());
-            mix(&symbol.section_number.to_le_bytes());
-        }
+    // Objects dominate the work and are independent. Hashing each one's
+    // semantic content separately lets the linker use its worker pool without
+    // making the final identity depend on scheduling: `collect` retains input
+    // order and the small reduction below remains serial. This deliberately
+    // excludes the COFF timestamp, preserving reproducible-build behavior.
+    let object_digests: Vec<[u8; 16]> = objects.par_iter().map(coff_content_digest).collect();
+
+    let mut hash = GuidHash::new();
+    for digest in &object_digests {
+        hash.mix(digest);
     }
     for import in imports {
-        mix(&import.machine.to_le_bytes());
-        mix(import.dll.as_bytes());
-        mix(import.name.as_bytes());
-        mix(import.import_name.as_bytes());
-        mix(&import.import_type.to_le_bytes());
-        mix(&import.name_type.to_le_bytes());
-        mix(&import.ordinal_or_hint.to_le_bytes());
+        hash.mix(&import.machine.to_le_bytes());
+        hash.mix(import.dll.as_bytes());
+        hash.mix(import.name.as_bytes());
+        hash.mix(import.import_name.as_bytes());
+        hash.mix(&import.import_type.to_le_bytes());
+        hash.mix(&import.name_type.to_le_bytes());
+        hash.mix(&import.ordinal_or_hint.to_le_bytes());
     }
-    let mut guid = [0u8; 16];
-    guid[..8].copy_from_slice(&a.to_le_bytes());
-    guid[8..].copy_from_slice(&b.to_le_bytes());
-    guid
+    hash.finish()
+}
+
+fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
+    let mut hash = GuidHash::new();
+    for section in &object.sections {
+        hash.mix(object.section_name(section));
+        hash.mix(object.section_data(section));
+    }
+    for symbol in &object.symbols {
+        hash.mix(object.symbol_name(symbol));
+        hash.mix(&symbol.value.to_le_bytes());
+        hash.mix(&symbol.section_number.to_le_bytes());
+    }
+    hash.finish()
+}
+
+struct GuidHash {
+    a: u64,
+    b: u64,
+}
+
+impl GuidHash {
+    fn new() -> Self {
+        Self {
+            a: 0xcbf2_9ce4_8422_2325,
+            b: 0x8422_2325_cbf2_9ce4,
+        }
+    }
+
+    fn mix(&mut self, bytes: &[u8]) {
+        let Self { a, b } = self;
+        for &byte in bytes {
+            *a = (*a ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+            *b = (*b ^ (byte as u64).rotate_left(1)).wrapping_mul(0x9e37_79b1_85eb_ca87);
+        }
+        *a ^= bytes.len() as u64;
+        *b ^= (bytes.len() as u64).rotate_left(32);
+    }
+
+    fn finish(self) -> [u8; 16] {
+        let mut guid = [0u8; 16];
+        guid[..8].copy_from_slice(&self.a.to_le_bytes());
+        guid[8..].copy_from_slice(&self.b.to_le_bytes());
+        guid
+    }
 }
 
 pub struct ExportRequest {
