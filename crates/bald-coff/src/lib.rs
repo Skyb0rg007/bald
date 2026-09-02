@@ -301,8 +301,11 @@ pub struct CoffObject<'a> {
     pub aux: Vec<Option<[u8; SYMBOL_SIZE]>>,
     string_table_off: usize,
     section_names: Vec<SectionName>,
+    directives: Vec<Directive<'a>>,
     relocations: Vec<RelocationTable<'a>>,
 }
+
+type Directive<'a> = (&'a [u8], Option<&'a [u8]>);
 
 #[derive(Clone, Copy)]
 struct SectionName {
@@ -514,6 +517,7 @@ impl<'a> CoffObject<'a> {
             i = next;
         }
         let mut section_names = Vec::with_capacity(sections.len());
+        let mut directives = Vec::new();
         for (i, section) in sections.iter().enumerate() {
             if section.name[0] != b'/' {
                 let end = section
@@ -521,6 +525,9 @@ impl<'a> CoffObject<'a> {
                     .iter()
                     .position(|&byte| byte == 0)
                     .unwrap_or(section.name.len());
+                if &section.name[..end] == b".drectve" {
+                    append_directives(section_bytes(data, section), &mut directives);
+                }
                 section_names.push(SectionName {
                     start: usize::MAX,
                     end,
@@ -549,6 +556,9 @@ impl<'a> CoffObject<'a> {
             let start = string_table_off + offset;
             let string = &data[start..string_table_end];
             let end = memchr::memchr(0, string).expect("validated COFF section name");
+            if &string[..end] == b".drectve" {
+                append_directives(section_bytes(data, section), &mut directives);
+            }
             section_names.push(SectionName {
                 start,
                 end: start + end,
@@ -563,6 +573,7 @@ impl<'a> CoffObject<'a> {
             aux,
             string_table_off,
             section_names,
+            directives,
             relocations,
         })
     }
@@ -630,13 +641,7 @@ impl<'a> CoffObject<'a> {
 
     /// The raw bytes of a section's contents (empty for .bss / uninitialized).
     pub fn section_data(&self, sh: &SectionHeader) -> &'a [u8] {
-        if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 || sh.pointer_to_raw_data == 0
-        {
-            return &[];
-        }
-        let o = sh.pointer_to_raw_data as usize;
-        let n = sh.size_of_raw_data as usize;
-        bald_binary_read::slice(self.data, o, n).unwrap_or(&[])
+        section_bytes(self.data, sh)
     }
 
     /// MSVC linker options embedded in `.drectve` sections, in input order.
@@ -646,67 +651,15 @@ impl<'a> CoffObject<'a> {
     /// case-insensitively and accept either `/` or `-` as the introducer.
     /// Values may be quoted by compiler drivers; surrounding quotes are not
     /// part of the symbol or filename they name.
-    pub fn directives(&self) -> Vec<(&[u8], Option<&[u8]>)> {
-        let mut directives = Vec::new();
-        for (section_index, section) in self.sections.iter().enumerate() {
-            if self.section_name_at(section_index) != b".drectve" {
-                continue;
-            }
-            // `.drectve` is a command-line fragment. Whitespace separates
-            // options only outside quotes: clang emits, for example,
-            // `/FAILIFMISMATCH:"name=a value with spaces"`.
-            let data = self.section_data(section);
-            let mut at = 0;
-            while at < data.len() {
-                while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == 0) {
-                    at += 1;
-                }
-                let start = at;
-                let mut quoted = false;
-                while at < data.len() {
-                    match data[at] {
-                        b'"' => quoted = !quoted,
-                        0 if !quoted => break,
-                        byte if !quoted && byte.is_ascii_whitespace() => break,
-                        _ => {}
-                    }
-                    at += 1;
-                }
-                let token = &data[start..at];
-                if token.is_empty() {
-                    continue;
-                }
-                let Some(rest) = token
-                    .strip_prefix(b"/")
-                    .or_else(|| token.strip_prefix(b"-"))
-                else {
-                    continue;
-                };
-                let (name, mut value) = match rest.iter().position(|&byte| byte == b':') {
-                    Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
-                    None => (rest, None),
-                };
-                if let Some(quoted) = value
-                    && quoted.len() >= 2
-                    && quoted.first() == Some(&b'"')
-                    && quoted.last() == Some(&b'"')
-                {
-                    value = Some(&quoted[1..quoted.len() - 1]);
-                }
-                directives.push((name, value));
-            }
-        }
-        directives
+    pub fn directives(&self) -> impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)> + '_ {
+        self.directives.iter().copied()
     }
 
     /// Values of one MSVC linker option embedded in `.drectve` sections.
-    pub fn directive_values<'s>(&'s self, option: &[u8]) -> Vec<&'s [u8]> {
-        self.directives()
-            .into_iter()
-            .filter_map(|(name, value)| {
-                name.eq_ignore_ascii_case(option).then_some(value).flatten()
-            })
-            .collect()
+    pub fn directive_values<'s>(&'s self, option: &'s [u8]) -> impl Iterator<Item = &'s [u8]> + 's {
+        self.directives().filter_map(move |(name, value)| {
+            name.eq_ignore_ascii_case(option).then_some(value).flatten()
+        })
     }
 
     /// Iterate a section's already-validated relocation records without
@@ -714,6 +667,65 @@ impl<'a> CoffObject<'a> {
     #[inline(always)]
     pub fn relocs(&self, section_index: usize) -> impl ExactSizeIterator<Item = Reloc> + '_ {
         self.relocations[section_index].iter()
+    }
+}
+
+fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> &'a [u8] {
+    if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
+        || section.pointer_to_raw_data == 0
+    {
+        return &[];
+    }
+    bald_binary_read::slice(
+        data,
+        section.pointer_to_raw_data as usize,
+        section.size_of_raw_data as usize,
+    )
+    .unwrap_or(&[])
+}
+
+fn append_directives<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
+    // `.drectve` is a command-line fragment. Whitespace separates options
+    // only outside quotes: clang emits, for example,
+    // `/FAILIFMISMATCH:"name=a value with spaces"`.
+    let mut at = 0;
+    while at < data.len() {
+        while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == 0) {
+            at += 1;
+        }
+        let start = at;
+        let mut quoted = false;
+        while at < data.len() {
+            match data[at] {
+                b'"' => quoted = !quoted,
+                0 if !quoted => break,
+                byte if !quoted && byte.is_ascii_whitespace() => break,
+                _ => {}
+            }
+            at += 1;
+        }
+        let token = &data[start..at];
+        if token.is_empty() {
+            continue;
+        }
+        let Some(rest) = token
+            .strip_prefix(b"/")
+            .or_else(|| token.strip_prefix(b"-"))
+        else {
+            continue;
+        };
+        let (name, mut value) = match rest.iter().position(|&byte| byte == b':') {
+            Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
+            None => (rest, None),
+        };
+        if let Some(quoted) = value
+            && quoted.len() >= 2
+            && quoted.first() == Some(&b'"')
+            && quoted.last() == Some(&b'"')
+        {
+            value = Some(&quoted[1..quoted.len() - 1]);
+        }
+        directives.push((name, value));
     }
 }
 
@@ -951,6 +963,34 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(error.contains("not NUL-terminated"), "{error}");
+    }
+
+    #[test]
+    fn caches_directives_with_quoted_values() {
+        let options = b"/include:anchor /FAILIFMISMATCH:\"kind=a value\"";
+        let mut bytes = object(60 + options.len(), 1, 0, 0);
+        bytes[20..28].copy_from_slice(b".drectve");
+        put32(&mut bytes, 20 + 16, options.len() as u32);
+        put32(&mut bytes, 20 + 20, 60);
+        put32(
+            &mut bytes,
+            20 + 36,
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
+        );
+        bytes[60..].copy_from_slice(options);
+
+        let object = CoffObject::parse("directives.obj", &bytes).unwrap();
+        assert_eq!(object.directives().len(), 2);
+        assert_eq!(
+            object.directive_values(b"include").collect::<Vec<_>>(),
+            [b"anchor".as_slice()]
+        );
+        assert_eq!(
+            object
+                .directive_values(b"failifmismatch")
+                .collect::<Vec<_>>(),
+            [b"kind=a value".as_slice()]
+        );
     }
 
     #[test]

@@ -67,7 +67,6 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     // the same fixpoint, so forced references can be transitive.
     symbols.undefined.extend(
         o.directive_values(b"include")
-            .into_iter()
             .filter(|name| !name.is_empty())
             .map(<[u8]>::to_vec),
     );
@@ -77,7 +76,6 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     // exports deliberately do not create a local undefined reference.
     symbols.undefined.extend(
         o.directive_values(b"export")
-            .into_iter()
             .filter_map(coff_local_export_target)
             .map(<[u8]>::to_vec),
     );
