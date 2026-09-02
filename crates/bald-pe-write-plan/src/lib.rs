@@ -243,20 +243,58 @@ impl GuidHash {
     }
 
     fn mix(&mut self, bytes: &[u8]) {
+        const A_PRIME: u64 = 0x9e37_79b1_85eb_ca87;
+        const B_PRIME: u64 = 0xc2b2_ae3d_27d4_eb4f;
         let Self { a, b } = self;
-        for &byte in bytes {
-            *a = (*a ^ byte as u64).wrapping_mul(0x100_0000_01b3);
-            *b = (*b ^ (byte as u64).rotate_left(1)).wrapping_mul(0x9e37_79b1_85eb_ca87);
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes(chunk.try_into().expect("an exact chunk is eight bytes"));
+            *a = (*a ^ word).rotate_left(27).wrapping_mul(A_PRIME);
+            *b = (*b ^ word.swap_bytes())
+                .rotate_left(31)
+                .wrapping_mul(B_PRIME);
         }
-        *a ^= bytes.len() as u64;
-        *b ^= (bytes.len() as u64).rotate_left(32);
+        let mut tail = 0u64;
+        for (shift, &byte) in chunks.remainder().iter().enumerate() {
+            tail |= (byte as u64) << (shift * 8);
+        }
+        let len = bytes.len() as u64;
+        *a = (*a ^ tail ^ len.rotate_left(17)).wrapping_mul(A_PRIME);
+        *b = (*b ^ tail.swap_bytes() ^ len.rotate_left(41)).wrapping_mul(B_PRIME);
     }
 
     fn finish(self) -> [u8; 16] {
         let mut guid = [0u8; 16];
-        guid[..8].copy_from_slice(&self.a.to_le_bytes());
-        guid[8..].copy_from_slice(&self.b.to_le_bytes());
+        guid[..8].copy_from_slice(&avalanche(self.a).to_le_bytes());
+        guid[8..].copy_from_slice(&avalanche(self.b).to_le_bytes());
         guid
+    }
+}
+
+fn avalanche(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+#[cfg(test)]
+mod guid_hash_tests {
+    use super::GuidHash;
+
+    fn digest(parts: &[&[u8]]) -> [u8; 16] {
+        let mut hash = GuidHash::new();
+        for part in parts {
+            hash.mix(part);
+        }
+        hash.finish()
+    }
+
+    #[test]
+    fn debug_identity_distinguishes_content_and_field_boundaries() {
+        assert_ne!(digest(&[b"abc"]), digest(&[b"abd"]));
+        assert_ne!(digest(&[b"ab", b"c"]), digest(&[b"a", b"bc"]));
     }
 }
 
