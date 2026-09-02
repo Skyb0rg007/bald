@@ -43,7 +43,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     for (oi, o) in objects.iter().enumerate() {
         let mut pl = vec![Placement::default(); o.sections.len()];
         for (si, sh) in o.sections.iter().enumerate() {
-            if is_droppable(o, sh) || !comdat_kept[oi][si] {
+            if is_droppable(o, si) || !comdat_kept[oi][si] {
                 pl[si].dropped = true;
                 continue;
             }
@@ -51,7 +51,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             // of output sections, so this is almost always a lookup. Borrow the
             // canonical name to probe the map; only allocate an owned key on the
             // first occurrence of each output section.
-            let cn = canonical(o.section_name(sh));
+            let cn = canonical(o.section_name_at(si));
             let idx = match out_index.get(cn) {
                 Some(&idx) => idx,
                 None => {
@@ -105,7 +105,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     let mut tail_group: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
     for (oi, object) in objects.iter().enumerate() {
         for (si, section) in object.sections.iter().enumerate() {
-            if object.section_name(section) != b".idata$2" || section.size_of_raw_data == 0 {
+            if object.section_name_at(si) != b".idata$2" || section.size_of_raw_data == 0 {
                 continue;
             }
             let group = object
@@ -139,8 +139,8 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             continue;
         }
         let mut group = None;
-        for (section_index, section) in object.sections.iter().enumerate() {
-            if object.section_name(section) != b".idata$7" {
+        for (section_index, _) in object.sections.iter().enumerate() {
+            if object.section_name_at(section_index) != b".idata$7" {
                 continue;
             }
             for relocation in object.relocs(section_index) {
@@ -192,8 +192,8 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             } else {
                 let a_section = a_input.section().index();
                 let b_section = b_input.section().index();
-                let a_name = objects[a_object].section_name(&objects[a_object].sections[a_section]);
-                let b_name = objects[b_object].section_name(&objects[b_object].sections[b_section]);
+                let a_name = objects[a_object].section_name_at(a_section);
+                let b_name = objects[b_object].section_name_at(b_section);
                 (
                     a_name.cmp(b_name),
                     a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5"),
@@ -247,7 +247,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 if placement.dropped || placement.out != idata_out {
                     continue;
                 }
-                let name = object.section_name(section);
+                let name = object.section_name_at(si);
                 let size = section.size_of_raw_data as u64;
                 if name == b".idata$2" && size > 0 {
                     if !size.is_multiple_of(20) {
@@ -277,12 +277,12 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         if let Some(dir_start) = dir_start {
             if null_start.is_none() {
                 for (oi, object) in objects.iter().enumerate() {
-                    for (si, section) in object.sections.iter().enumerate() {
+                    for (si, _) in object.sections.iter().enumerate() {
                         let placement = &mut placements[oi][si];
                         if !placement.dropped
                             && placement.out == idata_out
                             && placement.off >= descriptors_end
-                            && object.section_name(section) != b".idata$2"
+                            && object.section_name_at(si) != b".idata$2"
                         {
                             placement.off = placement
                                 .off
@@ -310,7 +310,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                     let size = section.size_of_raw_data as u64;
                     if !placement.dropped
                         && placement.out == idata_out
-                        && object.section_name(section) == b".idata$5"
+                        && object.section_name_at(si) == b".idata$5"
                         && size > 0
                     {
                         iat_start =

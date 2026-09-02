@@ -148,7 +148,7 @@ fn collect_pdb_module(
         sources: Vec::new(),
     };
     for (section_index, section) in object.sections.iter().enumerate() {
-        if object.section_name(section) != b".debug$S" {
+        if object.section_name_at(section_index) != b".debug$S" {
             continue;
         }
         let mut debug = object.section_data(section).to_vec();

@@ -14,7 +14,7 @@ use bald_coff::{
     IMAGE_COMDAT_SELECT_EXACT_MATCH, IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_NODUPLICATES,
     IMAGE_COMDAT_SELECT_SAME_SIZE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
     IMAGE_SCN_LNK_COMDAT, IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
-    IMAGE_SYM_CLASS_STATIC, SectionHeader,
+    IMAGE_SYM_CLASS_STATIC,
 };
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use rayon::prelude::*;
@@ -217,8 +217,8 @@ pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16
 
 fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
     let mut hash = GuidHash::new();
-    for section in &object.sections {
-        hash.mix(object.section_name(section));
+    for (section_index, section) in object.sections.iter().enumerate() {
+        hash.mix(object.section_name_at(section_index));
         hash.mix(object.section_data(section));
     }
     for symbol in &object.symbols {
@@ -495,11 +495,12 @@ pub fn canonical(name: &[u8]) -> &[u8] {
 
 /// Should this input section be dropped rather than laid out? Link-info /
 /// removable / debug metadata that the loader never sees.
-pub fn is_droppable(o: &CoffObject, sh: &SectionHeader) -> bool {
+pub fn is_droppable(o: &CoffObject, section: usize) -> bool {
+    let sh = &o.sections[section];
     if sh.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0 {
         return true;
     }
-    let n = o.section_name(sh);
+    let n = o.section_name_at(section);
     n == b".llvm_addrsig" || n.starts_with(b".debug") || n == b".drectve"
 }
 
@@ -678,10 +679,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 info[sidx] = Some(Comdat::Unique);
                 continue;
             } else if matches!(
-                o.section_name(&o.sections[sidx]),
+                o.section_name_at(sidx),
                 name if name.starts_with(b".pdata$") || name.starts_with(b".xdata$")
             ) {
-                o.section_name(&o.sections[sidx])
+                o.section_name_at(sidx)
             } else {
                 bail!(
                     "{}: COMDAT section {} has no external leader symbol",
@@ -715,7 +716,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         if o.sections[section].characteristics & IMAGE_SCN_LNK_COMDAT == 0 {
             continue;
         }
-        let name = o.section_name(&o.sections[section]);
+        let name = o.section_name_at(section);
         let suffix = name
             .strip_prefix(b".pdata$")
             .or_else(|| name.strip_prefix(b".xdata$"));
@@ -724,8 +725,8 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         };
         let text_sections = text_sections.get_or_insert_with(|| {
             let mut sections = FxHashMap::default();
-            for (section, header) in o.sections.iter().enumerate() {
-                if let Some(suffix) = o.section_name(header).strip_prefix(b".text$") {
+            for (section, _) in o.sections.iter().enumerate() {
+                if let Some(suffix) = o.section_name_at(section).strip_prefix(b".text$") {
                     sections.entry(suffix).or_insert(section);
                 }
             }
@@ -847,8 +848,8 @@ pub fn select_comdats(
         kept[winner.input.object().index()][winner.input.section().index()] = true;
     }
     for (object, input) in objects.iter().enumerate() {
-        for (section, header) in input.sections.iter().enumerate() {
-            if is_droppable(input, header) {
+        for (section, _) in input.sections.iter().enumerate() {
+            if is_droppable(input, section) {
                 kept[object][section] = false;
             }
         }

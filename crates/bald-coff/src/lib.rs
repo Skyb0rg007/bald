@@ -300,7 +300,14 @@ pub struct CoffObject<'a> {
     /// the first is consumed (COMDAT selection), so we don't retain the rest.
     pub aux: Vec<Option<[u8; SYMBOL_SIZE]>>,
     string_table_off: usize,
+    section_names: Vec<SectionName>,
     relocations: Vec<RelocationTable<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct SectionName {
+    start: usize,
+    end: usize,
 }
 
 impl<'a> CoffObject<'a> {
@@ -506,8 +513,18 @@ impl<'a> CoffObject<'a> {
             }
             i = next;
         }
+        let mut section_names = Vec::with_capacity(sections.len());
         for (i, section) in sections.iter().enumerate() {
             if section.name[0] != b'/' {
+                let end = section
+                    .name
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .unwrap_or(section.name.len());
+                section_names.push(SectionName {
+                    start: usize::MAX,
+                    end,
+                });
                 continue;
             }
             let digits = &section.name[1..];
@@ -529,6 +546,13 @@ impl<'a> CoffObject<'a> {
                 "section",
                 i,
             )?;
+            let start = string_table_off + offset;
+            let string = &data[start..string_table_end];
+            let end = memchr::memchr(0, string).expect("validated COFF section name");
+            section_names.push(SectionName {
+                start,
+                end: start + end,
+            });
         }
         Ok(CoffObject {
             name,
@@ -538,6 +562,7 @@ impl<'a> CoffObject<'a> {
             symbols,
             aux,
             string_table_off,
+            section_names,
             relocations,
         })
     }
@@ -586,6 +611,17 @@ impl<'a> CoffObject<'a> {
         &sh.name[..end]
     }
 
+    /// Resolve a section name from metadata cached while parsing the object.
+    #[inline]
+    pub fn section_name_at(&self, index: usize) -> &[u8] {
+        let name = self.section_names[index];
+        if name.start == usize::MAX {
+            &self.sections[index].name[..name.end]
+        } else {
+            &self.data[name.start..name.end]
+        }
+    }
+
     fn string_at(&self, off: usize) -> &'a [u8] {
         let s = &self.data[off.min(self.data.len())..];
         let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
@@ -612,8 +648,8 @@ impl<'a> CoffObject<'a> {
     /// part of the symbol or filename they name.
     pub fn directives(&self) -> Vec<(&[u8], Option<&[u8]>)> {
         let mut directives = Vec::new();
-        for section in &self.sections {
-            if self.section_name(section) != b".drectve" {
+        for (section_index, section) in self.sections.iter().enumerate() {
+            if self.section_name_at(section_index) != b".drectve" {
                 continue;
             }
             // `.drectve` is a command-line fragment. Whitespace separates
