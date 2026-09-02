@@ -188,40 +188,54 @@ fn relocate_debug_section(
             object.name
         )
     })?;
+    // CodeView emits SECREL/SECTION relocation pairs for the same record and
+    // symbol. Keep the immediately preceding resolution so the second half of
+    // each pair need not repeat symbol, placement, and definition lookups.
+    let mut cached_target = None;
     for reloc in object.relocs(section_index) {
-        let sym = object.symbols.get(reloc.symbol.index()).with_context(|| {
-            format!(
-                "{}: debug relocation names symbol {} but the table has {}",
-                object.name,
-                reloc.symbol.get(),
-                object.symbols.len()
-            )
-        })?;
-        let local_rva = *local_rvas.get(reloc.symbol.index()).with_context(|| {
-            format!(
-                "{}: debug symbol state is missing symbol {}",
-                object.name,
-                reloc.symbol.get()
-            )
-        })?;
-        let target = if local_rva != NO_RVA {
-            let input = sym
-                .section_number
-                .checked_sub(1)
-                .and_then(|section| usize::try_from(section).ok())
-                .with_context(|| format!("{}: local debug target has no section", object.name))?;
-            let out = placements
-                .get(input)
-                .with_context(|| {
-                    format!(
-                        "{}: local debug target names missing section {}",
-                        object.name, sym.section_number
-                    )
-                })?
-                .out;
-            Some(Def::synthetic(local_rva, out))
+        let target = if let Some((symbol, target)) = cached_target
+            && symbol == reloc.symbol
+        {
+            target
         } else {
-            context.definitions.get(object.symbol_name(sym)).copied()
+            let sym = object.symbols.get(reloc.symbol.index()).with_context(|| {
+                format!(
+                    "{}: debug relocation names symbol {} but the table has {}",
+                    object.name,
+                    reloc.symbol.get(),
+                    object.symbols.len()
+                )
+            })?;
+            let local_rva = *local_rvas.get(reloc.symbol.index()).with_context(|| {
+                format!(
+                    "{}: debug symbol state is missing symbol {}",
+                    object.name,
+                    reloc.symbol.get()
+                )
+            })?;
+            let target = if local_rva != NO_RVA {
+                let input = sym
+                    .section_number
+                    .checked_sub(1)
+                    .and_then(|section| usize::try_from(section).ok())
+                    .with_context(|| {
+                        format!("{}: local debug target has no section", object.name)
+                    })?;
+                let out = placements
+                    .get(input)
+                    .with_context(|| {
+                        format!(
+                            "{}: local debug target names missing section {}",
+                            object.name, sym.section_number
+                        )
+                    })?
+                    .out;
+                Some(Def::synthetic(local_rva, out))
+            } else {
+                context.definitions.get(object.symbol_name(sym)).copied()
+            };
+            cached_target = Some((reloc.symbol, target));
+            target
         };
         let Some(target) = target else {
             continue;
