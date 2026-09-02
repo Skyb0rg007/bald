@@ -104,8 +104,8 @@ fn extract_coff_inputs<'a>(
     for (i, d) in datas.iter().enumerate() {
         if coff_archive::is_archive(d) {
             let ar = coff_archive::Archive::parse(d)?;
-            for (name, off) in &ar.index {
-                ar_index.entry(name.clone()).or_insert((i, *off));
+            for (name, off) in ar.index {
+                ar_index.entry(name).or_insert((i, off));
             }
             for (off, member) in ar.members {
                 match member {
