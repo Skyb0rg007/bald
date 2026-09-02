@@ -7,6 +7,7 @@
 //! separate concern; TPI and IPI remain valid empty streams for now.
 
 use anyhow::{Context, Result, bail};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 const BLOCK: usize = 4096;
@@ -38,6 +39,12 @@ pub struct Module {
     pub sources: Vec<String>,
 }
 
+struct ModuleStream {
+    bytes: Vec<u8>,
+    symbols_size: u32,
+    c13_size: u32,
+}
+
 /// Compatibility entry point for callers that only need an identity PDB.
 pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
     build_pdb(guid, machine, &[]).expect("an empty PDB is always representable")
@@ -49,32 +56,18 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec
     }
 
     let (names_stream, name_ids) = build_names(modules)?;
-    let mut module_streams = Vec::with_capacity(modules.len());
-    let mut sym_sizes = Vec::with_capacity(modules.len());
-    let mut c13_sizes = Vec::with_capacity(modules.len());
-    for module in modules {
-        let symbols = build_module_symbols(module)?;
-        let mut c13 = module.c13.clone();
-        for (at, name) in &module.checksum_names {
-            let id = *name_ids.get(name.as_str()).with_context(|| {
-                format!("source file `{name}` is absent from the PDB name table")
-            })?;
-            let end = at
-                .checked_add(4)
-                .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-            let dst = c13
-                .get_mut(*at..end)
-                .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-            dst.copy_from_slice(&id.to_le_bytes());
-        }
-        let sym_size = u32::try_from(symbols.len()).context("PDB module symbols are too large")?;
-        let c13_size = u32::try_from(c13.len()).context("PDB module lines are too large")?;
-        let mut stream = symbols;
-        stream.extend_from_slice(&c13);
-        stream.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
-        module_streams.push(stream);
-        sym_sizes.push(sym_size);
-        c13_sizes.push(c13_size);
+    let built: Vec<Result<ModuleStream>> = modules
+        .par_iter()
+        .map(|module| build_module_stream(module, &name_ids))
+        .collect();
+    let mut module_streams = Vec::with_capacity(built.len());
+    let mut sym_sizes = Vec::with_capacity(built.len());
+    let mut c13_sizes = Vec::with_capacity(built.len());
+    for stream in built {
+        let stream = stream?;
+        module_streams.push(stream.bytes);
+        sym_sizes.push(stream.symbols_size);
+        c13_sizes.push(stream.c13_size);
     }
 
     // Fixed streams retain the conventional indices. Module streams begin at
@@ -91,6 +84,33 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec
     streams.extend(module_streams);
     streams[3] = dbi_stream(machine, modules, &sym_sizes, &c13_sizes)?;
     build_msf(&streams)
+}
+
+fn build_module_stream(module: &Module, name_ids: &FxHashMap<&str, u32>) -> Result<ModuleStream> {
+    let symbols = build_module_symbols(module)?;
+    let mut c13 = module.c13.clone();
+    for (at, name) in &module.checksum_names {
+        let id = *name_ids
+            .get(name.as_str())
+            .with_context(|| format!("source file `{name}` is absent from the PDB name table"))?;
+        let end = at
+            .checked_add(4)
+            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+        let dst = c13
+            .get_mut(*at..end)
+            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+        dst.copy_from_slice(&id.to_le_bytes());
+    }
+    let symbols_size = u32::try_from(symbols.len()).context("PDB module symbols are too large")?;
+    let c13_size = u32::try_from(c13.len()).context("PDB module lines are too large")?;
+    let mut bytes = symbols;
+    bytes.extend_from_slice(&c13);
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
+    Ok(ModuleStream {
+        bytes,
+        symbols_size,
+        c13_size,
+    })
 }
 
 fn info_stream(guid: [u8; 16]) -> Vec<u8> {

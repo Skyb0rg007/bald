@@ -9,6 +9,7 @@ use bald_coff::{
 use bald_output_field::Field;
 use bald_pe_pdb as pdb;
 use bald_pe_write_plan::{Def, OutSec, Placement};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 
@@ -42,99 +43,119 @@ pub fn collect_pdb_modules(
         output_sections: outsecs,
         pe_section_numbers: out_to_pe_section,
     };
-    let mut modules = Vec::with_capacity(objects.len());
-    for (oi, object) in objects.iter().enumerate() {
-        let object_rvas = local_rva
-            .get(oi)
-            .with_context(|| format!("{}: PDB symbol state is missing object {oi}", object.name))?;
-        let object_placements = placements.get(oi).with_context(|| {
+    // Indexed collection retains object order for stable PDB stream numbers
+    // and deterministic error selection while each module is independent.
+    let modules: Vec<Result<pdb::Module>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            collect_pdb_module(object, object_index, defs, &relocation_context)
+        })
+        .collect();
+    modules.into_iter().collect()
+}
+
+fn collect_pdb_module(
+    object: &CoffObject,
+    object_index: usize,
+    defs: &FxHashMap<&[u8], Def>,
+    context: &DebugRelocationContext<'_, '_>,
+) -> Result<pdb::Module> {
+    let object_rvas = context.local_rvas.get(object_index).with_context(|| {
+        format!(
+            "{}: PDB symbol state is missing object {object_index}",
+            object.name
+        )
+    })?;
+    let object_placements = context.placements.get(object_index).with_context(|| {
+        format!(
+            "{}: PDB placement state is missing object {object_index}",
+            object.name
+        )
+    })?;
+    let mut symbols = Vec::new();
+    let mut seen = FxHashSet::default();
+    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+            continue;
+        }
+        let Some(rva) = object_rvas.get(symbol_index).copied().with_context(|| {
             format!(
-                "{}: PDB placement state is missing object {oi}",
+                "{}: PDB symbol state is missing symbol {symbol_index}",
                 object.name
             )
-        })?;
-        let mut symbols = Vec::new();
-        let mut seen = FxHashSet::default();
-        for (sym_index, sym) in object.symbols.iter().enumerate() {
-            if sym.storage_class != IMAGE_SYM_CLASS_EXTERNAL || sym.section_number <= 0 {
-                continue;
-            }
-            let Some(rva) = object_rvas.get(sym_index).copied().with_context(|| {
+        })?
+        else {
+            continue;
+        };
+        let name = object.symbol_name(symbol);
+        if defs.get(name).is_none_or(|def| def.rva != rva) || !seen.insert(name) {
+            continue;
+        }
+        let input_section = symbol.section_number as usize - 1;
+        let out = object_placements
+            .get(input_section)
+            .with_context(|| {
                 format!(
-                    "{}: PDB symbol state is missing symbol {sym_index}",
-                    object.name
+                    "{}: PDB symbol names missing input section {}",
+                    object.name, symbol.section_number
                 )
             })?
-            else {
-                continue;
-            };
-            let name = object.symbol_name(sym);
-            if defs.get(name).is_none_or(|def| def.rva != rva) || !seen.insert(name) {
-                continue;
-            }
-            let input_section = sym.section_number as usize - 1;
-            let out = object_placements
-                .get(input_section)
-                .with_context(|| {
-                    format!(
-                        "{}: PDB symbol names missing input section {}",
-                        object.name, sym.section_number
-                    )
-                })?
-                .out;
-            let section = *out_to_pe_section.get(out.index()).with_context(|| {
+            .out;
+        let section = *context
+            .pe_section_numbers
+            .get(out.index())
+            .with_context(|| {
                 format!(
                     "{}: PDB symbol references missing output section {}",
                     object.name,
                     out.index()
                 )
             })?;
-            if section == 0 {
-                continue;
-            }
-            let output = outsecs.get(out.index()).with_context(|| {
+        if section == 0 {
+            continue;
+        }
+        let output = context.output_sections.get(out.index()).with_context(|| {
+            format!(
+                "{}: PDB symbol references missing output section {}",
+                object.name,
+                out.index()
+            )
+        })?;
+        let offset = rva
+            .checked_sub(output.rva)
+            .and_then(|value| u32::try_from(value).ok())
+            .with_context(|| {
                 format!(
-                    "{}: PDB symbol references missing output section {}",
+                    "{}: symbol `{}` has an invalid PDB section offset",
                     object.name,
-                    out.index()
+                    String::from_utf8_lossy(name)
                 )
             })?;
-            let offset = rva
-                .checked_sub(output.rva)
-                .and_then(|value| u32::try_from(value).ok())
-                .with_context(|| {
-                    format!(
-                        "{}: symbol `{}` has an invalid PDB section offset",
-                        object.name,
-                        String::from_utf8_lossy(name)
-                    )
-                })?;
-            symbols.push(pdb::PublicSymbol {
-                name: String::from_utf8_lossy(name).into_owned(),
-                section,
-                offset,
-                function: sym.sym_type & 0x20 != 0 || output.chars & IMAGE_SCN_CNT_CODE != 0,
-            });
-        }
-
-        let mut module = pdb::Module {
-            name: object.name.clone(),
-            symbols,
-            c13: Vec::new(),
-            checksum_names: Vec::new(),
-            sources: Vec::new(),
-        };
-        for (section_index, sh) in object.sections.iter().enumerate() {
-            if object.section_name(sh) != b".debug$S" {
-                continue;
-            }
-            let mut debug = object.section_data(sh).to_vec();
-            relocate_debug_section(object, section_index, &mut debug, oi, &relocation_context)?;
-            append_c13_lines(&debug, &mut module)?;
-        }
-        modules.push(module);
+        symbols.push(pdb::PublicSymbol {
+            name: String::from_utf8_lossy(name).into_owned(),
+            section,
+            offset,
+            function: symbol.sym_type & 0x20 != 0 || output.chars & IMAGE_SCN_CNT_CODE != 0,
+        });
     }
-    Ok(modules)
+
+    let mut module = pdb::Module {
+        name: object.name.clone(),
+        symbols,
+        c13: Vec::new(),
+        checksum_names: Vec::new(),
+        sources: Vec::new(),
+    };
+    for (section_index, section) in object.sections.iter().enumerate() {
+        if object.section_name(section) != b".debug$S" {
+            continue;
+        }
+        let mut debug = object.section_data(section).to_vec();
+        relocate_debug_section(object, section_index, &mut debug, object_index, context)?;
+        append_c13_lines(&debug, &mut module)?;
+    }
+    Ok(module)
 }
 
 struct DebugRelocationContext<'a, 'data> {
