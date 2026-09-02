@@ -28,14 +28,14 @@ fn relocation_field<'a, const N: usize>(
         .with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
 }
 
-pub fn collect_pdb_modules(
-    objects: &[CoffObject],
+pub fn collect_pdb_modules<'a>(
+    objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
     defs: &FxHashMap<&[u8], Def>,
     local_rva: &[Vec<Option<u64>>],
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
-) -> Result<Vec<pdb::Module>> {
+) -> Result<Vec<pdb::Module<'a>>> {
     let relocation_context = DebugRelocationContext {
         placements,
         definitions: defs,
@@ -45,7 +45,7 @@ pub fn collect_pdb_modules(
     };
     // Indexed collection retains object order for stable PDB stream numbers
     // and deterministic error selection while each module is independent.
-    let modules: Vec<Result<pdb::Module>> = objects
+    let modules: Vec<Result<pdb::Module<'a>>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -55,12 +55,12 @@ pub fn collect_pdb_modules(
     modules.into_iter().collect()
 }
 
-fn collect_pdb_module(
-    object: &CoffObject,
+fn collect_pdb_module<'a>(
+    object: &'a CoffObject<'a>,
     object_index: usize,
     defs: &FxHashMap<&[u8], Def>,
     context: &DebugRelocationContext<'_, '_>,
-) -> Result<pdb::Module> {
+) -> Result<pdb::Module<'a>> {
     let object_rvas = context.local_rvas.get(object_index).with_context(|| {
         format!(
             "{}: PDB symbol state is missing object {object_index}",
@@ -133,7 +133,7 @@ fn collect_pdb_module(
                 )
             })?;
         symbols.push(pdb::PublicSymbol {
-            name: String::from_utf8_lossy(name).into_owned(),
+            name,
             section,
             offset,
             function: symbol.sym_type & 0x20 != 0 || output.chars & IMAGE_SCN_CNT_CODE != 0,
@@ -267,7 +267,7 @@ fn relocate_debug_section(
     Ok(())
 }
 
-fn append_c13_lines(debug: &[u8], module: &mut pdb::Module) -> Result<()> {
+fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
         return Ok(());
     }
@@ -378,7 +378,7 @@ fn c13_string(strings: &[u8], offset: usize) -> &[u8] {
 mod tests {
     use super::*;
 
-    fn empty_module() -> pdb::Module {
+    fn empty_module() -> pdb::Module<'static> {
         pdb::Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),
