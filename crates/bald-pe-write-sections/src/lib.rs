@@ -15,6 +15,9 @@ use bald_pe_write_plan::{
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 const PARALLEL_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
+const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
+const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
+const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,
@@ -80,7 +83,11 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 off: 0,
                 dropped: false,
             };
-            contributions.push((InputSectionRef::from_indices_unchecked(oi, si), idx));
+            contributions.push((
+                InputSectionRef::from_indices_unchecked(oi, si),
+                idx,
+                u64::from_be_bytes(sh.name),
+            ));
         }
         placements.push(pl);
     }
@@ -166,33 +173,45 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // identical full section names remains contiguous while retaining input
     // order within that block, except for the GNU import groups above. Parallel
     // sorting only pays off for large contribution sets.
-    let compare = |&(a_input, a_out): &(InputSectionRef, OutputSectionId),
-                   &(b_input, b_out): &(InputSectionRef, OutputSectionId)| {
-        let a_object = a_input.object().index();
-        let a_section = a_input.section().index();
-        let b_object = b_input.object().index();
-        let b_section = b_input.section().index();
-        let a_name = objects[a_object].section_name(&objects[a_object].sections[a_section]);
-        let b_name = objects[b_object].section_name(&objects[b_object].sections[b_section]);
-        a_out
-            .cmp(&b_out)
-            .then_with(|| a_name.cmp(b_name))
-            .then_with(|| {
-                if a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5") {
-                    import_group[a_object]
-                        .cmp(&import_group[b_object])
-                        .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-    };
+    let compare =
+        |&(a_input, a_out, a_key): &(InputSectionRef, OutputSectionId, u64),
+         &(b_input, b_out, b_key): &(InputSectionRef, OutputSectionId, u64)| {
+            let a_object = a_input.object().index();
+            let b_object = b_input.object().index();
+            let out_order = a_out.cmp(&b_out);
+            if out_order != std::cmp::Ordering::Equal {
+                return out_order;
+            }
+            let (name_order, grouped_import) = if (a_key >> 56) as u8 != b'/'
+                && (b_key >> 56) as u8 != b'/'
+            {
+                (
+                    a_key.cmp(&b_key),
+                    a_key == b_key && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY),
+                )
+            } else {
+                let a_section = a_input.section().index();
+                let b_section = b_input.section().index();
+                let a_name = objects[a_object].section_name(&objects[a_object].sections[a_section]);
+                let b_name = objects[b_object].section_name(&objects[b_object].sections[b_section]);
+                (
+                    a_name.cmp(b_name),
+                    a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5"),
+                )
+            };
+            if name_order != std::cmp::Ordering::Equal || !grouped_import {
+                return name_order;
+            }
+            import_group[a_object]
+                .cmp(&import_group[b_object])
+                .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
+        };
     if contributions.len() >= PARALLEL_SORT_MIN_CONTRIBUTIONS {
         contributions.par_sort_by(compare);
     } else {
         contributions.sort_by(compare);
     }
-    for (input, out) in contributions {
+    for (input, out, _) in contributions {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
