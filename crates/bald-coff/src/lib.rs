@@ -474,7 +474,8 @@ impl<'a> CoffObject<'a> {
                     string_table_off,
                     string_table_end,
                     offset,
-                    &format!("symbol {i}"),
+                    "symbol",
+                    i,
                 )?;
             }
             // Validate every aux record's bounds (a malformed count must not
@@ -518,7 +519,8 @@ impl<'a> CoffObject<'a> {
                 string_table_off,
                 string_table_end,
                 offset,
-                &format!("section {i}"),
+                "section",
+                i,
             )?;
         }
         Ok(CoffObject {
@@ -766,19 +768,20 @@ fn validate_string_offset(
     table_start: usize,
     table_end: usize,
     offset: usize,
-    what: &str,
+    kind: &str,
+    index: usize,
 ) -> Result<()> {
     if offset < 4 {
-        bail!("{object}: {what} has invalid string-table offset {offset}");
+        bail!("{object}: {kind} {index} has invalid string-table offset {offset}");
     }
     let start = table_start
         .checked_add(offset)
         .context("COFF string offset overflow")?;
     let string = data.get(start..table_end).with_context(|| {
-        format!("{object}: {what} string-table offset {offset} is out of bounds")
+        format!("{object}: {kind} {index} string-table offset {offset} is out of bounds")
     })?;
     if !string.contains(&0) {
-        bail!("{object}: {what} string is not NUL-terminated");
+        bail!("{object}: {kind} {index} string is not NUL-terminated");
     }
     Ok(())
 }
