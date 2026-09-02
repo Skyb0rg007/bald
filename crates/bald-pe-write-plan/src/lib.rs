@@ -923,18 +923,38 @@ pub fn select_comdats(
         Ok(kept[object][section])
     }
 
-    let mut state: Vec<Vec<u8>> = info.iter().map(|roles| vec![0; roles.len()]).collect();
+    let mut chain_state: Option<Vec<Vec<u8>>> = None;
     for object in 0..objects.len() {
         for section in 0..info[object].len() {
-            if matches!(info[object][section], Some(Comdat::Associative { .. })) {
-                resolve_association(
-                    InputSectionRef::from_indices_unchecked(object, section),
-                    objects,
-                    info,
-                    &mut kept,
-                    &mut state,
-                )?;
+            let Some(Comdat::Associative { parent }) = info[object][section] else {
+                continue;
+            };
+            let parent = parent.index();
+            let Some(parent_role) = info[object].get(parent).copied().flatten() else {
+                bail!(
+                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
+                    objects[object].name,
+                    section + 1,
+                    parent + 1
+                );
+            };
+            if !matches!(parent_role, Comdat::Associative { .. }) {
+                // Function-level unwind/debug fragments overwhelmingly point
+                // straight at a leader. Copy that already-final result here;
+                // reserve the graph walk and its cycle state for actual
+                // association chains.
+                kept[object][section] = kept[object][parent];
+                continue;
             }
+            let state = chain_state
+                .get_or_insert_with(|| info.iter().map(|roles| vec![0; roles.len()]).collect());
+            resolve_association(
+                InputSectionRef::from_indices_unchecked(object, section),
+                objects,
+                info,
+                &mut kept,
+                state,
+            )?;
         }
     }
     Ok(kept)
