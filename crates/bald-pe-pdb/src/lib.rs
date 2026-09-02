@@ -135,37 +135,37 @@ fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     push32(&mut out, 4); // CV_SIGNATURE_C13
 
-    let mut obj = Vec::new();
-    push32(&mut obj, 0); // signature
-    obj.extend_from_slice(module.name.as_bytes());
-    obj.push(0);
-    push_symbol_record(&mut out, 0x1101, &obj)?; // S_OBJNAME
+    let record = begin_symbol_record(&mut out, 0x1101); // S_OBJNAME
+    push32(&mut out, 0); // signature
+    out.extend_from_slice(module.name.as_bytes());
+    out.push(0);
+    finish_symbol_record(&mut out, record)?;
 
     for symbol in &module.symbols {
-        let mut body = Vec::new();
-        push32(&mut body, if symbol.function { 2 } else { 0 });
-        push32(&mut body, symbol.offset);
-        push16(&mut body, symbol.section);
-        body.extend_from_slice(symbol.name);
-        body.push(0);
-        push_symbol_record(&mut out, 0x110e, &body)?; // S_PUB32
+        let record = begin_symbol_record(&mut out, 0x110e); // S_PUB32
+        push32(&mut out, if symbol.function { 2 } else { 0 });
+        push32(&mut out, symbol.offset);
+        push16(&mut out, symbol.section);
+        out.extend_from_slice(symbol.name);
+        out.push(0);
+        finish_symbol_record(&mut out, record)?;
     }
     Ok(out)
 }
 
-fn push_symbol_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
-    if body.len() > usize::from(u16::MAX) - 6 {
-        bail!("CodeView symbol record is too large");
-    }
+fn begin_symbol_record(out: &mut Vec<u8>, kind: u16) -> usize {
     let start = out.len();
     out.extend_from_slice(&[0, 0]);
     push16(out, kind);
-    out.extend_from_slice(body);
+    start
+}
+
+fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
     while !(out.len() - start).is_multiple_of(4) {
         out.push(0);
     }
-    let len = u16::try_from(out.len() - start - 2)
-        .context("CodeView symbol record length exceeds u16")?;
+    let len =
+        u16::try_from(out.len() - start - 2).context("CodeView symbol record is too large")?;
     out[start..start + 2].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }
