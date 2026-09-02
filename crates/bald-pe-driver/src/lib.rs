@@ -9,12 +9,15 @@ use bald_coff_archive as coff_archive;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_format::is_module_definition_input;
 use bald_input_load::{InputContext, mmap_input};
-use bald_input_storage::par_collect_ok;
+use bald_input_storage::{CompactArena, par_collect_ok};
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
 use bald_pe_write_link::link_with_pdb;
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 use rayon::prelude::*;
+
+const COMPACT_INPUT_ARENA_MIN_FILES: usize = 64;
+const COMPACT_INPUT_ARENA_BLOCK: usize = 512 * 1024;
 
 /// Translate a COFF object's symbol table into the format-neutral state used
 /// by lazy archive extraction. A common symbol is a definition for this
@@ -501,6 +504,21 @@ fn link_inner<'link>(
             }
         }
     }
+
+    // A worker's ordinary arena starts with a 2 MiB huge-page block. Parallel
+    // loading would fault one such block per worker even when each worker only
+    // stages a handful of tiny object files. Seed wide PE links with compact
+    // 512 KiB blocks instead; workers that genuinely need more fall back to
+    // the ordinary block path without changing object lifetimes.
+    let _compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
+        && rayon::current_num_threads() > 1)
+        .then(|| {
+            CompactArena::install_current_pool_with_block(
+                input_context.storage(),
+                COMPACT_INPUT_ARENA_BLOCK,
+            )
+        })
+        .flatten();
 
     // Stage every input through the shared link-owned loader. It reads small
     // files into per-worker arenas and maps large files, so these zero-copy

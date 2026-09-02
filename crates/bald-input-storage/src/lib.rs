@@ -638,6 +638,8 @@ const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
 /// expansion pool.
 pub struct CompactArena<'link> {
     base: usize,
+    bytes: usize,
+    block_bytes: usize,
     drop_heads: &'link [DropHead],
     _storage: &'link LinkStorage,
 }
@@ -646,9 +648,27 @@ impl<'link> CompactArena<'link> {
     /// Reserve the compact region and seed every worker in the current Rayon
     /// pool with one disjoint, zero-filled first block.
     pub fn install_current_pool(storage: &'link LinkStorage) -> Option<Self> {
-        let (base, drop_heads) = map_compact_arena(storage)?;
+        Self::install_current_pool_with_block(storage, COMPACT_ARENA_BLOCK)
+    }
+
+    /// As [`Self::install_current_pool`], with a caller-selected block size.
+    /// The block must be nonzero, eight-byte aligned, and no larger than the
+    /// compact reservation limit.
+    pub fn install_current_pool_with_block(
+        storage: &'link LinkStorage,
+        block_bytes: usize,
+    ) -> Option<Self> {
+        if block_bytes == 0 || !block_bytes.is_multiple_of(8) || block_bytes > COMPACT_ARENA_REGION
+        {
+            return None;
+        }
+        let workers = rayon::current_num_threads().min(COMPACT_ARENA_REGION / block_bytes);
+        let bytes = workers.checked_mul(block_bytes)?;
+        let (base, drop_heads) = map_compact_arena(storage, bytes, workers)?;
         let arena = Self {
             base,
+            bytes,
+            block_bytes,
             drop_heads,
             _storage: storage,
         };
@@ -663,28 +683,32 @@ impl<'link> CompactArena<'link> {
     }
 
     fn block(&self, worker: usize) -> Option<&'link mut [u8]> {
-        let offset = worker.checked_mul(COMPACT_ARENA_BLOCK)?;
+        let offset = worker.checked_mul(self.block_bytes)?;
         offset
-            .checked_add(COMPACT_ARENA_BLOCK)
-            .filter(|&end| end <= COMPACT_ARENA_REGION)?;
+            .checked_add(self.block_bytes)
+            .filter(|&end| end <= self.bytes)?;
         // SAFETY: Rayon gives every worker a unique stable index, so each gets
         // one disjoint block inside the retained anonymous mapping. Fresh pages
         // satisfy the zero-fill invariant and the stride preserves alignment.
         unsafe {
             Some(std::slice::from_raw_parts_mut(
                 (self.base + offset) as *mut u8,
-                COMPACT_ARENA_BLOCK,
+                self.block_bytes,
             ))
         }
     }
 }
 
 #[cfg(unix)]
-fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
+fn map_compact_arena(
+    storage: &LinkStorage,
+    bytes: usize,
+    workers: usize,
+) -> Option<(usize, &[DropHead])> {
     unsafe {
         let raw = libc::mmap(
             std::ptr::null_mut(),
-            COMPACT_ARENA_REGION,
+            bytes,
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
             -1,
@@ -693,29 +717,31 @@ fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
         if raw == libc::MAP_FAILED {
             None
         } else {
-            let heads = COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK;
-            let mapping = storage.retain(Mapping::new(raw.cast(), COMPACT_ARENA_REGION, heads));
+            let mapping = storage.retain(Mapping::new(raw.cast(), bytes, workers));
             Some((mapping.address() as usize, mapping.drop_heads.as_slice()))
         }
     }
 }
 
 #[cfg(windows)]
-fn map_compact_arena(storage: &LinkStorage) -> Option<(usize, &[DropHead])> {
+fn map_compact_arena(
+    storage: &LinkStorage,
+    bytes: usize,
+    workers: usize,
+) -> Option<(usize, &[DropHead])> {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
     };
     let base = unsafe {
         VirtualAlloc(
             std::ptr::null_mut(),
-            COMPACT_ARENA_REGION,
+            bytes,
             MEM_RESERVE | MEM_COMMIT,
             PAGE_READWRITE,
         ) as usize
     };
     (base != 0).then(|| {
-        let heads = COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK;
-        let mapping = storage.retain(Mapping::new(base as *mut u8, COMPACT_ARENA_REGION, heads));
+        let mapping = storage.retain(Mapping::new(base as *mut u8, bytes, workers));
         (mapping.address() as usize, mapping.drop_heads.as_slice())
     })
 }
@@ -1113,10 +1139,13 @@ mod tests {
         addresses.sort_unstable();
         addresses.dedup();
         assert_eq!(addresses.len(), 4);
+        assert_eq!(arena.bytes, 4 * COMPACT_ARENA_BLOCK);
+        assert_eq!(arena.block_bytes, COMPACT_ARENA_BLOCK);
+        assert_eq!(arena.drop_heads.len(), 4);
         assert!(
             addresses
                 .iter()
-                .all(|&address| (arena.base..arena.base + COMPACT_ARENA_REGION).contains(&address))
+                .all(|&address| (arena.base..arena.base + arena.bytes).contains(&address))
         );
     }
 
