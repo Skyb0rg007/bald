@@ -8,6 +8,7 @@ param(
     [string]$ToolRoot = 'C:\bald-tools',
     [switch]$InitializeAzureNvme,
     [switch]$ResetBaseline,
+    [switch]$SkipMainBuild,
     [switch]$SkipBuild,
     [switch]$SkipTests,
     [switch]$SkipPowerPlan
@@ -397,6 +398,75 @@ try {
                 'BALD_BASELINE_COMMIT', 'User')
             Write-Host "keeping existing benchmark baseline $env:BALD_BASELINE"
         }
+
+        if (-not $SkipMainBuild) {
+            $configuredMain = [Environment]::GetEnvironmentVariable('BALD_MAIN', 'User')
+            if ($ResetBaseline -or -not $configuredMain -or
+                -not (Test-Path -LiteralPath $configuredMain -PathType Leaf)) {
+                Write-Step 'building an immutable origin/main reference'
+                Invoke-Native -File git.exe -Arguments @(
+                    '-C', $repoRoot, 'fetch', '--no-tags', 'origin', 'main')
+                $mainCommit = (& git.exe -C $repoRoot rev-parse 'origin/main^{commit}').Trim()
+                if ($LASTEXITCODE -ne 0 -or $mainCommit -notmatch '^[0-9a-f]{40}$') {
+                    throw 'could not identify the origin/main commit'
+                }
+                $mainRoot = Join-Path $ToolRoot 'baselines'
+                [void](New-Item -ItemType Directory -Force -Path $mainRoot)
+                $mainBald = Join-Path $mainRoot `
+                    "bald-main-$($mainCommit.Substring(0, 12)).exe"
+                if (-not (Test-Path -LiteralPath $mainBald -PathType Leaf)) {
+                    $shortMain = $mainCommit.Substring(0, 12)
+                    $mainWorktree = Join-Path $benchRoot "bald-main-source-$shortMain"
+                    $mainTarget = Join-Path $benchRoot "bald-main-target-$shortMain"
+                    Invoke-Native -File git.exe -Arguments @(
+                        '-C', $repoRoot, 'worktree', 'prune')
+                    if (Test-Path -LiteralPath $mainWorktree) {
+                        throw "stale main worktree exists at $mainWorktree; inspect it before retrying"
+                    }
+                    Invoke-Native -File git.exe -Arguments @(
+                        '-C', $repoRoot, 'worktree', 'add', '--detach',
+                        $mainWorktree, $mainCommit)
+                    try {
+                        Push-Location $mainWorktree
+                        try {
+                            Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') `
+                                -Arguments @('build', '--release', '--locked', '-p',
+                                    'bald', '--target-dir', $mainTarget)
+                            Copy-Item -LiteralPath (Join-Path $mainTarget 'release\bald.exe') `
+                                -Destination $mainBald
+                        } finally {
+                            Pop-Location
+                        }
+                    } finally {
+                        Invoke-Native -File git.exe -Arguments @(
+                            '-C', $repoRoot, 'worktree', 'remove', '--force', $mainWorktree)
+                    }
+                }
+                $mainMetadata = [ordered]@{
+                    schema = 1
+                    commit = $mainCommit
+                    ref = 'origin/main'
+                    executable = $mainBald
+                    sha256 = (Get-FileHash -LiteralPath $mainBald -Algorithm SHA256).Hash.ToLowerInvariant()
+                    rust_toolchain = $rustToolchain
+                    profile = 'release'
+                    pgo = $false
+                    created_utc = [DateTime]::UtcNow.ToString('o')
+                }
+                $mainMetadata | ConvertTo-Json | Set-Content `
+                    -LiteralPath "$mainBald.json" -Encoding UTF8
+                [Environment]::SetEnvironmentVariable('BALD_MAIN', $mainBald, 'User')
+                [Environment]::SetEnvironmentVariable(
+                    'BALD_MAIN_COMMIT', $mainCommit, 'User')
+                $env:BALD_MAIN = $mainBald
+                $env:BALD_MAIN_COMMIT = $mainCommit
+            } else {
+                $env:BALD_MAIN = [IO.Path]::GetFullPath($configuredMain)
+                $env:BALD_MAIN_COMMIT = [Environment]::GetEnvironmentVariable(
+                    'BALD_MAIN_COMMIT', 'User')
+                Write-Host "keeping existing origin/main reference $env:BALD_MAIN"
+            }
+        }
     }
 
     if (-not $SkipTests) {
@@ -449,6 +519,9 @@ Write-Host "bench data: $benchRoot (temporary generated workloads)"
 Write-Host "results:    $resultRoot (persistent OS disk)"
 if ($env:BALD_BASELINE) {
     Write-Host "baseline:   $env:BALD_BASELINE"
+}
+if ($env:BALD_MAIN) {
+    Write-Host "main:       $env:BALD_MAIN"
 }
 Write-Host "`nFor each new PowerShell session:"
 Write-Host "  cd '$repoRoot'"

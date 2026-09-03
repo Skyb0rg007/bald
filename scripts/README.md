@@ -75,12 +75,13 @@ The setup is idempotent and verifies pinned downloads by SHA-256. It installs
 native LLVM for MSVC-targeted development, LLVM-MinGW solely for the separate
 gnullvm runtime check, uv, Rust's MSVC and gnullvm toolchains, and the released
 RAD Linker. It then builds Bald, preserves that clean pre-edit executable as
-`BALD_BASELINE`, and runs the native PE checks. The generated workload stays on
-the temporary benchmark volume, while JSON reports and the immutable baseline
-stay on the persistent OS disk. Reruns keep the first baseline unless
-`-ResetBaseline` is given. `-SkipBuild`, `-SkipTests`, and `-SkipPowerPlan` are
-available for a partial rerun. In each later PowerShell session, import the
-native LLVM and MSVC environment with:
+`BALD_BASELINE`, builds `origin/main` in a temporary Git worktree as
+`BALD_MAIN`, and runs the native PE checks. The generated workload and the
+disposable main build tree stay on the temporary benchmark volume, while JSON
+reports and immutable executables stay on the persistent OS disk. Reruns keep
+the references unless `-ResetBaseline` is given. `-SkipMainBuild`, `-SkipBuild`,
+`-SkipTests`, and `-SkipPowerPlan` are available for a partial rerun. In each
+later PowerShell session, import the native LLVM and MSVC environment with:
 
 ```powershell
 cd C:\src\bald

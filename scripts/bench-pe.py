@@ -50,6 +50,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--warmups", type=int, default=3)
     p.add_argument("--candidate", type=Path, required=True)
     p.add_argument("--baseline", type=Path)
+    p.add_argument("--main", type=Path)
     p.add_argument("--kernel32", type=Path)
     p.add_argument("--work-root", type=Path)
     p.add_argument("--result-path", type=Path)
@@ -169,13 +170,22 @@ def tool_record(arm: Arm) -> dict[str, Any]:
         )
     except (OSError, subprocess.SubprocessError) as error:
         version = f"unavailable: {error}"
-    return {
+    record: dict[str, Any] = {
         "name": arm.name,
         "style": arm.style,
         "path": str(arm.executable),
         "sha256": file_sha256(arm.executable),
         "version": "\n".join(version.splitlines()[:8]),
     }
+    metadata_path = Path(f"{arm.executable}.json")
+    if metadata_path.is_file():
+        try:
+            record["artifact_metadata"] = json.loads(
+                metadata_path.read_text(encoding="utf-8-sig")
+            )
+        except (OSError, json.JSONDecodeError) as error:
+            record["artifact_metadata_error"] = str(error)
+    return record
 
 
 class FileTime(ctypes.Structure):
@@ -435,12 +445,15 @@ def main() -> int:
     repo = Path(__file__).resolve().parent.parent
     candidate = resolve_file(args.candidate, "candidate Bald")
     baseline = resolve_file(args.baseline, "baseline Bald") if args.baseline else None
+    main_bald = resolve_file(args.main, "origin/main Bald") if args.main else None
     clang = resolve_tool("clang.exe")
     kernel32 = find_kernel32(args.kernel32)
 
     arms = [Arm("bald-candidate", candidate, "bald")]
     if baseline is not None:
         arms.append(Arm("bald-baseline", baseline, "bald"))
+    if main_bald is not None:
+        arms.append(Arm("bald-main", main_bald, "bald"))
     if not args.skip_rad:
         arms.append(Arm("rad-link", resolve_tool("radlink.exe"), "rad"))
     if not args.skip_lld:
@@ -475,15 +488,6 @@ def main() -> int:
 
     host = host_record()
     tool_records = [tool_record(arm) for arm in arms]
-    baseline_metadata: dict[str, Any] | None = None
-    if baseline is not None:
-        metadata_path = Path(f"{baseline}.json")
-        if metadata_path.is_file():
-            try:
-                baseline_metadata = json.loads(metadata_path.read_text(encoding="utf-8-sig"))
-            except (OSError, json.JSONDecodeError) as error:
-                baseline_metadata = {"metadata_error": str(error)}
-
     with tempfile.TemporaryDirectory(prefix="bald-pe-bench-", dir=work_root) as temp:
         work = Path(temp)
         input_paths, response = compile_workload(
@@ -604,7 +608,6 @@ def main() -> int:
                 "describe": git_text(repo, "describe", "--always", "--dirty"),
                 "branch": git_text(repo, "branch", "--show-current"),
             },
-            "baseline_metadata": baseline_metadata,
             "tools": tool_records,
             "samples_ms": samples,
             "summaries": summaries,

@@ -81,7 +81,8 @@ if ($benchRoot -and (Test-Path -LiteralPath $benchRoot -PathType Container)) {
 } else {
     [Environment]::SetEnvironmentVariable('BALD_BENCH_ROOT', $null, 'Process')
 }
-foreach ($name in @('BALD_BENCH_RESULTS', 'BALD_BASELINE', 'BALD_BASELINE_COMMIT')) {
+foreach ($name in @('BALD_BENCH_RESULTS', 'BALD_BASELINE', 'BALD_BASELINE_COMMIT',
+    'BALD_MAIN', 'BALD_MAIN_COMMIT')) {
     $value = [Environment]::GetEnvironmentVariable($name, 'User')
     [Environment]::SetEnvironmentVariable($name, $value, 'Process')
 }
@@ -104,6 +105,9 @@ if (-not $Quiet) {
     }
     if ($env:BALD_BASELINE) {
         Write-Host "Bald baseline  $env:BALD_BASELINE"
+    }
+    if ($env:BALD_MAIN) {
+        Write-Host "Bald main      $env:BALD_MAIN"
     }
     if ($env:BALD_BENCH_RESULTS) {
         Write-Host "result archive $env:BALD_BENCH_RESULTS"

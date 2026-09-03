@@ -15,6 +15,7 @@ param(
     [string]$Candidate = (Join-Path $PSScriptRoot '..\target\release\bald.exe'),
 
     [string]$Baseline = $env:BALD_BASELINE,
+    [string]$Main = $env:BALD_MAIN,
     [string]$Kernel32 = '',
     [string]$WorkRoot = $env:BALD_BENCH_ROOT,
     [string]$ResultPath = '',
@@ -42,6 +43,7 @@ $arguments = @(
 )
 foreach ($pair in @(
     @('--baseline', $Baseline),
+    @('--main', $Main),
     @('--kernel32', $Kernel32),
     @('--work-root', $WorkRoot),
     @('--result-path', $ResultPath)
