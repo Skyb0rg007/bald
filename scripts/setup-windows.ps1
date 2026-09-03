@@ -427,7 +427,8 @@ try {
 
         if (-not $SkipBuild) {
             Write-Step 'smoke-testing fresh native PE links'
-            & (Join-Path $repoRoot 'scripts\bench-pe.ps1') -Objects 32 -Runs 2
+            & (Join-Path $repoRoot 'scripts\bench-pe.ps1') `
+                -Objects 32 -Runs 2 -Warmups 1
             if (-not $?) {
                 throw 'native PE benchmark smoke test failed'
             }
@@ -444,7 +445,7 @@ $logical = ($processors | Measure-Object -Property NumberOfLogicalProcessors -Su
 Write-Host "CPU: $cores physical cores, $logical logical processors"
 Write-Host "repository: $repoRoot"
 Write-Host "tools:      $ToolRoot"
-Write-Host "bench data: $benchRoot (temporary; keep source and results in Git)"
+Write-Host "bench data: $benchRoot (temporary generated workloads)"
 Write-Host "results:    $resultRoot (persistent OS disk)"
 if ($env:BALD_BASELINE) {
     Write-Host "baseline:   $env:BALD_BASELINE"
