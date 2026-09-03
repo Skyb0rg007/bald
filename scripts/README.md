@@ -106,8 +106,11 @@ The harness uses fresh output with Bald's cache disabled, executes every image,
 balances arm order by cyclic and reverse rotations, and reports paired
 bootstrap 95% intervals. It records raw samples, the complete order schedule,
 tool and input hashes, Git state, CPU/power-plan details, and pre-run background
-CPU readings under `BALD_BENCH_RESULTS`. A busy host fails the run unless
-`-AllowBusyHost` is explicitly supplied for a non-decisional diagnostic.
+CPU readings under `BALD_BENCH_RESULTS`. Synthetic COFF inputs are compiled in
+parallel once per native-Clang hash and reused from the temporary benchmark
+volume; outputs are still recreated on every timed link. A busy host fails the
+run unless `-AllowBusyHost` is explicitly supplied for a non-decisional
+diagnostic.
 
 `-RadLargePages` is deliberately separate. RAD recommends large pages only in
 a disposable VM because repeated use can fragment Windows memory and require a

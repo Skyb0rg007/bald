@@ -52,6 +52,36 @@ def main() -> None:
         BENCH_PE.remove_outputs(executable)
         assert not any(path.exists() for path in outputs)
 
+    with tempfile.TemporaryDirectory() as temp:
+        temp_path = Path(temp)
+        clang = temp_path / "clang.exe"
+        clang.write_bytes(b"fake compiler")
+        calls: list[list[str | Path]] = []
+        original_run = BENCH_PE.run
+
+        def fake_run(command: list[str | Path], **_kwargs: object) -> tuple[None, str]:
+            calls.append(command)
+            Path(command[-1]).write_bytes(b"coff")
+            return None, ""
+
+        BENCH_PE.run = fake_run
+        try:
+            paths, metadata = BENCH_PE.prepare_workload(
+                temp_path, clang, objects=2, debug_info=False
+            )
+            assert len(calls) == 3
+            assert all(path.is_file() for path in paths)
+            assert metadata["objects"] == 2
+            calls.clear()
+            reused, reused_metadata = BENCH_PE.prepare_workload(
+                temp_path, clang, objects=2, debug_info=False
+            )
+            assert calls == []
+            assert reused == paths
+            assert reused_metadata == metadata
+        finally:
+            BENCH_PE.run = original_run
+
     print("bench-pe harness checks: ok")
 
 

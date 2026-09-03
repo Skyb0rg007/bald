@@ -11,6 +11,7 @@ are written to a durable JSON report.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import ctypes
 import hashlib
 import json
@@ -339,9 +340,9 @@ def host_record() -> dict[str, Any]:
 
 
 def compile_workload(
-    work: Path, clang: Path, kernel32: Path, objects: int, debug_info: bool
-) -> tuple[list[Path], Path]:
-    print(f"Generating {objects} COFF objects in {work} ...")
+    work: Path, clang: Path, objects: int, debug_info: bool
+) -> list[Path]:
+    print(f"Generating {objects} cached COFF objects in {work} ...")
     paths: list[Path] = []
     compile_flags: list[str | Path] = [
         clang,
@@ -353,6 +354,7 @@ def compile_workload(
     ]
     if debug_info:
         compile_flags.extend(["-g", "-gcodeview"])
+    jobs: list[tuple[Path, Path]] = []
     for index in range(objects):
         source = work / f"step{index}.c"
         obj = work / f"step{index}.obj"
@@ -372,8 +374,8 @@ def compile_workload(
             f"const unsigned char pad{index}[512] = {{ {index & 0xff} }};\n",
             encoding="utf-8",
         )
-        run([*compile_flags, source, "-o", obj])
         paths.append(obj)
+        jobs.append((source, obj))
 
     source = work / "main.c"
     obj = work / "main.obj"
@@ -383,17 +385,77 @@ def compile_workload(
         "void mainCRTStartup(void) { ExitProcess(step0(0) & 0xff); }\n",
         encoding="utf-8",
     )
-    run([*compile_flags, source, "-o", obj])
-    paths.extend([obj, kernel32])
+    paths.append(obj)
+    jobs.append((source, obj))
 
+    def compile_one(job: tuple[Path, Path]) -> None:
+        source_path, object_path = job
+        run([*compile_flags, source_path, "-o", object_path])
+
+    workers = min(os.cpu_count() or 1, 32)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        list(executor.map(compile_one, jobs))
+    return paths
+
+
+def prepare_workload(
+    work_root: Path, clang: Path, objects: int, debug_info: bool
+) -> tuple[list[Path], dict[str, Any]]:
+    compiler_hash = file_sha256(clang)
+    mode = "pdb" if debug_info else "nodebug"
+    cache_root = work_root / "bald-pe-workloads"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    cache = cache_root / f"coff-v1-{objects}-{mode}-{compiler_hash[:12]}"
+    marker = cache / "workload.json"
+    expected = {
+        "schema": 1,
+        "objects": objects,
+        "debug_info": debug_info,
+        "compiler": str(clang),
+        "compiler_sha256": compiler_hash,
+        "target": "x86_64-pc-windows-msvc",
+    }
+    paths = [cache / f"step{index}.obj" for index in range(objects)]
+    paths.append(cache / "main.obj")
+    metadata: dict[str, Any] | None = None
+    if marker.is_file() and all(path.is_file() for path in paths):
+        try:
+            decoded = json.loads(marker.read_text(encoding="utf-8"))
+            if (
+                isinstance(decoded, dict)
+                and all(decoded.get(key) == value for key, value in expected.items())
+                and decoded.get("objects_sha256") == input_digest(paths)
+            ):
+                metadata = decoded
+        except (OSError, json.JSONDecodeError):
+            pass
+    if metadata is not None:
+        print(f"Reusing cached COFF workload {cache}")
+        return paths, metadata
+
+    if cache.exists():
+        stale = cache.with_name(
+            f"{cache.name}.stale.{datetime.now(UTC).strftime('%Y%m%dT%H%M%S.%fZ')}"
+        )
+        cache.rename(stale)
+        print(f"Moved incomplete workload cache to {stale}", file=sys.stderr)
+    cache.mkdir()
+    paths = compile_workload(cache, clang, objects, debug_info)
+    metadata = {**expected, "objects_sha256": input_digest(paths)}
+    marker.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    return paths, metadata
+
+
+def write_response(work: Path, paths: list[Path]) -> Path:
     response = work / "inputs.rsp"
+
     # Bald intentionally uses POSIX response quoting on every platform. The
     # MSVC-compatible linkers also accept these drive-letter paths.
     response.write_text(
         "".join(f'"{str(path).replace(os.sep, "/")}"\n' for path in paths),
         encoding="utf-8",
     )
-    return paths, response
+    return response
 
 
 def remove_outputs(executable: Path) -> None:
@@ -548,12 +610,20 @@ def main() -> int:
 
     host = host_record()
     tool_records = [tool_record(arm) for arm in arms]
+    _, clang_version = run([clang, "--version"], accept_failure=True, timeout=10)
+    compiler_record = {
+        "path": str(clang),
+        "sha256": file_sha256(clang),
+        "version": "\n".join(clang_version.splitlines()[:8]),
+    }
+    cached_paths, workload_metadata = prepare_workload(
+        work_root, clang, args.objects, args.debug_info
+    )
+    input_paths = [*cached_paths, kernel32]
+    original_input_digest = input_digest(input_paths)
     with tempfile.TemporaryDirectory(prefix="bald-pe-bench-", dir=work_root) as temp:
         work = Path(temp)
-        input_paths, response = compile_workload(
-            work, clang, kernel32, args.objects, args.debug_info
-        )
-        original_input_digest = input_digest(input_paths)
+        response = write_response(work, input_paths)
         outputs = {arm.name: work / f"{arm.name}.exe" for arm in arms}
         expected = args.objects & 0xFF
 
@@ -647,6 +717,7 @@ def main() -> int:
                 "input_sha256": original_input_digest,
                 "kernel32": str(kernel32),
                 "kernel32_sha256": file_sha256(kernel32),
+                "cache": workload_metadata,
             },
             "protocol": {
                 "runs": args.runs,
@@ -669,6 +740,7 @@ def main() -> int:
                 "branch": git_text(repo, "branch", "--show-current"),
             },
             "tools": tool_records,
+            "compiler": compiler_record,
             "samples_ms": samples,
             "summaries": summaries,
             "comparisons": comparisons,
