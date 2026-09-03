@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -269,12 +270,71 @@ def host_record() -> dict[str, Any]:
             f"warning: active power plan is not High/Ultimate Performance: {power_plan}",
             file=sys.stderr,
         )
+    cim: dict[str, Any] | None = None
+    cim_command = (
+        "$p=@(Get-CimInstance Win32_Processor);"
+        "$c=Get-CimInstance Win32_ComputerSystem;"
+        "[ordered]@{"
+        "physical_cores=($p|Measure-Object NumberOfCores -Sum).Sum;"
+        "logical_processors=($p|Measure-Object NumberOfLogicalProcessors -Sum).Sum;"
+        "max_clock_mhz=($p|Measure-Object MaxClockSpeed -Maximum).Maximum;"
+        "memory_bytes=$c.TotalPhysicalMemory;"
+        "manufacturer=$c.Manufacturer;model=$c.Model;"
+        "hypervisor_present=$c.HypervisorPresent"
+        "}|ConvertTo-Json -Compress"
+    )
+    try:
+        _, cim_json = run(
+            [
+                "powershell.exe",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                cim_command,
+            ],
+            accept_failure=True,
+            timeout=20,
+        )
+        decoded = json.loads(cim_json)
+        if isinstance(decoded, dict):
+            cim = decoded
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    azure: dict[str, Any] | None = None
+    try:
+        request = urllib.request.Request(
+            "http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01",
+            headers={"Metadata": "true"},
+        )
+        # Metadata must bypass any corporate proxy configured for normal HTTP.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=2) as response:
+            metadata = json.load(response)
+        azure = {
+            key: metadata.get(key)
+            for key in (
+                "location",
+                "offer",
+                "osType",
+                "platformFaultDomain",
+                "platformUpdateDomain",
+                "sku",
+                "version",
+                "vmSize",
+                "zone",
+            )
+        }
+    except (OSError, ValueError):
+        pass
     return {
         "platform": platform.platform(),
         "windows_version": platform.win32_ver(),
         "processor": processor_name,
         "logical_processors": os.cpu_count(),
         "power_plan": power_plan,
+        "cim": cim,
+        "azure": azure,
     }
 
 
