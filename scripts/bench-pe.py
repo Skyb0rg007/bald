@@ -276,13 +276,19 @@ def host_record() -> dict[str, Any]:
     cim_command = (
         "$p=@(Get-CimInstance Win32_Processor);"
         "$c=Get-CimInstance Win32_ComputerSystem;"
+        "$d=$null;$x=$null;"
+        "if(Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue){"
+        "try{$d=(Get-MpComputerStatus).RealTimeProtectionEnabled;"
+        "$w=$env:BALD_DEFENDER_EXCLUSION;"
+        "$x=[bool]((Get-MpPreference).ExclusionPath|Where-Object{$_ -eq $w})}catch{}};"
         "[ordered]@{"
         "physical_cores=($p|Measure-Object NumberOfCores -Sum).Sum;"
         "logical_processors=($p|Measure-Object NumberOfLogicalProcessors -Sum).Sum;"
         "max_clock_mhz=($p|Measure-Object MaxClockSpeed -Maximum).Maximum;"
         "memory_bytes=$c.TotalPhysicalMemory;"
         "manufacturer=$c.Manufacturer;model=$c.Model;"
-        "hypervisor_present=$c.HypervisorPresent"
+        "hypervisor_present=$c.HypervisorPresent;"
+        "defender_real_time=$d;defender_benchmark_excluded=$x"
         "}|ConvertTo-Json -Compress"
     )
     try:

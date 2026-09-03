@@ -69,6 +69,12 @@ VM has no Git identity yet. Authentication remains interactive: with the HTTPS
 clone above, the first push may open Git Credential Manager for GitHub sign-in.
 The setup never accepts or stores an access token.
 
+For a disposable measurement VM, `-ExcludeBenchmarkFromDefender` excludes only
+the generated-data directory on the benchmark volume and records that choice
+in benchmark provenance. It requires elevation and is not the default because
+it changes host security policy; source, preserved binaries, and reports remain
+on `C:` and are not excluded. The benchmark's CPU-idle gate remains active.
+
 The NVMe switch is deliberately explicit. It stripes and formats only unused
 physical devices whose Azure model name contains `NVMe Direct Disk`, labels
 the volume `BALD_BENCH`, and records its directory in `BALD_BENCH_ROOT`.

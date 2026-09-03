@@ -9,6 +9,7 @@ param(
     [string]$GitUserName = '',
     [string]$GitUserEmail = '',
     [switch]$InitializeAzureNvme,
+    [switch]$ExcludeBenchmarkFromDefender,
     [switch]$GrantLargePagePrivilege,
     [switch]$ResetBaseline,
     [switch]$SkipMainBuild,
@@ -439,6 +440,26 @@ if ($volume) {
 [Environment]::SetEnvironmentVariable('BALD_BENCH_ROOT', $benchRoot, 'User')
 $env:BALD_BENCH_ROOT = $benchRoot
 Write-Host "generated benchmark data will use $benchRoot"
+
+if ($ExcludeBenchmarkFromDefender) {
+    if (-not (Test-Administrator)) {
+        throw '-ExcludeBenchmarkFromDefender requires an elevated PowerShell session'
+    }
+    if (-not (Get-Command Add-MpPreference -ErrorAction SilentlyContinue)) {
+        throw 'Microsoft Defender preference commands are unavailable on this image'
+    }
+    $exclusions = @((Get-MpPreference).ExclusionPath)
+    if (-not ($exclusions | Where-Object {
+        $_ -and $_.TrimEnd('\').Equals(
+            $benchRoot.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+    })) {
+        Add-MpPreference -ExclusionPath $benchRoot
+    }
+    [Environment]::SetEnvironmentVariable(
+        'BALD_DEFENDER_EXCLUSION', $benchRoot, 'User')
+    $env:BALD_DEFENDER_EXCLUSION = $benchRoot
+    Write-Warning "Defender now excludes generated benchmark data at $benchRoot"
+}
 
 # Reports and preserved executables must not live on Azure's ephemeral NVMe.
 $resultRoot = Join-Path $env:USERPROFILE 'bald-results'

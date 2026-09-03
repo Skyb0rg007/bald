@@ -82,7 +82,7 @@ if ($benchRoot -and (Test-Path -LiteralPath $benchRoot -PathType Container)) {
     [Environment]::SetEnvironmentVariable('BALD_BENCH_ROOT', $null, 'Process')
 }
 foreach ($name in @('BALD_BENCH_RESULTS', 'BALD_BASELINE', 'BALD_BASELINE_COMMIT',
-    'BALD_MAIN', 'BALD_MAIN_COMMIT')) {
+    'BALD_MAIN', 'BALD_MAIN_COMMIT', 'BALD_DEFENDER_EXCLUSION')) {
     $value = [Environment]::GetEnvironmentVariable($name, 'User')
     [Environment]::SetEnvironmentVariable($name, $value, 'Process')
 }
