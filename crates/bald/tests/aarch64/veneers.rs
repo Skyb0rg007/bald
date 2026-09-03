@@ -9,7 +9,9 @@ use std::{path::Path, process::Command};
 /// Veneers live in gaps between functions inside `.text`.
 fn veneers(exe: &Path) -> std::collections::HashMap<u64, u64> {
     let out = Command::new("llvm-objdump")
-        .arg("-d")
+        // `-D` also decodes a trailing thunk group after the last function
+        // symbol in a custom executable section.
+        .arg("-D")
         .arg(exe)
         .output()
         .unwrap();
@@ -279,6 +281,80 @@ int _start(void){ int r = first_fn(10);
         String::from_utf8_lossy(&out.stderr).contains("out of range"),
         "diagnostic missing:\n{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn veneer_lives_in_custom_executable_output_section() {
+    // Thunk planning is per executable output section, not hard-wired to
+    // `.text`. Keep every function in a script-defined `.code` section and
+    // force the backwards call beyond the synthetic test range.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = r#"
+#define P10 asm volatile("nop;nop;nop;nop;nop;nop;nop;nop;nop;nop")
+#define P50 P10;P10;P10;P10;P10
+__attribute__((section(".code.target"),noinline,used)) int target(int x){ return x+1; }
+__attribute__((section(".code.padding"),noinline,used)) int padding(int x){ P50; return x+2; }
+__attribute__((section(".code.start"),used)) int _start(void){ int r=target(10);
+    register long x8 asm("x8")=93; register long x0 asm("x0")=r;
+    asm volatile("svc #0"::"r"(x8),"r"(x0)); return r; }
+"#;
+    let t = A::new();
+    let o = t.cc("custom.c", src);
+    let script = t.path("custom.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x400000; .code : { *(.code.target) *(.code.padding) *(.code.start) } }\n",
+    )
+    .unwrap();
+
+    let base = t.path("custom.base");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-e", "_start", "-T"])
+        .arg(&script)
+        .args(["-o"])
+        .arg(&base)
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "baseline custom-section link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let range = sym_addr(&base, "_start") - sym_addr(&base, "target") - 4;
+
+    let exe = t.path("custom.elf");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-e", "_start", "-T"])
+        .arg(&script)
+        .args(["-o"])
+        .arg(&exe)
+        .arg(&o)
+        .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "custom-section veneer link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let vs = veneers(&exe);
+    let target = sym_addr(&exe, "target");
+    let sections = Command::new(readelf())
+        .args(["-S", "-W"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        vs.values().any(|&value| value == target),
+        "no veneer in the custom executable section targets target(): {vs:?}\n{}\n{}",
+        objdump(&exe, "_start"),
+        String::from_utf8_lossy(&sections.stdout),
     );
 }
 

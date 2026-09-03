@@ -1605,6 +1605,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "rayon",
  "rustc-hash",
 ]
 

@@ -1,50 +1,33 @@
 //! aarch64 range-extension thunks (veneers).
 //!
 //! A CALL26/JUMP26 branch reaches only ±128 MB. When a call's target lands
-//! farther, the linker inserts a *veneer* — a short `adrp x16, target; add
-//! x16, x16, #:lo12:target; br x16` stub within branch range of the call —
-//! and redirects the branch to it. The stub itself reaches anywhere in
+//! farther away, the linker inserts a *veneer* — a short
+//! `adrp x16, target; add x16, x16, #:lo12:target; br x16` stub near the call
+//! — and redirects the branch to it. The stub itself reaches anywhere in
 //! ±4 GB, so one hop suffices.
 //!
-//! Thunks are grouped into *islands* distributed through `.text`, spaced at
-//! most a branch range apart, so every call site has one within reach. An
-//! island is a gap opened at an input-section boundary (never inside a
-//! function — nothing falls through a section boundary, so the embedded
-//! stubs are only ever reached by the branches redirected to them, exactly
-//! as mold and lld place them).
-//!
-//! Island sizes feed back into the addresses they depend on, so the layout
-//! is recomputed until the veneer set stabilizes. Growth is monotonic, so it
-//! converges. If a single input section is itself larger than the branch
-//! range no boundary lies within reach of its interior branches; that is
-//! diagnosed rather than mislinked (it cannot arise from real code — no
-//! function is 128 MB).
+//! Thunks are planned with a forward linear scan. For each executable output
+//! section, a batch of call sites is followed by a thunk group at an input
+//! section boundary. Calls whose final direct destination is not known yet
+//! (including calls to another output section) pessimistically reserve an
+//! entry in that group. Because a group is inserted after every call in its
+//! batch, its growth cannot invalidate a decision already made by the scan.
+//! After the resulting layout is known, an exact scan drops entries that are
+//! no longer needed and layout is recomputed once. This grow-then-shrink
+//! scheme avoids the traditional whole-layout fixed point.
 
 use std::collections::BTreeMap;
 
-use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
+use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement, Veneer};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
-
-/// The main executable output section (`.text`) — where islands are placed.
-pub fn text_sec(outsecs: &[OutputSection]) -> Option<OutputSectionId> {
-    outsecs
-        .iter()
-        .position(|s| s.name.as_ref() == b".text" && s.flags & SHF_EXECINSTR != 0)
-        .map(OutputSectionId::from_usize_unchecked)
-}
-
-/// An out-of-range branch: the site (address of the branch instruction) and
-/// the ultimate target it wants to reach.
-pub struct OutOfRange {
-    pub site: u64,
-    pub target: u64,
-}
+const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'view, 'link> {
@@ -53,209 +36,470 @@ pub struct VeneerLayout<'view, 'link> {
     pub values: &'view [&'link [SymbolValue]],
 }
 
-/// Find every CALL26/JUMP26 whose resolved target is beyond `range` of the
-/// branch instruction. Reads the already-assigned addresses in `layout`.
-pub fn scan(
+#[derive(Clone, Copy)]
+struct Call {
+    out_sec: OutputSectionId,
+    site: u64,
+    target: u64,
+}
+
+#[inline]
+fn in_range(site: u64, target: u64, range: i64) -> bool {
+    let distance = target as i128 - site as i128;
+    distance >= -(range as i128) && distance < range as i128
+}
+
+/// Collect branch relocations in command-line order. Each file is scanned in
+/// parallel, while indexed `collect` preserves the order needed to associate
+/// a call with its pessimistic plan after layout changes its address.
+fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<Call>> {
+    let by_file: Vec<anyhow::Result<Vec<Call>>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            let placements = &layout.placements[file_idx];
+            let values = &layout.values[file_idx];
+            let mut calls = Vec::new();
+            for (shndx, placement) in placements.iter().enumerate() {
+                if placement.out_sec == DROPPED
+                    || placement.out_sec == MERGE_SEC
+                    || placement.out_sec == EH_FRAME_SEC
+                {
+                    continue;
+                }
+                let out_sec = placement
+                    .out_sec
+                    .output_section()
+                    .expect("non-output placements were filtered above");
+                let osec = &layout.outsecs[out_sec.index()];
+                if osec.flags & SHF_EXECINSTR == 0 {
+                    continue;
+                }
+                let sec_addr = osec.addr + placement.offset;
+                for rela in obj.relas_for(shndx)? {
+                    if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
+                        continue;
+                    }
+                    let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let Some(value) = values.get(sym).and_then(|value| value.get()) else {
+                        continue;
+                    };
+                    calls.push(Call {
+                        out_sec,
+                        site: sec_addr + rela.r_offset,
+                        target: (value as i64 + rela.r_addend) as u64,
+                    });
+                }
+            }
+            Ok(calls)
+        })
+        .collect();
+
+    let mut all = Vec::new();
+    for file in by_file {
+        all.extend(file?);
+    }
+    Ok(all)
+}
+
+/// Whether the island-free layout has any branch that requires thunk
+/// planning. The ordinary AArch64 link, like every x86-64 link, stops here.
+pub fn has_out_of_range(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
-) -> anyhow::Result<Vec<OutOfRange>> {
-    let mut oor = Vec::new();
-    for (file_idx, obj) in files.iter().enumerate() {
-        let placements = &layout.placements[file_idx];
-        let values = &layout.values[file_idx];
-        for (shndx, placement) in placements.iter().enumerate() {
-            if placement.out_sec == DROPPED
-                || placement.out_sec == MERGE_SEC
-                || placement.out_sec == EH_FRAME_SEC
-            {
-                continue;
-            }
-            let osec = &layout.outsecs[placement.out_sec.output_index()];
-            if osec.flags & SHF_EXECINSTR == 0 {
-                continue;
-            }
-            let sec_addr = osec.addr + placement.offset;
-            for rela in obj.relas_for(shndx)? {
-                if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
-                    continue;
-                }
-                let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-                let Some(value) = values.get(sym).and_then(|value| value.get()) else {
-                    continue;
-                };
-                let site = sec_addr + rela.r_offset;
-                let target = (value as i64 + rela.r_addend) as u64;
-                let d = target as i64 - site as i64;
-                if d < -range || d >= range {
-                    oor.push(OutOfRange { site, target });
-                }
-            }
-        }
-    }
-    Ok(oor)
+) -> anyhow::Result<bool> {
+    Ok(calls(files, layout)?
+        .into_iter()
+        .any(|call| !in_range(call.site, call.target, range)))
 }
 
-/// Candidate island positions: every `.text` input-section boundary, in
-/// island-free coordinates. Islands may only open at a boundary (never inside
-/// a function). Keeping them all means each island holds only the few veneers
-/// for branches nearest it, so island sizes stay small and stable — which is
-/// what lets the fixpoint converge.
-pub fn candidates(
-    outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
-    text: OutputSectionId,
-) -> Vec<u64> {
-    let mut bounds: Vec<u64> = Vec::new();
-    for placements in placements {
-        for p in placements.iter() {
-            if p.out_sec.output_section() == Some(text) {
-                bounds.push(p.offset);
-            }
-        }
-    }
-    bounds.push(outsecs[text.index()].size); // end-of-text boundary
-    bounds.sort_unstable();
-    bounds.dedup();
-    bounds
+/// One executable output section containing thunk groups. Positions are
+/// offsets in the island-free section; counts are the reserved entries.
+#[derive(Clone)]
+struct IslandSection {
+    output: OutputSectionId,
+    positions: Vec<u64>,
+    counts: Vec<usize>,
 }
 
-/// The injectable island set for one layout pass: the `.text` section and the
-/// per-candidate veneer counts (parallel to `positions`).
-pub struct Islands<'a> {
-    pub text: OutputSectionId,
-    pub positions: &'a [u64],
-    pub counts: &'a [usize],
+/// The injectable thunk groups for one layout pass.
+#[derive(Clone, Default)]
+pub struct Islands {
+    sections: Vec<IslandSection>,
 }
 
-impl Islands<'_> {
-    /// Open a gap of `count * 16` bytes at each candidate boundary by shifting
-    /// the `.text` placements past it and growing the section. Offsets are
-    /// island-free, so a placement moves by every island at or before it.
+impl Islands {
+    /// Open each thunk group before the input section at its boundary. A
+    /// binary search replaces the old per-placement walk over every island.
     pub fn apply(&self, bin: &mut Bin) {
-        let mut total = 0u64;
-        for &c in self.counts {
-            total += c as u64 * VENEER_SIZE;
-        }
-        for placements in &mut bin.placements {
-            for p in placements.iter_mut() {
-                if p.out_sec.output_section() != Some(self.text) {
-                    continue;
-                }
-                let mut shift = 0u64;
-                for (&pos, &cnt) in self.positions.iter().zip(self.counts) {
-                    if pos <= p.offset {
-                        shift += cnt as u64 * VENEER_SIZE;
+        for section in &self.sections {
+            let mut prefix = Vec::with_capacity(section.counts.len() + 1);
+            prefix.push(0u64);
+            for &count in &section.counts {
+                prefix.push(prefix.last().copied().unwrap() + count as u64 * VENEER_SIZE);
+            }
+            let total = prefix.last().copied().unwrap_or(0);
+            if total == 0 {
+                continue;
+            }
+            for placements in &mut bin.placements {
+                for placement in placements.iter_mut() {
+                    if placement.out_sec.output_section() != Some(section.output) {
+                        continue;
                     }
+                    let groups = section
+                        .positions
+                        .partition_point(|&position| position <= placement.offset);
+                    placement.offset += prefix[groups];
                 }
-                p.offset += shift;
+            }
+            bin.outsecs.secs[section.output.index()].size += total;
+        }
+    }
+
+    fn group_addr(&self, outsecs: &[OutputSection], island: IslandRef) -> anyhow::Result<u64> {
+        let section = self.sections.get(island.section).ok_or_else(|| {
+            bald_error::internal("aarch64 thunk route names a missing output section")
+        })?;
+        let position = *section
+            .positions
+            .get(island.group)
+            .ok_or_else(|| bald_error::internal("aarch64 thunk route names a missing group"))?;
+        let shift = section.counts[..island.group]
+            .iter()
+            .map(|&count| count as u64 * VENEER_SIZE)
+            .sum::<u64>();
+        Ok(outsecs[section.output.index()].addr + position + shift)
+    }
+
+    /// Return a layout with unused pessimistic entries removed. `None` means
+    /// the exact scan filled every reservation and no second build is needed.
+    pub fn shrink_to(&self, route: &Route) -> anyhow::Result<Option<Self>> {
+        if self.sections.len() != route.counts.len() {
+            return Err(bald_error::internal(
+                "aarch64 thunk cleanup returned the wrong number of output sections",
+            ));
+        }
+        let mut shrunk = self.clone();
+        let mut changed = false;
+        for (section, routed) in shrunk.sections.iter_mut().zip(&route.counts) {
+            if section.counts.len() != routed.len() {
+                return Err(bald_error::internal(
+                    "aarch64 thunk cleanup returned the wrong number of groups",
+                ));
+            }
+            for (reserved, &needed) in section.counts.iter_mut().zip(routed) {
+                if needed > *reserved {
+                    return Err(bald_error::internal(format!(
+                        "aarch64 linear thunk plan reserved {reserved} entries but needs {needed}"
+                    )));
+                }
+                changed |= needed != *reserved;
+                *reserved = needed;
             }
         }
-        bin.outsecs.secs[self.text.index()].size += total;
+        Ok(changed.then_some(shrunk))
     }
 }
 
-/// Address of candidate `idx`: its island-free offset plus the sizes of every
-/// island strictly before it.
-fn candidate_addr(text_addr: u64, positions: &[u64], counts: &[usize], idx: usize) -> u64 {
-    let mut shift = 0u64;
-    for j in 0..idx {
-        if positions[j] < positions[idx] {
-            shift += counts[j] as u64 * VENEER_SIZE;
+#[derive(Clone, Copy)]
+struct IslandRef {
+    section: usize,
+    group: usize,
+}
+
+/// Pessimistic grow plan and the group selected for each branch relocation.
+pub struct Plan {
+    islands: Islands,
+    routes: Vec<Option<IslandRef>>,
+}
+
+impl Plan {
+    pub fn islands(&self) -> &Islands {
+        &self.islands
+    }
+}
+
+fn candidate_positions(layout: VeneerLayout<'_, '_>, output: OutputSectionId) -> Vec<u64> {
+    let mut positions = Vec::new();
+    for placements in layout.placements {
+        for placement in placements.iter() {
+            if placement.out_sec.output_section() == Some(output) {
+                positions.push(placement.offset);
+            }
         }
     }
-    text_addr + positions[idx] + shift
+    positions.push(layout.outsecs[output.index()].size);
+    positions.sort_unstable();
+    positions.dedup();
+    positions
 }
 
-/// Routing result for one iteration: the per-island veneer demand and the
-/// individual (site, island, target) routes.
+fn preceding_shift(groups: &IslandSection, offset: u64) -> u64 {
+    groups
+        .positions
+        .iter()
+        .zip(&groups.counts)
+        .take_while(|(position, _)| **position <= offset)
+        .map(|(_, &count)| count as u64 * VENEER_SIZE)
+        .sum()
+}
+
+/// Return the target's offset only when its address belongs unambiguously to
+/// the source output section. Overlapping linker-script sections must be
+/// treated like cross-section calls: their relative movement is not known.
+fn local_target_offset(
+    outsecs: &[OutputSection],
+    source: OutputSectionId,
+    target: u64,
+) -> Option<u64> {
+    let mut containing = None;
+    for (index, section) in outsecs.iter().enumerate() {
+        if section.flags & SHF_ALLOC != 0
+            && target >= section.addr
+            && target < section.addr.saturating_add(section.size)
+        {
+            if containing.is_some() {
+                return None;
+            }
+            containing = Some(OutputSectionId::from_usize_unchecked(index));
+        }
+    }
+    (containing == Some(source)).then(|| target - outsecs[source.index()].addr)
+}
+
+/// Build a grow-only thunk plan in a single forward scan of each executable
+/// output section. A real link keeps 1 MiB for each group's entries; the
+/// synthetic small-range tests reserve half their range instead.
+pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyhow::Result<Plan> {
+    if range <= 0 {
+        return Err(bald_error::internal(
+            "aarch64 branch range must be positive",
+        ));
+    }
+    let calls = calls(files, layout)?;
+    let mut by_section = vec![Vec::<usize>::new(); layout.outsecs.len()];
+    for (index, call) in calls.iter().enumerate() {
+        by_section[call.out_sec.index()].push(index);
+    }
+    for indices in &mut by_section {
+        indices.sort_unstable_by_key(|&index| (calls[index].site, index));
+    }
+
+    let range = range as u64;
+    let margin = REAL_THUNK_MARGIN.min(range / 2);
+    let leading_reach = range - margin;
+    let mut planned_routes = vec![None; calls.len()];
+    let mut sections = Vec::new();
+
+    for (output_index, indices) in by_section.into_iter().enumerate() {
+        if indices.is_empty() {
+            continue;
+        }
+        let output = OutputSectionId::from_usize_unchecked(output_index);
+        let osec = &layout.outsecs[output_index];
+        let candidates = candidate_positions(layout, output);
+        let mut section = IslandSection {
+            output,
+            positions: Vec::new(),
+            counts: Vec::new(),
+        };
+        let section_index = sections.len();
+        let mut cursor = 0usize;
+
+        while cursor < indices.len() {
+            let first = calls[indices[cursor]];
+            let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
+                bald_error::internal("aarch64 branch site precedes its output section")
+            })?;
+            let group_position = candidates
+                .iter()
+                .copied()
+                .take_while(|&position| {
+                    position <= first_offset
+                        || position.saturating_sub(first_offset) < leading_reach
+                })
+                .filter(|&position| position > first_offset)
+                .last()
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "aarch64 branch at {:#x} to {:#x} is out of range and no thunk \
+                         boundary is reachable — an input section exceeds the {range}-byte \
+                         branch range",
+                        first.site,
+                        first.target,
+                    )
+                })?;
+
+            let mut next = cursor;
+            while next < indices.len() && calls[indices[next]].site - osec.addr < group_position {
+                next += 1;
+            }
+            // All calls in a batch see the same already-finalized groups, so
+            // their relocation decisions are data-parallel.
+            let needed_calls: Vec<usize> = indices[cursor..next]
+                .par_iter()
+                .copied()
+                .filter(|&call_index| {
+                    let call = calls[call_index];
+                    let site_offset = call.site - osec.addr;
+                    // Destinations before the leading cursor have their final
+                    // address: every group which can move them is already
+                    // fixed. Everything else is conservatively thunked.
+                    let known_direct = local_target_offset(layout.outsecs, output, call.target)
+                        .filter(|&target_offset| target_offset < group_position)
+                        .is_some_and(|target_offset| {
+                            let final_site = call.site + preceding_shift(&section, site_offset);
+                            let final_target = osec.addr
+                                + target_offset
+                                + preceding_shift(&section, target_offset);
+                            in_range(final_site, final_target, range as i64)
+                        });
+                    !known_direct
+                })
+                .collect();
+
+            if !needed_calls.is_empty() {
+                let targets: BTreeMap<u64, ()> = needed_calls
+                    .iter()
+                    .map(|&call_index| (calls[call_index].target, ()))
+                    .collect();
+                let count = targets.len();
+                let bytes = count as u64 * VENEER_SIZE;
+                if bytes > margin {
+                    return Err(anyhow::anyhow!(
+                        "aarch64 thunk group at {:#x} needs {bytes} bytes, exceeding its \
+                         {margin}-byte reserved margin",
+                        osec.addr + group_position,
+                    ));
+                }
+                let group = section.positions.len();
+                section.positions.push(group_position);
+                section.counts.push(count);
+                for call_index in needed_calls {
+                    planned_routes[call_index] = Some(IslandRef {
+                        section: section_index,
+                        group,
+                    });
+                }
+            }
+            cursor = next;
+        }
+        if !section.positions.is_empty() {
+            sections.push(section);
+        }
+    }
+
+    Ok(Plan {
+        islands: Islands { sections },
+        routes: planned_routes,
+    })
+}
+
+/// Exact routing result for a concrete layout.
 pub struct Route {
-    pub counts: Vec<usize>,
-    routes: Vec<(u64, usize, u64)>,
+    counts: Vec<Vec<usize>>,
+    routes: Vec<(u64, IslandRef, u64)>,
 }
 
-/// Route every out-of-range branch to the nearest reachable island. Stateless
-/// — the loop reconciles rounds by taking the elementwise max of island
-/// sizes, so an oscillating nearest-choice still converges (an island only
-/// ever grows; a slot it stops using is simply left unwritten).
+/// Scan a concrete layout and retain only branches that are actually out of
+/// range. Each one uses the forward group chosen during pessimistic planning.
 pub fn route(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
-    text: OutputSectionId,
-    positions: &[u64],
-    counts: &[usize],
+    plan: &Plan,
 ) -> anyhow::Result<Route> {
-    let text_addr = layout.outsecs[text.index()].addr;
-    let addrs: Vec<u64> = (0..positions.len())
-        .map(|i| candidate_addr(text_addr, positions, counts, i))
-        .collect();
-    // Reachability uses the island base only (never its size), so growth never
-    // changes who can reach it. Half the range is reserved here for the slot
-    // offset within the island; `finalize` checks the exact slot fits.
-    let reachable = |i: usize, site: u64| (addrs[i] as i64 - site as i64).abs() < range / 2;
-    let mut targets: Vec<BTreeMap<u64, ()>> = vec![BTreeMap::new(); positions.len()];
-    let mut routes = Vec::new();
-    for OutOfRange { site, target } in scan(files, layout, range)? {
-        let i = (0..positions.len())
-            .filter(|&i| reachable(i, site))
-            .min_by_key(|&i| (addrs[i] as i64 - site as i64).unsigned_abs())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "aarch64 branch at {site:#x} to {target:#x} is out of range and no thunk \
-                     island is reachable — an input section exceeds the {range}-byte branch range"
-                )
-            })?;
-        targets[i].insert(target, ());
-        routes.push((site, i, target));
+    let calls = calls(files, layout)?;
+    if calls.len() != plan.routes.len() {
+        return Err(bald_error::internal(
+            "aarch64 branch relocation order changed during thunk layout",
+        ));
     }
-    Ok(Route {
-        counts: targets.iter().map(|m| m.len()).collect(),
-        routes,
-    })
+    let mut targets: Vec<Vec<BTreeMap<u64, ()>>> = plan
+        .islands
+        .sections
+        .iter()
+        .map(|section| vec![BTreeMap::new(); section.positions.len()])
+        .collect();
+    let mut routes = Vec::new();
+    for (index, call) in calls.into_iter().enumerate() {
+        if in_range(call.site, call.target, range) {
+            continue;
+        }
+        let island = plan.routes[index].ok_or_else(|| {
+            bald_error::internal(format!(
+                "aarch64 branch at {:#x} became out of range after its batch was finalized",
+                call.site,
+            ))
+        })?;
+        let section = plan
+            .islands
+            .sections
+            .get(island.section)
+            .ok_or_else(|| bald_error::internal("aarch64 thunk plan lost an output section"))?;
+        if section.output != call.out_sec {
+            return Err(bald_error::internal(
+                "aarch64 thunk plan routed a branch through another output section",
+            ));
+        }
+        targets[island.section][island.group].insert(call.target, ());
+        routes.push((call.site, island, call.target));
+    }
+    let counts = targets
+        .into_iter()
+        .map(|section| section.into_iter().map(|group| group.len()).collect())
+        .collect();
+    Ok(Route { counts, routes })
 }
 
-/// Once the island sizes match the route, write the veneer stub table and the
-/// site→veneer redirect map into the layout. Verifies that every redirected
-/// branch actually reaches its stub (the slot offset within an island could,
-/// in principle, push a stub past the range the base check reserved for it);
-/// a violation is reported rather than silently emitting a broken branch.
+/// Materialize the exact veneer tables and site-to-veneer redirects for the
+/// final layout. Unused capacity is harmless padding; exact reachability and
+/// the planner's capacity bound are checked before anything is emitted.
 pub fn finalize(
-    text_addr: u64,
+    outsecs: &[OutputSection],
     veneers: &mut Vec<Veneer>,
     veneer_route: &mut FxHashMap<u64, u64>,
-    positions: &[u64],
-    counts: &[usize],
+    islands: &Islands,
     route: &Route,
     range: i64,
 ) -> anyhow::Result<()> {
-    // Address with the island sizes the layout was actually built with (which
-    // may exceed the routed demand — unused slots are just left as traps).
-    let addrs: Vec<u64> = (0..positions.len())
-        .map(|i| candidate_addr(text_addr, positions, counts, i))
+    let mut slots: Vec<Vec<BTreeMap<u64, u64>>> = islands
+        .sections
+        .iter()
+        .map(|section| vec![BTreeMap::new(); section.positions.len()])
         .collect();
-    // Deterministic slot assignment: distinct targets per island, first-seen
-    // order, matching how `route` counted them.
-    let mut slots: Vec<BTreeMap<u64, u64>> = vec![BTreeMap::new(); positions.len()];
-    for &(_, i, target) in &route.routes {
-        let next = addrs[i] + slots[i].len() as u64 * VENEER_SIZE;
-        slots[i].entry(target).or_insert(next);
-    }
-    for m in &slots {
-        for (&target, &addr) in m {
-            veneers.push(Veneer::new(addr, target));
-        }
-    }
-    for &(site, i, target) in &route.routes {
-        let addr = slots[i][&target];
-        let d = addr as i64 - site as i64;
-        if d < -range || d >= range {
+
+    for &(site, island, target) in &route.routes {
+        let group = &mut slots[island.section][island.group];
+        let address = if let Some(&address) = group.get(&target) {
+            address
+        } else {
+            let capacity = islands.sections[island.section].counts[island.group];
+            if group.len() >= capacity {
+                return Err(bald_error::internal(format!(
+                    "aarch64 thunk group reserved {capacity} entries but needs more"
+                )));
+            }
+            let address = islands.group_addr(outsecs, island)? + group.len() as u64 * VENEER_SIZE;
+            group.insert(target, address);
+            address
+        };
+        if !in_range(site, address, range) {
             return Err(bald_error::internal(format!(
-                "aarch64 veneer at {addr:#x} is itself out of range of the branch at \
-                 {site:#x} (thunk island overfull)"
+                "aarch64 veneer at {address:#x} is out of range of the branch at {site:#x}"
             )));
         }
-        veneer_route.insert(site, addr);
+        veneer_route.insert(site, address);
+    }
+
+    for section in slots {
+        for group in section {
+            for (&target, &address) in &group {
+                veneers.push(Veneer::new(address, target));
+            }
+        }
     }
     Ok(())
 }

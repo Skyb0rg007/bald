@@ -366,7 +366,7 @@ fn compute_inner<'link>(
         return Ok(layout);
     }
     let range = retry.aarch64_branch_range;
-    if veneer::scan(
+    if !veneer::has_out_of_range(
         files,
         veneer::VeneerLayout {
             outsecs: &layout.sections.outsecs,
@@ -374,32 +374,50 @@ fn compute_inner<'link>(
             values: &layout.symbols.values,
         },
         range,
-    )?
-    .is_empty()
-    {
+    )? {
         return Ok(layout);
     }
 
-    // Some CALL26/JUMP26 lands beyond ±128 MB: distribute thunk islands
-    // through .text and grow them until the routing stabilizes. Islands only
-    // ever gain slots, so this converges; the bound guards against a
-    // pathological non-convergence.
-    let Some(text) = veneer::text_sec(&layout.sections.outsecs) else {
-        // No .text to host islands — re-run so the scan reports the branch.
-        return Ok(layout);
-    };
-    let positions = veneer::candidates(&layout.sections.outsecs, &layout.sections.placements, text);
-    let mut counts = vec![0usize; positions.len()];
-    // Grow island sizes monotonically (elementwise max) until a build already
-    // covers every routed branch. Monotonic growth guarantees convergence in
-    // at most one round per branch; the cap is a backstop.
-    for _ in 0..64 {
-        let islands = veneer::Islands {
-            text,
-            positions: &positions,
-            counts: &counts,
-        };
-        let mut layout = build(
+    // Plan every executable output section with a single forward scan. Calls
+    // whose final destination is not known at the scan cursor reserve a slot
+    // pessimistically, making the first thunked build grow-only and safe.
+    let veneer_plan = veneer::plan(
+        files,
+        veneer::VeneerLayout {
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            values: &layout.symbols.values,
+        },
+        range,
+    )?;
+    let mut islands = veneer_plan.islands().clone();
+    let mut layout = build(
+        diagnostics,
+        cache,
+        &plan.build_inputs,
+        &plan.build_options,
+        resolution,
+        Some(&islands),
+        Deletions::default(),
+        None,
+        relr_size_hint,
+    )?;
+    let mut route = veneer::route(
+        files,
+        veneer::VeneerLayout {
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            values: &layout.symbols.values,
+        },
+        range,
+        &veneer_plan,
+    )?;
+
+    // Now that every address is known, discard pessimistic entries and
+    // recompute layout once. Shrinking cannot make any displacement longer.
+    if let Some(shrunk) = islands.shrink_to(&route)? {
+        islands = shrunk;
+        layout = build(
             diagnostics,
             cache,
             &plan.build_inputs,
@@ -410,7 +428,7 @@ fn compute_inner<'link>(
             None,
             relr_size_hint,
         )?;
-        let r = veneer::route(
+        route = veneer::route(
             files,
             veneer::VeneerLayout {
                 outsecs: &layout.sections.outsecs,
@@ -418,33 +436,18 @@ fn compute_inner<'link>(
                 values: &layout.symbols.values,
             },
             range,
-            text,
-            &positions,
-            &counts,
+            &veneer_plan,
         )?;
-        if r.counts
-            .iter()
-            .zip(&counts)
-            .all(|(routed, built)| routed <= built)
-        {
-            veneer::finalize(
-                layout.sections.outsecs[text.index()].addr,
-                &mut layout.relocations.veneers,
-                &mut layout.relocations.veneer_route,
-                &positions,
-                &counts,
-                &r,
-                range,
-            )?;
-            return Ok(layout);
-        }
-        for (c, routed) in counts.iter_mut().zip(&r.counts) {
-            *c = (*c).max(*routed);
-        }
     }
-    Err(bald_error::internal(
-        "aarch64 range-extension thunk layout did not converge",
-    ))
+    veneer::finalize(
+        &layout.sections.outsecs,
+        &mut layout.relocations.veneers,
+        &mut layout.relocations.veneer_route,
+        &islands,
+        &route,
+        range,
+    )?;
+    Ok(layout)
 }
 
 /// riscv64: relax the layout by deleting now-unnecessary instruction bytes,
@@ -510,9 +513,9 @@ fn relax_layout<'link>(
     )
 }
 
-/// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
-/// given per-boundary slot counts (present only while resolving out-of-range
-/// branches; the fast path passes None and adds nothing).
+/// One full layout pass. `islands` opens thunk-group gaps in executable output
+/// sections at the given per-boundary slot counts (present only while
+/// resolving out-of-range branches; the fast path passes None and adds none).
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"

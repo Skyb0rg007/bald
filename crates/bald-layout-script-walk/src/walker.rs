@@ -457,7 +457,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        self.outsecs[section].size = output.size;
+        // `outsecs[section]` may already include linker-injected bytes which
+        // have no input-section placement of their own (for example a thunk
+        // group after the final contribution). Replaying the script derives
+        // its size from body commands and therefore cannot see that trailing
+        // allocation. Interior injected gaps are visible through shifted
+        // placements; retain the pre-sized tail explicitly.
+        self.outsecs[section].size = self.outsecs[section].size.max(output.size);
         self.local_dots
             .extend(output.dots.iter().map(|dot| (dot.assignment, dot.offset)));
         if let Some(base) = output.commons_base {
