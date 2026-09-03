@@ -13,11 +13,16 @@ param(
     [ValidateRange(1, 1000)]
     [int]$Runs = 15,
 
-    [string]$Bald = (Join-Path $PSScriptRoot '..\target\release\bald.exe')
+    [string]$Bald = (Join-Path $PSScriptRoot '..\target\release\bald.exe'),
+
+    [string]$WorkRoot = $(
+        $configured = [Environment]::GetEnvironmentVariable('BALD_BENCH_ROOT')
+        if ($configured) { $configured } else { [IO.Path]::GetTempPath() }
+    )
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $IsWindows) {
+if ($env:OS -ne 'Windows_NT') {
     throw 'bench-pe.ps1 must run on Windows'
 }
 
@@ -32,7 +37,9 @@ $kernel32 = Join-Path $toolRoot 'x86_64-w64-mingw32\lib\libkernel32.a'
 if (-not (Test-Path -LiteralPath $kernel32 -PathType Leaf)) {
     throw "MinGW kernel32 import library not found at $kernel32"
 }
-$work = Join-Path ([IO.Path]::GetTempPath()) ("bald-pe-bench-{0}" -f [guid]::NewGuid())
+$WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
+[void](New-Item -ItemType Directory -Force -Path $WorkRoot)
+$work = Join-Path $WorkRoot ("bald-pe-bench-{0}" -f [guid]::NewGuid())
 [void](New-Item -ItemType Directory -Path $work)
 
 function Invoke-Process {
@@ -230,7 +237,8 @@ try {
 } finally {
     [Environment]::SetEnvironmentVariable('BALD_CACHE', $oldCache, 'Process')
     $resolvedWork = [IO.Path]::GetFullPath($work)
-    if ($resolvedWork.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()), [StringComparison]::OrdinalIgnoreCase) -and
+    $resolvedRoot = [IO.Path]::GetFullPath($WorkRoot).TrimEnd('\') + '\'
+    if ($resolvedWork.StartsWith($resolvedRoot, [StringComparison]::OrdinalIgnoreCase) -and
         [IO.Path]::GetFileName($resolvedWork).StartsWith('bald-pe-bench-', [StringComparison]::Ordinal)) {
         Remove-Item -LiteralPath $resolvedWork -Recurse -Force -ErrorAction SilentlyContinue
     }

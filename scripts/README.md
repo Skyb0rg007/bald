@@ -16,6 +16,7 @@ are the catalog.
 | Task | Command | Purpose |
 | --- | --- | --- |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
+| Prepare a Windows host | `scripts/setup-windows.ps1` | Install pinned PE development tools, RAD Linker, Rust/Python toolchains, and optionally prepare Azure temporary NVMe. |
 | Build the release linker | `scripts/build-pgo.sh` | Build with the committed, host/source/toolchain-keyed PGO profile when that host has one. Linux retains the legacy unsuffixed profile; other hosts use target-suffixed profiles. |
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
@@ -49,10 +50,41 @@ and be added to the table above only if they are a human-facing entry point.
 Use `printf '%s\n' scripts/* | sed 's#scripts/##' | sort` for the exhaustive
 machine-readable list.
 
+## Native Windows bootstrap
+
+Start with the **Visual Studio 2022 Community on Windows Server 2025** Azure
+image. Clone the optimization branch onto the persistent OS disk, then run the
+setup from an elevated PowerShell session:
+
+```powershell
+git clone --branch rad-linker-optimizations https://github.com/kevinheavey/bald.git C:\src\bald
+cd C:\src\bald
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\setup-windows.ps1 -InitializeAzureNvme
+```
+
+The NVMe switch is deliberately explicit. It stripes and formats only unused
+physical devices whose Azure model name contains `NVMe Direct Disk`, labels
+the volume `BALD_BENCH`, and records its directory in `BALD_BENCH_ROOT`.
+Everything there is temporary and can disappear after an eviction,
+deallocation, or host move. The repository stays on `C:`; commit and push
+results rather than storing them on the benchmark volume.
+
+The setup is idempotent and verifies pinned downloads by SHA-256. It installs
+LLVM-MinGW, uv, Rust's MSVC and gnullvm toolchains, and the released RAD Linker,
+then builds Bald and runs the native PE checks. `-SkipBuild`, `-SkipTests`, and
+`-SkipPowerPlan` are available for a partial rerun. In each later PowerShell
+session, import the tool and MSVC environment with:
+
+```powershell
+cd C:\src\bald
+. .\scripts\windows-env.ps1
+```
+
 ## CI tiers
 
-Pull requests and pushes run deterministic validation on Linux, macOS, and
-Windows. Cross-architecture, musl, i386, and Windows gnullvm jobs install their
+Pull requests and pushes to `main` run deterministic validation on Linux,
+macOS, and Windows. Cross-architecture, musl, i386, and Windows gnullvm jobs install their
 toolchains explicitly and fail if one of their assigned tests skip-passes. The
 coverage-guided targets under `fuzz/` are compiled here, but not run.
 

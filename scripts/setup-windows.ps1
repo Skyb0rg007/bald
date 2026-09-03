@@ -1,0 +1,370 @@
+# Bootstrap a native Windows Bald development and PE-linker benchmark host.
+# Target: the Visual Studio 2022 Community on Windows Server 2025 Azure image.
+# Safe to rerun. The optional Azure NVMe step formats only unused physical
+# devices whose Azure model name contains "NVMe Direct Disk".
+
+[CmdletBinding()]
+param(
+    [string]$ToolRoot = (Join-Path $env:LOCALAPPDATA 'bald-tools'),
+    [switch]$InitializeAzureNvme,
+    [switch]$SkipBuild,
+    [switch]$SkipTests,
+    [switch]$SkipPowerPlan
+)
+
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') {
+    throw 'setup-windows.ps1 must run on Windows'
+}
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$llvmMingwVersion = '20260616'
+$llvmMingwSha256 = 'b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35'
+$uvVersion = '0.12.8'
+$uvSha256 = 'e07acf3f8a29fe41f9e04b799c3325cb0e0893836bb222bf102829b45c679ad6'
+$radVersion = '0.9.28-alpha'
+$radSha256 = 'fe24c82e56961847f7acccc6d1d037b2ddc272c92d8d54c9ba468700dc48685f'
+$rustToolchain = '1.97.1'
+$gnullvmToolchain = '1.97.1-x86_64-pc-windows-gnullvm'
+
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
+    throw "setup script is not inside a Git checkout: $repoRoot"
+}
+$ToolRoot = [IO.Path]::GetFullPath($ToolRoot)
+$downloadRoot = Join-Path $ToolRoot 'downloads'
+[void](New-Item -ItemType Directory -Force -Path $downloadRoot)
+
+function Write-Step {
+    param([Parameter(Mandatory)] [string]$Message)
+    Write-Host "`n==> $Message" -ForegroundColor Cyan
+}
+
+function Test-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)] [string]$File,
+        [string[]]$Arguments = @()
+    )
+    & $File @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$File failed with exit code $LASTEXITCODE"
+    }
+}
+
+function Get-VerifiedDownload {
+    param(
+        [Parameter(Mandatory)] [string]$Url,
+        [Parameter(Mandatory)] [string]$Destination,
+        [Parameter(Mandatory)] [string]$Sha256
+    )
+
+    $expected = $Sha256.ToLowerInvariant()
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+        $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -eq $expected) {
+            return
+        }
+        Remove-Item -LiteralPath $Destination -Force
+    }
+
+    Write-Host "downloading $Url"
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination
+    } catch {
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) {
+        Remove-Item -LiteralPath $Destination -Force
+        throw "SHA-256 mismatch for $Url (expected $expected, got $actual)"
+    }
+}
+
+function Install-ZipTool {
+    param(
+        [Parameter(Mandatory)] [string]$Archive,
+        [Parameter(Mandatory)] [string]$InstallRoot,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$ArchiveRoot,
+        [Parameter(Mandatory)] [string]$ExpectedFile
+    )
+
+    if (Test-Path -LiteralPath (Join-Path $InstallRoot $ExpectedFile) -PathType Leaf) {
+        return
+    }
+    $stage = Join-Path $ToolRoot ('.extract-' + [IO.Path]::GetFileNameWithoutExtension($Archive))
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    [void](New-Item -ItemType Directory -Force -Path $stage)
+    try {
+        Expand-Archive -LiteralPath $Archive -DestinationPath $stage -Force
+        $source = if ($ArchiveRoot) { Join-Path $stage $ArchiveRoot } else { $stage }
+        if (-not (Test-Path -LiteralPath (Join-Path $source $ExpectedFile) -PathType Leaf)) {
+            throw "archive $Archive did not contain $ExpectedFile"
+        }
+        Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if ($ArchiveRoot) {
+            Move-Item -LiteralPath $source -Destination $InstallRoot
+        } else {
+            [void](New-Item -ItemType Directory -Force -Path $InstallRoot)
+            Get-ChildItem -LiteralPath $source | Move-Item -Destination $InstallRoot
+        }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Add-UserPathEntry {
+    param([Parameter(Mandatory)] [string]$Path)
+
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $entries = @($userPath -split ';' | Where-Object { $_ })
+    if (-not ($entries | Where-Object {
+        $_.TrimEnd('\').Equals($full, [StringComparison]::OrdinalIgnoreCase)
+    })) {
+        [Environment]::SetEnvironmentVariable('Path', (($entries + $full) -join ';'), 'User')
+    }
+    $processEntries = @($env:PATH -split ';' | Where-Object { $_ })
+    if (-not ($processEntries | Where-Object {
+        $_.TrimEnd('\').Equals($full, [StringComparison]::OrdinalIgnoreCase)
+    })) {
+        $env:PATH = "$full;$env:PATH"
+    }
+}
+
+function Find-BenchmarkVolume {
+    $volume = Get-Volume -ErrorAction SilentlyContinue |
+        Where-Object { $_.FileSystemLabel -eq 'BALD_BENCH' -and $_.DriveLetter } |
+        Select-Object -First 1
+    return $volume
+}
+
+function Initialize-AzureBenchmarkVolume {
+    if (-not (Test-Administrator)) {
+        throw '-InitializeAzureNvme requires an elevated PowerShell session'
+    }
+
+    $existing = Find-BenchmarkVolume
+    if ($existing) {
+        return $existing
+    }
+    $raw = @(Get-PhysicalDisk -CanPool $true | Where-Object {
+        $_.FriendlyName -like '*NVMe Direct Disk*'
+    })
+    if ($raw.Count -eq 0) {
+        throw 'no unused Azure NVMe Direct Disk devices were found'
+    }
+    if (Get-StoragePool -FriendlyName 'BaldNvmePool' -ErrorAction SilentlyContinue) {
+        throw 'BaldNvmePool exists without a BALD_BENCH volume; inspect Storage Spaces before retrying'
+    }
+
+    Write-Host "creating a temporary striped volume from $($raw.Count) Azure NVMe devices"
+    $pool = New-StoragePool -FriendlyName 'BaldNvmePool' `
+        -StorageSubsystemFriendlyName 'Windows Storage*' `
+        -PhysicalDisks $raw -ResiliencySettingNameDefault Simple
+    $virtual = New-VirtualDisk -FriendlyName 'BaldNvmeTemporary' `
+        -StoragePoolUniqueId $pool.UniqueId -NumberOfColumns $raw.Count `
+        -PhysicalDiskRedundancy 0 -ResiliencySettingName Simple -UseMaximumSize
+    $disk = $virtual | Get-Disk
+    $disk | Initialize-Disk -PartitionStyle GPT
+    $partition = New-Partition -DiskNumber $disk.Number -AssignDriveLetter -UseMaximumSize
+    [void]($partition | Format-Volume -FileSystem NTFS -NewFileSystemLabel 'BALD_BENCH' `
+        -Confirm:$false -Force)
+    $volume = Find-BenchmarkVolume
+    if (-not $volume) {
+        throw 'NVMe volume was created but could not be resolved by label'
+    }
+    return $volume
+}
+
+Write-Step 'checking the Visual Studio image'
+if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+    throw 'git.exe is unavailable; use the Visual Studio 2022 Community Azure image'
+}
+$envScript = Join-Path $repoRoot 'scripts\windows-env.ps1'
+
+Write-Step "installing LLVM-MinGW $llvmMingwVersion"
+$llvmArchiveName = "llvm-mingw-$llvmMingwVersion-ucrt-x86_64.zip"
+$llvmArchive = Join-Path $downloadRoot $llvmArchiveName
+$llvmRoot = Join-Path $ToolRoot "llvm-mingw-$llvmMingwVersion-ucrt-x86_64"
+Get-VerifiedDownload `
+    -Url "https://github.com/mstorsjo/llvm-mingw/releases/download/$llvmMingwVersion/$llvmArchiveName" `
+    -Destination $llvmArchive -Sha256 $llvmMingwSha256
+Install-ZipTool -Archive $llvmArchive -InstallRoot $llvmRoot `
+    -ArchiveRoot "llvm-mingw-$llvmMingwVersion-ucrt-x86_64" -ExpectedFile 'bin\clang.exe'
+# LLVM-MinGW ships the common LLD executable as ld.lld.exe. LLD selects its
+# COFF-compatible driver from argv[0], so give the same binary its standard
+# lld-link name expected by the tests and benchmark.
+$lld = Join-Path $llvmRoot 'bin\ld.lld.exe'
+$lldLink = Join-Path $llvmRoot 'bin\lld-link.exe'
+if (-not (Test-Path -LiteralPath $lldLink -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $lld -PathType Leaf)) {
+        throw "LLVM-MinGW did not contain $lld"
+    }
+    Copy-Item -LiteralPath $lld -Destination $lldLink
+}
+
+Write-Step "installing uv $uvVersion"
+$uvArchiveName = 'uv-x86_64-pc-windows-msvc.zip'
+$uvArchive = Join-Path $downloadRoot "uv-$uvVersion-x86_64-pc-windows-msvc.zip"
+$uvRoot = Join-Path $ToolRoot "uv-$uvVersion"
+Get-VerifiedDownload `
+    -Url "https://github.com/astral-sh/uv/releases/download/$uvVersion/$uvArchiveName" `
+    -Destination $uvArchive -Sha256 $uvSha256
+Install-ZipTool -Archive $uvArchive -InstallRoot $uvRoot -ArchiveRoot '' -ExpectedFile 'uv.exe'
+
+Write-Step "installing RAD Linker $radVersion"
+$radRoot = Join-Path $ToolRoot "radlink-$radVersion"
+[void](New-Item -ItemType Directory -Force -Path $radRoot)
+Get-VerifiedDownload `
+    -Url "https://github.com/EpicGames/raddebugger/releases/download/v$radVersion/radlink.exe" `
+    -Destination (Join-Path $radRoot 'radlink.exe') -Sha256 $radSha256
+
+Write-Step 'installing rustup and pinned Rust toolchains'
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+$rustup = Join-Path $cargoBin 'rustup.exe'
+if (-not (Test-Path -LiteralPath $rustup -PathType Leaf)) {
+    $rustupUrl = 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe'
+    $hashResponse = Invoke-WebRequest -UseBasicParsing -Uri "$rustupUrl.sha256"
+    $rustupSha256 = ([string]$hashResponse.Content -split '\s+')[0]
+    if ($rustupSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+        throw 'could not parse rustup-init SHA-256'
+    }
+    $rustupInstaller = Join-Path $downloadRoot 'rustup-init.exe'
+    Get-VerifiedDownload -Url $rustupUrl -Destination $rustupInstaller -Sha256 $rustupSha256
+    Invoke-Native -File $rustupInstaller -Arguments @('-y', '--profile', 'minimal',
+        '--default-toolchain', 'none')
+}
+
+foreach ($pair in @{
+    BALD_WINDOWS_TOOLS = $ToolRoot
+    BALD_LLVM_MINGW = $llvmRoot
+    BALD_UV = $uvRoot
+    BALD_RADLINK = $radRoot
+}.GetEnumerator()) {
+    [Environment]::SetEnvironmentVariable($pair.Key, $pair.Value, 'User')
+}
+foreach ($path in @((Join-Path $llvmRoot 'bin'), $uvRoot, $radRoot, $cargoBin)) {
+    Add-UserPathEntry $path
+}
+
+# Import MSVC's INCLUDE/LIB/PATH variables as well as the portable tools above.
+. $envScript -Quiet
+Invoke-Native -File $rustup -Arguments @('toolchain', 'install', $rustToolchain,
+    '--profile', 'minimal', '--component', 'clippy', '--component', 'rustfmt')
+Invoke-Native -File $rustup -Arguments @('default', $rustToolchain)
+Invoke-Native -File $rustup -Arguments @('toolchain', 'install', $gnullvmToolchain,
+    '--profile', 'minimal')
+
+$requiredTools = @('cl.exe', 'link.exe', 'clang.exe', 'lld-link.exe',
+    'llvm-readobj.exe', 'llvm-dlltool.exe', 'llvm-lib.exe', 'radlink.exe',
+    'rustc.exe', 'cargo.exe', 'uv.exe')
+foreach ($tool in $requiredTools) {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+        throw "required Windows development tool is unavailable: $tool"
+    }
+}
+
+Write-Step 'preparing benchmark storage'
+$volume = Find-BenchmarkVolume
+if (-not $volume -and $InitializeAzureNvme) {
+    $volume = Initialize-AzureBenchmarkVolume
+}
+if ($volume) {
+    $benchRoot = "$($volume.DriveLetter):\bald-bench"
+} else {
+    $benchRoot = Join-Path $env:LOCALAPPDATA 'bald-bench'
+    $rawNvme = @(Get-PhysicalDisk -CanPool $true -ErrorAction SilentlyContinue | Where-Object {
+        $_.FriendlyName -like '*NVMe Direct Disk*'
+    })
+    if ($rawNvme.Count -gt 0) {
+        Write-Warning "$($rawNvme.Count) unused Azure NVMe devices found; rerun elevated with -InitializeAzureNvme"
+    }
+}
+[void](New-Item -ItemType Directory -Force -Path $benchRoot)
+[Environment]::SetEnvironmentVariable('BALD_BENCH_ROOT', $benchRoot, 'User')
+$env:BALD_BENCH_ROOT = $benchRoot
+Write-Host "generated benchmark data will use $benchRoot"
+
+if (-not $SkipPowerPlan) {
+    Write-Step 'selecting the Windows high-performance power plan'
+    & powercfg.exe /setactive SCHEME_MIN
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'could not select the high-performance power plan; rerun elevated or set it manually'
+    }
+}
+
+Write-Step 'installing the pinned Python runtime and fetching Rust dependencies'
+Push-Location $repoRoot
+try {
+    Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments @('python', 'install')
+    Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') -Arguments @('fetch', '--locked')
+
+    if (-not $SkipBuild) {
+        Write-Step 'building release Bald'
+        Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') `
+            -Arguments @('build', '--release', '--locked', '-p', 'bald')
+    }
+
+    if (-not $SkipTests) {
+        Write-Step 'running native Windows PE validation'
+        $peTests = @('pe', 'pe_archives_comdat', 'pe_arm64', 'pe_core_runtime',
+            'pe_exports', 'pe_imports', 'pe_options_debug', 'pe_runtime')
+        $testArguments = @('test', '--profile', 'ci-test', '--locked', '-p', 'bald')
+        foreach ($test in $peTests) {
+            $testArguments += @('--test', $test)
+        }
+        $testArguments += @('--', '--nocapture')
+        Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') -Arguments $testArguments
+
+        Write-Step 'running the real gnullvm Rust standard-library link'
+        $oldToolchain = $env:RUSTUP_TOOLCHAIN
+        try {
+            $env:RUSTUP_TOOLCHAIN = $gnullvmToolchain
+            Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') -Arguments @(
+                'test', '--profile', 'ci-test', '--locked', '-p', 'bald',
+                '--test', 'pe_runtime', 'rust_gnullvm_standard_library_program_links_and_runs',
+                '--', '--exact', '--nocapture')
+        } finally {
+            $env:RUSTUP_TOOLCHAIN = $oldToolchain
+        }
+
+        if (-not $SkipBuild) {
+            Write-Step 'smoke-testing fresh native PE links'
+            & (Join-Path $repoRoot 'scripts\bench-pe.ps1') -Objects 32 -Runs 2
+            if (-not $?) {
+                throw 'native PE benchmark smoke test failed'
+            }
+        }
+    }
+} finally {
+    Pop-Location
+}
+
+Write-Step 'host ready'
+$processors = @(Get-CimInstance Win32_Processor)
+$cores = ($processors | Measure-Object -Property NumberOfCores -Sum).Sum
+$logical = ($processors | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+Write-Host "CPU: $cores physical cores, $logical logical processors"
+Write-Host "repository: $repoRoot"
+Write-Host "tools:      $ToolRoot"
+Write-Host "bench data: $benchRoot (temporary; keep source and results in Git)"
+Write-Host "`nFor each new PowerShell session:"
+Write-Host "  cd '$repoRoot'"
+Write-Host '  . .\scripts\windows-env.ps1'
+Write-Host '  cargo build --release --locked -p bald'
+Write-Host '  .\scripts\bench-pe.ps1 -Objects 2000 -Runs 200'
+
+$gitName = & git.exe -C $repoRoot config --get user.name 2>$null
+if ($LASTEXITCODE -ne 0) { $gitName = $null }
+$gitEmail = & git.exe -C $repoRoot config --get user.email 2>$null
+if ($LASTEXITCODE -ne 0) { $gitEmail = $null }
+if (-not $gitName -or -not $gitEmail) {
+    Write-Warning 'configure Git user.name/user.email before the first commit'
+}

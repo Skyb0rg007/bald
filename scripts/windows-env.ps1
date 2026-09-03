@@ -1,0 +1,101 @@
+# Configure the current PowerShell process for native Windows Bald work.
+# Dot-source this file so that its environment changes remain in the shell:
+#
+#   . .\scripts\windows-env.ps1
+
+[CmdletBinding()]
+param([switch]$Quiet)
+
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') {
+    throw 'windows-env.ps1 must run on Windows'
+}
+
+function Add-ProcessPath {
+    param([Parameter(Mandatory)] [string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
+        return
+    }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $entries = @($env:PATH -split ';' | Where-Object { $_ })
+    if (-not ($entries | Where-Object {
+        $_.TrimEnd('\').Equals($full, [StringComparison]::OrdinalIgnoreCase)
+    })) {
+        $env:PATH = "$full;$env:PATH"
+    }
+}
+
+function Import-VsDevEnvironment {
+    $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+    $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+        throw 'Visual Studio locator not found; use the Visual Studio 2022 Community Azure image'
+    }
+
+    $installation = (& $vswhere -latest -products * `
+        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -property installationPath | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $installation) {
+        throw 'Visual Studio C++ x64 tools are not installed'
+    }
+    $devCmd = Join-Path $installation 'Common7\Tools\VsDevCmd.bat'
+    if (-not (Test-Path -LiteralPath $devCmd -PathType Leaf)) {
+        throw "Visual Studio developer environment not found at $devCmd"
+    }
+
+    $command = "`"$devCmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set"
+    $lines = & $env:ComSpec /d /s /c $command
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Visual Studio developer environment failed to initialize'
+    }
+    foreach ($line in $lines) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+        }
+    }
+}
+
+$llvmRoot = [Environment]::GetEnvironmentVariable('BALD_LLVM_MINGW', 'User')
+$uvRoot = [Environment]::GetEnvironmentVariable('BALD_UV', 'User')
+$radRoot = [Environment]::GetEnvironmentVariable('BALD_RADLINK', 'User')
+
+# VsDevCmd preserves its inherited PATH but prepends the MSVC/SDK tools. Add
+# our portable tools afterwards so this pinned clang wins over any optional
+# Visual Studio LLVM component.
+Import-VsDevEnvironment
+foreach ($path in @(
+    (Join-Path $env:USERPROFILE '.cargo\bin'),
+    $radRoot,
+    $uvRoot,
+    (if ($llvmRoot) { Join-Path $llvmRoot 'bin' })
+)) {
+    if ($path) {
+        Add-ProcessPath $path
+    }
+}
+
+$benchRoot = [Environment]::GetEnvironmentVariable('BALD_BENCH_ROOT', 'User')
+if ($benchRoot -and (Test-Path -LiteralPath $benchRoot -PathType Container)) {
+    $env:BALD_BENCH_ROOT = [IO.Path]::GetFullPath($benchRoot)
+} else {
+    [Environment]::SetEnvironmentVariable('BALD_BENCH_ROOT', $null, 'Process')
+}
+
+if (-not $Quiet) {
+    $tools = @('cl.exe', 'link.exe', 'clang.exe', 'lld-link.exe', 'radlink.exe',
+        'rustc.exe', 'cargo.exe', 'uv.exe')
+    foreach ($tool in $tools) {
+        $command = Get-Command $tool -ErrorAction SilentlyContinue
+        if ($command) {
+            Write-Host ("{0,-14} {1}" -f $tool, $command.Source)
+        } else {
+            Write-Warning "$tool is not available"
+        }
+    }
+    if ($env:BALD_BENCH_ROOT) {
+        Write-Host "benchmark root $env:BALD_BENCH_ROOT"
+    } else {
+        Write-Host 'benchmark root Windows temporary directory (no prepared NVMe volume found)'
+    }
+}
