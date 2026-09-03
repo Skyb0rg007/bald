@@ -106,7 +106,11 @@ CPU readings under `BALD_BENCH_RESULTS`. A busy host fails the run unless
 
 `-RadLargePages` is deliberately separate. RAD recommends large pages only in
 a disposable VM because repeated use can fragment Windows memory and require a
-reboot; headline comparisons leave them disabled for every arm.
+reboot; headline comparisons leave them disabled for every arm. To test that
+secondary mode, run setup elevated with `-GrantLargePagePrivilege`, sign out
+and back in (or restart the disposable VM), and then pass `-RadLargePages` to
+the benchmark. The privilege switch is idempotent but intentionally not part
+of the default setup because it changes local security policy.
 
 ## CI tiers
 

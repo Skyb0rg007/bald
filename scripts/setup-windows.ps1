@@ -7,6 +7,7 @@
 param(
     [string]$ToolRoot = 'C:\bald-tools',
     [switch]$InitializeAzureNvme,
+    [switch]$GrantLargePagePrivilege,
     [switch]$ResetBaseline,
     [switch]$SkipMainBuild,
     [switch]$SkipBuild,
@@ -51,6 +52,106 @@ function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Grant-CurrentUserLargePagePrivilege {
+    if (-not (Test-Administrator)) {
+        throw '-GrantLargePagePrivilege requires an elevated PowerShell session'
+    }
+    if (-not ('Bald.WindowsAccountRights' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+
+namespace Bald {
+    public static class WindowsAccountRights {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LsaObjectAttributes {
+            public int Length;
+            public IntPtr RootDirectory;
+            public IntPtr ObjectName;
+            public uint Attributes;
+            public IntPtr SecurityDescriptor;
+            public IntPtr SecurityQualityOfService;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LsaUnicodeString {
+            public ushort Length;
+            public ushort MaximumLength;
+            public IntPtr Buffer;
+        }
+
+        [DllImport("advapi32.dll", PreserveSig = true)]
+        private static extern uint LsaOpenPolicy(
+            IntPtr systemName,
+            ref LsaObjectAttributes attributes,
+            uint desiredAccess,
+            out IntPtr policy);
+
+        [DllImport("advapi32.dll", PreserveSig = true)]
+        private static extern uint LsaAddAccountRights(
+            IntPtr policy,
+            IntPtr accountSid,
+            ref LsaUnicodeString rights,
+            uint count);
+
+        [DllImport("advapi32.dll")]
+        private static extern uint LsaNtStatusToWinError(uint status);
+
+        [DllImport("advapi32.dll")]
+        private static extern uint LsaClose(IntPtr policy);
+
+        private static void Check(uint status, string operation) {
+            if (status != 0) {
+                throw new Win32Exception(
+                    (int)LsaNtStatusToWinError(status), operation);
+            }
+        }
+
+        public static void GrantCurrentUserLockMemory() {
+            const uint PolicyCreateAccount = 0x00000010;
+            const uint PolicyLookupNames = 0x00000800;
+            var attributes = new LsaObjectAttributes();
+            attributes.Length = Marshal.SizeOf(attributes);
+            IntPtr policy;
+            Check(LsaOpenPolicy(
+                IntPtr.Zero,
+                ref attributes,
+                PolicyCreateAccount | PolicyLookupNames,
+                out policy), "LsaOpenPolicy");
+
+            IntPtr sid = IntPtr.Zero;
+            IntPtr rightBuffer = IntPtr.Zero;
+            try {
+                SecurityIdentifier identifier = WindowsIdentity.GetCurrent().User;
+                byte[] sidBytes = new byte[identifier.BinaryLength];
+                identifier.GetBinaryForm(sidBytes, 0);
+                sid = Marshal.AllocHGlobal(sidBytes.Length);
+                Marshal.Copy(sidBytes, 0, sid, sidBytes.Length);
+
+                const string rightName = "SeLockMemoryPrivilege";
+                rightBuffer = Marshal.StringToHGlobalUni(rightName);
+                var right = new LsaUnicodeString {
+                    Buffer = rightBuffer,
+                    Length = (ushort)(rightName.Length * 2),
+                    MaximumLength = (ushort)((rightName.Length + 1) * 2),
+                };
+                Check(LsaAddAccountRights(policy, sid, ref right, 1),
+                    "LsaAddAccountRights(SeLockMemoryPrivilege)");
+            } finally {
+                if (rightBuffer != IntPtr.Zero) Marshal.FreeHGlobal(rightBuffer);
+                if (sid != IntPtr.Zero) Marshal.FreeHGlobal(sid);
+                LsaClose(policy);
+            }
+        }
+    }
+}
+'@
+    }
+    [Bald.WindowsAccountRights]::GrantCurrentUserLockMemory()
 }
 
 function Invoke-Native {
@@ -340,6 +441,12 @@ if (-not $SkipPowerPlan) {
     if ($LASTEXITCODE -ne 0) {
         Write-Warning 'could not select the high-performance power plan; rerun elevated or set it manually'
     }
+}
+
+if ($GrantLargePagePrivilege) {
+    Write-Step 'granting the current user permission to lock large pages'
+    Grant-CurrentUserLargePagePrivilege
+    Write-Warning 'large-page privilege takes effect after sign-out/restart; RAD large pages remain opt-in'
 }
 
 Write-Step 'installing the pinned Python runtime and fetching Rust dependencies'
