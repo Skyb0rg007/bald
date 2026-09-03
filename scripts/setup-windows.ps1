@@ -1,5 +1,5 @@
 # Bootstrap a native Windows Bald development and PE-linker benchmark host.
-# This file can be downloaded and run on a bare Windows Server 2025 machine:
+# This file can be transferred and run on a bare Windows Server 2025 machine:
 # it installs the host prerequisites, clones Bald, and delegates to the copy in
 # the checkout. Safe to rerun. The optional Azure NVMe step formats only unused
 # physical devices whose Azure model name contains "NVMe Direct Disk".

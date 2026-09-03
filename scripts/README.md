@@ -55,15 +55,50 @@ machine-readable list.
 
 Start with an x64 Windows Server 2025 installation. Server Core is sufficient;
 the setup installs command-line Build Tools rather than the Visual Studio IDE.
-On a bare machine, copy your Linux workstation's public key, open an elevated
-PowerShell console through the provider's KVM, and run:
+The repository is private, so transfer a Git bundle instead of putting a GitHub
+token in the server's command history. On the Linux workstation, update `main`,
+create the bundle, and copy the public key that will be used to log in:
+
+```bash
+git -C /path/to/bald pull --ff-only origin main
+git -C /path/to/bald bundle create /tmp/bald-main.bundle main
+cat ~/.ssh/id_ed25519.pub
+```
+
+Open an elevated PowerShell console through the provider's KVM and temporarily
+enable the inbox SSH server:
+
+```powershell
+$capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' |
+    Select-Object -First 1
+if ($capability.State -ne 'Installed') {
+    Add-WindowsCapability -Online -Name $capability.Name
+}
+Set-Service sshd -StartupType Automatic
+Start-Service sshd
+if (-not (Get-NetFirewallRule -Name OpenSSH-Server-In-TCP -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -Name OpenSSH-Server-In-TCP `
+        -DisplayName 'OpenSSH Server (sshd)' -Enabled True `
+        -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
+}
+```
+
+Use the administrator password once to transfer the setup script and bundle,
+then connect from Linux:
+
+```bash
+scp /path/to/bald/scripts/setup-windows.ps1 /tmp/bald-main.bundle \
+    Administrator@SERVER_IP:
+ssh Administrator@SERVER_IP
+```
+
+Run the transferred script in the elevated SSH PowerShell session:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-Invoke-WebRequest `
-    https://raw.githubusercontent.com/kevinheavey/bald/main/scripts/setup-windows.ps1 `
-    -OutFile C:\setup-bald.ps1
-C:\setup-bald.ps1 -SshPublicKey 'ssh-ed25519 AAAA... workstation'
+& "$HOME\setup-windows.ps1" `
+    -RepositoryUrl "$HOME\bald-main.bundle" `
+    -SshPublicKey 'ssh-ed25519 AAAA... workstation'
 ```
 
 The standalone copy installs pinned Git for Windows, installs the current
@@ -73,6 +108,9 @@ that checkout. Supplying `-SshPublicKey` writes the key for administrators and
 disables SSH password authentication. Without it, the server's Windows
 password remains usable over SSH. `-SkipSsh` leaves remote access unchanged.
 Use `-RepositoryRoot`, `-RepositoryUrl`, or `-Branch` to override the clone.
+The bundle-backed checkout initially has the local bundle as `origin`; configure
+GitHub authentication and replace it with `git@github.com:kevinheavey/bald.git`
+before pushing work from the host.
 
 Add `-GitUserName 'Your Name' -GitUserEmail 'you@example.com'` if the disposable
 host has no Git identity yet. Authentication remains interactive: the setup
