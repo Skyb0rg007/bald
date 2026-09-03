@@ -16,7 +16,7 @@ are the catalog.
 | Task | Command | Purpose |
 | --- | --- | --- |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
-| Prepare a Windows host | `scripts/setup-windows.ps1` | Install pinned PE development tools, RAD Linker, Rust/Python toolchains, and optionally prepare Azure temporary NVMe. |
+| Prepare a Windows host | `scripts/setup-windows.ps1` | Bootstrap a bare Windows Server host, clone Bald, and install its PE development and benchmark toolchains. |
 | Compare native PE linkers | `scripts/bench-pe.ps1` | Run an order-balanced Windows comparison of candidate/baseline Bald, RAD, LLD, and MSVC link. |
 | Build the release linker | `scripts/build-pgo.sh` | Build with the committed, host/source/toolchain-keyed PGO profile when that host has one. Linux retains the legacy unsuffixed profile; other hosts use target-suffixed profiles. |
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
@@ -53,21 +53,32 @@ machine-readable list.
 
 ## Native Windows bootstrap
 
-Start with the **Visual Studio 2022 Community on Windows Server 2025** Azure
-image. Clone the optimization branch onto the persistent OS disk, then run the
-setup from an elevated PowerShell session:
+Start with an x64 Windows Server 2025 installation. Server Core is sufficient;
+the setup installs command-line Build Tools rather than the Visual Studio IDE.
+On a bare machine, copy your Linux workstation's public key, open an elevated
+PowerShell console through the provider's KVM, and run:
 
 ```powershell
-git clone --branch rad-linker-optimizations https://github.com/kevinheavey/bald.git C:\src\bald
-cd C:\src\bald
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\setup-windows.ps1 -InitializeAzureNvme
+Set-ExecutionPolicy -Scope Process Bypass -Force
+Invoke-WebRequest `
+    https://raw.githubusercontent.com/kevinheavey/bald/main/scripts/setup-windows.ps1 `
+    -OutFile C:\setup-bald.ps1
+C:\setup-bald.ps1 -SshPublicKey 'ssh-ed25519 AAAA... workstation'
 ```
 
+The standalone copy installs pinned Git for Windows, installs the current
+Microsoft-signed Visual Studio 2026 C++ Build Tools and Windows SDK, enables
+OpenSSH, clones `main` to `C:\src\bald`, and delegates to the setup script in
+that checkout. Supplying `-SshPublicKey` writes the key for administrators and
+disables SSH password authentication. Without it, the server's Windows
+password remains usable over SSH. `-SkipSsh` leaves remote access unchanged.
+Use `-RepositoryRoot`, `-RepositoryUrl`, or `-Branch` to override the clone.
+
 Add `-GitUserName 'Your Name' -GitUserEmail 'you@example.com'` if the disposable
-VM has no Git identity yet. Authentication remains interactive: with the HTTPS
-clone above, the first push may open Git Credential Manager for GitHub sign-in.
-The setup never accepts or stores an access token.
+host has no Git identity yet. Authentication remains interactive: the setup
+never accepts or stores a GitHub access token. After it finishes, connect from
+Linux with `ssh Administrator@SERVER_IP` (or the administrator name chosen
+during Windows installation).
 
 For a disposable measurement VM, `-ExcludeBenchmarkFromDefender` excludes only
 the generated-data directory on the benchmark volume and records that choice
@@ -75,17 +86,21 @@ in benchmark provenance. It requires elevation and is not the default because
 it changes host security policy; source, preserved binaries, and reports remain
 on `C:` and are not excluded. The benchmark's CPU-idle gate remains active.
 
-The NVMe switch is deliberately explicit. It stripes and formats only unused
-physical devices whose Azure model name contains `NVMe Direct Disk`, labels
-the volume `BALD_BENCH`, and records its directory in `BALD_BENCH_ROOT`.
-Everything there is temporary and can disappear after an eviction,
-deallocation, or host move. The repository stays on `C:`; commit and push
-results rather than storing them on the benchmark volume.
+On generic bare metal, pass `-BenchmarkRoot D:\bald-bench` to use an existing,
+formatted data disk. The setup never guesses which generic physical disk is
+safe to erase. The legacy `-InitializeAzureNvme` switch remains deliberately
+explicit: it stripes and formats only unused physical devices whose Azure
+model name contains `NVMe Direct Disk`, labels the volume `BALD_BENCH`, and
+records its directory in `BALD_BENCH_ROOT`. The repository stays on `C:`;
+commit and push results rather than storing them with disposable workloads.
 
-The setup is idempotent and verifies pinned downloads by SHA-256. It installs
-native LLVM for MSVC-targeted development, LLVM-MinGW solely for the separate
-gnullvm runtime check, uv, Rust's MSVC and gnullvm toolchains, and the released
-RAD Linker. It then builds Bald, preserves that clean pre-edit executable as
+The setup is idempotent. Pinned downloads are verified by SHA-256; the moving
+Visual Studio stable-channel bootstrapper is verified with Microsoft's
+Authenticode signature, and benchmark reports capture the linker executable's
+hash and version. It installs native LLVM for MSVC-targeted development,
+LLVM-MinGW solely for the separate gnullvm runtime check, uv, Rust's MSVC and
+gnullvm toolchains, and the released RAD Linker. It then builds Bald, preserves
+that clean pre-edit executable as
 `BALD_BASELINE`, builds `origin/main` in a temporary Git worktree as
 `BALD_MAIN`, and runs the native PE checks. The generated workload and the
 disposable main build tree stay on the temporary benchmark volume, while JSON

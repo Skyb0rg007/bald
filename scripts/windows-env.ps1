@@ -30,7 +30,7 @@ function Import-VsDevEnvironment {
     $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
     $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
-        throw 'Visual Studio locator not found; use the Visual Studio 2022 Community Azure image'
+        throw 'Visual Studio locator not found; run scripts\setup-windows.ps1 from an elevated shell'
     }
 
     $installation = (& $vswhere -latest -products * `

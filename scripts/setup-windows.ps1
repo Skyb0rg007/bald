@@ -1,13 +1,21 @@
 # Bootstrap a native Windows Bald development and PE-linker benchmark host.
-# Target: the Visual Studio 2022 Community on Windows Server 2025 Azure image.
-# Safe to rerun. The optional Azure NVMe step formats only unused physical
-# devices whose Azure model name contains "NVMe Direct Disk".
+# This file can be downloaded and run on a bare Windows Server 2025 machine:
+# it installs the host prerequisites, clones Bald, and delegates to the copy in
+# the checkout. Safe to rerun. The optional Azure NVMe step formats only unused
+# physical devices whose Azure model name contains "NVMe Direct Disk".
 
 [CmdletBinding()]
 param(
+    [string]$RepositoryRoot = '',
+    [string]$RepositoryUrl = 'https://github.com/kevinheavey/bald.git',
+    [string]$Branch = 'main',
     [string]$ToolRoot = 'C:\bald-tools',
+    [string]$BenchmarkRoot = '',
     [string]$GitUserName = '',
     [string]$GitUserEmail = '',
+    [string]$SshPublicKey = '',
+    [switch]$SkipHostBootstrap,
+    [switch]$SkipSsh,
     [switch]$InitializeAzureNvme,
     [switch]$ExcludeBenchmarkFromDefender,
     [switch]$GrantLargePagePrivilege,
@@ -17,6 +25,11 @@ param(
     [switch]$SkipTests,
     [switch]$SkipPowerPlan
 )
+
+$script:ForwardedSetupParameters = @{}
+foreach ($key in $PSBoundParameters.Keys) {
+    $script:ForwardedSetupParameters[$key] = $PSBoundParameters[$key]
+}
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') {
@@ -34,11 +47,11 @@ $radVersion = '0.9.28-alpha'
 $radSha256 = 'fe24c82e56961847f7acccc6d1d037b2ddc272c92d8d54c9ba468700dc48685f'
 $rustToolchain = '1.97.1'
 $gnullvmToolchain = '1.97.1-x86_64-pc-windows-gnullvm'
+$gitVersion = '2.55.0.5'
+$gitReleaseTag = 'v2.55.0.windows.5'
+$gitSha256 = 'd065a4e23c3d9a6b5073d609b5be0830227ec3ca053c083ba385061ddfaf94c6'
+$vsBuildToolsUrl = 'https://aka.ms/vs/18/stable/vs_buildtools.exe'
 
-$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
-    throw "setup script is not inside a Git checkout: $repoRoot"
-}
 $ToolRoot = [IO.Path]::GetFullPath($ToolRoot)
 if ($ToolRoot -match '\s') {
     throw "ToolRoot must not contain whitespace (required by LLVM's silent installer): $ToolRoot"
@@ -266,6 +279,231 @@ function Repair-UserPath {
     $env:PATH = $processEntries -join ';'
 }
 
+function Get-VisualStudioCppInstallation {
+    $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+    $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+        return $null
+    }
+    $installation = (& $vswhere -latest -products * `
+        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -property installationPath | Select-Object -First 1)
+    if ($LASTEXITCODE -ne 0 -or -not $installation) {
+        return $null
+    }
+    return [string]$installation
+}
+
+function Install-GitForWindows {
+    $existing = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($existing) {
+        return $existing.Source
+    }
+
+    $installerName = "Git-$gitVersion-64-bit.exe"
+    $installer = Join-Path $downloadRoot $installerName
+    Get-VerifiedDownload `
+        -Url "https://github.com/git-for-windows/git/releases/download/$gitReleaseTag/$installerName" `
+        -Destination $installer -Sha256 $gitSha256
+    $install = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/SP-')
+    if ($install.ExitCode -ne 0) {
+        throw "Git for Windows installer failed with exit code $($install.ExitCode)"
+    }
+
+    $gitBin = Join-Path $env:ProgramFiles 'Git\cmd'
+    $git = Join-Path $gitBin 'git.exe'
+    if (-not (Test-Path -LiteralPath $git -PathType Leaf)) {
+        throw "Git for Windows installer did not create $git"
+    }
+    Add-UserPathEntry $gitBin
+    return $git
+}
+
+function Install-VisualStudioBuildTools {
+    $existing = Get-VisualStudioCppInstallation
+    if ($existing) {
+        Write-Host "using installed Visual Studio C++ tools at $existing"
+        return
+    }
+
+    $bootstrapper = Join-Path $downloadRoot 'vs-buildtools-2026.exe'
+    Write-Host "downloading $vsBuildToolsUrl"
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $vsBuildToolsUrl -OutFile $bootstrapper
+    } catch {
+        Remove-Item -LiteralPath $bootstrapper -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+    if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
+        $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+        Remove-Item -LiteralPath $bootstrapper -Force
+        throw "Visual Studio bootstrapper has an invalid Microsoft signature: $($signature.Status)"
+    }
+
+    $install = Start-Process -FilePath $bootstrapper -Wait -PassThru -ArgumentList @(
+        '--quiet', '--wait', '--norestart',
+        '--installPath', 'C:\BuildTools',
+        '--add', 'Microsoft.VisualStudio.Workload.VCTools',
+        '--add', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+        '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.26100',
+        '--addProductLang', 'en-US')
+    if ($install.ExitCode -notin @(0, 3010)) {
+        throw "Visual Studio Build Tools installer failed with exit code $($install.ExitCode)"
+    }
+    if (-not (Get-VisualStudioCppInstallation)) {
+        throw 'Visual Studio Build Tools installation completed without the C++ x64 tools'
+    }
+    if ($install.ExitCode -eq 3010) {
+        Write-Warning 'Visual Studio Build Tools requested a restart; restart before collecting final measurements'
+    }
+}
+
+function Enable-WindowsSsh {
+    $capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' |
+        Select-Object -First 1
+    if (-not $capability) {
+        throw 'this Windows installation does not expose the OpenSSH Server capability'
+    }
+    if ($capability.State -ne 'Installed') {
+        $result = Add-WindowsCapability -Online -Name $capability.Name
+        if ($result.RestartNeeded) {
+            Write-Warning 'OpenSSH Server requested a restart'
+        }
+    }
+
+    Set-Service -Name sshd -StartupType Automatic
+    $firewallRule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' `
+        -ErrorAction SilentlyContinue
+    if ($firewallRule) {
+        $firewallRule | Enable-NetFirewallRule
+    } else {
+        [void](New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' `
+            -DisplayName 'OpenSSH Server (sshd)' -Enabled True `
+            -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22)
+    }
+
+    $openSshRegistry = 'HKLM:\SOFTWARE\OpenSSH'
+    [void](New-Item -Path $openSshRegistry -Force)
+    [void](New-ItemProperty -Path $openSshRegistry -Name DefaultShell `
+        -Value 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' `
+        -PropertyType String -Force)
+
+    if ($SshPublicKey) {
+        if ($SshPublicKey -match '[\r\n]' -or $SshPublicKey -notmatch `
+            '^(ssh-(rsa|ed25519)|ecdsa-sha2-nistp|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s') {
+            throw '-SshPublicKey is not a recognized one-line OpenSSH public key'
+        }
+        $sshRoot = Join-Path $env:ProgramData 'ssh'
+        [void](New-Item -ItemType Directory -Force -Path $sshRoot)
+        $authorizedKeys = Join-Path $sshRoot 'administrators_authorized_keys'
+        Set-Content -LiteralPath $authorizedKeys -Value $SshPublicKey.Trim() -Encoding ASCII
+        Invoke-Native -File icacls.exe -Arguments @(
+            $authorizedKeys, '/inheritance:r',
+            '/grant', '*S-1-5-18:F',
+            '/grant', '*S-1-5-32-544:F')
+
+        $configPath = Join-Path $sshRoot 'sshd_config'
+        if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+            $defaultConfig = Join-Path $env:WINDIR 'System32\OpenSSH\sshd_config_default'
+            if (Test-Path -LiteralPath $defaultConfig -PathType Leaf) {
+                Copy-Item -LiteralPath $defaultConfig -Destination $configPath
+            }
+        }
+        if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+            $config = Get-Content -LiteralPath $configPath -Raw
+            if ($config -match '(?m)^\s*#?\s*PasswordAuthentication\s+\S+\s*$') {
+                $config = $config -replace `
+                    '(?m)^\s*#?\s*PasswordAuthentication\s+\S+\s*$', `
+                    'PasswordAuthentication no'
+            } else {
+                $config = "PasswordAuthentication no`r`n$config"
+            }
+            Set-Content -LiteralPath $configPath -Value $config -Encoding ASCII
+        }
+    } else {
+        Write-Warning 'SSH password authentication remains enabled; rerun with -SshPublicKey to install a key and disable it'
+    }
+
+    if ((Get-Service -Name sshd).Status -eq 'Running') {
+        Restart-Service -Name sshd
+    } else {
+        Start-Service -Name sshd
+    }
+}
+
+function Resolve-RepositoryRoot {
+    $scriptCheckout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    if ($RepositoryRoot) {
+        return [IO.Path]::GetFullPath($RepositoryRoot)
+    }
+    if (Test-Path -LiteralPath (Join-Path $scriptCheckout '.git')) {
+        return $scriptCheckout
+    }
+    return 'C:\src\bald'
+}
+
+function Invoke-ClonedSetup {
+    param([Parameter(Mandatory)] [string]$Checkout)
+
+    $clonedSetup = Join-Path $Checkout 'scripts\setup-windows.ps1'
+    if (-not (Test-Path -LiteralPath $clonedSetup -PathType Leaf)) {
+        throw "cloned repository does not contain $clonedSetup"
+    }
+    & $clonedSetup @script:ForwardedSetupParameters
+    if (-not $?) {
+        throw 'setup in the cloned repository failed'
+    }
+}
+
+if ([bool]$GitUserName -xor [bool]$GitUserEmail) {
+    throw '-GitUserName and -GitUserEmail must be supplied together'
+}
+
+if (-not $SkipHostBootstrap) {
+    if (-not (Test-Administrator)) {
+        throw 'host bootstrap requires an elevated PowerShell session; use -SkipHostBootstrap only after Git and Visual Studio C++ tools are installed'
+    }
+    if (-not $SkipSsh) {
+        Write-Step 'enabling the Windows OpenSSH server'
+        Enable-WindowsSsh
+    }
+
+    Write-Step "installing Git for Windows $gitVersion when absent"
+    $git = Install-GitForWindows
+
+    Write-Step 'installing Visual Studio 2026 C++ Build Tools when absent'
+    Install-VisualStudioBuildTools
+} else {
+    $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
+    if (-not $gitCommand) {
+        throw 'git.exe is unavailable and -SkipHostBootstrap was specified'
+    }
+    $git = $gitCommand.Source
+    if (-not (Get-VisualStudioCppInstallation)) {
+        throw 'Visual Studio C++ x64 tools are unavailable and -SkipHostBootstrap was specified'
+    }
+}
+
+$repoRoot = Resolve-RepositoryRoot
+if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
+    if (Test-Path -LiteralPath $repoRoot) {
+        $contents = @(Get-ChildItem -LiteralPath $repoRoot -Force)
+        if ($contents.Count -ne 0) {
+            throw "repository destination exists and is not empty: $repoRoot"
+        }
+    } else {
+        $parent = Split-Path -Parent $repoRoot
+        [void](New-Item -ItemType Directory -Force -Path $parent)
+    }
+    Write-Step "cloning $RepositoryUrl branch $Branch"
+    Invoke-Native -File $git -Arguments @(
+        'clone', '--branch', $Branch, '--single-branch', $RepositoryUrl, $repoRoot)
+    Invoke-ClonedSetup -Checkout $repoRoot
+    return
+}
+
 function Find-BenchmarkVolume {
     $volume = Get-Volume -ErrorAction SilentlyContinue |
         Where-Object { $_.FileSystemLabel -eq 'BALD_BENCH' -and $_.DriveLetter } |
@@ -311,17 +549,11 @@ function Initialize-AzureBenchmarkVolume {
     return $volume
 }
 
-Write-Step 'checking the Visual Studio image'
-if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
-    throw 'git.exe is unavailable; use the Visual Studio 2022 Community Azure image'
-}
-if ([bool]$GitUserName -xor [bool]$GitUserEmail) {
-    throw '-GitUserName and -GitUserEmail must be supplied together'
-}
+Write-Step 'checking the Windows development host'
 if ($GitUserName) {
-    Invoke-Native -File git.exe -Arguments @(
+    Invoke-Native -File $git -Arguments @(
         '-C', $repoRoot, 'config', 'user.name', $GitUserName)
-    Invoke-Native -File git.exe -Arguments @(
+    Invoke-Native -File $git -Arguments @(
         '-C', $repoRoot, 'config', 'user.email', $GitUserEmail)
 }
 $envScript = Join-Path $repoRoot 'scripts\windows-env.ps1'
@@ -421,19 +653,25 @@ foreach ($tool in $requiredTools) {
 }
 
 Write-Step 'preparing benchmark storage'
-$volume = Find-BenchmarkVolume
-if (-not $volume -and $InitializeAzureNvme) {
-    $volume = Initialize-AzureBenchmarkVolume
-}
-if ($volume) {
-    $benchRoot = "$($volume.DriveLetter):\bald-bench"
+$volume = $null
+if ($BenchmarkRoot) {
+    $benchRoot = [IO.Path]::GetFullPath($BenchmarkRoot)
 } else {
-    $benchRoot = Join-Path $env:LOCALAPPDATA 'bald-bench'
-    $rawNvme = @(Get-PhysicalDisk -CanPool $true -ErrorAction SilentlyContinue | Where-Object {
-        $_.FriendlyName -like '*NVMe Direct Disk*'
-    })
-    if ($rawNvme.Count -gt 0) {
-        Write-Warning "$($rawNvme.Count) unused Azure NVMe devices found; rerun elevated with -InitializeAzureNvme"
+    $volume = Find-BenchmarkVolume
+    if (-not $volume -and $InitializeAzureNvme) {
+        $volume = Initialize-AzureBenchmarkVolume
+    }
+    if ($volume) {
+        $benchRoot = "$($volume.DriveLetter):\bald-bench"
+    } else {
+        $benchRoot = Join-Path $env:LOCALAPPDATA 'bald-bench'
+        $rawNvme = @(
+            Get-PhysicalDisk -CanPool $true -ErrorAction SilentlyContinue |
+                Where-Object { $_.FriendlyName -like '*NVMe Direct Disk*' }
+        )
+        if ($rawNvme.Count -gt 0) {
+            Write-Warning "$($rawNvme.Count) unused Azure NVMe devices found; rerun elevated with -InitializeAzureNvme"
+        }
     }
 }
 [void](New-Item -ItemType Directory -Force -Path $benchRoot)
@@ -461,7 +699,7 @@ if ($ExcludeBenchmarkFromDefender) {
     Write-Warning "Defender now excludes generated benchmark data at $benchRoot"
 }
 
-# Reports and preserved executables must not live on Azure's ephemeral NVMe.
+# Keep reports and preserved executables separate from disposable benchmark data.
 $resultRoot = Join-Path $env:USERPROFILE 'bald-results'
 [void](New-Item -ItemType Directory -Force -Path $resultRoot)
 [Environment]::SetEnvironmentVariable('BALD_BENCH_RESULTS', $resultRoot, 'User')
