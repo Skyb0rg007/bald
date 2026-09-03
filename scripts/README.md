@@ -71,10 +71,11 @@ deallocation, or host move. The repository stays on `C:`; commit and push
 results rather than storing them on the benchmark volume.
 
 The setup is idempotent and verifies pinned downloads by SHA-256. It installs
-LLVM-MinGW, uv, Rust's MSVC and gnullvm toolchains, and the released RAD Linker,
-then builds Bald and runs the native PE checks. `-SkipBuild`, `-SkipTests`, and
-`-SkipPowerPlan` are available for a partial rerun. In each later PowerShell
-session, import the tool and MSVC environment with:
+native LLVM for MSVC-targeted development, LLVM-MinGW solely for the separate
+gnullvm runtime check, uv, Rust's MSVC and gnullvm toolchains, and the released
+RAD Linker. It then builds Bald and runs the native PE checks. `-SkipBuild`,
+`-SkipTests`, and `-SkipPowerPlan` are available for a partial rerun. In each
+later PowerShell session, import the native LLVM and MSVC environment with:
 
 ```powershell
 cd C:\src\bald

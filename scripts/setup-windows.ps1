@@ -5,7 +5,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$ToolRoot = (Join-Path $env:LOCALAPPDATA 'bald-tools'),
+    [string]$ToolRoot = 'C:\bald-tools',
     [switch]$InitializeAzureNvme,
     [switch]$SkipBuild,
     [switch]$SkipTests,
@@ -20,6 +20,8 @@ if ($env:OS -ne 'Windows_NT') {
 
 $llvmMingwVersion = '20260616'
 $llvmMingwSha256 = 'b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35'
+$nativeLlvmVersion = '22.1.8'
+$nativeLlvmSha256 = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'
 $uvVersion = '0.12.8'
 $uvSha256 = 'e07acf3f8a29fe41f9e04b799c3325cb0e0893836bb222bf102829b45c679ad6'
 $radVersion = '0.9.28-alpha'
@@ -32,6 +34,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
     throw "setup script is not inside a Git checkout: $repoRoot"
 }
 $ToolRoot = [IO.Path]::GetFullPath($ToolRoot)
+if ($ToolRoot -match '\s') {
+    throw "ToolRoot must not contain whitespace (required by LLVM's silent installer): $ToolRoot"
+}
 $downloadRoot = Join-Path $ToolRoot 'downloads'
 [void](New-Item -ItemType Directory -Force -Path $downloadRoot)
 
@@ -138,6 +143,23 @@ function Add-UserPathEntry {
     }
 }
 
+function Repair-UserPath {
+    param([Parameter(Mandatory)] [string]$Path)
+
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $userEntries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
+        Where-Object {
+            $_ -and -not $_.TrimEnd('\').Equals(
+                $full, [StringComparison]::OrdinalIgnoreCase)
+        })
+    [Environment]::SetEnvironmentVariable('Path', ($userEntries -join ';'), 'User')
+    $processEntries = @($env:PATH -split ';' | Where-Object {
+        $_ -and -not $_.TrimEnd('\').Equals(
+            $full, [StringComparison]::OrdinalIgnoreCase)
+    })
+    $env:PATH = $processEntries -join ';'
+}
+
 function Find-BenchmarkVolume {
     $volume = Get-Volume -ErrorAction SilentlyContinue |
         Where-Object { $_.FileSystemLabel -eq 'BALD_BENCH' -and $_.DriveLetter } |
@@ -198,16 +220,24 @@ Get-VerifiedDownload `
     -Destination $llvmArchive -Sha256 $llvmMingwSha256
 Install-ZipTool -Archive $llvmArchive -InstallRoot $llvmRoot `
     -ArchiveRoot "llvm-mingw-$llvmMingwVersion-ucrt-x86_64" -ExpectedFile 'bin\clang.exe'
-# LLVM-MinGW ships the common LLD executable as ld.lld.exe. LLD selects its
-# COFF-compatible driver from argv[0], so give the same binary its standard
-# lld-link name expected by the tests and benchmark.
-$lld = Join-Path $llvmRoot 'bin\ld.lld.exe'
-$lldLink = Join-Path $llvmRoot 'bin\lld-link.exe'
-if (-not (Test-Path -LiteralPath $lldLink -PathType Leaf)) {
-    if (-not (Test-Path -LiteralPath $lld -PathType Leaf)) {
-        throw "LLVM-MinGW did not contain $lld"
+
+Write-Step "installing native LLVM $nativeLlvmVersion"
+$nativeLlvmRoot = Join-Path $ToolRoot "llvm-$nativeLlvmVersion"
+$nativeClang = Join-Path $nativeLlvmRoot 'bin\clang.exe'
+if (-not (Test-Path -LiteralPath $nativeClang -PathType Leaf)) {
+    $nativeLlvmInstallerName = "LLVM-$nativeLlvmVersion-win64.exe"
+    $nativeLlvmInstaller = Join-Path $downloadRoot $nativeLlvmInstallerName
+    Get-VerifiedDownload `
+        -Url "https://github.com/llvm/llvm-project/releases/download/llvmorg-$nativeLlvmVersion/$nativeLlvmInstallerName" `
+        -Destination $nativeLlvmInstaller -Sha256 $nativeLlvmSha256
+    $install = Start-Process -FilePath $nativeLlvmInstaller -Wait -PassThru `
+        -ArgumentList @('/S', "/D=$nativeLlvmRoot")
+    if ($install.ExitCode -ne 0) {
+        throw "native LLVM installer failed with exit code $($install.ExitCode)"
     }
-    Copy-Item -LiteralPath $lld -Destination $lldLink
+    if (-not (Test-Path -LiteralPath $nativeClang -PathType Leaf)) {
+        throw "native LLVM installer did not create $nativeClang"
+    }
 }
 
 Write-Step "installing uv $uvVersion"
@@ -245,12 +275,16 @@ if (-not (Test-Path -LiteralPath $rustup -PathType Leaf)) {
 foreach ($pair in @{
     BALD_WINDOWS_TOOLS = $ToolRoot
     BALD_LLVM_MINGW = $llvmRoot
+    BALD_NATIVE_LLVM = $nativeLlvmRoot
     BALD_UV = $uvRoot
     BALD_RADLINK = $radRoot
 }.GetEnumerator()) {
     [Environment]::SetEnvironmentVariable($pair.Key, $pair.Value, 'User')
 }
-foreach ($path in @((Join-Path $llvmRoot 'bin'), $uvRoot, $radRoot, $cargoBin)) {
+# Older revisions exposed LLVM-MinGW globally. Keep that cross toolchain
+# isolated so native tests cannot accidentally consume its CRT or binutils.
+Repair-UserPath (Join-Path $llvmRoot 'bin')
+foreach ($path in @((Join-Path $nativeLlvmRoot 'bin'), $uvRoot, $radRoot, $cargoBin)) {
     Add-UserPathEntry $path
 }
 
@@ -325,14 +359,17 @@ try {
 
         Write-Step 'running the real gnullvm Rust standard-library link'
         $oldToolchain = $env:RUSTUP_TOOLCHAIN
+        $oldPath = $env:PATH
         try {
             $env:RUSTUP_TOOLCHAIN = $gnullvmToolchain
+            $env:PATH = "$(Join-Path $llvmRoot 'bin');$oldPath"
             Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') -Arguments @(
                 'test', '--profile', 'ci-test', '--locked', '-p', 'bald',
                 '--test', 'pe_runtime', 'rust_gnullvm_standard_library_program_links_and_runs',
                 '--', '--exact', '--nocapture')
         } finally {
             $env:RUSTUP_TOOLCHAIN = $oldToolchain
+            $env:PATH = $oldPath
         }
 
         if (-not $SkipBuild) {

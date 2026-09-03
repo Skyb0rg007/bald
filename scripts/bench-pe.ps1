@@ -15,6 +15,8 @@ param(
 
     [string]$Bald = (Join-Path $PSScriptRoot '..\target\release\bald.exe'),
 
+    [string]$Kernel32 = '',
+
     [string]$WorkRoot = $(
         $configured = [Environment]::GetEnvironmentVariable('BALD_BENCH_ROOT')
         if ($configured) { $configured } else { [IO.Path]::GetTempPath() }
@@ -32,10 +34,20 @@ if (-not (Test-Path -LiteralPath $Bald -PathType Leaf)) {
 }
 $clang = (Get-Command clang.exe -ErrorAction Stop).Source
 $lld = (Get-Command lld-link.exe -ErrorAction Stop).Source
-$toolRoot = Split-Path (Split-Path $clang -Parent) -Parent
-$kernel32 = Join-Path $toolRoot 'x86_64-w64-mingw32\lib\libkernel32.a'
-if (-not (Test-Path -LiteralPath $kernel32 -PathType Leaf)) {
-    throw "MinGW kernel32 import library not found at $kernel32"
+if ($Kernel32) {
+    $kernel32 = [IO.Path]::GetFullPath($Kernel32)
+} else {
+    $kernel32 = $null
+    foreach ($libraryRoot in @($env:LIB -split ';' | Where-Object { $_ })) {
+        $candidate = Join-Path $libraryRoot 'kernel32.lib'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $kernel32 = [IO.Path]::GetFullPath($candidate)
+            break
+        }
+    }
+}
+if (-not $kernel32 -or -not (Test-Path -LiteralPath $kernel32 -PathType Leaf)) {
+    throw 'Windows SDK kernel32.lib was not found; dot-source scripts\windows-env.ps1 first'
 }
 $WorkRoot = [IO.Path]::GetFullPath($WorkRoot)
 [void](New-Item -ItemType Directory -Force -Path $WorkRoot)

@@ -56,7 +56,7 @@ function Import-VsDevEnvironment {
     }
 }
 
-$llvmRoot = [Environment]::GetEnvironmentVariable('BALD_LLVM_MINGW', 'User')
+$nativeLlvmRoot = [Environment]::GetEnvironmentVariable('BALD_NATIVE_LLVM', 'User')
 $uvRoot = [Environment]::GetEnvironmentVariable('BALD_UV', 'User')
 $radRoot = [Environment]::GetEnvironmentVariable('BALD_RADLINK', 'User')
 
@@ -68,7 +68,7 @@ foreach ($path in @(
     (Join-Path $env:USERPROFILE '.cargo\bin'),
     $radRoot,
     $uvRoot,
-    (if ($llvmRoot) { Join-Path $llvmRoot 'bin' })
+    (if ($nativeLlvmRoot) { Join-Path $nativeLlvmRoot 'bin' })
 )) {
     if ($path) {
         Add-ProcessPath $path
