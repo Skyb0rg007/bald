@@ -9,3 +9,4 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-output-debug-split = { path = "../bald-output-debug-split" }
 bald-output-gdb-index = { path = "../bald-output-gdb-index" }
 bald-output-io = { path = "../bald-output-io" }
+memmap2.workspace = true

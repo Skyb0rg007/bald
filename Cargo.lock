@@ -519,6 +519,7 @@ dependencies = [
  "bald-output-debug-split",
  "bald-output-gdb-index",
  "bald-output-io",
+ "memmap2",
 ]
 
 [[package]]
@@ -2443,6 +2444,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "rayon",
  "rustc-hash",
 ]
 

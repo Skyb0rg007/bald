@@ -7,4 +7,5 @@ edition.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
+rayon.workspace = true
 rustc-hash.workspace = true

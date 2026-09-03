@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
+use std::io::{Seek, SeekFrom, Write};
 
 fn build_gdb_index(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -33,6 +34,63 @@ fn build_gdb_index(
     gdb_index::build(&sections)
 }
 
+/// Add `.gdb_index` without reading and rewriting the whole output. Only the
+/// DWARF pages touched by the builder are faulted through the mapping; the
+/// resulting non-allocated section replaces the old ELF metadata tail.
+fn add_gdb_index_in_place(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    output: &std::path::Path,
+) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(output)
+        .with_context(|| format!("cannot open {} to add .gdb_index", output.display()))?;
+    // SAFETY: this read-only mapping is kept immutable and dropped before the
+    // file is changed. The linker owns the output, so no other writer can
+    // concurrently resize it.
+    let image = unsafe { memmap2::MmapOptions::new().map(&file) }
+        .with_context(|| format!("cannot map {} to build .gdb_index", output.display()))?;
+    let Some(index) = build_gdb_index(diagnostics, &image)? else {
+        return Ok(());
+    };
+    let tail = debug_split::add_section_tail(
+        &image,
+        &[
+            b".debug_gnu_pubnames",
+            b".debug_gnu_pubtypes",
+            b".gdb_index",
+        ],
+        b".gdb_index",
+        &index,
+    )?;
+    drop(image);
+
+    file.seek(SeekFrom::Start(tail.at))
+        .context("cannot seek to the ELF metadata tail")?;
+    file.write_all(&tail.bytes)
+        .with_context(|| format!("cannot write .gdb_index to {}", output.display()))?;
+    let length = tail
+        .at
+        .checked_add(
+            u64::try_from(tail.bytes.len()).context("rewritten ELF tail size exceeds u64")?,
+        )
+        .context("rewritten ELF size overflows u64")?;
+    file.set_len(length)
+        .with_context(|| format!("cannot resize {} after .gdb_index", output.display()))?;
+    for (offset, bytes) in [
+        (40, tail.section_headers.to_le_bytes().to_vec()),
+        (60, tail.section_count.to_le_bytes().to_vec()),
+        (62, tail.section_names.to_le_bytes().to_vec()),
+    ] {
+        file.seek(SeekFrom::Start(offset))
+            .context("cannot seek to an ELF header field")?;
+        file.write_all(&bytes)
+            .with_context(|| format!("cannot update the ELF header in {}", output.display()))?;
+    }
+    Ok(())
+}
+
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -41,6 +99,9 @@ pub fn post_process_debug(
     separate_debug_file: Option<&std::path::Path>,
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<()> {
+    if add_gdb_index && separate_debug_file.is_none() {
+        return add_gdb_index_in_place(diagnostics, output);
+    }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;

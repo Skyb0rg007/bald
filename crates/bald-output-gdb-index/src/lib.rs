@@ -17,6 +17,7 @@
 //! table in it.
 
 use anyhow::{Context, Result, bail};
+use rayon::prelude::*;
 
 /// Everything the builder reads out of the image.
 #[derive(Default)]
@@ -815,8 +816,12 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     if sections.info.is_empty() {
         return Ok(None);
     }
-    let info_units = units(sections.info, false)?;
-    let type_units = units(sections.types, true)?;
+    let (info_units, type_units) = rayon::join(
+        || units(sections.info, false),
+        || units(sections.types, true),
+    );
+    let info_units = info_units?;
+    let type_units = type_units?;
 
     // Compilation units first, then type units: a CU vector's index counts
     // them in that order.
@@ -833,37 +838,51 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         tus.push((unit, true));
     }
 
-    // The address area, one entry per range, naming the unit that owns it.
-    let mut addresses: Vec<(u64, u64, u32)> = Vec::new();
-    for (i, unit) in cus.iter().enumerate() {
-        let mut ranges = unit_ranges(sections, sections.info, unit)?;
-        // Drop the tombstones. A range that named a section the link
-        // discarded comes out relocated to zero (GNU's convention) or to all
-        // ones (LLVM's), and neither describes code: an image with a
-        // compilation unit that really began at address zero would have no
-        // room for its own ELF header. gdb applies the same rule when it
-        // reads DWARF directly.
-        ranges.retain(|&(low, high)| {
-            low != 0 && low != u64::MAX && low != u64::MAX - 1 && high > low
-        });
-        // Coalesce what the layout made contiguous. A -O0 C++ unit brings one
-        // range per COMDAT section it defines — hundreds of them — and they
-        // come out of the link adjacent, so the merged table is a twentieth
-        // of the size and describes exactly the same addresses. gdb's own
-        // index writer does the same.
-        ranges.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
-        for (low, high) in ranges {
-            match merged.last_mut() {
-                Some(last) if low <= last.1 => last.1 = last.1.max(high),
-                _ => merged.push((low, high)),
-            }
-        }
-        let cu = u32::try_from(i).context(".gdb_index compilation-unit index exceeds u32")?;
-        for (low, high) in merged {
-            addresses.push((low, high, cu));
-        }
-    }
+    // Unit range decoding and pubname decoding are independent. Range work is
+    // parallel per compilation unit; indexed collect and the final flatten
+    // preserve the exact CU order used by the serialized table.
+    let (address_batches, pubs) = rayon::join(
+        || {
+            cus.par_iter()
+                .enumerate()
+                .map(|(i, unit)| -> Result<Vec<(u64, u64, u32)>> {
+                    let mut ranges = unit_ranges(sections, sections.info, unit)?;
+                    // Drop tombstones. A range naming a discarded section is
+                    // relocated to zero (GNU) or all ones (LLVM).
+                    ranges.retain(|&(low, high)| {
+                        low != 0 && low != u64::MAX && low != u64::MAX - 1 && high > low
+                    });
+                    // Coalesce ranges which layout made contiguous. A -O0 C++
+                    // unit can otherwise contribute hundreds of entries.
+                    ranges.sort_unstable();
+                    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+                    for (low, high) in ranges {
+                        match merged.last_mut() {
+                            Some(last) if low <= last.1 => last.1 = last.1.max(high),
+                            _ => merged.push((low, high)),
+                        }
+                    }
+                    let cu = u32::try_from(i)
+                        .context(".gdb_index compilation-unit index exceeds u32")?;
+                    Ok(merged
+                        .into_iter()
+                        .map(|(low, high)| (low, high, cu))
+                        .collect())
+                })
+                .collect::<Result<Vec<_>>>()
+        },
+        || -> Result<Vec<Pub<'_>>> {
+            let (pubnames, pubtypes) = rayon::join(
+                || read_pubs(sections.pubnames),
+                || read_pubs(sections.pubtypes),
+            );
+            let mut pubs = pubnames?;
+            pubs.extend(pubtypes?);
+            Ok(pubs)
+        },
+    );
+    let addresses: Vec<(u64, u64, u32)> = address_batches?.into_iter().flatten().collect();
+    let pubs = pubs?;
 
     // The symbol table. A name can come from several units, and each
     // occurrence contributes one CU vector entry.
@@ -894,8 +913,6 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         .collect::<Result<_>>()?;
     let mut symbols: Vec<(&[u8], Vec<u32>)> = Vec::new();
     let mut by_name: rustc_hash::FxHashMap<&[u8], usize> = Default::default();
-    let mut pubs = read_pubs(sections.pubnames)?;
-    pubs.extend(read_pubs(sections.pubtypes)?);
     for entry in &pubs {
         let Some(&cu) = unit_index
             .get(&entry.unit_offset)
