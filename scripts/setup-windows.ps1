@@ -6,6 +6,8 @@
 [CmdletBinding()]
 param(
     [string]$ToolRoot = 'C:\bald-tools',
+    [string]$GitUserName = '',
+    [string]$GitUserEmail = '',
     [switch]$InitializeAzureNvme,
     [switch]$GrantLargePagePrivilege,
     [switch]$ResetBaseline,
@@ -311,6 +313,15 @@ function Initialize-AzureBenchmarkVolume {
 Write-Step 'checking the Visual Studio image'
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
     throw 'git.exe is unavailable; use the Visual Studio 2022 Community Azure image'
+}
+if ([bool]$GitUserName -xor [bool]$GitUserEmail) {
+    throw '-GitUserName and -GitUserEmail must be supplied together'
+}
+if ($GitUserName) {
+    Invoke-Native -File git.exe -Arguments @(
+        '-C', $repoRoot, 'config', 'user.name', $GitUserName)
+    Invoke-Native -File git.exe -Arguments @(
+        '-C', $repoRoot, 'config', 'user.email', $GitUserEmail)
 }
 $envScript = Join-Path $repoRoot 'scripts\windows-env.ps1'
 
@@ -641,5 +652,9 @@ if ($LASTEXITCODE -ne 0) { $gitName = $null }
 $gitEmail = & git.exe -C $repoRoot config --get user.email 2>$null
 if ($LASTEXITCODE -ne 0) { $gitEmail = $null }
 if (-not $gitName -or -not $gitEmail) {
-    Write-Warning 'configure Git user.name/user.email before the first commit'
+    Write-Warning 'configure Git identity or rerun with -GitUserName and -GitUserEmail before the first commit'
+}
+$originUrl = & git.exe -C $repoRoot remote get-url origin 2>$null
+if ($LASTEXITCODE -eq 0 -and $originUrl -match '^https://') {
+    Write-Host 'The first push may open Git Credential Manager for interactive GitHub sign-in.'
 }

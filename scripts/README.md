@@ -64,6 +64,11 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\setup-windows.ps1 -InitializeAzureNvme
 ```
 
+Add `-GitUserName 'Your Name' -GitUserEmail 'you@example.com'` if the disposable
+VM has no Git identity yet. Authentication remains interactive: with the HTTPS
+clone above, the first push may open Git Credential Manager for GitHub sign-in.
+The setup never accepts or stores an access token.
+
 The NVMe switch is deliberately explicit. It stripes and formats only unused
 physical devices whose Azure model name contains `NVMe Direct Disk`, labels
 the volume `BALD_BENCH`, and records its directory in `BALD_BENCH_ROOT`.
