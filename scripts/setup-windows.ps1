@@ -7,6 +7,7 @@
 param(
     [string]$ToolRoot = 'C:\bald-tools',
     [switch]$InitializeAzureNvme,
+    [switch]$ResetBaseline,
     [switch]$SkipBuild,
     [switch]$SkipTests,
     [switch]$SkipPowerPlan
@@ -326,6 +327,12 @@ if ($volume) {
 $env:BALD_BENCH_ROOT = $benchRoot
 Write-Host "generated benchmark data will use $benchRoot"
 
+# Reports and preserved executables must not live on Azure's ephemeral NVMe.
+$resultRoot = Join-Path $env:USERPROFILE 'bald-results'
+[void](New-Item -ItemType Directory -Force -Path $resultRoot)
+[Environment]::SetEnvironmentVariable('BALD_BENCH_RESULTS', $resultRoot, 'User')
+$env:BALD_BENCH_RESULTS = $resultRoot
+
 if (-not $SkipPowerPlan) {
     Write-Step 'selecting the Windows high-performance power plan'
     & powercfg.exe /setactive SCHEME_MIN
@@ -344,6 +351,52 @@ try {
         Write-Step 'building release Bald'
         Invoke-Native -File (Join-Path $cargoBin 'cargo.exe') `
             -Arguments @('build', '--release', '--locked', '-p', 'bald')
+
+        $releaseBald = Join-Path $repoRoot 'target\release\bald.exe'
+        $configuredBaseline = [Environment]::GetEnvironmentVariable(
+            'BALD_BASELINE', 'User')
+        if ($ResetBaseline -or -not $configuredBaseline -or
+            -not (Test-Path -LiteralPath $configuredBaseline -PathType Leaf)) {
+            Write-Step 'preserving the pre-edit Bald benchmark baseline'
+            $commit = (& git.exe -C $repoRoot rev-parse HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') {
+                throw 'could not identify the baseline Git commit'
+            }
+            $dirty = @(& git.exe -C $repoRoot status --porcelain --untracked-files=no)
+            if ($LASTEXITCODE -ne 0) {
+                throw 'could not inspect the baseline worktree'
+            }
+            if ($dirty.Count -ne 0) {
+                throw 'refusing to create a baseline from a modified worktree; commit or stash tracked changes first'
+            }
+            $baselineRoot = Join-Path $ToolRoot 'baselines'
+            [void](New-Item -ItemType Directory -Force -Path $baselineRoot)
+            $baseline = Join-Path $baselineRoot "bald-$($commit.Substring(0, 12)).exe"
+            if (-not (Test-Path -LiteralPath $baseline -PathType Leaf)) {
+                Copy-Item -LiteralPath $releaseBald -Destination $baseline
+            }
+            $metadata = [ordered]@{
+                schema = 1
+                commit = $commit
+                executable = $baseline
+                sha256 = (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
+                rust_toolchain = $rustToolchain
+                profile = 'release'
+                pgo = $false
+                created_utc = [DateTime]::UtcNow.ToString('o')
+            }
+            $metadata | ConvertTo-Json | Set-Content -LiteralPath "$baseline.json" `
+                -Encoding UTF8
+            [Environment]::SetEnvironmentVariable('BALD_BASELINE', $baseline, 'User')
+            [Environment]::SetEnvironmentVariable('BALD_BASELINE_COMMIT', $commit, 'User')
+            $env:BALD_BASELINE = $baseline
+            $env:BALD_BASELINE_COMMIT = $commit
+        } else {
+            $env:BALD_BASELINE = [IO.Path]::GetFullPath($configuredBaseline)
+            $env:BALD_BASELINE_COMMIT = [Environment]::GetEnvironmentVariable(
+                'BALD_BASELINE_COMMIT', 'User')
+            Write-Host "keeping existing benchmark baseline $env:BALD_BASELINE"
+        }
     }
 
     if (-not $SkipTests) {
@@ -392,6 +445,10 @@ Write-Host "CPU: $cores physical cores, $logical logical processors"
 Write-Host "repository: $repoRoot"
 Write-Host "tools:      $ToolRoot"
 Write-Host "bench data: $benchRoot (temporary; keep source and results in Git)"
+Write-Host "results:    $resultRoot (persistent OS disk)"
+if ($env:BALD_BASELINE) {
+    Write-Host "baseline:   $env:BALD_BASELINE"
+}
 Write-Host "`nFor each new PowerShell session:"
 Write-Host "  cd '$repoRoot'"
 Write-Host '  . .\scripts\windows-env.ps1'
