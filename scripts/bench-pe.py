@@ -59,6 +59,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--debug-info", action="store_true")
     p.add_argument("--rad-large-pages", action="store_true")
     p.add_argument("--allow-busy-host", action="store_true")
+    p.add_argument("--bald-only", action="store_true")
     p.add_argument("--skip-rad", action="store_true")
     p.add_argument("--skip-lld", action="store_true")
     p.add_argument("--skip-msvc", action="store_true")
@@ -567,21 +568,29 @@ def main() -> int:
     repo = Path(__file__).resolve().parent.parent
     candidate = resolve_file(args.candidate, "candidate Bald")
     baseline = resolve_file(args.baseline, "baseline Bald") if args.baseline else None
-    main_bald = resolve_file(args.main, "origin/main Bald") if args.main else None
+    main_bald = (
+        resolve_file(args.main, "origin/main Bald")
+        if args.main and not args.bald_only
+        else None
+    )
     clang = resolve_tool("clang.exe")
     kernel32 = find_kernel32(args.kernel32)
 
     arms = [Arm("bald-candidate", candidate, "bald")]
     if baseline is not None:
         arms.append(Arm("bald-baseline", baseline, "bald"))
-    if main_bald is not None:
-        arms.append(Arm("bald-main", main_bald, "bald"))
-    if not args.skip_rad:
-        arms.append(Arm("rad-link", resolve_tool("radlink.exe"), "rad"))
-    if not args.skip_lld:
-        arms.append(Arm("lld-link", resolve_tool("lld-link.exe"), "lld"))
-    if not args.skip_msvc:
-        arms.append(Arm("ms-link", resolve_tool("link.exe"), "msvc"))
+    if args.bald_only:
+        if baseline is None:
+            raise RuntimeError("--bald-only requires a baseline Bald executable")
+    else:
+        if main_bald is not None:
+            arms.append(Arm("bald-main", main_bald, "bald"))
+        if not args.skip_rad:
+            arms.append(Arm("rad-link", resolve_tool("radlink.exe"), "rad"))
+        if not args.skip_lld:
+            arms.append(Arm("lld-link", resolve_tool("lld-link.exe"), "lld"))
+        if not args.skip_msvc:
+            arms.append(Arm("ms-link", resolve_tool("link.exe"), "msvc"))
     if len(arms) < 2:
         raise RuntimeError("at least two benchmark arms are required")
 

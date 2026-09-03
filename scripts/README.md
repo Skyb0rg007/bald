@@ -100,7 +100,12 @@ all three native reference linkers:
 cargo build --release --locked -p bald
 .\scripts\bench-pe.ps1 -Objects 2000 -Runs 200
 .\scripts\bench-pe.ps1 -Objects 2000 -Runs 200 -DebugInfo
+.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200 -BaldOnly
 ```
+
+The last form is the fast iteration loop: it spends all samples on the
+candidate versus the preserved pre-edit baseline. The multi-linker runs are
+the wider competitive check before and after a batch of changes.
 
 The harness uses fresh output with Bald's cache disabled, executes every image,
 balances arm order by cyclic and reverse rotations, and reports paired

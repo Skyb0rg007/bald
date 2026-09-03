@@ -22,6 +22,7 @@ param(
     [switch]$DebugInfo,
     [switch]$RadLargePages,
     [switch]$AllowBusyHost,
+    [switch]$BaldOnly,
     [switch]$SkipRad,
     [switch]$SkipLld,
     [switch]$SkipMsvc
@@ -56,6 +57,7 @@ foreach ($pair in @(
     @('--debug-info', $DebugInfo),
     @('--rad-large-pages', $RadLargePages),
     @('--allow-busy-host', $AllowBusyHost),
+    @('--bald-only', $BaldOnly),
     @('--skip-rad', $SkipRad),
     @('--skip-lld', $SkipLld),
     @('--skip-msvc', $SkipMsvc)
