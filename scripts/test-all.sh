@@ -28,6 +28,7 @@ uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo
 
 echo "== benchmark and routing harness checks =="
+uv run --managed-python --script scripts/test-bench-pe.py || exit 1
 uv run --managed-python --script scripts/test-bench-rwargs.py || exit 1
 uv run --managed-python --script scripts/test-bench-captured-apps.py || exit 1
 uv run --managed-python --script scripts/test-bench-exec.py || exit 1

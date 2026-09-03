@@ -6,12 +6,78 @@ use bald_coff::{
     CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL, align_of_characteristics,
 };
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_write_plan::{
     OutSec, Placement, TraditionalImportPlan, canonical, comdat_info, is_droppable, select_comdats,
 };
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
+
+const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
+const PARALLEL_COMDAT_MIN_SECTIONS: usize = 32 * 1024;
+const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
+const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
+const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
+
+type Contribution = (InputSectionRef, OutputSectionId, u64);
+
+fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
+    if contributions.len() < 2 {
+        return;
+    }
+    // One variability pass is cheaper than counting every invariant high byte
+    // in the section-name and output-section keys.
+    let first = contributions[0];
+    let mut output_diff = 0u32;
+    let mut key_diff = 0u64;
+    for &(_, output, key) in &contributions[1..] {
+        output_diff |= output.get() ^ first.1.get();
+        key_diff |= key ^ first.2;
+    }
+    let mut scratch = vec![contributions[0]; contributions.len()];
+    for shift in (0..64).step_by(8) {
+        if (key_diff >> shift) as u8 == 0 {
+            continue;
+        }
+        radix_pass(contributions, &mut scratch, |contribution| {
+            (contribution.2 >> shift) as u8
+        });
+        std::mem::swap(contributions, &mut scratch);
+    }
+    for shift in (0..32).step_by(8) {
+        if (output_diff >> shift) as u8 == 0 {
+            continue;
+        }
+        radix_pass(contributions, &mut scratch, |contribution| {
+            (contribution.1.get() >> shift) as u8
+        });
+        std::mem::swap(contributions, &mut scratch);
+    }
+}
+
+fn radix_pass(
+    source: &[Contribution],
+    destination: &mut [Contribution],
+    byte: impl Fn(&Contribution) -> u8,
+) {
+    let mut positions = [0usize; 256];
+    for contribution in source {
+        let bucket = byte(contribution);
+        positions[usize::from(bucket)] += 1;
+    }
+    let mut next = 0;
+    for position in &mut positions {
+        let count = *position;
+        *position = next;
+        next += count;
+    }
+    for &contribution in source {
+        let bucket = usize::from(byte(&contribution));
+        destination[positions[bucket]] = contribution;
+        positions[bucket] += 1;
+    }
+}
 
 pub struct SectionPlan<'a> {
     pub outsecs: Vec<OutSec>,
@@ -30,14 +96,21 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
     // placements[obj][sec] = where input section landed.
     let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(objects.len());
-    let comdat_info: Vec<_> = objects.iter().map(comdat_info).collect::<Result<_>>()?;
+    let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
+    let comdat_info: Vec<_> =
+        if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1 {
+            let classified: Vec<Result<_>> = objects.par_iter().map(comdat_info).collect();
+            classified.into_iter().collect::<Result<_>>()?
+        } else {
+            objects.iter().map(comdat_info).collect::<Result<_>>()?
+        };
     let comdat_kept = select_comdats(objects, &comdat_info)?;
     let mut contributions = Vec::new(); // (input section, output section)
 
     for (oi, o) in objects.iter().enumerate() {
         let mut pl = vec![Placement::default(); o.sections.len()];
         for (si, sh) in o.sections.iter().enumerate() {
-            if is_droppable(o, sh) || !comdat_kept[oi][si] {
+            if is_droppable(o, si) || !comdat_kept[oi][si] {
                 pl[si].dropped = true;
                 continue;
             }
@@ -45,7 +118,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             // of output sections, so this is almost always a lookup. Borrow the
             // canonical name to probe the map; only allocate an owned key on the
             // first occurrence of each output section.
-            let cn = canonical(o.section_name(sh));
+            let cn = canonical(o.section_name_at(si));
             let idx = match out_index.get(cn) {
                 Some(&idx) => idx,
                 None => {
@@ -77,7 +150,11 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 off: 0,
                 dropped: false,
             };
-            contributions.push((InputSectionRef::from_indices_unchecked(oi, si), idx));
+            contributions.push((
+                InputSectionRef::from_indices_unchecked(oi, si),
+                idx,
+                u64::from_be_bytes(sh.name),
+            ));
         }
         placements.push(pl);
     }
@@ -95,7 +172,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     let mut tail_group: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
     for (oi, object) in objects.iter().enumerate() {
         for (si, section) in object.sections.iter().enumerate() {
-            if object.section_name(section) != b".idata$2" || section.size_of_raw_data == 0 {
+            if object.section_name_at(si) != b".idata$2" || section.size_of_raw_data == 0 {
                 continue;
             }
             let group = object
@@ -129,8 +206,8 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
             continue;
         }
         let mut group = None;
-        for (section_index, section) in object.sections.iter().enumerate() {
-            if object.section_name(section) != b".idata$7" {
+        for (section_index, _) in object.sections.iter().enumerate() {
+            if object.section_name_at(section_index) != b".idata$7" {
                 continue;
             }
             for relocation in object.relocs(section_index) {
@@ -161,28 +238,57 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     // A `$` suffix controls contribution order even when the objects arrived
     // in the opposite command-line order. Use a stable sort so every block of
     // identical full section names remains contiguous while retaining input
-    // order within that block, except for the GNU import groups above.
-    contributions.sort_by(|&(a_input, a_out), &(b_input, b_out)| {
-        let a_object = a_input.object().index();
-        let a_section = a_input.section().index();
-        let b_object = b_input.object().index();
-        let b_section = b_input.section().index();
-        let a_name = objects[a_object].section_name(&objects[a_object].sections[a_section]);
-        let b_name = objects[b_object].section_name(&objects[b_object].sections[b_section]);
-        a_out
-            .cmp(&b_out)
-            .then_with(|| a_name.cmp(b_name))
-            .then_with(|| {
-                if a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5") {
-                    import_group[a_object]
-                        .cmp(&import_group[b_object])
-                        .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-    });
-    for (input, out) in contributions {
+    // order within that block, except for the GNU import groups above. Parallel
+    // sorting only pays off for large contribution sets.
+    let compare =
+        |&(a_input, a_out, a_key): &(InputSectionRef, OutputSectionId, u64),
+         &(b_input, b_out, b_key): &(InputSectionRef, OutputSectionId, u64)| {
+            let a_object = a_input.object().index();
+            let b_object = b_input.object().index();
+            let out_order = a_out.cmp(&b_out);
+            if out_order != std::cmp::Ordering::Equal {
+                return out_order;
+            }
+            let (name_order, grouped_import) = if (a_key >> 56) as u8 != b'/'
+                && (b_key >> 56) as u8 != b'/'
+            {
+                (
+                    a_key.cmp(&b_key),
+                    a_key == b_key && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY),
+                )
+            } else {
+                let a_section = a_input.section().index();
+                let b_section = b_input.section().index();
+                let a_name = objects[a_object].section_name_at(a_section);
+                let b_name = objects[b_object].section_name_at(b_section);
+                (
+                    a_name.cmp(b_name),
+                    a_name == b_name && matches!(a_name, b".idata$2" | b".idata$4" | b".idata$5"),
+                )
+            };
+            if name_order != std::cmp::Ordering::Equal || !grouped_import {
+                return name_order;
+            }
+            import_group[a_object]
+                .cmp(&import_group[b_object])
+                .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
+        };
+    let fixed_width_order = contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS
+        && contributions.iter().all(|&(_, _, key)| {
+            (key >> 56) as u8 != b'/' && !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY)
+        });
+    if fixed_width_order {
+        // Numeric order of the big-endian name key is bytewise COFF name
+        // order. A stable LSD radix sort retains input order for equal names
+        // and avoids repeatedly invoking the comparison closure on the large
+        // fixed-width contribution sets emitted by C++ and debug builds.
+        stable_radix_sort(&mut contributions);
+    } else if contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS {
+        contributions.par_sort_by(compare);
+    } else {
+        contributions.sort_by(compare);
+    }
+    for (input, out, _) in contributions {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
@@ -218,7 +324,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                 if placement.dropped || placement.out != idata_out {
                     continue;
                 }
-                let name = object.section_name(section);
+                let name = object.section_name_at(si);
                 let size = section.size_of_raw_data as u64;
                 if name == b".idata$2" && size > 0 {
                     if !size.is_multiple_of(20) {
@@ -248,12 +354,12 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         if let Some(dir_start) = dir_start {
             if null_start.is_none() {
                 for (oi, object) in objects.iter().enumerate() {
-                    for (si, section) in object.sections.iter().enumerate() {
+                    for (si, _) in object.sections.iter().enumerate() {
                         let placement = &mut placements[oi][si];
                         if !placement.dropped
                             && placement.out == idata_out
                             && placement.off >= descriptors_end
-                            && object.section_name(section) != b".idata$2"
+                            && object.section_name_at(si) != b".idata$2"
                         {
                             placement.off = placement
                                 .off
@@ -281,7 +387,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
                     let size = section.size_of_raw_data as u64;
                     if !placement.dropped
                         && placement.out == idata_out
-                        && object.section_name(section) == b".idata$5"
+                        && object.section_name_at(si) == b".idata$5"
                         && size > 0
                     {
                         iat_start =
@@ -314,4 +420,42 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         placements,
         traditional_import,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radix_order_matches_stable_comparison_sort() {
+        let keys = [
+            0,
+            1,
+            0x100,
+            0x1_0000,
+            0x1_0000_0000,
+            u64::from_be_bytes(*b".debug$S"),
+            u64::from_be_bytes(*b".text\0\0\0"),
+            u64::MAX,
+        ];
+        let outputs = [0, 1, 255, 256, 65_535];
+        let mut actual = Vec::new();
+        for original in (0..3).rev() {
+            for &key in keys.iter().rev() {
+                for &output in outputs.iter().rev() {
+                    actual.push((
+                        InputSectionRef::from_indices_unchecked(original, actual.len()),
+                        OutputSectionId::from_u32(output),
+                        key,
+                    ));
+                }
+            }
+        }
+        let mut expected = actual.clone();
+        expected.sort_by_key(|&(_, output, key)| (output, key));
+
+        stable_radix_sort(&mut actual);
+
+        assert_eq!(actual, expected);
+    }
 }

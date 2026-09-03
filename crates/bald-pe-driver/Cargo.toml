@@ -12,9 +12,12 @@ bald-args-pe = { path = "../bald-args-pe" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-input-format = { path = "../bald-input-format" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-storage = { path = "../bald-input-storage" }
 bald-pe-definition = { path = "../bald-pe-definition" }
 bald-pe-implib = { path = "../bald-pe-implib" }
 bald-pe-write-link = { path = "../bald-pe-write-link" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-output-io = { path = "../bald-output-io" }
+rayon.workspace = true
 rustc-hash.workspace = true

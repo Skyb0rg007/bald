@@ -12,3 +12,4 @@ bald-output-field = { path = "../bald-output-field" }
 bald-coff = { path = "../bald-coff" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+rayon.workspace = true

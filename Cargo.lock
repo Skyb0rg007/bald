@@ -240,6 +240,7 @@ dependencies = [
  "bald-error",
  "bald-id",
  "bytemuck",
+ "memchr",
 ]
 
 [[package]]
@@ -2614,11 +2615,14 @@ dependencies = [
  "bald-coff-archive",
  "bald-error",
  "bald-input-format",
+ "bald-input-load",
+ "bald-input-storage",
  "bald-output-io",
  "bald-pe-definition",
  "bald-pe-implib",
  "bald-pe-write-link",
  "bald-pe-write-plan",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2656,6 +2660,7 @@ name = "bald-pe-pdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2670,6 +2675,7 @@ dependencies = [
  "bald-output-field",
  "bald-pe-pdb",
  "bald-pe-write-plan",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2692,6 +2698,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
+ "bald-parallel-write",
  "bald-pe-export",
  "bald-pe-import",
  "bald-pe-pdb",
@@ -2701,6 +2708,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2714,7 +2722,9 @@ dependencies = [
  "bald-error",
  "bald-pe-import",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
+ "twox-hash",
 ]
 
 [[package]]
@@ -2755,6 +2765,7 @@ dependencies = [
  "bald-coff",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
 ]
 

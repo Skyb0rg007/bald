@@ -34,7 +34,7 @@ pub struct ShortImport {
 
 pub enum Member<'a> {
     Coff(&'a [u8]),
-    Import(ShortImport),
+    Import(&'a [u8]),
     Meta,
 }
 
@@ -84,7 +84,11 @@ impl<'a> Archive<'a> {
             } else if FixedRecord::<4>::at(body, 0)
                 .is_some_and(|prefix| prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff)
             {
-                Member::Import(parse_short_import(body)?)
+                // Validate every member eagerly, but retain the borrowed
+                // record and allocate its strings only if archive extraction
+                // actually selects it.
+                parse_short_import_ref(body)?;
+                Member::Import(body)
             } else {
                 Member::Coff(body)
             };
@@ -135,6 +139,29 @@ fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Re
 
 #[doc(hidden)]
 pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
+    let import = parse_short_import_ref(body)?;
+    Ok(ShortImport {
+        machine: import.machine,
+        dll: import.dll.to_string(),
+        name: import.name.to_string(),
+        import_name: import.import_name.to_string(),
+        import_type: import.import_type,
+        name_type: import.name_type,
+        ordinal_or_hint: import.ordinal_or_hint,
+    })
+}
+
+struct ShortImportRef<'a> {
+    machine: u16,
+    dll: &'a str,
+    name: &'a str,
+    import_name: &'a str,
+    import_type: u16,
+    name_type: u16,
+    ordinal_or_hint: u16,
+}
+
+fn parse_short_import_ref(body: &[u8]) -> Result<ShortImportRef<'_>> {
     let header = FixedRecord::<20>::at(body, 0).context("short import member too small")?;
     let machine = header.u16_le::<6>();
     if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
@@ -174,32 +201,26 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
     if name_bytes.is_empty() || dll_bytes.is_empty() {
         bail!("short import member has an empty symbol or DLL name");
     }
-    let name = std::str::from_utf8(name_bytes)
-        .context("short-import symbol name is not UTF-8")?
-        .to_string();
-    let dll = std::str::from_utf8(dll_bytes)
-        .context("short-import DLL name is not UTF-8")?
-        .to_string();
-    let stripped = name.strip_prefix(['?', '@', '_']).unwrap_or(name.as_str());
+    let name = std::str::from_utf8(name_bytes).context("short-import symbol name is not UTF-8")?;
+    let dll = std::str::from_utf8(dll_bytes).context("short-import DLL name is not UTF-8")?;
+    let stripped = name.strip_prefix(['?', '@', '_']).unwrap_or(name);
     let import_name = match name_type {
-        IMPORT_NAME_ORDINAL => String::new(),
-        IMPORT_NAME_NAME => name.clone(),
-        IMPORT_NAME_NOPREFIX => stripped.to_string(),
-        IMPORT_NAME_UNDECORATE => stripped.split('@').next().unwrap_or("").to_string(),
+        IMPORT_NAME_ORDINAL => "",
+        IMPORT_NAME_NAME => name,
+        IMPORT_NAME_NOPREFIX => stripped,
+        IMPORT_NAME_UNDECORATE => stripped.split('@').next().unwrap_or(""),
         IMPORT_NAME_EXPORTAS => {
             let export = it
                 .next()
                 .context("short IMPORT_NAME_EXPORTAS member has no export-name string")?;
-            std::str::from_utf8(export)
-                .context("short-import export name is not UTF-8")?
-                .to_string()
+            std::str::from_utf8(export).context("short-import export name is not UTF-8")?
         }
         _ => unreachable!(),
     };
     if name_type != IMPORT_NAME_ORDINAL && import_name.is_empty() {
         bail!("short import member has an empty derived import name");
     }
-    Ok(ShortImport {
+    Ok(ShortImportRef {
         machine,
         dll,
         name,

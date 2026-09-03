@@ -6,7 +6,9 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
+rayon.workspace = true
 rustc-hash.workspace = true
+twox-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-import = { path = "../bald-pe-import" }

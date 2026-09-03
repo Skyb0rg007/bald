@@ -16,6 +16,8 @@ are the catalog.
 | Task | Command | Purpose |
 | --- | --- | --- |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
+| Prepare a Windows host | `scripts/setup-windows.ps1` | Install pinned PE development tools, RAD Linker, Rust/Python toolchains, and optionally prepare Azure temporary NVMe. |
+| Compare native PE linkers | `scripts/bench-pe.ps1` | Run an order-balanced Windows comparison of candidate/baseline Bald, RAD, LLD, and MSVC link. |
 | Build the release linker | `scripts/build-pgo.sh` | Build with the committed, host/source/toolchain-keyed PGO profile when that host has one. Linux retains the legacy unsuffixed profile; other hosts use target-suffixed profiles. |
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
@@ -49,10 +51,90 @@ and be added to the table above only if they are a human-facing entry point.
 Use `printf '%s\n' scripts/* | sed 's#scripts/##' | sort` for the exhaustive
 machine-readable list.
 
+## Native Windows bootstrap
+
+Start with the **Visual Studio 2022 Community on Windows Server 2025** Azure
+image. Clone the optimization branch onto the persistent OS disk, then run the
+setup from an elevated PowerShell session:
+
+```powershell
+git clone --branch rad-linker-optimizations https://github.com/kevinheavey/bald.git C:\src\bald
+cd C:\src\bald
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\setup-windows.ps1 -InitializeAzureNvme
+```
+
+Add `-GitUserName 'Your Name' -GitUserEmail 'you@example.com'` if the disposable
+VM has no Git identity yet. Authentication remains interactive: with the HTTPS
+clone above, the first push may open Git Credential Manager for GitHub sign-in.
+The setup never accepts or stores an access token.
+
+For a disposable measurement VM, `-ExcludeBenchmarkFromDefender` excludes only
+the generated-data directory on the benchmark volume and records that choice
+in benchmark provenance. It requires elevation and is not the default because
+it changes host security policy; source, preserved binaries, and reports remain
+on `C:` and are not excluded. The benchmark's CPU-idle gate remains active.
+
+The NVMe switch is deliberately explicit. It stripes and formats only unused
+physical devices whose Azure model name contains `NVMe Direct Disk`, labels
+the volume `BALD_BENCH`, and records its directory in `BALD_BENCH_ROOT`.
+Everything there is temporary and can disappear after an eviction,
+deallocation, or host move. The repository stays on `C:`; commit and push
+results rather than storing them on the benchmark volume.
+
+The setup is idempotent and verifies pinned downloads by SHA-256. It installs
+native LLVM for MSVC-targeted development, LLVM-MinGW solely for the separate
+gnullvm runtime check, uv, Rust's MSVC and gnullvm toolchains, and the released
+RAD Linker. It then builds Bald, preserves that clean pre-edit executable as
+`BALD_BASELINE`, builds `origin/main` in a temporary Git worktree as
+`BALD_MAIN`, and runs the native PE checks. The generated workload and the
+disposable main build tree stay on the temporary benchmark volume, while JSON
+reports and immutable executables stay on the persistent OS disk. Reruns keep
+the references unless `-ResetBaseline` is given. `-SkipMainBuild`, `-SkipBuild`,
+`-SkipTests`, and `-SkipPowerPlan` are available for a partial rerun. In each
+later PowerShell session, import the native LLVM and MSVC environment with:
+
+```powershell
+cd C:\src\bald
+. .\scripts\windows-env.ps1
+```
+
+After rebuilding a candidate, compare it with the setup-time Bald baseline and
+all three native reference linkers:
+
+```powershell
+cargo build --release --locked -p bald
+.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200
+.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200 -DebugInfo
+.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200 -BaldOnly
+```
+
+The last form is the fast iteration loop: it spends all samples on the
+candidate versus the preserved pre-edit baseline. The multi-linker runs are
+the wider competitive check before and after a batch of changes.
+
+The harness uses fresh output with Bald's cache disabled, executes every image,
+balances arm order by cyclic and reverse rotations, and reports paired
+bootstrap 95% intervals. It records raw samples, the complete order schedule,
+tool and input hashes, Git state, CPU/power-plan details, and pre-run background
+CPU readings under `BALD_BENCH_RESULTS`. Synthetic COFF inputs are compiled in
+parallel once per native-Clang hash and reused from the temporary benchmark
+volume; outputs are still recreated on every timed link. A busy host fails the
+run unless `-AllowBusyHost` is explicitly supplied for a non-decisional
+diagnostic.
+
+`-RadLargePages` is deliberately separate. RAD recommends large pages only in
+a disposable VM because repeated use can fragment Windows memory and require a
+reboot; headline comparisons leave them disabled for every arm. To test that
+secondary mode, run setup elevated with `-GrantLargePagePrivilege`, sign out
+and back in (or restart the disposable VM), and then pass `-RadLargePages` to
+the benchmark. The privilege switch is idempotent but intentionally not part
+of the default setup because it changes local security policy.
+
 ## CI tiers
 
-Pull requests and pushes run deterministic validation on Linux, macOS, and
-Windows. Cross-architecture, musl, i386, and Windows gnullvm jobs install their
+Pull requests and pushes to `main` run deterministic validation on Linux,
+macOS, and Windows. Cross-architecture, musl, i386, and Windows gnullvm jobs install their
 toolchains explicitly and fail if one of their assigned tests skip-passes. The
 coverage-guided targets under `fuzz/` are compiled here, but not run.
 

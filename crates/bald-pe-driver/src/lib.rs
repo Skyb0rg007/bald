@@ -8,10 +8,16 @@ use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_format::is_module_definition_input;
+use bald_input_load::{InputContext, mmap_input};
+use bald_input_storage::{CompactArena, par_collect_ok};
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
 use bald_pe_write_link::link_with_pdb;
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
+use rayon::prelude::*;
+
+const COMPACT_INPUT_ARENA_MIN_FILES: usize = 64;
+const COMPACT_INPUT_ARENA_BLOCK: usize = 512 * 1024;
 
 /// Translate a COFF object's symbol table into the format-neutral state used
 /// by lazy archive extraction. A common symbol is a definition for this
@@ -64,7 +70,6 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     // the same fixpoint, so forced references can be transitive.
     symbols.undefined.extend(
         o.directive_values(b"include")
-            .into_iter()
             .filter(|name| !name.is_empty())
             .map(<[u8]>::to_vec),
     );
@@ -74,7 +79,6 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     // exports deliberately do not create a local undefined reference.
     symbols.undefined.extend(
         o.directive_values(b"export")
-            .into_iter()
             .filter_map(coff_local_export_target)
             .map(<[u8]>::to_vec),
     );
@@ -87,35 +91,25 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
 /// views, and restart against the enlarged stable byte store.
 fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
-    datas: &'a [Vec<u8>],
+    datas: &[&'a [u8]],
     entry: &str,
     explicit_exports: &[String],
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
-    // definer wins. And member bytes by (data index, offset).
+    // definer wins. Member vectors remain in file order, so selected offsets
+    // can be found without building another hash table for every member.
     let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
-    let mut ar_member: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
-    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), coff_archive::ShortImport> =
-        Default::default();
+    let mut archive_members: Vec<Vec<(u64, coff_archive::Member<'a>)>> =
+        (0..datas.len()).map(|_| Vec::new()).collect();
     for (i, d) in datas.iter().enumerate() {
         if coff_archive::is_archive(d) {
             let ar = coff_archive::Archive::parse(d)?;
-            for (name, off) in &ar.index {
-                ar_index.entry(name.clone()).or_insert((i, *off));
+            for (name, off) in ar.index {
+                ar_index.entry(name).or_insert((i, off));
             }
-            for (off, member) in ar.members {
-                match member {
-                    coff_archive::Member::Import(import) => {
-                        ar_import.insert((i, off), import);
-                    }
-                    coff_archive::Member::Coff(bytes) => {
-                        ar_member.insert((i, off), bytes);
-                    }
-                    coff_archive::Member::Meta => {}
-                }
-            }
+            archive_members[i] = ar.members;
         } else if coff::is_coff(d) {
             object_slots.push(i);
         } else {
@@ -126,13 +120,18 @@ fn extract_coff_inputs<'a>(
         }
     }
 
-    let mut objects: Vec<coff::CoffObject> = object_slots
-        .iter()
-        .map(|&i| {
-            coff::CoffObject::parse(paths[i].display().to_string(), &datas[i])
-                .map_err(bald_error::Error::into_anyhow)
-        })
-        .collect::<Result<_>>()?;
+    // Indexed parallel collection preserves command-line order, which keeps
+    // first-definition and section-layout semantics deterministic.
+    let mut objects: Vec<coff::CoffObject> = par_collect_ok(object_slots.par_iter().map(|&i| {
+        coff::CoffObject::parse(paths[i].display().to_string(), datas[i])
+            .map_err(bald_error::Error::into_anyhow)
+    }))?;
+    // Pure object links have no lazy members to discover. Avoid walking and
+    // copying every object's symbol names twice to construct archive liveness
+    // sets that cannot select anything.
+    if ar_index.is_empty() {
+        return Ok((objects, imports));
+    }
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
@@ -186,8 +185,12 @@ fn extract_coff_inputs<'a>(
                     undefined: Vec::new(),
                 });
             }
-            match ar_member.get(&loc) {
-                Some(&bytes) => {
+            let member = archive_members[loc.0]
+                .binary_search_by_key(&loc.1, |(offset, _)| *offset)
+                .ok()
+                .map(|index| &archive_members[loc.0][index].1);
+            match member {
+                Some(coff_archive::Member::Coff(bytes)) => {
                     let object = coff::CoffObject::parse(
                         format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
                         bytes,
@@ -197,26 +200,23 @@ fn extract_coff_inputs<'a>(
                     objects.push(object);
                     Ok(symbols)
                 }
-                None => match ar_import.get(&loc) {
-                    Some(import) => {
-                        // Import libraries participate in the same lazy,
-                        // ordered archive resolution as regular object
-                        // members. Recording every short-import member up
-                        // front made a later DLL win when two libraries
-                        // exported the same name, even though the first
-                        // archive's symbol index was selected.
-                        imports.push(import.clone());
-                        Ok(archive_extract::Symbols {
-                            defined: vec![reason.clone()],
-                            undefined: Vec::new(),
-                        })
-                    }
-                    None => anyhow::bail!(
-                        "{}: archive index names missing member at {:#x}",
-                        paths[loc.0].display(),
-                        loc.1
-                    ),
-                },
+                Some(coff_archive::Member::Import(bytes)) => {
+                    // Import libraries participate in the same lazy, ordered
+                    // archive resolution as regular object members. Recording
+                    // every short-import member up front made a later DLL win
+                    // when two libraries exported the same name, even though
+                    // the first archive's symbol index was selected.
+                    imports.push(coff_archive::parse_short_import(bytes)?);
+                    Ok(archive_extract::Symbols {
+                        defined: vec![reason.clone()],
+                        undefined: Vec::new(),
+                    })
+                }
+                Some(coff_archive::Member::Meta) | None => anyhow::bail!(
+                    "{}: archive index names missing member at {:#x}",
+                    paths[loc.0].display(),
+                    loc.1
+                ),
             }
         })?;
         if before != (objects.len(), imports.len()) {
@@ -336,11 +336,17 @@ fn pe_library_key(path: &std::path::Path) -> String {
 fn next_pe_default_library(
     objects: &[coff::CoffObject<'_>],
     paths: &[std::path::PathBuf],
+    datas: &[&[u8]],
     dirs: &[std::path::PathBuf],
     suppress_all: bool,
 ) -> Result<Option<(std::path::PathBuf, String)>> {
-    let loaded: rustc_hash::FxHashSet<String> =
-        paths.iter().map(|path| pe_library_key(path)).collect();
+    debug_assert_eq!(paths.len(), datas.len());
+    let loaded: rustc_hash::FxHashSet<String> = paths
+        .iter()
+        .zip(datas)
+        .filter(|(_, data)| coff_archive::is_archive(data))
+        .map(|(path, _)| pe_library_key(path))
+        .collect();
     let mut visited_names: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
     let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
     for object in objects {
@@ -399,11 +405,17 @@ pub struct LinkRequest<'view, 'arg> {
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
-pub fn link(request: LinkRequest<'_, '_>) -> bald_error::Result<()> {
-    link_inner(request).with_kind(ErrorKind::MalformedInput)
+pub fn link<'link>(
+    input_context: &InputContext<'link>,
+    request: LinkRequest<'_, '_>,
+) -> bald_error::Result<()> {
+    link_inner(input_context, request).with_kind(ErrorKind::MalformedInput)
 }
 
-fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
+fn link_inner<'link>(
+    input_context: &InputContext<'link>,
+    request: LinkRequest<'_, '_>,
+) -> Result<()> {
     let LinkRequest {
         inputs,
         lib_dirs,
@@ -462,11 +474,11 @@ fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
                     if module_definition.is_some() {
                         anyhow::bail!("a PE link accepts only one module-definition (.def) file");
                     }
-                    let data = std::fs::read(&path).with_context(|| {
+                    let data = mmap_input(input_context, &path).with_context(|| {
                         format!("cannot read module-definition file {}", path.display())
                     })?;
                     module_definition =
-                        Some(parse_module_definition(&path.display().to_string(), &data)?);
+                        Some(parse_module_definition(&path.display().to_string(), data)?);
                 } else {
                     paths.push(path);
                 }
@@ -493,22 +505,40 @@ fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
         }
     }
 
-    // Read every input. Object bytes are kept alive so the zero-copy
-    // CoffObject views can borrow them. Command-line objects are eager;
-    // archives contribute short-import records and lazily-extracted COFF
-    // members (a reachability fixpoint over the undefined-symbol set).
-    let mut datas: Vec<Vec<u8>> = paths
-        .iter()
-        .map(std::fs::read)
-        .collect::<std::io::Result<_>>()?;
+    // A worker's ordinary arena starts with a 2 MiB huge-page block. Parallel
+    // loading would fault one such block per worker even when each worker only
+    // stages a handful of tiny object files. Seed wide PE links with compact
+    // 512 KiB blocks instead; workers that genuinely need more fall back to
+    // the ordinary block path without changing object lifetimes.
+    let _compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
+        && rayon::current_num_threads() > 1)
+        .then(|| {
+            CompactArena::install_current_pool_with_block(
+                input_context.storage(),
+                COMPACT_INPUT_ARENA_BLOCK,
+            )
+        })
+        .flatten();
+
+    // Stage every input through the shared link-owned loader. It reads small
+    // files into per-worker arenas and maps large files, so these zero-copy
+    // CoffObject views remain valid for the whole link. Indexed collection
+    // retains command-line order while independent opens run in parallel.
+    let mut datas: Vec<&'link [u8]> =
+        par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
     let mut explicit_exports = pe_args.exports.clone();
     if let Some(definition) = &module_definition {
         explicit_exports.extend(definition.exports.iter().cloned());
     }
     let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &explicit_exports)?;
-        let Some((path, source)) =
-            next_pe_default_library(&objects, &paths, lib_dirs, pe_args.no_default_libraries)?
+        let Some((path, source)) = next_pe_default_library(
+            &objects,
+            &paths,
+            &datas,
+            lib_dirs,
+            pe_args.no_default_libraries,
+        )?
         else {
             break (objects, imports);
         };
@@ -517,7 +547,7 @@ fn link_inner(request: LinkRequest<'_, '_>) -> Result<()> {
         // directive-provided archive appended at the point it was requested.
         drop(objects);
         drop(imports);
-        let data = std::fs::read(&path).with_context(|| {
+        let data = mmap_input(input_context, &path).with_context(|| {
             format!(
                 "cannot read default library {} requested by {source}",
                 path.display()

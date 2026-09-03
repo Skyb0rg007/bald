@@ -13,10 +13,10 @@ use bald_coff::{
     CoffObject, IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_ASSOCIATIVE,
     IMAGE_COMDAT_SELECT_EXACT_MATCH, IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_NODUPLICATES,
     IMAGE_COMDAT_SELECT_SAME_SIZE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
-    IMAGE_SCN_LNK_COMDAT, IMAGE_SCN_LNK_INFO, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
-    IMAGE_SYM_CLASS_STATIC, SectionHeader,
+    IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
 };
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub const SUBSYSTEM_CONSOLE: u16 = 3;
@@ -29,6 +29,8 @@ pub const DEFAULT_SECT_ALIGN: u32 = 0x1000;
 pub const IMAGE_REL_BASED_ABSOLUTE: u16 = 0;
 pub const IMAGE_REL_BASED_HIGHLOW: u16 = 3;
 pub const IMAGE_REL_BASED_DIR64: u16 = 10;
+/// Empty local-symbol slot; validated PE image RVAs are at most `u32::MAX`.
+pub const NO_RVA: u64 = u64::MAX;
 
 pub fn validate_options<'a>(
     objects: &'a [CoffObject<'a>],
@@ -112,7 +114,9 @@ fn validate_id_capacities(objects: usize, input_sections: usize) -> Result<()> {
 
 #[cfg(test)]
 mod capacity_tests {
-    use super::validate_id_capacities;
+    use bald_pe_write_types::OutputSectionId;
+
+    use super::{Def, validate_id_capacities};
 
     #[test]
     fn compact_id_bounds_are_fallible() {
@@ -120,6 +124,19 @@ mod capacity_tests {
         let overflow = u32::MAX as usize + 1;
         assert!(validate_id_capacities(overflow, 0).is_err());
         assert!(validate_id_capacities(0, overflow).is_err());
+    }
+
+    #[test]
+    fn definition_sources_distinguish_inputs_from_synthetics() {
+        let out = OutputSectionId::from_u32(2);
+        let input = Def::from_input(10, out, 3, 4);
+        assert!(input.is_source(3, 4));
+        assert!(!input.is_source(3, 5));
+        assert_eq!(input.source_object(), Some(3));
+
+        let synthetic = Def::synthetic(10, out);
+        assert!(!synthetic.is_source(3, 4));
+        assert_eq!(synthetic.source_object(), None);
     }
 }
 
@@ -191,40 +208,134 @@ impl Default for PeOptions {
 
 /// Deterministic identity shared by the PE CodeView record and PDB stream 1.
 pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16] {
-    let mut a = 0xcbf2_9ce4_8422_2325u64;
-    let mut b = 0x8422_2325_cbf2_9ce4u64;
-    let mut mix = |bytes: &[u8]| {
-        for &byte in bytes {
-            a = (a ^ byte as u64).wrapping_mul(0x100_0000_01b3);
-            b = (b ^ (byte as u64).rotate_left(1)).wrapping_mul(0x9e37_79b1_85eb_ca87);
-        }
-        a ^= bytes.len() as u64;
-        b ^= (bytes.len() as u64).rotate_left(32);
-    };
-    for object in objects {
-        for section in &object.sections {
-            mix(object.section_name(section));
-            mix(object.section_data(section));
-        }
-        for symbol in &object.symbols {
-            mix(object.symbol_name(symbol));
-            mix(&symbol.value.to_le_bytes());
-            mix(&symbol.section_number.to_le_bytes());
-        }
+    // Objects dominate the work and are independent. Hashing each one's
+    // semantic content separately lets the linker use its worker pool without
+    // making the final identity depend on scheduling: `collect` retains input
+    // order and the small reduction below remains serial. This deliberately
+    // excludes the COFF timestamp, preserving reproducible-build behavior.
+    let object_digests: Vec<[u8; 16]> = objects.par_iter().map(coff_content_digest).collect();
+
+    let mut hash = GuidHash::new();
+    for digest in &object_digests {
+        hash.mix(digest);
     }
     for import in imports {
-        mix(&import.machine.to_le_bytes());
-        mix(import.dll.as_bytes());
-        mix(import.name.as_bytes());
-        mix(import.import_name.as_bytes());
-        mix(&import.import_type.to_le_bytes());
-        mix(&import.name_type.to_le_bytes());
-        mix(&import.ordinal_or_hint.to_le_bytes());
+        hash.mix(&import.machine.to_le_bytes());
+        hash.mix(import.dll.as_bytes());
+        hash.mix(import.name.as_bytes());
+        hash.mix(import.import_name.as_bytes());
+        hash.mix(&import.import_type.to_le_bytes());
+        hash.mix(&import.name_type.to_le_bytes());
+        hash.mix(&import.ordinal_or_hint.to_le_bytes());
     }
-    let mut guid = [0u8; 16];
-    guid[..8].copy_from_slice(&a.to_le_bytes());
-    guid[8..].copy_from_slice(&b.to_le_bytes());
-    guid
+    hash.finish()
+}
+
+fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
+    // Parsing has already established that every COFF object has a complete
+    // 20-byte file header. Hash its validated representation directly instead
+    // of revisiting every parsed section and symbol. Besides avoiding many
+    // tiny hash calls, this covers relocation records and section attributes
+    // that also affect the linked image. TimeDateStamp occupies bytes 4..8 and
+    // is the one intentionally excluded input to a reproducible debug ID.
+    let header_identity = u32::from_le_bytes(
+        object.data[..4]
+            .try_into()
+            .expect("a parsed COFF object has a complete file header"),
+    ) as u64;
+    twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[8..]).to_le_bytes()
+}
+
+struct GuidHash {
+    a: u64,
+    b: u64,
+}
+
+impl GuidHash {
+    fn new() -> Self {
+        Self {
+            a: 0xcbf2_9ce4_8422_2325,
+            b: 0x8422_2325_cbf2_9ce4,
+        }
+    }
+
+    fn mix(&mut self, bytes: &[u8]) {
+        const A_PRIME: u64 = 0x9e37_79b1_85eb_ca87;
+        const B_PRIME: u64 = 0xc2b2_ae3d_27d4_eb4f;
+        let Self { a, b } = self;
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes(chunk.try_into().expect("an exact chunk is eight bytes"));
+            *a = (*a ^ word).rotate_left(27).wrapping_mul(A_PRIME);
+            *b = (*b ^ word.swap_bytes())
+                .rotate_left(31)
+                .wrapping_mul(B_PRIME);
+        }
+        let mut tail = 0u64;
+        for (shift, &byte) in chunks.remainder().iter().enumerate() {
+            tail |= (byte as u64) << (shift * 8);
+        }
+        let len = bytes.len() as u64;
+        *a = (*a ^ tail ^ len.rotate_left(17)).wrapping_mul(A_PRIME);
+        *b = (*b ^ tail.swap_bytes() ^ len.rotate_left(41)).wrapping_mul(B_PRIME);
+    }
+
+    fn finish(self) -> [u8; 16] {
+        let mut guid = [0u8; 16];
+        guid[..8].copy_from_slice(&avalanche(self.a).to_le_bytes());
+        guid[8..].copy_from_slice(&avalanche(self.b).to_le_bytes());
+        guid
+    }
+}
+
+fn avalanche(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+#[cfg(test)]
+mod guid_hash_tests {
+    use bald_coff::{CoffObject, IMAGE_FILE_MACHINE_AMD64};
+
+    use super::{GuidHash, coff_content_digest};
+
+    fn digest(parts: &[&[u8]]) -> [u8; 16] {
+        let mut hash = GuidHash::new();
+        for part in parts {
+            hash.mix(part);
+        }
+        hash.finish()
+    }
+
+    #[test]
+    fn debug_identity_distinguishes_content_and_field_boundaries() {
+        assert_ne!(digest(&[b"abc"]), digest(&[b"abd"]));
+        assert_ne!(digest(&[b"ab", b"c"]), digest(&[b"a", b"bc"]));
+    }
+
+    #[test]
+    fn coff_identity_ignores_only_the_timestamp() {
+        fn object(timestamp: u32, characteristics: u16) -> Vec<u8> {
+            let mut bytes = vec![0; 20];
+            bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+            bytes[4..8].copy_from_slice(&timestamp.to_le_bytes());
+            bytes[18..20].copy_from_slice(&characteristics.to_le_bytes());
+            bytes
+        }
+
+        let first_bytes = object(1, 0);
+        let timestamp_bytes = object(2, 0);
+        let content_bytes = object(1, 1);
+        let first = CoffObject::parse("first.obj", &first_bytes).unwrap();
+        let timestamp = CoffObject::parse("timestamp.obj", &timestamp_bytes).unwrap();
+        let content = CoffObject::parse("content.obj", &content_bytes).unwrap();
+
+        assert_eq!(coff_content_digest(&first), coff_content_digest(&timestamp));
+        assert_ne!(coff_content_digest(&first), coff_content_digest(&content));
+    }
 }
 
 pub struct ExportRequest {
@@ -424,12 +535,8 @@ pub fn canonical(name: &[u8]) -> &[u8] {
 
 /// Should this input section be dropped rather than laid out? Link-info /
 /// removable / debug metadata that the loader never sees.
-pub fn is_droppable(o: &CoffObject, sh: &SectionHeader) -> bool {
-    if sh.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0 {
-        return true;
-    }
-    let n = o.section_name(sh);
-    n == b".llvm_addrsig" || n.starts_with(b".debug") || n == b".drectve"
+pub fn is_droppable(o: &CoffObject, section: usize) -> bool {
+    o.is_droppable_section(section)
 }
 
 /// An output section accumulating input contributions.
@@ -484,6 +591,36 @@ pub struct Def {
     pub rva: u64,
     // A defined symbol's containing output section, for SECREL.
     pub out: OutputSectionId,
+    source: u64,
+}
+
+impl Def {
+    const NO_SOURCE: u64 = u64::MAX;
+
+    pub fn from_input(rva: u64, out: OutputSectionId, object: usize, symbol: usize) -> Self {
+        debug_assert!(object < u32::MAX as usize && symbol < u32::MAX as usize);
+        Self {
+            rva,
+            out,
+            source: ((object as u64) << 32) | symbol as u64,
+        }
+    }
+
+    pub fn synthetic(rva: u64, out: OutputSectionId) -> Self {
+        Self {
+            rva,
+            out,
+            source: Self::NO_SOURCE,
+        }
+    }
+
+    pub fn is_source(self, object: usize, symbol: usize) -> bool {
+        self.source == (((object as u64) << 32) | symbol as u64)
+    }
+
+    pub fn source_object(self) -> Option<usize> {
+        (self.source != Self::NO_SOURCE).then_some((self.source >> 32) as usize)
+    }
 }
 
 /// A relocation target may be a section-backed definition or an absolute /
@@ -524,18 +661,9 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
     {
         return Ok(info);
     }
-    // GNU COFF can put all section definitions before all leaders. Index the
-    // first external per section once instead of rescanning the full symbol
-    // table for every COMDAT (large C++ objects have hundreds of each).
-    let mut first_external = vec![None; o.sections.len()];
-    for (index, symbol) in o.symbols.iter().enumerate() {
-        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
-            let section = symbol.section_number as usize - 1;
-            if section < first_external.len() && first_external[section].is_none() {
-                first_external[section] = Some(index);
-            }
-        }
-    }
+    // GNU COFF can put all section definitions before all leaders. Build its
+    // per-section fallback index only if the usual adjacent leader is absent.
+    let mut first_external = None;
     for (i, sym) in o.symbols.iter().enumerate() {
         if sym.aux_count == 0
             || sym.section_number <= 0
@@ -550,7 +678,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         {
             continue;
         }
-        let aux = o.aux[i].as_ref().with_context(|| {
+        let aux = o.first_aux_record(i).with_context(|| {
             format!("{}: COMDAT section {sidx} has no auxiliary record", o.name)
         })?;
         if info[sidx].is_some() {
@@ -594,7 +722,25 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 leader.section_number as usize == sidx + 1
                     && leader.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             });
-            let leader = immediate.or_else(|| first_external[sidx].map(|index| &o.symbols[index]));
+            let leader = if let Some(leader) = immediate {
+                Some(leader)
+            } else {
+                let first_external = first_external.get_or_insert_with(|| {
+                    let mut index = vec![None; o.sections.len()];
+                    for (symbol_index, symbol) in o.symbols.iter().enumerate() {
+                        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && symbol.section_number > 0
+                        {
+                            let section = symbol.section_number as usize - 1;
+                            if section < index.len() && index[section].is_none() {
+                                index[section] = Some(symbol_index);
+                            }
+                        }
+                    }
+                    index
+                });
+                first_external[sidx].map(|index| &o.symbols[index])
+            };
             let key = if let Some(leader) = leader {
                 o.symbol_name(leader)
             } else if o.symbols.get(leader_idx).is_some_and(|leader| {
@@ -607,10 +753,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 info[sidx] = Some(Comdat::Unique);
                 continue;
             } else if matches!(
-                o.section_name(&o.sections[sidx]),
+                o.section_name_at(sidx),
                 name if name.starts_with(b".pdata$") || name.starts_with(b".xdata$")
             ) {
-                o.section_name(&o.sections[sidx])
+                o.section_name_at(sidx)
             } else {
                 bail!(
                     "{}: COMDAT section {} has no external leader symbol",
@@ -636,23 +782,31 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
     // `.text$...` COMDAT exactly, so model `.pdata$...` and `.xdata$...` as
     // associative with that code section. This also strengthens GNU objects
     // that encode these fragments as independent ANY COMDATs: the unwind
-    // record must follow the selected function body.
+    // record must follow the selected function body. Build the suffix index
+    // lazily: most MSVC objects do not need this fallback, while repeatedly
+    // scanning a large Clang/GNU object here would make this pass quadratic.
+    let mut text_sections = None;
     for (section, role) in info.iter_mut().enumerate() {
         if o.sections[section].characteristics & IMAGE_SCN_LNK_COMDAT == 0 {
             continue;
         }
-        let name = o.section_name(&o.sections[section]);
+        let name = o.section_name_at(section);
         let suffix = name
             .strip_prefix(b".pdata$")
             .or_else(|| name.strip_prefix(b".xdata$"));
         let Some(suffix) = suffix else {
             continue;
         };
-        if let Some(parent) = o.sections.iter().position(|candidate| {
-            o.section_name(candidate)
-                .strip_prefix(b".text$")
-                .is_some_and(|candidate_suffix| candidate_suffix == suffix)
-        }) {
+        let text_sections = text_sections.get_or_insert_with(|| {
+            let mut sections = FxHashMap::default();
+            for (section, _) in o.sections.iter().enumerate() {
+                if let Some(suffix) = o.section_name_at(section).strip_prefix(b".text$") {
+                    sections.entry(suffix).or_insert(section);
+                }
+            }
+            sections
+        });
+        if let Some(&parent) = text_sections.get(suffix) {
             *role = Some(Comdat::Associative {
                 parent: InputSectionId::from_usize_unchecked(parent),
             });
@@ -768,8 +922,8 @@ pub fn select_comdats(
         kept[winner.input.object().index()][winner.input.section().index()] = true;
     }
     for (object, input) in objects.iter().enumerate() {
-        for (section, header) in input.sections.iter().enumerate() {
-            if is_droppable(input, header) {
+        for (section, _) in input.sections.iter().enumerate() {
+            if is_droppable(input, section) {
                 kept[object][section] = false;
             }
         }
@@ -819,18 +973,38 @@ pub fn select_comdats(
         Ok(kept[object][section])
     }
 
-    let mut state: Vec<Vec<u8>> = info.iter().map(|roles| vec![0; roles.len()]).collect();
+    let mut chain_state: Option<Vec<Vec<u8>>> = None;
     for object in 0..objects.len() {
         for section in 0..info[object].len() {
-            if matches!(info[object][section], Some(Comdat::Associative { .. })) {
-                resolve_association(
-                    InputSectionRef::from_indices_unchecked(object, section),
-                    objects,
-                    info,
-                    &mut kept,
-                    &mut state,
-                )?;
+            let Some(Comdat::Associative { parent }) = info[object][section] else {
+                continue;
+            };
+            let parent = parent.index();
+            let Some(parent_role) = info[object].get(parent).copied().flatten() else {
+                bail!(
+                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
+                    objects[object].name,
+                    section + 1,
+                    parent + 1
+                );
+            };
+            if !matches!(parent_role, Comdat::Associative { .. }) {
+                // Function-level unwind/debug fragments overwhelmingly point
+                // straight at a leader. Copy that already-final result here;
+                // reserve the graph walk and its cycle state for actual
+                // association chains.
+                kept[object][section] = kept[object][parent];
+                continue;
             }
+            let state = chain_state
+                .get_or_insert_with(|| info.iter().map(|roles| vec![0; roles.len()]).collect());
+            resolve_association(
+                InputSectionRef::from_indices_unchecked(object, section),
+                objects,
+                info,
+                &mut kept,
+                state,
+            )?;
         }
     }
     Ok(kept)

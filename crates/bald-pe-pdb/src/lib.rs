@@ -7,6 +7,7 @@
 //! separate concern; TPI and IPI remain valid empty streams for now.
 
 use anyhow::{Context, Result, bail};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 const BLOCK: usize = 4096;
@@ -18,16 +19,16 @@ const TYPE_STREAM: [u8; 56] = [
 ];
 
 #[derive(Clone)]
-pub struct PublicSymbol {
-    pub name: String,
+pub struct PublicSymbol<'a> {
+    pub name: &'a [u8],
     pub section: u16,
     pub offset: u32,
     pub function: bool,
 }
 
-pub struct Module {
+pub struct Module<'a> {
     pub name: String,
-    pub symbols: Vec<PublicSymbol>,
+    pub symbols: Vec<PublicSymbol<'a>>,
     /// Relocated DEBUG_S_LINES / DEBUG_S_FILECHKSMS records, including their
     /// eight-byte subsection headers and four-byte padding.
     pub c13: Vec<u8>,
@@ -38,43 +39,35 @@ pub struct Module {
     pub sources: Vec<String>,
 }
 
+struct ModuleStream {
+    bytes: Vec<u8>,
+    symbols_size: u32,
+    c13_size: u32,
+}
+
 /// Compatibility entry point for callers that only need an identity PDB.
 pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
     build_pdb(guid, machine, &[]).expect("an empty PDB is always representable")
 }
 
-pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec<u8>> {
+pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     if modules.len() > usize::from(u16::MAX) - 6 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
     let (names_stream, name_ids) = build_names(modules)?;
-    let mut module_streams = Vec::with_capacity(modules.len());
-    let mut sym_sizes = Vec::with_capacity(modules.len());
-    let mut c13_sizes = Vec::with_capacity(modules.len());
-    for module in modules {
-        let symbols = build_module_symbols(module)?;
-        let mut c13 = module.c13.clone();
-        for (at, name) in &module.checksum_names {
-            let id = *name_ids.get(name.as_str()).with_context(|| {
-                format!("source file `{name}` is absent from the PDB name table")
-            })?;
-            let end = at
-                .checked_add(4)
-                .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-            let dst = c13
-                .get_mut(*at..end)
-                .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-            dst.copy_from_slice(&id.to_le_bytes());
-        }
-        let sym_size = u32::try_from(symbols.len()).context("PDB module symbols are too large")?;
-        let c13_size = u32::try_from(c13.len()).context("PDB module lines are too large")?;
-        let mut stream = symbols;
-        stream.extend_from_slice(&c13);
-        stream.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
-        module_streams.push(stream);
-        sym_sizes.push(sym_size);
-        c13_sizes.push(c13_size);
+    let built: Vec<Result<ModuleStream>> = modules
+        .par_iter()
+        .map(|module| build_module_stream(module, &name_ids))
+        .collect();
+    let mut module_streams = Vec::with_capacity(built.len());
+    let mut sym_sizes = Vec::with_capacity(built.len());
+    let mut c13_sizes = Vec::with_capacity(built.len());
+    for stream in built {
+        let stream = stream?;
+        module_streams.push(stream.bytes);
+        sym_sizes.push(stream.symbols_size);
+        c13_sizes.push(stream.c13_size);
     }
 
     // Fixed streams retain the conventional indices. Module streams begin at
@@ -93,6 +86,44 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec
     build_msf(&streams)
 }
 
+fn build_module_stream(
+    module: &Module<'_>,
+    name_ids: &FxHashMap<&str, u32>,
+) -> Result<ModuleStream> {
+    let mut bytes = build_module_symbols(module)?;
+    let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
+    let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;
+    let extra = module
+        .c13
+        .len()
+        .checked_add(4)
+        .context("PDB module stream size overflows usize")?;
+    bytes.reserve(extra);
+    let c13_start = bytes.len();
+    bytes.extend_from_slice(&module.c13);
+    for (at, name) in &module.checksum_names {
+        let id = *name_ids
+            .get(name.as_str())
+            .with_context(|| format!("source file `{name}` is absent from the PDB name table"))?;
+        let start = c13_start
+            .checked_add(*at)
+            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+        let end = start
+            .checked_add(4)
+            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+        let dst = bytes
+            .get_mut(start..end)
+            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+        dst.copy_from_slice(&id.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
+    Ok(ModuleStream {
+        bytes,
+        symbols_size,
+        c13_size,
+    })
+}
+
 fn info_stream(guid: [u8; 16]) -> Vec<u8> {
     let mut out = Vec::with_capacity(89);
     push32(&mut out, 20_000_404); // VC70
@@ -108,48 +139,57 @@ fn info_stream(guid: [u8; 16]) -> Vec<u8> {
     out
 }
 
-fn build_module_symbols(module: &Module) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
+fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
+    // Most S_PUB32 records fit in 32 bytes. Use the already-known symbol count
+    // to avoid repeated growth without making a separate pass over names.
+    let capacity = module
+        .symbols
+        .len()
+        .checked_mul(32)
+        .and_then(|size| size.checked_add(module.name.len()))
+        .and_then(|size| size.checked_add(16))
+        .context("PDB module symbol capacity overflows usize")?;
+    let mut out = Vec::with_capacity(capacity);
     push32(&mut out, 4); // CV_SIGNATURE_C13
 
-    let mut obj = Vec::new();
-    push32(&mut obj, 0); // signature
-    obj.extend_from_slice(module.name.as_bytes());
-    obj.push(0);
-    push_symbol_record(&mut out, 0x1101, &obj)?; // S_OBJNAME
+    let record = begin_symbol_record(&mut out, 0x1101); // S_OBJNAME
+    push32(&mut out, 0); // signature
+    out.extend_from_slice(module.name.as_bytes());
+    out.push(0);
+    finish_symbol_record(&mut out, record)?;
 
     for symbol in &module.symbols {
-        let mut body = Vec::new();
-        push32(&mut body, if symbol.function { 2 } else { 0 });
-        push32(&mut body, symbol.offset);
-        push16(&mut body, symbol.section);
-        body.extend_from_slice(symbol.name.as_bytes());
-        body.push(0);
-        push_symbol_record(&mut out, 0x110e, &body)?; // S_PUB32
+        let record = begin_symbol_record(&mut out, 0x110e); // S_PUB32
+        push32(&mut out, if symbol.function { 2 } else { 0 });
+        push32(&mut out, symbol.offset);
+        push16(&mut out, symbol.section);
+        out.extend_from_slice(symbol.name);
+        out.push(0);
+        finish_symbol_record(&mut out, record)?;
     }
     Ok(out)
 }
 
-fn push_symbol_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
-    if body.len() > usize::from(u16::MAX) - 6 {
-        bail!("CodeView symbol record is too large");
-    }
+fn begin_symbol_record(out: &mut Vec<u8>, kind: u16) -> usize {
     let start = out.len();
     out.extend_from_slice(&[0, 0]);
     push16(out, kind);
-    out.extend_from_slice(body);
+    start
+}
+
+fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
     while !(out.len() - start).is_multiple_of(4) {
         out.push(0);
     }
-    let len = u16::try_from(out.len() - start - 2)
-        .context("CodeView symbol record length exceeds u16")?;
+    let len =
+        u16::try_from(out.len() - start - 2).context("CodeView symbol record is too large")?;
     out[start..start + 2].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }
 
 fn dbi_stream(
     machine: u16,
-    modules: &[Module],
+    modules: &[Module<'_>],
     sym_sizes: &[u32],
     c13_sizes: &[u32],
 ) -> Result<Vec<u8>> {
@@ -210,7 +250,7 @@ fn dbi_stream(
     Ok(out)
 }
 
-fn build_file_info(modules: &[Module]) -> Result<Vec<u8>> {
+fn build_file_info(modules: &[Module<'_>]) -> Result<Vec<u8>> {
     let total = modules.iter().try_fold(0usize, |total, module| {
         total
             .checked_add(module.sources.len())
@@ -272,7 +312,7 @@ fn build_file_info(modules: &[Module]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn build_names(modules: &[Module]) -> Result<(Vec<u8>, FxHashMap<&str, u32>)> {
+fn build_names<'a>(modules: &'a [Module<'_>]) -> Result<(Vec<u8>, FxHashMap<&'a str, u32>)> {
     let mut ids: FxHashMap<&str, u32> = FxHashMap::default();
     let mut buffer = vec![0u8];
     for module in modules {
@@ -489,10 +529,11 @@ mod tests {
 
     #[test]
     fn rejects_oversized_codeview_symbol_records() {
+        let name = vec![b'x'; usize::from(u16::MAX)];
         let module = Module {
             name: "object.o".to_string(),
             symbols: vec![PublicSymbol {
-                name: "x".repeat(usize::from(u16::MAX)),
+                name: &name,
                 section: 1,
                 offset: 0,
                 function: true,

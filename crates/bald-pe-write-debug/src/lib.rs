@@ -8,8 +8,9 @@ use bald_coff::{
 };
 use bald_output_field::Field;
 use bald_pe_pdb as pdb;
-use bald_pe_write_plan::{Def, OutSec, Placement};
-use rustc_hash::{FxHashMap, FxHashSet};
+use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
@@ -27,14 +28,14 @@ fn relocation_field<'a, const N: usize>(
         .with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
 }
 
-pub fn collect_pdb_modules(
-    objects: &[CoffObject],
+pub fn collect_pdb_modules<'a>(
+    objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
     defs: &FxHashMap<&[u8], Def>,
-    local_rva: &[Vec<Option<u64>>],
+    local_rva: &[Vec<u64>],
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
-) -> Result<Vec<pdb::Module>> {
+) -> Result<Vec<pdb::Module<'a>>> {
     let relocation_context = DebugRelocationContext {
         placements,
         definitions: defs,
@@ -42,105 +43,128 @@ pub fn collect_pdb_modules(
         output_sections: outsecs,
         pe_section_numbers: out_to_pe_section,
     };
-    let mut modules = Vec::with_capacity(objects.len());
-    for (oi, object) in objects.iter().enumerate() {
-        let object_rvas = local_rva
-            .get(oi)
-            .with_context(|| format!("{}: PDB symbol state is missing object {oi}", object.name))?;
-        let object_placements = placements.get(oi).with_context(|| {
+    // Indexed collection retains object order for stable PDB stream numbers
+    // and deterministic error selection while each module is independent.
+    let modules: Vec<Result<pdb::Module<'a>>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            collect_pdb_module(object, object_index, defs, &relocation_context)
+        })
+        .collect();
+    modules.into_iter().collect()
+}
+
+fn collect_pdb_module<'a>(
+    object: &'a CoffObject<'a>,
+    object_index: usize,
+    defs: &FxHashMap<&[u8], Def>,
+    context: &DebugRelocationContext<'_, '_>,
+) -> Result<pdb::Module<'a>> {
+    let object_rvas = context.local_rvas.get(object_index).with_context(|| {
+        format!(
+            "{}: PDB symbol state is missing object {object_index}",
+            object.name
+        )
+    })?;
+    let object_placements = context.placements.get(object_index).with_context(|| {
+        format!(
+            "{}: PDB placement state is missing object {object_index}",
+            object.name
+        )
+    })?;
+    let public_capacity = object.defined_external_count();
+    let mut symbols = Vec::with_capacity(public_capacity);
+    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+            continue;
+        }
+        let rva = object_rvas.get(symbol_index).copied().with_context(|| {
             format!(
-                "{}: PDB placement state is missing object {oi}",
+                "{}: PDB symbol state is missing symbol {symbol_index}",
                 object.name
             )
         })?;
-        let mut symbols = Vec::new();
-        let mut seen = FxHashSet::default();
-        for (sym_index, sym) in object.symbols.iter().enumerate() {
-            if sym.storage_class != IMAGE_SYM_CLASS_EXTERNAL || sym.section_number <= 0 {
-                continue;
-            }
-            let Some(rva) = object_rvas.get(sym_index).copied().with_context(|| {
+        if rva == NO_RVA {
+            continue;
+        }
+        let name = object.symbol_name(symbol);
+        if defs
+            .get(name)
+            .is_none_or(|def| !def.is_source(object_index, symbol_index))
+        {
+            continue;
+        }
+        let input_section = symbol.section_number as usize - 1;
+        let out = object_placements
+            .get(input_section)
+            .with_context(|| {
                 format!(
-                    "{}: PDB symbol state is missing symbol {sym_index}",
-                    object.name
+                    "{}: PDB symbol names missing input section {}",
+                    object.name, symbol.section_number
                 )
             })?
-            else {
-                continue;
-            };
-            let name = object.symbol_name(sym);
-            if defs.get(name).is_none_or(|def| def.rva != rva) || !seen.insert(name) {
-                continue;
-            }
-            let input_section = sym.section_number as usize - 1;
-            let out = object_placements
-                .get(input_section)
-                .with_context(|| {
-                    format!(
-                        "{}: PDB symbol names missing input section {}",
-                        object.name, sym.section_number
-                    )
-                })?
-                .out;
-            let section = *out_to_pe_section.get(out.index()).with_context(|| {
+            .out;
+        let section = *context
+            .pe_section_numbers
+            .get(out.index())
+            .with_context(|| {
                 format!(
                     "{}: PDB symbol references missing output section {}",
                     object.name,
                     out.index()
                 )
             })?;
-            if section == 0 {
-                continue;
-            }
-            let output = outsecs.get(out.index()).with_context(|| {
+        if section == 0 {
+            continue;
+        }
+        let output = context.output_sections.get(out.index()).with_context(|| {
+            format!(
+                "{}: PDB symbol references missing output section {}",
+                object.name,
+                out.index()
+            )
+        })?;
+        let offset = rva
+            .checked_sub(output.rva)
+            .and_then(|value| u32::try_from(value).ok())
+            .with_context(|| {
                 format!(
-                    "{}: PDB symbol references missing output section {}",
+                    "{}: symbol `{}` has an invalid PDB section offset",
                     object.name,
-                    out.index()
+                    String::from_utf8_lossy(name)
                 )
             })?;
-            let offset = rva
-                .checked_sub(output.rva)
-                .and_then(|value| u32::try_from(value).ok())
-                .with_context(|| {
-                    format!(
-                        "{}: symbol `{}` has an invalid PDB section offset",
-                        object.name,
-                        String::from_utf8_lossy(name)
-                    )
-                })?;
-            symbols.push(pdb::PublicSymbol {
-                name: String::from_utf8_lossy(name).into_owned(),
-                section,
-                offset,
-                function: sym.sym_type & 0x20 != 0 || output.chars & IMAGE_SCN_CNT_CODE != 0,
-            });
-        }
-
-        let mut module = pdb::Module {
-            name: object.name.clone(),
-            symbols,
-            c13: Vec::new(),
-            checksum_names: Vec::new(),
-            sources: Vec::new(),
-        };
-        for (section_index, sh) in object.sections.iter().enumerate() {
-            if object.section_name(sh) != b".debug$S" {
-                continue;
-            }
-            let mut debug = object.section_data(sh).to_vec();
-            relocate_debug_section(object, section_index, &mut debug, oi, &relocation_context)?;
-            append_c13_lines(&debug, &mut module)?;
-        }
-        modules.push(module);
+        symbols.push(pdb::PublicSymbol {
+            name,
+            section,
+            offset,
+            function: symbol.sym_type & 0x20 != 0 || output.chars & IMAGE_SCN_CNT_CODE != 0,
+        });
     }
-    Ok(modules)
+
+    let mut module = pdb::Module {
+        name: object.name.clone(),
+        symbols,
+        c13: Vec::new(),
+        checksum_names: Vec::new(),
+        sources: Vec::new(),
+    };
+    for (section_index, section) in object.sections.iter().enumerate() {
+        if object.section_name_at(section_index) != b".debug$S" {
+            continue;
+        }
+        let mut debug = object.section_data(section).to_vec();
+        relocate_debug_section(object, section_index, &mut debug, object_index, context)?;
+        append_c13_lines(&debug, &mut module)?;
+    }
+    Ok(module)
 }
 
 struct DebugRelocationContext<'a, 'data> {
     placements: &'a [Vec<Placement>],
     definitions: &'a FxHashMap<&'data [u8], Def>,
-    local_rvas: &'a [Vec<Option<u64>>],
+    local_rvas: &'a [Vec<u64>],
     output_sections: &'a [OutSec],
     pe_section_numbers: &'a [u16],
 }
@@ -164,40 +188,54 @@ fn relocate_debug_section(
             object.name
         )
     })?;
+    // CodeView emits SECREL/SECTION relocation pairs for the same record and
+    // symbol. Keep the immediately preceding resolution so the second half of
+    // each pair need not repeat symbol, placement, and definition lookups.
+    let mut cached_target = None;
     for reloc in object.relocs(section_index) {
-        let sym = object.symbols.get(reloc.symbol.index()).with_context(|| {
-            format!(
-                "{}: debug relocation names symbol {} but the table has {}",
-                object.name,
-                reloc.symbol.get(),
-                object.symbols.len()
-            )
-        })?;
-        let local_rva = local_rvas.get(reloc.symbol.index()).with_context(|| {
-            format!(
-                "{}: debug symbol state is missing symbol {}",
-                object.name,
-                reloc.symbol.get()
-            )
-        })?;
-        let target = if let Some(rva) = *local_rva {
-            let input = sym
-                .section_number
-                .checked_sub(1)
-                .and_then(|section| usize::try_from(section).ok())
-                .with_context(|| format!("{}: local debug target has no section", object.name))?;
-            let out = placements
-                .get(input)
-                .with_context(|| {
-                    format!(
-                        "{}: local debug target names missing section {}",
-                        object.name, sym.section_number
-                    )
-                })?
-                .out;
-            Some(Def { rva, out })
+        let target = if let Some((symbol, target)) = cached_target
+            && symbol == reloc.symbol
+        {
+            target
         } else {
-            context.definitions.get(object.symbol_name(sym)).copied()
+            let sym = object.symbols.get(reloc.symbol.index()).with_context(|| {
+                format!(
+                    "{}: debug relocation names symbol {} but the table has {}",
+                    object.name,
+                    reloc.symbol.get(),
+                    object.symbols.len()
+                )
+            })?;
+            let local_rva = *local_rvas.get(reloc.symbol.index()).with_context(|| {
+                format!(
+                    "{}: debug symbol state is missing symbol {}",
+                    object.name,
+                    reloc.symbol.get()
+                )
+            })?;
+            let target = if local_rva != NO_RVA {
+                let input = sym
+                    .section_number
+                    .checked_sub(1)
+                    .and_then(|section| usize::try_from(section).ok())
+                    .with_context(|| {
+                        format!("{}: local debug target has no section", object.name)
+                    })?;
+                let out = placements
+                    .get(input)
+                    .with_context(|| {
+                        format!(
+                            "{}: local debug target names missing section {}",
+                            object.name, sym.section_number
+                        )
+                    })?
+                    .out;
+                Some(Def::synthetic(local_rva, out))
+            } else {
+                context.definitions.get(object.symbol_name(sym)).copied()
+            };
+            cached_target = Some((reloc.symbol, target));
+            target
         };
         let Some(target) = target else {
             continue;
@@ -246,42 +284,26 @@ fn relocate_debug_section(
     Ok(())
 }
 
-fn append_c13_lines(debug: &[u8], module: &mut pdb::Module) -> Result<()> {
+fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
         return Ok(());
     }
-    let mut subsections = Vec::new();
+    // Scanning the small headers twice is cheaper than allocating a subsection
+    // descriptor Vec for every function-level debug contribution.
     let mut at = 4usize;
+    let mut strings = None;
     while at < debug.len() {
-        let header = debug
-            .get(checked_range(at, 8, "CodeView debug subsection header")?)
-            .context("truncated CodeView debug subsection header")?;
-        let kind = bald_binary_read::read_u32_le(header, 0)
-            .context("truncated CodeView debug subsection header")?;
-        let len = bald_binary_read::read_u32_le(header, 4)
-            .context("truncated CodeView debug subsection header")? as usize;
-        let end = at
-            .checked_add(8)
-            .and_then(|value| value.checked_add(len))
-            .context("CodeView debug subsection size overflow")?;
-        let padded = end
-            .checked_add(3)
-            .map(|value| value & !3)
-            .context("CodeView debug subsection padding overflows usize")?;
-        let data_start = at
-            .checked_add(8)
-            .context("CodeView debug subsection offset overflows usize")?;
-        let data = debug
-            .get(data_start..end)
-            .context("truncated CodeView debug subsection")?;
-        subsections.push((kind, data));
-        at = padded;
+        let (kind, data, next) = c13_subsection_at(debug, at)?;
+        if kind == 0xf3 && strings.is_none() {
+            strings = Some(data);
+        }
+        at = next;
     }
-    let strings = subsections
-        .iter()
-        .find_map(|(kind, data)| (*kind == 0xf3).then_some(*data))
-        .unwrap_or(&[]);
-    for (kind, data) in subsections {
+    let strings = strings.unwrap_or(&[]);
+    at = 4;
+    while at < debug.len() {
+        let (kind, data, next) = c13_subsection_at(debug, at)?;
+        at = next;
         if kind != 0xf2 && kind != 0xf4 {
             continue;
         }
@@ -343,6 +365,31 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module) -> Result<()> {
     Ok(())
 }
 
+fn c13_subsection_at(debug: &[u8], at: usize) -> Result<(u32, &[u8], usize)> {
+    let header = debug
+        .get(checked_range(at, 8, "CodeView debug subsection header")?)
+        .context("truncated CodeView debug subsection header")?;
+    let kind = bald_binary_read::read_u32_le(header, 0)
+        .context("truncated CodeView debug subsection header")?;
+    let len = bald_binary_read::read_u32_le(header, 4)
+        .context("truncated CodeView debug subsection header")? as usize;
+    let end = at
+        .checked_add(8)
+        .and_then(|value| value.checked_add(len))
+        .context("CodeView debug subsection size overflow")?;
+    let next = end
+        .checked_add(3)
+        .map(|value| value & !3)
+        .context("CodeView debug subsection padding overflows usize")?;
+    let data_start = at
+        .checked_add(8)
+        .context("CodeView debug subsection offset overflows usize")?;
+    let data = debug
+        .get(data_start..end)
+        .context("truncated CodeView debug subsection")?;
+    Ok((kind, data, next))
+}
+
 fn c13_string(strings: &[u8], offset: usize) -> &[u8] {
     let Some(rest) = strings.get(offset..) else {
         return &[];
@@ -357,7 +404,7 @@ fn c13_string(strings: &[u8], offset: usize) -> &[u8] {
 mod tests {
     use super::*;
 
-    fn empty_module() -> pdb::Module {
+    fn empty_module() -> pdb::Module<'static> {
         pdb::Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),

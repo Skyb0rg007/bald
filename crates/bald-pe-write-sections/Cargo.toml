@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }

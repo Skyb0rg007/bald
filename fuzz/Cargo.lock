@@ -189,6 +189,7 @@ dependencies = [
  "bald-error",
  "bald-id",
  "bytemuck",
+ "memchr",
 ]
 
 [[package]]
