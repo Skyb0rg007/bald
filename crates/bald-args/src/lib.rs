@@ -64,6 +64,25 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     let mut state = ParseState::default();
 
     while let Some(arg) = argv.next() {
+        if arg.len() >= 5
+            && (arg.as_bytes()[..5].eq_ignore_ascii_case(b"/opt:")
+                || arg.as_bytes()[..5].eq_ignore_ascii_case(b"-opt:"))
+        {
+            for option in arg[5..].split(',') {
+                if option.eq_ignore_ascii_case("ref") {
+                    state.elf_layout.gc_sections = true;
+                } else if option.eq_ignore_ascii_case("noref") {
+                    state.elf_layout.gc_sections = false;
+                } else if option.eq_ignore_ascii_case("noicf") {
+                    state.common.icf = Default::default();
+                } else {
+                    bail!(
+                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, NOICF"
+                    );
+                }
+            }
+            continue;
+        }
         // Keep slash-form recognition narrow so ordinary absolute Unix paths
         // such as `/tmp/input.obj` remain input filenames.
         let bytes = arg.as_bytes();

@@ -1,5 +1,7 @@
 //! PE CodeView and PDB data collection.
 
+mod gc;
+
 use anyhow::{Context, Result, bail};
 use bald_coff::{
     CoffObject, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
@@ -155,6 +157,10 @@ fn collect_pdb_module<'a>(
         sources: Vec::new(),
     };
     let comdats = comdat_info(object)?;
+    let has_discarded_code_or_data = object_placements
+        .iter()
+        .enumerate()
+        .any(|(index, placement)| placement.dropped && !object.is_droppable_section(index));
     // Function-level .debug$S contributions share the object's string table;
     // a FILESTATIC/DEFRANGE record need not be in the section defining it.
     let mut strings = &[][..];
@@ -192,8 +198,16 @@ fn collect_pdb_module<'a>(
         if owner != section_index && object_placements[owner].dropped {
             continue;
         }
+        let dead = if has_discarded_code_or_data {
+            gc::dead_relocations(object, section_index, object_placements)?
+        } else {
+            Vec::new()
+        };
         let mut debug = object.section_data(section).to_vec();
         relocate_debug_section(object, section_index, &mut debug, object_index, context)?;
+        if !dead.is_empty() {
+            debug = gc::prune(&debug, &dead)?;
+        }
         append_c13_records(&debug, strings, &mut module)
             .with_context(|| format!("{}: collecting CodeView symbols", object.name))?;
     }

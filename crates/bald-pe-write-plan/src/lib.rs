@@ -152,6 +152,8 @@ pub struct ValidationOptions {
 }
 
 pub struct PeOptions {
+    /// Discard unreferenced COMDAT sections after duplicate selection.
+    pub gc_sections: bool,
     pub image_base: u64,
     pub subsystem: u16,
     pub entry: String,
@@ -182,6 +184,7 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            gc_sections: false,
             image_base: 0x1_4000_0000,
             subsystem: SUBSYSTEM_CONSOLE,
             entry: "mainCRTStartup".into(),

@@ -1,8 +1,14 @@
 # Native debugger regression for embedded CodeView PDBs. Requires a release
 # Bald build, the Windows toolchain, and the SDK Debugging Tools component.
 [CmdletBinding()]
-param([string]$OutputDirectory = (Join-Path $env:TEMP ('bald-pdb-' + [Guid]::NewGuid().ToString('N'))))
+param(
+    [string]$OutputDirectory = (Join-Path $env:TEMP ('bald-pdb-' + [Guid]::NewGuid().ToString('N'))),
+    [switch]$GcSections
+)
 $ErrorActionPreference = 'Stop'
+[string[]]$gcFlags = if ($GcSections) { @('--gc-sections') } else { @() }
+[string[]]$clangSections = if ($GcSections) { @('-ffunction-sections', '-fdata-sections') } else { @() }
+[string[]]$msvcSections = if ($GcSections) { @('/Gy', '/Gw') } else { @() }
 . (Join-Path $PSScriptRoot 'windows-env.ps1') -Quiet
 $bald = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\target\release\bald.exe'))
 $cdb = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\Debuggers\x64\cdb.exe'
@@ -24,6 +30,15 @@ extern "C" int entry() {
     return helper(&local);
 }
 '@ | Set-Content -Encoding Ascii first.cpp
+        if ($GcSections) {
+            @'
+volatile int gc_unused_data = 99;
+extern "C" __declspec(noinline) int gc_unused_function() {
+    Shared unused = {gc_unused_data, nullptr};
+    return unused.value;
+}
+'@ | Add-Content -Encoding Ascii first.cpp
+        }
         @'
 #include "shared.h"
 int global_value = 1;
@@ -36,20 +51,21 @@ extern "C" __declspec(noinline) int helper(Shared *input) {
         if ($case.StartsWith('clang')) {
             $opt = if ($case -eq 'clang_o0') { '-O0' } else { '-O2' }
             foreach ($source in @('first', 'second')) {
-                & clang.exe -c $opt -g -gcodeview "$source.cpp" -o "$source.obj"
+                & clang.exe -c $opt @clangSections -g -gcodeview "$source.cpp" -o "$source.obj"
                 if ($LASTEXITCODE) { throw "Clang failed for $source" }
             }
         } else {
             $opt = if ($case -eq 'msvc_od') { '/Od' } else { '/O2' }
-            & cl.exe /nologo /c /Z7 $opt /GS- /Zl /GR- /EHs-c- first.cpp second.cpp
+            & cl.exe /nologo /c /Z7 $opt @msvcSections /GS- /Zl /GR- /EHs-c- first.cpp second.cpp
             if ($LASTEXITCODE) { throw 'MSVC compile failed' }
         }
-        & $bald --no-fork -e entry "--pdb=$case.pdb" -o "$case.exe" first.obj second.obj
+        & $bald --no-fork @gcFlags -e entry "--pdb=$case.pdb" -o "$case.exe" first.obj second.obj
         if ($LASTEXITCODE) { throw 'Bald link failed' }
         & "$work\$case.exe"
         if ($LASTEXITCODE -ne 42) { throw "Executable returned $LASTEXITCODE, expected 42" }
         & llvm-pdbutil.exe dump -summary -globals -publics -section-contribs -section-map -section-headers "$case.pdb" > llvm.txt
         if ($LASTEXITCODE) { throw 'LLVM could not read the PDB indexes' }
+        if ($GcSections -and (Get-Content -Raw llvm.txt).Contains('gc_unused')) { throw 'Discarded symbols remain in the PDB indexes' }
         $commands = @'
 .lines -e
 .reload /f @MODULE@.exe

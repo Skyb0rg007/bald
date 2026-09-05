@@ -694,6 +694,12 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
+            if args.common.icf != Default::default() {
+                return Err(bald_error::message(
+                    ErrorKind::UnsupportedFeature,
+                    "PE identical COMDAT folding is not implemented",
+                ));
+            }
             let request = bald_pe_driver::LinkRequest {
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
@@ -704,6 +710,7 @@ fn link<'arg: 'link, 'link>(
                 image_base: args.common.image_base,
                 allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
+                gc_sections: args.elf.layout.gc_sections,
             };
             let run = || bald_pe_driver::link(input_context, request, timer);
             return if execution.defer_pool {

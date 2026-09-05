@@ -214,8 +214,9 @@ also pass, as does PDB crate Clippy.
 
 The real command requires `/OPT:REF`, `/OPT:ICF`, delayed imports, CFG/CET,
 embedded manifests and Natvis, in addition to full debug output. Bald's PE
-backend still needs compatibility work for these features and MSVC-style
-command-line options. Do not strip these requirements to manufacture a result.
+backend now handles `/OPT:REF` as described below. ICF, delayed imports,
+CFG/CET, resource/manifest handling, Natvis and the remaining MSVC-style
+command-line options still need compatibility work. Do not strip these requirements to manufacture a result.
 RAD's first exact-command probe rejects `/OPT:NOLLDTAILMERGE`; the separate
 `rad-adapted-probe.log` is a diagnostic replay with that LLD-only switch removed,
 explicit `/rad_env_lib:no` and matching `/rad_time_stamp`. It is not an
@@ -262,3 +263,41 @@ The exact Bald command currently fails first on unsupported
 `--color-diagnostics`; the broader PE feature audit above remains necessary
 after presentation/command-line adaptation. No Bald application timing or
 cross-linker ratio has been established.
+
+
+## PE COMDAT garbage collection (2026-09-05)
+
+`--gc-sections` now reaches the PE backend instead of being ignored. The
+case-insensitive `/OPT:REF` spelling enables the same pass; `/OPT:NOREF` and
+`--no-gc-sections` disable it. GC runs after COMDAT winner selection, follows
+relocations and associative children, and retains non-COMDAT sections, entry
+points, exports, forced `/INCLUDE` symbols and TLS/load-configuration roots.
+Weak and alternate-name chains respect definition/import precedence. Debug
+metadata, including associative debug sections, does not create reachability
+edges that keep discarded code/data alive.
+
+The PDB collector removes address records, nested procedure scopes and line
+contributions for discarded definitions. Both Clang function-level debug
+sections and MSVC's shared debug sections are covered; otherwise dead globals
+would remain indexed at section zero. The fixture's live program returns 42,
+discarded function/data names disappear, and its unwind-table entry count
+agrees with LLD. Export/include/alias roots and a strong COMDAT definition
+superseding an earlier common symbol have separate regressions.
+
+ICF is still missing. `/OPT:ICF` and PE `--icf=all|safe` now fail explicitly;
+`/OPT:NOICF` is accepted. The Chromium command requires ICF, so this change alone
+does not make that application comparison runnable.
+
+Run debugger validation with GC enabled using:
+
+```powershell
+.\scripts\test-pdb-windows.ps1 -GcSections -OutputDirectory C:\Users\Administrator\bald-results\pe-gc-enabled-pdb-validation
+```
+
+All four Clang/MSVC optimization configurations pass with GC both enabled and
+disabled, including function/global lookup, source breakpoints, locals, types
+and stacks. The full Linux Rust suite reports 1,039 passes and one ignored test;
+the targeted Windows unit/PE suites pass with two GNU-dlltool-dependent cases
+skipped. Clippy and formatting checks pass. Native logs are retained at
+`C:\Users\Administrator\bald-results\pe-gc-final-validation.log` and the
+`pe-gc-{enabled-,}pdb-validation` directories. No application timing is claimed.

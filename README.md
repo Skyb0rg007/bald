@@ -77,8 +77,11 @@ ordinal flag instead of a fabricated name entry. Multi-object links
 resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
 `SAME_SIZE`, `EXACT_MATCH`, and `LARGEST` selection (inline functions /
 vtables / templates), with associative `.pdata`/`.xdata` following the
-selected leader, and
-**static archives** are extracted lazily by a reachability fixpoint — only
+selected leader. `--gc-sections` (also `/OPT:REF`) then discards unreachable
+COMDAT code/data and their unwind/debug contributions; entry points, exports,
+`/INCLUDE` roots and TLS metadata remain live. PE ICF is still unsupported and
+requests are rejected explicitly.
+**Static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled, including transitive roots introduced by COFF
 `.drectve` `/INCLUDE:` options and libraries requested transitively through
 `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression);

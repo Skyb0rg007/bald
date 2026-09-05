@@ -1,5 +1,8 @@
 //! Input-section placement and traditional import contribution planning.
 
+mod gc;
+pub use gc::GcOptions;
+
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::{
@@ -87,6 +90,13 @@ pub struct SectionPlan<'a> {
 }
 
 pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
+    plan_with_gc(objects, None)
+}
+
+pub fn plan_with_gc<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
     // contribution's offset so symbol RVAs and relocation sites can be found.
     let mut outsecs: Vec<OutSec> = Vec::new();
@@ -104,7 +114,10 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         } else {
             objects.iter().map(comdat_info).collect::<Result<_>>()?
         };
-    let comdat_kept = select_comdats(objects, &comdat_info)?;
+    let mut comdat_kept = select_comdats(objects, &comdat_info)?;
+    if let Some(options) = gc {
+        gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options)?;
+    }
     let mut contributions = Vec::new(); // (input section, output section)
 
     for (oi, o) in objects.iter().enumerate() {

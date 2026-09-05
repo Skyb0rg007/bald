@@ -2764,6 +2764,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-coff",
+ "bald-coff-archive",
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "rayon",

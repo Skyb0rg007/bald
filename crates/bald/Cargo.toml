@@ -227,6 +227,10 @@ name = "pe_exports"
 path = "tests/pe/exports.rs"
 
 [[test]]
+name = "pe_gc"
+path = "tests/pe/gc.rs"
+
+[[test]]
 name = "pe_imports"
 path = "tests/pe/imports.rs"
 
