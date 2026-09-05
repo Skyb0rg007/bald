@@ -222,3 +222,43 @@ explicit `/rad_env_lib:no` and matching `/rad_time_stamp`. It is not an
 established equivalent-work benchmark. Audit RAD's ignored switches and validate
 the resulting application/debug information before using adapted commands for
 timings.
+
+The adapted RAD diagnostic link completed (exit 0), producing a 477,643,290-byte
+DLL and 6,704,381,952-byte PDB. LLVM reads the image headers/load configuration
+and the PDB's 43,792-stream directory; that alone does not validate runtime or
+debugger parity. [Artifact hashes and probe status](results/windows-2026-09-05/chromium-compatibility.json)
+record this distinction. The large-page writer change (`f932bf92`) also passed
+all 19 PDB unit tests on Windows, a release rebuild, and all four native
+Clang/MSVC CDB regression configurations.
+
+A successful isolated LLD `/reproduce` replay also preserved the full resolved
+link inputs in `D:\bald-results\chrome-link-repro.tar` (19,981,495,296 bytes;
+SHA-256 `120907e4b3c2ef99ad08f485c90fe9337ebc760ba9338c263e69852397deb272`).
+The reproduction includes libraries resolved through input directives, rather
+than only the explicit object list. Its command, log, exit status and hash are
+retained alongside the other `chromium-link` artifacts.
+
+Both reference and adapted RAD DLLs pass an isolated headless
+`--dump-dom about:blank` test, with exit code zero and the expected HTML document.
+The first direct-SSH attempt failed in Chromium's DPAPI initialization
+(`CryptProtectData`, access denied), including with the reference LLD image.
+There is no interactive Windows user session. A temporary scheduled task runs
+the same test under LocalSystem, where DPAPI is available, and is removed after
+completion. This tests startup/renderer execution in a service context; it does
+not establish normal-user or PDB debugger parity.
+
+Separate runtime directories contain hard links to the pinned runtime files
+(including side-by-side manifests) and the respective `chrome.dll`. The harness
+checks the DLL hash, uses separate test profiles, and captures numeric exit
+codes and plain-text DOM output. Its
+[runtime script](results/windows-2026-09-05/chromium-runtime-probe.ps1) and
+[service launcher](results/windows-2026-09-05/chromium-runtime-system-probe.ps1)
+are retained for reproduction. On the server these are installed as
+`C:\Users\Administrator\validate-chrome-runtime.ps1` and
+`C:\Users\Administrator\run-chrome-runtime-system.ps1` respectively.
+Logs and per-arm JSON remain under `chromium-link`.
+
+The exact Bald command currently fails first on unsupported
+`--color-diagnostics`; the broader PE feature audit above remains necessary
+after presentation/command-line adaptation. No Bald application timing or
+cross-linker ratio has been established.
