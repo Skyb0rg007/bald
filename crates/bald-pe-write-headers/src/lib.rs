@@ -35,6 +35,9 @@ pub struct HeaderInputs<'a> {
     pub tls_dir: [u64; 2],
     // [IMAGE_DEBUG_DIRECTORY rva, size]
     pub debug_dir: [u64; 2],
+    pub delay_dir: [u64; 2],
+    pub load_config_dir: [u64; 2],
+    pub resource_dir: [u64; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +48,7 @@ pub struct HeaderOptions {
 
 #[derive(Clone, Copy)]
 pub struct CoffOptions {
+    pub timestamp: u32,
     pub machine: u16,
     pub large_address_aware: bool,
     pub dll: bool,
@@ -52,6 +56,7 @@ pub struct CoffOptions {
 
 #[derive(Clone, Copy)]
 pub struct OptionalHeaderOptions {
+    pub guard_cf: bool,
     pub image_base: u64,
     pub subsystem: u16,
     pub file_alignment: u32,
@@ -70,11 +75,13 @@ impl Default for HeaderOptions {
     fn default() -> Self {
         Self {
             coff: CoffOptions {
+                timestamp: 0,
                 machine: bald_coff::IMAGE_FILE_MACHINE_AMD64,
                 large_address_aware: true,
                 dll: false,
             },
             optional: OptionalHeaderOptions {
+                guard_cf: false,
                 image_base: 0x1_4000_0000,
                 subsystem: 3,
                 file_alignment: 0x200,
@@ -161,6 +168,9 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         export_dir,
         tls_dir,
         debug_dir,
+        delay_dir,
+        load_config_dir,
+        resource_dir,
     } = inputs;
     let file_align = u64::from(opts.optional.file_alignment);
     let put16 = |f: &mut [u8], o: usize, v: u16| f[o..o + 2].copy_from_slice(&v.to_le_bytes());
@@ -206,6 +216,9 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let encoded_export = encoded_directory(export_dir, "export")?;
     let encoded_tls = encoded_directory(tls_dir, "TLS")?;
     let encoded_debug = encoded_directory(debug_dir, "debug")?;
+    let encoded_resource = encoded_directory(resource_dir, "resource")?;
+    let encoded_load_config = encoded_directory(load_config_dir, "load configuration")?;
+    let encoded_delay = encoded_directory(delay_dir, "delay import")?;
 
     let mut encoded_sections = Vec::with_capacity(order.len());
     let mut size_code = 0u64;
@@ -266,7 +279,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     file[pe_off..pe_off + 4].copy_from_slice(b"PE\0\0");
     put16(file, coff, opts.coff.machine);
     put16(file, coff + 2, section_count);
-    put32(file, coff + 4, 0); // TimeDateStamp
+    put32(file, coff + 4, opts.coff.timestamp); // TimeDateStamp
     put32(file, coff + 8, 0); // PointerToSymbolTable
     put32(file, coff + 12, 0); // NumberOfSymbols
     put16(file, coff + 16, 240); // SizeOfOptionalHeader
@@ -304,7 +317,11 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, opt + 64, 0); // CheckSum
     put16(file, opt + 68, opts.optional.subsystem);
     // DllCharacteristics: HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT.
-    put16(file, opt + 70, 0x0020 | 0x0040 | 0x0100);
+    put16(
+        file,
+        opt + 70,
+        0x0020 | 0x0040 | 0x0100 | if opts.optional.guard_cf { 0x4000 } else { 0 },
+    );
     put64(file, opt + 72, opts.optional.stack_reserve);
     put64(file, opt + 80, opts.optional.stack_commit);
     put64(file, opt + 88, opts.optional.heap_reserve);
@@ -345,6 +362,13 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         put32(file, dd + 6 * 8, encoded_debug[0]);
         put32(file, dd + 6 * 8 + 4, encoded_debug[1]);
     }
+
+    put32(file, dd + 2 * 8, encoded_resource[0]);
+    put32(file, dd + 2 * 8 + 4, encoded_resource[1]);
+    put32(file, dd + 10 * 8, encoded_load_config[0]);
+    put32(file, dd + 10 * 8 + 4, encoded_load_config[1]);
+    put32(file, dd + 13 * 8, encoded_delay[0]);
+    put32(file, dd + 13 * 8 + 4, encoded_delay[1]);
 
     // Section headers.
     let mut sh = opt + 240;
@@ -410,6 +434,9 @@ mod tests {
             export_dir: [0; 2],
             tls_dir: [0; 2],
             debug_dir: [0; 2],
+            delay_dir: [0; 2],
+            load_config_dir: [0; 2],
+            resource_dir: [0; 2],
         }
     }
 

@@ -123,6 +123,21 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .file_off
         .checked_add(debug.directory_off)
         .context("PE debug-directory file offset overflows u64")?;
+    if let Some(cet) = debug.cet_off {
+        let directory = directory_offset + if debug.record_size == 0 { 0 } else { 28 };
+        let directory = output_range(file.len(), directory, 28, "CET debug directory")?.start;
+        let payload =
+            output_range(file.len(), section.file_off + cet, 4, "CET debug record")?.start;
+        write_u32(file, directory + 4, debug.timestamp);
+        write_u32(file, directory + 12, 20); // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS
+        write_u32(file, directory + 16, 4);
+        write_u32(file, directory + 20, u32::try_from(section.rva + cet)?);
+        write_u32(file, directory + 24, u32::try_from(payload)?);
+        write_u32(file, payload, 1); // IMAGE_DLL_CHARACTERISTICS_EX_CET_COMPAT
+    }
+    if debug.record_size == 0 {
+        return Ok(());
+    }
     let record_offset = section
         .file_off
         .checked_add(debug.record_off)
@@ -148,6 +163,7 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .context("PE CodeView-record RVA overflows u64")?;
     let record_rva = u32::try_from(record_rva).context("PE CodeView-record RVA exceeds u32")?;
     let record_pointer = u32::try_from(record).context("PE CodeView file offset exceeds u32")?;
+    write_u32(file, directory + 4, debug.timestamp);
     write_u32(file, directory + 12, 2);
     write_u32(file, directory + 16, debug.record_size);
     write_u32(file, directory + 20, record_rva);
@@ -262,6 +278,47 @@ fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u6
         file[2..6].copy_from_slice(&displacement.to_le_bytes());
     }
     Ok(())
+}
+
+pub fn write_delay_imports(
+    file: &mut [u8],
+    prepared: &Prepared<'_>,
+    symbols: &crate::symbols::Symbols<'_>,
+    image_base: u64,
+) -> Result<Vec<(u64, u16)>> {
+    let Some(layout) = prepared.delay_layout else {
+        return Ok(Vec::new());
+    };
+    let helper = symbols
+        .definitions
+        .get(b"__delayLoadHelper2".as_slice())
+        .context("undefined delay import helper __delayLoadHelper2")?;
+    let rva = |id: bald_pe_write_types::OutputSectionId, offset| {
+        prepared.outsecs[id.index()].rva + offset
+    };
+    let output = import::delay::write(
+        &prepared.delay_plan,
+        rva(layout.data, 0),
+        rva(layout.text, layout.text_off),
+        rva(layout.xdata, layout.xdata_off),
+        image_base,
+        helper.rva,
+    )?;
+    for (id, offset, bytes) in [
+        (layout.data, 0, &output.data),
+        (layout.text, layout.text_off, &output.text),
+        (layout.pdata, layout.pdata_off, &output.pdata),
+        (layout.xdata, layout.xdata_off, &output.xdata),
+    ] {
+        let range = output_range(
+            file.len(),
+            prepared.outsecs[id.index()].file_off + offset,
+            bytes.len(),
+            "delayed imports",
+        )?;
+        file[range].copy_from_slice(bytes);
+    }
+    Ok(output.base_relocations)
 }
 
 #[cfg(test)]

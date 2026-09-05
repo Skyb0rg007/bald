@@ -5,6 +5,7 @@
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
 mod index;
+mod injected;
 mod msf;
 mod sections;
 mod symbols;
@@ -79,13 +80,42 @@ pub fn build_pdb_with_image(
     image: &[u8],
     contributions: &[Contribution],
 ) -> Result<Vec<u8>> {
+    build_pdb_with_options(
+        guid,
+        machine,
+        modules,
+        image,
+        contributions,
+        BuildOptions::default(),
+    )
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct BuildOptions<'a> {
+    pub page_size: Option<u32>,
+    pub injected_sources: &'a [(String, Vec<u8>)],
+}
+
+pub fn build_pdb_with_options(
+    guid: [u8; 16],
+    machine: u16,
+    modules: &[Module<'_>],
+    image: &[u8],
+    contributions: &[Contribution],
+    options: BuildOptions<'_>,
+) -> Result<Vec<u8>> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
     if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
     let merged = types::merge(modules)?;
-    let (names_stream, name_ids) = build_names(modules)?;
+    let extra_names: Vec<String> = options
+        .injected_sources
+        .iter()
+        .flat_map(|(name, _)| [name.clone(), injected::virtual_name(name)])
+        .collect();
+    let (names_stream, name_ids) = build_names_with_extra(modules, &extra_names)?;
     let built: Vec<Result<ModuleStream>> = modules
         .par_iter()
         .enumerate()
@@ -119,7 +149,7 @@ pub fn build_pdb_with_image(
     let (id_stream, id_hashes) = types::stream(&merged.ids, id_hash_index)?;
     let mut streams = vec![
         Vec::new(),
-        info_stream(guid),
+        Vec::new(), // named streams are assigned after all payloads exist.
         type_stream,
         Vec::new(), // DBI is filled once module stream indices are known.
         id_stream,
@@ -146,7 +176,13 @@ pub fn build_pdb_with_image(
             contributions,
         },
     )?;
-    build_msf(&streams)
+    let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
+    streams[1] = info_stream(guid, &named)?;
+    if let Some(page_size) = options.page_size {
+        msf::build_msf_with_block_size(&streams, page_size as usize)
+    } else {
+        build_msf(&streams)
+    }
 }
 
 fn build_module_stream(
@@ -198,20 +234,15 @@ fn build_module_stream(
     })
 }
 
-fn info_stream(guid: [u8; 16]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(89);
-    push32(&mut out, 20_000_404); // VC70
-    push32(&mut out, 0); // deterministic signature
-    push32(&mut out, 1); // age
+fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    push32(&mut out, 20_000_404);
+    push32(&mut out, 0);
+    push32(&mut out, 1);
     out.extend_from_slice(&guid);
-    // Named-stream map for /LinkInfo => 5 and /names => 6.
-    out.extend_from_slice(&[
-        0x11, 0, 0, 0, b'/', b'L', b'i', b'n', b'k', b'I', b'n', b'f', b'o', 0, b'/', b'n', b'a',
-        b'm', b'e', b's', 0, 2, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0,
-        0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
-    ]);
-    push32(&mut out, 20140508); // VC140: this PDB contains an IPI stream.
-    out
+    out.extend_from_slice(&injected::named_map(named)?);
+    push32(&mut out, 20140508); // IPI stream present
+    Ok(out)
 }
 
 fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
@@ -416,23 +447,29 @@ fn build_file_info(modules: &[Module<'_>]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn build_names<'a>(modules: &'a [Module<'_>]) -> Result<(Vec<u8>, FxHashMap<&'a str, u32>)> {
+fn build_names_with_extra<'a>(
+    modules: &'a [Module<'_>],
+    extra: &'a [String],
+) -> Result<(Vec<u8>, FxHashMap<&'a str, u32>)> {
     let mut ids: FxHashMap<&str, u32> = FxHashMap::default();
     let mut buffer = vec![0u8];
-    for module in modules {
-        for source in module
-            .sources
-            .iter()
-            .chain(module.symbol_names.iter().map(|(_, _, name)| name))
-        {
-            if ids.contains_key(source.as_str()) {
-                continue;
-            }
-            let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
-            ids.insert(source, id);
-            buffer.extend_from_slice(source.as_bytes());
-            buffer.push(0);
+    for source in modules
+        .iter()
+        .flat_map(|module| {
+            module
+                .sources
+                .iter()
+                .chain(module.symbol_names.iter().map(|(_, _, name)| name))
+        })
+        .chain(extra)
+    {
+        if ids.contains_key(source.as_str()) {
+            continue;
         }
+        let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
+        ids.insert(source, id);
+        buffer.extend_from_slice(source.as_bytes());
+        buffer.push(0);
     }
     let requested_capacity = ids
         .len()

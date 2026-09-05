@@ -22,6 +22,7 @@ use bald_pe_write_plan::{
 use rustc_hash::FxHashMap;
 
 pub struct RelocTargetContext<'a, 'data> {
+    pub absolutes: &'a FxHashMap<&'data [u8], u64>,
     pub definitions: &'a FxHashMap<&'data [u8], Def>,
     pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
@@ -61,12 +62,14 @@ pub fn resolve_target(
             )
         })?;
         return Ok(RelocTarget {
+            absolute: false,
             rva,
             out: Some(placement.out),
         });
     }
     if sym.section_number == IMAGE_SYM_ABSOLUTE {
         return Ok(RelocTarget {
+            absolute: true,
             rva: sym.value as u64,
             out: None,
         });
@@ -76,14 +79,26 @@ pub fn resolve_target(
     // image base. Their RVA is zero; absolute relocations add ImageBase in
     // `apply_reloc`, which produces the loader-visible virtual address.
     if matches!(original, b"__ImageBase" | b"__image_base__") {
-        return Ok(RelocTarget { rva: 0, out: None });
+        return Ok(RelocTarget {
+            absolute: false,
+            rva: 0,
+            out: None,
+        });
     }
     let mut name = original;
     for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
         if let Some(d) = context.definitions.get(name) {
             return Ok(RelocTarget {
+                absolute: false,
                 rva: d.rva,
                 out: Some(d.out),
+            });
+        }
+        if let Some(&value) = context.absolutes.get(name) {
+            return Ok(RelocTarget {
+                absolute: true,
+                rva: value,
+                out: None,
             });
         }
         if let Some(&fallback_name) = context.coff_weak.get(name) {
@@ -98,6 +113,7 @@ pub fn resolve_target(
                 && fallback.section_number == IMAGE_SYM_ABSOLUTE
             {
                 return Ok(RelocTarget {
+                    absolute: true,
                     rva: fallback.value as u64,
                     out: None,
                 });
@@ -111,12 +127,17 @@ pub fn resolve_target(
         if let Some(x) = ns.strip_prefix("__imp_") {
             if let Some(&slot) = context.import_slot_rvas.get(x) {
                 return Ok(RelocTarget {
+                    absolute: false,
                     rva: slot,
                     out: None,
                 });
             }
         } else if let Some(&t) = context.thunk_rvas.get(ns.as_ref()) {
-            return Ok(RelocTarget { rva: t, out: None });
+            return Ok(RelocTarget {
+                absolute: false,
+                rva: t,
+                out: None,
+            });
         }
         let Some(&next) = context.alternate_names.get(name) else {
             break;
@@ -158,6 +179,7 @@ fn write_checked_u32(mut field: Field<'_, 4>, value: i128, name: &str) -> Result
 
 #[derive(Clone, Copy)]
 pub struct RelocInput {
+    pub target_absolute: bool,
     pub machine: u16,
     pub field: usize,
     pub rtype: u16,
@@ -173,10 +195,14 @@ pub fn apply_reloc(
     input: RelocInput,
     base_relocs: &mut Vec<(u64, u16)>,
 ) -> Result<()> {
+    if input.target_absolute {
+        return apply_absolute(file, input);
+    }
     if input.machine == IMAGE_FILE_MACHINE_ARM64 {
         return apply_reloc_arm64(file, input, base_relocs);
     }
     let RelocInput {
+        target_absolute: _,
         machine: _,
         field,
         rtype,
@@ -369,6 +395,28 @@ pub fn write_arm64_range_thunk(
     Ok(())
 }
 
+fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
+    let arm64 = input.machine == IMAGE_FILE_MACHINE_ARM64;
+    if (!arm64 && input.rtype == IMAGE_REL_AMD64_ADDR64)
+        || (arm64 && input.rtype == IMAGE_REL_ARM64_ADDR64)
+    {
+        let mut field = output_field::<8>(file, input.field)?;
+        field.write_le(field.read_le().wrapping_add(input.target_rva));
+    } else if (!arm64 && input.rtype == IMAGE_REL_AMD64_ADDR32)
+        || (arm64 && input.rtype == IMAGE_REL_ARM64_ADDR32)
+    {
+        let field = output_field::<4>(file, input.field)?;
+        let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva);
+        write_checked_u32(field, value, "absolute ADDR32")?;
+    } else if input.rtype != 0 {
+        bail!(
+            "unsupported relocation {:#x} against an absolute PE symbol",
+            input.rtype
+        );
+    }
+    Ok(())
+}
+
 /// Apply an ARM64 COFF relocation. Page-relative forms (ADRP/ADD/LDR, branches)
 /// are position-independent within the image and need no base relocation; only
 /// the absolute ADDR32/ADDR64 forms do. Instruction immediates are inserted by
@@ -378,7 +426,11 @@ pub fn apply_reloc_arm64(
     input: RelocInput,
     base_relocs: &mut Vec<(u64, u16)>,
 ) -> Result<()> {
+    if input.target_absolute {
+        return apply_absolute(file, input);
+    }
     let RelocInput {
+        target_absolute: _,
         machine: _,
         field,
         rtype,
@@ -566,6 +618,7 @@ mod tests {
 
     fn input(machine: u16, rtype: u16, target_rva: u64, site_rva: u64) -> RelocInput {
         RelocInput {
+            target_absolute: false,
             machine,
             field: 0,
             rtype,
@@ -574,6 +627,27 @@ mod tests {
             target_section_number: None,
             site_rva,
             image_base: 0,
+        }
+    }
+
+    #[test]
+    fn absolute_values_do_not_rebase_in_either_machine_api() {
+        for (machine, rtype) in [
+            (0x8664, IMAGE_REL_AMD64_ADDR64),
+            (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR64),
+        ] {
+            let mut bytes = [0; 8];
+            let mut relocations = Vec::new();
+            let mut input = input(machine, rtype, 42, 0x1000);
+            input.target_absolute = true;
+            input.image_base = 0x140000000;
+            if machine == IMAGE_FILE_MACHINE_ARM64 {
+                apply_reloc_arm64(&mut bytes, input, &mut relocations).unwrap();
+            } else {
+                apply_reloc(&mut bytes, input, &mut relocations).unwrap();
+            }
+            assert_eq!(u64::from_le_bytes(bytes), 42);
+            assert!(relocations.is_empty());
         }
     }
 

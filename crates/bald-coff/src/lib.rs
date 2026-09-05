@@ -449,7 +449,9 @@ impl<'a> CoffObject<'a> {
             let size = bald_binary_read::read_u32_le(data, string_table_off)
                 .with_context(|| format!("{name}: missing COFF string-table header"))?
                 as usize;
-            if size < 4 {
+            // cvtres emits zero for an empty string table. Long-name offsets
+            // are still validated against the resulting empty range below.
+            if size != 0 && size < 4 {
                 bail!("{name}: invalid COFF string-table size {size}");
             }
             let Some(end) = bald_binary_read::range_end(data, string_table_off, size) else {
@@ -691,6 +693,10 @@ impl<'a> CoffObject<'a> {
 
 fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
     section.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0
+        || matches!(
+            name,
+            b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y"
+        )
         || name == b".llvm_addrsig"
         || name.starts_with(b".debug")
         || name == b".drectve"
@@ -964,6 +970,20 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(error.contains("auxiliary records"), "{error}");
+    }
+
+    #[test]
+    fn accepts_cvtres_empty_string_table_but_rejects_names_in_it() {
+        let mut bytes = object(42, 0, 20, 1);
+        bytes[20] = b'x';
+        CoffObject::parse("resource.obj", &bytes).unwrap();
+        bytes[20] = 0;
+        put32(&mut bytes, 24, 4);
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("string-table offset"), "{error}");
     }
 
     #[test]

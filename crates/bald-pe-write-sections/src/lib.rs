@@ -106,6 +106,15 @@ pub fn plan_with_optimizations<'a>(
     gc: Option<GcOptions<'_>>,
     icf: bool,
 ) -> Result<SectionPlan<'a>> {
+    plan_with_security(objects, gc, icf, false)
+}
+
+pub fn plan_with_security<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+    icf: bool,
+    guard_cf: bool,
+) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
     // contribution's offset so symbol RVAs and relocation sites can be found.
     let mut outsecs: Vec<OutSec> = Vec::new();
@@ -170,7 +179,13 @@ pub fn plan_with_optimizations<'a>(
                 & (IMAGE_SCN_CNT_CODE
                     | IMAGE_SCN_CNT_INITIALIZED_DATA
                     | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
-            let a = align_of_characteristics(sh.characteristics).max(1);
+            let a = align_of_characteristics(sh.characteristics).max(
+                if guard_cf && sh.characteristics & bald_coff::IMAGE_SCN_MEM_EXECUTE != 0 {
+                    16
+                } else {
+                    1
+                },
+            );
             os.align = os.align.max(a);
             pl[si] = Placement {
                 out: idx,
@@ -324,7 +339,13 @@ pub fn plan_with_optimizations<'a>(
         let section = input.section().index();
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
-        let align = align_of_characteristics(sh.characteristics).max(1);
+        let align = align_of_characteristics(sh.characteristics).max(
+            if guard_cf && sh.characteristics & bald_coff::IMAGE_SCN_MEM_EXECUTE != 0 {
+                16
+            } else {
+                1
+            },
+        );
         let off = align_up(os.size, align);
         let size = if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             sh.size_of_raw_data.max(sh.virtual_size) as u64

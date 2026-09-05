@@ -323,3 +323,39 @@ stops at a source line, reads locals and types, and walks the stack. Logs are in
 `C:\Users\Administrator\bald-results\pe-icf-validation.log` and
 `pe-icf-pdb-validation`. Relevant Clippy and formatting checks passed.
 This is compatibility validation, not a Chrome.dll performance result.
+
+## Native Chromium command compatibility (2026-09-06)
+
+The command path now implements Windows response quoting (including UTF-16
+BOM files), case-insensitive MSVC/LLD options, explicit `/MACHINE` dispatch,
+bare SDK `.lib` lookup, command-line include/alternate/default-library
+resolution, and lazy thin-archive extraction. PDB options cover explicit page
+sizes, image-relative PDB names, source-path normalization, deterministic
+image timestamps, and Natvis injected sources. DIA and LLVM both retrieve the
+embedded XML. The Windows environment script now selects x64 DIA before the
+x86 DLL exposed by VsDevCmd.
+
+The writer implements x64 delayed imports (name and ordinal), argument-saving
+resolver thunks and unwind records, CFG function/IAT/longjmp tables, load
+configuration, and CET extended characteristics with or without a PDB.
+Absolute COFF values such as CFG counts no longer acquire the image base or
+base relocations. Resource inputs and embedded manifests are merged with
+`cvtres.exe`/`mt.exe` on Windows and `llvm-cvtres`/`llvm-mt` elsewhere. Their
+subprocess time is included in each full link. MSVC's resource converter has no
+`/TIMESTAMP` option, so the generated COFF timestamp is normalized directly.
+
+`pe_compat` validates UTF-16 response files, SDK library lookup, thin archive
+laziness, Natvis content, delayed loading and argument preservation, resolver
+unwinding, live CFG targets/counts/alignment, CET records, merged resources and
+extracted manifests. All four integration cases pass on the Windows server.
+The tiny Windows 10 fixture provides a complete CRT load configuration and
+security cookie; omitting that metadata fails with INVALID_IMAGE_FORMAT for
+both Bald and LLD. `test-pdb-windows.ps1 -Icf -GcSections` also passes all four
+Clang/MSVC optimization configurations, including source breakpoints, locals,
+types, stacks, and folded symbol lookup. Native evidence is retained in
+`C:\Users\Administrator\bald-results\pe-compat-validation-complete.log`
+and `pe-compat-pdb-validation`.
+
+The full Linux workspace suite reports 1,054 passes and one ignored test.
+Relevant Clippy, formatting and whitespace checks pass. Full Chromium replay
+and application/debug validation are still in progress. These fixture results do not establish a Bald/RAD performance ratio.

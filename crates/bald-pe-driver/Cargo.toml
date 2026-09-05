@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+tempfile.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-archive-extract = { path = "../bald-archive-extract" }

@@ -13,6 +13,7 @@ use bald_subprocess as subprocess;
 use bald_timing::Timer;
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
+static COLOR_DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 use anyhow::Result as AnyResult;
 
@@ -80,6 +81,14 @@ fn run() -> std::result::Result<(), CliFailure> {
     let diagnostics = Diagnostics::default();
     let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
+    for arg in &argv {
+        if matches!(*arg, "--color-diagnostics" | "--no-color-diagnostics") {
+            COLOR_DIAGNOSTICS.store(
+                *arg == "--color-diagnostics",
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
     let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
@@ -281,7 +290,14 @@ fn run() -> std::result::Result<(), CliFailure> {
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
-    let input_format = match detect_input_format(&parsed.common.inputs, &parsed.pe.definitions) {
+    // /MACHINE is an explicit PE target. Its library inputs can require
+    // /LIBPATH lookup before any concrete object is available to inspect.
+    let detection = if parsed.pe.machine.is_some() {
+        Detection::Recognized(InputFormat::Coff)
+    } else {
+        detect_input_format(&parsed.common.inputs, &parsed.pe.definitions)
+    };
+    let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text can be a GNU linker script. The ELF input layer owns
         // that content-level decision, so weak/unknown evidence retains the
@@ -607,7 +623,11 @@ fn rollback_output_reporting(transaction: &OutputTransaction) {
 
 fn report_error(error: &bald_error::Error) {
     let kind = bald_error::kind(error);
-    eprintln!("bald: error[{}]: {error:#}", kind.code());
+    if COLOR_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("bald: \x1b[1;31merror[{}]:\x1b[0m {error:#}", kind.code());
+    } else {
+        eprintln!("bald: error[{}]: {error:#}", kind.code());
+    }
 }
 
 fn report_boundary_error(default_kind: ErrorKind, error: impl Into<anyhow::Error>) {

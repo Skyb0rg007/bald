@@ -2626,6 +2626,7 @@ dependencies = [
  "bald-timing",
  "rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -2652,6 +2653,7 @@ dependencies = [
 name = "bald-pe-import"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-arithmetic",
  "bald-error",
  "rustc-hash",

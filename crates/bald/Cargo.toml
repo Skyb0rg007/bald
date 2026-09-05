@@ -246,3 +246,7 @@ path = "tests/pe/runtime.rs"
 [[test]]
 name = "pe_icf"
 path = "tests/pe/icf.rs"
+
+[[test]]
+name = "pe_compat"
+path = "tests/pe/compat.rs"

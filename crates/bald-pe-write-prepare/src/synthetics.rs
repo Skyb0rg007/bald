@@ -17,6 +17,7 @@ use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::Import
 type RangeThunks = FxHashMap<RelocationSite, (OutputSectionId, u64)>;
 
 pub(super) struct SyntheticPlan {
+    pub delay_layout: Option<crate::DelayLayout>,
     pub thunk_base: u64,
     pub text_idx: Option<OutputSectionId>,
     pub idata_section: Option<IdataSection>,
@@ -37,7 +38,9 @@ pub(super) fn plan<'a>(
     let (thunk_base, mut text_idx) = reserve_import_thunks(
         sections,
         &imports.thunk_syms,
-        if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
+        if opts.guard_cf {
+            16
+        } else if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
             12
         } else {
             6
@@ -56,8 +59,56 @@ pub(super) fn plan<'a>(
     } else {
         FxHashMap::default()
     };
+    let delay_layout = if imports.delay.size == 0 {
+        None
+    } else {
+        anyhow::ensure!(
+            opts.machine == bald_coff::IMAGE_FILE_MACHINE_AMD64,
+            "delayed imports currently require x64"
+        );
+        let data = add_output_section(
+            sections,
+            b".didat",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+            8,
+            imports.delay.size,
+            true,
+            true,
+        );
+        let (text, text_off) = reserve(
+            sections,
+            b".text",
+            IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
+            16,
+            imports.delay.text_size,
+        );
+        let (pdata, pdata_off) = reserve(
+            sections,
+            b".pdata",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
+            4,
+            imports.delay.dlls.len() as u64 * 12,
+        );
+        let (xdata, xdata_off) = reserve(
+            sections,
+            b".xdata",
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
+            4,
+            8,
+        );
+        Some(crate::DelayLayout {
+            data,
+            text,
+            text_off,
+            pdata,
+            pdata_off,
+            xdata,
+            xdata_off,
+        })
+    };
     let order = output_order(&sections.outsecs);
     Ok(SyntheticPlan {
+        delay_layout,
         thunk_base,
         text_idx,
         idata_section,
@@ -137,9 +188,10 @@ fn add_debug_section<'a>(
     sections: &mut SectionPlan<'a>,
     opts: SyntheticOptions<'_>,
 ) -> Result<Option<DebugPlan>> {
-    let Some(path) = opts.pdb_path else {
+    if opts.pdb_path.is_none() && !opts.cet_compat {
         return Ok(None);
-    };
+    }
+    let path = opts.pdb_path.unwrap_or("");
     if path.as_bytes().contains(&0) {
         bail!("PDB path contains a NUL byte");
     }
@@ -156,18 +208,29 @@ fn add_debug_section<'a>(
         ),
     };
     let directory_off = align_up(sections.outsecs[index.index()].size, 4);
-    let record_off = directory_off + 28;
-    let record_size = 24usize
-        .checked_add(path.len())
-        .and_then(|size| size.checked_add(1))
-        .and_then(|size| u32::try_from(size).ok())
-        .context("PDB path is too long for a CodeView record")?;
+    let directory_size = (u32::from(opts.pdb_path.is_some()) + u32::from(opts.cet_compat)) * 28;
+    let record_off = directory_off + u64::from(directory_size);
+    let record_size = if opts.pdb_path.is_none() {
+        0
+    } else {
+        24usize
+            .checked_add(path.len())
+            .and_then(|size| size.checked_add(1))
+            .and_then(|size| u32::try_from(size).ok())
+            .context("PDB path is too long for a CodeView record")?
+    };
+    let cet_off = opts
+        .cet_compat
+        .then(|| align_up(record_off + u64::from(record_size), 4));
     let output = &mut sections.outsecs[index.index()];
     output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
     output.align = output.align.max(4);
-    output.size = record_off + record_size as u64;
+    output.size = cet_off.map_or(record_off + u64::from(record_size), |off| off + 4);
     output.has_raw = true;
     Ok(Some(DebugPlan {
+        directory_size,
+        cet_off,
+        timestamp: opts.timestamp,
         out: index,
         directory_off,
         record_off,
@@ -298,4 +361,25 @@ fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
         .collect();
     order.sort_by_key(|&index| (order_key(&outsecs[index.index()].name), index));
     order
+}
+
+fn reserve<'a>(
+    sections: &mut SectionPlan<'a>,
+    name: &'static [u8],
+    chars: u32,
+    align: u64,
+    size: u64,
+) -> (OutputSectionId, u64) {
+    let index = sections
+        .out_index
+        .get(name)
+        .copied()
+        .unwrap_or_else(|| add_output_section(sections, name, chars, align, 0, true, true));
+    let section = &mut sections.outsecs[index.index()];
+    let offset = align_up(section.size, align);
+    section.size = offset + size;
+    section.align = section.align.max(align);
+    section.has_raw = true;
+    section.chars |= chars;
+    (index, offset)
 }

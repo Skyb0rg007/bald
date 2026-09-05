@@ -3,6 +3,8 @@
 //! `.idata$N` fragments an import library ships, we build the directory,
 //! import-lookup / import-address tables, and hint/name table ourselves.
 
+pub mod delay;
+
 use bald_error::{Diagnostic, ErrorKind};
 
 type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;

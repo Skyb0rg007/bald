@@ -152,6 +152,13 @@ pub struct ValidationOptions {
 }
 
 pub struct PeOptions {
+    pub cet_compat: bool,
+    pub guard_cf: bool,
+    pub delay_load: Vec<String>,
+    pub timestamp: u32,
+    pub pdb_page_size: Option<u32>,
+    pub pdb_source_path: Option<String>,
+    pub natvis: Vec<(String, Vec<u8>)>,
     /// Discard unreferenced COMDAT sections after duplicate selection.
     pub gc_sections: bool,
     /// Fold identical code and compatible COMDAT metadata.
@@ -186,6 +193,13 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            cet_compat: false,
+            guard_cf: false,
+            delay_load: Vec::new(),
+            timestamp: 0,
+            pdb_page_size: None,
+            pdb_source_path: None,
+            natvis: Vec::new(),
             gc_sections: false,
             icf: false,
             image_base: 0x1_4000_0000,
@@ -557,6 +571,9 @@ pub struct OutSec {
 }
 
 pub struct DebugPlan {
+    pub directory_size: u32,
+    pub cet_off: Option<u64>,
+    pub timestamp: u32,
     pub out: OutputSectionId,
     pub directory_off: u64,
     pub record_off: u64,
@@ -635,6 +652,7 @@ impl Def {
 /// synthesized address. Section-relative relocations require the former.
 #[derive(Clone, Copy)]
 pub struct RelocTarget {
+    pub absolute: bool,
     pub rva: u64,
     pub out: Option<OutputSectionId>,
 }

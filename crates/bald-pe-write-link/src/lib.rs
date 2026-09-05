@@ -4,6 +4,7 @@ mod image;
 mod layout;
 mod metadata;
 mod relocations;
+mod security;
 mod symbols;
 
 use anyhow::{Result, bail};
@@ -42,6 +43,8 @@ fn link_output<'a>(
         PrepareOptions {
             gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
             icf: opts.icf,
+            guard_cf: opts.guard_cf,
+            delay_load: &opts.delay_load,
             validation: bald_pe_write_plan::ValidationOptions {
                 machine: opts.machine,
                 file_alignment: opts.file_alignment,
@@ -57,19 +60,24 @@ fn link_output<'a>(
                 dll_name: &opts.dll_name,
             },
             synthetics: SyntheticOptions {
+                cet_compat: opts.cet_compat,
+                guard_cf: opts.guard_cf,
+                timestamp: opts.timestamp,
                 machine: opts.machine,
                 section_alignment: opts.section_alignment,
                 pdb_path: opts.pdb_path.as_deref(),
             },
         },
     )?;
+    let mut security = security::reserve(objects, &mut prepared, opts)?;
     let image_layout = layout::place_sections(&mut prepared)?;
-    let symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
+    let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
     let import_addresses = symbols::import_addresses(&prepared);
+    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     let mut file = image::build(objects, &prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
 
-    let base_relocations = relocations::apply(
+    let mut base_relocations = relocations::apply(
         &mut file,
         objects,
         relocations::RelocationOptions {
@@ -82,6 +90,14 @@ fn link_output<'a>(
         &section_numbers,
     )?;
     image::write_imports(&mut file, &prepared, &import_addresses)?;
+    base_relocations.extend(image::write_delay_imports(
+        &mut file,
+        &prepared,
+        &symbols,
+        opts.image_base,
+    )?);
+    security.write(&mut file, &prepared)?;
+    let load_config = security::load_config(&file, &prepared, &symbols)?;
     let export_directory = metadata::write_exports(&mut file, &prepared, &symbols)?;
     let reloc_layout = layout::append_base_relocations(
         &mut file,
@@ -107,6 +123,7 @@ fn link_output<'a>(
         &HeaderInputs {
             options: HeaderOptions {
                 coff: CoffOptions {
+                    timestamp: opts.timestamp,
                     machine: opts.machine,
                     large_address_aware: opts.large_address_aware,
                     dll: opts.dll,
@@ -114,6 +131,7 @@ fn link_output<'a>(
                 optional: OptionalHeaderOptions {
                     image_base: opts.image_base,
                     subsystem: opts.subsystem,
+                    guard_cf: opts.guard_cf,
                     file_alignment: opts.file_alignment,
                     section_alignment: opts.section_alignment,
                     stack_reserve: opts.stack_reserve,
@@ -133,25 +151,32 @@ fn link_output<'a>(
             reloc_rva: reloc_layout.directory[0],
             reloc_size: reloc_layout.directory[1],
             import_dirs: metadata::import_directories(&prepared, &import_addresses),
+            delay_dir: prepared.delay_layout.map_or([0, 0], |layout| {
+                [
+                    prepared.outsecs[layout.data.index()].rva,
+                    prepared.delay_plan.directory_size,
+                ]
+            }),
             exception_dir: exception_directory,
             export_dir: export_directory,
             tls_dir: tls_directory,
+            load_config_dir: load_config,
+            resource_dir: prepared
+                .out_index
+                .get(b".rsrc".as_slice())
+                .map_or([0, 0], |id| {
+                    let section = &prepared.outsecs[id.index()];
+                    [section.rva, section.size]
+                }),
             debug_dir: prepared.debug_plan.as_ref().map_or([0, 0], |debug| {
                 [
                     prepared.outsecs[debug.out.index()].rva + debug.directory_off,
-                    28,
+                    u64::from(debug.directory_size),
                 ]
             }),
         },
     )?;
-    let pdb = metadata::pdb(
-        objects,
-        opts.machine,
-        &prepared,
-        &symbols,
-        &section_numbers,
-        &file,
-    )?;
+    let pdb = metadata::pdb(objects, opts, &prepared, &symbols, &section_numbers, &file)?;
     Ok(LinkOutput {
         image: file,
         pdb,

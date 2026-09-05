@@ -108,6 +108,18 @@ outputs. Local export targets pull lazy archive members, while
 `/EXPORT:public=DLL.symbol` writes a loader-resolved forwarded export. The TLS
 data directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
+Native MSVC/LLD spellings support Windows response-file quoting and UTF-16
+response files, explicit `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`,
+`/INCLUDE` and `/ALTERNATENAME`. Thin COFF archives load referenced members
+lazily. On x64, `/DELAYLOAD` builds delayed import descriptors, lazy thunks,
+and unwind records using `__delayLoadHelper2`. `/GUARD:CF` emits live function,
+IAT and longjmp target tables and the load-configuration directory;
+`/CETCOMPAT` emits extended DLL characteristics. `.res` inputs and embedded
+manifests are merged using MSVC/SDK `cvtres.exe` and `mt.exe` on Windows,
+or `llvm-cvtres` and `llvm-mt` elsewhere. These tools run inside each full link.
+`/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`, and embedded
+`/NATVIS` are supported; both LLVM and native DIA read the injected sources.
+
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
 deterministic PDB with per-object modules, merged embedded CodeView types in
 TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated

@@ -56,6 +56,9 @@ function Import-VsDevEnvironment {
             [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
         }
     }
+    # VsDevCmd can expose the x86 DIA DLL first even in an x64 environment.
+    # Native llvm-pdbutil uses registration-free COM and needs the matching DLL.
+    Add-ProcessPath (Join-Path $installation 'DIA SDK\bin\amd64')
 }
 
 $nativeLlvmRoot = [Environment]::GetEnvironmentVariable('BALD_NATIVE_LLVM', 'User')

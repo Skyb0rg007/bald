@@ -1,5 +1,8 @@
 //! PE/COFF linker-driver orchestration.
 
+mod directives;
+mod resources;
+
 use anyhow::{Context, Result};
 use bald_archive_extract as archive_extract;
 use bald_args_common::{Input, InputKind};
@@ -94,6 +97,7 @@ fn extract_coff_inputs<'a>(
     datas: &[&'a [u8]],
     entry: &str,
     explicit_exports: &[String],
+    mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
@@ -172,6 +176,7 @@ fn extract_coff_inputs<'a>(
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
         eager.undefined.push(entry.as_bytes().to_vec());
+        eager.undefined.push(b"_load_config_used".to_vec());
         eager.undefined.extend(export_roots.iter().cloned());
         eager.undefined.extend(alternate_roots.iter().cloned());
 
@@ -211,6 +216,24 @@ fn extract_coff_inputs<'a>(
                         defined: vec![reason.clone()],
                         undefined: Vec::new(),
                     })
+                }
+                Some(coff_archive::Member::Thin(name)) => {
+                    let path = paths[loc.0]
+                        .parent()
+                        .unwrap_or_else(|| std::path::Path::new("."))
+                        .join(name);
+                    let bytes = load_thin(&path).with_context(|| {
+                        format!(
+                            "cannot read thin archive member {} from {}",
+                            path.display(),
+                            paths[loc.0].display()
+                        )
+                    })?;
+                    let object = coff::CoffObject::parse(path.display().to_string(), bytes)
+                        .map_err(bald_error::Error::into_anyhow)?;
+                    let symbols = coff_archive_symbols(&object);
+                    objects.push(object);
+                    Ok(symbols)
                 }
                 Some(coff_archive::Member::Meta) | None => anyhow::bail!(
                     "{}: archive index names missing member at {:#x}",
@@ -445,6 +468,13 @@ fn link_inner<'link>(
         icf,
         options: pe_args,
     } = request;
+    let mut search_dirs = lib_dirs.to_vec();
+    if !pe_args.ignore_env
+        && let Some(lib) = std::env::var_os("LIB")
+    {
+        search_dirs.extend(std::env::split_paths(&lib));
+    }
+    let lib_dirs = search_dirs.as_slice();
     // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
     // have no entry point; an executable defaults to the CRT entry. Compute
     // this before archive extraction because an entry living in a library is
@@ -483,11 +513,27 @@ fn link_inner<'link>(
     // Resolve inputs to concrete file paths: plain object/library files, and
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut resource_paths = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
     for input in inputs {
         match &input.kind {
             InputKind::File(p) => {
-                let path = std::path::PathBuf::from(p.as_ref());
+                let mut path = std::path::PathBuf::from(p.as_ref());
+                // Native link commands name SDK libraries directly. As with
+                // link.exe, search a bare name in /LIBPATH and LIB only after
+                // checking the working directory; explicit paths stay exact.
+                if path.components().count() == 1
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("lib"))
+                    && !path.is_file()
+                    && let Some(found) = lib_dirs
+                        .iter()
+                        .map(|dir| dir.join(&path))
+                        .find(|p| p.is_file())
+                {
+                    path = found;
+                }
                 if is_module_definition_input(&pe_args.definitions, &path) {
                     if module_definition.is_some() {
                         anyhow::bail!("a PE link accepts only one module-definition (.def) file");
@@ -497,6 +543,11 @@ fn link_inner<'link>(
                     })?;
                     module_definition =
                         Some(parse_module_definition(&path.display().to_string(), data)?);
+                } else if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("res"))
+                {
+                    resource_paths.push(path);
                 } else {
                     paths.push(path);
                 }
@@ -543,15 +594,40 @@ fn link_inner<'link>(
     // CoffObject views remain valid for the whole link. Indexed collection
     // retains command-line order while independent opens run in parallel.
     timer.phase("pe-inputs");
-    let mut datas: Vec<&'link [u8]> =
+    let mut datas: Vec<&[u8]> =
         par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
+    let mut command_directives = pe_args.directives.clone();
+    if !pe_args.delay_load.is_empty() {
+        command_directives.push("/include:__delayLoadHelper2".into());
+    }
+    let directive_data = if command_directives.is_empty() {
+        None
+    } else {
+        let machine = pe_args
+            .machine
+            .or_else(|| {
+                datas
+                    .iter()
+                    .find(|data| coff::is_coff(data))
+                    .map(|data| u16::from_le_bytes([data[0], data[1]]))
+            })
+            .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+        Some(directives::object(machine, &command_directives)?)
+    };
+    if let Some(data) = &directive_data {
+        paths.insert(0, "<command line>".into());
+        datas.insert(0, data);
+    }
     timer.phase("pe-load");
     let mut explicit_exports = pe_args.exports.clone();
     if let Some(definition) = &module_definition {
         explicit_exports.extend(definition.exports.iter().cloned());
     }
-    let (objects, imports) = loop {
-        let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &explicit_exports)?;
+    let (mut objects, imports) = loop {
+        let (objects, imports) =
+            extract_coff_inputs(&paths, &datas, &entry, &explicit_exports, |path| {
+                mmap_input(input_context, path)
+            })?;
         let Some((path, source)) = next_pe_default_library(
             &objects,
             &paths,
@@ -598,6 +674,24 @@ fn link_inner<'link>(
         .first()
         .map(|o| o.header.machine)
         .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+    if let Some(expected) = pe_args.machine {
+        anyhow::ensure!(
+            machine == expected,
+            "input machine {machine:#x} does not match /MACHINE {expected:#x}"
+        );
+    }
+    let resource_data = resources::build(&resource_paths, &objects, pe_args, machine, dll)?;
+    if let Some(data) = &resource_data {
+        anyhow::ensure!(
+            !objects.iter().any(|object| object
+                .sections
+                .iter()
+                .enumerate()
+                .any(|(si, _)| object.section_name_at(si).starts_with(b".rsrc"))),
+            "cannot merge precompiled COFF resources with .res inputs"
+        );
+        objects.push(coff::CoffObject::parse("<resources>", data)?);
+    }
     // lld-link parses ordinary PE header options before `/DEF`, then applies
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
@@ -652,10 +746,46 @@ fn link_inner<'link>(
         os_version: pe_args.os_version,
         image_version,
         subsystem_version: pe_args.subsystem_version,
-        pdb_path: pe_args
-            .pdb
+        pdb_path: pe_args.pdb.as_ref().map(|path| {
+            pe_args.pdb_alt_path.as_ref().map_or_else(
+                || path.to_string_lossy().into_owned(),
+                |pattern| {
+                    pattern
+                        .replace(
+                            "%_PDB%",
+                            &path.file_name().unwrap_or_default().to_string_lossy(),
+                        )
+                        .replace(
+                            "%_pdb%",
+                            &path.file_name().unwrap_or_default().to_string_lossy(),
+                        )
+                        .replace(
+                            "%_EXT%",
+                            &output.extension().unwrap_or_default().to_string_lossy(),
+                        )
+                },
+            )
+        }),
+        pdb_page_size: pe_args.pdb_page_size,
+        pdb_source_path: pe_args
+            .pdb_source_path
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
+        natvis: pe_args
+            .natvis
+            .iter()
+            .map(|path| {
+                Ok((
+                    path.to_string_lossy().into_owned(),
+                    std::fs::read(path)
+                        .with_context(|| format!("cannot read Natvis {}", path.display()))?,
+                ))
+            })
+            .collect::<Result<_>>()?,
+        timestamp: pe_args.timestamp,
+        cet_compat: pe_args.cet_compat,
+        guard_cf: pe_args.guard_cf,
+        delay_load: pe_args.delay_load.clone(),
         export_all_symbols: pe_args.export_all_symbols,
         exports: explicit_exports,
         large_address_aware: pe_args.large_address_aware,

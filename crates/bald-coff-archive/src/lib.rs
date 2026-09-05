@@ -7,9 +7,10 @@ const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
 pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
+pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
 
 pub fn is_archive(data: &[u8]) -> bool {
-    data.starts_with(ARCHIVE_MAGIC)
+    data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)
 }
 
 pub const IMPORT_TYPE_CODE: u16 = 0;
@@ -34,6 +35,7 @@ pub struct ShortImport {
 
 pub enum Member<'a> {
     Coff(&'a [u8]),
+    Thin(&'a str),
     Import(&'a [u8]),
     Meta,
 }
@@ -52,6 +54,8 @@ impl<'a> Archive<'a> {
         let mut index = Vec::new();
         let mut off = ARCHIVE_MAGIC.len();
         let mut linker_member_seen = 0u32;
+        let thin = data.starts_with(THIN_MAGIC);
+        let mut long_names = &[][..];
         while off < data.len() {
             let Some(header) = FixedRecord::<60>::at(data, off) else {
                 bail!("truncated archive member header at {off:#x}");
@@ -70,7 +74,9 @@ impl<'a> Archive<'a> {
                 format!("invalid archive member size `{size_text}` at {off:#x}")
             })?;
             let body_off = off + 60;
-            let body = bald_binary_read::slice(data, body_off, size)
+            let external = thin && !matches!(name, "/" | "//" | "/SYM64/" | "");
+            let stored_size = if external { 0 } else { size };
+            let body = bald_binary_read::slice(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
             let body_end = body_off + body.len();
             let member = if name == "/" || name.is_empty() {
@@ -80,7 +86,31 @@ impl<'a> Archive<'a> {
                 linker_member_seen += 1;
                 Member::Meta
             } else if name == "//" {
+                long_names = body;
                 Member::Meta
+            } else if external {
+                let path = if let Some(offset) = name.strip_prefix('/') {
+                    let offset: usize = offset
+                        .trim_end_matches('/')
+                        .trim()
+                        .parse()
+                        .context("invalid thin archive name offset")?;
+                    let entry = long_names
+                        .get(offset..)
+                        .context("thin archive name offset is out of bounds")?;
+                    let end = entry
+                        .windows(2)
+                        .position(|w| w == b"/\n")
+                        .or_else(|| entry.iter().position(|&b| b == 0))
+                        .context("unterminated thin archive member name")?;
+                    std::str::from_utf8(&entry[..end]).context("thin archive path is not UTF-8")?
+                } else {
+                    name.trim_end_matches('/')
+                };
+                if path.is_empty() {
+                    bail!("empty thin archive member path");
+                }
+                Member::Thin(path)
             } else if FixedRecord::<4>::at(body, 0)
                 .is_some_and(|prefix| prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff)
             {
@@ -94,7 +124,7 @@ impl<'a> Archive<'a> {
             };
             members.push((off as u64, member));
             off = body_end
-                .checked_add(size & 1)
+                .checked_add(stored_size & 1)
                 .context("archive member alignment overflow")?;
             if off > data.len() {
                 bail!("archive member at {body_off:#x} is missing its alignment byte");

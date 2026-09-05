@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 /// Per-link warning and diagnostic policy.
 pub struct Diagnostics {
     warnings: AtomicU64,
+    color: AtomicBool,
     quiet: AtomicBool,
     error_limit: AtomicUsize,
 }
@@ -11,6 +12,7 @@ impl Default for Diagnostics {
     fn default() -> Self {
         Self {
             warnings: AtomicU64::new(0),
+            color: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
             error_limit: AtomicUsize::new(20),
         }
@@ -25,7 +27,15 @@ impl Diagnostics {
             return;
         }
         self.warnings.fetch_add(1, Ordering::Relaxed);
-        eprintln!("bald: warning: {what}");
+        if self.color.load(Ordering::Relaxed) {
+            eprintln!("bald: \x1b[1;35mwarning:\x1b[0m {what}");
+        } else {
+            eprintln!("bald: warning: {what}");
+        }
+    }
+
+    pub fn set_color(&self, enabled: bool) {
+        self.color.store(enabled, Ordering::Relaxed);
     }
 
     /// `-w`/`--no-warnings`: stop displaying and counting warnings.
