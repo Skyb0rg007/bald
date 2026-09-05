@@ -80,6 +80,10 @@ struct SectionLinks {
 /// Resolve section relationships once instead of searching the output order
 /// and link-order list for every header. Ordinary links allocate nothing.
 /// The caller has already validated every section in `order`.
+// Keep this optional indexing pass out of write_tail: inlining it slowed
+// ordinary small links even when neither kind of relationship was present.
+#[cold]
+#[inline(never)]
 fn index_section_links(
     output_count: usize,
     order: &[OutputSectionId],
@@ -418,13 +422,17 @@ pub fn write_tail(
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
         let symtab_shndx = numbering.symtab;
-        let links = index_section_links(
-            layout.outsecs.len(),
-            layout.order,
-            numbering,
-            layout.emit_relocs,
-            layout.link_order_targets,
-        );
+        let links = if layout.emit_relocs.is_empty() && layout.link_order_targets.is_empty() {
+            Vec::new()
+        } else {
+            index_section_links(
+                layout.outsecs.len(),
+                layout.order,
+                numbering,
+                layout.emit_relocs,
+                layout.link_order_targets,
+            )
+        };
 
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
         for (k, &i) in layout.order.iter().enumerate() {
