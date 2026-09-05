@@ -975,6 +975,97 @@ int main(void) {
 }
 
 #[test]
+fn copy_assignment_at_bulk_boundary() {
+    use std::fmt::Write;
+
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = Path::new("/lib64/ld-linux-x86-64.so.2");
+    if !interpreter.exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    for count in [4_095, 4_096] {
+        let mut t = TestDir::new();
+        let mut library = String::from(".data\n");
+        let mut main = String::from(".text\n.globl _start\n_start:\nmov $1,%edi\n");
+        // Reverse references relative to provider order: COPY records need not
+        // be sorted by global ID. Check every value, rather than a checksum.
+        for i in 0..count {
+            writeln!(library, ".globl data_{i}, alias_{i}\n.type data_{i},@object\n.type alias_{i},@object\n.size data_{i},4\n.size alias_{i},4\ndata_{i}:\nalias_{i}:\n.long {i}").unwrap();
+            let j = count - i - 1;
+            writeln!(main, "cmpl ${j}, data_{j}(%rip)\njne .Lfail").unwrap();
+        }
+        library.push_str(".globl got_only\n.type got_only,@object\n.size got_only,4\ngot_only:\n.long 73\n.text\n.globl probe\n.type probe,@function\nprobe:\nmov $91,%eax\nret\n");
+        main.push_str("mov $2,%edi\nmov got_only@GOTPCREL(%rip),%rax\ncmpl $73,(%rax)\njne .Lfail\nmov $3,%edi\ncall probe@PLT\ncmp $91,%eax\njne .Lfail\nmov $4,%edi\nlea probe(%rip),%rax\ncall *%rax\ncmp $91,%eax\njne .Lfail\nmov $5,%edi\nlea data_0(%rip),%rax\ncmp alias_0@GOTPCREL(%rip),%rax\njne .Lfail\nxor %edi,%edi\njmp .Lexit\n.Lfail:\n.Lexit:\nmov $60,%eax\nsyscall\n");
+        for source in [&mut library, &mut main] {
+            source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
+        }
+        let libobj = t.compile("copy-lib.s", &library, &[]);
+        let so = t.path("libcopy.so");
+        let built = Command::new("cc")
+            .args(["-shared", "-nostdlib", "-o"])
+            .arg(&so)
+            .arg(libobj)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let obj = t.compile("copy-main.s", &main, &[]);
+        for flags in [
+            &[][..],
+            &["-s"][..],
+            &["--emit-relocs"][..],
+            &["--gc-sections"][..],
+            &["-pie"][..],
+            &["--incremental"][..],
+        ] {
+            let exe = t.path("copy.out");
+            for _ in 0..if flags.contains(&"--incremental") {
+                2
+            } else {
+                1
+            } {
+                let linked = Command::new(bald_test_support::bald_executable())
+                    .args(["--no-fork", "-dynamic-linker"])
+                    .arg(interpreter)
+                    .args(flags)
+                    .arg(&obj)
+                    .arg(&so)
+                    .arg("-o")
+                    .arg(&exe)
+                    .output()
+                    .unwrap();
+                assert!(
+                    linked.status.success(),
+                    "{count} {flags:?}: {}",
+                    String::from_utf8_lossy(&linked.stderr)
+                );
+                assert_eq!(run(&exe).status.code(), Some(0), "{count} {flags:?}");
+                let relocs = Command::new(readelf())
+                    .arg("-rW")
+                    .arg(&exe)
+                    .output()
+                    .unwrap();
+                assert!(relocs.status.success());
+                assert_eq!(
+                    String::from_utf8_lossy(&relocs.stdout)
+                        .matches("R_X86_64_COPY")
+                        .count(),
+                    count,
+                    "{flags:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn dso_without_soname_keeps_exact_input_path() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
