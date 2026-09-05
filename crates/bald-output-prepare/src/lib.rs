@@ -276,7 +276,8 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     }
 
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let populate = POPULATE_AVAILABLE && !streaming_write;
+    let populate = POPULATE_AVAILABLE
+        && bald_performance_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
     let handle = populate.then(|| {
         let base = map.as_mut_ptr() as usize;
         let len = mapped_len;
