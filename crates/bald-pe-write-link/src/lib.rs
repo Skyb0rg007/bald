@@ -4,6 +4,7 @@ mod image;
 mod layout;
 mod metadata;
 mod relocations;
+mod section_attributes;
 mod security;
 mod symbols;
 
@@ -124,6 +125,7 @@ fn link_output<'a>(
         &base_relocations,
     )?;
     let exception_directory = metadata::exception_directory(&mut file, &prepared)?;
+    section_attributes::apply(objects, &mut prepared.outsecs)?;
     let tls_directory = symbols
         .definitions
         .get(b"_tls_used".as_slice())

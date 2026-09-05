@@ -10,6 +10,161 @@ fn run(command: &mut Command) -> String {
     );
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
+
+#[test]
+fn section_directives_protect_pages_and_reject_unknown_embedded_options() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let Some(imports) = t.import_lib("kernel32", &["VirtualQuery", "VirtualProtect"]) else {
+        return;
+    };
+    let source = r#"
+#pragma section("prot$mem",read,write)
+__declspec(allocate("prot$mem")) volatile int protected_value=41;
+typedef unsigned long long Size;
+struct Info { void *base, *allocation; unsigned allocation_protect; unsigned short partition, pad; Size size; unsigned state, protect, type, pad2; };
+__declspec(dllimport) Size __stdcall VirtualQuery(const void*, struct Info*, Size);
+__declspec(dllimport) int __stdcall VirtualProtect(void*, Size, unsigned, unsigned*);
+int entry(void) {
+  struct Info info; unsigned old;
+  if (VirtualQuery((const void*)&protected_value,&info,sizeof(info))!=sizeof(info) || info.protect!=2) return 1;
+  if (!VirtualProtect((void*)&protected_value,4,4,&old) || old!=2) return 2;
+  protected_value++;
+  if (!VirtualProtect((void*)&protected_value,4,2,&old) || old!=4) return 3;
+  return protected_value;
+}
+
+"#;
+    for embedded in [false, true] {
+        let source = format!(
+            "{}\n{source}",
+            if embedded {
+                "#pragma comment(linker, \"/sEcTiOn:prot,r\")"
+            } else {
+                ""
+            }
+        );
+        let object = t.cc("protected.c", &source);
+        for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
+            let image = t.path("protected.exe");
+            let mut command = Command::new(linker);
+            command
+                .args([
+                    "/machine:x64",
+                    "/entry:entry",
+                    "/subsystem:console",
+                    "/nodefaultlib",
+                ])
+                .arg(format!("/out:{}", image.display()))
+                .args([&object, &imports]);
+            if !embedded {
+                command.arg("/SECTION:prot,R");
+            }
+            run(&mut command);
+            let bytes = std::fs::read(&image).unwrap();
+            let read32 = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let read16 = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+            let pe = read32(0x3c) as usize;
+            let first = pe + 24 + read16(pe + 20) as usize;
+            let section = (0..read16(pe + 6) as usize)
+                .map(|i| first + i * 40)
+                .find(|&at| bytes[at..at + 8] == *b"prot\0\0\0\0")
+                .unwrap();
+            assert_eq!(read32(section + 36) & 0xfe00_0000, 0x4000_0000);
+            if let Some(mut process) = pe_command(&image) {
+                assert_eq!(process.status().unwrap().code(), Some(42));
+            }
+        }
+    }
+    let object = t.cc(
+        "unknown.c",
+        "#pragma comment(linker, \"/bald_unknown_section:prot,r\")\nint entry(void){return 0;}\n",
+    );
+    let output = Command::new(bald_executable())
+        .args(["/machine:x64", "/entry:entry"])
+        .arg(format!("/out:{}", t.path("unknown.exe").display()))
+        .arg(object)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported COFF directives"));
+}
+#[test]
+fn merged_sections_keep_destination_permissions_and_relocated_subsections() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "merged.c",
+        r#"
+#pragma section("source$z",read,write)
+#pragma section("source$a",read,write)
+#pragma section("target$m",read)
+__declspec(allocate("source$z")) volatile int last=31;
+__declspec(allocate("source$a")) volatile int first=11;
+__declspec(allocate("target$m")) const volatile int prefix=7;
+#pragma comment(linker,"/MERGE:source=middle")
+#pragma comment(linker,"/MERGE:middle=target")
+int entry(void) {
+  if ((unsigned long long)&first <= (unsigned long long)&prefix) return 1;
+  if ((unsigned long long)&last - (unsigned long long)&first != 4) return 2;
+  return first + last;
+}
+"#,
+    );
+    for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
+        let image = t.path("merged.exe");
+        run(Command::new(linker)
+            .args([
+                "/machine:x64",
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+            ])
+            .arg(format!("/out:{}", image.display()))
+            .arg(&object));
+        let dump = run(Command::new("llvm-readobj").arg("--sections").arg(&image));
+        assert!(
+            !dump.contains("Name: source") && !dump.contains("Name: middle"),
+            "{dump}"
+        );
+        let target = dump
+            .split("Name: target")
+            .nth(1)
+            .unwrap()
+            .split("Section {")
+            .next()
+            .unwrap();
+        assert!(
+            target.contains("IMAGE_SCN_MEM_READ") && !target.contains("IMAGE_SCN_MEM_WRITE"),
+            "{target}"
+        );
+        if let Some(mut process) = pe_command(&image) {
+            assert_eq!(process.status().unwrap().code(), Some(42));
+        }
+    }
+    for directive in [
+        "/MERGE:a=b /MERGE:b=a",
+        "/MERGE:source=",
+        "/MERGE:.pdata=.rdata",
+    ] {
+        let bad = t.cc(
+            "badmerge.c",
+            &format!("#pragma comment(linker, \"{directive}\")\nint entry(void){{return 0;}}\n"),
+        );
+        let output = Command::new(bald_executable())
+            .args(["/machine:x64", "/entry:entry"])
+            .arg(format!("/out:{}", t.path("badmerge.exe").display()))
+            .arg(bad)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{directive}");
+    }
+}
+
 #[test]
 fn windows_response_directives_and_natvis_reach_the_image_and_pdb() {
     if !tools()

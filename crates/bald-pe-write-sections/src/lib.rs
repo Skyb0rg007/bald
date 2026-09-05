@@ -2,6 +2,7 @@
 
 mod gc;
 mod icf;
+mod merge;
 pub use gc::GcOptions;
 
 use anyhow::{Context, Result, bail};
@@ -473,12 +474,14 @@ pub fn plan_with_security<'a>(
     } else {
         None
     };
-    Ok(SectionPlan {
+    let mut plan = SectionPlan {
         outsecs,
         out_index,
         placements,
         traditional_import,
-    })
+    };
+    merge::apply(objects, &mut plan)?;
+    Ok(plan)
 }
 
 #[cfg(test)]

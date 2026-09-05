@@ -425,7 +425,9 @@ fn next_pe_default_library(
     let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
     for object in objects {
         for (option, value) in object.directives() {
-            if option.eq_ignore_ascii_case(b"nodefaultlib") {
+            if option.eq_ignore_ascii_case(b"nodefaultlib")
+                || option.eq_ignore_ascii_case(b"disallowlib")
+            {
                 let Some(name) = value.filter(|name| !name.is_empty()) else {
                     anyhow::bail!(
                         "{}: /NODEFAULTLIB is not allowed without a library name in .drectve",
@@ -704,6 +706,7 @@ fn link_inner<'link>(
     };
 
     timer.phase("pe-parse");
+    directives::validate(&objects)?;
     let dll_name = module_definition
         .as_ref()
         .and_then(|definition| definition.name.clone())
