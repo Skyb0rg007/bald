@@ -639,6 +639,18 @@ large_marker:
   .long 0x12345678
 "#,
     );
+    let small_any = t.cc(
+        "small-any.s",
+        &std::fs::read_to_string(t.path("small.s"))
+            .unwrap()
+            .replace(",largest,pick", ",discard,pick"),
+    );
+    let large_any = t.cc(
+        "large-any.s",
+        &std::fs::read_to_string(t.path("large.s"))
+            .unwrap()
+            .replace(",largest,pick", ",discard,pick"),
+    );
     let entry = t.cc(
         "largest_entry.c",
         "int pick(void);\nint entry(void){return pick()==42 ? 42 : 1;}\n",
@@ -647,6 +659,22 @@ large_marker:
     let loser = 0x7654_3210u32.to_le_bytes();
 
     for (name, inputs) in [
+        (
+            "small-any-first",
+            [entry.as_path(), small_any.as_path(), large.as_path()],
+        ),
+        (
+            "small-any-last",
+            [entry.as_path(), large.as_path(), small_any.as_path()],
+        ),
+        (
+            "large-any-first",
+            [entry.as_path(), large_any.as_path(), small.as_path()],
+        ),
+        (
+            "large-any-last",
+            [entry.as_path(), small.as_path(), large_any.as_path()],
+        ),
         (
             "largest-first",
             [entry.as_path(), large.as_path(), small.as_path()],
@@ -733,5 +761,84 @@ fn import_free_images_omit_import_sections_and_directories() {
             assert_eq!(pe_data_directory(image, 1), (0, 0));
             assert_eq!(pe_data_directory(image, 12), (0, 0));
         }
+    }
+}
+
+#[test]
+fn nonadjacent_static_comdat_leaders_remain_object_local() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let mut objects = Vec::new();
+    for (name, value) in [("first", 20), ("second", 22)] {
+        let object = t.cc_flags("x86_64-pc-windows-msvc", &format!("{name}.c"),
+            &format!("static __declspec(noinline) int local_fn(void) {{ volatile int x = {value}; return x; }} int {name}(void) {{ return local_fn(); }}"),
+            &["-ffunction-sections"]);
+        let mut bytes = std::fs::read(&object).unwrap();
+        let u32_at =
+            |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let table = u32_at(&bytes, 8);
+        let count = u32_at(&bytes, 12);
+        let mut index = 0;
+        let mut leader = None;
+        while index < count {
+            let at = table + index * 18;
+            if &bytes[at..at + 8] == b"local_fn" {
+                assert_eq!(bytes[at + 16], 3);
+                assert_eq!(bytes[at + 17], 0);
+                leader = Some(index);
+                break;
+            }
+            index += 1 + bytes[at + 17] as usize;
+        }
+        let leader = leader.expect("missing local function symbol");
+        let record = bytes[table + leader * 18..table + (leader + 1) * 18].to_vec();
+        bytes.copy_within(
+            table + (leader + 1) * 18..table + count * 18,
+            table + leader * 18,
+        );
+        bytes[table + (count - 1) * 18..table + count * 18].copy_from_slice(&record);
+        // Moving the local leader after all section records reproduces MSVC's
+        // layout. Relocations retain the same logical symbol references.
+        let sections = u16::from_le_bytes(bytes[2..4].try_into().unwrap()) as usize;
+        for section in 0..sections {
+            let at = 20 + section * 40;
+            let reloc = u32_at(&bytes, at + 24);
+            let count = u16::from_le_bytes(bytes[at + 32..at + 34].try_into().unwrap()) as usize;
+            for slot in 0..count {
+                let at = reloc + slot * 10 + 4;
+                let old = u32_at(&bytes, at);
+                let new = if old == leader {
+                    u32_at(&bytes, 12) - 1
+                } else if old > leader {
+                    old - 1
+                } else {
+                    old
+                };
+                bytes[at..at + 4].copy_from_slice(&(new as u32).to_le_bytes());
+            }
+        }
+        std::fs::write(&object, bytes).unwrap();
+        objects.push(object);
+    }
+    objects.push(t.cc(
+        "local-main.c",
+        "int first(void); int second(void); int mainCRTStartup(void) { return first()+second(); }",
+    ));
+    let output = t.path("static-comdats.exe");
+    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "/OPT:REF,ICF", "/ENTRY:mainCRTStartup"])
+        .arg(format!("/OUT:{}", output.display()))
+        .args(&objects)
+        .output()
+        .unwrap();
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+    if let Some(mut command) = pe_command(&output) {
+        assert_eq!(command.status().unwrap().code(), Some(42));
     }
 }

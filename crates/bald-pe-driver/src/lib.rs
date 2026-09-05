@@ -608,7 +608,7 @@ fn link_inner<'link>(
             .or_else(|| {
                 datas
                     .iter()
-                    .find(|data| coff::is_coff(data))
+                    .find(|data| coff::is_coff(data) && data[..2] != [0, 0])
                     .map(|data| u16::from_le_bytes([data[0], data[1]]))
             })
             .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
@@ -623,10 +623,18 @@ fn link_inner<'link>(
     if let Some(definition) = &module_definition {
         explicit_exports.extend(definition.exports.iter().cloned());
     }
+    // Default-library discovery can revisit extraction. Thin members are real
+    // inputs: stage each path once and retain the same bytes for every round.
+    let mut thin_datas = rustc_hash::FxHashMap::default();
     let (mut objects, imports) = loop {
         let (objects, imports) =
             extract_coff_inputs(&paths, &datas, &entry, &explicit_exports, |path| {
-                mmap_input(input_context, path)
+                if let Some(&data) = thin_datas.get(path) {
+                    return Ok(data);
+                }
+                let data = mmap_input(input_context, path)?;
+                thin_datas.insert(path.to_path_buf(), data);
+                Ok(data)
             })?;
         let Some((path, source)) = next_pe_default_library(
             &objects,
@@ -671,8 +679,10 @@ fn link_inner<'link>(
     };
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
-        .first()
+        .iter()
         .map(|o| o.header.machine)
+        .find(|&machine| machine != 0)
+        .or(pe_args.machine)
         .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
     if let Some(expected) = pe_args.machine {
         anyhow::ensure!(

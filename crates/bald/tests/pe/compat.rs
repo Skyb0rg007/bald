@@ -47,6 +47,36 @@ _load_config_used = {320, {0}, &cookie, {0}};"#,
         .arg("rcs")
         .arg(t.path("helper.lib"))
         .arg(helper));
+    // MSVC CRT archives contain machine-neutral weak-alias objects.
+    let neutral = t.cc(
+        "neutral.s",
+        ".weak neutral_alias\n.set neutral_alias, real\n",
+    );
+    let mut bytes = std::fs::read(&neutral).unwrap();
+    bytes[..2].copy_from_slice(&0u16.to_le_bytes());
+    std::fs::write(&neutral, bytes).unwrap();
+    run(Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(t.path("neutral.lib"))
+        .arg(&neutral));
+    run(Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "/MACHINE:X64",
+            "/ENTRY:mainCRTStartup",
+            "/INCLUDE:neutral_alias",
+            "/ALTERNATENAME:alias=real",
+        ])
+        .arg(format!("/OUT:{}", t.path("neutral.exe").display()))
+        .arg(&entry)
+        .arg(t.path("helper.lib"))
+        .arg(t.path("neutral.lib")));
+    if cfg!(windows) {
+        assert_eq!(
+            Command::new(t.path("neutral.exe")).status().unwrap().code(),
+            Some(42)
+        );
+    }
     let natvis = r#"<?xml version="1.0"?><AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010"><Type Name="Sample"><DisplayString>embedded visualization</DisplayString></Type></AutoVisualizer>"#;
     std::fs::write(t.path("Symbols Display.natvis"), natvis).unwrap();
     let output = t.path("windows.exe");

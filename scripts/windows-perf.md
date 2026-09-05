@@ -359,3 +359,19 @@ and `pe-compat-pdb-validation`.
 The full Linux workspace suite reports 1,054 passes and one ignored test.
 Relevant Clippy, formatting and whitespace checks pass. Full Chromium replay
 and application/debug validation are still in progress. These fixture results do not establish a Bald/RAD performance ratio.
+
+## Microsoft CRT and SDK object variants (2026-09-06)
+
+Full Chromium replay exposed machine-neutral CRT weak-alias objects and SDK
+COMDATs whose static leaders occur after the section records. Both are now
+supported without changing object-local symbol identity. Mixed `ANY` and
+`LARGEST` COMDAT definitions (for example, vtables compiled with different
+RTTI settings) use `LARGEST`, matching LLD in either input order. Synthetic
+regressions execute successfully on Windows; the largest/any test also checks
+LLD's winning bytes and associated sections in all input orders. Thin archive
+members reuse their staged bytes during default-library discovery.
+
+The [diagnostic replay script](results/windows-2026-09-05/chromium-bald-probe.ps1)
+now preserves a timestamped raw log, exact command, binary hash, revision,
+working-tree status, exit code, and wall time for every full-link attempt.
+Diagnostic timings from failed links are not linker performance comparisons.

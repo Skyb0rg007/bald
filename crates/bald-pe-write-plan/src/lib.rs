@@ -54,7 +54,7 @@ pub fn validate_options<'a>(
         )));
     }
     for object in objects {
-        if object.header.machine != opts.machine {
+        if object.header.machine != 0 && object.header.machine != opts.machine {
             bail!(
                 "{}: COFF machine {:#06x} does not match output machine {:#06x}",
                 object.name,
@@ -689,7 +689,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
     }
     // GNU COFF can put all section definitions before all leaders. Build its
     // per-section fallback index only if the usual adjacent leader is absent.
-    let mut first_external = None;
+    let mut fallback_leaders = None;
     for (i, sym) in o.symbols.iter().enumerate() {
         if sym.aux_count == 0
             || sym.section_number <= 0
@@ -751,21 +751,28 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
             let leader = if let Some(leader) = immediate {
                 Some(leader)
             } else {
-                let first_external = first_external.get_or_insert_with(|| {
-                    let mut index = vec![None; o.sections.len()];
+                let leaders = fallback_leaders.get_or_insert_with(|| {
+                    let mut index = vec![(None, false); o.sections.len()];
                     for (symbol_index, symbol) in o.symbols.iter().enumerate() {
-                        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                            && symbol.section_number > 0
+                        if symbol.section_number <= 0 {
+                            continue;
+                        }
+                        let Some((external, local)) =
+                            index.get_mut(symbol.section_number as usize - 1)
+                        else {
+                            continue;
+                        };
+                        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && external.is_none() {
+                            *external = Some(symbol_index);
+                        } else if symbol.storage_class == IMAGE_SYM_CLASS_STATIC
+                            && symbol.aux_count == 0
                         {
-                            let section = symbol.section_number as usize - 1;
-                            if section < index.len() && index[section].is_none() {
-                                index[section] = Some(symbol_index);
-                            }
+                            *local = true;
                         }
                     }
                     index
                 });
-                first_external[sidx].map(|index| &o.symbols[index])
+                leaders[sidx].0.map(|index| &o.symbols[index])
             };
             let key = if let Some(leader) = leader {
                 o.symbol_name(leader)
@@ -773,9 +780,11 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 leader.section_number as usize == sidx + 1
                     && leader.storage_class == IMAGE_SYM_CLASS_STATIC
                     && leader.aux_count == 0
-            }) {
-                // Clang uses local symbols such as `.str` as leaders for
-                // private constants. They cannot collide across objects.
+            }) || fallback_leaders.as_ref().is_some_and(|index| index[sidx].1)
+            {
+                // Clang private constants and MSVC static functions can have
+                // local leaders; MSVC may place them after all section records.
+                // Their identities cannot collide across objects.
                 info[sidx] = Some(Comdat::Unique);
                 continue;
             } else if matches!(
@@ -880,7 +889,7 @@ pub fn select_comdats(
             let Some(Comdat::Leader { key, selection }) = role else {
                 continue;
             };
-            let candidate = ComdatWinner {
+            let mut candidate = ComdatWinner {
                 input: InputSectionRef::from_indices_unchecked(object_index, section_index),
                 selection: *selection,
             };
@@ -890,7 +899,17 @@ pub fn select_comdats(
             };
             let previous_object = previous.input.object().index();
             let previous_section = previous.input.section().index();
-            if previous.selection != *selection {
+            // MSVC uses ANY for /GR- vftables and LARGEST for /GR. Mixed
+            // RTTI settings are valid; use LARGEST regardless of input order.
+            if matches!(
+                (previous.selection, candidate.selection),
+                (IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_LARGEST)
+                    | (IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_ANY)
+            ) {
+                previous.selection = IMAGE_COMDAT_SELECT_LARGEST;
+                candidate.selection = IMAGE_COMDAT_SELECT_LARGEST;
+            }
+            if previous.selection != candidate.selection {
                 bail!(
                     "conflicting COMDAT selection for `{}`: {} in {} and {} in {}",
                     String::from_utf8_lossy(key),
@@ -902,7 +921,7 @@ pub fn select_comdats(
             }
             let old = &objects[previous_object].sections[previous_section];
             let new = &object.sections[section_index];
-            match *selection {
+            match candidate.selection {
                 IMAGE_COMDAT_SELECT_NODUPLICATES => bail!(
                     "duplicate COMDAT `{}` in {} and {}",
                     String::from_utf8_lossy(key),

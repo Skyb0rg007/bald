@@ -17,6 +17,7 @@ bald_id::define_u32_id! {
 }
 
 // --- Machine types ---------------------------------------------------------
+pub const IMAGE_FILE_MACHINE_UNKNOWN: u16 = 0;
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
@@ -336,7 +337,7 @@ impl<'a> CoffObject<'a> {
             .with_context(|| format!("{name}: too small for a COFF header"))?;
         if !matches!(
             header.machine,
-            IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+            IMAGE_FILE_MACHINE_UNKNOWN | IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
         ) {
             return Err(bald_error::unsupported(format!(
                 "{name}: unsupported COFF machine {:#06x}",
@@ -877,10 +878,13 @@ fn validate_string_offset(
 /// libraries and archives are detected separately, before this.)
 pub fn is_coff(data: &[u8]) -> bool {
     data.len() >= 20
-        && matches!(
+        && (matches!(
             bald_binary_read::read_u16_le(data, 0),
             Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64)
-        )
+        ) || (bald_binary_read::read_u16_le(data, 0) == Some(IMAGE_FILE_MACHINE_UNKNOWN)
+            && bald_binary_read::read_u16_le(data, 2).is_some_and(|n| n != 0xffff)
+            && bald_binary_read::read_u16_le(data, 16) == Some(0)
+            && bald_binary_read::read_u32_le(data, 8).is_some_and(|offset| offset >= 20)))
 }
 
 #[cfg(test)]
