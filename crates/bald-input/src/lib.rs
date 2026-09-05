@@ -668,13 +668,13 @@ fn expand_shared_object<'link>(
         data
     };
     Ok(RawGroup::One(
-        RawInput::Dso(bald_dynamic::SharedObject::parse(
+        RawInput::Dso(Box::new(bald_dynamic::SharedObject::parse(
             storage,
             path.to_string(),
             dso_name.unwrap_or(path),
             data,
             as_needed,
-        )?),
+        )?)),
         0,
     ))
 }

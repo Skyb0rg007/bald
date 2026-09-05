@@ -856,7 +856,9 @@ pub enum LoadedFile<'link> {
         syms: &'link [LazySym<'link>],
         meta: &'link [GsymMeta],
     },
-    Dso(bald_dynamic::SharedObject<'link>),
+    // Only actual DSOs pay for this allocation. Keeping their metadata out of
+    // line avoids widening every ordinary object and archive-member record.
+    Dso(Box<bald_dynamic::SharedObject<'link>>),
 }
 
 /// An input unit produced by path expansion. Expansion is the pass that has
@@ -877,8 +879,14 @@ pub enum RawInput<'link> {
     Lto(&'link LtoUnit<'link>),
     /// An archive member with its extraction-fixpoint symbol summary.
     Member(&'link MemberUnit<'link>),
-    Dso(bald_dynamic::SharedObject<'link>),
+    // Only actual DSOs pay for this allocation. Keeping their metadata out of
+    // line avoids widening every ordinary object and archive-member record.
+    Dso(Box<bald_dynamic::SharedObject<'link>>),
 }
+
+// All raw variants carry one pointer. Catch metadata growth that would make
+// archive collection and flattening copy a large payload for every member.
+const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<RawInput<'static>>()];
 
 /// Expanded inputs plus the object-like byte volume observed while flattening
 /// archive groups. Routing can consume this without walking the flat vector a

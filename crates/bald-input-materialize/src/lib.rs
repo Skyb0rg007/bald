@@ -190,8 +190,7 @@ pub fn materialize_pre_indexed<'link>(
 ) -> Result<MaterializedInputs<'link>> {
     let mut dsos = Vec::new();
     let mut dso_indices = Vec::new();
-    // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
-    // the whole table log(n) times.
+    // Reserve once to avoid re-copying the input records as this table grows.
     let mut objs = Vec::with_capacity(loaded.len());
     for (i, (f, &keep)) in loaded.into_iter().zip(live).enumerate() {
         if !keep {
@@ -200,7 +199,7 @@ pub fn materialize_pre_indexed<'link>(
         match f {
             LoadedFile::Dso(dso) => {
                 dso_indices.push(i);
-                dsos.push(dso);
+                dsos.push(*dso);
             }
             other => objs.push((i, other)),
         }
@@ -278,7 +277,7 @@ pub fn materialize_selected_raw<'link>(
         match unit {
             RawInput::Dso(dso) => {
                 dso_indices.push(i);
-                dsos.push(dso);
+                dsos.push(*dso);
             }
             other => objs.push((i, other)),
         }
