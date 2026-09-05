@@ -1,10 +1,11 @@
-# Native debugger regression for embedded CodeView PDBs. Requires a release
+# Native debugger regression for embedded and type-server CodeView PDBs. Requires a release
 # Bald build, the Windows toolchain, and the SDK Debugging Tools component.
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $env:TEMP ('bald-pdb-' + [Guid]::NewGuid().ToString('N'))),
     [switch]$GcSections,
-    [switch]$Icf
+    [switch]$Icf,
+    [switch]$TypeServer
 )
 $ErrorActionPreference = 'Stop'
 [string[]]$gcFlags = if ($GcSections) { @('--gc-sections') } else { @() }
@@ -18,7 +19,8 @@ if (-not (Test-Path $cdb)) { throw 'Install the Windows SDK Debugging Tools comp
 if (-not (Test-Path $bald)) { throw 'Run cargo build -p bald --release first' }
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $OutputDirectory = (Resolve-Path $OutputDirectory).Path
-foreach ($case in @('clang_o0', 'clang_o2', 'msvc_od', 'msvc_o2')) {
+$cases = if ($TypeServer) { @('msvc_zi_od', 'msvc_zi_o2') } else { @('clang_o0', 'clang_o2', 'msvc_od', 'msvc_o2') }
+foreach ($case in $cases) {
     $work = Join-Path $OutputDirectory $case
     New-Item -ItemType Directory -Force $work | Out-Null
     Push-Location $work
@@ -68,8 +70,9 @@ extern "C" __declspec(noinline) int helper_alias(Shared *input) {
                 if ($LASTEXITCODE) { throw "Clang failed for $source" }
             }
         } else {
-            $opt = if ($case -eq 'msvc_od') { '/Od' } else { '/O2' }
-            & cl.exe /nologo /c /Z7 $opt @msvcSections /GS- /Zl /GR- /EHs-c- first.cpp second.cpp
+            $opt = if ($case.EndsWith('_od')) { '/Od' } else { '/O2' }
+            $debug = if ($TypeServer) { '/Zi' } else { '/Z7' }
+            & cl.exe /nologo /c $debug /Fdcompiler.pdb $opt @msvcSections /GS- /Zl /GR- /EHs-c- first.cpp second.cpp
             if ($LASTEXITCODE) { throw 'MSVC compile failed' }
         }
         & $bald --no-fork @gcFlags -e entry "--pdb=$case.pdb" -o "$case.exe" first.obj second.obj
@@ -110,7 +113,9 @@ q
         # Match result lines, not the debugger's echoed commands.
         foreach ($symbol in @('helper', 'global_value')) {
             $pattern = '(?m)^[0-9a-f`]+\s+' + [regex]::Escape("$case!$symbol") + '\b'
-            if ($Icf) {
+            if ($log -notmatch $pattern) { throw "${case}: symbol lookup failed for $symbol" }
+        }
+        if ($Icf) {
             $addresses = @{}
             foreach ($name in @('helper', 'helper_alias')) {
                 $pattern = '(?m)^([0-9a-f`]+)\s+' + [regex]::Escape("$case!$name") + '\b'
@@ -118,8 +123,6 @@ q
                 $addresses[$name] = $Matches[1]
             }
             if ($addresses['helper'] -ne $addresses['helper_alias']) { throw "${case}: identical functions did not fold" }
-        }
-        if ($log -notmatch $pattern) { throw "${case}: symbol lookup failed for $symbol" }
         }
         foreach ($symbol in @('helper', 'entry')) {
             $pattern = '(?m)^[0-9a-f` ]+\s+' + [regex]::Escape("$case!$symbol") + '\b'

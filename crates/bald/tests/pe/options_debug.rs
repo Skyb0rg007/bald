@@ -3,6 +3,86 @@
 use bald_test_support::pe::*;
 use std::{path::Path, process::Command};
 
+/// MSVC /Zi objects use independently numbered TPI/IPI streams in a shared
+/// compiler PDB. Relocation beside an archive must work after its build path
+/// disappears, including objects compiled at earlier ages of that same PDB.
+#[cfg(windows)]
+#[test]
+fn msvc_type_server_pdb_survives_archive_relocation() {
+    if Command::new("cl.exe").output().is_err() {
+        eprintln!("skipping: MSVC compiler unavailable");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("shared.h"),
+        "struct ServerValue { int number; };\nextern int helper(ServerValue*);\n",
+    )
+    .unwrap();
+    let first = "#include \"shared.h\"\nextern \"C\" int entry(){ServerValue local={41};return helper(&local);}\n";
+    let second = "#include \"shared.h\"\n__declspec(noinline) int helper(ServerValue* value){volatile int increment=1;return value->number+increment;}\n";
+    let compiler_pdb = t.path("compiler.pdb");
+    let mut objects = Vec::new();
+    for (name, source) in [("first", first), ("second", second)] {
+        let cpp = t.path(&format!("{name}.cpp"));
+        let obj = t.path(&format!("{name}.obj"));
+        std::fs::write(&cpp, source).unwrap();
+        let compiled = Command::new("cl.exe")
+            .args(["/nologo", "/c", "/Zi", "/Od", "/GS-", "/GR-"])
+            .arg(format!("/Fd{}", compiler_pdb.display()))
+            .arg(format!("/Fo{}", obj.display()))
+            .arg(cpp)
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{compiled:?}");
+        objects.push(obj);
+    }
+    let relocated = t.path("relocated");
+    std::fs::create_dir(&relocated).unwrap();
+    std::fs::rename(&compiler_pdb, relocated.join("compiler.pdb")).unwrap();
+    let archive = relocated.join("input.lib");
+    let archived = Command::new("llvm-lib")
+        .arg(format!("/out:{}", archive.display()))
+        .args(&objects)
+        .output()
+        .unwrap();
+    assert!(archived.status.success(), "{archived:?}");
+    let image = t.path("typeserver.exe");
+    let pdb = t.path("typeserver.pdb");
+    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "/machine:x64",
+            "/entry:entry",
+            "/nodefaultlib",
+            "/debug:full",
+        ])
+        .arg(format!("/out:{}", image.display()))
+        .arg(format!("/pdb:{}", pdb.display()))
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
+    let dump = Command::new("llvm-pdbutil")
+        .args(["dump", "-types", "-ids", "-symbols", "-l"])
+        .arg(pdb)
+        .output()
+        .unwrap();
+    assert!(dump.status.success(), "{dump:?}");
+    let text = String::from_utf8_lossy(&dump.stdout);
+    for expected in [
+        "ServerValue",
+        "helper",
+        "increment",
+        "first.cpp",
+        "second.cpp",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    assert!(!text.contains("<unknown UDT>"), "{text}");
+}
+
 /// PE links must populate the shared profiler, including when --stats is off.
 #[test]
 fn pe_time_trace_contains_link_phases() {

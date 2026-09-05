@@ -9,6 +9,7 @@ mod injected;
 mod msf;
 mod sections;
 mod symbols;
+mod type_server;
 mod types;
 
 use anyhow::{Context, Result, bail};
@@ -93,6 +94,8 @@ pub fn build_pdb_with_image(
 #[derive(Default, Clone, Copy)]
 pub struct BuildOptions<'a> {
     pub page_size: Option<u32>,
+    /// Final image directory, used after the recorded and object-relative PDB paths.
+    pub type_server_dir: Option<&'a std::path::Path>,
     pub injected_sources: &'a [(String, Vec<u8>)],
 }
 
@@ -109,7 +112,7 @@ pub fn build_pdb_with_options(
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
-    let merged = types::merge(modules)?;
+    let merged = types::merge(modules, options.type_server_dir)?;
     let extra_names: Vec<String> = options
         .injected_sources
         .iter()
@@ -188,7 +191,7 @@ pub fn build_pdb_with_options(
 fn build_module_stream(
     module: &Module<'_>,
     name_ids: &FxHashMap<&str, u32>,
-    type_map: &[types::Index],
+    type_map: &types::Map,
     ids: &[Vec<u8>],
 ) -> Result<ModuleStream> {
     let mut bytes = build_module_symbols(module)?;
@@ -208,7 +211,7 @@ fn build_module_stream(
         put32(
             &mut bytes,
             c13_start + offset,
-            types::remap(type_map, value, types::Space::Id)?,
+            type_map.remap(value, types::Space::Id)?,
         );
     }
     for (at, name) in &module.checksum_names {

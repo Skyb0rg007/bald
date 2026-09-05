@@ -798,6 +798,7 @@ fn link_inner<'link>(
         os_version: pe_args.os_version,
         image_version,
         subsystem_version: pe_args.subsystem_version,
+        type_server_dir: output.parent().map(std::path::Path::to_path_buf),
         pdb_path: pe_args.pdb.as_ref().map(|path| {
             pe_args.pdb_alt_path.as_ref().map_or_else(
                 || path.to_string_lossy().into_owned(),

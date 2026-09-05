@@ -2666,6 +2666,7 @@ dependencies = [
  "anyhow",
  "rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

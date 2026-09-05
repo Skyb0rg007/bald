@@ -179,6 +179,8 @@ pub struct PeOptions {
     /// UTF-8 path stored in the CodeView RSDS record. `None` omits the PE
     /// debug directory entirely.
     pub pdb_path: Option<String>,
+    /// Image output directory used to locate compiler type-server PDBs.
+    pub type_server_dir: Option<std::path::PathBuf>,
     pub export_all_symbols: bool,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
     pub exports: Vec<String>,
@@ -216,6 +218,7 @@ impl Default for PeOptions {
             image_version: (0, 0),
             subsystem_version: (6, 0),
             pdb_path: None,
+            type_server_dir: None,
             export_all_symbols: false,
             exports: Vec::new(),
             large_address_aware: true,

@@ -23,8 +23,10 @@ a public address map, section contributions, a segment map, and image section
 headers support debugger lookup. CDB function/data lookup, source breakpoints,
 initialized locals, types, and stacks pass native Clang/MSVC fixtures at both
 optimization levels. Full-application debugger parity still needs validation.
-External type-server
-PDBs (`/Zi`) and precompiled type streams are rejected; use `/Z7` without a PCH.
+External type-server PDBs (`/Zi`) are resolved at the recorded path, beside the
+object/archive, or in the image output directory. Their GUID and minimum age
+are validated, and their independent TPI/IPI maps are shared across dependent
+objects. Precompiled embedded type streams still require a build without a PCH.
 A successful executable and a parseable PDB do not establish full-debug
 equivalence. Full-debug application comparisons must validate types, locals,
 source breakpoints, and stack walking before making a competitive claim.
@@ -259,7 +261,7 @@ are retained for reproduction. On the server these are installed as
 `C:\Users\Administrator\run-chrome-runtime-system.ps1` respectively.
 Logs and per-arm JSON remain under `chromium-link`.
 
-The exact Bald command currently fails first on unsupported
+At this stage, the exact Bald command failed first on unsupported
 `--color-diagnostics`; the broader PE feature audit above remains necessary
 after presentation/command-line adaptation. No Bald application timing or
 cross-linker ratio has been established.
@@ -284,7 +286,7 @@ discarded function/data names disappear, and its unwind-table entry count
 agrees with LLD. Export/include/alias roots and a strong COMDAT definition
 superseding an earlier common symbol have separate regressions.
 
-ICF is still missing. `/OPT:ICF` and PE `--icf=all|safe` now fail explicitly;
+At this stage ICF was still missing. `/OPT:ICF` and PE `--icf=all|safe` failed explicitly;
 `/OPT:NOICF` is accepted. The Chromium command requires ICF, so this change alone
 does not make that application comparison runnable.
 
@@ -375,3 +377,36 @@ The [diagnostic replay script](results/windows-2026-09-05/chromium-bald-probe.ps
 now preserves a timestamped raw log, exact command, binary hash, revision,
 working-tree status, exit code, and wall time for every full-link attempt.
 Diagnostic timings from failed links are not linker performance comparisons.
+
+## Archive extraction and compiler type servers (2026-09-06)
+
+Archive extraction now interns symbol names and caches each object's definition
+and undefined-symbol summary across extraction fixpoints. A diagnostic Chromium
+replay reduced `pe-parse` from about 97 seconds to 26 seconds. These failed-link
+phase measurements are diagnostic evidence, not Bald/RAD full-link comparisons.
+The explicit Microsoft RTTI COMDAT key also takes precedence over GNU unwind
+section suffix inference; native regressions cover both object orders with
+GC and ICF enabled and disabled.
+
+The PDB writer now reads MSF compiler PDBs referenced by `LF_TYPESERVER2`, checks
+stream bounds and record counts, validates the GUID and minimum age, and uses
+separate TPI/IPI remapping. Resolved-path caching avoids conflating Microsoft's
+sentinel CRT GUIDs and shares maps between objects. Linker-produced UDT source
+records are converted from `/names` offsets to item dependencies, retaining the
+source file and line. Clang 24 indirect register and definition-range records
+preserve their variable locations, address ranges and gaps.
+
+The native archive regression relocates an MSVC `/Zi` compiler PDB away from its
+recorded path, links two objects with different dependency ages, runs the result
+(returning 42), and checks types, locals and sources with LLVM. CDB validation
+passes both `/Od` and `/O2` with GC and ICF, including source breakpoints, locals,
+recursive types, globals, folded aliases and stack frames:
+
+```powershell
+.\scripts\test-pdb-windows.ps1 -TypeServer -GcSections -Icf -OutputDirectory C:\Users\Administrator\bald-results\pe-type-server-pdb-validation
+```
+
+The full Linux workspace suite after type-server support reports 1,059 passes
+and one ignored test. Targeted Clippy and formatting checks pass. Chromium now
+passes image construction and type merging; full application PDB output and
+runtime/debug validation remain in progress.
