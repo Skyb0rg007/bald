@@ -240,6 +240,33 @@ and report are `gated-screen-plan.json` and `gated-screen-report.json` in the
 same local evidence directory. The gated source passed the 60 native tests,
 the expanded zero/one/two/three-record boundary test, and clippy.
 
+#### Dead-strip exception-table discovery
+
+The next experimental change skips compact-unwind LSDA edge discovery when
+a multi-record section contains no relocation to an LSDA field. Such a
+section cannot contribute an exception-table edge. Single-record sections
+keep their existing path, and links without dead stripping do not run this
+pass. The check allocates nothing and replaces two full relocation searches
+per record with one scan of the section.
+
+A four-block, eight-round exploratory screen compared the candidate with
+parent `da27ca30`, the fixed original baseline, and an original-baseline copy.
+All outputs passed byte validation; the 60 native tests and clippy passed.
+Paired latency estimates relative to the parent were:
+
+| Workload | Exploratory latency change |
+|---|---:|
+| 12,000-function object, dead strip | -40.84% |
+| LLVM application, dead strip | -6.20% |
+| 2,000-object chain, dead strip | +1.01% |
+| 2,000-object chain, ordinary link | +1.10% |
+
+This is **not accepted under the 0.5% gate**. The short screen cannot establish
+sub-percent bounds, and the small-case estimates are above the budget. The
+first block also spent 2,536 seconds elapsed against 18.6 seconds of timed
+links; the cause of this untimed gap has not been established. No samples
+were discarded. Raw evidence is in `.tmp/macos-perf-20260906/deadstrip/`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
