@@ -232,14 +232,14 @@ fn scan_member_impl<'link>(
             );
         }
         let rest = &shstr[name_off..];
-        if !lto && rest.starts_with(b".gnu.lto_") {
+        if let Some(lto_name) = rest.strip_prefix(b".gnu.lto_") {
             lto = true;
-        }
-        if prefer_lto_symbols
-            && lto_symtab.is_none()
-            && (rest.starts_with(b".gnu.lto_.symtab\0") || rest.starts_with(b".gnu.lto_.symtab."))
-        {
-            lto_symtab = sh.file_range(data.len()).map(|range| &data[range]);
+            if prefer_lto_symbols
+                && lto_symtab.is_none()
+                && (lto_name.starts_with(b".symtab\0") || lto_name.starts_with(b".symtab."))
+            {
+                lto_symtab = sh.file_range(data.len()).map(|range| &data[range]);
+            }
         }
         if symtab_section.is_none() && sh.section_type() == SHT_SYMTAB {
             symtab_section = Some(sh);
