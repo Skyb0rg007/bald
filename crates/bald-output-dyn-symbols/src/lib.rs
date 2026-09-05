@@ -90,6 +90,15 @@ pub fn write_symbols<'link>(
     // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
     // with st_value = their PLT entry; COPY symbols are defined at the copy.
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    // COPY relocations are keyed by global, while dynsyms use GNU-hash order.
+    // Avoid rescanning all copies for each imported symbol. Reverse insertion
+    // retains the first copy's address if a caller supplies a repeated global.
+    let copy_addresses: FxHashMap<_, _> = dynamic
+        .copies
+        .iter()
+        .rev()
+        .map(|copy| (copy.global, copy.address))
+        .collect();
     // Incremental recording: every dynsym entry defined by a regular object
     // symbol gets an (input sym -> dynsym entry) slot.
     let recording = cache::incremental_enabled(cache_session.read());
@@ -116,10 +125,10 @@ pub fn write_symbols<'link>(
                     .get(&gidx)
                     .copied()
                     .unwrap_or((resolved_type, size));
-                let copy = dynamic.copies.iter().find(|copy| copy.global == gidx);
+                let copy = copy_addresses.get(&gidx);
                 let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
-                    Some(copy) => (bss_shndx, copy.address, size),
+                    Some(&address) => (bss_shndx, address, size),
                     // A canonical PLT address is published only for imports
                     // whose address is taken in a dynamic executable.
                     None if plt && !layout.shared && dynamic.canonical_plts.contains(&gidx) => {

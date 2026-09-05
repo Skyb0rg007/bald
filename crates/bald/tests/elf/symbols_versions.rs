@@ -1600,3 +1600,94 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
         Some(0)
     );
 }
+
+#[test]
+fn copy_aliases_stay_with_their_provider_across_many_imports() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        eprintln!("skipping: x86-64 Linux with glibc/gcc required");
+        return;
+    }
+    let t = TestDir::new();
+    let mut libraries = Vec::new();
+    let mut declarations = String::new();
+    let mut writes = String::new();
+    let mut original_addresses = Vec::new();
+    for (prefix, base) in [("a", 100), ("b", 200)] {
+        let mut source = String::new();
+        let mut checks = String::new();
+        for i in 0..32 {
+            source.push_str(&format!(
+                "int {prefix}{i} = {};\nextern int {prefix}_alias{i} __attribute__((alias(\"{prefix}{i}\")));\n",
+                i + 1,
+            ));
+            declarations.push_str(&format!("extern int {prefix}{i};\n"));
+            writes.push_str(&format!("{prefix}{i} = {};\n", base + i));
+            checks.push_str(&format!(
+                "if ({prefix}{i} != {} || {prefix}_alias{i} != {}) return 1;\n",
+                base + i,
+                base + i,
+            ));
+        }
+        source.push_str(&format!(
+            "int verify_{prefix}(void) {{ {checks} return 0; }}\n"
+        ));
+        declarations.push_str(&format!("extern int verify_{prefix}(void);\n"));
+        let input = t.path(&format!("{prefix}.c"));
+        std::fs::write(&input, source).unwrap();
+        let so = t.path(&format!("lib{prefix}.so"));
+        let built = Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&input)
+            .arg(format!("-Wl,-soname,lib{prefix}.so"))
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let symbols = Command::new(readelf())
+            .args(["--dyn-syms", "-W"])
+            .arg(&so)
+            .output()
+            .unwrap();
+        assert!(symbols.status.success());
+        let text = String::from_utf8_lossy(&symbols.stdout);
+        let address = text
+            .lines()
+            .find_map(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                (fields.get(7) == Some(&format!("{prefix}0").as_str()))
+                    .then(|| fields[1].to_owned())
+            })
+            .unwrap();
+        original_addresses.push(address);
+        libraries.push(so);
+    }
+    // An address alone must not join unrelated aliases from different DSOs.
+    assert_eq!(original_addresses[0], original_addresses[1]);
+    let main = t.path("copy-main.c");
+    std::fs::write(
+        &main,
+        format!("{declarations}\nint main(void) {{ {writes} return verify_a() || verify_b(); }}\n"),
+    )
+    .unwrap();
+    let exe = t.path("copy-main");
+    let bdir = bald_as_ld(&t);
+    let linked = Command::new("gcc")
+        .arg(format!("-B{}", bdir.display()))
+        .args(["-no-pie", "-fno-pic", "-o"])
+        .arg(&exe)
+        .arg(&main)
+        .args(&libraries)
+        .args(["-Wl,-rpath,$ORIGIN", "-Wl,--hash-style=both"])
+        .output()
+        .unwrap();
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+    assert_eq!(run(&exe).status.code(), Some(0));
+}

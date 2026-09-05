@@ -37,10 +37,13 @@ pub(super) fn build_copy_aliases<'link>(
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     policy: AliasPolicy,
 ) -> Result<Aliases<'link>> {
-    // Discover aliases once. Some DSOs have very large definition maps, so a
-    // separate capacity-only discovery pass would make COPY handling scan the
-    // entire map twice.
-    let mut pending = Vec::new();
+    // Index only addresses which need copies. Scanning a DSO's full definition
+    // map separately for every COPY relocation is quadratic on data-heavy
+    // imports. Retain its iteration order within each address bucket so alias
+    // emission remains byte-identical to the per-copy scan.
+    type AddressAliases<'link> = FxHashMap<u64, Vec<(&'link [u8], bald_dynamic::DsoSym<'link>)>>;
+    let mut by_dso: FxHashMap<DsoId, AddressAliases<'link>> = FxHashMap::default();
+    let mut sources = Vec::new();
     for (copy_index, copy) in copies.iter().enumerate() {
         let global = &resolution.globals[copy.global.index()];
         let Some(metadata) = dynamic_metadata(copy.global, resolution, effective) else {
@@ -53,18 +56,32 @@ pub(super) fn build_copy_aliases<'link>(
         let Some(original) = source.defs.get(global.name) else {
             continue;
         };
-        let (copy_base, explicit_version) = split_symver(global.name);
-        for (name, symbol) in &source.defs {
-            let explicit_base = *name == copy_base
-                && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
-            if symbol.value == original.value
-                && *name != global.name
-                && symbol.sym_type == STT_OBJECT
+        sources.push((copy_index, dso, global.name, original.value));
+        by_dso
+            .entry(dso)
+            .or_default()
+            .entry(original.value)
+            .or_default();
+    }
+    for (&dso, addresses) in &mut by_dso {
+        for (&name, &symbol) in &dsos[dso.index()].defs {
+            if symbol.sym_type == STT_OBJECT
+                && let Some(aliases) = addresses.get_mut(&symbol.value)
                 && !is_version_lookup_key(name, symbol.version)
-                && !explicit_base
             {
+                aliases.push((name, symbol));
+            }
+        }
+    }
+    let mut pending = Vec::new();
+    for (copy_index, dso, copy_name, address) in sources {
+        let (copy_base, explicit_version) = split_symver(copy_name);
+        for &(name, symbol) in &by_dso[&dso][&address] {
+            let explicit_base = name == copy_base
+                && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
+            if name != copy_name && !explicit_base {
                 pending.push((
-                    *name,
+                    name,
                     copy_index,
                     symbol.sym_type,
                     symbol.size,
