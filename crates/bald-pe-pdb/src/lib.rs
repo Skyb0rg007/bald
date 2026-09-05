@@ -4,6 +4,8 @@
 //! symbols are remapped into those shared index spaces. The writer also emits
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
+mod index;
+mod sections;
 mod symbols;
 mod types;
 
@@ -19,6 +21,16 @@ pub struct PublicSymbol<'a> {
     pub section: u16,
     pub offset: u32,
     pub function: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Contribution {
+    /// Zero-based DBI module index (unlike the one-based S_PROCREF module).
+    pub module: u16,
+    pub section: u16,
+    pub offset: u32,
+    pub size: u32,
+    pub characteristics: u32,
 }
 
 pub struct Module<'a> {
@@ -54,8 +66,18 @@ pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
 }
 
 pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
-    // Nine fixed/hash streams; 0xffff is the invalid stream-index sentinel.
-    if modules.len() > usize::from(u16::MAX) - 9 {
+    build_pdb_with_image(guid, machine, modules, &[], &[])
+}
+
+pub fn build_pdb_with_image(
+    guid: [u8; 16],
+    machine: u16,
+    modules: &[Module<'_>],
+    image: &[u8],
+    contributions: &[Contribution],
+) -> Result<Vec<u8>> {
+    // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
+    if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
@@ -85,6 +107,11 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result
     let id_hash_index = hash_index
         .checked_add(1)
         .context("too many PDB module streams")?;
+    let indexes = index::build(modules, &module_streams, &sym_sizes)?;
+    let section_headers = sections::headers(image)?;
+    let section_contributions =
+        sections::contributions(contributions, &section_headers, modules.len())?;
+    let section_map = sections::map(&section_headers)?;
     let (type_stream, type_hashes) = types::stream(&merged.types, hash_index)?;
     let (id_stream, id_hashes) = types::stream(&merged.ids, id_hash_index)?;
     let mut streams = vec![
@@ -99,7 +126,23 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result
     streams.extend(module_streams);
     streams.push(type_hashes);
     streams.push(id_hashes);
-    streams[3] = dbi_stream(machine, modules, &sym_sizes, &c13_sizes)?;
+    let global_index = u16::try_from(streams.len())?;
+    streams.push(indexes.globals);
+    streams.push(indexes.publics);
+    streams.push(indexes.records);
+    streams.push(section_headers);
+    streams[3] = dbi_stream(
+        machine,
+        modules,
+        &sym_sizes,
+        &c13_sizes,
+        &DbiExtra {
+            global_index,
+            section_contributions,
+            section_map,
+            contributions,
+        },
+    )?;
     build_msf(&streams)
 }
 
@@ -216,16 +259,31 @@ fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
     Ok(())
 }
 
+struct DbiExtra<'a> {
+    global_index: u16,
+    section_contributions: Vec<u8>,
+    section_map: Vec<u8>,
+    contributions: &'a [Contribution],
+}
+
 fn dbi_stream(
     machine: u16,
     modules: &[Module<'_>],
     sym_sizes: &[u32],
     c13_sizes: &[u32],
+    extra: &DbiExtra<'_>,
 ) -> Result<Vec<u8>> {
+    let mut first_contribution = vec![None; modules.len()];
+    for c in extra.contributions {
+        first_contribution[c.module as usize].get_or_insert(c);
+    }
     let mut modi = Vec::new();
     for (i, module) in modules.iter().enumerate() {
         let start = modi.len();
         modi.resize(start + 64, 0);
+        if let Some(c) = first_contribution[i] {
+            modi[start + 4..start + 32].copy_from_slice(&sections::contribution(c));
+        }
         let stream = u16::try_from(
             i.checked_add(7)
                 .context("PDB module stream index overflows usize")?,
@@ -252,9 +310,9 @@ fn dbi_stream(
     put32(&mut out, 0, u32::MAX); // version signature
     put32(&mut out, 4, 19_990_903); // V70 DBI
     put32(&mut out, 8, 1); // age
-    put16(&mut out, 12, u16::MAX); // globals stream
-    put16(&mut out, 16, u16::MAX); // publics stream
-    put16(&mut out, 20, u16::MAX); // symbol-record stream
+    put16(&mut out, 12, extra.global_index); // globals stream
+    put16(&mut out, 16, extra.global_index + 1); // publics stream
+    put16(&mut out, 20, extra.global_index + 2); // symbol-record stream
     put32(
         &mut out,
         24,
@@ -265,16 +323,31 @@ fn dbi_stream(
         36,
         u32::try_from(file_info.len()).context("PDB file table is too large")?,
     );
-    put32(&mut out, 48, 22); // eleven absent optional-debug streams
+    put32(
+        &mut out,
+        28,
+        u32::try_from(extra.section_contributions.len())?,
+    );
+    put32(&mut out, 32, u32::try_from(extra.section_map.len())?);
+    put32(&mut out, 48, 22); // eleven optional-debug stream indices
     put32(&mut out, 52, 25); // empty EC name table (module NIs address it)
     put16(&mut out, 58, machine);
     out.extend_from_slice(&modi);
+    out.extend_from_slice(&extra.section_contributions);
+    out.extend_from_slice(&extra.section_map);
     out.extend_from_slice(&file_info);
     out.extend_from_slice(&[
         0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
-    for _ in 0..11 {
-        push16(&mut out, u16::MAX);
+    for i in 0..11 {
+        push16(
+            &mut out,
+            if i == 5 && !extra.section_map.is_empty() {
+                extra.global_index + 3
+            } else {
+                u16::MAX
+            },
+        );
     }
     Ok(out)
 }

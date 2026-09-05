@@ -107,8 +107,9 @@ data directory is wired to
 deterministic PDB with per-object modules, merged embedded CodeView types in
 TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated
 line tables. Type-server PDBs and precompiled type streams are not supported;
-compile with `/Z7` without a PCH. Global/public symbol indexes and full debugger
-parity remain incomplete (see [Windows validation](scripts/windows-perf.md)). The **ARM64** target
+compile with `/Z7` without a PCH. Name/address indexes and section metadata support CDB symbol lookup, source
+breakpoints, locals, and stacks; application-level debugger parity is still to
+be validated (see [Windows validation](scripts/windows-perf.md)). The **ARM64** target
 runs the same pipeline (machine inferred from the objects) with the ARM64
 relocations — ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/
 ADDR32NB — an adrp/ldr/br import thunk, 8-byte RUNTIME_FUNCTIONs, and

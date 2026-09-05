@@ -451,6 +451,48 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         }
         assert_eq!(shared.len(), 1, "shared complete type was not deduplicated");
         let dbi = pdb_stream(&before, 3);
+        let read16 = |b: &[u8], at| u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize;
+        let global = pdb_stream(&before, read16(&dbi, 12));
+        let public = pdb_stream(&before, read16(&dbi, 16));
+        let records = pdb_stream(&before, read16(&dbi, 20));
+        let mut refs = 0;
+        for h in global[16..16 + read32(&global, 8) as usize].chunks_exact(8) {
+            let offset = read32(h, 0) as usize - 1;
+            let record = &records[offset..];
+            if read16(record, 2) == 0x1125 {
+                let module = read16(record, 12);
+                let target = pdb_stream(&before, 6 + module);
+                let target = &target[read32(record, 8) as usize..];
+                assert_eq!(read16(target, 2), 0x1110);
+                let end = record[14..].iter().position(|&v| v == 0).unwrap();
+                assert_eq!(&record[14..14 + end], &target[39..39 + end]);
+                refs += 1;
+            }
+        }
+        assert!(refs >= 2);
+        let address_start = 28 + read32(&public, 0) as usize;
+        let mut previous = (0, 0);
+        for offset in public[address_start..].chunks_exact(4) {
+            let record = &records[read32(offset, 0) as usize..];
+            assert_eq!(read16(record, 2), 0x110e);
+            let address = (read16(record, 12), read32(record, 8));
+            assert!(address >= previous);
+            previous = address;
+        }
+        assert!(read32(&dbi, 28) >= 4 + 28 * 2);
+        let optional = 64
+            + [24, 28, 32, 36, 40, 52]
+                .into_iter()
+                .map(|at| read32(&dbi, at) as usize)
+                .sum::<usize>();
+        let headers = pdb_stream(&before, read16(&dbi, optional + 10));
+        let image_bytes = std::fs::read(&image).unwrap();
+        let pe = read32(&image_bytes, 0x3c) as usize;
+        let section_start = pe + 24 + read16(&image_bytes, pe + 20);
+        assert_eq!(
+            headers,
+            image_bytes[section_start..section_start + read16(&image_bytes, pe + 6) * 40]
+        );
         let mut modi = 64;
         for module in [7, 8] {
             let symbols = pdb_stream(&before, module);
@@ -483,7 +525,18 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             modi = modi.next_multiple_of(4);
         }
         if let Ok(dump) = Command::new("llvm-pdbutil")
-            .args(["dump", "-types", "-ids", "-symbols", "-l"])
+            .args([
+                "dump",
+                "-types",
+                "-ids",
+                "-symbols",
+                "-l",
+                "-globals",
+                "-publics",
+                "-section-contribs",
+                "-section-map",
+                "-section-headers",
+            ])
             .arg(&pdb)
             .output()
         {
@@ -494,6 +547,7 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             );
             let text = String::from_utf8_lossy(&dump.stdout);
             for expected in [
+                "S_PROCREF",
                 "LF_STRUCTURE",
                 "LF_FUNC_ID",
                 "LF_BUILDINFO",
@@ -524,4 +578,57 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             "PDB merge must be deterministic"
         );
     }
+}
+
+#[test]
+fn pdb_indexes_only_the_selected_comdat_function() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(
+        t.path("common.h"),
+        "inline __declspec(noinline) int common(int value) { return value + 1; }\n",
+    )
+    .unwrap();
+    let flags = ["-O0", "-g", "-gcodeview"];
+    let a = t.cc_flags("x86_64-pc-windows-msvc", "first.cpp", "#include \"common.h\"\nextern int second();\nextern \"C\" int entry() { return common(second()); }\n", &flags);
+    let b = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "second.cpp",
+        "#include \"common.h\"\nint second() { return common(40); }\n",
+        &flags,
+    );
+    let pdb = t.path("comdat.pdb");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-e", "entry", "--pdb"])
+        .arg(&pdb)
+        .arg("-o")
+        .arg(t.path("comdat.exe"))
+        .args([a, b])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(pdb).unwrap();
+    let dbi = pdb_stream(&bytes, 3);
+    let read16 = |b: &[u8], at| u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize;
+    let read32 = |b: &[u8], at| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let global = pdb_stream(&bytes, read16(&dbi, 12));
+    let records = pdb_stream(&bytes, read16(&dbi, 20));
+    let common_refs = global[16..16 + read32(&global, 8)]
+        .chunks_exact(8)
+        .filter(|h| {
+            let record = &records[read32(h, 0) - 1..];
+            read16(record, 2) == 0x1125 && record[14..].starts_with(b"common\0")
+        })
+        .count();
+    assert_eq!(
+        common_refs, 1,
+        "discarded COMDAT must not contribute a procedure reference"
+    );
 }

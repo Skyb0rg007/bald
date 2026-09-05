@@ -18,9 +18,12 @@ application target, not the exact unpublished inputs from that chart.
 ## Correctness before a performance claim
 
 Bald now merges embedded CodeView types into TPI/IPI and preserves module
-symbols, including local types and inline sites. Global/public symbol indexes
-and section-contribution metadata remain incomplete: CDB can inspect merged
-types, but name-based function lookup is not yet working. External type-server
+symbols, including local types and inline sites. Global/public name indexes,
+a public address map, section contributions, a segment map, and image section
+headers support debugger lookup. CDB function/data lookup, source breakpoints,
+initialized locals, types, and stacks pass native Clang/MSVC fixtures at both
+optimization levels. Full-application debugger parity still needs validation.
+External type-server
 PDBs (`/Zi`) and precompiled type streams are rejected; use `/Z7` without a PCH.
 A successful executable and a parseable PDB do not establish full-debug
 equivalence. Full-debug application comparisons must validate types, locals,
@@ -152,3 +155,41 @@ code 42 and passed CDB type lookup. Workspace Clippy and formatting checks
 passed. The `test-all.sh` wrapper's file-size guard remains blocked by two
 pre-existing untracked 64 MiB recovery images; those files are not part of this
 change. The Rust suite and PE benchmark harness checks were run directly.
+
+## PDB symbol indexes and debugger lookup (2026-09-05)
+
+The shared symbol stream now contains publics, global data, typedefs/constants,
+and procedure references into each remapped module. GSI/PSI name buckets use
+case-insensitive collision ordering and the required on-disk offset encoding;
+PSI also includes an address map. DBI now links these streams and supplies
+section contributions, a segment map, and the exact final PE section headers.
+Discarded associative COMDAT debug contributions are excluded so duplicate
+functions do not leave stale procedure references.
+
+Run the native debugger regression after a release build:
+
+```powershell
+cargo build -p bald --release
+.\scripts\test-pdb-windows.ps1 -OutputDirectory C:\Users\Administrator\bald-results\pdb-index-validation
+```
+
+The script requires the SDK Debugging Tools component and checks Clang `-O0` /
+`-O2` and MSVC `/Od` / `/O2`, all with embedded CodeView. Each image returns 42.
+LLVM reads the indexes and section metadata, and CDB resolves functions and
+global data, stops at a source line, reads the initialized local value 42 and
+input field 41, and resolves both stack frames with source lines. All four
+cases passed on the Windows server. Fixtures, compiler objects, PDBs, debugger
+commands, and logs remain under the specified output directory.
+
+Structural regression tests follow GSI procedure references into module
+records, check the PSI address order, compare PDB section headers with the
+image, and verify that duplicate COMDAT functions contribute just one indexed
+procedure. This completes the previously missing symbol-index/address metadata;
+it does not establish a Chrome.dll performance result or support for external
+type-server/PCH debug inputs.
+
+Validation: the full Linux Rust suite completed with 1,028 reported passes,
+111 tool/platform skip messages, and one ignored test. Workspace Clippy,
+formatting, and the PE benchmark harness checks passed. All 20 PDB/collector
+unit tests and the native Windows PE suites passed, with the same two
+GNU-dlltool-dependent Windows cases skipped.

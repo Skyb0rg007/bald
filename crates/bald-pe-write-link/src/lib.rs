@@ -98,7 +98,6 @@ fn link_output<'a>(
         None if opts.dll => 0,
         None => bail!("undefined entry symbol `{}`", opts.entry),
     };
-    let pdb = metadata::pdb(objects, opts.machine, &prepared, &symbols, &section_numbers)?;
     let exports = metadata::exported_symbols(&prepared, &symbols);
 
     write_headers(
@@ -142,6 +141,14 @@ fn link_output<'a>(
                 ]
             }),
         },
+    )?;
+    let pdb = metadata::pdb(
+        objects,
+        opts.machine,
+        &prepared,
+        &symbols,
+        &section_numbers,
+        &file,
     )?;
     Ok(LinkOutput {
         image: file,

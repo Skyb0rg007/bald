@@ -8,7 +8,7 @@ use bald_coff::{
 };
 use bald_output_field::Field;
 use bald_pe_pdb as pdb;
-use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement};
+use bald_pe_write_plan::{Comdat, Def, NO_RVA, OutSec, Placement, comdat_info};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
@@ -154,6 +154,7 @@ fn collect_pdb_module<'a>(
         checksum_names: Vec::new(),
         sources: Vec::new(),
     };
+    let comdats = comdat_info(object)?;
     // Function-level .debug$S contributions share the object's string table;
     // a FILESTATIC/DEFRANGE record need not be in the section defining it.
     let mut strings = &[][..];
@@ -174,6 +175,21 @@ fn collect_pdb_module<'a>(
             continue;
         }
         if object.section_name_at(section_index) != b".debug$S" {
+            continue;
+        }
+        // Metadata itself is marked droppable from the PE image. Follow its
+        // associative COMDAT to the code/data owner to decide PDB liveness.
+        let mut owner = section_index;
+        for depth in 0..=comdats.len() {
+            if depth == comdats.len() {
+                bail!("{}: cyclic debug COMDAT association", object.name);
+            }
+            match comdats[owner] {
+                Some(Comdat::Associative { parent }) => owner = parent.index(),
+                _ => break,
+            }
+        }
+        if owner != section_index && object_placements[owner].dropped {
             continue;
         }
         let mut debug = object.section_data(section).to_vec();
