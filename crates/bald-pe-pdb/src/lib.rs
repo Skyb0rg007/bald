@@ -5,6 +5,7 @@
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
 mod index;
+mod msf;
 mod sections;
 mod symbols;
 mod types;
@@ -13,6 +14,8 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use msf::build_msf;
+#[cfg(test)]
 const BLOCK: usize = 4096;
 
 #[derive(Clone)]
@@ -492,121 +495,6 @@ fn hash_string_v1(mut bytes: &[u8]) -> u32 {
     hash |= 0x2020_2020;
     hash ^= hash >> 11;
     hash ^ (hash >> 16)
-}
-
-/// MSF reserves two free-page-map slots in every block-size interval,
-/// including intervals whose FPM data is not needed yet.
-fn allocate_blocks(next: &mut u32, count: u32) -> Result<Vec<u32>> {
-    let mut blocks = Vec::with_capacity(count as usize);
-    for _ in 0..count {
-        if matches!(*next % BLOCK as u32, 1 | 2) {
-            *next = next
-                .checked_add(3 - *next % BLOCK as u32)
-                .context("PDB block count overflow")?;
-        }
-        blocks.push(*next);
-        *next = next.checked_add(1).context("PDB block count overflow")?;
-    }
-    Ok(blocks)
-}
-
-fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
-    let stream_count = u32::try_from(streams.len()).context("PDB stream count exceeds u32")?;
-    let stream_sizes: Vec<u32> = streams
-        .iter()
-        .map(|stream| u32::try_from(stream.len()).context("PDB stream exceeds 4 GiB"))
-        .collect::<Result<_>>()?;
-    let mut next_block = 4u32; // superblock, two FPM blocks, directory map
-    let mut stream_blocks = Vec::with_capacity(streams.len());
-    for stream in streams {
-        let count = stream.len().div_ceil(BLOCK);
-        let count = u32::try_from(count).context("PDB stream block count exceeds u32")?;
-        stream_blocks.push(allocate_blocks(&mut next_block, count)?);
-    }
-
-    let stream_size_bytes = streams
-        .len()
-        .checked_mul(4)
-        .context("PDB stream-size directory overflows usize")?;
-    let block_entries = stream_blocks.iter().try_fold(0usize, |count, blocks| {
-        count
-            .checked_add(blocks.len())
-            .context("PDB block directory overflows usize")
-    })?;
-    let block_bytes = block_entries
-        .checked_mul(4)
-        .context("PDB block directory overflows usize")?;
-    let directory_size = 4usize
-        .checked_add(stream_size_bytes)
-        .and_then(|size| size.checked_add(block_bytes))
-        .context("PDB stream directory overflows usize")?;
-    let encoded_directory_size =
-        u32::try_from(directory_size).context("PDB stream directory exceeds 4 GiB")?;
-    let directory_count = directory_size.div_ceil(BLOCK);
-    if directory_count > BLOCK / 4 {
-        bail!("PDB stream directory is too large for one block map");
-    }
-    let directory_count =
-        u32::try_from(directory_count).context("PDB directory block count exceeds u32")?;
-    let directory_blocks = allocate_blocks(&mut next_block, directory_count)?;
-    let block_count = usize::try_from(next_block).context("PDB block count exceeds usize")?;
-
-    let output_size = block_count
-        .checked_mul(BLOCK)
-        .context("PDB output size overflows usize")?;
-    let mut out = vec![0u8; output_size];
-    out[..32].copy_from_slice(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
-    put32(
-        &mut out,
-        32,
-        u32::try_from(BLOCK).expect("PDB block size fits u32"),
-    );
-    put32(&mut out, 36, 2); // active free-block map
-    put32(&mut out, 40, next_block);
-    put32(&mut out, 44, encoded_directory_size);
-    put32(&mut out, 52, 3); // directory block-map block
-
-    for interval in (0..block_count).step_by(BLOCK) {
-        for slot in [1, 2] {
-            let block = interval + slot;
-            if block < block_count {
-                out[block * BLOCK..(block + 1) * BLOCK].fill(0xff);
-            }
-        }
-    }
-    for block in 0..block_count {
-        let map_interval = block / (BLOCK * 8);
-        let bit = block % (BLOCK * 8);
-        for slot in [1, 2] {
-            let map_block = map_interval * BLOCK + slot;
-            out[map_block * BLOCK + bit / 8] &= !(1 << (bit % 8));
-        }
-    }
-    for (i, &block) in directory_blocks.iter().enumerate() {
-        put32(&mut out, 3 * BLOCK + i * 4, block);
-    }
-    for (stream, blocks) in streams.iter().zip(&stream_blocks) {
-        for (chunk, &block) in stream.chunks(BLOCK).zip(blocks) {
-            let at = usize::try_from(block).expect("PDB block index fits usize") * BLOCK;
-            out[at..at + chunk.len()].copy_from_slice(chunk);
-        }
-    }
-
-    let mut directory = Vec::with_capacity(directory_size);
-    push32(&mut directory, stream_count);
-    for &stream_size in &stream_sizes {
-        push32(&mut directory, stream_size);
-    }
-    for blocks in &stream_blocks {
-        for &block in blocks {
-            push32(&mut directory, block);
-        }
-    }
-    for (chunk, &block) in directory.chunks(BLOCK).zip(&directory_blocks) {
-        let at = usize::try_from(block).expect("PDB directory block index fits usize") * BLOCK;
-        out[at..at + chunk.len()].copy_from_slice(chunk);
-    }
-    Ok(out)
 }
 
 fn pad4(out: &mut Vec<u8>) {

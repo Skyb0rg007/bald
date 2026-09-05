@@ -193,3 +193,32 @@ Validation: the full Linux Rust suite completed with 1,028 reported passes,
 formatting, and the PE benchmark harness checks passed. All 20 PDB/collector
 unit tests and the native Windows PE suites passed, with the same two
 GNU-dlltool-dependent Windows cases skipped.
+
+## Completed Chromium inputs and large PDB pages (2026-09-05)
+
+The pinned Chromium build completed successfully in 2h1m59.96s. Its reference
+`chrome.dll` is 459,013,120 bytes and `chrome.dll.pdb` is 6,807,158,784 bytes.
+The retained 1,658,750-byte response file and generated command are copied to
+`C:\Users\Administrator\bald-results\chromium-link`; the original objects,
+libraries and outputs remain in the pinned build tree. This is build completion,
+not a Bald-versus-RAD measurement.
+
+That PDB exceeds the old writer's 4 KiB-page capacity. Bald now selects the
+smallest supported MSF page size that fits the stream directory and file size,
+including 8 KiB pages for this size of PDB. Larger page sizes use LLVM's
+conservative file-size bounds; each individual stream must still fit below the
+32-bit absent-stream sentinel. Tests cover page selection without multi-gigabyte
+allocations and reconstruct an 8 KiB-page stream across reserved FPM slots.
+The existing 129 MiB multi-FPM test and all nine PE option/debug integrations
+also pass, as does PDB crate Clippy.
+
+The real command requires `/OPT:REF`, `/OPT:ICF`, delayed imports, CFG/CET,
+embedded manifests and Natvis, in addition to full debug output. Bald's PE
+backend still needs compatibility work for these features and MSVC-style
+command-line options. Do not strip these requirements to manufacture a result.
+RAD's first exact-command probe rejects `/OPT:NOLLDTAILMERGE`; the separate
+`rad-adapted-probe.log` is a diagnostic replay with that LLD-only switch removed,
+explicit `/rad_env_lib:no` and matching `/rad_time_stamp`. It is not an
+established equivalent-work benchmark. Audit RAD's ignored switches and validate
+the resulting application/debug information before using adapted commands for
+timings.
