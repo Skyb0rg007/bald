@@ -4,11 +4,13 @@
 pub struct SymbolPolicy {
     large_table_min_symbols: usize,
     fast_global_records_min_symbols: usize,
+    bulk_copy_assignment_min_copies: usize,
 }
 
 pub const PRODUCTION: SymbolPolicy = SymbolPolicy {
     large_table_min_symbols: 4_096,
     fast_global_records_min_symbols: 262_144,
+    bulk_copy_assignment_min_copies: 4_096,
 };
 
 impl SymbolPolicy {
@@ -32,6 +34,13 @@ impl SymbolPolicy {
         members >= self.large_table_min_symbols
     }
 
+    /// Avoid one linear COPY-table search per imported symbol on large links.
+    /// The measured crossover has a comfortable margin at 4,096 copies.
+    #[inline]
+    pub fn bulk_copy_assignment(self, copies: usize) -> bool {
+        copies >= self.bulk_copy_assignment_min_copies
+    }
+
     #[inline]
     pub fn fast_global_records(self, globals: usize) -> bool {
         globals >= self.fast_global_records_min_symbols
@@ -48,6 +57,8 @@ mod tests {
         assert!(PRODUCTION.parallel_export_scan(4_096));
         assert!(!PRODUCTION.dense_global_set(4_095));
         assert!(PRODUCTION.dense_global_set(4_096));
+        assert!(!PRODUCTION.bulk_copy_assignment(4_095));
+        assert!(PRODUCTION.bulk_copy_assignment(4_096));
         assert!(!PRODUCTION.fast_global_records(262_143));
         assert!(PRODUCTION.fast_global_records(262_144));
     }

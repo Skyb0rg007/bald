@@ -22,7 +22,8 @@ use bald_layout_assign_symbols::{
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_types::{
-    DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, Layout, MERGE_SEC, SymChunk,
+    CopyRelocation, DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, Layout,
+    MERGE_SEC, SymChunk,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -683,6 +684,31 @@ fn build_file_symbols<'link>(
         .collect()
 }
 
+// The ordinary resolver retains its linear lookup for small COPY tables. Large
+// tables are detached during that pass, then assigned here in O(copies) time.
+// Imported static-symbol records carry zero, so only the resolved values need
+// updating, before per-file values and relocations consume them.
+#[inline(never)]
+fn assign_bulk_copies(
+    layout: &mut PreparedLayout<'_>,
+    resolution: &mut Resolution<'_>,
+    copies: Vec<CopyRelocation>,
+) {
+    let dynamic = layout.synthetic.dyn_info.as_mut().unwrap();
+    // Reverse traversal preserves find()'s first-match behavior for duplicates.
+    for copy in copies.iter().rev() {
+        if let Some(global) = resolution.globals.get_mut(copy.global.index())
+            && matches!(global.def, Definition::Dynamic { .. })
+            && dynamic
+                .plt_addr(&layout.sections.outsecs, copy.global)
+                .is_none()
+        {
+            global.value = SymbolValue::resolved(copy.address);
+        }
+    }
+    dynamic.metadata.copies = copies;
+}
+
 pub fn assign_addresses<'link>(
     inputs: AssignInputs<'_, 'link>,
     resolution: &mut Resolution<'link>,
@@ -729,6 +755,13 @@ pub fn assign_addresses<'link>(
         order: &layout.sections.order,
         tls: layout.synthetic.tls,
         incremental_recording,
+    });
+    // Check once per link, outside the per-global loop. Moving the Vec neither
+    // allocates nor copies records; an empty table makes the normal lookup free.
+    let bulk_copies = layout.synthetic.dyn_info.as_mut().and_then(|dynamic| {
+        bald_performance_policy::symbols::PRODUCTION
+            .bulk_copy_assignment(dynamic.metadata.copies.len())
+            .then(|| std::mem::take(&mut dynamic.metadata.copies))
     });
     // Each global's value depends only on read-only shared state (placements,
     // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
@@ -790,6 +823,9 @@ pub fn assign_addresses<'link>(
         GlobalRecords::General(Vec::new())
     };
     drop(resolve_context);
+    if let Some(copies) = bulk_copies {
+        assign_bulk_copies(&mut layout, resolution, copies);
+    }
 
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = options
