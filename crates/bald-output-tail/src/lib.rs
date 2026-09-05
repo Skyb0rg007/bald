@@ -71,6 +71,50 @@ struct SectionNumbering {
     strtab: u32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct SectionLinks {
+    relocation_target: Option<u32>,
+    order_target: Option<u32>,
+}
+
+/// Resolve section relationships once instead of searching the output order
+/// and link-order list for every header. Ordinary links allocate nothing.
+/// The caller has already validated every section in `order`.
+fn index_section_links(
+    output_count: usize,
+    order: &[OutputSectionId],
+    numbering: SectionNumbering,
+    relocations: &[OutputRelocationSection],
+    ordered: &[LinkOrderTarget],
+) -> Vec<SectionLinks> {
+    if relocations.is_empty() && ordered.is_empty() {
+        return Vec::new();
+    }
+    let mut indices = vec![0u32; output_count];
+    for (position, section) in order.iter().enumerate() {
+        // Match the former position() lookup if an ID occurs more than once.
+        if indices[section.index()] == 0 {
+            indices[section.index()] = numbering.output(position);
+        }
+    }
+    let index_of = |section: OutputSectionId| indices.get(section.index()).copied().unwrap_or(0);
+    let mut links = vec![SectionLinks::default(); output_count];
+    for relocation in relocations {
+        if let Some(link) = links.get_mut(relocation.section.index()) {
+            // The former map kept the last relocation record for a section.
+            link.relocation_target = Some(index_of(relocation.target));
+        }
+    }
+    for target in ordered {
+        if let Some(link) = links.get_mut(target.section.index()) {
+            // The former find() lookup kept the first link-order record.
+            link.order_target
+                .get_or_insert_with(|| index_of(target.target));
+        }
+    }
+    links
+}
+
 impl SectionNumbering {
     fn new(output_count: usize) -> Result<Self> {
         let section_count = output_count
@@ -374,24 +418,19 @@ pub fn write_tail(
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
         let symtab_shndx = numbering.symtab;
-        let shndx_of = |outsec: OutputSectionId| -> u32 {
-            layout
-                .order
-                .iter()
-                .position(|&section| section == outsec)
-                .map(|p| numbering.output(p))
-                .unwrap_or(0)
-        };
-        let emit_target: std::collections::BTreeMap<OutputSectionId, u32> = layout
-            .emit_relocs
-            .iter()
-            .map(|relocations| (relocations.section, shndx_of(relocations.target)))
-            .collect();
+        let links = index_section_links(
+            layout.outsecs.len(),
+            layout.order,
+            numbering,
+            layout.emit_relocs,
+            layout.link_order_targets,
+        );
 
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
         for (k, &i) in layout.order.iter().enumerate() {
             let osec = &layout.outsecs[i.index()];
-            if let Some(&target) = emit_target.get(&i) {
+            let links = links.get(i.index()).copied().unwrap_or_default();
+            if let Some(target) = links.relocation_target {
                 shdrs.push(Shdr {
                     sh_name: name_offsets[k],
                     sh_type: if layout.arch.is_32bit() {
@@ -443,12 +482,8 @@ pub fn write_tail(
             // SHF_LINK_ORDER survives into the output, pointing at the
             // output section this one describes — the header a reader
             // needs to know the two run in parallel.
-            let (sh_flags, sh_link) = match layout
-                .link_order_targets
-                .iter()
-                .find(|target| target.section == i)
-            {
-                Some(target) => (osec.flags | SHF_LINK_ORDER, shndx_of(target.target)),
+            let (sh_flags, sh_link) = match links.order_target {
+                Some(target) => (osec.flags | SHF_LINK_ORDER, target),
                 None => (osec.flags, sh_link),
             };
             shdrs.push(Shdr {
@@ -574,4 +609,70 @@ pub fn write_tail(
         })
         .collect();
     Ok(Some(partials))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_links_follow_header_order_and_preserve_missing_targets() {
+        let section = OutputSectionId::from_u32;
+        let order = [
+            section(3),
+            section(0),
+            section(2),
+            section(3),
+            section(5),
+            section(1),
+        ];
+        let relocation = |from, to| OutputRelocationSection {
+            section: section(from),
+            target: section(to),
+            entries: Vec::new(),
+        };
+        let ordered = |from, to| LinkOrderTarget {
+            section: section(from),
+            target: section(to),
+        };
+        let links = index_section_links(
+            7,
+            &order,
+            SectionNumbering::new(order.len()).unwrap(),
+            &[
+                relocation(0, 5),
+                relocation(2, 3),
+                relocation(0, 2),
+                relocation(4, 99),
+                relocation(99, 0),
+            ],
+            &[ordered(0, 1), ordered(0, 5), ordered(5, 6), ordered(99, 0)],
+        );
+        // Relocation records keep their last association; link-order records
+        // keep their first. Both use header positions rather than output IDs.
+        assert_eq!(links[0].relocation_target, Some(3));
+        assert_eq!(links[0].order_target, Some(6));
+        assert_eq!(links[2].relocation_target, Some(1));
+        assert_eq!(links[2].order_target, None);
+        // An absent target still has a relationship with index zero; it must
+        // not turn into a section without the relocation/link-order metadata.
+        assert_eq!(links[4].relocation_target, Some(0));
+        assert_eq!(links[5].order_target, Some(0));
+        assert_eq!(links[1].relocation_target, None);
+        assert_eq!(links[1].order_target, None);
+    }
+
+    #[test]
+    fn ordinary_sections_need_no_link_index() {
+        assert!(
+            index_section_links(
+                1,
+                &[OutputSectionId::from_u32(0)],
+                SectionNumbering::new(1).unwrap(),
+                &[],
+                &[]
+            )
+            .is_empty()
+        );
+    }
 }
