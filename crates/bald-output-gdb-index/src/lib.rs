@@ -811,6 +811,27 @@ fn symbol_hash(name: &[u8]) -> u32 {
     r
 }
 
+/// Keep CU vectors in first-occurrence order, including distinct flag bytes
+/// for the same CU. Shared types can occur in thousands of units, so scanning
+/// the growing vector for every occurrence would make index building quadratic.
+/// Reuse one set across large vectors; small vectors need no hash allocation.
+fn dedup_cu_vector(vector: &mut Vec<u32>, seen: &mut rustc_hash::FxHashSet<u32>) {
+    if vector.len() <= 16 {
+        let mut unique = 0;
+        for i in 0..vector.len() {
+            let value = vector[i];
+            if !vector[..unique].contains(&value) {
+                vector[unique] = value;
+                unique += 1;
+            }
+        }
+        vector.truncate(unique);
+    } else {
+        seen.clear();
+        vector.retain(|value| seen.insert(*value));
+    }
+}
+
 /// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
 pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     if sections.info.is_empty() {
@@ -930,9 +951,11 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             symbols.push((entry.name, Vec::new()));
             symbols.len() - 1
         });
-        if !symbols[slot].1.contains(&value) {
-            symbols[slot].1.push(value);
-        }
+        symbols[slot].1.push(value);
+    }
+    let mut seen_cus = rustc_hash::FxHashSet::default();
+    for (_, vector) in &mut symbols {
+        dedup_cu_vector(vector, &mut seen_cus);
     }
 
     // gdb's open-addressed table, sized as lld sizes it so the two produce
@@ -988,15 +1011,10 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         }
     }
     let mut name_offset = vec![0u32; symbols.len()];
-    let mut seen_names: rustc_hash::FxHashMap<&[u8], u32> = Default::default();
+    // `by_name` already made every symbol name unique.
     for (i, (name, _)) in symbols.iter().enumerate() {
-        if let Some(&at) = seen_names.get(name) {
-            name_offset[i] = at;
-            continue;
-        }
         let at = u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
         name_offset[i] = at;
-        seen_names.insert(name, at);
         pool.extend_from_slice(name);
         pool.push(0);
     }
@@ -1068,6 +1086,80 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cu_vectors_keep_first_occurrences_and_distinct_flags() {
+        let mut seen = rustc_hash::FxHashSet::default();
+        // Cross the small-vector boundary and reuse the scratch set between
+        // vectors with overlapping entries, as build does for shared types.
+        for count in [0, 1, 16, 17, 128, 16, 128] {
+            let mut vector: Vec<u32> = (0..count)
+                .map(|i| ((i % 3) << 24) | ((count - i) % 7))
+                .collect();
+            let mut expected = Vec::new();
+            for &value in &vector {
+                if !expected.contains(&value) {
+                    expected.push(value);
+                }
+            }
+            dedup_cu_vector(&mut vector, &mut seen);
+            assert_eq!(vector, expected);
+        }
+    }
+
+    #[test]
+    fn shared_symbol_index_preserves_cu_order_across_pub_sections() {
+        let mut info = Vec::new();
+        for _ in 0..40 {
+            info.extend_from_slice(&8u32.to_le_bytes());
+            info.extend_from_slice(&4u16.to_le_bytes());
+            info.extend_from_slice(&0u32.to_le_bytes());
+            info.extend_from_slice(&[8, 0]); // Address size and empty root DIE.
+        }
+        let pub_unit = |cu: u32, flags: u8| {
+            let mut body = Vec::new();
+            body.extend_from_slice(&2u16.to_le_bytes());
+            body.extend_from_slice(&(cu * 12).to_le_bytes());
+            body.extend_from_slice(&12u32.to_le_bytes());
+            body.extend_from_slice(&1u32.to_le_bytes());
+            body.push(flags);
+            body.extend_from_slice(b"shared\0");
+            body.extend_from_slice(&0u32.to_le_bytes());
+            let mut unit = (body.len() as u32).to_le_bytes().to_vec();
+            unit.extend(body);
+            unit
+        };
+        let mut pubnames = Vec::new();
+        let mut expected = Vec::new();
+        for cu in (0..40).rev() {
+            pubnames.extend(pub_unit(cu, 0x10));
+            pubnames.extend(pub_unit(cu, 0x10));
+            expected.push(0x1000_0000 | cu);
+        }
+        let mut pubtypes = pub_unit(39, 0x10); // Duplicate across sections.
+        pubtypes.extend(pub_unit(39, 0x90)); // Same CU, different flags.
+        pubtypes.extend(pub_unit(40, 0x10)); // Stale unit, omitted.
+        expected.push(0x9000_0000 | 39);
+        let index = build(&DebugSections {
+            info: &info,
+            pubnames: &pubnames,
+            pubtypes: &pubtypes,
+            ..DebugSections::default()
+        })
+        .unwrap()
+        .unwrap();
+        let word = |at| u32::from_le_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+        let pool = word(20);
+        let slot = word(16) + (symbol_hash(b"shared") as usize & 1023) * 8;
+        let name = pool + word(slot);
+        assert_eq!(&index[name..name + 7], b"shared\0");
+        let vector = pool + word(slot + 4);
+        assert_eq!(word(vector), expected.len());
+        let values: Vec<_> = (0..expected.len())
+            .map(|i| word(vector + 4 + i * 4) as u32)
+            .collect();
+        assert_eq!(values, expected);
+    }
 
     /// The four hashes gdb computes for the symbols in a three-file program,
     /// checked against the slots lld's index puts them in.
