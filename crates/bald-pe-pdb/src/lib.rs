@@ -107,18 +107,40 @@ pub fn build_pdb_with_options(
     contributions: &[Contribution],
     options: BuildOptions<'_>,
 ) -> Result<Vec<u8>> {
+    build_pdb_with_options_timed(
+        guid,
+        machine,
+        modules,
+        image,
+        contributions,
+        options,
+        &mut |_| {},
+    )
+}
+
+pub fn build_pdb_with_options_timed(
+    guid: [u8; 16],
+    machine: u16,
+    modules: &[Module<'_>],
+    image: &[u8],
+    contributions: &[Contribution],
+    options: BuildOptions<'_>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<Vec<u8>> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
     if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
     let merged = types::merge(modules, options.type_server_dir)?;
+    phase("pe-pdb-types");
     let extra_names: Vec<String> = options
         .injected_sources
         .iter()
         .flat_map(|(name, _)| [name.clone(), injected::virtual_name(name)])
         .collect();
     let (names_stream, name_ids) = build_names_with_extra(modules, &extra_names)?;
+    phase("pe-pdb-names");
     let built: Vec<Result<ModuleStream>> = modules
         .par_iter()
         .enumerate()
@@ -136,6 +158,7 @@ pub fn build_pdb_with_options(
         sym_sizes.push(stream.symbols_size);
         c13_sizes.push(stream.c13_size);
     }
+    phase("pe-pdb-modules");
 
     // Fixed streams retain the conventional indices. Module streams begin at
     // seven, which keeps the named-stream map in stream 1 stable.
@@ -144,6 +167,7 @@ pub fn build_pdb_with_options(
         .checked_add(1)
         .context("too many PDB module streams")?;
     let indexes = index::build(modules, &module_streams, &sym_sizes)?;
+    phase("pe-pdb-indexes");
     let section_headers = sections::headers(image)?;
     let section_contributions =
         sections::contributions(contributions, &section_headers, modules.len())?;
@@ -181,11 +205,14 @@ pub fn build_pdb_with_options(
     )?;
     let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
     streams[1] = info_stream(guid, &named)?;
-    if let Some(page_size) = options.page_size {
+    phase("pe-pdb-streams");
+    let output = if let Some(page_size) = options.page_size {
         msf::build_msf_with_block_size(&streams, page_size as usize)
     } else {
         build_msf(&streams)
-    }
+    }?;
+    phase("pe-pdb-msf");
+    Ok(output)
 }
 
 fn build_module_stream(

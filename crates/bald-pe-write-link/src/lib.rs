@@ -48,7 +48,7 @@ fn link_output<'a>(
     opts: &PeOptions,
     mut timer: Option<&mut bald_timing::Timer>,
 ) -> Result<LinkOutput> {
-    let mut phase = |name| {
+    let mut phase = |name: &str| {
         if let Some(timer) = timer.as_deref_mut() {
             timer.phase(name);
         }
@@ -196,7 +196,15 @@ fn link_output<'a>(
         },
     )?;
     phase("pe-image");
-    let pdb = metadata::pdb(objects, opts, &prepared, &symbols, &section_numbers, &file)?;
+    let pdb = metadata::pdb(
+        objects,
+        opts,
+        &prepared,
+        &symbols,
+        &section_numbers,
+        &file,
+        &mut phase,
+    )?;
     phase("pe-pdb");
     Ok(LinkOutput {
         image: file,

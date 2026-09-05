@@ -22,7 +22,10 @@ symbols, including local types and inline sites. Global/public name indexes,
 a public address map, section contributions, a segment map, and image section
 headers support debugger lookup. CDB function/data lookup, source breakpoints,
 initialized locals, types, and stacks pass native Clang/MSVC fixtures at both
-optimization levels. Full-application debugger parity still needs validation.
+optimization levels. Chromium now also passes a live LLVM debugger check:
+the source breakpoint in `chrome_main.cc:152`, initialized typed members of
+`content::ContentMainParams`, sandbox-pointer equality, and the stack through
+`MainDllLoader::Launch` and `wWinMain` match the reference and RAD builds.
 External type-server PDBs (`/Zi`) are resolved at the recorded path, beside the
 object/archive, or in the image output directory. Their GUID and minimum age
 are validated, and their independent TPI/IPI maps are shared across dependent
@@ -88,6 +91,57 @@ see Chromium's [linker reproduction instructions](https://chromium.googlesource.
 On this server, bootstrap logs are in
 `C:\Users\Administrator\bald-results\chromium-{fetch,prepare}.log`.
 No Chrome.dll performance result has been established yet.
+
+## Native Chromium validation and comparison harness (2026-09-06)
+
+Revision `5c6b268c` links the complete pinned Chromium workload and its full
+PDB, then passes the native headless DOM check. This includes the Microsoft
+SDK type-server PDBs, Clang 24 variable-location records, resources, manifests,
+Natvis, delay imports, CFG, CET, GC, ICF, section merging, and section memory
+attributes used by this build. `/SECTION:prot,R` is essential: Chromium's
+protected-memory initializer checks the actual page protection, and ignoring
+that compiler directive caused renderer crash loops despite a successful link.
+Native tests now verify `VirtualQuery`/`VirtualProtect` behavior and relocated
+merged subsections against LLD. Unknown embedded directives fail together with
+their originating objects instead of being silently discarded.
+
+The preserved probes are in `scripts/results/windows-2026-09-05/`:
+
+* `chromium-runtime-probe.ps1` uses a fresh profile and a runtime directory
+  identified by the DLL hash. It preserves failed output and timeout evidence.
+* `chromium-runtime-system-probe.ps1` runs that probe in a temporary SYSTEM
+  scheduled task and propagates failures. The original Chromium build also
+  fails its DPAPI initialization under this server's SSH logon; the SYSTEM
+  context is a headless service-context smoke test, not interactive-user parity.
+* `chromium-debug-probe.ps1` uses LLDB 22.1.8's native PDB reader and its Python
+  3.11 runtime. The SDK CDB reader loads symbols and source lines but cannot
+  read the complex application types even in the original LLD PDB. LLVM reads
+  those types and initialized locals in all three builds. The script checks
+  source location, member values, pointer equality, and stack frames, and
+  associates the result with DLL and PDB hashes.
+
+`scripts/bench-chromium-windows.py` replays the captured link command with one
+warmup per arm and six balanced rounds by default. Run it from the environment
+initialized by `scripts/windows-env.ps1`, using `uv run --python 3.13` and
+`--include-lld` to retain an LLD arm. It preserves the original Chromium
+outputs, requires a clean candidate checkout and a quiet host, checks the input
+inventory and linker hashes, records every command and raw sample, and hashes
+all outputs outside the timed interval. Each report is retained under
+`bald-results/chromium-link/comparison-<UTC>/comparison.json`. Validate its
+output hashes with the runtime/debug probes before interpreting the timings.
+
+There is an explicit competitor capability difference: installed RAD
+0.9.28-alpha accepts `/guard:cf` but emits no CFG function table, and emits no
+CET compatibility metadata. The reference and Bald outputs retain both. RAD's
+response removes only the unsupported `/OPT:NOLLDTAILMERGE`; environment and
+timestamp settings use RAD equivalents. These runs measure usable full-debug
+outputs with that recorded difference, not identical security behavior.
+`--rad-large-pages` is a separate arm and fails if the current login lacks
+`SeLockMemoryPrivilege`; it never silently substitutes the ordinary mode.
+
+With `--stats`, Bald reports PDB collection, type merging, names, module
+writing, symbol indexes, streams, and MSF serialization as separate phases.
+This exposes the next optimization targets without changing emitted data.
 
 ## First archive-scan iteration (2026-09-05)
 
