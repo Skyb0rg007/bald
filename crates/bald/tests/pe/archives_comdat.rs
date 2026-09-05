@@ -842,3 +842,57 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
         assert_eq!(command.status().unwrap().code(), Some(42));
     }
 }
+
+#[test]
+fn explicit_rtti_comdat_key_wins_over_an_unwind_section_suffix() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let first = t.cc(
+        "rtti-first.s",
+        r#"
+.section .text$x,"xr",discard,unrelated
+.globl unrelated
+unrelated: retq
+.section .xdata$x,"dr",discard,shared_type
+.globl shared_type
+shared_type: .long 20
+"#,
+    );
+    let second = t.cc(
+        "rtti-second.s",
+        r#"
+.section .xdata,"dr",discard,shared_type
+.globl shared_type
+shared_type: .long 22
+"#,
+    );
+    for (tag, a, b, expected) in [
+        ("first", &first, &second, 20),
+        ("second", &second, &first, 22),
+    ] {
+        let main = t.cc(&format!("{tag}-main.c"), &format!("extern int shared_type; int mainCRTStartup(void) {{ return shared_type=={expected} ? 42 : 1; }}"));
+        for gc in [false, true] {
+            let output = t.path(&format!("rtti-{tag}-{gc}.exe"));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
+            cmd.args(["--no-fork", "/ENTRY:mainCRTStartup"])
+                .arg(format!("/OUT:{}", output.display()))
+                .args([a, b, &main]);
+            if gc {
+                cmd.arg("/OPT:REF,ICF");
+            }
+            let linked = cmd.output().unwrap();
+            assert!(
+                linked.status.success(),
+                "{}",
+                String::from_utf8_lossy(&linked.stderr)
+            );
+            let (_, bytes) = pe_section(&output, b".xdata");
+            assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), expected);
+            if let Some(mut command) = pe_command(&output) {
+                assert_eq!(command.status().unwrap().code(), Some(42));
+            }
+        }
+    }
+}

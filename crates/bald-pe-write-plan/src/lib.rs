@@ -826,6 +826,15 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
             continue;
         }
         let name = o.section_name_at(section);
+        // A suffix is only a GNU fallback. MSVC also uses .xdata$x for
+        // independently keyed RTTI records; never replace their real leader
+        // or an explicit associative parent with a coincidentally named code
+        // section.
+        if matches!(role, Some(Comdat::Leader { key, .. }) if *key != name)
+            || matches!(role, Some(Comdat::Associative { .. }))
+        {
+            continue;
+        }
         let suffix = name
             .strip_prefix(b".pdata$")
             .or_else(|| name.strip_prefix(b".xdata$"));

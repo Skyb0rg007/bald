@@ -21,7 +21,7 @@ pub fn link<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<Vec<u8>> {
-    Ok(link_output(objects, imports, opts)?.image)
+    Ok(link_output(objects, imports, opts, None)?.image)
 }
 
 pub fn link_with_pdb<'a>(
@@ -29,14 +29,29 @@ pub fn link_with_pdb<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts)
+    link_output(objects, imports, opts, None)
+}
+
+pub fn link_with_pdb_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    timer: &mut bald_timing::Timer,
+) -> Result<LinkOutput> {
+    link_output(objects, imports, opts, Some(timer))
 }
 
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
     opts: &PeOptions,
+    mut timer: Option<&mut bald_timing::Timer>,
 ) -> Result<LinkOutput> {
+    let mut phase = |name| {
+        if let Some(timer) = timer.as_deref_mut() {
+            timer.phase(name);
+        }
+    };
     let mut prepared = prepare(
         objects,
         imports,
@@ -69,11 +84,13 @@ fn link_output<'a>(
             },
         },
     )?;
+    phase("pe-sections");
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let image_layout = layout::place_sections(&mut prepared)?;
     let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
     let import_addresses = symbols::import_addresses(&prepared);
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
+    phase("pe-symbols");
     let mut file = image::build(objects, &prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
 
@@ -176,7 +193,9 @@ fn link_output<'a>(
             }),
         },
     )?;
+    phase("pe-image");
     let pdb = metadata::pdb(objects, opts, &prepared, &symbols, &section_numbers, &file)?;
+    phase("pe-pdb");
     Ok(LinkOutput {
         image: file,
         pdb,

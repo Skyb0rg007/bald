@@ -15,7 +15,7 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::{CompactArena, par_collect_ok};
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
-use bald_pe_write_link::link_with_pdb;
+use bald_pe_write_link::link_with_pdb_timed;
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 use rayon::prelude::*;
 
@@ -44,7 +44,29 @@ fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     }
 }
 
-fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8>> {
+#[derive(Default)]
+struct ArchiveNames {
+    ids: rustc_hash::FxHashMap<Vec<u8>, usize>,
+}
+impl ArchiveNames {
+    fn intern(&mut self, name: &[u8]) -> usize {
+        if let Some(&id) = self.ids.get(name) {
+            return id;
+        }
+        let id = self.ids.len();
+        self.ids.insert(name.to_vec(), id);
+        id
+    }
+    fn intern_owned(&mut self, name: Vec<u8>) -> usize {
+        let next = self.ids.len();
+        *self.ids.entry(name).or_insert(next)
+    }
+}
+
+fn coff_archive_symbols(
+    o: &coff::CoffObject,
+    names: &mut ArchiveNames,
+) -> archive_extract::Symbols<usize> {
     let mut symbols = archive_extract::Symbols::default();
     for (index, s) in o.symbols.iter().enumerate() {
         if s.storage_class != coff::IMAGE_SYM_CLASS_EXTERNAL {
@@ -57,14 +79,19 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
                     .weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
                     .and_then(|fallback| o.symbols.get(fallback.index()))
             {
-                symbols.undefined.push(o.symbol_name(fallback).to_vec());
+                symbols
+                    .undefined
+                    .push(names.intern(o.symbol_name(fallback)));
             }
             continue;
         }
-        if s.section_number > 0 || s.common_size().is_some() {
-            symbols.defined.push(o.symbol_name(s).to_vec());
+        if s.section_number > 0
+            || s.section_number == coff::IMAGE_SYM_ABSOLUTE
+            || s.common_size().is_some()
+        {
+            symbols.defined.push(names.intern(o.symbol_name(s)));
         } else if s.section_number == coff::IMAGE_SYM_UNDEFINED {
-            symbols.undefined.push(o.symbol_name(s).to_vec());
+            symbols.undefined.push(names.intern(o.symbol_name(s)));
         }
     }
     // `/INCLUDE:name` in `.drectve` is an artificial undefined reference.
@@ -74,7 +101,7 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     symbols.undefined.extend(
         o.directive_values(b"include")
             .filter(|name| !name.is_empty())
-            .map(<[u8]>::to_vec),
+            .map(|name| names.intern(name)),
     );
     // A local `/EXPORT:public=target` is also a reachability root. This is
     // observable when `target` lives only in a static library: link.exe/LLD
@@ -83,7 +110,7 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     symbols.undefined.extend(
         o.directive_values(b"export")
             .filter_map(coff_local_export_target)
-            .map(<[u8]>::to_vec),
+            .map(|name| names.intern(name)),
     );
     symbols
 }
@@ -99,19 +126,20 @@ fn extract_coff_inputs<'a>(
     explicit_exports: &[String],
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
+    let mut names = ArchiveNames::default();
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. Member vectors remain in file order, so selected offsets
     // can be found without building another hash table for every member.
-    let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
+    let mut ar_index: rustc_hash::FxHashMap<usize, (usize, u64)> = Default::default();
     let mut archive_members: Vec<Vec<(u64, coff_archive::Member<'a>)>> =
         (0..datas.len()).map(|_| Vec::new()).collect();
     for (i, d) in datas.iter().enumerate() {
         if coff_archive::is_archive(d) {
             let ar = coff_archive::Archive::parse(d)?;
             for (name, off) in ar.index {
-                ar_index.entry(name).or_insert((i, off));
+                ar_index.entry(names.intern_owned(name)).or_insert((i, off));
             }
             archive_members[i] = ar.members;
         } else if coff::is_coff(d) {
@@ -136,57 +164,62 @@ fn extract_coff_inputs<'a>(
     if ar_index.is_empty() {
         return Ok((objects, imports));
     }
+    // Cache compact symbol IDs once per object. Repeated reachability rounds
+    // must not clone and rehash every long C++ name in the corpus.
+    let mut summaries: Vec<_> = objects
+        .iter()
+        .map(|object| coff_archive_symbols(object, &mut names))
+        .collect();
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
-    let export_roots: Vec<Vec<u8>> = explicit_exports
+    let export_roots: Vec<usize> = explicit_exports
         .iter()
         .filter_map(|spec| coff_local_export_target(spec.as_bytes()))
-        .map(<[u8]>::to_vec)
+        .map(|name| names.intern(name))
         .collect();
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to
     // `to`: first give `from` every chance to resolve normally. Only after the
     // ordinary archive fixpoint stalls do unresolved roots activate their
     // alternate targets. A pulled target can bring in more directives, and
     // aliases can chain, so alternate roots themselves form an outer fixpoint.
-    let mut alternate_roots: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    let mut alternate_roots: rustc_hash::FxHashSet<usize> = Default::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
     // a member defines a name its payload does not. Remember both the selected
     // location and the triggering claim across outer fixpoint rounds. Without
     // this, the same lying member is appended forever each time extraction is
     // restarted (the COFF fuzzer found exactly that with a mutated import).
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
-    let mut archive_claims: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     loop {
         let mut eager = archive_extract::Symbols::default();
-        for object in &objects {
-            let symbols = coff_archive_symbols(object);
-            eager.defined.extend(symbols.defined);
-            eager.undefined.extend(symbols.undefined);
+        for symbols in &summaries {
+            eager.defined.extend_from_slice(&symbols.defined);
+            eager.undefined.extend_from_slice(&symbols.undefined);
         }
         // A selected short-import member defines both its public spelling and
         // the `__imp_` IAT spelling for subsequent fixpoint rounds.
         for import in &imports {
-            eager.defined.push(import.name.as_bytes().to_vec());
+            eager.defined.push(names.intern(import.name.as_bytes()));
             eager
                 .defined
-                .push(format!("__imp_{}", import.name).into_bytes());
+                .push(names.intern_owned(format!("__imp_{}", import.name).into_bytes()));
         }
         eager.defined.extend(archive_claims.iter().cloned());
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
-        eager.undefined.push(entry.as_bytes().to_vec());
-        eager.undefined.push(b"_load_config_used".to_vec());
+        eager.undefined.push(names.intern(entry.as_bytes()));
+        eager.undefined.push(names.intern(b"_load_config_used"));
         eager.undefined.extend(export_roots.iter().cloned());
         eager.undefined.extend(alternate_roots.iter().cloned());
 
-        let defined: rustc_hash::FxHashSet<Vec<u8>> = eager.defined.into_iter().collect();
+        let defined: rustc_hash::FxHashSet<usize> = eager.defined.into_iter().collect();
         let before = (objects.len(), imports.len());
         archive_extract::extract(defined, eager.undefined, &ar_index, |loc, reason| {
-            archive_claims.insert(reason.clone());
+            archive_claims.insert(*reason);
             if !loaded_archive_members.insert(loc) {
                 return Ok(archive_extract::Symbols {
-                    defined: vec![reason.clone()],
+                    defined: vec![*reason],
                     undefined: Vec::new(),
                 });
             }
@@ -201,7 +234,11 @@ fn extract_coff_inputs<'a>(
                         bytes,
                     )
                     .map_err(bald_error::Error::into_anyhow)?;
-                    let symbols = coff_archive_symbols(&object);
+                    let symbols = coff_archive_symbols(&object, &mut names);
+                    summaries.push(archive_extract::Symbols {
+                        defined: symbols.defined.clone(),
+                        undefined: symbols.undefined.clone(),
+                    });
                     objects.push(object);
                     Ok(symbols)
                 }
@@ -213,7 +250,7 @@ fn extract_coff_inputs<'a>(
                     // the first archive's symbol index was selected.
                     imports.push(coff_archive::parse_short_import(bytes)?);
                     Ok(archive_extract::Symbols {
-                        defined: vec![reason.clone()],
+                        defined: vec![*reason],
                         undefined: Vec::new(),
                     })
                 }
@@ -231,7 +268,11 @@ fn extract_coff_inputs<'a>(
                     })?;
                     let object = coff::CoffObject::parse(path.display().to_string(), bytes)
                         .map_err(bald_error::Error::into_anyhow)?;
-                    let symbols = coff_archive_symbols(&object);
+                    let symbols = coff_archive_symbols(&object, &mut names);
+                    summaries.push(archive_extract::Symbols {
+                        defined: symbols.defined.clone(),
+                        undefined: symbols.undefined.clone(),
+                    });
                     objects.push(object);
                     Ok(symbols)
                 }
@@ -260,41 +301,42 @@ fn extract_coff_inputs<'a>(
         // external already carries its own auxiliary fallback and takes
         // precedence over a directive alias for the same public name.
         let mut live = archive_extract::Symbols::default();
-        let mut coff_weak: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
-        for object in &objects {
-            let symbols = coff_archive_symbols(object);
-            live.defined.extend(symbols.defined);
-            live.undefined.extend(symbols.undefined);
+        let mut coff_weak: rustc_hash::FxHashSet<usize> = Default::default();
+        for (object, symbols) in objects.iter().zip(&summaries) {
+            live.defined.extend_from_slice(&symbols.defined);
+            live.undefined.extend_from_slice(&symbols.undefined);
             for (index, symbol) in object.symbols.iter().enumerate() {
                 if object
                     .weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
                     .is_some()
                 {
-                    coff_weak.insert(object.symbol_name(symbol).to_vec());
+                    coff_weak.insert(names.intern(object.symbol_name(symbol)));
                 }
             }
         }
         for import in &imports {
-            live.defined.push(import.name.as_bytes().to_vec());
+            live.defined.push(names.intern(import.name.as_bytes()));
             live.defined
-                .push(format!("__imp_{}", import.name).into_bytes());
+                .push(names.intern_owned(format!("__imp_{}", import.name).into_bytes()));
         }
         live.defined.extend(archive_claims.iter().cloned());
-        live.undefined.push(entry.as_bytes().to_vec());
+        live.undefined.push(names.intern(entry.as_bytes()));
         live.undefined.extend(export_roots.iter().cloned());
         live.undefined.extend(alternate_roots.iter().cloned());
-        let live_defined: rustc_hash::FxHashSet<Vec<u8>> = live.defined.into_iter().collect();
-        let unresolved: rustc_hash::FxHashSet<Vec<u8>> = live
+        let live_defined: rustc_hash::FxHashSet<usize> = live.defined.into_iter().collect();
+        let unresolved: rustc_hash::FxHashSet<usize> = live
             .undefined
             .into_iter()
             .filter(|name| !live_defined.contains(name))
             .collect();
         let mut added = false;
         for (from, to) in alternate_names {
-            if unresolved.contains(from)
-                && !coff_weak.contains(from)
-                && !live_defined.contains(to)
-                && alternate_roots.insert(to.to_vec())
+            let from = names.intern(from);
+            let to = names.intern(to);
+            if unresolved.contains(&from)
+                && !coff_weak.contains(&from)
+                && !live_defined.contains(&to)
+                && alternate_roots.insert(to)
             {
                 added = true;
             }
@@ -807,7 +849,7 @@ fn link_inner<'link>(
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
     }
-    let linked = link_with_pdb(&objects, &imports, &opts)?;
+    let linked = link_with_pdb_timed(&objects, &imports, &opts, timer)?;
     timer.phase("pe-link");
     if let (Some(path), Some(pdb)) = (&pe_args.pdb, linked.pdb) {
         bald_output_io::write_artifact(path, &pdb, output_transaction)
