@@ -71,8 +71,14 @@ be absolute. Omit `affinity` for unrestricted CPUs and use
 exist and allow execution. `expected` is an exit code, or `"version"` to run
 the linked program with `--version` and require exit zero. Every timed output
 is executed; warmup outputs must also be byte-identical across all arms and
-blocks. Inputs that intentionally produce different bytes need a different
-validation harness. Rounds must be a multiple of twice the arm count.
+blocks. Alternatively, predeclare `"validation": "bytes"` to execute and hash
+every warmup output, then hash every timed output and require equality with
+that executed reference. This avoids fresh-image execution between timed
+links, which can disturb subsequent measurements on macOS. Timed outputs are
+not executed in this mode; all output validation remains outside the clock.
+The default is `"validation": "execute"`. Inputs that intentionally produce
+different bytes need a different validation harness. Rounds must be a multiple
+of twice the arm count.
 
 The harness records the plan, binary hashes, copy identities, randomized slot
 assignments, workload and execution orders, raw times, output hashes, affinity,

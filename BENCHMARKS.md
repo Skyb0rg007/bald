@@ -137,6 +137,109 @@ That is 2.2--2.3x against the fastest alternative and 2.5--2.6x against LLD.
 An older 11.8 ms headline reused an existing output inode and was withdrawn.
 The unchanged-input null-link path remains separate at roughly 3 ms median.
 
+#### Unaccepted compact-unwind candidate
+
+Mac source changes use a **0.5% cumulative slowdown budget per measured
+workload**, against the fixed campaign baseline. The simultaneous 95% upper
+bounds must satisfy that budget, and A/A controls must establish equivalence
+within ±0.5%. Improvements on other workloads cannot compensate for a failed
+or inconclusive case.
+
+The original search-only candidate below is **not accepted** and was reverted.
+Its original 5% screen was too permissive. Reassessing the same samples at
+0.5% fails the 2,000-object comparison and every A/A control. These samples
+therefore cannot establish the required regression bound; acceptance needs
+a fresh, predeclared confirmation with adequate measurement precision.
+
+The 2026-09-06 Mac source comparison uses `c608b104` as its saved baseline,
+Rust 1.97.1 release builds without PGO, and an Apple M4. The optimization
+skips per-function relocation searches when dead stripping is disabled:
+every compact-unwind record is already known to be live. A single object
+with many functions previously made these searches quadratic.
+
+The targeted workload contains 12,000 distinct `noinline` C functions,
+compiled at `-O0` for `arm64-apple-macos11`, plus a `main` that calls the
+last function and returns 42. The other workloads are the maintained LLVM
+application from `scripts/real-macho.py` (LLVM 23.1.0 static libraries) and
+the 2,000-object chain from `scripts/bench-macho.py`.
+
+The original comparison used 24 independent executable-copy blocks, six
+balanced rounds per workload and block, and an A/A baseline-copy control.
+All arms use `--no-fork`, automatic worker selection, `BALD_CACHE=0`, and
+fresh output files. Every output is executed; warmup outputs must also be
+byte-identical across implementations and blocks. Its predeclared regression
+and A/A equivalence budget was 5%, with simultaneous 95% order-statistic
+bounds across the fixed workload/comparison family.
+
+The completed run produced these experimental estimates:
+
+| Workload | Baseline median | Candidate median | Paired latency change | Upper change bound |
+|---|---:|---:|---:|---:|
+| 12,000-function object | 44.10 ms | 13.57 ms | **-69.49%** | -68.18% |
+| LLVM application | 143.95 ms | 134.65 ms | **-6.93%** | -6.39% |
+| 2,000-object chain | 29.91 ms | 30.12 ms | -0.10% | +2.51% |
+
+Medians pool the raw samples for each arm; paired changes use the median
+block log ratio, so they need not equal the ratio of those pooled medians.
+The upper bounds are the simultaneous one-sided comparison bounds. The
+2,000-object case does not establish the required 0.5% regression bound.
+The A/A intervals were [-4.29%, +0.08%], [-0.78%, +0.58%], and
+[-0.40%, +4.13%], respectively; none fits within ±0.5%. These `--no-fork`
+source comparisons are separate from the older multi-linker table above.
+
+The follow-up candidate on `codex/macos-perf-20260906` also avoids allocating
+and probing a live-record hash set when dead stripping is disabled. It remains
+**experimental and unaccepted**. The source includes this revised candidate
+and a regression test for live, dead, and unresolved function records.
+
+Execution-based validation introduced substantial variation in the short
+links. Separate precision pilots tested timing bursts and then the maintained
+`bench-replicas.py` `"validation": "bytes"` mode: execute and hash every warmup
+output, and require every timed output to match that executed reference.
+This produced more precise measurements without changing the linker timing
+boundary or omitting output checks.
+
+A fresh confirmation planned 64 executable-copy blocks with 48 balanced
+rounds per workload, the same fixed baseline, and the 0.5% limits. It was
+stopped for excessive runtime after 37 completed blocks. Its raw report stays
+incomplete; the completed subset is **exploratory evidence, not acceptance**.
+
+| Workload | Exploratory paired latency change |
+|---|---:|
+| 12,000-function object | -80.11% |
+| LLVM application | -8.08% |
+| 2,000-object chain | +0.11% |
+
+The reanalysis of the interrupted run still puts the 2,000-object A/A bounds
+at [-0.21%, +0.59%], outside the required ±0.5% equivalence range. Neither the
+partial candidate estimates nor gains elsewhere establish acceptance. These
+byte-validation timings should not be compared directly with the older
+execution-validation timings above.
+
+The revised source passed 60 native Mach-O tests, the focused unwind-count
+test, and clippy; all nine replica-harness tests passed. The scale input is
+reproducible with `uv run --script scripts/generate-macho-unwind-corpus.py OUTPUT`.
+Local evidence is saved under `.tmp/macos-perf-20260906/`, including
+`range-confirm-plan.json`, the untouched incomplete `range-confirm-report.json`,
+and the separately labelled `range-interrupted-assessment.json`.
+
+The current experimental source further limits the shortcut to sections with
+**more than one unwind record**, with dead stripping disabled. Both inputs to
+this decision are already available; dispatch adds no parsing or input scan.
+All 2,001 compact-unwind sections in the many-object workload contain one
+record and therefore use the existing search-and-set logic. The interrupted
+measurements above describe the earlier, ungated refinement and must not be
+attributed to this gated version.
+
+A short gated-version screen completed six blocks with six balanced rounds
+per workload in 124 seconds. Exploratory paired changes were -80.83% for the
+large unwind case, -8.13% for LLVM, and -0.14% for the many-object case. Every
+timed output matched its executed reference. This screen has too few blocks
+for the simultaneous bounds and does not establish 0.5% acceptance. Its plan
+and report are `gated-screen-plan.json` and `gated-screen-report.json` in the
+same local evidence directory. The gated source passed the 60 native tests,
+the expanded zero/one/two/three-record boundary test, and clippy.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

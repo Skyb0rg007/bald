@@ -306,17 +306,32 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         .unwrap_or(true)
                 })
             };
-            let mut live_records: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
-            for k in 0..(sec.size / 32) {
-                if record_live(k * 32) {
-                    live_records.insert(k * 32);
-                    cu_entry_count += 1;
+            let record_count = sec.size / 32;
+            // Repeated relocation searches grow quadratically with the
+            // number of records in this section. When dead stripping is off,
+            // the complete range is live and needs neither searches nor a
+            // hash set. Keep the existing path for single-record sections.
+            let all_records_live = live.is_none() && record_count > 1;
+            let live_records = (!all_records_live).then(|| {
+                let mut records = rustc_hash::FxHashSet::default();
+                for k in 0..record_count {
+                    if record_live(k * 32) {
+                        records.insert(k * 32);
+                    }
                 }
-            }
+                records
+            });
+            cu_entry_count += live_records
+                .as_ref()
+                .map_or(record_count as usize, |records| records.len());
             for r in &sec.relocs {
                 let within = (r.r_address as u64) % 32;
                 let record = (r.r_address as u64) - within;
-                if !live_records.contains(&record) {
+                if record / 32 >= record_count
+                    || live_records
+                        .as_ref()
+                        .is_some_and(|records| !records.contains(&record))
+                {
                     continue;
                 }
                 if within == 24 {
@@ -430,5 +445,88 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         cu_lsda_count,
         tlvp_names,
         tlvp_local,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_macho::{
+        CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
+    };
+    use bald_macho_input::{MachoSection, parse_bytes};
+
+    #[test]
+    fn compact_unwind_counts_follow_function_liveness() {
+        let mut header = [0u8; 32];
+        header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
+        header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
+        header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        let mut object = parse_bytes("unwind-counts.o".into(), &header).unwrap();
+        let section = |name: &str, size, flags, relocs| MachoSection {
+            segname: "__TEXT".into(),
+            sectname: name.into(),
+            addr: 0,
+            size,
+            offset: 0,
+            align_pow2: 2,
+            flags,
+            relocs,
+            rewritten: None,
+        };
+        let local = |offset, ordinal: u32| RelocationInfo {
+            r_address: offset,
+            r_info: ordinal | (3 << 25),
+        };
+        object.sections = vec![
+            section("__live", 4, S_ATTR_NO_DEAD_STRIP, vec![]),
+            section("__dead", 4, 0, vec![]),
+            section(
+                "__compact_unwind",
+                96,
+                0,
+                // Reverse order, as emitted by Mach-O assemblers. The last
+                // record has no function relocation and must be reserved
+                // conservatively even when dead stripping is enabled.
+                vec![
+                    local(88, 1),
+                    local(56, 2),
+                    local(32, 2),
+                    local(24, 1),
+                    local(0, 1),
+                ],
+            ),
+        ];
+        let mut objects = [object];
+        let names = NameTable::default();
+        let mut object_names = ObjectNames::default();
+        object_names.start_object();
+        object_names.finish();
+        // Exercise both sides of the single-record dispatch boundary, plus
+        // an empty section and the conservatively retained third record.
+        for record_count in (0..=3).rev() {
+            let unwind = &mut objects[0].sections[2];
+            unwind.size = record_count * 32;
+            unwind.relocs.retain(|r| (r.r_address as u64) < unwind.size);
+            let live = bald_macho_live::compute(&objects, &[], false);
+            let count = record_count as usize;
+            let stripped_count = count - usize::from(count >= 2);
+            for (filter, expected) in [(None, count), (Some(&live), stripped_count)] {
+                let discovery = discover(DiscoveryInputs {
+                    arch: Arch::Arm64,
+                    has_dyld: false,
+                    objects: &objects,
+                    live: filter,
+                    names: &names,
+                    object_names: &object_names,
+                    globals: &FxHashMap::default(),
+                    commons: &FxHashMap::default(),
+                    import_ordinal: &FxHashMap::default(),
+                    flat_ok: false,
+                });
+                assert_eq!(discovery.cu_entry_count, expected);
+                assert_eq!(discovery.cu_lsda_count, expected);
+            }
+        }
     }
 }
