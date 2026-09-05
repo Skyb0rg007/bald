@@ -19,7 +19,7 @@ SPEC.loader.exec_module(BENCH_PE)
 
 def main() -> None:
     assert len(BENCH_PE.comparison_limitations(False)) == 1
-    assert "empty TPI/IPI" in " ".join(BENCH_PE.comparison_limitations(True))
+    assert "full debugger equivalence remain incomplete" in " ".join(BENCH_PE.comparison_limitations(True))
     root = Path("C:/bench")
     response = root / "inputs.rsp"
     output = root / "out.exe"

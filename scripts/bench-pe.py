@@ -571,10 +571,10 @@ def comparison_limitations(debug_info: bool) -> list[str]:
     ]
     if debug_info:
         limitations.append(
-            "Cross-linker debug timings are diagnostic only: Bald currently emits line/public "
-            "symbol information with empty TPI/IPI streams, whereas the reference "
-            "linkers perform full PDB type merging. Output execution does not "
-            "validate debug-information equivalence."
+            "Cross-linker debug timings are diagnostic only: Bald merges embedded "
+            "CodeView types into TPI/IPI and retains module symbols, but global/public "
+            "symbol indexes and full debugger equivalence remain incomplete. Output "
+            "execution does not validate debug-information equivalence."
         )
     return limitations
 

@@ -1,22 +1,17 @@
 //! A deterministic MSF 7.0/PDB writer.
 //!
-//! The linker-facing contract is deliberately small: callers provide linked
-//! public symbols plus relocated C13 line/checksum subsections per object. The
-//! writer supplies the MSF container, DBI module/file tables, module streams,
-//! and the global `/names` table those checksums reference. Type merging is a
-//! separate concern; TPI and IPI remain valid empty streams for now.
+//! Embedded CodeView types are merged into TPI/IPI and all retained module
+//! symbols are remapped into those shared index spaces. The writer also emits
+//! C13 lines/checksums, DBI modules, and the global `/names` table.
+
+mod symbols;
+mod types;
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 const BLOCK: usize = 4096;
-
-const TYPE_STREAM: [u8; 56] = [
-    0x0b, 0xca, 0x31, 0x01, 0x38, 0, 0, 0, 0, 0x10, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0xff, 0xff,
-    0xff, 0xff, 4, 0, 0, 0, 0xff, 0xff, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0,
-];
 
 #[derive(Clone)]
 pub struct PublicSymbol<'a> {
@@ -29,7 +24,15 @@ pub struct PublicSymbol<'a> {
 pub struct Module<'a> {
     pub name: String,
     pub symbols: Vec<PublicSymbol<'a>>,
-    /// Relocated DEBUG_S_LINES / DEBUG_S_FILECHKSMS records, including their
+    /// Complete embedded `.debug$T` section, including the C13 signature.
+    pub types: &'a [u8],
+    /// Relocated DEBUG_S_SYMBOLS payloads, in input section order.
+    pub codeview_symbols: Vec<Vec<u8>>,
+    /// `(subsection, byte offset, string)` references into the shared /names.
+    pub symbol_names: Vec<(usize, usize, String)>,
+    /// Byte offsets in C13 at which an inlinee item ID must be remapped.
+    pub inlinee_indices: Vec<usize>,
+    /// Relocated C13 lines, checksums, and inlinee lines, including their
     /// eight-byte subsection headers and four-byte padding.
     pub c13: Vec<u8>,
     /// `(offset in c13, source path)` patches. Object-file checksum records
@@ -51,14 +54,20 @@ pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
 }
 
 pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
-    if modules.len() > usize::from(u16::MAX) - 6 {
+    // Nine fixed/hash streams; 0xffff is the invalid stream-index sentinel.
+    if modules.len() > usize::from(u16::MAX) - 9 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
+    let merged = types::merge(modules)?;
     let (names_stream, name_ids) = build_names(modules)?;
     let built: Vec<Result<ModuleStream>> = modules
         .par_iter()
-        .map(|module| build_module_stream(module, &name_ids))
+        .enumerate()
+        .map(|(i, module)| {
+            build_module_stream(module, &name_ids, &merged.maps[i], &merged.ids)
+                .with_context(|| format!("{}: writing PDB module", module.name))
+        })
         .collect();
     let mut module_streams = Vec::with_capacity(built.len());
     let mut sym_sizes = Vec::with_capacity(built.len());
@@ -72,16 +81,24 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result
 
     // Fixed streams retain the conventional indices. Module streams begin at
     // seven, which keeps the named-stream map in stream 1 stable.
+    let hash_index = u16::try_from(7 + modules.len()).context("too many PDB module streams")?;
+    let id_hash_index = hash_index
+        .checked_add(1)
+        .context("too many PDB module streams")?;
+    let (type_stream, type_hashes) = types::stream(&merged.types, hash_index)?;
+    let (id_stream, id_hashes) = types::stream(&merged.ids, id_hash_index)?;
     let mut streams = vec![
         Vec::new(),
         info_stream(guid),
-        TYPE_STREAM.to_vec(),
+        type_stream,
         Vec::new(), // DBI is filled once module stream indices are known.
-        TYPE_STREAM.to_vec(),
+        id_stream,
         Vec::new(), // /LinkInfo
         names_stream,
     ];
     streams.extend(module_streams);
+    streams.push(type_hashes);
+    streams.push(id_hashes);
     streams[3] = dbi_stream(machine, modules, &sym_sizes, &c13_sizes)?;
     build_msf(&streams)
 }
@@ -89,8 +106,11 @@ pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result
 fn build_module_stream(
     module: &Module<'_>,
     name_ids: &FxHashMap<&str, u32>,
+    type_map: &[types::Index],
+    ids: &[Vec<u8>],
 ) -> Result<ModuleStream> {
     let mut bytes = build_module_symbols(module)?;
+    symbols::append(&mut bytes, module, name_ids, type_map, ids)?;
     let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
     let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;
     let extra = module
@@ -101,6 +121,14 @@ fn build_module_stream(
     bytes.reserve(extra);
     let c13_start = bytes.len();
     bytes.extend_from_slice(&module.c13);
+    for &offset in &module.inlinee_indices {
+        let value = types::u32_at(&module.c13, offset)?;
+        put32(
+            &mut bytes,
+            c13_start + offset,
+            types::remap(type_map, value, types::Space::Id)?,
+        );
+    }
     for (at, name) in &module.checksum_names {
         let id = *name_ids
             .get(name.as_str())
@@ -136,6 +164,7 @@ fn info_stream(guid: [u8; 16]) -> Vec<u8> {
         b'm', b'e', b's', 0, 2, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0,
         0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
     ]);
+    push32(&mut out, 20140508); // VC140: this PDB contains an IPI stream.
     out
 }
 
@@ -256,27 +285,19 @@ fn build_file_info(modules: &[Module<'_>]) -> Result<Vec<u8>> {
             .checked_add(module.sources.len())
             .context("PDB source-file count overflows usize")
     })?;
-    if total > usize::from(u16::MAX) {
-        bail!("too many source files for a PDB DBI file table");
-    }
     let mut out = Vec::new();
     push16(
         &mut out,
         u16::try_from(modules.len()).context("PDB module count exceeds u16")?,
     );
-    push16(
-        &mut out,
-        u16::try_from(total).context("PDB source-file count exceeds u16")?,
-    );
-    let mut first = 0usize;
-    for module in modules {
+    // NumSourceFiles is a legacy, saturated count of unique names. Readers
+    // derive the actual offset-array length from the per-module file counts.
+    push16(&mut out, 0);
+    for index in 0..modules.len() {
         push16(
             &mut out,
-            u16::try_from(first).context("PDB source-file index exceeds u16")?,
+            u16::try_from(index).context("PDB module index exceeds u16")?,
         );
-        first = first
-            .checked_add(module.sources.len())
-            .context("PDB source-file index overflows usize")?;
     }
     for module in modules {
         push16(
@@ -294,19 +315,26 @@ fn build_file_info(modules: &[Module<'_>]) -> Result<Vec<u8>> {
         .context("PDB source-file offset table overflows usize")?;
     out.resize(offsets_end, 0);
     let mut name_bytes = Vec::new();
+    let mut names = FxHashMap::default();
     let mut index = 0usize;
     for module in modules {
         for source in &module.sources {
-            put32(
-                &mut out,
-                offsets_at + index * 4,
-                u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?,
-            );
-            name_bytes.extend_from_slice(source.as_bytes());
-            name_bytes.push(0);
+            let offset = match names.get(source.as_str()) {
+                Some(&offset) => offset,
+                None => {
+                    let offset =
+                        u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?;
+                    names.insert(source.as_str(), offset);
+                    name_bytes.extend_from_slice(source.as_bytes());
+                    name_bytes.push(0);
+                    offset
+                }
+            };
+            put32(&mut out, offsets_at + index * 4, offset);
             index += 1;
         }
     }
+    put16(&mut out, 2, names.len().min(u16::MAX as usize) as u16);
     out.extend_from_slice(&name_bytes);
     pad4(&mut out);
     Ok(out)
@@ -316,7 +344,11 @@ fn build_names<'a>(modules: &'a [Module<'_>]) -> Result<(Vec<u8>, FxHashMap<&'a 
     let mut ids: FxHashMap<&str, u32> = FxHashMap::default();
     let mut buffer = vec![0u8];
     for module in modules {
-        for source in &module.sources {
+        for source in module
+            .sources
+            .iter()
+            .chain(module.symbol_names.iter().map(|(_, _, name)| name))
+        {
             if ids.contains_key(source.as_str()) {
                 continue;
             }
@@ -389,6 +421,22 @@ fn hash_string_v1(mut bytes: &[u8]) -> u32 {
     hash ^ (hash >> 16)
 }
 
+/// MSF reserves two free-page-map slots in every block-size interval,
+/// including intervals whose FPM data is not needed yet.
+fn allocate_blocks(next: &mut u32, count: u32) -> Result<Vec<u32>> {
+    let mut blocks = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        if matches!(*next % BLOCK as u32, 1 | 2) {
+            *next = next
+                .checked_add(3 - *next % BLOCK as u32)
+                .context("PDB block count overflow")?;
+        }
+        blocks.push(*next);
+        *next = next.checked_add(1).context("PDB block count overflow")?;
+    }
+    Ok(blocks)
+}
+
 fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
     let stream_count = u32::try_from(streams.len()).context("PDB stream count exceeds u32")?;
     let stream_sizes: Vec<u32> = streams
@@ -400,12 +448,7 @@ fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
     for stream in streams {
         let count = stream.len().div_ceil(BLOCK);
         let count = u32::try_from(count).context("PDB stream block count exceeds u32")?;
-        let end = next_block
-            .checked_add(count)
-            .context("PDB block count overflows u32")?;
-        let blocks: Vec<u32> = (next_block..end).collect();
-        next_block = end;
-        stream_blocks.push(blocks);
+        stream_blocks.push(allocate_blocks(&mut next_block, count)?);
     }
 
     let stream_size_bytes = streams
@@ -432,15 +475,8 @@ fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
     }
     let directory_count =
         u32::try_from(directory_count).context("PDB directory block count exceeds u32")?;
-    let end = next_block
-        .checked_add(directory_count)
-        .context("PDB block count overflows u32")?;
-    let directory_blocks: Vec<u32> = (next_block..end).collect();
-    next_block = end;
+    let directory_blocks = allocate_blocks(&mut next_block, directory_count)?;
     let block_count = usize::try_from(next_block).context("PDB block count exceeds usize")?;
-    if block_count > BLOCK * 8 {
-        bail!("PDB exceeds the single free-page-map capacity");
-    }
 
     let output_size = block_count
         .checked_mul(BLOCK)
@@ -457,10 +493,20 @@ fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
     put32(&mut out, 44, encoded_directory_size);
     put32(&mut out, 52, 3); // directory block-map block
 
-    for fpm_block in [1usize, 2] {
-        out[fpm_block * BLOCK..(fpm_block + 1) * BLOCK].fill(0xff);
-        for block in 0..block_count {
-            out[fpm_block * BLOCK + block / 8] &= !(1 << (block % 8));
+    for interval in (0..block_count).step_by(BLOCK) {
+        for slot in [1, 2] {
+            let block = interval + slot;
+            if block < block_count {
+                out[block * BLOCK..(block + 1) * BLOCK].fill(0xff);
+            }
+        }
+    }
+    for block in 0..block_count {
+        let map_interval = block / (BLOCK * 8);
+        let bit = block % (BLOCK * 8);
+        for slot in [1, 2] {
+            let map_block = map_interval * BLOCK + slot;
+            out[map_block * BLOCK + bit / 8] &= !(1 << (bit % 8));
         }
     }
     for (i, &block) in directory_blocks.iter().enumerate() {
@@ -517,6 +563,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn source_file_table_supports_more_than_u16_total_references() {
+        let modules: Vec<_> = (0..2)
+            .map(|i| Module {
+                name: format!("{i}.obj"),
+                symbols: vec![],
+                types: &[],
+                codeview_symbols: vec![],
+                symbol_names: vec![],
+                inlinee_indices: vec![],
+                c13: vec![],
+                checksum_names: vec![],
+                sources: (0..40_000).map(|n| format!("{n}.h")).collect(),
+            })
+            .collect();
+        let table = build_file_info(&modules).unwrap();
+        let read16 = |at| u16::from_le_bytes(table[at..at + 2].try_into().unwrap());
+        assert_eq!(read16(0), 2);
+        assert_eq!(read16(2), 40_000);
+        assert_eq!((read16(4), read16(6)), (0, 1));
+        assert_eq!((read16(8), read16(10)), (40_000, 40_000));
+        let names_at = 12 + 80_000 * 4;
+        for i in 0..40_000 {
+            let at = 12 + i * 4;
+            let offset = u32::from_le_bytes(table[at..at + 4].try_into().unwrap()) as usize;
+            assert_eq!(&table[at..at + 4], &table[at + 160_000..at + 160_004]);
+            assert!(table[names_at + offset..].starts_with(format!("{i}.h\0").as_bytes()));
+        }
+    }
+
+    #[test]
+    fn large_msf_preserves_streams_and_free_page_maps() {
+        // Cross both the first reserved FPM interval (16 MiB) and the
+        // capacity of one FPM page (128 MiB). Every payload page is distinct.
+        let mut stream = vec![0xa5; 129 * 1024 * 1024 + 17];
+        for (i, page) in stream.chunks_mut(BLOCK).enumerate() {
+            page[..4].copy_from_slice(&(i as u32).to_le_bytes());
+        }
+        let pdb = build_msf(&[stream.clone()]).unwrap();
+        let read = |at| u32::from_le_bytes(pdb[at..at + 4].try_into().unwrap()) as usize;
+        let count = read(40);
+        let directory_size = read(44);
+        let mut directory = Vec::new();
+        for i in 0..directory_size.div_ceil(BLOCK) {
+            let block = read(read(52) * BLOCK + i * 4);
+            assert!(!matches!(block % BLOCK, 1 | 2));
+            directory.extend_from_slice(&pdb[block * BLOCK..(block + 1) * BLOCK]);
+        }
+        let dir = |at| u32::from_le_bytes(directory[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!(dir(0), 1);
+        assert_eq!(dir(4), stream.len());
+        for (i, expected) in stream.chunks(BLOCK).enumerate() {
+            let block = dir(8 + 4 * i);
+            assert!(!matches!(block % BLOCK, 1 | 2));
+            assert_eq!(
+                &pdb[block * BLOCK..block * BLOCK + expected.len()],
+                expected
+            );
+        }
+        // Read each FPM as a discontiguous bit stream, like an MSF reader.
+        for slot in [1, 2] {
+            for bit in 0..count.next_multiple_of(BLOCK * 8) {
+                let page = slot + (bit / (BLOCK * 8)) * BLOCK;
+                let value = pdb[page * BLOCK + (bit % (BLOCK * 8)) / 8] & (1 << (bit % 8));
+                assert_eq!(value == 0, bit < count, "allocation bit {bit}");
+            }
+        }
+    }
+
+    #[test]
     fn minimal_pdb_is_a_block_aligned_msf_file() {
         let pdb = minimal_pdb([0x5a; 16], 0x8664);
         assert!(pdb.starts_with(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"));
@@ -538,13 +653,17 @@ mod tests {
                 offset: 0,
                 function: true,
             }],
+            types: &[],
+            codeview_symbols: Vec::new(),
+            symbol_names: Vec::new(),
+            inlinee_indices: Vec::new(),
             c13: Vec::new(),
             checksum_names: Vec::new(),
             sources: Vec::new(),
         };
         let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
         assert!(
-            error.to_string().contains("symbol record is too large"),
+            format!("{error:#}").contains("symbol record is too large"),
             "{error}"
         );
     }
@@ -554,13 +673,17 @@ mod tests {
         let module = Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),
+            types: &[],
+            codeview_symbols: Vec::new(),
+            symbol_names: Vec::new(),
+            inlinee_indices: Vec::new(),
             c13: vec![0; 3],
             checksum_names: vec![(1, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
         let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
         assert!(
-            error.to_string().contains("bad checksum-name patch"),
+            format!("{error:#}").contains("bad checksum-name patch"),
             "{error}"
         );
     }
@@ -570,13 +693,17 @@ mod tests {
         let module = Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),
+            types: &[],
+            codeview_symbols: Vec::new(),
+            symbol_names: Vec::new(),
+            inlinee_indices: Vec::new(),
             c13: vec![0; 4],
             checksum_names: vec![(usize::MAX, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
         let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
         assert!(
-            error.to_string().contains("bad checksum-name patch"),
+            format!("{error:#}").contains("bad checksum-name patch"),
             "{error}"
         );
     }

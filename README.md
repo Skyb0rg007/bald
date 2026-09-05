@@ -104,8 +104,11 @@ outputs. Local export targets pull lazy archive members, while
 data directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
-deterministic PDB with per-object modules, public symbols, source checksums,
-and relocated line tables. The **ARM64** target
+deterministic PDB with per-object modules, merged embedded CodeView types in
+TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated
+line tables. Type-server PDBs and precompiled type streams are not supported;
+compile with `/Z7` without a PCH. Global/public symbol indexes and full debugger
+parity remain incomplete (see [Windows validation](scripts/windows-perf.md)). The **ARM64** target
 runs the same pipeline (machine inferred from the objects) with the ARM64
 relocations — ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/
 ADDR32NB — an adrp/ldr/br import thunk, 8-byte RUNTIME_FUNCTIONs, and

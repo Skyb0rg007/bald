@@ -1,6 +1,6 @@
 //! PE CodeView and PDB data collection.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_coff::{
     CoffObject, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
     IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32NB,
@@ -146,17 +146,40 @@ fn collect_pdb_module<'a>(
     let mut module = pdb::Module {
         name: object.name.clone(),
         symbols,
+        types: &[],
+        codeview_symbols: Vec::new(),
+        symbol_names: Vec::new(),
+        inlinee_indices: Vec::new(),
         c13: Vec::new(),
         checksum_names: Vec::new(),
         sources: Vec::new(),
     };
+    // Function-level .debug$S contributions share the object's string table;
+    // a FILESTATIC/DEFRANGE record need not be in the section defining it.
+    let mut strings = &[][..];
+    for (index, section) in object.sections.iter().enumerate() {
+        if object.section_name_at(index) == b".debug$S"
+            && let Some(table) = c13_strings(object.section_data(section))?
+        {
+            strings = table;
+            break;
+        }
+    }
     for (section_index, section) in object.sections.iter().enumerate() {
+        if object.section_name_at(section_index) == b".debug$T" {
+            if !module.types.is_empty() {
+                bail!("{}: multiple CodeView type sections", object.name);
+            }
+            module.types = object.section_data(section);
+            continue;
+        }
         if object.section_name_at(section_index) != b".debug$S" {
             continue;
         }
         let mut debug = object.section_data(section).to_vec();
         relocate_debug_section(object, section_index, &mut debug, object_index, context)?;
-        append_c13_lines(&debug, &mut module)?;
+        append_c13_records(&debug, strings, &mut module)
+            .with_context(|| format!("{}: collecting CodeView symbols", object.name))?;
     }
     Ok(module)
 }
@@ -284,27 +307,34 @@ fn relocate_debug_section(
     Ok(())
 }
 
-fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
+fn c13_strings(debug: &[u8]) -> Result<Option<&[u8]>> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
-        return Ok(());
+        return Ok(None);
     }
-    // Scanning the small headers twice is cheaper than allocating a subsection
-    // descriptor Vec for every function-level debug contribution.
     let mut at = 4usize;
-    let mut strings = None;
     while at < debug.len() {
         let (kind, data, next) = c13_subsection_at(debug, at)?;
-        if kind == 0xf3 && strings.is_none() {
-            strings = Some(data);
+        if kind == 0xf3 {
+            return Ok(Some(data));
         }
         at = next;
     }
-    let strings = strings.unwrap_or(&[]);
-    at = 4;
+    Ok(None)
+}
+
+fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
+    if debug.get(..4) != Some(&4u32.to_le_bytes()) {
+        return Ok(());
+    }
+    let mut at = 4;
     while at < debug.len() {
         let (kind, data, next) = c13_subsection_at(debug, at)?;
         at = next;
-        if kind != 0xf2 && kind != 0xf4 {
+        if kind == 0xf1 {
+            append_symbols(data, strings, module)?;
+            continue;
+        }
+        if kind != 0xf2 && kind != 0xf4 && kind != 0xf6 {
             continue;
         }
         let record = module.c13.len();
@@ -314,6 +344,33 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
         module.c13.extend_from_slice(data);
         while !module.c13.len().is_multiple_of(4) {
             module.c13.push(0);
+        }
+        if kind == 0xf6 {
+            let signature =
+                bald_binary_read::read_u32_le(data, 0).context("truncated inlinee lines")?;
+            if signature > 1 {
+                bail!("unsupported inlinee lines signature {signature}");
+            }
+            let mut entry = 4;
+            while entry < data.len() {
+                data.get(checked_range(entry, 12, "inlinee line")?)
+                    .context("truncated inlinee line")?;
+                module.inlinee_indices.push(record + 8 + entry);
+                entry += 12;
+                if signature == 1 {
+                    let count = bald_binary_read::read_u32_le(data, entry)
+                        .context("truncated inlinee extra file count")?
+                        as usize;
+                    let size = count
+                        .checked_mul(4)
+                        .and_then(|n| n.checked_add(4))
+                        .context("inlinee extra files overflow")?;
+                    data.get(checked_range(entry, size, "inlinee extra files")?)
+                        .context("truncated inlinee extra files")?;
+                    entry += size;
+                }
+            }
+            continue;
         }
         if kind != 0xf4 {
             continue;
@@ -365,6 +422,46 @@ fn append_c13_lines(debug: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
     Ok(())
 }
 
+fn append_symbols(data: &[u8], strings: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
+    let mut at = 0;
+    while at < data.len() {
+        let length = bald_binary_read::read_u16_le(data, at).context("truncated CodeView symbol")?
+            as usize
+            + 2;
+        if length < 4 {
+            bail!("CodeView symbol is shorter than its header");
+        }
+        let record = data
+            .get(checked_range(at, length, "CodeView symbol")?)
+            .context("truncated CodeView symbol")?;
+        let kind =
+            bald_binary_read::read_u16_le(record, 2).context("truncated CodeView symbol kind")?;
+        // FILESTATIC's module filename and DEFRANGE's program expression
+        // address the object's string table, not its type table.
+        let string_field = match kind {
+            0x1153 => Some(8),
+            0x113f | 0x1140 => Some(4),
+            _ => None,
+        };
+        if let Some(field) = string_field {
+            let offset = bald_binary_read::read_u32_le(record, field)
+                .context("truncated CodeView string reference")? as usize;
+            let name = c13_string(strings, offset);
+            if offset != 0 && name.is_empty() {
+                bail!("CodeView symbol references a missing string");
+            }
+            module.symbol_names.push((
+                module.codeview_symbols.len(),
+                at + field,
+                String::from_utf8_lossy(name).into_owned(),
+            ));
+        }
+        at += length;
+    }
+    module.codeview_symbols.push(data.to_vec());
+    Ok(())
+}
+
 fn c13_subsection_at(debug: &[u8], at: usize) -> Result<(u32, &[u8], usize)> {
     let header = debug
         .get(checked_range(at, 8, "CodeView debug subsection header")?)
@@ -408,6 +505,10 @@ mod tests {
         pdb::Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),
+            types: &[],
+            codeview_symbols: Vec::new(),
+            symbol_names: Vec::new(),
+            inlinee_indices: Vec::new(),
             c13: Vec::new(),
             checksum_names: Vec::new(),
             sources: Vec::new(),
@@ -421,12 +522,33 @@ mod tests {
     }
 
     #[test]
+    fn symbol_strings_can_live_in_another_debug_contribution() {
+        let mut table = Vec::from(4u32.to_le_bytes());
+        table.extend_from_slice(&0xf3u32.to_le_bytes());
+        table.extend_from_slice(&7u32.to_le_bytes());
+        table.extend_from_slice(b"\0a.cpp\0\0");
+        let strings = c13_strings(&table).unwrap().unwrap();
+        let mut debug = Vec::from(4u32.to_le_bytes());
+        debug.extend_from_slice(&0xf1u32.to_le_bytes());
+        debug.extend_from_slice(&16u32.to_le_bytes());
+        debug.extend_from_slice(&14u16.to_le_bytes());
+        debug.extend_from_slice(&0x1153u16.to_le_bytes()); // S_FILESTATIC
+        debug.extend_from_slice(&0x74u32.to_le_bytes()); // int
+        debug.extend_from_slice(&1u32.to_le_bytes()); // a.cpp in other section
+        debug.extend_from_slice(&[0, 0, b'x', 0]);
+        let mut module = empty_module();
+        append_c13_records(&debug, strings, &mut module).unwrap();
+        assert_eq!(module.symbol_names, [(0, 8, "a.cpp".into())]);
+        assert!(append_c13_records(&debug, &[], &mut empty_module()).is_err());
+    }
+
+    #[test]
     fn rejects_truncated_codeview_subsections() {
         let mut debug = Vec::from(4u32.to_le_bytes());
         debug.extend_from_slice(&0xf4u32.to_le_bytes());
         debug.extend_from_slice(&u32::MAX.to_le_bytes());
 
-        let error = append_c13_lines(&debug, &mut empty_module()).unwrap_err();
+        let error = append_c13_records(&debug, &[], &mut empty_module()).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -442,7 +564,7 @@ mod tests {
         debug.extend_from_slice(&8u32.to_le_bytes());
         debug.extend_from_slice(&[0, 0, 0, 0, u8::MAX, 0, 0, 0]);
 
-        let error = append_c13_lines(&debug, &mut empty_module()).unwrap_err();
+        let error = append_c13_records(&debug, &[], &mut empty_module()).unwrap_err();
         assert!(
             error
                 .to_string()

@@ -376,3 +376,152 @@ fn explicit_image_base_reaches_pe_header() {
     );
     assert_eq!(header_field(&exe, "ImageBase"), "0x180000000");
 }
+
+/// Independent objects use overlapping type numbers for unrelated records.
+/// The final TPI must deduplicate shared types, and both modules' locals must
+/// refer to the same remapped complete record (including optimized inlinees).
+#[test]
+fn pdb_merges_types_and_remaps_module_symbols() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    for optimization in ["-O0", "-O2"] {
+        let t = P::new();
+        std::fs::write(
+            t.path("shared.h"),
+            "struct Shared { int value; Shared *next; };\n\
+             enum class Choice : unsigned { First=1, Second=2 };\n\
+             struct Nested { Shared item; Choice choice; int values[3]; };\n\
+             inline int increment(int value) { return value+1; }\n",
+        )
+        .unwrap();
+        let flags = [optimization, "-g", "-gcodeview"];
+        let a = t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "first.cpp",
+            "#include \"shared.h\"\nextern int helper(Shared*);\n\
+             extern \"C\" int entry(){ Shared local={41,nullptr}; return helper(&local); }\n",
+            &flags,
+        );
+        let b = t.cc_flags("x86_64-pc-windows-msvc", "second.cpp",
+            "struct Extra { double a; long long b; }; Extra extra;\n\
+             #include \"shared.h\"\n\
+             int helper(Shared *value){ Nested local={*value,Choice::Second,{1,2,3}}; return increment(local.item.value); }\n", &flags);
+        let image = t.path("merged.exe");
+        let pdb = t.path("merged.pdb");
+        let link = || {
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--no-fork", "-e", "entry", "--pdb"])
+                .arg(&pdb)
+                .arg("-o")
+                .arg(&image)
+                .args([&a, &b])
+                .output()
+                .unwrap()
+        };
+        let output = link();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let before = std::fs::read(&pdb).unwrap();
+        let types = pdb_stream(&before, 2);
+        let ids = pdb_stream(&before, 4);
+        let read32 =
+            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        assert!(read32(&types, 12) > 0x1000);
+        assert!(read32(&ids, 12) > 0x1000);
+        let mut shared = Vec::new();
+        let mut at = 56;
+        let mut index = 0x1000u32;
+        while at < types.len() {
+            let size = u16::from_le_bytes(types[at..at + 2].try_into().unwrap()) as usize + 2;
+            let record = &types[at..at + size];
+            let kind = u16::from_le_bytes(record[2..4].try_into().unwrap());
+            if kind == 0x1505
+                && record[6] & 0x80 == 0
+                && record.windows(7).any(|v| v == b"Shared\0")
+            {
+                shared.push(index);
+            }
+            at += size;
+            index += 1;
+        }
+        assert_eq!(shared.len(), 1, "shared complete type was not deduplicated");
+        let dbi = pdb_stream(&before, 3);
+        let mut modi = 64;
+        for module in [7, 8] {
+            let symbols = pdb_stream(&before, module);
+            let symbol_size = read32(&dbi, modi + 36) as usize;
+            let mut at = 4;
+            let mut shared_udt = false;
+            let mut shared_local = false;
+            while at < symbol_size {
+                let size = u16::from_le_bytes(symbols[at..at + 2].try_into().unwrap()) as usize + 2;
+                let record = &symbols[at..at + size];
+                let kind = u16::from_le_bytes(record[2..4].try_into().unwrap());
+                if kind == 0x1108 && record[8..].starts_with(b"Shared\0") {
+                    assert_eq!(read32(record, 4), shared[0]);
+                    shared_udt = true;
+                }
+                if kind == 0x113e && record[10..].starts_with(b"local\0") && module == 7 {
+                    assert_eq!(read32(record, 4), shared[0]);
+                    shared_local = true;
+                }
+                at += size;
+            }
+            assert!(
+                shared_udt && (module != 7 || shared_local),
+                "module {module} lacks remapped shared type symbols"
+            );
+            modi += 64;
+            for _ in 0..2 {
+                modi += dbi[modi..].iter().position(|&b| b == 0).unwrap() + 1;
+            }
+            modi = modi.next_multiple_of(4);
+        }
+        if let Ok(dump) = Command::new("llvm-pdbutil")
+            .args(["dump", "-types", "-ids", "-symbols", "-l"])
+            .arg(&pdb)
+            .output()
+        {
+            assert!(
+                dump.status.success(),
+                "{}",
+                String::from_utf8_lossy(&dump.stderr)
+            );
+            let text = String::from_utf8_lossy(&dump.stdout);
+            for expected in [
+                "LF_STRUCTURE",
+                "LF_FUNC_ID",
+                "LF_BUILDINFO",
+                "S_GPROC32",
+                "S_LOCAL",
+                "Shared",
+                "line/addr entries",
+            ] {
+                assert!(text.contains(expected), "missing {expected}: {text}");
+            }
+            assert!(!text.contains("IPI stream not present"), "{text}");
+            assert!(
+                !text.contains("S_GPROC32_ID"),
+                "procedure IDs must become type references"
+            );
+            if optimization == "-O2" {
+                assert!(
+                    text.contains("S_INLINESITE"),
+                    "missing inline debug records: {text}"
+                );
+            }
+        }
+        let output = link();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            std::fs::read(&pdb).unwrap(),
+            before,
+            "PDB merge must be deterministic"
+        );
+    }
+}

@@ -17,11 +17,14 @@ application target, not the exact unpublished inputs from that chart.
 
 ## Correctness before a performance claim
 
-The current Bald PDB writer leaves TPI/IPI empty and emits public symbols and
-line records. A successful executable and a parseable PDB do not establish
-full-debug equivalence. Do not call the synthetic full-debug timing ratio a
-competitive win. Full-debug application comparisons must validate types,
-locals, source breakpoints, and stack walking before making that claim.
+Bald now merges embedded CodeView types into TPI/IPI and preserves module
+symbols, including local types and inline sites. Global/public symbol indexes
+and section-contribution metadata remain incomplete: CDB can inspect merged
+types, but name-based function lookup is not yet working. External type-server
+PDBs (`/Zi`) and precompiled type streams are rejected; use `/Z7` without a PCH.
+A successful executable and a parseable PDB do not establish full-debug
+equivalence. Full-debug application comparisons must validate types, locals,
+source breakpoints, and stack walking before making a competitive claim.
 
 Preserve each workload's inputs, response file, build arguments, source and
 tool revisions, output sizes, and checksums. Replay identical inputs, with
@@ -107,5 +110,45 @@ does not establish performance on an optimized application workload.
 
 Validation: the PE symbol, archive/COMDAT, import, and debug-option suites passed
 on Linux and Windows. Two GNU dlltool-dependent import cases skipped on Windows
-and ran on Linux. The new PE trace test passed on both hosts. Full PDB type
-merging and the real Chrome.dll comparison remain outstanding.
+and ran on Linux. The new PE trace test passed on both hosts. At this point in
+the experiment, full PDB type merging and the Chrome.dll comparison were still
+outstanding; these historical timings used the earlier, limited debug writer.
+
+## Embedded PDB type merging (2026-09-05)
+
+The writer now deduplicates types after remapping references, separates TPI
+types from IPI item IDs, writes both type hash streams, and remaps retained
+procedure, local, inline-site, and build-information symbols. An iterative
+dependency traversal supports forward references and rejects cycles, invalid
+indices, and unsupported records instead of emitting stale references. Scope
+offsets and object string references are rebuilt for the final module streams.
+The MSF allocator also reserves free-page-map slots beyond 16 MiB and emits
+allocation maps beyond 128 MiB; a 129 MiB regression test checks both boundaries.
+The DBI file table deduplicates source names and supports more than 65,535
+total source references across modules, with an 80,000-reference regression test.
+
+Native Clang 22 and MSVC 19.51 `/Z7` fixtures containing the same structure in
+two objects produce PDBs readable by LLVM and CDB. CDB's `dt MODULE!Shared`
+reports the correct `int` field at offset 0 and recursive pointer at offset 8
+with either compiler. Optimized and unoptimized integration fixtures check
+deduplication, module type references, inline records, and deterministic output.
+This establishes embedded type support, not complete debugger parity.
+
+A bounded sample of 500 completed Chromium objects supplied 67,997,180 bytes of
+embedded type records and produced a 41,398,272-byte PDB. Inputs and diagnostic
+output are retained in `C:\Users\Administrator\bald-results\pdb-type-corpus`.
+LLVM decoded all of the sample's merged TPI/IPI records and type hash metadata.
+The sample was selected at regular intervals from the sorted list of 23,093
+objects available during the build. It tests real compiler records; it is not
+a Chrome.dll link or a performance comparison. No RAD speedup is claimed for
+this change.
+
+Validation for this iteration: the full Rust suite completed on Linux (1,025
+reported passes, 111 tool/platform skip messages, one ignored test). All 18
+PDB/debug-collector unit tests passed on both Linux and Windows. The Windows
+PE symbol/archive/import/debug suites completed with two GNU-dlltool-dependent
+cases skipped. Both native compiler fixtures executed with the expected exit
+code 42 and passed CDB type lookup. Workspace Clippy and formatting checks
+passed. The `test-all.sh` wrapper's file-size guard remains blocked by two
+pre-existing untracked 64 MiB recovery images; those files are not part of this
+change. The Rust suite and PE benchmark harness checks were run directly.
