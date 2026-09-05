@@ -89,10 +89,11 @@ then connect from Linux:
 ```bash
 scp /path/to/bald/scripts/setup-windows.ps1 /tmp/bald-main.bundle \
     Administrator@SERVER_IP:
-ssh Administrator@SERVER_IP
+ssh -t Administrator@SERVER_IP powershell.exe -NoProfile
 ```
 
-Run the transferred script in the elevated SSH PowerShell session:
+Run the transferred script in the elevated SSH PowerShell session (the
+explicit `powershell.exe` above also works when OpenSSH still defaults to cmd):
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force

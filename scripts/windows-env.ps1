@@ -33,9 +33,11 @@ function Import-VsDevEnvironment {
         throw 'Visual Studio locator not found; run scripts\setup-windows.ps1 from an elevated shell'
     }
 
+    # Consume all output before checking the exit code. Select-Object -First
+    # can stop vswhere early with exit -1 in Windows PowerShell 5.1.
     $installation = (& $vswhere -latest -products * `
         -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-        -property installationPath | Select-Object -First 1)
+        -property installationPath)
     if ($LASTEXITCODE -ne 0 -or -not $installation) {
         throw 'Visual Studio C++ x64 tools are not installed'
     }
@@ -68,7 +70,7 @@ foreach ($path in @(
     (Join-Path $env:USERPROFILE '.cargo\bin'),
     $radRoot,
     $uvRoot,
-    (if ($nativeLlvmRoot) { Join-Path $nativeLlvmRoot 'bin' })
+    $(if ($nativeLlvmRoot) { Join-Path $nativeLlvmRoot 'bin' })
 )) {
     if ($path) {
         Add-ProcessPath $path

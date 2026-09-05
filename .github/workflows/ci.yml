@@ -185,6 +185,18 @@ jobs:
           }
           clang --version | Select-Object -First 1
           llvm-readobj --version | Select-Object -First 1
+      - name: Windows PowerShell development environment
+        shell: powershell
+        run: |
+          [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', 'C:\Program Files\LLVM', 'User')
+          . .\scripts\windows-env.ps1 -Quiet
+          . .\scripts\windows-env.ps1 -Quiet
+          foreach ($tool in @('cl.exe', 'link.exe', 'clang.exe', 'lld-link.exe')) {
+            Get-Command $tool -ErrorAction Stop
+          }
+          if ((Get-Command clang.exe).Source -ne 'C:\Program Files\LLVM\bin\clang.exe') {
+            throw 'windows-env.ps1 did not prioritize the configured native LLVM'
+          }
       - name: Toolchain
         run: |
           rustup show active-toolchain

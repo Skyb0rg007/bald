@@ -285,9 +285,11 @@ function Get-VisualStudioCppInstallation {
     if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
         return $null
     }
+    # -latest returns one installation; let vswhere finish before reading
+    # its exit code (Select-Object -First can terminate it early on PS 5.1).
     $installation = (& $vswhere -latest -products * `
         -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-        -property installationPath | Select-Object -First 1)
+        -property installationPath)
     if ($LASTEXITCODE -ne 0 -or -not $installation) {
         return $null
     }
@@ -609,7 +611,13 @@ $rustup = Join-Path $cargoBin 'rustup.exe'
 if (-not (Test-Path -LiteralPath $rustup -PathType Leaf)) {
     $rustupUrl = 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe'
     $hashResponse = Invoke-WebRequest -UseBasicParsing -Uri "$rustupUrl.sha256"
-    $rustupSha256 = ([string]$hashResponse.Content -split '\s+')[0]
+    # PS 5.1 returns application/octet-stream responses as byte[], whose
+    # string cast is a list of decimal byte values rather than the hash text.
+    $hashContent = $hashResponse.Content
+    if ($hashContent -is [byte[]]) {
+        $hashContent = [Text.Encoding]::ASCII.GetString($hashContent)
+    }
+    $rustupSha256 = ([string]$hashContent -split '\s+')[0]
     if ($rustupSha256 -notmatch '^[0-9a-fA-F]{64}$') {
         throw 'could not parse rustup-init SHA-256'
     }
