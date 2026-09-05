@@ -494,6 +494,8 @@ def link_command(
         command: list[str | Path] = [
             arm.executable,
             "--no-fork",
+            "--no-gc-sections",
+            "--icf=none",
             "-e",
             "mainCRTStartup",
             "-o",
@@ -510,6 +512,8 @@ def link_command(
         "/subsystem:console",
         "/nodefaultlib",
         "/manifest:no",
+        "/opt:noref",
+        "/opt:noicf",
         f"/out:{output}",
     ]
     # RAD warns about these currently unimplemented MSVC switches. Avoid
@@ -559,6 +563,22 @@ def confirm_image(output: Path, expected: int, env: dict[str, str]) -> None:
         )
 
 
+def comparison_limitations(debug_info: bool) -> list[str]:
+    limitations = [
+        "Synthetic COFF chain; does not establish performance on Chrome.dll, "
+        "UE5 Editor, or Fortnite. GC and ICF are disabled on every arm; "
+        "this is not a comparison of optimized application links."
+    ]
+    if debug_info:
+        limitations.append(
+            "Cross-linker debug timings are diagnostic only: Bald currently emits line/public "
+            "symbol information with empty TPI/IPI streams, whereas the reference "
+            "linkers perform full PDB type merging. Output execution does not "
+            "validate debug-information equivalence."
+        )
+    return limitations
+
+
 def main() -> int:
     argument_parser = parser()
     args = argument_parser.parse_args()
@@ -599,6 +619,10 @@ def main() -> int:
             arms.append(Arm("ms-link", resolve_tool("link.exe"), "msvc"))
     if len(arms) < 2:
         raise RuntimeError("at least two benchmark arms are required")
+
+    limitations = comparison_limitations(args.debug_info)
+    for limitation in limitations:
+        print(f"benchmark scope: {limitation}", file=sys.stderr)
 
     work_root = (args.work_root or Path(tempfile.gettempdir())).resolve()
     work_root.mkdir(parents=True, exist_ok=True)
@@ -721,6 +745,16 @@ def main() -> int:
             }
             for arm in arms
         }
+        artifacts = {
+            arm.name: {
+                "image_bytes": outputs[arm.name].stat().st_size,
+                "pdb_bytes": (
+                    outputs[arm.name].with_suffix(".pdb").stat().st_size
+                    if args.debug_info else None
+                ),
+            }
+            for arm in arms
+        }
         report = {
             "schema": 1,
             "started_utc": started.isoformat(),
@@ -742,6 +776,9 @@ def main() -> int:
                 "input_cache": "warm",
                 "thread_policy": "native default for every linker",
                 "bald_cache": "disabled",
+                "gc": "disabled on every arm",
+                "icf": "disabled on every arm",
+                "allow_busy_host": args.allow_busy_host,
                 "rad_large_pages": args.rad_large_pages,
                 "order_method": "seeded cyclic and reverse rotations",
                 "schedule_key": schedule_key,
@@ -759,6 +796,9 @@ def main() -> int:
             "samples_ms": samples,
             "summaries": summaries,
             "comparisons": comparisons,
+            "artifacts": artifacts,
+            "comparison_limitations": limitations,
+            "debug_equivalence_validated": False if args.debug_info else None,
         }
         result_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 

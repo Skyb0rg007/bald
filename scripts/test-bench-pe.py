@@ -18,6 +18,8 @@ SPEC.loader.exec_module(BENCH_PE)
 
 
 def main() -> None:
+    assert len(BENCH_PE.comparison_limitations(False)) == 1
+    assert "empty TPI/IPI" in " ".join(BENCH_PE.comparison_limitations(True))
     root = Path("C:/bench")
     response = root / "inputs.rsp"
     output = root / "out.exe"
@@ -25,12 +27,16 @@ def main() -> None:
     bald = BENCH_PE.Arm("candidate", root / "bald.exe", "bald")
     bald_command = BENCH_PE.link_command(bald, output, response, True, False)
     assert "--no-fork" in bald_command
+    assert "--no-gc-sections" in bald_command
+    assert "--icf=none" in bald_command
     assert f"--pdb={output.with_suffix('.pdb')}" in bald_command
     assert f"@{response}" == bald_command[-1]
 
     rad = BENCH_PE.Arm("rad", root / "radlink.exe", "rad")
     rad_command = BENCH_PE.link_command(rad, output, response, True, True)
     assert "/rad_large_pages" in rad_command
+    assert "/opt:noref" in rad_command
+    assert "/opt:noicf" in rad_command
     assert "/nologo" not in rad_command
     assert "/incremental:no" not in rad_command
 
@@ -38,6 +44,8 @@ def main() -> None:
     lld_command = BENCH_PE.link_command(lld, output, response, False, False)
     assert "/nologo" in lld_command
     assert "/incremental:no" in lld_command
+    assert "/opt:noref" in lld_command
+    assert "/opt:noicf" in lld_command
     assert not any(str(argument).startswith("/pdb:") for argument in lld_command)
 
     with tempfile.TemporaryDirectory() as temp:

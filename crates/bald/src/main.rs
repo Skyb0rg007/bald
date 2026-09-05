@@ -705,7 +705,7 @@ fn link<'arg: 'link, 'link>(
                 allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
             };
-            let run = || bald_pe_driver::link(input_context, request);
+            let run = || bald_pe_driver::link(input_context, request, timer);
             return if execution.defer_pool {
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)

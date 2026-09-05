@@ -2622,6 +2622,7 @@ dependencies = [
  "bald-pe-implib",
  "bald-pe-write-link",
  "bald-pe-write-plan",
+ "bald-timing",
  "rayon",
  "rustc-hash",
 ]

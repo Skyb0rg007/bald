@@ -3,6 +3,42 @@
 use bald_test_support::pe::*;
 use std::{path::Path, process::Command};
 
+/// PE links must populate the shared profiler, including when --stats is off.
+#[test]
+fn pe_time_trace_contains_link_phases() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("trace.c", "int entry(void){return 0;}\n");
+    let trace = t.path("trace.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-e", "entry", "--time-trace-granularity=0"])
+        .arg(format!("--time-trace={}", trace.display()))
+        .arg("-o")
+        .arg(t.path("trace.exe"))
+        .arg(object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = std::fs::read_to_string(trace).unwrap();
+    let mut previous = 0;
+    for phase in [
+        "pe-init",
+        "pe-inputs",
+        "pe-load",
+        "pe-parse",
+        "pe-link",
+        "pe-write",
+        "pe-cleanup",
+    ] {
+        let position = text.find(&format!("\"name\":\"{phase}\"")).expect(&text);
+        assert!(position > previous, "out-of-order phase {phase}: {text}");
+        previous = position;
+    }
+}
+
 /// `--subsystem windows` selects the GUI subsystem; the default is console.
 #[test]
 fn subsystem_selection() {

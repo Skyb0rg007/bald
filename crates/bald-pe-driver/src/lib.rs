@@ -175,7 +175,7 @@ fn extract_coff_inputs<'a>(
         eager.undefined.extend(export_roots.iter().cloned());
         eager.undefined.extend(alternate_roots.iter().cloned());
 
-        let defined: rustc_hash::FxHashSet<Vec<u8>> = eager.defined.iter().cloned().collect();
+        let defined: rustc_hash::FxHashSet<Vec<u8>> = eager.defined.into_iter().collect();
         let before = (objects.len(), imports.len());
         archive_extract::extract(defined, eager.undefined, &ar_index, |loc, reason| {
             archive_claims.insert(reason.clone());
@@ -223,6 +223,15 @@ fn extract_coff_inputs<'a>(
             continue;
         }
 
+        let alternate_names = coff::alternate_names(&objects)?;
+        if alternate_names.is_empty() {
+            // Extraction already reached its fixpoint. Rebuilding every
+            // object's symbol sets below is only needed to activate directive
+            // aliases; ordinary references and COFF weak fallbacks have
+            // already participated in extraction.
+            break;
+        }
+
         // Normal extraction has stalled. Activate fallbacks only for names
         // that are genuinely referenced and still undefined. A COFF weak
         // external already carries its own auxiliary fallback and takes
@@ -258,7 +267,7 @@ fn extract_coff_inputs<'a>(
             .filter(|name| !live_defined.contains(name))
             .collect();
         let mut added = false;
-        for (from, to) in coff::alternate_names(&objects)? {
+        for (from, to) in alternate_names {
             if unresolved.contains(from)
                 && !coff_weak.contains(from)
                 && !live_defined.contains(to)
@@ -408,14 +417,19 @@ pub struct LinkRequest<'view, 'arg> {
 pub fn link<'link>(
     input_context: &InputContext<'link>,
     request: LinkRequest<'_, '_>,
+    timer: &mut bald_timing::Timer,
 ) -> bald_error::Result<()> {
-    link_inner(input_context, request).with_kind(ErrorKind::MalformedInput)
+    let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
+    timer.phase("pe-cleanup");
+    result
 }
 
 fn link_inner<'link>(
     input_context: &InputContext<'link>,
     request: LinkRequest<'_, '_>,
+    timer: &mut bald_timing::Timer,
 ) -> Result<()> {
+    timer.phase("pe-init");
     let LinkRequest {
         inputs,
         lib_dirs,
@@ -524,8 +538,10 @@ fn link_inner<'link>(
     // files into per-worker arenas and maps large files, so these zero-copy
     // CoffObject views remain valid for the whole link. Indexed collection
     // retains command-line order while independent opens run in parallel.
+    timer.phase("pe-inputs");
     let mut datas: Vec<&'link [u8]> =
         par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
+    timer.phase("pe-load");
     let mut explicit_exports = pe_args.exports.clone();
     if let Some(definition) = &module_definition {
         explicit_exports.extend(definition.exports.iter().cloned());
@@ -557,6 +573,7 @@ fn link_inner<'link>(
         datas.push(data);
     };
 
+    timer.phase("pe-parse");
     let dll_name = module_definition
         .as_ref()
         .and_then(|definition| definition.name.clone())
@@ -645,6 +662,7 @@ fn link_inner<'link>(
         opts.image_base = image_base;
     }
     let linked = link_with_pdb(&objects, &imports, &opts)?;
+    timer.phase("pe-link");
     if let (Some(path), Some(pdb)) = (&pe_args.pdb, linked.pdb) {
         bald_output_io::write_artifact(path, &pdb, output_transaction)
             .with_context(|| format!("cannot create PDB file {}", path.display()))?;
@@ -671,5 +689,6 @@ fn link_inner<'link>(
         output_transaction,
         bald_output_io::OutputMode::Regular,
     )?;
+    timer.phase("pe-write");
     Ok(())
 }
