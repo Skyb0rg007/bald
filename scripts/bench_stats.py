@@ -4,6 +4,9 @@ The comparison unit is one order-balanced round. Ratios are combined in log
 space so swapping two arms produces the exact reciprocal. Bootstrap intervals
 resample whole rounds and therefore retain the covariance created by host
 drift or interference within a round.
+
+The replica harness instead uses ``median_ratio_bounds`` with one observation
+per fresh-copy block, preserving variation shared by that block's rounds.
 """
 
 from __future__ import annotations
@@ -17,6 +20,35 @@ from collections.abc import Sequence
 
 DEFAULT_BOOTSTRAPS = 4000
 ESTIMAND = "exp(median(log(B_wall/A_wall)))"
+
+
+def median_ratio_bounds(
+    log_ratios: Sequence[float], tail_probability: float
+) -> tuple[float, float, float]:
+    """Exact order-statistic bounds for independent log-ratio observations.
+
+    Each tail has at most ``tail_probability`` error under independent,
+    identically distributed observations. Ties are conservative. Pass one
+    statistic per independent replica block, not its correlated inner rounds.
+    Too few observations yield unbounded endpoints, never a passing bound.
+    """
+    if not log_ratios or any(not math.isfinite(x) for x in log_ratios):
+        raise ValueError("log ratios must be nonempty and finite")
+    if not 0 < tail_probability < 0.5:
+        raise ValueError("tail probability must be between zero and one half")
+    values = sorted(log_ratios)
+    n = len(values)
+    tail, rank = 0.0, n + 1
+    normalization = math.lgamma(n + 1) - n * math.log(2)
+    for i in range(n, -1, -1):
+        tail += math.exp(normalization - math.lgamma(i + 1) - math.lgamma(n - i + 1))
+        if tail > tail_probability:
+            break
+        rank = i
+    point = math.exp(statistics.median(values))
+    if rank > n:
+        return point, 0.0, math.inf
+    return point, math.exp(values[n - rank]), math.exp(values[rank - 1])
 
 
 def _seed(key: str) -> int:

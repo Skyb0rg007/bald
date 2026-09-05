@@ -21,6 +21,7 @@ are the catalog.
 | Build the release linker | `scripts/build-pgo.sh` | Build with the committed, host/source/toolchain-keyed PGO profile when that host has one. Linux retains the legacy unsuffixed profile; other hosts use target-suffixed profiles. |
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
+| Check sub-percent wall-time changes | `uv run --script scripts/bench-replicas.py PLAN REPORT` | Compare independent executable copies against a fixed budget, including A/A controls; see [the plan format](bench-replicas.md). |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
@@ -29,7 +30,7 @@ are the catalog.
 
 - `bench-*` measures a linker or transforms benchmark results. Shared Python
   process/argument helpers are `bench_env.py`, `bench_exec.py`,
-  `bench_manifest.py`, `bench_rwargs.py`, and `bench_stats.py`.
+  `bench_manifest.py`, `bench_replicas.py`, `bench_rwargs.py`, and `bench_stats.py`.
 - `pgo-*` and `build-*pgo*` train, key, select, and consume optimization
   profiles. Their `test-pgo-*` files test that tooling itself.
 - `route-*`, `run-route-*`, `gen-route-*`, and `validate-*route*` capture,

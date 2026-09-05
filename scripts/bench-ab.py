@@ -3,10 +3,12 @@
 
     scripts/bench-ab.py <binary-A> <binary-B> w6,w8 21 [threads]
 
-Uses a seeded, balanced and printed A/B order (drift cancels), reports min / p10 /
+Uses a seeded, balanced and printed A/B order, reports min / p10 /
 median for each plus the geometric median of the paired ratio and its paired
-bootstrap interval — the paired statistic is what survives a noisy box, since
-both arms see the same interference.
+bootstrap interval. Pairing reduces shared host drift, but these intervals
+are conditional on the two saved executable files. They do not account for
+persistent differences between byte-identical file copies. For sub-percent
+acceptance decisions, use bench-replicas.py and its independent-copy blocks.
 Every output is executed and its exit code checked, so a fast-but-broken
 link fails loudly rather than winning the A/B.
 The cache child is disabled: every output path is unique, so it cannot help
@@ -14,8 +16,8 @@ either arm and would otherwise overlap the following measurement.
 
 Snapshot the binary you are comparing against BEFORE editing (the workflow
 is: cp target/release/bald /tmp/base, change, rebuild with build-pgo.sh,
-A/B against /tmp/base). Round 99-100 accepted nothing on a bare median:
-on a busy host only mins and paired ratios mean anything.
+A/B against /tmp/base). Do not interpret an interval overlapping zero as
+proof of no regression; declare a slowdown budget against a fixed baseline.
 """
 import os, subprocess, sys, statistics, glob
 
