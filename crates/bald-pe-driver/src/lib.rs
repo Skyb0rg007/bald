@@ -125,6 +125,7 @@ fn extract_coff_inputs<'a>(
     entry: &str,
     explicit_exports: &[String],
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
+    phase: &mut dyn FnMut(&str),
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
     let mut names = ArchiveNames::default();
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
@@ -151,6 +152,7 @@ fn extract_coff_inputs<'a>(
             );
         }
     }
+    phase("pe-archive-index");
 
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.
@@ -158,6 +160,7 @@ fn extract_coff_inputs<'a>(
         coff::CoffObject::parse(paths[i].display().to_string(), datas[i])
             .map_err(bald_error::Error::into_anyhow)
     }))?;
+    phase("pe-coff-objects");
     // Pure object links have no lazy members to discover. Avoid walking and
     // copying every object's symbol names twice to construct archive liveness
     // sets that cannot select anything.
@@ -170,6 +173,7 @@ fn extract_coff_inputs<'a>(
         .iter()
         .map(|object| coff_archive_symbols(object, &mut names))
         .collect();
+    phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
@@ -345,6 +349,7 @@ fn extract_coff_inputs<'a>(
             break;
         }
     }
+    phase("pe-archive-extract");
     Ok((objects, imports))
 }
 
@@ -671,15 +676,21 @@ fn link_inner<'link>(
     // inputs: stage each path once and retain the same bytes for every round.
     let mut thin_datas = rustc_hash::FxHashMap::default();
     let (mut objects, imports) = loop {
-        let (objects, imports) =
-            extract_coff_inputs(&paths, &datas, &entry, &explicit_exports, |path| {
+        let (objects, imports) = extract_coff_inputs(
+            &paths,
+            &datas,
+            &entry,
+            &explicit_exports,
+            |path| {
                 if let Some(&data) = thin_datas.get(path) {
                     return Ok(data);
                 }
                 let data = mmap_input(input_context, path)?;
                 thin_datas.insert(path.to_path_buf(), data);
                 Ok(data)
-            })?;
+            },
+            &mut |name| timer.phase(name),
+        )?;
         let Some((path, source)) = next_pe_default_library(
             &objects,
             &paths,
