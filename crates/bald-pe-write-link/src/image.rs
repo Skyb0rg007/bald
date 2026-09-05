@@ -88,7 +88,10 @@ fn copy_sections(
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let placement = prepared.placements[object_index][section_index];
-            if placement.dropped || !prepared.outsecs[placement.out.index()].has_raw {
+            if placement.dropped
+                || placement.folded
+                || !prepared.outsecs[placement.out.index()].has_raw
+            {
                 continue;
             }
             // Relocated contributions are copied by the relocation job so

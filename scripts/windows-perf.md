@@ -214,7 +214,7 @@ also pass, as does PDB crate Clippy.
 
 The real command requires `/OPT:REF`, `/OPT:ICF`, delayed imports, CFG/CET,
 embedded manifests and Natvis, in addition to full debug output. Bald's PE
-backend now handles `/OPT:REF` as described below. ICF, delayed imports,
+backend now handles `/OPT:REF` as described below. Delayed imports,
 CFG/CET, resource/manifest handling, Natvis and the remaining MSVC-style
 command-line options still need compatibility work. Do not strip these requirements to manufacture a result.
 RAD's first exact-command probe rejects `/OPT:NOLLDTAILMERGE`; the separate
@@ -301,3 +301,25 @@ the targeted Windows unit/PE suites pass with two GNU-dlltool-dependent cases
 skipped. Clippy and formatting checks pass. Native logs are retained at
 `C:\Users\Administrator\bald-results\pe-gc-final-validation.log` and the
 `pe-gc-{enabled-,}pdb-validation` directories. No application timing is claimed.
+
+## PE identical COMDAT folding (2026-09-06)
+
+`/OPT:ICF` and `--icf=all` now fold live identical COMDAT functions, vtables,
+and compatible unwind metadata after garbage collection. Exact byte and
+relocation comparisons resolve hash collisions; iterative partition refinement
+handles recursive call graphs and propagates differences in referenced sections.
+Associated metadata participates in equivalence. Ordinary read-only data and
+writable COMDAT storage retain distinct addresses. Folded symbols and debug
+records remain live while only the representative writes bytes, relocations,
+and physical PDB section contributions. Safe ICF with address-significance
+analysis is still rejected explicitly.
+
+The full Linux Rust suite passed (1,043 reported passes, one ignored test).
+Native Windows PE regressions passed, including Clang/MSVC images returning 42,
+recursive relocation and unwind checks, with the two existing GNU-dlltool cases
+skipped. `test-pdb-windows.ps1 -Icf -GcSections` passed all four compiler/
+optimization configurations: CDB resolves both folded names at one address,
+stops at a source line, reads locals and types, and walks the stack. Logs are in
+`C:\Users\Administrator\bald-results\pe-icf-validation.log` and
+`pe-icf-pdb-validation`. Relevant Clippy and formatting checks passed.
+This is compatibility validation, not a Chrome.dll performance result.

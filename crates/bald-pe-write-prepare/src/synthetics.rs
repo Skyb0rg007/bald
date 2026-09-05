@@ -186,7 +186,9 @@ fn reserve_arm64_range_thunks<'a>(
     let mut sites = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, _) in object.sections.iter().enumerate() {
-            if sections.placements[object_index][section_index].dropped {
+            if sections.placements[object_index][section_index].dropped
+                || sections.placements[object_index][section_index].folded
+            {
                 continue;
             }
             for (relocation_index, relocation) in object.relocs(section_index).enumerate() {

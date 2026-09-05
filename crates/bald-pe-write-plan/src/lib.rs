@@ -154,6 +154,8 @@ pub struct ValidationOptions {
 pub struct PeOptions {
     /// Discard unreferenced COMDAT sections after duplicate selection.
     pub gc_sections: bool,
+    /// Fold identical code and compatible COMDAT metadata.
+    pub icf: bool,
     pub image_base: u64,
     pub subsystem: u16,
     pub entry: String,
@@ -185,6 +187,7 @@ impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
             gc_sections: false,
+            icf: false,
             image_base: 0x1_4000_0000,
             subsystem: SUBSYSTEM_CONSOLE,
             entry: "mainCRTStartup".into(),
@@ -587,6 +590,8 @@ pub struct Placement {
     pub out: OutputSectionId,
     pub off: u64,
     pub dropped: bool,
+    /// Symbols stay live, but the representative owns the bytes and relocations.
+    pub folded: bool,
 }
 
 #[derive(Clone, Copy)]

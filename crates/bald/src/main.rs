@@ -694,10 +694,10 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
-            if args.common.icf != Default::default() {
+            if args.common.icf == bald_args_common::IcfArg::Safe {
                 return Err(bald_error::message(
                     ErrorKind::UnsupportedFeature,
-                    "PE identical COMDAT folding is not implemented",
+                    "PE address-significance-aware safe ICF is not implemented",
                 ));
             }
             let request = bald_pe_driver::LinkRequest {
@@ -711,6 +711,7 @@ fn link<'arg: 'link, 'link>(
                 allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
                 gc_sections: args.elf.layout.gc_sections,
+                icf: args.common.icf == bald_args_common::IcfArg::All,
             };
             let run = || bald_pe_driver::link(input_context, request, timer);
             return if execution.defer_pool {

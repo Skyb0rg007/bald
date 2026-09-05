@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf-driver = { path = "../bald-elf-driver" }
@@ -241,3 +242,7 @@ path = "tests/pe/options_debug.rs"
 [[test]]
 name = "pe_runtime"
 path = "tests/pe/runtime.rs"
+
+[[test]]
+name = "pe_icf"
+path = "tests/pe/icf.rs"

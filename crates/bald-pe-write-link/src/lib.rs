@@ -41,6 +41,7 @@ fn link_output<'a>(
         imports,
         PrepareOptions {
             gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
+            icf: opts.icf,
             validation: bald_pe_write_plan::ValidationOptions {
                 machine: opts.machine,
                 file_alignment: opts.file_alignment,

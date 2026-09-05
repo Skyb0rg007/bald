@@ -79,8 +79,10 @@ resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
 vtables / templates), with associative `.pdata`/`.xdata` following the
 selected leader. `--gc-sections` (also `/OPT:REF`) then discards unreachable
 COMDAT code/data and their unwind/debug contributions; entry points, exports,
-`/INCLUDE` roots and TLS metadata remain live. PE ICF is still unsupported and
-requests are rejected explicitly.
+`/INCLUDE` roots and TLS metadata remain live. `/OPT:ICF` (also `--icf=all`)
+folds identical functions and compatible unwind metadata, comparing bytes and
+relocation graphs while preserving symbol/debug aliases. `--icf=safe` remains
+unsupported and is rejected explicitly.
 **Static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled, including transitive roots introduced by COFF
 `.drectve` `/INCLUDE:` options and libraries requested transitively through

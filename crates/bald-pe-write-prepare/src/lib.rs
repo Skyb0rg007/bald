@@ -16,7 +16,7 @@ use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_gc as plan_sections};
+use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_optimizations as plan_sections};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
@@ -54,6 +54,7 @@ pub struct Prepared<'a> {
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
     pub gc_entry: Option<&'a str>,
+    pub icf: bool,
     pub validation: ValidationOptions,
     pub exports: ExportOptions<'a>,
     pub synthetics: SyntheticOptions<'a>,
@@ -102,6 +103,7 @@ pub fn prepare<'a>(
             export_all: opts.exports.all_symbols,
             imports: source_imports,
         }),
+        opts.icf,
     )?;
     let symbols = symbols::plan(objects, &mut sections)?;
     let imports = imports::plan(

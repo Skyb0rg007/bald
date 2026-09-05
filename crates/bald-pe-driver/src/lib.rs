@@ -409,6 +409,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub image_base: Option<u64>,
     pub allow_multiple_definition: bool,
     pub gc_sections: bool,
+    pub icf: bool,
     pub options: &'view PeArgs,
 }
 
@@ -441,6 +442,7 @@ fn link_inner<'link>(
         image_base,
         allow_multiple_definition,
         gc_sections,
+        icf,
         options: pe_args,
     } = request;
     // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
@@ -659,6 +661,7 @@ fn link_inner<'link>(
         large_address_aware: pe_args.large_address_aware,
         allow_multiple_definition,
         gc_sections,
+        icf,
         ..Default::default()
     };
     if let Some(image_base) = image_base {

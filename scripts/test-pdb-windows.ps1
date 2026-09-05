@@ -3,12 +3,14 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $env:TEMP ('bald-pdb-' + [Guid]::NewGuid().ToString('N'))),
-    [switch]$GcSections
+    [switch]$GcSections,
+    [switch]$Icf
 )
 $ErrorActionPreference = 'Stop'
 [string[]]$gcFlags = if ($GcSections) { @('--gc-sections') } else { @() }
-[string[]]$clangSections = if ($GcSections) { @('-ffunction-sections', '-fdata-sections') } else { @() }
-[string[]]$msvcSections = if ($GcSections) { @('/Gy', '/Gw') } else { @() }
+if ($Icf) { $gcFlags += '--icf=all' }
+[string[]]$clangSections = if ($GcSections -or $Icf) { @('-ffunction-sections', '-fdata-sections') } else { @() }
+[string[]]$msvcSections = if ($GcSections -or $Icf) { @('/Gy', '/Gw') } else { @() }
 . (Join-Path $PSScriptRoot 'windows-env.ps1') -Quiet
 $bald = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\target\release\bald.exe'))
 $cdb = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\Debuggers\x64\cdb.exe'
@@ -48,6 +50,17 @@ extern "C" __declspec(noinline) int helper(Shared *input) {
     return answer + file_static + (input->next != nullptr);
 }
 '@ | Set-Content -Encoding Ascii second.cpp
+        if ($Icf) {
+            $first = Get-Content -Raw first.cpp
+            $first = $first.Replace('extern "C" int entry()', 'extern "C" __declspec(noinline) int helper_alias(Shared *);' + "`n" + 'extern "C" int entry()')
+            $first.Replace('return helper(&local);', 'return helper(&local) + helper_alias(&local) - 42;') | Set-Content -Encoding Ascii first.cpp
+            @'
+extern "C" __declspec(noinline) int helper_alias(Shared *input) {
+    volatile int answer = input->value + global_value;
+    return answer + file_static + (input->next != nullptr);
+}
+'@ | Add-Content -Encoding Ascii second.cpp
+        }
         if ($case.StartsWith('clang')) {
             $opt = if ($case -eq 'clang_o0') { '-O0' } else { '-O2' }
             foreach ($source in @('first', 'second')) {
@@ -71,6 +84,7 @@ extern "C" __declspec(noinline) int helper(Shared *input) {
 .reload /f @MODULE@.exe
 .echo CHECK_FUNCTION
 x @MODULE@!helper
+x @MODULE@!helper_alias
 .echo CHECK_GLOBAL
 x @MODULE@!global_value
 ?? @MODULE@!global_value
@@ -96,7 +110,16 @@ q
         # Match result lines, not the debugger's echoed commands.
         foreach ($symbol in @('helper', 'global_value')) {
             $pattern = '(?m)^[0-9a-f`]+\s+' + [regex]::Escape("$case!$symbol") + '\b'
-            if ($log -notmatch $pattern) { throw "${case}: symbol lookup failed for $symbol" }
+            if ($Icf) {
+            $addresses = @{}
+            foreach ($name in @('helper', 'helper_alias')) {
+                $pattern = '(?m)^([0-9a-f`]+)\s+' + [regex]::Escape("$case!$name") + '\b'
+                if ($log -notmatch $pattern) { throw "${case}: folded symbol lookup failed for $name" }
+                $addresses[$name] = $Matches[1]
+            }
+            if ($addresses['helper'] -ne $addresses['helper_alias']) { throw "${case}: identical functions did not fold" }
+        }
+        if ($log -notmatch $pattern) { throw "${case}: symbol lookup failed for $symbol" }
         }
         foreach ($symbol in @('helper', 'entry')) {
             $pattern = '(?m)^[0-9a-f` ]+\s+' + [regex]::Escape("$case!$symbol") + '\b'

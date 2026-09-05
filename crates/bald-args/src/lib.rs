@@ -73,11 +73,13 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
                     state.elf_layout.gc_sections = true;
                 } else if option.eq_ignore_ascii_case("noref") {
                     state.elf_layout.gc_sections = false;
+                } else if option.eq_ignore_ascii_case("icf") {
+                    state.common.icf = bald_args_common::IcfArg::All;
                 } else if option.eq_ignore_ascii_case("noicf") {
                     state.common.icf = Default::default();
                 } else {
                     bail!(
-                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, NOICF"
+                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, NOICF"
                     );
                 }
             }

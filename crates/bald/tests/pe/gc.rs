@@ -188,7 +188,7 @@ int mainCRTStartup(void) { return 42; }
 }
 
 #[test]
-fn pe_rejects_requested_icf_instead_of_ignoring_it() {
+fn pe_rejects_requested_safe_icf_instead_of_ignoring_it() {
     if !tools() {
         eprintln!("skipping: LLVM PE tools unavailable");
         return;
@@ -196,7 +196,7 @@ fn pe_rejects_requested_icf_instead_of_ignoring_it() {
     let t = P::new();
     let obj = t.cc("icf.c", "int mainCRTStartup(void) { return 42; }");
     let out = Command::new(bald_executable())
-        .args(["--no-fork", "--icf=all", "-e", "mainCRTStartup", "-o"])
+        .args(["--no-fork", "--icf=safe", "-e", "mainCRTStartup", "-o"])
         .arg(t.path("icf.exe"))
         .arg(obj)
         .output()
@@ -204,7 +204,7 @@ fn pe_rejects_requested_icf_instead_of_ignoring_it() {
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("identical COMDAT folding is not implemented")
+            .contains("address-significance-aware safe ICF is not implemented")
     );
 }
 

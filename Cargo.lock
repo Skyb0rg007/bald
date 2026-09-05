@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-types",

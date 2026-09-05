@@ -1,6 +1,7 @@
 //! Input-section placement and traditional import contribution planning.
 
 mod gc;
+mod icf;
 pub use gc::GcOptions;
 
 use anyhow::{Context, Result, bail};
@@ -97,6 +98,14 @@ pub fn plan_with_gc<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,
 ) -> Result<SectionPlan<'a>> {
+    plan_with_optimizations(objects, gc, false)
+}
+
+pub fn plan_with_optimizations<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+    icf: bool,
+) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
     // contribution's offset so symbol RVAs and relocation sites can be found.
     let mut outsecs: Vec<OutSec> = Vec::new();
@@ -118,6 +127,11 @@ pub fn plan_with_gc<'a>(
     if let Some(options) = gc {
         gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options)?;
     }
+    let folds = if icf {
+        icf::fold(objects, &comdat_info, &comdat_kept)
+    } else {
+        FxHashMap::default()
+    };
     let mut contributions = Vec::new(); // (input section, output section)
 
     for (oi, o) in objects.iter().enumerate() {
@@ -162,7 +176,11 @@ pub fn plan_with_gc<'a>(
                 out: idx,
                 off: 0,
                 dropped: false,
+                folded: false,
             };
+            if folds.contains_key(&InputSectionRef::from_indices_unchecked(oi, si)) {
+                continue;
+            }
             contributions.push((
                 InputSectionRef::from_indices_unchecked(oi, si),
                 idx,
@@ -318,6 +336,13 @@ pub fn plan_with_gc<'a>(
         }
         os.size = off + size;
         placements[object][section].off = off;
+    }
+
+    for (input, representative) in folds {
+        let mut placement =
+            placements[representative.object().index()][representative.section().index()];
+        placement.folded = true;
+        placements[input.object().index()][input.section().index()] = placement;
     }
 
     // GNU/MinGW import libraries encode the import directory as ordinary
