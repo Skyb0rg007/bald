@@ -107,6 +107,64 @@ def save(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
+def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
+    report = json.loads(read_text(output_json))
+    arms = list(report["tools"])
+    allowed = {"bald", "rad", "rad-large-pages", "lld"}
+    if not set(arms) <= allowed:
+        raise ValueError("Unknown validation arm")
+    samples = report["samples"]
+    report["complete"] = False
+    save(output_json, report)
+    # Check the measured artifacts before launching either validation tool.
+    for arm in arms:
+        final = next(s for s in reversed(samples) if s["arm"] == arm)
+        if final["exit_code"] or not final["outputs"]:
+            raise RuntimeError(f"No successful final output for {arm}")
+        for output in final["outputs"]:
+            if sha256(Path(output["path"])) != output["sha256"]:
+                raise RuntimeError(f"Measured {arm} artifact has been replaced")
+    probes = repo / "scripts" / "results" / "windows-2026-09-05"
+    arguments = "@(" + ",".join(f"'{arm}'" for arm in arms) + ")"
+    for script in ("chromium-runtime-system-probe.ps1", "chromium-debug-probe.ps1"):
+        path = str(probes / script).replace("'", "''")
+        build = str(Path(report["samples"][-1]["outputs"][0]["path"]).parent).replace("'", "''")
+        result_path = str(evidence).replace("'", "''")
+        command = f"& '{path}' -Arms {arguments} -Build '{build}' -Results '{result_path}'"
+        with (output_json.parent / f"{script}.log").open("wb") as log:
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                            "-Command", command], stdout=log, stderr=subprocess.STDOUT,
+                           check=True, timeout=900)
+    validation = {}
+    for arm in arms:
+        runtime = json.loads(read_text(evidence / f"runtime-{arm}.json"))
+        debug = json.loads(read_text(evidence / f"debug-{arm}.json"))
+        if runtime["exit_code"] or runtime["timed_out"] or not debug["passed"]:
+            raise RuntimeError(f"Native validation failed for {arm}")
+        final = next(s for s in reversed(samples) if s["arm"] == arm)
+        dll, pdb, _ = final["outputs"]
+        if (runtime["dll_sha256"].lower() != dll["sha256"]
+                or debug["dll_sha256"].lower() != dll["sha256"]
+                or debug["pdb_sha256"].lower() != pdb["sha256"]):
+            raise RuntimeError(f"Validation used different {arm} artifacts")
+        for sample in (s for s in samples if s["arm"] == arm):
+            sample["matches_validated_dll_pdb"] = (
+                [o["sha256"] for o in sample["outputs"][:2]]
+                == [dll["sha256"], pdb["sha256"]]
+            )
+        validation[arm] = {"runtime": runtime, "debug": debug}
+    report["validation"] = validation
+    report["all_samples_match_validated_dll_pdb"] = all(
+        sample["matches_validated_dll_pdb"] for sample in samples
+    )
+    report["complete"] = report["all_samples_match_validated_dll_pdb"]
+    report["validated_utc"] = datetime.now(UTC).isoformat()
+    save(output_json, report)
+    if not report["all_samples_match_validated_dll_pdb"]:
+        raise RuntimeError("Nonidentical sample outputs require additional validation; see report")
+    print("Native runtime, typed locals, source and stack validation passed for every measured artifact", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(r"C:\src\bald"))
@@ -118,9 +176,14 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--rad-large-pages", action="store_true")
     parser.add_argument("--include-lld", action="store_true")
+    parser.add_argument("--validate-report", type=Path,
+                        help="Validate retained final outputs and attach hash-matched native checks")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Native Windows is required")
+    if args.validate_report:
+        validate_report(args.repo, args.evidence, args.validate_report)
+        return
     if args.rounds < 2:
         parser.error("At least two balanced rounds are required")
     if git(args.repo, "status", "--porcelain"):
@@ -200,7 +263,7 @@ def main() -> None:
             "RAD 0.9.28-alpha omits requested CFG tables and CET metadata; Bald retains both.",
             "RAD response removes only unsupported /OPT:NOLLDTAILMERGE; environment and timestamp use RAD equivalents.",
             "Each sample includes linker process startup and output writes, excluding output hashing and deletion.",
-            "Application/debug validation must be matched separately to output hashes before making a performance claim.",
+        "Final outputs are validated natively and hashes are matched against every measured sample.",
         ],
         "quiet_cpu_samples_percent": [],
         "host": {"processor": os.environ.get("PROCESSOR_IDENTIFIER"),
@@ -254,9 +317,9 @@ def main() -> None:
         point, low, high = bench_stats.paired_ratio(values["bald"], values[arm], key + arm)
         report["comparisons"].append({"numerator": arm, "denominator": "bald",
                                        "paired_ratio": point, "ci95": [low, high]})
-    report["complete"] = True
     report["finished_utc"] = datetime.now(UTC).isoformat()
     save(output_json, report)
+    validate_report(args.repo, args.evidence, output_json)
     print(json.dumps({k: report[k] for k in ("medians_seconds", "comparisons")}, indent=2), flush=True)
 
 
