@@ -19,7 +19,13 @@ not pretend to increase the number of independent file replicas. The estimand
 is the median block effect, including inner-round measurement noise, rather
 than the mean time across an arbitrary population of programs.
 
-Create a plan before collecting acceptance samples. For example:
+Create a plan before collecting acceptance samples.
+
+Unknown fields and incorrectly typed acceptance settings are rejected so a
+misspelled confidence, budget, or equivalence flag cannot silently select a
+weaker default. Put free-form build notes under `provenance`.
+
+For example:
 
 ```json
 {
