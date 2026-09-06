@@ -84,6 +84,41 @@ class ArtifactValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "rounds have not completed"):
             self.validate()
 
+    def test_archive_survives_in_place_replacement_and_can_be_revalidated(self):
+        self.validate()
+        benchmark.archive_final_outputs(self.path)
+        report = json.loads(self.path.read_text())
+        self.assertTrue(report["artifact_archive"]["complete"])
+        self.assertEqual(len(report["artifact_archive"]["files"]), 3)
+        for output in self.samples[-1]["outputs"]:
+            Path(output["path"]).write_bytes(b"another diagnostic link")
+        # Retained independent copies still carry the exact native evidence.
+        benchmark.validate_report(self.root, self.root, self.path)
+        benchmark.archive_final_outputs(self.path)
+        self.assertTrue(json.loads(self.path.read_text())["complete"])
+
+    def test_archive_cannot_certify_replaced_output_or_overwrite_retained_evidence(self):
+        self.validate()
+        original = Path(self.samples[-1]["outputs"][1]["path"])
+        saved = original.read_bytes()
+        original.write_bytes(b"replacement")
+        with self.assertRaisesRegex(RuntimeError, "replaced before archiving"):
+            benchmark.archive_final_outputs(self.path)
+        self.assertFalse(json.loads(self.path.read_text())["artifact_archive"]["complete"])
+        original.write_bytes(saved)
+        benchmark.archive_final_outputs(self.path)
+        archived = self.root / "artifacts" / "bald" / original.name
+        archived.write_bytes(b"different retained evidence")
+        with self.assertRaisesRegex(RuntimeError, "does not match the measured output"):
+            benchmark.archive_final_outputs(self.path)
+        self.assertEqual(archived.read_bytes(), b"different retained evidence")
+
+    def test_unvalidated_comparison_cannot_archive_outputs(self):
+        benchmark.save(self.path, self.report)
+        with self.assertRaisesRegex(RuntimeError, "fully validated comparison"):
+            benchmark.archive_final_outputs(self.path)
+        self.assertFalse((self.root / "artifacts").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

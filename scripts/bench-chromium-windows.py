@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import time
@@ -141,6 +142,61 @@ def matches_validation(sample: dict, validation: dict) -> bool:
             and debug["pdb_sha256"].lower() == pdb["sha256"])
 
 
+def retained_path(report: dict, arm: str, output: dict) -> Path:
+    archive = report.get("artifact_archive", {})
+    if isinstance(archive, dict) and archive.get("complete"):
+        for item in archive["files"]:
+            if (item["arm"] == arm and item["source_path"] == output["path"]
+                    and item["sha256"] == output["sha256"]):
+                return Path(item["path"])
+        raise RuntimeError(f"Completed archive is missing a measured {arm} artifact")
+    return Path(output["path"])
+
+
+def archive_final_outputs(output_json: Path) -> None:
+    """Retain independent final DLL/PDB/import-library copies for every arm.
+
+    Hard links are insufficient: a later diagnostic linker may truncate the
+    shared output in place. Copy, hash, and atomically publish each artifact.
+    An interrupted archive can resume from copies that already match; it never
+    overwrites a different completed artifact or alters the measured outputs.
+    """
+    report = json.loads(read_text(output_json))
+    if not report.get("complete") or not report.get("all_samples_match_validated_dll_pdb"):
+        raise RuntimeError("Only a fully validated comparison can be archived")
+    arms = list(report["tools"])
+    if not set(arms) <= {"bald", "rad", "rad-large-pages", "lld"}:
+        raise ValueError("Unknown archive arm")
+    archive = {"complete": False, "files": []}
+    report["artifact_archive"] = archive
+    save(output_json, report)
+    for arm in arms:
+        sample = next(s for s in reversed(report["samples"]) if s["arm"] == arm)
+        if not matches_validation(sample, sample["validation"]):
+            raise RuntimeError(f"No matching native validation for {arm} artifacts")
+        directory = output_json.parent / "artifacts" / arm
+        directory.mkdir(parents=True, exist_ok=True)
+        for output in sample["outputs"]:
+            source = Path(output["path"])
+            destination = directory / source.name
+            if not destination.exists():
+                temporary = destination.with_name(destination.name + ".partial")
+                shutil.copyfile(source, temporary)
+                if sha256(temporary) != output["sha256"]:
+                    raise RuntimeError(f"Measured {arm} artifact has been replaced before archiving")
+                temporary.replace(destination)
+            elif sha256(destination) != output["sha256"]:
+                raise RuntimeError(f"Archived {arm} artifact does not match the measured output")
+            archive["files"].append({"arm": arm, "source_path": output["path"],
+                                     "path": str(destination), "bytes": destination.stat().st_size,
+                                     "sha256": output["sha256"]})
+            save(output_json, report)
+    archive["complete"] = True
+    archive["archived_utc"] = datetime.now(UTC).isoformat()
+    save(output_json, report)
+    print(f"Final DLL/PDB/import libraries retained in {output_json.parent / 'artifacts'}", flush=True)
+
+
 def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
     report = json.loads(read_text(output_json))
     arms, samples = list(report["tools"]), report["samples"]
@@ -153,7 +209,7 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
         if sample["exit_code"] or not sample["outputs"]:
             raise RuntimeError(f"No successful final output for {arm}")
         for output in sample["outputs"]:
-            if sha256(Path(output["path"])) != output["sha256"]:
+            if sha256(retained_path(report, arm, output)) != output["sha256"]:
                 raise RuntimeError(f"Measured {arm} artifact has been replaced")
     missing = [arm for arm in arms if "validation" not in final[arm]]
     validation = run_probes(repo, evidence, Path(samples[-1]["outputs"][0]["path"]).parent,
@@ -190,13 +246,20 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--rad-large-pages", action="store_true")
     parser.add_argument("--include-lld", action="store_true")
-    parser.add_argument("--validate-report", type=Path,
+    finalize = parser.add_mutually_exclusive_group()
+    finalize.add_argument("--validate-report", type=Path,
                         help="Validate retained final outputs and attach hash-matched native checks")
+    finalize.add_argument("--archive-report", type=Path,
+                        help="Archive or resume archiving final outputs from a completed comparison")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Native Windows is required")
     if args.validate_report:
         validate_report(args.repo, args.evidence, args.validate_report)
+        archive_final_outputs(args.validate_report)
+        return
+    if args.archive_report:
+        archive_final_outputs(args.archive_report)
         return
     if args.rounds < 2:
         parser.error("At least two balanced rounds are required")
@@ -355,6 +418,7 @@ def main() -> None:
     report["finished_utc"] = datetime.now(UTC).isoformat()
     save(output_json, report)
     validate_report(args.repo, args.evidence, output_json)
+    archive_final_outputs(output_json)
     print(json.dumps({k: report[k] for k in ("medians_seconds", "comparisons")}, indent=2), flush=True)
 
 
