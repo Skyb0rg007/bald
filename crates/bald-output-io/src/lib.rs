@@ -331,6 +331,69 @@ pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction
         .with_context(|| format!("cannot write output artifact {}", path.display()))
 }
 
+/// Populate a PDB directly in a zero-filled output, preserving transaction
+/// rollback. Local Windows PDBs avoid a second multi-gigabyte allocation/copy;
+/// other destinations retain the buffered writer.
+pub fn write_pdb_artifact(
+    path: &Path,
+    size: usize,
+    transaction: &OutputTransaction,
+    populate: &mut dyn FnMut(&mut [u8]) -> Result<()>,
+) -> Result<()> {
+    let mut file = create_artifact(path, transaction)?;
+    #[cfg(windows)]
+    if size >= 64 * 1024 * 1024 && windows_local_mapping(path, &file) {
+        file.set_len(size as u64)?;
+        // SAFETY: a fresh, zero-filled transaction-owned file, with its exact
+        // length fixed before mapping and no concurrent file writers.
+        let mut map = unsafe { MmapMut::map_mut(&file) }?;
+        populate(&mut map)?;
+        drop(map);
+        return Ok(());
+    }
+    let mut bytes = vec![0; size];
+    populate(&mut bytes)?;
+    file.write_all(&bytes)
+        .with_context(|| format!("cannot write PDB {}", path.display()))
+}
+
+/// Restrict mapped side outputs to local NTFS/ReFS volumes. Keep WriteFile for
+/// network/shared-folder drivers, where mapping/rename coherence can differ.
+/// Only MSF files use this route: executable output retains its existing writer.
+/// LLVM documents the older Windows executable-only flush workaround here:
+/// https://github.com/llvm/llvm-project/blob/main/llvm/lib/Support/Windows/Path.inc
+#[cfg(windows)]
+fn windows_local_mapping(path: &Path, file: &std::fs::File) -> bool {
+    use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetVolumeInformationByHandleW, GetVolumePathNameW,
+    };
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut volume = vec![0u16; 32768];
+    let mut filesystem = [0u16; 32];
+    // SAFETY: all output buffers have the stated capacity, the path is NUL
+    // terminated, and the borrowed file handle stays open throughout the calls.
+    unsafe {
+        if GetVolumePathNameW(path.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) == 0
+            || GetDriveTypeW(volume.as_ptr()) != 3 // DRIVE_FIXED
+            || GetVolumeInformationByHandleW(file.as_raw_handle() as _, std::ptr::null_mut(), 0,
+                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
+                filesystem.as_mut_ptr(), filesystem.len() as u32) == 0
+        {
+            return false;
+        }
+    }
+    let end = filesystem
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(filesystem.len());
+    let filesystem = String::from_utf16_lossy(&filesystem[..end]);
+    filesystem.eq_ignore_ascii_case("NTFS") || filesystem.eq_ignore_ascii_case("ReFS")
+}
+
 fn path_key(path: &Path) -> Result<std::path::PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_owned()
@@ -739,4 +802,56 @@ fn system_page_size() -> usize {
     let mut information = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
     unsafe { GetSystemInfo(&mut information) };
     (information.dwPageSize as usize).max(1)
+}
+
+#[cfg(all(test, windows))]
+mod windows_artifact_tests {
+    use super::*;
+
+    #[test]
+    fn mapped_pdb_is_readable_after_return_and_rollback_preserves_hardlink_peer() {
+        let nonce = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("bald-pdb-map-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let peer = directory.join("peer.pdb");
+        let output = directory.join("output.pdb");
+        std::fs::write(&peer, b"previous pdb").unwrap();
+        std::fs::hard_link(&peer, &output).unwrap();
+        let mut bytes = vec![0u8; 64 * 1024 * 1024 + 117];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = (i as u8).wrapping_mul(37);
+        }
+        let magic = b"Microsoft C/C++ MSF 7.00";
+        bytes[..magic.len()].copy_from_slice(magic);
+        let transaction = OutputTransaction::default();
+        assert!(
+            windows_local_mapping(&output, &std::fs::File::open(&output).unwrap()),
+            "mapping regression requires local NTFS/ReFS temporary storage"
+        );
+        write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {
+            out.copy_from_slice(&bytes);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), bytes);
+        assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
+        let transaction = OutputTransaction::default();
+        assert!(
+            write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {
+                out[..magic.len()].copy_from_slice(magic);
+                anyhow::bail!("injected population failure")
+            })
+            .is_err()
+        );
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
+        assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

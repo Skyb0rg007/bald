@@ -122,6 +122,7 @@ def run(args) -> None:
     report = {"kind": "iteration", "performance_claim_allowed": False, "complete": False,
               "started_utc": datetime.now(UTC).isoformat(), "timings_seconds": {},
               "revision": benchmark.git(args.repo, "rev-parse", "HEAD"),
+              "allocator_environment": {"BALD_LARGE_PAGES": os.environ.get("BALD_LARGE_PAGES")},
               "worktree_status": benchmark.git(args.repo, "status", "--porcelain"),
               "source_content_sha256": source_fingerprint(args.repo),
               "cache": "As-is OS cache; one diagnostic link, no warmup or confidence interval",

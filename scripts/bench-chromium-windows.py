@@ -402,6 +402,7 @@ def run(args) -> None:
         "response_sha256": sha256(response), "rad_response_sha256": sha256(adapted),
         "tools": tools, "commands": commands, "orders": orders,
         "large_page_preflight": large_page_preflight,
+        "allocator_environment": {"BALD_LARGE_PAGES": os.environ.get("BALD_LARGE_PAGES")},
         "workload": "native x64 chrome.dll, full PDB, REF+ICF, no LTO, no incremental link",
         "caveats": [
             "RAD 0.9.28-alpha omits requested CFG tables and CET metadata; Bald retains both.",

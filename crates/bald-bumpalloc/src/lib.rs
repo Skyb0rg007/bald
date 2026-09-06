@@ -232,6 +232,94 @@ fn virtual_layout(layout: Layout) -> bool {
     layout.size() >= SYS_BIG && layout.align() <= PAGE
 }
 
+/// Reuse the account's existing lock-memory right when available. This changes
+/// only the current process token, never machine/account policy. The Win32 calls
+/// and OnceLock initializer must not allocate through the global allocator.
+#[cfg(windows)]
+fn large_page_minimum() -> usize {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError},
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_LOCK_MEMORY_NAME,
+            SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
+        System::{
+            Environment::GetEnvironmentVariableW,
+            Memory::GetLargePageMinimum,
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+    static MINIMUM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MINIMUM.get_or_init(|| unsafe {
+        let mut setting = [0u16; 2];
+        if GetEnvironmentVariableW(
+            windows_sys::core::w!("BALD_LARGE_PAGES"),
+            setting.as_mut_ptr(),
+            2,
+        ) == 1
+            && setting[0] == b'0' as u16
+        {
+            return 0;
+        }
+        let size = GetLargePageMinimum();
+        if !size.is_power_of_two() {
+            return 0;
+        }
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut token,
+        ) == 0
+        {
+            return 0;
+        }
+        let mut privileges: TOKEN_PRIVILEGES = std::mem::zeroed();
+        privileges.PrivilegeCount = 1;
+        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        let found = LookupPrivilegeValueW(
+            std::ptr::null(),
+            SE_LOCK_MEMORY_NAME,
+            &mut privileges.Privileges[0].Luid,
+        ) != 0;
+        let enabled = found
+            && AdjustTokenPrivileges(
+                token,
+                0,
+                &privileges,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) != 0
+            && GetLastError() == ERROR_SUCCESS;
+        CloseHandle(token);
+        if enabled { size } else { 0 }
+    })
+}
+
+#[cfg(windows)]
+fn try_large_pages(size: usize, minimum: usize) -> *mut u8 {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+    };
+    // Limit rounding overhead and privilege probing to large working buffers.
+    if size < 8 * 1024 * 1024 || minimum == 0 {
+        return std::ptr::null_mut();
+    }
+    let Some(rounded) = size.checked_add(minimum - 1).map(|n| n & !(minimum - 1)) else {
+        return std::ptr::null_mut();
+    };
+    unsafe {
+        VirtualAlloc(
+            std::ptr::null(),
+            rounded,
+            MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
+            PAGE_READWRITE,
+        )
+        .cast()
+    }
+}
+
 /// Large Windows buffers have independent page reservations. This avoids NT
 /// heap serialization when parallel link phases allocate/free large arrays,
 /// and uses the OS zero-page guarantee for alloc_zeroed without a second fill.
@@ -244,6 +332,18 @@ unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
         };
+        static LARGE_PAGES_FAILED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if layout.size() >= 8 * 1024 * 1024 && !LARGE_PAGES_FAILED.load(Ordering::Relaxed) {
+            let minimum = large_page_minimum();
+            let large = try_large_pages(layout.size(), minimum);
+            if !large.is_null() {
+                return large;
+            }
+            // Fragmented or exhausted physical memory can make repeated large
+            // page attempts expensive. Use pageable buffers after the first miss.
+            LARGE_PAGES_FAILED.store(true, Ordering::Relaxed);
+        }
         return unsafe {
             VirtualAlloc(
                 std::ptr::null(),
@@ -441,6 +541,40 @@ mod tests {
             unsafe {
                 Bump.dealloc(zeroed, layout);
             }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn large_pages_zero_resize_and_fallback() {
+        let size = 8 * 1024 * 1024 + 117;
+        assert!(try_large_pages(size, 0).is_null());
+        let minimum = large_page_minimum();
+        if minimum == 0 {
+            return;
+        } // Unprivileged CI exercises the normal route.
+        let ptr = try_large_pages(size, minimum);
+        assert!(
+            !ptr.is_null(),
+            "privileged native test must allocate large pages"
+        );
+        assert_eq!(ptr as usize % minimum, 0);
+        let layout = Layout::from_size_align(size, 16).unwrap();
+        unsafe {
+            assert!(
+                std::slice::from_raw_parts(ptr, size)
+                    .iter()
+                    .all(|&byte| byte == 0)
+            );
+            std::ptr::write_bytes(ptr, 0xa5, size);
+            let resized = Bump.realloc(ptr, layout, SYS_BIG * 2);
+            assert!(!resized.is_null());
+            assert!(
+                std::slice::from_raw_parts(resized, SYS_BIG * 2)
+                    .iter()
+                    .all(|&byte| byte == 0xa5)
+            );
+            Bump.dealloc(resized, Layout::from_size_align(SYS_BIG * 2, 16).unwrap());
         }
     }
 

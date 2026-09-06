@@ -5,6 +5,8 @@
 //! relocations, CodeView/PDB debugging information, and MinGW-compatible
 //! import-library side outputs.
 
+pub mod names;
+
 use bald_pe_import as import;
 use bald_pe_write_types::{ExportSymbol, InputSectionId, InputSectionRef, OutputSectionId};
 

@@ -233,6 +233,37 @@ With `--stats`, Bald reports PDB collection, type merging, names, module
 writing, symbol indexes, streams, and MSF serialization as separate phases.
 This exposes the next optimization targets without changing emitted data.
 
+## Optimized Windows candidate (2026-09-06)
+
+The new candidate retains identical Chromium DLL, full PDB and import-library
+bytes while removing repeated archive-summary copies and moving name-table,
+ICF and PDB construction onto workers. Archive extraction still starts a fresh
+ordered graph for each default-library restart. Name hashes only select buckets;
+exact name/record comparisons and earliest-definition ordering remain required.
+
+PDB output now writes its MSF streams directly into a fresh file mapping on
+local fixed NTFS/ReFS volumes, with disjoint parallel page writes. Other volumes
+and platforms use buffered output. The mapping is closed before returning, and
+all paths participate in the existing rollback transaction. The executable
+output writer retains its established behavior. This removes the separate
+8 GB serialized PDB staging buffer on Chromium.
+
+On Windows, allocations of at least 8 MiB opportunistically use large pages if
+the account already has `SeLockMemoryPrivilege`. Bald enables that existing
+right only in its process token; it does not grant account rights. An unavailable
+privilege or failed allocation falls back to pageable memory, and after the
+first failed attempt no further large-page allocations are attempted in that
+process. Set `BALD_LARGE_PAGES=0` to disable this path. Both native benchmark
+reports record that environment setting. Small allocations keep the magazine
+allocator. Native tests cover large-page zero initialization, resizing into the
+ordinary allocation path, and the unavailable-large-page route.
+
+The [development series](results/windows-2026-09-06/chromium-perf-iterations.json)
+ends at 26.513 seconds, versus 44.939 seconds with only phase instrumentation.
+Every step emits the same DLL/PDB/import-library bytes. The last candidate
+passed fresh native runtime and debugger validation. These are single diagnostic
+runs; a paired comparison is required to establish a competitive speedup.
+
 ## Current implementation and remaining limits
 
 The pinned Chromium command now completes with its requested full debug output,

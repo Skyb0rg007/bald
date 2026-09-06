@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 rustc-hash.workspace = true
 

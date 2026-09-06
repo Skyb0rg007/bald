@@ -23,7 +23,7 @@ use rustc_hash::FxHashMap;
 
 pub struct RelocTargetContext<'a, 'data> {
     pub absolutes: &'a FxHashMap<&'data [u8], u64>,
-    pub definitions: &'a FxHashMap<&'data [u8], Def>,
+    pub definitions: &'a bald_pe_write_plan::names::NameMap<'data, Def>,
     pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub local_rvas: &'a [u64],

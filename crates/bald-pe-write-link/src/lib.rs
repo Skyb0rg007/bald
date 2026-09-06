@@ -15,14 +15,14 @@ use bald_pe_write_headers::{
     CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, write_headers,
 };
 use bald_pe_write_plan::{LinkOutput, PeOptions};
-use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare};
+use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare_timed};
 
 pub fn link<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<Vec<u8>> {
-    Ok(link_output(objects, imports, opts, None)?.image)
+    Ok(link_output(objects, imports, opts, None, None)?.image)
 }
 
 pub fn link_with_pdb<'a>(
@@ -30,7 +30,7 @@ pub fn link_with_pdb<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, None)
+    link_output(objects, imports, opts, None, None)
 }
 
 pub fn link_with_pdb_timed<'a>(
@@ -39,7 +39,19 @@ pub fn link_with_pdb_timed<'a>(
     opts: &PeOptions,
     timer: &mut bald_timing::Timer,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, Some(timer))
+    link_output(objects, imports, opts, Some(timer), None)
+}
+
+/// Link while writing the PDB through a caller-owned output transaction.
+/// The in-memory API remains available to library callers and unit tests.
+pub fn link_with_pdb_output_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    timer: &mut bald_timing::Timer,
+    writer: &mut bald_pe_pdb::OutputWriter<'_>,
+) -> Result<LinkOutput> {
+    link_output(objects, imports, opts, Some(timer), Some(writer))
 }
 
 fn link_output<'a>(
@@ -47,13 +59,14 @@ fn link_output<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
     mut timer: Option<&mut bald_timing::Timer>,
+    pdb_writer: Option<&mut bald_pe_pdb::OutputWriter<'_>>,
 ) -> Result<LinkOutput> {
     let mut phase = |name: &str| {
         if let Some(timer) = timer.as_deref_mut() {
             timer.phase(name);
         }
     };
-    let mut prepared = prepare(
+    let mut prepared = prepare_timed(
         objects,
         imports,
         PrepareOptions {
@@ -84,6 +97,7 @@ fn link_output<'a>(
                 pdb_path: opts.pdb_path.as_deref(),
             },
         },
+        &mut phase,
     )?;
     phase("pe-sections");
     let mut security = security::reserve(objects, &mut prepared, opts)?;
@@ -204,6 +218,7 @@ fn link_output<'a>(
         &section_numbers,
         &file,
         &mut phase,
+        pdb_writer,
     )?;
     phase("pe-pdb");
     Ok(LinkOutput {

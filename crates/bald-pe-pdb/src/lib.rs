@@ -16,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+#[cfg(test)]
 use msf::build_msf;
 #[cfg(test)]
 const BLOCK: usize = 4096;
@@ -64,6 +65,11 @@ struct ModuleStream {
     symbols_size: u32,
     c13_size: u32,
 }
+
+/// Allocate an exactly sized, zero-initialized output, run its population
+/// callback synchronously, and release/commit any mapping before returning.
+pub type OutputWriter<'a> =
+    dyn FnMut(usize, &mut dyn FnMut(&mut [u8]) -> Result<()>) -> Result<()> + 'a;
 
 /// Compatibility entry point for callers that only need an identity PDB.
 pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
@@ -127,6 +133,33 @@ pub fn build_pdb_with_options_timed(
     options: BuildOptions<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    write_pdb_with_options_timed(
+        guid,
+        machine,
+        modules,
+        image,
+        contributions,
+        options,
+        phase,
+        &mut |size, populate| {
+            output.resize(size, 0);
+            populate(&mut output)
+        },
+    )?;
+    Ok(output)
+}
+
+pub fn write_pdb_with_options_timed(
+    guid: [u8; 16],
+    machine: u16,
+    modules: &[Module<'_>],
+    image: &[u8],
+    contributions: &[Contribution],
+    options: BuildOptions<'_>,
+    phase: &mut dyn FnMut(&str),
+    writer: &mut OutputWriter<'_>,
+) -> Result<()> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
     if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
@@ -166,7 +199,7 @@ pub fn build_pdb_with_options_timed(
     let id_hash_index = hash_index
         .checked_add(1)
         .context("too many PDB module streams")?;
-    let indexes = index::build(modules, &module_streams, &sym_sizes)?;
+    let indexes = index::build(modules, &module_streams, &sym_sizes, phase)?;
     phase("pe-pdb-indexes");
     let section_headers = sections::headers(image)?;
     let section_contributions =
@@ -206,18 +239,18 @@ pub fn build_pdb_with_options_timed(
     let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
     streams[1] = info_stream(guid, &named)?;
     phase("pe-pdb-streams");
-    let output = if let Some(page_size) = options.page_size {
-        msf::build_msf_with_block_size(&streams, page_size as usize)
-    } else {
-        build_msf(&streams)
-    }?;
+    msf::write_msf(
+        &streams,
+        options.page_size.map(|size| size as usize),
+        writer,
+    )?;
     phase("pe-pdb-msf");
     drop(streams);
     phase("pe-pdb-free-streams");
     drop(merged.maps);
     drop(name_ids);
     phase("pe-pdb-free-maps");
-    Ok(output)
+    Ok(())
 }
 
 fn build_module_stream(

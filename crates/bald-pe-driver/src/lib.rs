@@ -15,7 +15,7 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::{CompactArena, par_collect_ok};
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
-use bald_pe_write_link::link_with_pdb_timed;
+use bald_pe_write_link::{link_with_pdb_output_timed, link_with_pdb_timed};
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -67,8 +67,23 @@ impl ArchiveNames {
 }
 
 struct CachedArchive<'a> {
-    index: Vec<(usize, u64)>,
     members: Vec<(u64, coff_archive::Member<'a>)>,
+}
+
+#[derive(Default)]
+struct ArchiveSymbols {
+    defined: Vec<usize>,
+    undefined: Vec<usize>,
+    weak_indices: Vec<usize>,
+}
+
+impl archive_extract::SymbolIds for ArchiveSymbols {
+    fn defined(&self) -> &[usize] {
+        &self.defined
+    }
+    fn undefined(&self) -> &[usize] {
+        &self.undefined
+    }
 }
 
 /// Input slots are append-only during default-library discovery. Cache only
@@ -77,8 +92,11 @@ struct CachedArchive<'a> {
 #[derive(Default)]
 struct ExtractionCache<'a> {
     names: ArchiveNames,
+    indexed_inputs: usize,
+    object_slots: Vec<usize>,
+    definers: rustc_hash::FxHashMap<usize, (usize, u64)>,
     archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
-    summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<archive_extract::Symbols<usize>>>,
+    summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
     objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
 }
 
@@ -86,36 +104,33 @@ fn cached_archive_symbols(
     object: &coff::CoffObject,
     key: (usize, u64),
     names: &mut ArchiveNames,
-    summaries: &mut rustc_hash::FxHashMap<
-        (usize, u64),
-        std::sync::Arc<archive_extract::Symbols<usize>>,
-    >,
-) -> std::sync::Arc<archive_extract::Symbols<usize>> {
+    summaries: &mut rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
+) -> std::sync::Arc<ArchiveSymbols> {
     summaries
         .entry(key)
         .or_insert_with(|| std::sync::Arc::new(coff_archive_symbols(object, names)))
         .clone()
 }
 
-fn coff_archive_symbols(
-    o: &coff::CoffObject,
-    names: &mut ArchiveNames,
-) -> archive_extract::Symbols<usize> {
-    let mut symbols = archive_extract::Symbols::default();
+fn coff_archive_symbols(o: &coff::CoffObject, names: &mut ArchiveNames) -> ArchiveSymbols {
+    let mut symbols = ArchiveSymbols::default();
     for (index, s) in o.symbols.iter().enumerate() {
         if s.storage_class != coff::IMAGE_SYM_CLASS_EXTERNAL {
             // A weak external is an alias record, not an ordinary definition.
             // Once its member is selected, its auxiliary target becomes a
             // reachability root (LLVM-MinGW UCRT import libraries rely on
             // this to pull the underlying short-import member).
-            if s.storage_class == coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                && let Some(fallback) = o
-                    .weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
-                    .and_then(|fallback| o.symbols.get(fallback.index()))
+            if let Some(fallback) =
+                o.weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
             {
-                symbols
-                    .undefined
-                    .push(names.intern(o.symbol_name(fallback)));
+                // Retain indices, not new name IDs: default-library restarts
+                // must preserve the original interning and alias-root order.
+                symbols.weak_indices.push(index);
+                if let Some(fallback) = o.symbols.get(fallback.index()) {
+                    symbols
+                        .undefined
+                        .push(names.intern(o.symbol_name(fallback)));
+                }
             }
             continue;
         }
@@ -164,32 +179,37 @@ fn extract_coff_inputs<'a>(
 ) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
     let ExtractionCache {
         names,
+        indexed_inputs,
+        object_slots,
+        definers: ar_index,
         archives,
         summaries: cached_summaries,
         objects: cached_objects,
     } = cache;
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
-    let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. Member vectors remain in file order, so selected offsets
     // can be found without building another hash table for every member.
-    let mut ar_index: rustc_hash::FxHashMap<usize, (usize, u64)> = Default::default();
-    for (i, d) in datas.iter().enumerate() {
-        if coff_archive::is_archive(d) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = archives.entry(i) {
-                let ar = coff_archive::Archive::parse(d)?;
-                slot.insert(CachedArchive {
-                    index: ar
-                        .index
-                        .into_iter()
-                        .map(|(name, offset)| (names.intern_owned(name), offset))
-                        .collect(),
+    // Appended default libraries cannot replace any earlier archive's first
+    // definer. Extend this immutable index once; restart only reachability.
+    let indexed: Vec<_> = datas[*indexed_inputs..]
+        .par_iter()
+        .map(|data| coff_archive::is_archive(data).then(|| coff_archive::Archive::parse(data)))
+        .collect();
+    for (offset, archive) in indexed.into_iter().enumerate() {
+        let i = *indexed_inputs + offset;
+        let d = datas[i];
+        if let Some(archive) = archive {
+            let ar = archive?;
+            for (name, off) in ar.index {
+                ar_index.entry(names.intern_owned(name)).or_insert((i, off));
+            }
+            archives.insert(
+                i,
+                CachedArchive {
                     members: ar.members,
-                });
-            }
-            for &(name, off) in &archives[&i].index {
-                ar_index.entry(name).or_insert((i, off));
-            }
+                },
+            );
         } else if coff::is_coff(d) {
             object_slots.push(i);
         } else {
@@ -199,6 +219,7 @@ fn extract_coff_inputs<'a>(
             );
         }
     }
+    *indexed_inputs = datas.len();
     phase("pe-archive-index");
 
     // Indexed parallel collection preserves command-line order, which keeps
@@ -227,7 +248,7 @@ fn extract_coff_inputs<'a>(
     // must not clone and rehash every long C++ name in the corpus.
     let mut summaries: Vec<_> = objects
         .iter()
-        .zip(&object_slots)
+        .zip(object_slots.iter())
         .map(|(object, &slot)| {
             cached_archive_symbols(object, (slot, u64::MAX), names, cached_summaries)
         })
@@ -256,10 +277,6 @@ fn extract_coff_inputs<'a>(
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     loop {
         let mut eager = archive_extract::Symbols::default();
-        for symbols in &summaries {
-            eager.defined.extend_from_slice(&symbols.defined);
-            eager.undefined.extend_from_slice(&symbols.undefined);
-        }
         // A selected short-import member defines both its public spelling and
         // the `__imp_` IAT spelling for subsequent fixpoint rounds.
         for import in &imports {
@@ -276,15 +293,25 @@ fn extract_coff_inputs<'a>(
         eager.undefined.extend(export_roots.iter().cloned());
         eager.undefined.extend(alternate_roots.iter().cloned());
 
-        let defined: rustc_hash::FxHashSet<usize> = eager.defined.into_iter().collect();
+        // Snapshot shared summaries so the loader can append newly selected
+        // members without copying millions of IDs on every fixpoint restart.
+        let initial = summaries.clone();
+        let defined = initial
+            .iter()
+            .flat_map(|symbols| symbols.defined.iter().copied())
+            .chain(eager.defined);
+        let roots = initial
+            .iter()
+            .flat_map(|symbols| symbols.undefined.iter().copied())
+            .chain(eager.undefined);
         let before = (objects.len(), imports.len());
-        archive_extract::extract(defined, eager.undefined, &ar_index, |loc, reason| {
+        archive_extract::extract_ids(names.ids.len(), defined, roots, ar_index, |loc, reason| {
             archive_claims.insert(*reason);
             if !loaded_archive_members.insert(loc) {
-                return Ok(archive_extract::Symbols {
+                return Ok(Arc::new(ArchiveSymbols {
                     defined: vec![*reason],
-                    undefined: Vec::new(),
-                });
+                    ..Default::default()
+                }));
             }
             let members = &archives[&loc.0].members;
             let member = members
@@ -307,10 +334,7 @@ fn extract_coff_inputs<'a>(
                         object
                     };
                     let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
-                    let selected = archive_extract::Symbols {
-                        defined: symbols.defined.clone(),
-                        undefined: symbols.undefined.clone(),
-                    };
+                    let selected = symbols.clone();
                     summaries.push(symbols);
                     objects.push(object);
                     Ok(selected)
@@ -322,10 +346,10 @@ fn extract_coff_inputs<'a>(
                     // when two libraries exported the same name, even though
                     // the first archive's symbol index was selected.
                     imports.push(coff_archive::parse_short_import(bytes)?);
-                    Ok(archive_extract::Symbols {
+                    Ok(Arc::new(ArchiveSymbols {
                         defined: vec![*reason],
-                        undefined: Vec::new(),
-                    })
+                        ..Default::default()
+                    }))
                 }
                 Some(coff_archive::Member::Thin(name)) => {
                     let path = paths[loc.0]
@@ -350,10 +374,7 @@ fn extract_coff_inputs<'a>(
                         object
                     };
                     let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
-                    let selected = archive_extract::Symbols {
-                        defined: symbols.defined.clone(),
-                        undefined: symbols.undefined.clone(),
-                    };
+                    let selected = symbols.clone();
                     summaries.push(symbols);
                     objects.push(object);
                     Ok(selected)
@@ -385,15 +406,8 @@ fn extract_coff_inputs<'a>(
         let mut live = archive_extract::Symbols::default();
         let mut coff_weak: rustc_hash::FxHashSet<usize> = Default::default();
         for (object, symbols) in objects.iter().zip(&summaries) {
-            live.defined.extend_from_slice(&symbols.defined);
-            live.undefined.extend_from_slice(&symbols.undefined);
-            for (index, symbol) in object.symbols.iter().enumerate() {
-                if object
-                    .weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
-                    .is_some()
-                {
-                    coff_weak.insert(names.intern(object.symbol_name(symbol)));
-                }
+            for &index in &symbols.weak_indices {
+                coff_weak.insert(names.intern(object.symbol_name(&object.symbols[index])));
             }
         }
         for import in &imports {
@@ -405,19 +419,28 @@ fn extract_coff_inputs<'a>(
         live.undefined.push(names.intern(entry.as_bytes()));
         live.undefined.extend(export_roots.iter().cloned());
         live.undefined.extend(alternate_roots.iter().cloned());
-        let live_defined: rustc_hash::FxHashSet<usize> = live.defined.into_iter().collect();
-        let unresolved: rustc_hash::FxHashSet<usize> = live
-            .undefined
-            .into_iter()
-            .filter(|name| !live_defined.contains(name))
-            .collect();
+        let mut live_state = vec![0u8; names.ids.len()];
+        for symbols in &summaries {
+            for &name in &symbols.defined {
+                live_state[name] |= 1;
+            }
+            for &name in &symbols.undefined {
+                live_state[name] |= 2;
+            }
+        }
+        for name in live.defined {
+            live_state[name] |= 1;
+        }
+        for name in live.undefined {
+            live_state[name] |= 2;
+        }
         let mut added = false;
         for (from, to) in alternate_names {
             let from = names.intern(from);
             let to = names.intern(to);
-            if unresolved.contains(&from)
+            if live_state.get(from).is_some_and(|state| state & 3 == 2)
                 && !coff_weak.contains(&from)
-                && !live_defined.contains(&to)
+                && live_state.get(to).is_none_or(|state| state & 1 == 0)
                 && alternate_roots.insert(to)
             {
                 added = true;
@@ -486,24 +509,38 @@ fn pe_library_key(path: &std::path::Path) -> String {
         .to_ascii_lowercase()
 }
 
+// Input paths and search directories are fixed for a link. Cache filesystem
+// identity across extraction restarts, while evaluating directive order afresh.
+#[derive(Default)]
+struct DefaultLibraryCache {
+    loaded: rustc_hash::FxHashSet<String>,
+    resolved: rustc_hash::FxHashMap<Vec<u8>, (std::path::PathBuf, String)>,
+}
+impl DefaultLibraryCache {
+    fn resolve(
+        &mut self,
+        name: &[u8],
+        dirs: &[std::path::PathBuf],
+    ) -> Result<&(std::path::PathBuf, String)> {
+        if !self.resolved.contains_key(name) {
+            let path = find_pe_default_library(name, dirs)?;
+            let key = pe_library_key(&path);
+            self.resolved.insert(name.to_vec(), (path, key));
+        }
+        Ok(&self.resolved[name])
+    }
+}
+
 /// Return the next new default library requested by the live objects. This is
 /// deliberately a stream evaluation rather than a set reduction: LLD/link.exe
 /// load `foo` for `/DEFAULTLIB:foo /NODEFAULTLIB:foo`, but suppress it when the
 /// two directives appear in the opposite order.
 fn next_pe_default_library(
     objects: &[ParsedCoff<'_>],
-    paths: &[std::path::PathBuf],
-    datas: &[&[u8]],
+    cache: &mut DefaultLibraryCache,
     dirs: &[std::path::PathBuf],
     suppress_all: bool,
 ) -> Result<Option<(std::path::PathBuf, String)>> {
-    debug_assert_eq!(paths.len(), datas.len());
-    let loaded: rustc_hash::FxHashSet<String> = paths
-        .iter()
-        .zip(datas)
-        .filter(|(_, data)| coff_archive::is_archive(data))
-        .map(|(path, _)| pe_library_key(path))
-        .collect();
     let mut visited_names: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
     let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
     for object in objects {
@@ -517,7 +554,7 @@ fn next_pe_default_library(
                         object.name
                     );
                 };
-                suppressed.insert(pe_library_key(&find_pe_default_library(name, dirs)?));
+                suppressed.insert(cache.resolve(name, dirs)?.1.clone());
                 continue;
             }
             if !option.eq_ignore_ascii_case(b"defaultlib") {
@@ -530,9 +567,8 @@ fn next_pe_default_library(
             if suppress_all || !visited_names.insert(folded) {
                 continue;
             }
-            let path = find_pe_default_library(name, dirs)?;
-            let key = pe_library_key(&path);
-            if suppressed.contains(&key) || loaded.contains(&key) {
+            let (path, key) = cache.resolve(name, dirs)?.clone();
+            if suppressed.contains(&key) || cache.loaded.contains(&key) {
                 continue;
             }
             if !path.exists() {
@@ -754,6 +790,12 @@ fn link_inner<'link>(
     // inputs: stage each path once and retain the same bytes for every round.
     let mut thin_datas = rustc_hash::FxHashMap::default();
     let mut extraction_cache = ExtractionCache::default();
+    let mut default_libraries = DefaultLibraryCache::default();
+    for (path, data) in paths.iter().zip(&datas) {
+        if coff_archive::is_archive(data) {
+            default_libraries.loaded.insert(pe_library_key(path));
+        }
+    }
     let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(
             &paths,
@@ -773,8 +815,7 @@ fn link_inner<'link>(
         )?;
         let Some((path, source)) = next_pe_default_library(
             &objects,
-            &paths,
-            &datas,
+            &mut default_libraries,
             lib_dirs,
             pe_args.no_default_libraries,
         )?
@@ -792,6 +833,9 @@ fn link_inner<'link>(
                 path.display()
             )
         })?;
+        if coff_archive::is_archive(data) {
+            default_libraries.loaded.insert(pe_library_key(&path));
+        }
         paths.push(path);
         datas.push(data);
     };
@@ -954,12 +998,15 @@ fn link_inner<'link>(
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
     }
-    let linked = link_with_pdb_timed(&objects, &imports, &opts, timer)?;
+    let linked = if let Some(path) = &pe_args.pdb {
+        link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut |size, populate| {
+            bald_output_io::write_pdb_artifact(path, size, output_transaction, populate)
+                .with_context(|| format!("cannot create PDB file {}", path.display()))
+        })?
+    } else {
+        link_with_pdb_timed(&objects, &imports, &opts, timer)?
+    };
     timer.phase("pe-link");
-    if let (Some(path), Some(pdb)) = (&pe_args.pdb, linked.pdb) {
-        bald_output_io::write_artifact(path, &pdb, output_transaction)
-            .with_context(|| format!("cannot create PDB file {}", path.display()))?;
-    }
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(
             path,

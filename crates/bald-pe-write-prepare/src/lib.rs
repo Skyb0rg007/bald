@@ -16,7 +16,7 @@ use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_security as plan_sections};
+use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_security_timed as plan_sections};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
@@ -111,6 +111,15 @@ pub fn prepare<'a>(
     source_imports: &[ShortImport],
     opts: PrepareOptions<'_>,
 ) -> Result<Prepared<'a>> {
+    prepare_timed(objects, source_imports, opts, &mut |_| {})
+}
+
+pub fn prepare_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    source_imports: &[ShortImport],
+    opts: PrepareOptions<'_>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<Prepared<'a>> {
     let (file_align, sect_align, arm64, mut thunk_size) =
         validate_options(objects, source_imports, opts.validation)?;
     if opts.guard_cf {
@@ -126,8 +135,11 @@ pub fn prepare<'a>(
         }),
         opts.icf,
         opts.guard_cf,
+        phase,
     )?;
+    phase("pe-section-layout");
     let symbols = symbols::plan(objects, &mut sections)?;
+    phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
         source_imports,
@@ -137,6 +149,7 @@ pub fn prepare<'a>(
         &symbols.alternate_by_source,
         &symbols.coff_weak_by_source,
     )?;
+    phase("pe-import-plan");
     let exports = exports::plan(objects, &sections.placements, opts.exports)?;
     let synthetics = synthetics::plan(
         objects,

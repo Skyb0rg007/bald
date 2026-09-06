@@ -116,6 +116,16 @@ pub fn plan_with_security<'a>(
     icf: bool,
     guard_cf: bool,
 ) -> Result<SectionPlan<'a>> {
+    plan_with_security_timed(objects, gc, icf, guard_cf, &mut |_| {})
+}
+
+pub fn plan_with_security_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+    icf: bool,
+    guard_cf: bool,
+    phase: &mut dyn FnMut(&str),
+) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
     // contribution's offset so symbol RVAs and relocation sites can be found.
     let mut outsecs: Vec<OutSec> = Vec::new();
@@ -133,15 +143,19 @@ pub fn plan_with_security<'a>(
         } else {
             objects.iter().map(comdat_info).collect::<Result<_>>()?
         };
+    phase("pe-comdat-info");
     let mut comdat_kept = select_comdats(objects, &comdat_info)?;
+    phase("pe-comdat-select");
     if let Some(options) = gc {
         gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options)?;
     }
+    phase("pe-gc");
     let folds = if icf {
-        icf::fold(objects, &comdat_info, &comdat_kept)
+        icf::fold(objects, &comdat_info, &comdat_kept, phase)
     } else {
         FxHashMap::default()
     };
+    phase("pe-icf");
     let mut contributions = Vec::new(); // (input section, output section)
 
     for (oi, o) in objects.iter().enumerate() {

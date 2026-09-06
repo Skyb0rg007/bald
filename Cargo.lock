@@ -2664,6 +2664,7 @@ name = "bald-pe-pdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-parallel-write",
  "rayon",
  "rustc-hash",
  "tempfile",
@@ -2728,6 +2729,7 @@ dependencies = [
  "bald-error",
  "bald-pe-import",
  "bald-pe-write-types",
+ "hashbrown",
  "rayon",
  "rustc-hash",
  "twox-hash",
@@ -2747,6 +2749,7 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-sections",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2770,6 +2773,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
+ "bald-parallel-write",
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "rayon",

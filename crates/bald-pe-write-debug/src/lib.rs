@@ -12,7 +12,6 @@ use bald_output_field::Field;
 use bald_pe_pdb as pdb;
 use bald_pe_write_plan::{Comdat, Def, NO_RVA, OutSec, Placement, comdat_info};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
@@ -33,7 +32,7 @@ fn relocation_field<'a, const N: usize>(
 pub fn collect_pdb_modules<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
-    defs: &FxHashMap<&[u8], Def>,
+    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
     local_rva: &[Vec<u64>],
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
@@ -60,7 +59,7 @@ pub fn collect_pdb_modules<'a>(
 fn collect_pdb_module<'a>(
     object: &'a CoffObject<'a>,
     object_index: usize,
-    defs: &FxHashMap<&[u8], Def>,
+    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
 ) -> Result<pdb::Module<'a>> {
     let object_rvas = context.local_rvas.get(object_index).with_context(|| {
@@ -216,7 +215,7 @@ fn collect_pdb_module<'a>(
 
 struct DebugRelocationContext<'a, 'data> {
     placements: &'a [Vec<Placement>],
-    definitions: &'a FxHashMap<&'data [u8], Def>,
+    definitions: &'a bald_pe_write_plan::names::NameMap<'data, Def>,
     local_rvas: &'a [Vec<u64>],
     output_sections: &'a [OutSec],
     pe_section_numbers: &'a [u16],
