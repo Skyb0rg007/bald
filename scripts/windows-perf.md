@@ -177,6 +177,12 @@ timestamp settings use RAD equivalents. These runs measure usable full-debug
 outputs with that recorded difference, not identical security behavior.
 `--rad-large-pages` is a separate arm and fails if the current login lacks
 `SeLockMemoryPrivilege`; it never silently substitutes the ordinary mode.
+Before building the candidate, it runs `test-large-pages-windows.ps1`, which
+enables the existing process privilege and allocates, reads, writes and releases
+one native large page. The report records the page size and probe hash. This
+check does not grant account rights. It checks both the return value and last
+error from `AdjustTokenPrivileges`, since that API can return success without
+assigning the requested privilege ([Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges)).
 
 With `--stats`, Bald reports PDB collection, type merging, names, module
 writing, symbol indexes, streams, and MSF serialization as separate phases.

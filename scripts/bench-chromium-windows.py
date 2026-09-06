@@ -266,6 +266,17 @@ def main() -> None:
     if git(args.repo, "status", "--porcelain"):
         raise RuntimeError("Benchmark requires a clean Windows checkout")
     revision = git(args.repo, "rev-parse", "HEAD")
+    large_page_preflight = None
+    if args.rad_large_pages:
+        # A listed privilege, or even AdjustTokenPrivileges returning true,
+        # does not establish that a native large-page allocation succeeds.
+        probe = args.repo / "scripts" / "test-large-pages-windows.ps1"
+        large_page_preflight = json.loads(subprocess.check_output(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+            text=True, timeout=60,
+        ))
+        if not large_page_preflight.get("allocation_verified"):
+            raise RuntimeError("Native large-page allocation was not verified")
 
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     directory = args.evidence / f"comparison-{stamp}"
@@ -313,9 +324,6 @@ def main() -> None:
 
     binaries = {"bald": candidate_build / "release" / "bald.exe", "rad": args.rad}
     if args.rad_large_pages:
-        privileges = subprocess.check_output(["whoami", "/priv"], text=True)
-        if "SeLockMemoryPrivilege" not in privileges:
-            raise RuntimeError("RAD large pages unavailable in this login; no fallback is allowed")
         binaries["rad-large-pages"] = args.rad
     if args.include_lld:
         binaries["lld"] = (args.build / linker.strip('"')).resolve()
@@ -349,6 +357,7 @@ def main() -> None:
         "input_inventory_count": len(set(paths)), "input_inventory_sha256": before,
         "response_sha256": sha256(response), "rad_response_sha256": sha256(adapted),
         "tools": tools, "commands": commands, "orders": orders,
+        "large_page_preflight": large_page_preflight,
         "workload": "native x64 chrome.dll, full PDB, REF+ICF, no LTO, no incremental link",
         "caveats": [
             "RAD 0.9.28-alpha omits requested CFG tables and CET metadata; Bald retains both.",
