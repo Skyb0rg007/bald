@@ -126,7 +126,11 @@ initialized by `scripts/windows-env.ps1`, using `uv run --python 3.13` and
 `--include-lld` to retain an LLD arm. It preserves the original Chromium
 outputs, requires a clean candidate checkout and a quiet host, checks the input
 inventory and linker hashes, records every command and raw sample, and hashes
-all outputs outside the timed interval. Each report is retained under
+all outputs outside the timed interval. It builds Bald with the locked dependency
+versions in a fresh directory for each experiment and verifies that the checkout
+did not change during the build. Existing release binaries and retained Cargo
+timestamps cannot substitute stale code for the reported revision.
+Each report is retained under
 `bald-results/chromium-link/comparison-<UTC>/comparison.json`. The harness runs the runtime/debug probes outside timing for each output before
 replacing it, and matches those checks to its DLL/PDB hashes. This also covers
 linkers whose output identities vary across identical replays. `--validate-report PATH` can attach

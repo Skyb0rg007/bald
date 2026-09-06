@@ -202,10 +202,24 @@ def main() -> None:
         parser.error("At least two balanced rounds are required")
     if git(args.repo, "status", "--porcelain"):
         raise RuntimeError("Benchmark requires a clean Windows checkout")
+    revision = git(args.repo, "rev-parse", "HEAD")
 
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     directory = args.evidence / f"comparison-{stamp}"
     directory.mkdir()
+    # A clean checkout does not establish which sources produced an existing
+    # target/release binary. Build into a new run-owned directory: transferred
+    # source mtimes and another branch's Cargo fingerprints cannot make this
+    # experiment silently measure a stale executable.
+    candidate_build = directory / "candidate-build"
+    build_command = ["cargo", "build", "--locked", "--release", "-p", "bald",
+                     "--target-dir", str(candidate_build)]
+    print(f"Building candidate {revision} in {candidate_build}", flush=True)
+    with (directory / "candidate-build.log").open("wb") as log:
+        subprocess.run(build_command, cwd=args.repo, stdout=log, stderr=subprocess.STDOUT,
+                       check=True, timeout=1800)
+    if git(args.repo, "rev-parse", "HEAD") != revision or git(args.repo, "status", "--porcelain"):
+        raise RuntimeError("Candidate checkout changed during the build")
     command_file = args.evidence / "chrome-link-command.txt"
     original = read_text(command_file).strip()
     linker, arguments = original.split(None, 1)
@@ -234,7 +248,7 @@ def main() -> None:
             paths.append(path)
     before = inventory(paths)
 
-    binaries = {"bald": args.repo / "target" / "release" / "bald.exe", "rad": args.rad}
+    binaries = {"bald": candidate_build / "release" / "bald.exe", "rad": args.rad}
     if args.rad_large_pages:
         privileges = subprocess.check_output(["whoami", "/priv"], text=True)
         if "SeLockMemoryPrivilege" not in privileges:
@@ -265,7 +279,7 @@ def main() -> None:
     key = f"chromium:{sha256(response)}:{args.rounds}:{','.join(binaries)}"
     orders = bench_stats.balanced_arm_orders(list(binaries), args.rounds, key)
     report = {
-        "started_utc": stamp, "revision": git(args.repo, "rev-parse", "HEAD"),
+        "started_utc": stamp, "revision": revision, "candidate_build_command": build_command,
         "chromium_revision": git(args.build, "rev-parse", "HEAD"),
         "build_args": read_text(args.build / "args.gn"),
         "cache": "warm; one untimed warmup per arm; untimed runtime/debug checks between links; no cache eviction",
