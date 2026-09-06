@@ -226,11 +226,55 @@ fn reserve_region(size: usize) -> usize {
     }
 }
 
+// Large-page allocation may succeed but take milliseconds per magazine under
+// file-cache pressure. Stop asking after a slow call; retain the allocation
+// already acquired and use ordinary pages for subsequent magazines/buffers.
+// This is shared across both routes, with no lock around the OS allocator.
+#[cfg(windows)]
+static LARGE_PAGES_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+fn allocate_large_pages(base: *const std::ffi::c_void, size: usize) -> *mut std::ffi::c_void {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NOT_ENOUGH_MEMORY, GetLastError, SetLastError},
+        System::Memory::{MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc},
+    };
+    if LARGE_PAGES_SLOW.load(Ordering::Relaxed) {
+        unsafe {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        }
+        return std::ptr::null_mut();
+    }
+    let start = std::time::Instant::now();
+    let address = unsafe {
+        VirtualAlloc(
+            base,
+            size,
+            MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
+            PAGE_READWRITE,
+        )
+    };
+    // Preserve address-collision errors across timing: the sparse arena must
+    // never commit an unrelated reservation after a failed large-page request.
+    let error = unsafe { GetLastError() };
+    // Allow 2 ms of scheduling slack plus 0.25 ms/MiB for zeroing. Healthy
+    // allocations measured far below this; cache-pressure calls repeatedly
+    // exceeded it. This is a best-effort backoff, not a hard latency bound:
+    // calls already in flight still complete.
+    if start.elapsed().as_nanos() > 2_000_000 + (size as u128 >> 20) * 250_000 {
+        LARGE_PAGES_SLOW.store(true, Ordering::Relaxed);
+    }
+    unsafe {
+        SetLastError(error);
+    }
+    address
+}
+
 #[cfg(windows)]
 #[inline]
 fn commit_chunk(base: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+        MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
     };
     static LARGE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use windows_sys::Win32::Foundation::{ERROR_INVALID_ADDRESS, GetLastError};
@@ -239,14 +283,7 @@ fn commit_chunk(base: usize) -> bool {
     if sparse && !LARGE_FAILED.load(Ordering::Relaxed) {
         let minimum = large_page_minimum();
         if minimum != 0 && CHUNK.is_multiple_of(minimum) {
-            address = unsafe {
-                VirtualAlloc(
-                    base as *const _,
-                    CHUNK,
-                    MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
-                    PAGE_READWRITE,
-                )
-            };
+            address = allocate_large_pages(base as *const _, CHUNK);
         }
         if address.is_null() {
             // A foreign mapping can occupy an unclaimed hole. Do not touch
@@ -458,9 +495,6 @@ fn large_page_minimum() -> usize {
 
 #[cfg(windows)]
 fn try_large_pages(size: usize, minimum: usize) -> *mut u8 {
-    use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
-    };
     // Match the magazine cutoff. Leaving 2–8 MiB buffers on ordinary pages
     // faults large temporary arrays page by page during parallel PE/PDB work.
     if size < SYS_BIG || minimum == 0 {
@@ -469,15 +503,7 @@ fn try_large_pages(size: usize, minimum: usize) -> *mut u8 {
     let Some(rounded) = size.checked_add(minimum - 1).map(|n| n & !(minimum - 1)) else {
         return std::ptr::null_mut();
     };
-    unsafe {
-        VirtualAlloc(
-            std::ptr::null(),
-            rounded,
-            MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
-            PAGE_READWRITE,
-        )
-        .cast()
-    }
+    allocate_large_pages(std::ptr::null(), rounded).cast()
 }
 
 /// Large Windows buffers have independent page reservations. This avoids NT
@@ -834,6 +860,52 @@ mod tests {
                 Bump.dealloc(resized, Layout::from_size_align(SYS_BIG / 2, 16).unwrap());
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn allocations_survive_large_page_backoff() {
+        const CHILD: &str = "BALD_TEST_LARGE_PAGE_BACKOFF_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::allocations_survive_large_page_backoff",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        // Isolate the irreversible process-wide backoff from other tests.
+        assert!(ready());
+        let layout = Layout::from_size_align(SYS_BIG + 117, 16).unwrap();
+        let old = unsafe { Bump.alloc_zeroed(layout) };
+        assert!(!old.is_null());
+        unsafe {
+            std::ptr::write_bytes(old, 0xa5, layout.size());
+        }
+        LARGE_PAGES_SLOW.store(true, Ordering::Relaxed);
+        assert!(allocate_large_pages(std::ptr::null(), CHUNK).is_null());
+        // Old allocations remain readable/reallocatable after new allocations
+        // switch to ordinary pages; deallocation still follows ownership.
+        let resized = unsafe { Bump.realloc(old, layout, SYS_BIG / 2) };
+        assert!(!resized.is_null());
+        assert!(
+            unsafe { std::slice::from_raw_parts(resized, SYS_BIG / 2) }
+                .iter()
+                .all(|&byte| byte == 0xa5)
+        );
+        unsafe {
+            Bump.dealloc(resized, Layout::from_size_align(SYS_BIG / 2, 16).unwrap());
+        }
+        zeroing_alignment_and_resize_across_allocation_routes();
+        medium_buffers_can_be_recycled_between_workers();
+        // Exercise ordinary-page magazine reservation and collision handling
+        // inside the already initialized sparse large-page address window.
+        sparse_arena_does_not_claim_or_overwrite_foreign_mappings();
     }
 
     #[test]
