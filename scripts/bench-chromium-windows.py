@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -79,6 +80,34 @@ def inventory(paths: list[Path]) -> str:
     return digest.hexdigest()
 
 
+@contextmanager
+def exclusive_build(build: Path):
+    """Serialize comparisons and diagnostics sharing one pinned corpus."""
+    with (build / ".bald-benchmark.lock").open("a+b") as lock:
+        lock.seek(0, 2)
+        if lock.tell() == 0:
+            lock.write(b"0")
+            lock.flush()
+        lock.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise RuntimeError("Another benchmark is using this Chromium build") from error
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 def quiet_cpu() -> list[float]:
     def times() -> tuple[int, int]:
         idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
@@ -108,7 +137,8 @@ def save(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
-def run_probes(repo: Path, evidence: Path, build: Path, arms: list[str], logs: Path, tag: str) -> dict:
+def run_probes(repo: Path, evidence: Path, build: Path, arms: list[str], logs: Path, tag: str,
+               images: Path | None = None) -> dict:
     allowed = {"bald", "rad", "rad-large-pages", "lld"}
     if not set(arms) <= allowed:
         raise ValueError("Unknown validation arm")
@@ -119,6 +149,9 @@ def run_probes(repo: Path, evidence: Path, build: Path, arms: list[str], logs: P
         build_path = str(build).replace("'", "''")
         result_path = str(evidence).replace("'", "''")
         command = f"& '{path}' -Arms {arguments} -Build '{build_path}' -Results '{result_path}'"
+        if images is not None:
+            image_path = str(images).replace("'", "''")
+            command += f" -Images '{image_path}'"
         with (logs / f"{tag}-{script}.log").open("wb") as log:
             subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
                             "-Command", command], stdout=log, stderr=subprocess.STDOUT,
@@ -199,6 +232,8 @@ def archive_final_outputs(output_json: Path) -> None:
 
 def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
     report = json.loads(read_text(output_json))
+    if report.get("kind") == "iteration":
+        raise RuntimeError("An iteration is not a competitive comparison")
     arms, samples = list(report["tools"]), report["samples"]
     if not report.get("finished_utc") or len(samples) != len(arms) * (len(report["orders"]) + 1):
         raise RuntimeError("Measurement rounds have not completed")
@@ -235,6 +270,33 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
     print("Native runtime, typed locals, source and stack validation passed for every measured artifact", flush=True)
 
 
+def capture_inputs(build: Path, evidence: Path):
+    command_file = evidence / "chrome-link-command.txt"
+    original = read_text(command_file).strip()
+    linker, arguments = original.split(None, 1)
+    response = build / "chrome.dll.rsp"
+    response_text = read_text(response)
+    paths = [response, command_file, build / "args.gn"]
+    library_dirs = []
+    for token in windows_arguments(arguments):
+        if token.lower().startswith(("/libpath:", "-libpath:")):
+            directory_path = (build / token.split(":", 1)[1]).resolve()
+            library_dirs.append(directory_path)
+            # Include default libraries and external compiler type-server PDBs.
+            paths.extend(directory_path.glob("*.lib"))
+            paths.extend(directory_path.glob("*.pdb"))
+    for token in windows_arguments(response_text):
+        if not token.startswith(("/", "-")):
+            if token.startswith("@"):
+                raise RuntimeError("Nested response files require an explicit inventory")
+            path = (build / token).resolve()
+            if not path.is_file() and Path(token).name == token and token.lower().endswith(".lib"):
+                path = next((directory / token for directory in library_dirs
+                             if (directory / token).is_file()), path)
+            paths.append(path)
+    return linker, arguments, response, response_text, paths
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(r"C:\src\bald"))
@@ -254,6 +316,11 @@ def main() -> None:
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Native Windows is required")
+    with exclusive_build(args.build):
+        run(args)
+
+
+def run(args) -> None:
     if args.validate_report:
         validate_report(args.repo, args.evidence, args.validate_report)
         archive_final_outputs(args.validate_report)
@@ -262,7 +329,7 @@ def main() -> None:
         archive_final_outputs(args.archive_report)
         return
     if args.rounds < 2:
-        parser.error("At least two balanced rounds are required")
+        raise ValueError("At least two balanced rounds are required")
     if git(args.repo, "status", "--porcelain"):
         raise RuntimeError("Benchmark requires a clean Windows checkout")
     revision = git(args.repo, "rev-parse", "HEAD")
@@ -294,32 +361,9 @@ def main() -> None:
                        check=True, timeout=1800)
     if git(args.repo, "rev-parse", "HEAD") != revision or git(args.repo, "status", "--porcelain"):
         raise RuntimeError("Candidate checkout changed during the build")
-    command_file = args.evidence / "chrome-link-command.txt"
-    original = read_text(command_file).strip()
-    linker, arguments = original.split(None, 1)
-    response = args.build / "chrome.dll.rsp"
-    response_text = read_text(response)
+    linker, arguments, response, response_text, paths = capture_inputs(args.build, args.evidence)
     adapted = directory / "rad.rsp"
-    adapted.write_text(replace_once(response_text, "/OPT:NOLLDTAILMERGE", ""),
-                       encoding="utf-8")
-    paths = [response, command_file, args.build / "args.gn"]
-    library_dirs = []
-    for token in windows_arguments(arguments):
-        if token.lower().startswith(("/libpath:", "-libpath:")):
-            directory_path = (args.build / token.split(":", 1)[1]).resolve()
-            library_dirs.append(directory_path)
-            # Include default libraries and external compiler type-server PDBs.
-            paths.extend(directory_path.glob("*.lib"))
-            paths.extend(directory_path.glob("*.pdb"))
-    for token in windows_arguments(response_text):
-        if not token.startswith(("/", "-")):
-            if token.startswith("@"):
-                raise RuntimeError("Nested response files require an explicit inventory")
-            path = (args.build / token).resolve()
-            if not path.is_file() and Path(token).name == token and token.lower().endswith(".lib"):
-                path = next((directory / token for directory in library_dirs
-                             if (directory / token).is_file()), path)
-            paths.append(path)
+    adapted.write_text(replace_once(response_text, "/OPT:NOLLDTAILMERGE", ""), encoding="utf-8")
     before = inventory(paths)
 
     binaries = {"bald": candidate_build / "release" / "bald.exe", "rad": args.rad}

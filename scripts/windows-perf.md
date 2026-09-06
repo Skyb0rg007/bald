@@ -94,16 +94,61 @@ The completed native comparison and its validation are recorded below.
 
 ## Completed Chromium comparison (2026-09-06)
 
-The [six-round report](results/windows-2026-09-06/README.md) for Bald `1fa019de`
-is complete, with native runtime and debugger validation for every measured
-DLL/PDB. Median full-link wall times are **44.927 s for Bald**, **29.921 s for
-RAD**, and **22.417 s for LLD**. Bald remains about 1.5 times slower than RAD.
-The [raw JSON](results/windows-2026-09-06/chromium-1fa019de-comparison.json)
-retains paired intervals, every sample, hashes, build metadata and validation.
-The preceding fully validated Bald median was 62.562 s; the new median is 28.19%
-lower with byte-identical outputs. RAD's missing CFG/CET output and the absence
-of a large-pages arm are explicit limits; these numbers do not establish a win
-over RAD.
+The [completed reports](results/windows-2026-09-06/README.md) include native
+runtime/debugger checks for every sample and independent final artifact archives.
+The latest six-round run (`97476df9`, unchanged linker implementation) measured
+**44.631 s Bald**, **30.003 s RAD**, and **31.142 s RAD with large pages**.
+All 21 outputs passed. A real 2 MiB allocation verified the authorized
+`SeLockMemoryPrivilege` before measurement; no reboot was needed.
+The [large-page report](results/windows-2026-09-06/chromium-97476df9-large-pages-comparison.json)
+retains every sample and paired interval, including a slow ordinary-RAD sample.
+These measurements do not establish a large-page advantage or a Bald win.
+
+The earlier [LLD-inclusive run](results/windows-2026-09-06/chromium-1fa019de-comparison.json)
+measured Bald 44.927 s, RAD 29.921 s and LLD 22.417 s. LLD was not rerun in the
+large-page experiment. Bald remains about 1.5 times slower than RAD. Its earlier
+62.562 s median improved by 28.19% with byte-identical outputs; this comparison
+of separate experiment medians is not a paired cross-revision interval.
+RAD's missing CFG/CET output remains an explicit capability difference.
+
+## Fast development iteration
+
+Use the candidate-only command in an initialized Windows shell:
+
+```powershell
+Set-Location C:\src\bald
+. .\scripts\windows-env.ps1
+uv run --python 3.13 scripts/bench-iterate-chromium-windows.py
+```
+
+It builds Bald using a persistent dependency cache, then runs one complete
+Chromium link with `--stats`. It accepts uncommitted source edits and fingerprints
+source bytes before and after building. Changed sources force recompilation of
+workspace packages and local patched dependencies, so transferred source mtimes
+cannot select a stale executable. Registry dependencies remain cached. The
+measured executable, build/link logs, source identity and phase/wall times are
+retained under `chromium-link/iteration-<UTC>`.
+
+Native headless execution and live typed-local/source/stack checks run for new
+DLL/PDB/import-library hashes. Successful checks are reused only for identical
+output hashes and validation context, including pinned link inputs, runtime
+support-file content, probe scripts, debugger binaries and Windows version.
+`--fresh-validation` bypasses reuse. Full comparisons still validate every sample.
+The first iteration populates the caches and takes longer. Native Windows
+verification measured **83 seconds after a source edit**, including recompilation
+and reused checks for identical outputs, versus about **29 minutes** for the
+full comparison. A run with cached compilation and fresh native checks took
+101 seconds. See the [workflow measurements](results/windows-2026-09-06/README.md#fast-iteration-measurements).
+
+The latest diagnostic outputs live in `out\BaldPerf\.bald-iteration` and are
+replaced by the next iteration. Original Chromium outputs and completed
+comparison archives are preserved. A per-build process lock prevents simultaneous
+comparisons and iterations. Reports explicitly identify a single diagnostic
+sample with the OS cache as-is; there is no warmup or competitive confidence
+interval. The most recent completed comparison of matching pinned inputs is
+shown as a historical reference, avoiding a RAD rerun after each edit.
+`--reference-report PATH` chooses a specific compatible completed baseline.
+Use the full comparison command below to establish performance claims.
 
 ## Native Chromium validation and comparison harness (2026-09-06)
 
@@ -233,6 +278,7 @@ cargo build --locked -p bald --release
 .\scripts\test-pdb-windows.ps1 -GcSections -Icf -OutputDirectory C:\Users\Administrator\bald-results\pdb-validation
 .\scripts\test-pdb-windows.ps1 -TypeServer -GcSections -Icf -OutputDirectory C:\Users\Administrator\bald-results\type-server-validation
 uv run --python 3.13 scripts/test-bench-chromium-windows.py
+uv run --python 3.13 scripts/test-bench-iterate-chromium-windows.py
 ```
 
 The debugger fixtures cover Clang/MSVC, optimized/unoptimized builds, source
