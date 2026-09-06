@@ -395,3 +395,7 @@ explicitly ineligible for performance claims. `scripts/test-bench-windows-apps.p
 checks input mutation detection, replay safety, output retention and result
 eligibility. Run the smaller applications for quick iteration and retain the
 separate Chromium run for large-input coverage.
+
+The first completed [three-application report](results/windows-2026-09-06/windows-applications.md)
+records all 108 validated samples: Bald wins SQLite, while RAD wins ripgrep
+and Godot. The full run took 8 minutes 36 seconds after source preparation.
