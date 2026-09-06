@@ -15,6 +15,7 @@ import ctypes
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -226,6 +227,74 @@ def verify_sample_archive(report: dict) -> None:
                 raise RuntimeError("Retained sample artifact has been replaced")
 
 
+def summarize_timings(report: dict) -> None:
+    arms = list(report["tools"])
+    key = f"chromium:{report['response_sha256']}:{len(report['orders'])}:{','.join(arms)}"
+    values = {arm: [s["elapsed_seconds"] for s in report["samples"]
+                    if s["arm"] == arm and not s["warmup"]] for arm in arms}
+    report["medians_seconds"] = {arm: statistics.median(v) for arm, v in values.items()}
+    report["statistics_seconds"] = {
+        arm: {"median": statistics.median(v), "mean": statistics.mean(v),
+              "min": min(v), "max": max(v), "stdev": statistics.stdev(v)}
+        for arm, v in values.items()}
+    report["comparisons"] = []
+    for arm in arms:
+        if arm != "bald":
+            point, low, high = bench_stats.paired_ratio(values["bald"], values[arm], key + arm)
+            report["comparisons"].append({"numerator": arm, "denominator": "bald",
+                                           "paired_ratio": point, "ci95": [low, high]})
+
+
+def finish_report(repo: Path, evidence: Path, output_json: Path) -> None:
+    """Finish housekeeping after all links were measured and validated; never relink."""
+    report = json.loads(read_text(output_json))
+    expected = [(arm, index + 1, index < 0)
+                for index, order in [(-1, list(report["tools"])), *enumerate(report["orders"])]
+                for arm in order]
+    samples = report["samples"]
+    if (len(report["orders"]) < 2 or
+            [(s["arm"], s["round"], s["warmup"]) for s in samples] != expected):
+        raise RuntimeError("All scheduled measurement rounds must finish before recovery")
+    if any("validation" not in s or not matches_validation(s, s["validation"])
+           or not math.isfinite(s["elapsed_seconds"]) or s["elapsed_seconds"] <= 0 for s in samples):
+        raise RuntimeError("Every original sample must already have matching native validation")
+    archive = report.get("artifact_archive", {})
+    if archive.get("scope") != "all_samples":
+        raise RuntimeError("Recovery requires per-sample artifact retention")
+    build = Path(samples[0]["outputs"][0]["path"]).parent
+    *_, paths = capture_inputs(build, evidence)
+    if inventory(paths) != report["input_inventory_sha256"]:
+        raise RuntimeError("Inputs changed before comparison recovery")
+    for tool in report["tools"].values():
+        if sha256(Path(tool["path"])) != tool["sha256"]:
+            raise RuntimeError("Measured linker changed before comparison recovery")
+    backup = output_json.with_name("comparison-before-archive-recovery.json")
+    recovery = report.setdefault("completion_recovery", {
+        "prior_report_sha256": sha256(output_json), "prior_report_path": str(backup),
+        "started_utc": datetime.now(UTC).isoformat(), "harness_sha256": sha256(Path(__file__)),
+        "method": "All scheduled links and native checks already completed. Finish missing archive copies and audit without rerunning or altering any timing.",
+    })
+    if not backup.exists():
+        shutil.copyfile(output_json, backup)
+    if sha256(backup) != recovery["prior_report_sha256"]:
+        raise RuntimeError("Recovery backup does not match the original report")
+    report["complete"] = False
+    archive["complete"] = False
+    save(output_json, report)
+    for sample in samples:
+        if any(not any(item["arm"] == sample["arm"] and item["source_path"] == output["path"]
+                       and item["sha256"] == output["sha256"] for item in archive["files"])
+               for output in sample["outputs"]):
+            retain_sample_outputs(report, sample, Path(report["artifact_directory"]))
+            save(output_json, report)
+    summarize_timings(report)
+    report.setdefault("finished_utc", datetime.now(UTC).isoformat())
+    save(output_json, report)
+    validate_report(repo, evidence, output_json)
+    archive_final_outputs(output_json)
+    print("Recovered the completed comparison without rerunning any links", flush=True)
+
+
 def archive_final_outputs(output_json: Path) -> None:
     """Retain independent final DLL/PDB/import-library copies for every arm.
 
@@ -366,6 +435,8 @@ def main() -> None:
                         help="Validate retained final outputs and attach hash-matched native checks")
     finalize.add_argument("--archive-report", type=Path,
                         help="Archive or resume archiving final outputs from a completed comparison")
+    finalize.add_argument("--finish-report", type=Path,
+                        help="Finish an interrupted archive only when every scheduled sample was already measured and validated")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Native Windows is required")
@@ -374,6 +445,9 @@ def main() -> None:
 
 
 def run(args) -> None:
+    if args.finish_report:
+        finish_report(args.repo, args.evidence, args.finish_report)
+        return
     if args.validate_report:
         validate_report(args.repo, args.evidence, args.validate_report)
         archive_final_outputs(args.validate_report)
@@ -519,21 +593,16 @@ def run(args) -> None:
             retain_sample_outputs(report, sample, artifact_directory)
             save(output_json, report)
             print(f"{stem}: {elapsed:.6f} s", flush=True)
+        if round_index < 0:
+            # Do not rely on deterministic outputs to make retention fit. Each
+            # future sample may differ, as RAD's PDB identities routinely do.
+            bytes_per_round = sum(output["bytes"] for sample in report["samples"]
+                                  for output in sample["outputs"])
+            if shutil.disk_usage(artifact_directory).free < args.rounds * bytes_per_round + 20 * 1024**3:
+                raise RuntimeError("Insufficient archive space for all measured rounds; warmup evidence remains retained")
     if inventory(paths) != before:
         raise RuntimeError("Inputs changed during the experiment")
-    values = {arm: [s["elapsed_seconds"] for s in report["samples"]
-                    if s["arm"] == arm and not s["warmup"]] for arm in binaries}
-    report["medians_seconds"] = {arm: statistics.median(v) for arm, v in values.items()}
-    report["statistics_seconds"] = {
-        arm: {"median": statistics.median(v), "mean": statistics.mean(v),
-              "min": min(v), "max": max(v), "stdev": statistics.stdev(v)}
-        for arm, v in values.items()}
-    for arm in binaries:
-        if arm == "bald":
-            continue
-        point, low, high = bench_stats.paired_ratio(values["bald"], values[arm], key + arm)
-        report["comparisons"].append({"numerator": arm, "denominator": "bald",
-                                       "paired_ratio": point, "ci95": [low, high]})
+    summarize_timings(report)
     report["finished_utc"] = datetime.now(UTC).isoformat()
     save(output_json, report)
     validate_report(args.repo, args.evidence, output_json)

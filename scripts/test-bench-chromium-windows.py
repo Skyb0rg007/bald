@@ -182,6 +182,84 @@ class ArtifactValidationTests(unittest.TestCase):
         self.assertFalse(saved["complete"])
         self.assertFalse(saved["artifact_archive"]["complete"])
 
+    def prepare_recovery(self):
+        self.retain_all()
+        self.input = self.root / "input.obj"
+        self.input.write_bytes(b"pinned input")
+        tool = self.root / "linker"
+        tool.write_bytes(b"pinned linker")
+        self.report.update(
+            tools={"bald": {"path": str(tool), "sha256": benchmark.sha256(tool)}},
+            artifact_directory=str(self.root / "all-artifacts"),
+            response_sha256="a" * 64,
+            input_inventory_sha256=benchmark.inventory([self.input]),
+        )
+        del self.report["finished_utc"]
+        for i, sample in enumerate(self.samples):
+            sample["elapsed_seconds"] = float(i + 1)
+        # Simulate a space guard after the last link's validation, before its
+        # PDB copy. All previous distinct outputs survive in the archive.
+        output = self.samples[-1]["outputs"][1]
+        benchmark.retained_path(self.report, "bald", output).unlink()
+        self.report["artifact_archive"]["files"] = [
+            item for item in self.report["artifact_archive"]["files"]
+            if item["sha256"] != output["sha256"]]
+
+    def recover(self):
+        benchmark.save(self.path, self.report)
+        with patch.object(benchmark, "capture_inputs", return_value=(None, None, None, None, [self.input])), \
+                patch.object(benchmark, "run_probes", side_effect=AssertionError("must not rerun validation")), \
+                patch.object(benchmark.shutil, "disk_usage") as usage:
+            usage.return_value.free = 100 * 1024**3
+            benchmark.finish_report(self.root, self.root, self.path)
+
+    def test_final_archive_failure_recovers_without_changing_any_timing(self):
+        self.prepare_recovery()
+        self.recover()
+        saved = json.loads(self.path.read_text())
+        self.assertTrue(saved["complete"])
+        self.assertTrue(saved["artifact_archive"]["complete"])
+        self.assertEqual([s["elapsed_seconds"] for s in saved["samples"]], [1.0, 2.0, 3.0])
+        self.assertEqual(saved["statistics_seconds"]["bald"]["mean"], 2.5)
+        self.assertEqual(len(saved["artifact_archive"]["files"]), 9)
+        recovery = saved["completion_recovery"]
+        backup = Path(recovery["prior_report_path"])
+        self.assertEqual(benchmark.sha256(backup), recovery["prior_report_sha256"])
+        self.assertNotIn("finished_utc", json.loads(backup.read_text()))
+
+    def test_recovery_rejects_missing_or_reordered_measurements(self):
+        for mutation in ("missing", "reordered"):
+            with self.subTest(mutation=mutation):
+                self.prepare_recovery()
+                if mutation == "missing":
+                    self.report["samples"] = self.samples[:-1]
+                else:
+                    self.report["samples"] = [self.samples[1], self.samples[0], self.samples[2]]
+                with self.assertRaisesRegex(RuntimeError, "scheduled measurement rounds"):
+                    self.recover()
+                self.report["samples"] = self.samples
+                # Restore fixture fields for the next case.
+                self.report["finished_utc"] = "unused"
+
+    def test_recovery_rejects_replaced_unarchived_output(self):
+        self.prepare_recovery()
+        Path(self.samples[-1]["outputs"][1]["path"]).write_bytes(b"another link")
+        with self.assertRaisesRegex(RuntimeError, "changed before retention"):
+            self.recover()
+        self.assertFalse(json.loads(self.path.read_text())["complete"])
+
+    def test_recovery_rejects_changed_inputs(self):
+        self.prepare_recovery()
+        self.input.write_bytes(b"new object contents")
+        with self.assertRaisesRegex(RuntimeError, "Inputs changed"):
+            self.recover()
+
+    def test_recovery_requires_original_native_validation(self):
+        self.prepare_recovery()
+        del self.samples[-1]["validation"]
+        with self.assertRaisesRegex(RuntimeError, "already have matching native validation"):
+            self.recover()
+
 
 if __name__ == "__main__":
     unittest.main()

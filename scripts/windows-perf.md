@@ -206,7 +206,9 @@ nonidentical early outputs. The final audit verifies the entire archive.
 These independent copies survive later links that reuse the build-tree output
 names. Use `--artifact-root PATH` to place a fresh run-specific archive directory
 on another volume; the default is the experiment's `artifacts` directory. A
-20 GiB reserve is required before each new copy. No compression or cache eviction
+20 GiB reserve is required before each new copy. After warmups, the harness also
+requires room for every remaining artifact to differ; it does not assume that
+deduplication will make the measured rounds fit. No compression or cache eviction
 is performed by the harness. Reports include arithmetic means, ranges and sample
 standard deviations as well as medians and paired intervals.
 `--archive-report PATH` audits a new all-sample archive or resumes final-output
@@ -215,6 +217,13 @@ and conflicting retained files. Legacy reports do not acquire all-sample
 retention retroactively.
 `--validate-report PATH` can recheck a completed archive even after the original
 build-tree outputs have changed. Archiving runs outside all link timers.
+
+If all scheduled links and their native checks finished before final archiving
+was interrupted, `--finish-report PATH` completes the missing copies and audit.
+It preserves the original report and its hash, checks the exact sample order,
+inputs and linker identities, and derives summaries from the original timings.
+It never reruns a link or substitutes validation for an earlier output. Missing
+measurements, changed inputs, or overwritten unarchived outputs are rejected.
 
 To run the full comparison from the existing pinned build:
 
