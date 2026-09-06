@@ -100,6 +100,57 @@ fn icf_refines_recursive_relocations_offsets_and_unwind_metadata() {
 }
 
 #[test]
+fn icf_pruned_singletons_keep_identity_and_outgoing_relocations() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
+    let mut source = String::new();
+    for (name, body) in [
+        ("unique_a", "movl $41, %eax\ncallq unique_b\nretq"),
+        ("unique_b", "movl $42, %eax\nretq"),
+        ("same_a", "callq unique_a\nretq"),
+        ("same_b", "callq unique_a\nretq"),
+        ("different", "callq unique_b\nretq"),
+    ] {
+        source += &format!(".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}: {body}\n");
+    }
+    let object = t.cc("singletons.s", &source);
+    for (output, names) in [
+        ("unique.exe", vec!["unique_a", "unique_b"]),
+        (
+            "mixed.exe",
+            vec!["unique_a", "unique_b", "same_a", "same_b", "different"],
+        ),
+    ] {
+        link(&t, output, &[&entry, &object], &["/OPT:REF,ICF"], &names);
+        let image = t.path(output);
+        let symbols = exports(&image);
+        assert_ne!(symbols["unique_a"], symbols["unique_b"]);
+        let call = symbols["unique_a"] + 5;
+        let bytes = read_at_rva(&image, call, 5);
+        assert_eq!(bytes[0], 0xe8);
+        let destination =
+            (call as i64 + 5 + i32::from_le_bytes(bytes[1..5].try_into().unwrap()) as i64) as u64;
+        assert_eq!(destination, symbols["unique_b"]);
+        if output == "mixed.exe" {
+            assert_eq!(symbols["same_a"], symbols["same_b"]);
+            assert_ne!(symbols["same_a"], symbols["different"]);
+            for (wrapper, target) in [("same_a", "unique_a"), ("different", "unique_b")] {
+                let call = symbols[wrapper];
+                let bytes = read_at_rva(&image, call, 5);
+                assert_eq!(bytes[0], 0xe8);
+                let destination =
+                    (call as i64 + 5 + i32::from_le_bytes(bytes[1..5].try_into().unwrap()) as i64)
+                        as u64;
+                assert_eq!(destination, symbols[target]);
+            }
+        }
+    }
+}
+
+#[test]
 fn icf_distinguishes_addends_symbol_offsets_and_associated_metadata() {
     if !available() {
         return;
