@@ -150,6 +150,8 @@ pub fn build_pdb_with_options_timed(
     Ok(output)
 }
 
+// Timing and mapped-output callbacks extend the shared PDB input API.
+#[expect(clippy::too_many_arguments)]
 pub fn write_pdb_with_options_timed(
     guid: [u8; 16],
     machine: u16,
