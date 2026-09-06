@@ -171,6 +171,17 @@ class ArtifactValidationTests(unittest.TestCase):
                 benchmark.retain_sample_outputs(self.report, self.samples[-1], self.root / "all-artifacts")
         self.assertEqual(benchmark.sha256(Path(output["path"])), output["sha256"])
 
+    def test_archive_reaudit_failure_revokes_completion(self):
+        self.retain_all()
+        self.validate()
+        benchmark.archive_final_outputs(self.path)
+        benchmark.retained_path(self.report, "bald", self.samples[0]["outputs"][0]).write_bytes(b"bad")
+        with self.assertRaisesRegex(RuntimeError, "Retained sample artifact has been replaced"):
+            benchmark.archive_final_outputs(self.path)
+        saved = json.loads(self.path.read_text())
+        self.assertFalse(saved["complete"])
+        self.assertFalse(saved["artifact_archive"]["complete"])
+
 
 if __name__ == "__main__":
     unittest.main()

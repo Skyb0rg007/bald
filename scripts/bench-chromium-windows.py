@@ -238,7 +238,11 @@ def archive_final_outputs(output_json: Path) -> None:
     if not report.get("complete") or not report.get("all_samples_match_validated_dll_pdb"):
         raise RuntimeError("Only a fully validated comparison can be archived")
     if report.get("artifact_archive", {}).get("scope") == "all_samples":
+        report["complete"] = False
+        report["artifact_archive"]["complete"] = False
+        save(output_json, report)
         verify_sample_archive(report)
+        report["complete"] = True
         report["artifact_archive"].update(complete=True, archived_utc=datetime.now(UTC).isoformat())
         save(output_json, report)
         return
