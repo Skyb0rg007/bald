@@ -66,39 +66,59 @@ fn link_output<'a>(
             timer.phase(name);
         }
     };
-    let mut prepared = prepare_timed(
-        objects,
-        imports,
-        PrepareOptions {
-            gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
-            icf: opts.icf,
-            guard_cf: opts.guard_cf,
-            delay_load: &opts.delay_load,
-            validation: bald_pe_write_plan::ValidationOptions {
-                machine: opts.machine,
-                file_alignment: opts.file_alignment,
-                section_alignment: opts.section_alignment,
-                stack_reserve: opts.stack_reserve,
-                stack_commit: opts.stack_commit,
-                heap_reserve: opts.heap_reserve,
-                heap_commit: opts.heap_commit,
-            },
-            exports: ExportOptions {
-                requests: &opts.exports,
-                all_symbols: opts.export_all_symbols,
-                dll_name: &opts.dll_name,
-            },
-            synthetics: SyntheticOptions {
-                cet_compat: opts.cet_compat,
-                guard_cf: opts.guard_cf,
-                timestamp: opts.timestamp,
-                machine: opts.machine,
-                section_alignment: opts.section_alignment,
-                pdb_path: opts.pdb_path.as_deref(),
-            },
+    let prepare_options = PrepareOptions {
+        gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
+        icf: opts.icf,
+        guard_cf: opts.guard_cf,
+        delay_load: &opts.delay_load,
+        validation: bald_pe_write_plan::ValidationOptions {
+            machine: opts.machine,
+            file_alignment: opts.file_alignment,
+            section_alignment: opts.section_alignment,
+            stack_reserve: opts.stack_reserve,
+            stack_commit: opts.stack_commit,
+            heap_reserve: opts.heap_reserve,
+            heap_commit: opts.heap_commit,
         },
-        &mut phase,
-    )?;
+        exports: ExportOptions {
+            requests: &opts.exports,
+            all_symbols: opts.export_all_symbols,
+            dll_name: &opts.dll_name,
+        },
+        synthetics: SyntheticOptions {
+            cet_compat: opts.cet_compat,
+            guard_cf: opts.guard_cf,
+            timestamp: opts.timestamp,
+            machine: opts.machine,
+            section_alignment: opts.section_alignment,
+            pdb_path: opts.pdb_path.as_deref(),
+        },
+    };
+    // Type graphs need no output addresses. Overlap their merge with COMDAT,
+    // GC and layout planning for substantial PDB links, joining before either
+    // result is consumed. Error selection still prefers section planning.
+    let type_sources = if opts.pdb_path.is_some() && rayon::current_num_threads() > 1 {
+        metadata::type_sources(objects)?
+    } else {
+        Vec::new()
+    };
+    let parallel_types = type_sources
+        .iter()
+        .map(|source| source.types.len())
+        .fold(0usize, usize::saturating_add)
+        >= 32 * 1024 * 1024;
+    let (mut prepared, prepared_types) = if parallel_types {
+        let (types, sections) = rayon::join(
+            || bald_pe_pdb::prepare_types(&type_sources, opts.type_server_dir.as_deref()),
+            || prepare_timed(objects, imports, prepare_options, &mut phase),
+        );
+        (sections?, Some(types?))
+    } else {
+        (
+            prepare_timed(objects, imports, prepare_options, &mut phase)?,
+            None,
+        )
+    };
     phase("pe-sections");
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     phase("pe-security-reserve");
@@ -223,6 +243,7 @@ fn link_output<'a>(
         &file,
         &mut phase,
         pdb_writer,
+        prepared_types,
     )?;
     phase("pe-pdb");
     Ok(LinkOutput {

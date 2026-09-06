@@ -60,6 +60,33 @@ pub struct Module<'a> {
     pub sources: Vec<String>,
 }
 
+/// Immutable type input, in the same order as the eventual PDB modules.
+#[derive(Clone, Copy)]
+pub struct TypeSource<'a> {
+    pub name: &'a str,
+    pub types: &'a [u8],
+}
+
+/// Type merging depends on input types and names, not output section addresses.
+/// Retain the borrowed inputs so a later writer cannot accidentally apply these
+/// maps to different modules or different CodeView storage.
+pub struct PreparedTypes<'a> {
+    sources: Vec<TypeSource<'a>>,
+    type_server_dir: Option<std::path::PathBuf>,
+    merged: types::Merged,
+}
+
+pub fn prepare_types<'a>(
+    sources: &[TypeSource<'a>],
+    type_server_dir: Option<&std::path::Path>,
+) -> Result<PreparedTypes<'a>> {
+    Ok(PreparedTypes {
+        merged: types::merge_sources_timed(sources, type_server_dir, &mut |_| {})?,
+        sources: sources.to_vec(),
+        type_server_dir: type_server_dir.map(std::path::Path::to_owned),
+    })
+}
+
 struct ModuleStream {
     bytes: Vec<u8>,
     symbols_size: u32,
@@ -162,12 +189,56 @@ pub fn write_pdb_with_options_timed(
     phase: &mut dyn FnMut(&str),
     writer: &mut OutputWriter<'_>,
 ) -> Result<()> {
+    write_pdb_with_prepared_types_timed(
+        guid,
+        machine,
+        modules,
+        image,
+        contributions,
+        options,
+        None,
+        phase,
+        writer,
+    )
+}
+
+/// Write with optional types prepared from exactly these immutable modules.
+#[expect(clippy::too_many_arguments)]
+pub fn write_pdb_with_prepared_types_timed(
+    guid: [u8; 16],
+    machine: u16,
+    modules: &[Module<'_>],
+    image: &[u8],
+    contributions: &[Contribution],
+    options: BuildOptions<'_>,
+    prepared: Option<PreparedTypes<'_>>,
+    phase: &mut dyn FnMut(&str),
+    writer: &mut OutputWriter<'_>,
+) -> Result<()> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
     if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
-    let merged = types::merge_timed(modules, options.type_server_dir, phase)?;
+    let merged = if let Some(prepared) = prepared {
+        anyhow::ensure!(
+            prepared.type_server_dir.as_deref() == options.type_server_dir
+                && prepared.sources.len() == modules.len()
+                && prepared
+                    .sources
+                    .iter()
+                    .zip(modules)
+                    .all(|(source, module)| {
+                        source.name == module.name
+                            && source.types.len() == module.types.len()
+                            && std::ptr::eq(source.types.as_ptr(), module.types.as_ptr())
+                    }),
+            "prepared PDB types do not match the module inputs"
+        );
+        prepared.merged
+    } else {
+        types::merge_timed(modules, options.type_server_dir, phase)?
+    };
     phase("pe-pdb-types");
     let extra_names: Vec<String> = options
         .injected_sources
@@ -629,6 +700,76 @@ fn put32(out: &mut [u8], at: usize, value: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_types_preserve_pdb_bytes_and_reject_different_inputs() {
+        // Two modules share a pointer type, exercising the per-module index maps.
+        let types = [4, 0, 0, 0, 10, 0, 2, 16, 0x74, 0, 0, 0, 12, 0, 1, 0];
+        let mut modules: Vec<_> = ["first.obj", "second.obj"]
+            .into_iter()
+            .map(|name| Module {
+                name: name.to_owned(),
+                symbols: vec![],
+                types: &types,
+                codeview_symbols: vec![vec![10, 0, 8, 17, 0, 16, 0, 0, b'T', 0, 0, 0]],
+                symbol_names: vec![],
+                inlinee_indices: vec![],
+                c13: vec![],
+                checksum_names: vec![],
+                sources: vec![],
+            })
+            .collect();
+        let sources = [
+            TypeSource {
+                name: "first.obj",
+                types: &types,
+            },
+            TypeSource {
+                name: "second.obj",
+                types: &types,
+            },
+        ];
+        let write = |modules: &[Module<'_>], options: BuildOptions<'_>| {
+            let mut bytes = Vec::new();
+            write_pdb_with_prepared_types_timed(
+                [0x5a; 16],
+                0x8664,
+                modules,
+                &[],
+                &[],
+                options,
+                Some(prepare_types(&sources, None)?),
+                &mut |_| {},
+                &mut |size, populate| {
+                    bytes.resize(size, 0);
+                    populate(&mut bytes)
+                },
+            )?;
+            Ok::<_, anyhow::Error>(bytes)
+        };
+        assert_eq!(
+            write(&modules, BuildOptions::default()).unwrap(),
+            build_pdb([0x5a; 16], 0x8664, &modules).unwrap(),
+        );
+        assert!(write(&modules[..1], BuildOptions::default()).is_err());
+        modules.swap(0, 1);
+        assert!(write(&modules, BuildOptions::default()).is_err());
+        modules.swap(0, 1);
+        let other_storage = types.to_vec();
+        modules[0].types = &other_storage;
+        assert!(write(&modules, BuildOptions::default()).is_err());
+        modules[0].types = &types;
+        assert!(
+            write(
+                &modules,
+                BuildOptions {
+                    type_server_dir: Some(std::path::Path::new("different")),
+                    ..BuildOptions::default()
+                }
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn source_file_table_supports_more_than_u16_total_references() {
