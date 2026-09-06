@@ -13,7 +13,7 @@
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
 //!   up to 2 MiB on Windows and 128 KiB elsewhere. Small classes use
 //!   per-thread intrusive LIFO free lists. On Windows, classes from
-//!   128 KiB upward share mutex-protected lists so worker-built buffers
+//!   32 KiB upward share mutex-protected lists so worker-built buffers
 //!   freed by a collector can be reused by other workers.
 //! - On an empty list, blocks are carved from a thread-local 2 MiB chunk
 //!   (bump pointer), itself carved from one process-wide `MAP_NORESERVE`
@@ -123,7 +123,7 @@ fn reserve_region(size: usize) -> usize {
 // collector. Share their free lists so the next worker phase can reuse them
 // instead of stranding all recycled memory on the coordinator thread.
 #[cfg(windows)]
-const SHARED_FIRST: usize = STEP_CLASSES + 6;
+const SHARED_FIRST: usize = STEP_CLASSES + 4;
 #[cfg(windows)]
 static SHARED_FREE: [std::sync::Mutex<usize>; NCLASS - SHARED_FIRST] =
     [const { std::sync::Mutex::new(0) }; NCLASS - SHARED_FIRST];
@@ -598,7 +598,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn medium_buffers_can_be_recycled_between_workers() {
-        for size in [128 * 1024, 256 * 1024, 512 * 1024, 1024 * 1024, SYS_BIG - 1] {
+        for size in [
+            32 * 1024,
+            32 * 1024 + 1,
+            64 * 1024,
+            128 * 1024,
+            256 * 1024,
+            512 * 1024,
+            1024 * 1024,
+            SYS_BIG - 1,
+        ] {
             let layout = Layout::from_size_align(size, 16).unwrap();
             let address = std::thread::spawn(move || unsafe {
                 let ptr = Bump.alloc(layout);

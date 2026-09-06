@@ -966,7 +966,7 @@ pub fn select_comdats(
     info: &[Vec<Option<Comdat>>],
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
-        .iter()
+        .par_iter()
         .map(|roles| {
             roles
                 .iter()
@@ -1018,91 +1018,87 @@ pub fn select_comdats(
     for winner in winners.values() {
         kept[winner.input.object().index()][winner.input.section().index()] = true;
     }
-    for (object, input) in objects.iter().enumerate() {
-        for (section, _) in input.sections.iter().enumerate() {
-            if is_droppable(input, section) {
-                kept[object][section] = false;
-            }
+    // Associations never cross object boundaries. Resolve each object's
+    // dropped sections and association chains independently, retaining input
+    // order when selecting an error.
+    let resolved: Vec<Result<()>> = kept
+        .par_iter_mut()
+        .zip(objects.par_iter())
+        .zip(info.par_iter())
+        .map(|((kept, object), roles)| resolve_comdat_associations(object, roles, kept))
+        .collect();
+    for result in resolved {
+        result?;
+    }
+    Ok(kept)
+}
+
+fn resolve_comdat_associations(
+    object: &CoffObject<'_>,
+    roles: &[Option<Comdat<'_>>],
+    kept: &mut [bool],
+) -> Result<()> {
+    for (section, keep) in kept.iter_mut().enumerate() {
+        if is_droppable(object, section) {
+            *keep = false;
         }
     }
-
     // 0 = unvisited, 1 = visiting, 2 = resolved. A recursive walk both
     // supports association chains and diagnoses the cycles forbidden by COFF.
-    fn resolve_association(
-        input: InputSectionRef,
-        objects: &[CoffObject],
-        info: &[Vec<Option<Comdat>>],
-        kept: &mut [Vec<bool>],
-        state: &mut [Vec<u8>],
+    fn resolve(
+        section: usize,
+        object: &CoffObject<'_>,
+        roles: &[Option<Comdat<'_>>],
+        kept: &mut [bool],
+        state: &mut [u8],
     ) -> Result<bool> {
-        let object_id = input.object();
-        let object = input.object().index();
-        let section = input.section().index();
-        if state[object][section] == 2 {
-            return Ok(kept[object][section]);
+        if state[section] == 2 {
+            return Ok(kept[section]);
         }
-        if state[object][section] == 1 {
+        if state[section] == 1 {
             bail!(
                 "{}: associative COMDAT cycle reaches section {}",
-                objects[object].name,
+                object.name,
                 section + 1
             );
         }
-        state[object][section] = 1;
-        if let Some(Comdat::Associative { parent }) = info[object][section] {
-            if info[object][parent.index()].is_none() {
-                bail!(
-                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
-                    objects[object].name,
-                    section + 1,
-                    parent.index() + 1
-                );
-            }
-            kept[object][section] = resolve_association(
-                InputSectionRef::new(object_id, parent),
-                objects,
-                info,
-                kept,
-                state,
-            )?;
-        }
-        state[object][section] = 2;
-        Ok(kept[object][section])
-    }
-
-    let mut chain_state: Option<Vec<Vec<u8>>> = None;
-    for object in 0..objects.len() {
-        for section in 0..info[object].len() {
-            let Some(Comdat::Associative { parent }) = info[object][section] else {
-                continue;
-            };
+        state[section] = 1;
+        if let Some(Comdat::Associative { parent }) = roles[section] {
             let parent = parent.index();
-            let Some(parent_role) = info[object].get(parent).copied().flatten() else {
+            if roles[parent].is_none() {
                 bail!(
                     "{}: associative COMDAT section {} targets non-COMDAT section {}",
-                    objects[object].name,
+                    object.name,
                     section + 1,
                     parent + 1
                 );
-            };
-            if !matches!(parent_role, Comdat::Associative { .. }) {
-                // Function-level unwind/debug fragments overwhelmingly point
-                // straight at a leader. Copy that already-final result here;
-                // reserve the graph walk and its cycle state for actual
-                // association chains.
-                kept[object][section] = kept[object][parent];
-                continue;
             }
-            let state = chain_state
-                .get_or_insert_with(|| info.iter().map(|roles| vec![0; roles.len()]).collect());
-            resolve_association(
-                InputSectionRef::from_indices_unchecked(object, section),
-                objects,
-                info,
-                &mut kept,
-                state,
-            )?;
+            kept[section] = resolve(parent, object, roles, kept, state)?;
         }
+        state[section] = 2;
+        Ok(kept[section])
     }
-    Ok(kept)
+
+    let mut chain_state: Option<Vec<u8>> = None;
+    for section in 0..roles.len() {
+        let Some(Comdat::Associative { parent }) = roles[section] else {
+            continue;
+        };
+        let parent = parent.index();
+        let Some(parent_role) = roles.get(parent).copied().flatten() else {
+            bail!(
+                "{}: associative COMDAT section {} targets non-COMDAT section {}",
+                object.name,
+                section + 1,
+                parent + 1
+            );
+        };
+        if !matches!(parent_role, Comdat::Associative { .. }) {
+            kept[section] = kept[parent];
+            continue;
+        }
+        let state = chain_state.get_or_insert_with(|| vec![0; roles.len()]);
+        resolve(section, object, roles, kept, state)?;
+    }
+    Ok(())
 }

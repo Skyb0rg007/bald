@@ -585,7 +585,9 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         let rc = t.path(&format!("{name}.rc"));
         std::fs::write(
             &rc,
-            format!("LANGUAGE 9,1\n{id} RCDATA {{ {value}, 2, 3 }}\n"),
+            format!(
+                "LANGUAGE 9,1\n{id} RCDATA {{ {value}, 2, 3 }}\n{name}_icon RCDATA {{ 7, 8, 9 }}\n"
+            ),
         )
         .unwrap();
         run(Command::new("llvm-rc")
@@ -633,7 +635,13 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
     let dump = run(Command::new("llvm-readobj")
         .arg("--coff-resources")
         .arg(&output));
-    for text in ["(ID 101)", "(ID 102)", "MANIFEST"] {
+    for text in [
+        "(ID 101)",
+        "(ID 102)",
+        "MANIFEST",
+        "FIRST_ICON",
+        "SECOND_ICON",
+    ] {
         assert!(dump.contains(text), "{dump}");
     }
     let (_, resource) = pe_section(&output, b".rsrc");
