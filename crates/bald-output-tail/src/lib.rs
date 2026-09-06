@@ -55,6 +55,7 @@ pub struct TailMode {
     pub tail_chunk: usize,
     pub streaming_write: bool,
     pub giant_write: bool,
+    pub prepared_covers_output: bool,
 }
 
 pub struct TailRequest<'a, 'link> {
@@ -179,6 +180,7 @@ pub fn write_tail(
                 tail_chunk,
                 streaming_write,
                 giant_write,
+                prepared_covers_output,
             },
     } = request;
     #[cfg(not(target_os = "linux"))]
@@ -280,6 +282,16 @@ pub fn write_tail(
             symbol_index: usize,
             string_offset: usize,
         }
+        // Many small local chunks can cause Rayon to group the following
+        // large global chunks into one leaf. Keep large string-table batches
+        // independently stealable so their copying can use idle workers.
+        // On unprepared mappings content copying is still the bottleneck;
+        // finer symbol scheduling can compete with it without saving time.
+        let max_units = if prepared_covers_output && str_region.len() >= 1 << 20 {
+            1
+        } else {
+            usize::MAX
+        };
         let view = (
             bald_parallel_write::SharedMut::new(sym_region),
             bald_parallel_write::SharedMut::new(str_region),
@@ -312,9 +324,8 @@ pub fn write_tail(
                 .checked_add(global_meta[i])
                 .context("string offset overflows usize")?;
         }
-        units
-            .par_iter()
-            .try_for_each(|unit| -> Result<(), Elf32RangeError> {
+        units.par_iter().with_max_len(max_units).try_for_each(
+            |unit| -> Result<(), Elf32RangeError> {
                 let symp = view.0.as_mut_ptr();
                 let strp = view.1.as_mut_ptr();
                 let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
@@ -361,7 +372,8 @@ pub fn write_tail(
                     si += 1;
                 }
                 Ok(())
-            })?;
+            },
+        )?;
     }
     // -z nosectionheader: the file ends with the last section. No
     // header table, and none of the name and symbol tables that only

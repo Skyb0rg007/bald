@@ -445,6 +445,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     tail_chunk,
                     streaming_write: mode.streaming_write,
                     giant_write: mode.giant_write,
+                    prepared_covers_output: mode.prepared_covers_output,
                 },
             },
             tail,
