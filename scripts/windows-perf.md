@@ -96,12 +96,14 @@ The completed native comparison and its validation are recorded below.
 
 The [completed reports](results/windows-2026-09-06/README.md) include native
 runtime/debugger checks for every sample and independent final artifact archives.
-The six-round run of `1ed48ad1` measured **28.038 s Bald**, **29.933 s RAD**, and
-**31.144 s RAD with large pages**. Both paired confidence intervals favor Bald;
-its median link time is 6.33% and 9.97% lower, respectively. All 21 outputs passed,
-and all nine final artifacts were archived. This is a first, modest lead on the
-pinned Chromium workload. The [raw report](results/windows-2026-09-06/chromium-1ed48ad1-comparison.json)
-retains every sample, command, hash, interval and allocation preflight.
+The six-round run of `ac43e7a0` measured **25.746 s Bald**,
+**29.982 s RAD**, and **31.029 s RAD with large pages**.
+Both paired confidence intervals favor Bald; its median link time is
+14.13% and 17.02% lower, respectively.
+All 21 outputs passed, and all nine final artifacts were archived. This is a
+measured lead on the pinned Chromium workload. The
+[raw report](results/windows-2026-09-06/chromium-ac43e7a0-comparison.json) retains every sample,
+command, hash, interval and allocation preflight.
 
 The prior Bald median was 44.631 s. The earlier
 [LLD-inclusive run](results/windows-2026-09-06/chromium-1fa019de-comparison.json)
