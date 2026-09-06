@@ -101,8 +101,10 @@ fn link_output<'a>(
     )?;
     phase("pe-sections");
     let mut security = security::reserve(objects, &mut prepared, opts)?;
+    phase("pe-security-reserve");
     let image_layout = layout::place_sections(&mut prepared)?;
     let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
+    phase("pe-symbol-resolve");
     let import_addresses = symbols::import_addresses(&prepared);
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");

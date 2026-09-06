@@ -96,20 +96,18 @@ The completed native comparison and its validation are recorded below.
 
 The [completed reports](results/windows-2026-09-06/README.md) include native
 runtime/debugger checks for every sample and independent final artifact archives.
-The latest six-round run (`97476df9`, unchanged linker implementation) measured
-**44.631 s Bald**, **30.003 s RAD**, and **31.142 s RAD with large pages**.
-All 21 outputs passed. A real 2 MiB allocation verified the authorized
-`SeLockMemoryPrivilege` before measurement; no reboot was needed.
-The [large-page report](results/windows-2026-09-06/chromium-97476df9-large-pages-comparison.json)
-retains every sample and paired interval, including a slow ordinary-RAD sample.
-These measurements do not establish a large-page advantage or a Bald win.
+The six-round run of `1ed48ad1` measured **28.038 s Bald**, **29.933 s RAD**, and
+**31.144 s RAD with large pages**. Both paired confidence intervals favor Bald;
+its median link time is 6.33% and 9.97% lower, respectively. All 21 outputs passed,
+and all nine final artifacts were archived. This is a first, modest lead on the
+pinned Chromium workload. The [raw report](results/windows-2026-09-06/chromium-1ed48ad1-comparison.json)
+retains every sample, command, hash, interval and allocation preflight.
 
-The earlier [LLD-inclusive run](results/windows-2026-09-06/chromium-1fa019de-comparison.json)
-measured Bald 44.927 s, RAD 29.921 s and LLD 22.417 s. LLD was not rerun in the
-large-page experiment. Bald remains about 1.5 times slower than RAD. Its earlier
-62.562 s median improved by 28.19% with byte-identical outputs; this comparison
-of separate experiment medians is not a paired cross-revision interval.
-RAD's missing CFG/CET output remains an explicit capability difference.
+The prior Bald median was 44.631 s. The earlier
+[LLD-inclusive run](results/windows-2026-09-06/chromium-1fa019de-comparison.json)
+measured LLD at 22.417 s; LLD was not rerun in this experiment. RAD's missing
+requested CFG/CET output remains an explicit capability difference. Bald's
+DLL/PDB/import-library hashes are unchanged from the earlier comparisons.
 
 ## Fast development iteration
 
@@ -244,9 +242,17 @@ exact name/record comparisons and earliest-definition ordering remain required.
 PDB output now writes its MSF streams directly into a fresh file mapping on
 local fixed NTFS/ReFS volumes, with disjoint parallel page writes. Other volumes
 and platforms use buffered output. The mapping is closed before returning, and
-all paths participate in the existing rollback transaction. The executable
-output writer retains its established behavior. This removes the separate
-8 GB serialized PDB staging buffer on Chromium.
+all paths participate in the existing rollback transaction. This removes the
+separate 8 GB serialized PDB staging buffer on Chromium.
+
+Large DLL/image outputs use disjoint mapped copies on local NTFS/ReFS volumes
+when the Windows kernel is at least 10.0.17763. Older Windows versions and
+uncertain filesystems retain the buffered writer. Existing-output reuse,
+hardlink isolation and rollback follow the same transaction protocol. Native
+regressions cover complete byte replacement, truncation and hardlink rollback.
+CFG metadata and PDB type/constant record hashes are scanned on workers and
+merged in input order, with exact record comparisons on hash collisions. xxHash enables
+its portable runtime SIMD dispatch; unsupported CPUs retain its scalar fallback.
 
 On Windows, allocations of at least 8 MiB opportunistically use large pages if
 the account already has `SeLockMemoryPrivilege`. Bald enables that existing

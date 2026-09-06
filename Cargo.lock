@@ -2459,6 +2459,7 @@ dependencies = [
  "bald-parallel-write",
  "libc",
  "memmap2",
+ "rayon",
  "windows-sys",
 ]
 
@@ -2665,6 +2666,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-parallel-write",
+ "hashbrown",
  "rayon",
  "rustc-hash",
  "tempfile",

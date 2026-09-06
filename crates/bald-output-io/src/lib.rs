@@ -289,11 +289,12 @@ pub enum OutputMode {
 /// Write a fully assembled output through the same ownership protocol as the
 /// mmap writer.
 ///
-/// This intentionally remains one serial `write_all`. Mach-O measurements on
+/// Modern Windows copies large local outputs through a mapping in parallel.
+/// Other hosts retain one serial `write_all`. Mach-O measurements on
 /// a 60 MB image found parallel `pwrite` 12.9% slower and parallel buffer
 /// assembly 8.9% slower. A writable output mmap was byte-correct but macOS
 /// refused to execute the signed vnode. Keep the single-allocation, single-
-/// write path unless new measurements justify changing it.
+/// write path on those hosts.
 pub fn write_file(
     path: &Path,
     bytes: &[u8],
@@ -301,6 +302,22 @@ pub fn write_file(
     mode: OutputMode,
 ) -> Result<()> {
     let (mut file, _) = open_output_mode(path, transaction, mode, true)?;
+    #[cfg(windows)]
+    if bytes.len() >= 64 * 1024 * 1024
+        && windows_image_mapping_supported()
+        && windows_local_mapping(path, &file)
+    {
+        use rayon::prelude::*;
+        file.set_len(bytes.len() as u64)?;
+        // SAFETY: a transaction-owned output file, sized before mapping, with
+        // no concurrent writers. Rayon splits the mapping into disjoint ranges.
+        let mut map = unsafe { MmapMut::map_mut(&file) }?;
+        map.par_chunks_mut(1024 * 1024)
+            .zip(bytes.par_chunks(1024 * 1024))
+            .for_each(|(output, input)| output.copy_from_slice(input));
+        drop(map);
+        return Ok(());
+    }
     file.set_len(0)
         .with_context(|| format!("cannot truncate output file {}", path.display()))?;
     file.write_all(bytes)
@@ -357,9 +374,32 @@ pub fn write_pdb_artifact(
         .with_context(|| format!("cannot write PDB {}", path.display()))
 }
 
-/// Restrict mapped side outputs to local NTFS/ReFS volumes. Keep WriteFile for
+// Windows before 10.0.17763 needs an executable-specific flush workaround
+// after unmapping (see LLVM Windows/Path.inc). Retain WriteFile on those hosts
+// and on version-query failure. RtlGetVersion avoids application-manifest lies.
+#[cfg(windows)]
+fn windows_image_mapping_supported() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        use windows_sys::{
+            Wdk::System::SystemServices::RtlGetVersion,
+            Win32::System::SystemInformation::OSVERSIONINFOW,
+        };
+        let mut version = OSVERSIONINFOW::default();
+        version.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        // SAFETY: the writable version structure has the required size field.
+        (unsafe { RtlGetVersion(&mut version) == 0 })
+            && (
+                version.dwMajorVersion,
+                version.dwMinorVersion,
+                version.dwBuildNumber,
+            ) >= (10, 0, 17763)
+    })
+}
+
+/// Restrict mapped outputs to local NTFS/ReFS volumes. Keep WriteFile for
 /// network/shared-folder drivers, where mapping/rename coherence can differ.
-/// Only MSF files use this route: executable output retains its existing writer.
+/// Executable mappings additionally require the fixed Windows kernel version.
 /// LLVM documents the older Windows executable-only flush workaround here:
 /// https://github.com/llvm/llvm-project/blob/main/llvm/lib/Support/Windows/Path.inc
 #[cfg(windows)]
@@ -809,7 +849,7 @@ mod windows_artifact_tests {
     use super::*;
 
     #[test]
-    fn mapped_pdb_is_readable_after_return_and_rollback_preserves_hardlink_peer() {
+    fn mapped_artifacts_are_readable_and_rollback_preserves_hardlink_peer() {
         let nonce = std::time::SystemTime::UNIX_EPOCH
             .elapsed()
             .unwrap()
@@ -842,6 +882,12 @@ mod windows_artifact_tests {
         transaction.rollback().unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
         let transaction = OutputTransaction::default();
+        write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), bytes);
+        assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
+        let transaction = OutputTransaction::default();
         assert!(
             write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {
                 out[..magic.len()].copy_from_slice(magic);
@@ -852,6 +898,18 @@ mod windows_artifact_tests {
         transaction.rollback().unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), b"previous pdb");
         assert_eq!(std::fs::read(&peer).unwrap(), b"previous pdb");
+        // Reusing a single-link output must replace every byte and truncate
+        // stale tails, including when both versions take the mapped path.
+        std::fs::remove_file(&output).unwrap();
+        let transaction = OutputTransaction::default();
+        write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
+        transaction.commit();
+        bytes.truncate(bytes.len() - 113);
+        bytes.fill(0xa7);
+        let transaction = OutputTransaction::default();
+        write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
+        transaction.commit();
+        assert_eq!(std::fs::read(&output).unwrap(), bytes);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
