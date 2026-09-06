@@ -461,8 +461,9 @@ fn try_large_pages(size: usize, minimum: usize) -> *mut u8 {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
     };
-    // Limit rounding overhead and privilege probing to large working buffers.
-    if size < 8 * 1024 * 1024 || minimum == 0 {
+    // Match the magazine cutoff. Leaving 2–8 MiB buffers on ordinary pages
+    // faults large temporary arrays page by page during parallel PE/PDB work.
+    if size < SYS_BIG || minimum == 0 {
         return std::ptr::null_mut();
     }
     let Some(rounded) = size.checked_add(minimum - 1).map(|n| n & !(minimum - 1)) else {
@@ -493,7 +494,7 @@ unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
         };
         static LARGE_PAGES_FAILED: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
-        if layout.size() >= 8 * 1024 * 1024 && !LARGE_PAGES_FAILED.load(Ordering::Relaxed) {
+        if !LARGE_PAGES_FAILED.load(Ordering::Relaxed) {
             let minimum = large_page_minimum();
             let large = try_large_pages(layout.size(), minimum);
             if !large.is_null() {
@@ -799,34 +800,39 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn large_pages_zero_resize_and_fallback() {
-        let size = 8 * 1024 * 1024 + 117;
-        assert!(try_large_pages(size, 0).is_null());
+        assert!(try_large_pages(SYS_BIG, 0).is_null());
+        assert!(try_large_pages(SYS_BIG - 1, CHUNK).is_null());
+        assert!(try_large_pages(usize::MAX, CHUNK).is_null());
         let minimum = large_page_minimum();
         if minimum == 0 {
             return;
         } // Unprivileged CI exercises the normal route.
-        let ptr = try_large_pages(size, minimum);
-        assert!(
-            !ptr.is_null(),
-            "privileged native test must allocate large pages"
-        );
-        assert_eq!(ptr as usize % minimum, 0);
-        let layout = Layout::from_size_align(size, 16).unwrap();
-        unsafe {
+        for size in [SYS_BIG, SYS_BIG + 117, SYS_BIG * 2, SYS_BIG * 4 + 117] {
+            let ptr = try_large_pages(size, minimum);
             assert!(
-                std::slice::from_raw_parts(ptr, size)
-                    .iter()
-                    .all(|&byte| byte == 0)
+                !ptr.is_null(),
+                "privileged native test must allocate large pages"
             );
-            std::ptr::write_bytes(ptr, 0xa5, size);
-            let resized = Bump.realloc(ptr, layout, SYS_BIG * 2);
-            assert!(!resized.is_null());
-            assert!(
-                std::slice::from_raw_parts(resized, SYS_BIG * 2)
-                    .iter()
-                    .all(|&byte| byte == 0xa5)
-            );
-            Bump.dealloc(resized, Layout::from_size_align(SYS_BIG * 2, 16).unwrap());
+            assert_eq!(ptr as usize % minimum, 0);
+            let layout = Layout::from_size_align(size, 16).unwrap();
+            unsafe {
+                assert!(
+                    std::slice::from_raw_parts(ptr, size)
+                        .iter()
+                        .all(|&byte| byte == 0)
+                );
+                std::ptr::write_bytes(ptr, 0xa5, size);
+                // Cross back into a magazine, checking both the rounded virtual
+                // allocation's contents and layout-based release on this route.
+                let resized = Bump.realloc(ptr, layout, SYS_BIG / 2);
+                assert!(!resized.is_null());
+                assert!(
+                    std::slice::from_raw_parts(resized, SYS_BIG / 2)
+                        .iter()
+                        .all(|&byte| byte == 0xa5)
+                );
+                Bump.dealloc(resized, Layout::from_size_align(SYS_BIG / 2, 16).unwrap());
+            }
         }
     }
 

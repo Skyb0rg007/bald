@@ -55,7 +55,11 @@ def summarize(samples: list[dict], rounds: int) -> dict:
                  all(s.get('validation', {}).get('passed') for s in rows))
         result[arm] = {'eligible': valid, 'validated_rounds': sum(bool(s.get('validation', {}).get('passed')) for s in rows)}
         if valid:
-            result[arm]['median_seconds'] = statistics.median(s['seconds'] for s in rows)
+            times = [s['seconds'] for s in rows]
+            result[arm].update(median_seconds=statistics.median(times),
+                               mean_seconds=statistics.mean(times),
+                               min_seconds=min(times), max_seconds=max(times),
+                               sample_stdev_seconds=statistics.stdev(times) if len(times) > 1 else 0.0)
     if not result['bald']['eligible']:
         return result
     bald = {s['round']: s['seconds'] for s in samples if s['arm'] == 'bald' and s['round'] >= 0}

@@ -256,15 +256,18 @@ CFG metadata and PDB type/constant record hashes are scanned on workers and
 merged in input order, with exact record comparisons on hash collisions. xxHash enables
 its portable runtime SIMD dispatch; unsupported CPUs retain its scalar fallback.
 
-On Windows, allocations of at least 8 MiB opportunistically use large pages if
+On Windows, allocations of at least 2 MiB opportunistically use large pages if
 the account already has `SeLockMemoryPrivilege`. Bald enables that existing
 right only in its process token; it does not grant account rights. An unavailable
-privilege or failed allocation falls back to pageable memory, and after the
-first failed attempt no further large-page allocations are attempted in that
-process. Set `BALD_LARGE_PAGES=0` to disable this path. Both native benchmark
-reports record that environment setting. Small allocations keep the magazine
-allocator. Native tests cover large-page zero initialization, resizing into the
-ordinary allocation path, and the unavailable-large-page route.
+privilege or failed allocation falls back to pageable memory. The independent
+buffer and magazine paths each stop retrying after their first resource failure.
+Set `BALD_LARGE_PAGES=0` to disable this path. Both native benchmark
+reports record that environment setting. Smaller allocations use magazines,
+which also acquire large pages when available. Native tests cover rounded
+large-page buffers, zero initialization, resizing back into magazines, address
+ownership collisions, and the unavailable-large-page route. Application reports
+include mean, minimum, maximum and sample standard deviation alongside the
+median so occasional stalls remain visible.
 
 The [development series](results/windows-2026-09-06/chromium-perf-iterations.json)
 ends at 26.513 seconds, versus 44.939 seconds with only phase instrumentation.

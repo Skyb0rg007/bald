@@ -169,6 +169,19 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(result['rad']['paired_competitor_over_bald'], 2)
         self.assertEqual(result['rad']['paired_ratio_bootstrap_95_percent'], [2, 2])
 
+    def test_slow_samples_remain_visible_in_consistency_statistics(self):
+        rows = self.samples()
+        for sample in rows:
+            sample['seconds'] = 1.0
+        rows[0]['seconds'] = 9.0
+        rows.append(dict(arm='bald', round=-1, seconds=100.0, validation={'passed': True}))
+        result = bench.summarize(rows, 8)['bald']
+        self.assertEqual(result['median_seconds'], 1.0)
+        self.assertEqual(result['mean_seconds'], 2.0)
+        self.assertEqual(result['min_seconds'], 1.0)
+        self.assertEqual(result['max_seconds'], 9.0)
+        self.assertAlmostEqual(result['sample_stdev_seconds'], 8 ** 0.5)
+
     def test_missing_failed_duplicate_or_diagnostic_never_competitive(self):
         for kind in ['missing', 'failed', 'duplicate', 'diagnostic']:
             rows = self.samples()
