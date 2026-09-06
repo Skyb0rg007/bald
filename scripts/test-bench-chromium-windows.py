@@ -28,7 +28,8 @@ class ArtifactValidationTests(unittest.TestCase):
             for suffix in ("dll", "pdb", "lib"):
                 path = self.root / f"chrome.{suffix}"
                 path.write_bytes(f"{suffix} round {round_index}".encode())
-                outputs.append({"path": str(path), "sha256": benchmark.sha256(path)})
+                outputs.append({"path": str(path), "bytes": path.stat().st_size,
+                                "sha256": benchmark.sha256(path)})
             self.samples.append({
                 "arm": "bald", "round": round_index, "warmup": round_index == 0,
                 "exit_code": 0, "outputs": outputs,
@@ -118,6 +119,57 @@ class ArtifactValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fully validated comparison"):
             benchmark.archive_final_outputs(self.path)
         self.assertFalse((self.root / "artifacts").exists())
+
+    def retain_all(self):
+        for sample in self.samples:
+            for output, suffix in zip(sample["outputs"], ("dll", "pdb", "lib")):
+                Path(output["path"]).write_bytes(f"{suffix} round {sample['round']}".encode())
+            with patch.object(benchmark.shutil, "disk_usage") as usage:
+                usage.return_value.free = 100 * 1024**3
+                benchmark.retain_sample_outputs(self.report, sample, self.root / "all-artifacts")
+
+    def test_every_distinct_sample_survives_working_output_overwrite(self):
+        self.retain_all()
+        self.assertEqual(len(self.report["artifact_archive"]["files"]), 9)
+        for output in self.samples[-1]["outputs"]:
+            Path(output["path"]).write_bytes(b"later unrelated run")
+        self.validate()
+        benchmark.archive_final_outputs(self.path)
+        saved = json.loads(self.path.read_text())
+        self.assertTrue(saved["complete"])
+        self.assertTrue(saved["artifact_archive"]["complete"])
+        self.assertEqual(len(saved["artifact_archive"]["files"]), 9)
+
+    def test_identical_content_reuses_independent_verified_copy(self):
+        self.retain_all()
+        benchmark.retain_sample_outputs(self.report, self.samples[-1], self.root / "all-artifacts")
+        self.assertEqual(len(self.report["artifact_archive"]["files"]), 9)
+        archived = benchmark.retained_path(self.report, "bald", self.samples[-1]["outputs"][0])
+        archived.write_bytes(b"damaged archive")
+        with self.assertRaisesRegex(RuntimeError, "Retained sample output has been replaced"):
+            benchmark.retain_sample_outputs(self.report, self.samples[-1], self.root / "all-artifacts")
+
+    def test_missing_early_artifact_cannot_be_certified_by_final_output(self):
+        self.retain_all()
+        del self.report["artifact_archive"]["files"][0]
+        with self.assertRaisesRegex(RuntimeError, "archive is missing"):
+            self.validate()
+        self.assertFalse(json.loads(self.path.read_text())["complete"])
+
+    def test_corrupt_early_artifact_invalidates_comparison(self):
+        self.retain_all()
+        benchmark.retained_path(self.report, "bald", self.samples[0]["outputs"][0]).write_bytes(b"bad")
+        with self.assertRaisesRegex(RuntimeError, "Retained sample artifact has been replaced"):
+            self.validate()
+        self.assertFalse(json.loads(self.path.read_text())["complete"])
+
+    def test_low_space_preserves_working_output(self):
+        output = self.samples[-1]["outputs"][0]
+        with patch.object(benchmark.shutil, "disk_usage") as usage:
+            usage.return_value.free = 0
+            with self.assertRaisesRegex(RuntimeError, "Insufficient archive space"):
+                benchmark.retain_sample_outputs(self.report, self.samples[-1], self.root / "all-artifacts")
+        self.assertEqual(benchmark.sha256(Path(output["path"])), output["sha256"])
 
 
 if __name__ == "__main__":

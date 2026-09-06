@@ -3,7 +3,7 @@
 
 Run in an initialized Windows developer environment. This harness preserves
 Chromium's original DLL/PDB, uses fresh per-arm output files, warms every arm,
-and validates every output outside the timed interval before replacing it.
+and validates and archives every output outside the timed interval before replacing it.
 It never changes host privileges or flushes caches. Runtime/debug evidence is
 matched to artifact hashes; timings alone do not establish output functionality.
 """
@@ -177,13 +177,53 @@ def matches_validation(sample: dict, validation: dict) -> bool:
 
 def retained_path(report: dict, arm: str, output: dict) -> Path:
     archive = report.get("artifact_archive", {})
-    if isinstance(archive, dict) and archive.get("complete"):
+    if isinstance(archive, dict) and (archive.get("complete") or archive.get("scope") == "all_samples"):
         for item in archive["files"]:
             if (item["arm"] == arm and item["source_path"] == output["path"]
                     and item["sha256"] == output["sha256"]):
                 return Path(item["path"])
         raise RuntimeError(f"Completed archive is missing a measured {arm} artifact")
     return Path(output["path"])
+
+
+def retain_sample_outputs(report: dict, sample: dict, directory: Path) -> None:
+    """Keep independent, content-addressed copies before any working output is reused."""
+    if "validation" not in sample or not matches_validation(sample, sample["validation"]):
+        raise RuntimeError("Only natively validated sample outputs can be retained")
+    archive = report.setdefault("artifact_archive", {
+        "scope": "all_samples", "complete": False, "files": []})
+    if archive.get("scope") != "all_samples" or archive["complete"]:
+        raise RuntimeError("Cannot append to a final or legacy archive")
+    for output in sample["outputs"]:
+        source = Path(output["path"])
+        destination = directory / sample["arm"] / output["sha256"] / source.name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not destination.exists():
+            if shutil.disk_usage(directory).free < output["bytes"] + 20 * 1024**3:
+                raise RuntimeError("Insufficient archive space; validated working output remains intact")
+            temporary = destination.with_name(destination.name + ".partial")
+            shutil.copyfile(source, temporary)
+            if temporary.stat().st_size != output["bytes"] or sha256(temporary) != output["sha256"]:
+                raise RuntimeError("Sample output changed before retention")
+            temporary.replace(destination)
+        elif destination.stat().st_size != output["bytes"] or sha256(destination) != output["sha256"]:
+            raise RuntimeError("Retained sample output has been replaced")
+        entry = {"arm": sample["arm"], "source_path": output["path"],
+                 "path": str(destination), "bytes": output["bytes"], "sha256": output["sha256"]}
+        if entry not in archive["files"]:
+            archive["files"].append(entry)
+
+
+def verify_sample_archive(report: dict) -> None:
+    """Audit every sample, hashing shared exact-content copies only once."""
+    checked = {}
+    for sample in report["samples"]:
+        for output in sample["outputs"]:
+            path = retained_path(report, sample["arm"], output)
+            if path not in checked:
+                checked[path] = (path.stat().st_size, sha256(path))
+            if checked[path] != (output["bytes"], output["sha256"]):
+                raise RuntimeError("Retained sample artifact has been replaced")
 
 
 def archive_final_outputs(output_json: Path) -> None:
@@ -197,6 +237,11 @@ def archive_final_outputs(output_json: Path) -> None:
     report = json.loads(read_text(output_json))
     if not report.get("complete") or not report.get("all_samples_match_validated_dll_pdb"):
         raise RuntimeError("Only a fully validated comparison can be archived")
+    if report.get("artifact_archive", {}).get("scope") == "all_samples":
+        verify_sample_archive(report)
+        report["artifact_archive"].update(complete=True, archived_utc=datetime.now(UTC).isoformat())
+        save(output_json, report)
+        return
     arms = list(report["tools"])
     if not set(arms) <= {"bald", "rad", "rad-large-pages", "lld"}:
         raise ValueError("Unknown archive arm")
@@ -239,6 +284,8 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
         raise RuntimeError("Measurement rounds have not completed")
     report["complete"] = False
     save(output_json, report)
+    if report.get("artifact_archive", {}).get("scope") == "all_samples":
+        verify_sample_archive(report)
     final = {arm: next(s for s in reversed(samples) if s["arm"] == arm) for arm in arms}
     for arm, sample in final.items():
         if sample["exit_code"] or not sample["outputs"]:
@@ -308,6 +355,8 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--rad-large-pages", action="store_true")
     parser.add_argument("--include-lld", action="store_true")
+    parser.add_argument("--artifact-root", type=Path,
+                        help="Archive volume/directory; a fresh run-specific subdirectory is created")
     finalize = parser.add_mutually_exclusive_group()
     finalize.add_argument("--validate-report", type=Path,
                         help="Validate retained final outputs and attach hash-matched native checks")
@@ -348,6 +397,9 @@ def run(args) -> None:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     directory = args.evidence / f"comparison-{stamp}"
     directory.mkdir()
+    artifact_directory = ((args.artifact_root / directory.name) if args.artifact_root
+                          else directory / "artifacts")
+    artifact_directory.mkdir(parents=True, exist_ok=False)
     # A clean checkout does not establish which sources produced an existing
     # target/release binary. Build into a new run-owned directory: transferred
     # source mtimes and another branch's Cargo fingerprints cannot make this
@@ -403,12 +455,15 @@ def run(args) -> None:
         "tools": tools, "commands": commands, "orders": orders,
         "large_page_preflight": large_page_preflight,
         "allocator_environment": {"BALD_LARGE_PAGES": os.environ.get("BALD_LARGE_PAGES")},
+        "worker_environment": {"RAYON_NUM_THREADS": os.environ.get("RAYON_NUM_THREADS")},
+        "artifact_directory": str(artifact_directory),
         "workload": "native x64 chrome.dll, full PDB, REF+ICF, no LTO, no incremental link",
         "caveats": [
             "RAD 0.9.28-alpha omits requested CFG tables and CET metadata; Bald retains both.",
             "RAD response removes only unsupported /OPT:NOLLDTAILMERGE; environment and timestamp use RAD equivalents.",
             "Each sample includes linker process startup and output writes, excluding output hashing and deletion.",
             "Each output is validated natively before replacement; checks and hashes are outside timed intervals.",
+            "Every sample is independently archived before replacement; only hash-identical content is shared within an arm. Archiving is untimed.",
         ],
         "quiet_cpu_samples_percent": [],
         "host": {"processor": os.environ.get("PROCESSOR_IDENTIFIER"),
@@ -457,12 +512,18 @@ def run(args) -> None:
                 raise RuntimeError(f"Validation used different {arm} artifacts")
             sample["validation"] = checks[arm]
             save(output_json, report)
+            retain_sample_outputs(report, sample, artifact_directory)
+            save(output_json, report)
             print(f"{stem}: {elapsed:.6f} s", flush=True)
     if inventory(paths) != before:
         raise RuntimeError("Inputs changed during the experiment")
     values = {arm: [s["elapsed_seconds"] for s in report["samples"]
                     if s["arm"] == arm and not s["warmup"]] for arm in binaries}
     report["medians_seconds"] = {arm: statistics.median(v) for arm, v in values.items()}
+    report["statistics_seconds"] = {
+        arm: {"median": statistics.median(v), "mean": statistics.mean(v),
+              "min": min(v), "max": max(v), "stdev": statistics.stdev(v)}
+        for arm, v in values.items()}
     for arm in binaries:
         if arm == "bald":
             continue

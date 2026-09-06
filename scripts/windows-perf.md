@@ -198,11 +198,21 @@ linkers whose output identities vary across identical replays. `--validate-repor
 those checks to retained final outputs without repeating the links; it cannot
 retroactively validate earlier nonidentical artifacts that were already replaced.
 
-After validation, the harness copies the final DLL, PDB and import library for
-each arm into the experiment's `artifacts` directory and verifies their hashes.
+After each sample's validation, the harness copies its DLL, PDB and import
+library into a content-addressed archive and verifies their hashes before the
+working filenames can be reused. Only exact hash-identical content within an
+arm shares a copy. Every warmup and scored sample remains available, including
+nonidentical early outputs. The final audit verifies the entire archive.
 These independent copies survive later links that reuse the build-tree output
-names. `--archive-report PATH` resumes an interrupted archive; it refuses
-unvalidated reports, replaced inputs and conflicting retained files.
+names. Use `--artifact-root PATH` to place a fresh run-specific archive directory
+on another volume; the default is the experiment's `artifacts` directory. A
+20 GiB reserve is required before each new copy. No compression or cache eviction
+is performed by the harness. Reports include arithmetic means, ranges and sample
+standard deviations as well as medians and paired intervals.
+`--archive-report PATH` audits a new all-sample archive or resumes final-output
+archiving for legacy reports; it refuses unvalidated reports, replaced inputs
+and conflicting retained files. Legacy reports do not acquire all-sample
+retention retroactively.
 `--validate-report PATH` can recheck a completed archive even after the original
 build-tree outputs have changed. Archiving runs outside all link timers.
 
