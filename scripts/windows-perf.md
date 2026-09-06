@@ -376,7 +376,10 @@ or measurement.
 
 The comparison builds a fresh Bald release from a clean Windows checkout, then
 runs Bald, RAD ordinary pages, RAD large pages and LLD against identical preserved
-inputs. One warmup precedes eight rounds with rotating execution order. Link
+inputs. One warmup per arm precedes blocks of eight measured rounds. Every
+linker appears equally often in each position and follows each linker (including
+itself) equally often, counting round boundaries. Use a multiple of eight for
+`--rounds`; simple rotation does not balance the preceding linker's effects. Link
 wall time includes linker subprocess work such as resource conversion, while
 compilation, hashing, application execution and debugging are outside the timer.
 Every sample gets a fresh retained EXE/PDB pair and its own response file and
