@@ -437,6 +437,8 @@ checks input mutation detection, replay safety, output retention and result
 eligibility. Run the smaller applications for quick iteration and retain the
 separate Chromium run for large-input coverage.
 
-The first completed [three-application report](results/windows-2026-09-06/windows-applications.md)
-records all 108 validated samples: Bald wins SQLite, while RAD wins ripgrep
-and Godot. The full run took 8 minutes 36 seconds after source preparation.
+The latest [public workload expansion](results/windows-2026-09-06/windows-public-expanded-42b8a14c.md)
+records 108 validated samples for Clang, LLD and Blender at revision `42b8a14c`;
+RAD leads all three. The preceding [SQLite, ripgrep and Godot report](results/windows-2026-09-06/windows-applications-875e7bcc.md)
+records Bald wins at revision `875e7bcc`. Those inputs were not rerun for the
+expansion. Each report retains its own candidate identity and measurements.
