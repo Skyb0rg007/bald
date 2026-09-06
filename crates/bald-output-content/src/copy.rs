@@ -355,7 +355,13 @@ pub(super) fn run(
         }
         .run(chunk_bytes, overlap_merge);
     } else {
-        run_fresh(request.inputs.cache, &writer, merge, overlap_merge)?;
+        run_fresh(
+            request.inputs.cache,
+            &writer,
+            merge,
+            overlap_merge,
+            request.mode.prepared_covers_output,
+        )?;
     }
     if request.mode.reused {
         // SAFETY: all copy and merge workers have joined; code fill writes only
@@ -563,6 +569,7 @@ fn run_fresh(
     writer: &JobWriter<'_, '_>,
     merge: MergeWriter<'_>,
     overlap_merge: bool,
+    prepared_covers_output: bool,
 ) -> Result<()> {
     if writer.layout.placements.len() != writer.files.len() {
         return Err(bald_error::internal(
@@ -651,7 +658,7 @@ fn run_fresh(
             }
             Ok(())
         };
-        let heavy = bald_performance_policy::output::PRODUCTION
+        let largest = bald_performance_policy::output::PRODUCTION
             .consider_heavy_copy_file(writer.files.len())
             .then(|| {
                 writer
@@ -660,10 +667,24 @@ fn run_fresh(
                     .enumerate()
                     .max_by_key(|(_, object)| object.data.len())
                     .expect("nonempty input set")
-            })
-            .filter(|(_, object)| {
-                bald_performance_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
             });
+        // A run of expensive neighboring files can otherwise end up in one
+        // Rayon leaf, leaving no remaining work for another worker to steal.
+        // Prepared outputs retain their existing scheduling: copying need
+        // not be the task that holds up completion once its faults are hidden.
+        let max_files_per_job = if !prepared_covers_output
+            && largest.is_some_and(|(_, object)| {
+                bald_performance_policy::output::PRODUCTION.fine_copy_grain(object.data.len())
+            })
+            && rayon::current_num_threads() > 1
+        {
+            1
+        } else {
+            usize::MAX
+        };
+        let heavy = largest.filter(|(_, object)| {
+            bald_performance_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
+        });
         if let Some((heavy_index, &heavy_object)) = heavy {
             let (before, from_heavy) = writer.files.split_at(heavy_index);
             let after = &from_heavy[1..];
@@ -674,12 +695,14 @@ fn run_fresh(
                         || {
                             before
                                 .par_iter()
+                                .with_max_len(max_files_per_job)
                                 .enumerate()
                                 .try_for_each(|(index, &object)| run_file(index, object))
                         },
                         || {
                             after
                                 .par_iter()
+                                .with_max_len(max_files_per_job)
                                 .enumerate()
                                 .try_for_each(|(index, &object)| {
                                     run_file(heavy_index + 1 + index, object)
@@ -696,6 +719,7 @@ fn run_fresh(
             writer
                 .files
                 .par_iter()
+                .with_max_len(max_files_per_job)
                 .enumerate()
                 .try_for_each(|(index, &object)| run_file(index, object))?;
         }
