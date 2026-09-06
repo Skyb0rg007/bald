@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks for corpus identity, replay safety and comparison eligibility."""
+from collections import Counter
 import importlib.util
 import json
 from pathlib import Path
@@ -22,6 +23,26 @@ probe = load('probe_apps', 'probe-windows-app.py')
 
 
 class CorpusTests(unittest.TestCase):
+    def test_execution_order_balances_positions_and_predecessors(self):
+        for rounds in [8, 16, 24]:
+            orders = bench.comparison_orders(rounds)
+            previous = orders[0][-1]
+            transitions = Counter()
+            positions = Counter()
+            for order in orders[1:]:
+                self.assertEqual(set(order), set(bench.ARMS))
+                for position, arm in enumerate(order):
+                    transitions[previous, arm] += 1
+                    positions[position, arm] += 1
+                    previous = arm
+            self.assertEqual(len(transitions), 16)
+            self.assertEqual(set(transitions.values()), {rounds // 4})
+            self.assertEqual(set(positions.values()), {rounds // 4})
+        self.assertEqual(len(bench.comparison_orders(0)), 1)
+        for rounds in [-8, 4, 12]:
+            with self.assertRaises(ValueError):
+                bench.comparison_orders(rounds)
+
     def test_content_changes_invalidate_corpus(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'input.obj'

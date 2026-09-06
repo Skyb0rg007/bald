@@ -21,6 +21,24 @@ import windows_app_common as common
 ARMS = ('bald', 'rad', 'rad-large-pages', 'lld')
 
 
+# Each eight-round block balances both position and the immediately preceding
+# linker, including round boundaries and consecutive runs of the same linker.
+# Merely rotating one order leaves most samples with the same predecessor.
+ORDER_BLOCK = (
+    (0, 1, 2, 3), (3, 0, 1, 2), (2, 0, 3, 1), (1, 3, 0, 2),
+    (2, 1, 0, 3), (3, 2, 1, 0), (0, 2, 3, 1), (1, 3, 2, 0),
+)
+
+
+def comparison_orders(rounds: int) -> list[list[str]]:
+    if rounds < 0 or rounds % 8:
+        raise ValueError('Balanced comparisons require a multiple of eight rounds')
+    # The warmup ends with arm zero, matching the preceding block's last arm.
+    return [list(ARMS[1:] + ARMS[:1])] + [
+        [ARMS[i] for i in ORDER_BLOCK[r % 8]] for r in range(rounds)
+    ]
+
+
 def module(name, filename):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
     loaded = importlib.util.module_from_spec(spec)
@@ -91,8 +109,8 @@ def main():
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Run on native Windows after loading windows-env.ps1')
-    if not args.diagnostic and (args.rounds < 8 or args.rounds % 4 or args.bald):
-        parser.error('Comparisons require at least eight balanced rounds and a fresh Bald build')
+    if not args.diagnostic and (args.rounds < 8 or args.rounds % 8 or args.bald):
+        parser.error('Comparisons require a multiple of eight balanced rounds and a fresh Bald build')
     rounds = 0 if args.diagnostic else args.rounds
     repo = Path(__file__).resolve().parent.parent
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
@@ -149,7 +167,9 @@ def main():
                 workload = {'manifest': manifest, 'manifest_file': common.record(manifest_path), 'samples': [], 'disabled': {}}
                 report['workloads'][name] = workload
                 common.save(report_path, report)
-                orders = [list(ARMS)] + [list(ARMS[r % 4:] + ARMS[:r % 4]) for r in range(rounds)]
+                orders = comparison_orders(rounds)
+                workload['execution_order'] = orders
+                workload['order_design'] = 'position-and-predecessor-balanced-eight-round-blocks'
                 for round_index, order in enumerate(orders, start=-1):
                     for arm in order:
                         if arm in workload['disabled']:
