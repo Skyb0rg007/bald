@@ -90,7 +90,18 @@ see Chromium's [linker reproduction instructions](https://chromium.googlesource.
 
 On this server, bootstrap logs are in
 `C:\Users\Administrator\bald-results\chromium-{fetch,prepare}.log`.
-No Chrome.dll performance result has been established yet.
+The completed native comparison and its validation are recorded below.
+
+## Completed Chromium comparison (2026-09-06)
+
+The [six-round report](results/windows-2026-09-06/README.md) for Bald `9caf62e0`
+is complete, with native runtime and debugger validation for every measured
+DLL/PDB. Median full-link wall times are **62.562 s for Bald**, **30.088 s for
+RAD**, and **22.441 s for LLD**. Bald remains about 2.1 times slower than RAD.
+The [raw JSON](results/windows-2026-09-06/chromium-9caf62e0-comparison.json)
+retains paired intervals, every sample, hashes, build metadata and validation.
+RAD's missing CFG/CET output and the absence of a large-pages arm are explicit
+limits; these numbers do not establish a win over RAD.
 
 ## Native Chromium validation and comparison harness (2026-09-06)
 
