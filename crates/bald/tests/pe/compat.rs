@@ -596,14 +596,18 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
     std::fs::write(t.path("ui.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>"#).unwrap();
     std::fs::write(t.path("controls.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#).unwrap();
     let output = t.path("resources.exe");
-    run(Command::new(bald_executable())
+    let pdb = t.path("resources.pdb");
+    let mut command = Command::new(bald_executable());
+    command
         .args([
             "--no-fork",
             "/ENTRY:mainCRTStartup",
             "/MANIFEST:EMBED",
             "/MANIFESTUAC:NO",
+            "/DEBUG:FULL",
         ])
         .arg(format!("/OUT:{}", output.display()))
+        .arg(format!("/PDB:{}", pdb.display()))
         .arg(format!(
             "/MANIFESTINPUT:{}",
             t.path("ui.manifest").display()
@@ -614,7 +618,15 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         ))
         .arg(obj)
         .arg(t.path("first.res"))
-        .arg(t.path("second.res")));
+        .arg(t.path("second.res"));
+    run(&mut command);
+    let first_image = std::fs::read(&output).unwrap();
+    let first_pdb = std::fs::read(&pdb).unwrap();
+    // Each conversion uses a fresh temporary directory. Its invocation paths
+    // must not perturb the image's CodeView identity or the generated PDB.
+    run(&mut command);
+    assert_eq!(std::fs::read(&output).unwrap(), first_image);
+    assert_eq!(std::fs::read(&pdb).unwrap(), first_pdb);
     let dump = run(Command::new("llvm-readobj")
         .arg("--coff-resources")
         .arg(&output));

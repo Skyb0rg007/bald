@@ -127,9 +127,11 @@ initialized by `scripts/windows-env.ps1`, using `uv run --python 3.13` and
 outputs, requires a clean candidate checkout and a quiet host, checks the input
 inventory and linker hashes, records every command and raw sample, and hashes
 all outputs outside the timed interval. Each report is retained under
-`bald-results/chromium-link/comparison-<UTC>/comparison.json`. The harness runs the runtime/debug probes after timing and verifies that every
-sample has the validated DLL/PDB hashes. `--validate-report PATH` can attach
-those checks to a retained measurement run without repeating its links.
+`bald-results/chromium-link/comparison-<UTC>/comparison.json`. The harness runs the runtime/debug probes outside timing for each output before
+replacing it, and matches those checks to its DLL/PDB hashes. This also covers
+linkers whose output identities vary across identical replays. `--validate-report PATH` can attach
+those checks to retained final outputs without repeating the links; it cannot
+retroactively validate earlier nonidentical artifacts that were already replaced.
 
 There is an explicit competitor capability difference: installed RAD
 0.9.28-alpha accepts `/guard:cf` but emits no CFG function table, and emits no

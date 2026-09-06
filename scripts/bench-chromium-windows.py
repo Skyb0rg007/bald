@@ -3,9 +3,9 @@
 
 Run in an initialized Windows developer environment. This harness preserves
 Chromium's original DLL/PDB, uses fresh per-arm output files, warms every arm,
-and records output hashes after timing. It never changes host privileges or
-flushes caches. Runtime/debug validation is recorded separately against hashes;
-timings alone do not establish equivalent output functionality.
+and validates every output outside the timed interval before replacing it.
+It never changes host privileges or flushes caches. Runtime/debug evidence is
+matched to artifact hashes; timings alone do not establish output functionality.
 """
 
 from __future__ import annotations
@@ -107,31 +107,18 @@ def save(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
-def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
-    report = json.loads(read_text(output_json))
-    arms = list(report["tools"])
+def run_probes(repo: Path, evidence: Path, build: Path, arms: list[str], logs: Path, tag: str) -> dict:
     allowed = {"bald", "rad", "rad-large-pages", "lld"}
     if not set(arms) <= allowed:
         raise ValueError("Unknown validation arm")
-    samples = report["samples"]
-    report["complete"] = False
-    save(output_json, report)
-    # Check the measured artifacts before launching either validation tool.
-    for arm in arms:
-        final = next(s for s in reversed(samples) if s["arm"] == arm)
-        if final["exit_code"] or not final["outputs"]:
-            raise RuntimeError(f"No successful final output for {arm}")
-        for output in final["outputs"]:
-            if sha256(Path(output["path"])) != output["sha256"]:
-                raise RuntimeError(f"Measured {arm} artifact has been replaced")
     probes = repo / "scripts" / "results" / "windows-2026-09-05"
     arguments = "@(" + ",".join(f"'{arm}'" for arm in arms) + ")"
     for script in ("chromium-runtime-system-probe.ps1", "chromium-debug-probe.ps1"):
         path = str(probes / script).replace("'", "''")
-        build = str(Path(report["samples"][-1]["outputs"][0]["path"]).parent).replace("'", "''")
+        build_path = str(build).replace("'", "''")
         result_path = str(evidence).replace("'", "''")
-        command = f"& '{path}' -Arms {arguments} -Build '{build}' -Results '{result_path}'"
-        with (output_json.parent / f"{script}.log").open("wb") as log:
+        command = f"& '{path}' -Arms {arguments} -Build '{build_path}' -Results '{result_path}'"
+        with (logs / f"{tag}-{script}.log").open("wb") as log:
             subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
                             "-Command", command], stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=900)
@@ -141,18 +128,45 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
         debug = json.loads(read_text(evidence / f"debug-{arm}.json"))
         if runtime["exit_code"] or runtime["timed_out"] or not debug["passed"]:
             raise RuntimeError(f"Native validation failed for {arm}")
-        final = next(s for s in reversed(samples) if s["arm"] == arm)
-        dll, pdb, _ = final["outputs"]
-        if (runtime["dll_sha256"].lower() != dll["sha256"]
-                or debug["dll_sha256"].lower() != dll["sha256"]
-                or debug["pdb_sha256"].lower() != pdb["sha256"]):
+        validation[arm] = {"runtime": runtime, "debug": debug}
+    return validation
+
+
+def matches_validation(sample: dict, validation: dict) -> bool:
+    runtime, debug = validation["runtime"], validation["debug"]
+    dll, pdb, _ = sample["outputs"]
+    return (sample["exit_code"] == 0 and runtime["exit_code"] == 0 and not runtime["timed_out"]
+            and debug["passed"] and runtime["dll_sha256"].lower() == dll["sha256"]
+            and debug["dll_sha256"].lower() == dll["sha256"]
+            and debug["pdb_sha256"].lower() == pdb["sha256"])
+
+
+def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
+    report = json.loads(read_text(output_json))
+    arms, samples = list(report["tools"]), report["samples"]
+    if not report.get("finished_utc") or len(samples) != len(arms) * (len(report["orders"]) + 1):
+        raise RuntimeError("Measurement rounds have not completed")
+    report["complete"] = False
+    save(output_json, report)
+    final = {arm: next(s for s in reversed(samples) if s["arm"] == arm) for arm in arms}
+    for arm, sample in final.items():
+        if sample["exit_code"] or not sample["outputs"]:
+            raise RuntimeError(f"No successful final output for {arm}")
+        for output in sample["outputs"]:
+            if sha256(Path(output["path"])) != output["sha256"]:
+                raise RuntimeError(f"Measured {arm} artifact has been replaced")
+    missing = [arm for arm in arms if "validation" not in final[arm]]
+    validation = run_probes(repo, evidence, Path(samples[-1]["outputs"][0]["path"]).parent,
+                            missing, output_json.parent, "final") if missing else {}
+    for arm in arms:
+        validation[arm] = final[arm].get("validation", validation.get(arm))
+        if not matches_validation(final[arm], validation[arm]):
             raise RuntimeError(f"Validation used different {arm} artifacts")
         for sample in (s for s in samples if s["arm"] == arm):
+            if matches_validation(sample, validation[arm]):
+                sample["validation"] = validation[arm]
             sample["matches_validated_dll_pdb"] = (
-                [o["sha256"] for o in sample["outputs"][:2]]
-                == [dll["sha256"], pdb["sha256"]]
-            )
-        validation[arm] = {"runtime": runtime, "debug": debug}
+                "validation" in sample and matches_validation(sample, sample["validation"]))
     report["validation"] = validation
     report["all_samples_match_validated_dll_pdb"] = all(
         sample["matches_validated_dll_pdb"] for sample in samples
@@ -161,7 +175,7 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
     report["validated_utc"] = datetime.now(UTC).isoformat()
     save(output_json, report)
     if not report["all_samples_match_validated_dll_pdb"]:
-        raise RuntimeError("Nonidentical sample outputs require additional validation; see report")
+        raise RuntimeError("Earlier nonidentical outputs were not validated before replacement; timings remain diagnostic")
     print("Native runtime, typed locals, source and stack validation passed for every measured artifact", flush=True)
 
 
@@ -254,7 +268,7 @@ def main() -> None:
         "started_utc": stamp, "revision": git(args.repo, "rev-parse", "HEAD"),
         "chromium_revision": git(args.build, "rev-parse", "HEAD"),
         "build_args": read_text(args.build / "args.gn"),
-        "cache": "warm; one untimed warmup per arm; no cache eviction",
+        "cache": "warm; one untimed warmup per arm; untimed runtime/debug checks between links; no cache eviction",
         "input_inventory_count": len(set(paths)), "input_inventory_sha256": before,
         "response_sha256": sha256(response), "rad_response_sha256": sha256(adapted),
         "tools": tools, "commands": commands, "orders": orders,
@@ -263,7 +277,7 @@ def main() -> None:
             "RAD 0.9.28-alpha omits requested CFG tables and CET metadata; Bald retains both.",
             "RAD response removes only unsupported /OPT:NOLLDTAILMERGE; environment and timestamp use RAD equivalents.",
             "Each sample includes linker process startup and output writes, excluding output hashing and deletion.",
-        "Final outputs are validated natively and hashes are matched against every measured sample.",
+            "Each output is validated natively before replacement; checks and hashes are outside timed intervals.",
         ],
         "quiet_cpu_samples_percent": [],
         "host": {"processor": os.environ.get("PROCESSOR_IDENTIFIER"),
@@ -275,10 +289,12 @@ def main() -> None:
     save(output_json, report)
     print(f"REPORT {output_json}", flush=True)
     for round_index, order in [(-1, tuple(binaries)), *enumerate(orders)]:
-        report["quiet_cpu_samples_percent"].append(quiet_cpu())
         if inventory(paths) != before:
             raise RuntimeError("Inputs changed during the experiment")
         for arm in order:
+            # The preceding arm's runtime/debug checks also execute Chromium.
+            # Wait for the host to settle before every timed link.
+            report["quiet_cpu_samples_percent"].append(quiet_cpu())
             if sha256(binaries[arm]) != tools[arm]["sha256"]:
                 raise RuntimeError("Linker binary changed during the experiment")
             for path in outputs[arm]:
@@ -304,6 +320,11 @@ def main() -> None:
             for path in outputs[arm]:
                 sample["outputs"].append({"path": str(path), "bytes": path.stat().st_size,
                                           "sha256": sha256(path)})
+            save(output_json, report)
+            checks = run_probes(args.repo, args.evidence, args.build, [arm], directory, stem)
+            if not matches_validation(sample, checks[arm]):
+                raise RuntimeError(f"Validation used different {arm} artifacts")
+            sample["validation"] = checks[arm]
             save(output_json, report)
             print(f"{stem}: {elapsed:.6f} s", flush=True)
     if inventory(paths) != before:
