@@ -18,6 +18,9 @@ use bald_pe_implib::{definition_file, import_library};
 use bald_pe_write_link::link_with_pdb_timed;
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 use rayon::prelude::*;
+use std::sync::Arc;
+
+type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 
 const COMPACT_INPUT_ARENA_MIN_FILES: usize = 64;
 const COMPACT_INPUT_ARENA_BLOCK: usize = 512 * 1024;
@@ -76,6 +79,7 @@ struct ExtractionCache<'a> {
     names: ArchiveNames,
     archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
     summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<archive_extract::Symbols<usize>>>,
+    objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
 }
 
 fn cached_archive_symbols(
@@ -157,11 +161,12 @@ fn extract_coff_inputs<'a>(
     cache: &mut ExtractionCache<'a>,
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
     phase: &mut dyn FnMut(&str),
-) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
+) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
     let ExtractionCache {
         names,
         archives,
         summaries: cached_summaries,
+        objects: cached_objects,
     } = cache;
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
@@ -198,10 +203,19 @@ fn extract_coff_inputs<'a>(
 
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.
-    let mut objects: Vec<coff::CoffObject> = par_collect_ok(object_slots.par_iter().map(|&i| {
+    let mut objects: Vec<ParsedCoff> = par_collect_ok(object_slots.par_iter().map(|&i| {
+        if let Some(object) = cached_objects.get(&(i, u64::MAX)) {
+            return Ok(object.clone());
+        }
         coff::CoffObject::parse(paths[i].display().to_string(), datas[i])
+            .map(Arc::new)
             .map_err(bald_error::Error::into_anyhow)
     }))?;
+    for (&slot, object) in object_slots.iter().zip(&objects) {
+        cached_objects
+            .entry((slot, u64::MAX))
+            .or_insert_with(|| object.clone());
+    }
     phase("pe-coff-objects");
     // Pure object links have no lazy members to discover. Avoid walking and
     // copying every object's symbol names twice to construct archive liveness
@@ -279,11 +293,19 @@ fn extract_coff_inputs<'a>(
                 .map(|index| &members[index].1);
             match member {
                 Some(coff_archive::Member::Coff(bytes)) => {
-                    let object = coff::CoffObject::parse(
-                        format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
-                        bytes,
-                    )
-                    .map_err(bald_error::Error::into_anyhow)?;
+                    let object = if let Some(object) = cached_objects.get(&loc) {
+                        object.clone()
+                    } else {
+                        let object = Arc::new(
+                            coff::CoffObject::parse(
+                                format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
+                                bytes,
+                            )
+                            .map_err(bald_error::Error::into_anyhow)?,
+                        );
+                        cached_objects.insert(loc, object.clone());
+                        object
+                    };
                     let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
                     let selected = archive_extract::Symbols {
                         defined: symbols.defined.clone(),
@@ -317,8 +339,16 @@ fn extract_coff_inputs<'a>(
                             paths[loc.0].display()
                         )
                     })?;
-                    let object = coff::CoffObject::parse(path.display().to_string(), bytes)
-                        .map_err(bald_error::Error::into_anyhow)?;
+                    let object = if let Some(object) = cached_objects.get(&loc) {
+                        object.clone()
+                    } else {
+                        let object = Arc::new(
+                            coff::CoffObject::parse(path.display().to_string(), bytes)
+                                .map_err(bald_error::Error::into_anyhow)?,
+                        );
+                        cached_objects.insert(loc, object.clone());
+                        object
+                    };
                     let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
                     let selected = archive_extract::Symbols {
                         defined: symbols.defined.clone(),
@@ -339,7 +369,7 @@ fn extract_coff_inputs<'a>(
             continue;
         }
 
-        let alternate_names = coff::alternate_names(&objects)?;
+        let alternate_names = coff::alternate_names(objects.iter().map(Arc::as_ref))?;
         if alternate_names.is_empty() {
             // Extraction already reached its fixpoint. Rebuilding every
             // object's symbol sets below is only needed to activate directive
@@ -461,7 +491,7 @@ fn pe_library_key(path: &std::path::Path) -> String {
 /// load `foo` for `/DEFAULTLIB:foo /NODEFAULTLIB:foo`, but suppress it when the
 /// two directives appear in the opposite order.
 fn next_pe_default_library(
-    objects: &[coff::CoffObject<'_>],
+    objects: &[ParsedCoff<'_>],
     paths: &[std::path::PathBuf],
     datas: &[&[u8]],
     dirs: &[std::path::PathBuf],
@@ -724,7 +754,7 @@ fn link_inner<'link>(
     // inputs: stage each path once and retain the same bytes for every round.
     let mut thin_datas = rustc_hash::FxHashMap::default();
     let mut extraction_cache = ExtractionCache::default();
-    let (mut objects, imports) = loop {
+    let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(
             &paths,
             &datas,
@@ -767,6 +797,14 @@ fn link_inner<'link>(
     };
 
     drop(extraction_cache);
+    // Each live input is selected once. Releasing the metadata cache leaves
+    // sole ownership in graph order, so no COFF headers/symbols need copying.
+    let mut objects: Vec<_> = objects
+        .into_iter()
+        .map(|object| {
+            Arc::into_inner(object).expect("live COFF input has unique ownership after extraction")
+        })
+        .collect();
 
     timer.phase("pe-parse");
     directives::validate(&objects)?;

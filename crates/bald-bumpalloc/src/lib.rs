@@ -23,12 +23,12 @@
 //! - `realloc` is free within a class, extends in place when the block
 //!   is the thread's most recent carve (the `Vec` growth pattern), and
 //!   otherwise allocates-copies-frees like any allocator.
-//! - Allocations at or above 128 KiB (and alignments beyond a page) go
-//!   straight to the system allocator: big buffers want glibc's
-//!   page-level reuse, and their per-call bookkeeping cost is noise.
+//! - Allocations at or above 128 KiB use independent VirtualAlloc reservations
+//!   on Windows and the system allocator elsewhere. Over-page alignments use
+//!   the system allocator on every platform.
 //!
-//! `dealloc`/`realloc` route by address range. If the region reservation
-//! fails, everything falls back to the system allocator. To benchmark
+//! `dealloc`/`realloc` route by address range and allocation layout. If the region reservation
+//! fails, allocations use the same outside-region paths. To benchmark
 //! against the system allocator, comment out the `#[global_allocator]`
 //! attribute in main.rs. The design was settled by an end-to-end A/B, not the
 //! allocator's instruction count alone.
@@ -50,7 +50,7 @@ const REGION_MIN: usize = 1 << 26;
 /// Per-thread carve size. Big enough that the shared `fetch_add` is rare,
 /// small enough that idle worker threads don't strand much.
 const CHUNK: usize = 1 << 21;
-/// At or above this size, use the system allocator.
+/// At or above this size, use the outside-region allocator.
 const SYS_BIG: usize = 128 << 10;
 const PAGE: usize = 4096;
 
@@ -226,12 +226,83 @@ fn carve_block_slow(n: usize, align: usize) -> usize {
     start
 }
 
+#[cfg(windows)]
+#[inline]
+fn virtual_layout(layout: Layout) -> bool {
+    layout.size() >= SYS_BIG && layout.align() <= PAGE
+}
+
+/// Large Windows buffers have independent page reservations. This avoids NT
+/// heap serialization when parallel link phases allocate/free large arrays,
+/// and uses the OS zero-page guarantee for alloc_zeroed without a second fill.
+/// The layout predicate is also the deallocation tag: never fall back to HeapAlloc
+/// for a matching layout if VirtualAlloc fails.
+#[inline]
+unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
+    #[cfg(windows)]
+    if virtual_layout(layout) {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+        };
+        return unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                layout.size(),
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+            .cast()
+        };
+    }
+    unsafe {
+        if zeroed {
+            System.alloc_zeroed(layout)
+        } else {
+            System.alloc(layout)
+        }
+    }
+}
+
+#[inline]
+unsafe fn outside_dealloc(ptr: *mut u8, layout: Layout) {
+    #[cfg(windows)]
+    if virtual_layout(layout) {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+        unsafe {
+            VirtualFree(ptr.cast(), 0, MEM_RELEASE);
+        }
+        return;
+    }
+    unsafe {
+        System.dealloc(ptr, layout);
+    }
+}
+
+#[inline]
+unsafe fn outside_realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    #[cfg(windows)]
+    {
+        let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+        if virtual_layout(layout) || virtual_layout(new_layout) {
+            let next = unsafe { outside_alloc(new_layout, false) };
+            if !next.is_null() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(ptr, next, layout.size().min(new_size));
+                    outside_dealloc(ptr, layout);
+                }
+            }
+            return next;
+        }
+    }
+    unsafe { System.realloc(ptr, layout, new_size) }
+}
+
 unsafe impl GlobalAlloc for Bump {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let (size, align) = (layout.size(), layout.align());
         if size >= SYS_BIG || align > PAGE || !ready() {
-            return unsafe { System.alloc(layout) };
+            return unsafe { outside_alloc(layout, false) };
         }
         let class = class_of(size);
         if align <= 16 {
@@ -251,7 +322,7 @@ unsafe impl GlobalAlloc for Bump {
         // Over-aligned or empty list: carve fresh.
         let p = carve_block(bucket_size(class), align);
         if p == 0 {
-            return unsafe { System.alloc(layout) };
+            return unsafe { outside_alloc(layout, false) };
         }
         p as *mut u8
     }
@@ -259,7 +330,7 @@ unsafe impl GlobalAlloc for Bump {
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if !in_region(ptr) {
-            unsafe { System.dealloc(ptr, layout) };
+            unsafe { outside_dealloc(ptr, layout) };
             return;
         }
         // Every in-region block's extent is >= bucket_size(class of its
@@ -278,7 +349,7 @@ unsafe impl GlobalAlloc for Bump {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let (size, align) = (layout.size(), layout.align());
         if size >= SYS_BIG || align > PAGE || !ready() {
-            return unsafe { System.alloc_zeroed(layout) };
+            return unsafe { outside_alloc(layout, true) };
         }
         // Recycled blocks are dirty; zeroing a <=128 KiB block is cheap.
         let p = unsafe { self.alloc(layout) };
@@ -290,7 +361,7 @@ unsafe impl GlobalAlloc for Bump {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if !in_region(ptr) {
-            return unsafe { System.realloc(ptr, layout, new_size) };
+            return unsafe { outside_realloc(ptr, layout, new_size) };
         }
         let old_size = layout.size();
         let old_class = class_of(old_size.min(SYS_BIG - 1));
@@ -325,6 +396,53 @@ unsafe impl GlobalAlloc for Bump {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zeroing_alignment_and_resize_across_allocation_routes() {
+        for align in [16, PAGE, PAGE * 2] {
+            let mut layout = Layout::from_size_align(4096, align).unwrap();
+            let mut ptr = unsafe { Bump.alloc_zeroed(layout) };
+            assert!(!ptr.is_null());
+            assert!(
+                unsafe { std::slice::from_raw_parts(ptr, layout.size()) }
+                    .iter()
+                    .all(|&b| b == 0)
+            );
+            unsafe {
+                std::ptr::write_bytes(ptr, 0xa5, layout.size());
+            }
+            // Magazine -> virtual pages -> a larger reservation -> a system
+            // allocation after shrinking -> virtual pages, on Windows.
+            for size in [SYS_BIG, SYS_BIG * 4 + 7, 8192, SYS_BIG + 1] {
+                let next = unsafe { Bump.realloc(ptr, layout, size) };
+                assert!(!next.is_null());
+                assert_eq!(next as usize % align, 0);
+                assert!(
+                    unsafe { std::slice::from_raw_parts(next, layout.size().min(size)) }
+                        .iter()
+                        .all(|&b| b == 0xa5)
+                );
+                unsafe {
+                    std::ptr::write_bytes(next, 0xa5, size);
+                }
+                ptr = next;
+                layout = Layout::from_size_align(size, align).unwrap();
+            }
+            unsafe {
+                Bump.dealloc(ptr, layout);
+            }
+            let zeroed = unsafe { Bump.alloc_zeroed(layout) };
+            assert!(!zeroed.is_null());
+            assert!(
+                unsafe { std::slice::from_raw_parts(zeroed, layout.size()) }
+                    .iter()
+                    .all(|&b| b == 0)
+            );
+            unsafe {
+                Bump.dealloc(zeroed, layout);
+            }
+        }
+    }
 
     #[test]
     fn classes_round_trip() {

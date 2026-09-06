@@ -766,7 +766,9 @@ fn append_directives<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
 /// Identical repetitions are harmless (common headers emit them in many
 /// translation units), while two different fallbacks for one name are a link
 /// error regardless of whether that name is ultimately referenced.
-pub fn alternate_names<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {
+pub fn alternate_names<'a>(
+    objects: impl IntoIterator<Item = &'a CoffObject<'a>>,
+) -> Result<Vec<(&'a [u8], &'a [u8])>> {
     let mut mappings = Vec::new();
     let mut by_source: std::collections::HashMap<&[u8], &[u8]> = std::collections::HashMap::new();
     for object in objects {

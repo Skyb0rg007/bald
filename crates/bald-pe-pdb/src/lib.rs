@@ -132,7 +132,7 @@ pub fn build_pdb_with_options_timed(
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
-    let merged = types::merge(modules, options.type_server_dir)?;
+    let merged = types::merge_timed(modules, options.type_server_dir, phase)?;
     phase("pe-pdb-types");
     let extra_names: Vec<String> = options
         .injected_sources
