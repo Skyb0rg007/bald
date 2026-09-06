@@ -58,7 +58,7 @@ enum HeaderEvidence {
 fn header_evidence(data: &[u8]) -> HeaderEvidence {
     if macho_input::is_macho(data) || bald_macho_fat::is_fat(data) {
         HeaderEvidence::Recognized(InputFormat::Macho)
-    } else if coff::is_coff(data) {
+    } else if coff::is_coff(data) || coff::is_resource(data) {
         HeaderEvidence::Recognized(InputFormat::Coff)
     } else if data.starts_with(&bald_elf::ELF_MAGIC) {
         HeaderEvidence::Recognized(InputFormat::Elf)

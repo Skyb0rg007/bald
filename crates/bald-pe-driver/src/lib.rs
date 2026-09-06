@@ -667,7 +667,7 @@ fn link_inner<'link>(
     } else {
         "mainCRTStartup"
     };
-    let entry = if requested_entry == "_start" {
+    let mut entry = if requested_entry == "_start" {
         default_entry.to_string()
     } else {
         requested_entry.to_string()
@@ -759,6 +759,20 @@ fn link_inner<'link>(
     timer.phase("pe-inputs");
     let mut datas: Vec<&[u8]> =
         par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
+    // SCons emits raw Windows resource streams with an .obj suffix. Route
+    // them to resource conversion by magic before parsing COFF headers.
+    let mut object_paths = Vec::with_capacity(paths.len());
+    let mut object_datas = Vec::with_capacity(datas.len());
+    for (path, data) in paths.into_iter().zip(datas) {
+        if coff::is_resource(data) {
+            resource_paths.push(path);
+        } else {
+            object_paths.push(path);
+            object_datas.push(data);
+        }
+    }
+    paths = object_paths;
+    datas = object_datas;
     let mut command_directives = pe_args.directives.clone();
     if !pe_args.delay_load.is_empty() {
         command_directives.push("/include:__delayLoadHelper2".into());
@@ -796,6 +810,7 @@ fn link_inner<'link>(
             default_libraries.loaded.insert(pe_library_key(path));
         }
     }
+    let mut eager_entry_definitions = None;
     let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(
             &paths,
@@ -813,6 +828,59 @@ fn link_inner<'link>(
             },
             &mut |name| timer.phase(name),
         )?;
+        if !dll && requested_entry == "_start" {
+            // Infer the CRT startup from application definitions, including
+            // lazy archive symbols. Do this before discovering more CRT
+            // libraries: pulling mainCRTStartup for a wmain application
+            // otherwise creates an unresolved reference to main.
+            let gui = pe_args.subsystem.as_deref().is_some_and(|s| {
+                s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui")
+            });
+            let (narrow, wide, narrow_startup, wide_startup): (&[u8], &[u8], &str, &str) = if gui {
+                (
+                    b"WinMain",
+                    b"wWinMain",
+                    "WinMainCRTStartup",
+                    "wWinMainCRTStartup",
+                )
+            } else {
+                (b"main", b"wmain", "mainCRTStartup", "wmainCRTStartup")
+            };
+            // Eager definitions never change during default-library discovery.
+            // Cache these two probes instead of rescanning every extracted CRT
+            // object on each restart; lazy definitions use the archive index.
+            let defined = eager_entry_definitions.get_or_insert_with(|| {
+                [narrow, wide].map(|name| {
+                    extraction_cache.object_slots.iter().any(|&slot| {
+                        let object = &extraction_cache.objects[&(slot, u64::MAX)];
+                        object.symbols.iter().any(|symbol| {
+                            symbol.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                                && symbol.section_number > 0
+                                && object.symbol_name(symbol) == name
+                        })
+                    })
+                })
+            });
+            let has = |index: usize, name: &[u8]| {
+                defined[index]
+                    || extraction_cache
+                        .names
+                        .ids
+                        .get(name)
+                        .is_some_and(|id| extraction_cache.definers.contains_key(id))
+            };
+            let inferred = if !has(0, narrow) && has(1, wide) {
+                wide_startup
+            } else {
+                narrow_startup
+            };
+            if entry != inferred {
+                entry = inferred.to_owned();
+                // Rebuild liveness so the previously guessed CRT member does
+                // not survive solely because it was the old entry root.
+                continue;
+            }
+        }
         let Some((path, source)) = next_pe_default_library(
             &objects,
             &mut default_libraries,

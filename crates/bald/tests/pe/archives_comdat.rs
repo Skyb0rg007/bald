@@ -896,3 +896,66 @@ shared_type: .long 22
         }
     }
 }
+
+/// SQLite's shell defines wmain. The inferred CRT entry must pull the wide
+/// startup member, including when the application entry is itself lazy.
+#[test]
+fn infer_wide_crt_startup_before_archive_extraction() {
+    if !tools() || Command::new("llvm-lib").arg("--version").output().is_err() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    for (subsystem, user_entry, crt_entry) in [
+        ("console", "wmain", "wmainCRTStartup"),
+        ("windows", "wWinMain", "wWinMainCRTStartup"),
+    ] {
+        for lazy in [false, true] {
+            let t = P::new();
+            let app = t.cc("app.c", &format!("int {user_entry}(void) {{ return 42; }}"));
+            let wide = t.cc(
+                "wide.c",
+                &format!(
+                    "int {user_entry}(void); int {crt_entry}(void) {{ return {user_entry}(); }}"
+                ),
+            );
+            let narrow = t.cc(
+                "narrow.c",
+                "int main(void); int mainCRTStartup(void) { return main(); }",
+            );
+            let library = t.path("startup.lib");
+            let mut command = Command::new("llvm-lib");
+            command
+                .arg(format!("/out:{}", library.display()))
+                .args([&wide, &narrow]);
+            if lazy {
+                command.arg(&app);
+            }
+            assert!(command.output().unwrap().status.success());
+            let output = t.path("wide.exe");
+            let mut command = Command::new(bald_test_support::bald_executable());
+            command
+                .args(["/nodefaultlib", "/opt:ref"])
+                .arg(format!("/subsystem:{subsystem}"))
+                .arg(format!("/out:{}", output.display()))
+                .arg(&library);
+            if !lazy {
+                command.arg(&app);
+            }
+            let result = command.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_ne!(header_field(&output, "AddressOfEntryPoint"), "0x0");
+            // An explicit entry remains authoritative even with a wide main.
+            let custom = t.cc("custom.c", "int custom(void) { return 7; }");
+            let explicit = command.arg("/entry:custom").arg(custom).output().unwrap();
+            assert!(
+                explicit.status.success(),
+                "{}",
+                String::from_utf8_lossy(&explicit.stderr)
+            );
+        }
+    }
+}

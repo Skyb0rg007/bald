@@ -595,6 +595,9 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
     }
     std::fs::write(t.path("ui.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>"#).unwrap();
     std::fs::write(t.path("controls.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#).unwrap();
+    // Godot/SCons names raw resource streams .obj. File suffixes must not
+    // make the PE driver try to read this null resource header as COFF.
+    std::fs::rename(t.path("second.res"), t.path("second.obj")).unwrap();
     let output = t.path("resources.exe");
     let pdb = t.path("resources.pdb");
     let mut command = Command::new(bald_executable());
@@ -618,7 +621,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         ))
         .arg(obj)
         .arg(t.path("first.res"))
-        .arg(t.path("second.res"));
+        .arg(t.path("second.obj"));
     run(&mut command);
     let first_image = std::fs::read(&output).unwrap();
     let first_pdb = std::fs::read(&pdb).unwrap();

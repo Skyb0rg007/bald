@@ -876,10 +876,17 @@ fn validate_string_offset(
     Ok(())
 }
 
+/// Windows resource streams start with a null resource header. Build systems
+/// such as SCons can give these files an .obj extension; inspect their bytes.
+pub fn is_resource(data: &[u8]) -> bool {
+    data.starts_with(&[0, 0, 0, 0, 32, 0, 0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0])
+}
+
 /// A quick magic check: COFF objects begin with a known machine word. (Import
 /// libraries and archives are detected separately, before this.)
 pub fn is_coff(data: &[u8]) -> bool {
-    data.len() >= 20
+    !is_resource(data)
+        && data.len() >= 20
         && (matches!(
             bald_binary_read::read_u16_le(data, 0),
             Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64)
