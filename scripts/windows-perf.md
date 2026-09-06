@@ -328,3 +328,70 @@ Windows. The Linux workspace suite needs LLVM tools on `PATH`.
 The [implementation history](results/windows-2026-09-05/HISTORY.md) retains earlier
 compatibility failures, diagnostic timings, native evidence locations and
 resolved issues. It is historical context, not the current comparison status.
+
+## Public application suite beyond Chromium
+
+`scripts/prepare-windows-apps.py` builds and captures three additional programs:
+
+| Program | Pin | Configuration |
+| --- | --- | --- |
+| Godot editor | `4.4.1-stable`, `49a5bc7b616bd04689a2c89e89bda41f50241464` | x64 LLVM, optimized full editor, full PDB; D3D12 disabled; Vulkan/OpenGL enabled |
+| ripgrep | `15.1.0`, `af60c2de9d85e7f3d81c78601669468cf02dabab` | x64 MSVC Rust release, full debuginfo, default features |
+| SQLite shell | 3.50.4 amalgamation | x64 Clang `/O2 /Z7 /MD`, FTS5 and RTree enabled |
+
+All three use full PDB output, GC and ICF, without LTO or incremental linking.
+These are public breadth targets, not additional reproductions of RAD's private
+UE5/Fortnite demonstration inputs. Build choices follow the upstream
+[Godot Windows instructions](https://docs.godotengine.org/en/stable/development/compiling/compiling_for_windows.html),
+[ripgrep manifest](https://github.com/BurntSushi/ripgrep/blob/15.1.0/Cargo.toml), and
+[SQLite compilation guide](https://www.sqlite.org/howtocompile.html).
+SCons is pinned to 4.10.1 because that release supports Visual Studio 2026.
+The SQLite ZIP checksum is enforced before extraction and on reuse.
+
+On the native server, from `C:\src\bald`:
+
+```powershell
+. .\scripts\windows-env.ps1 -Quiet
+# Server Core needs its application compatibility component for dinput8.dll.
+.\scripts\setup-windows-apps.ps1
+# If setup returns 3010, restart Windows and reload windows-env.ps1 first.
+uv run --python 3.13 scripts/prepare-windows-apps.py --jobs 24
+uv run --python 3.13 scripts/bench-windows-apps.py
+```
+
+The runtime setup uses a temporary SYSTEM task because Windows Update capability
+acquisition rejects this host's SSH logon token. It uses the supported
+[Server Core application compatibility component](https://learn.microsoft.com/en-us/windows-server/get-started/server-core-app-compatibility-feature-on-demand)
+and retains servicing logs. It does not restart Windows automatically.
+
+Preparation clones pinned public sources under `D:\bald-workloads`, compiles them
+once, and captures the final invocation before temporary Rust/SCons response
+files disappear. Explicit objects, archives and resource inputs are copied into
+each application's capture directory. SDK libraries and compiler type-server
+PDBs remain on Windows, with their paths, sizes and SHA-256 hashes inventoried.
+Source pins, compiler identities and build recipes are recorded and verified on
+reuse; changed recipes require a separate `--root`. No compiled inputs need to
+leave Windows. `--only sqlite ripgrep` selects a subset during either preparation
+or measurement.
+
+The comparison builds a fresh Bald release from a clean Windows checkout, then
+runs Bald, RAD ordinary pages, RAD large pages and LLD against identical preserved
+inputs. One warmup precedes eight rounds with rotating execution order. Link
+wall time includes linker subprocess work such as resource conversion, while
+compilation, hashing, application execution and debugging are outside the timer.
+Every sample gets a fresh retained EXE/PDB pair and its own response file and
+logs. Each output must pass functional execution plus a live LLDB source
+breakpoint, typed values and stack checks. SQLite checks transactions, FTS5,
+JSON and integrity; ripgrep checks Unicode matches and no-match exit status;
+Godot loads and instantiates a scene and exercises GDScript, vectors and JSON.
+These are concrete smoke/debug checks, not exhaustive application test suites.
+
+The report contains every attempted outcome. A failed linker or validation arm
+is recorded and excluded from competitive claims; it is never silently removed
+from the table. Paired bootstrap intervals require all measured rounds to pass
+for both linkers. Input/tool mutations invalidate the experiment. Diagnostic
+runs (`--diagnostic --bald <existing-binary>`) perform one link per arm and are
+explicitly ineligible for performance claims. `scripts/test-bench-windows-apps.py`
+checks input mutation detection, replay safety, output retention and result
+eligibility. Run the smaller applications for quick iteration and retain the
+separate Chromium run for large-input coverage.
