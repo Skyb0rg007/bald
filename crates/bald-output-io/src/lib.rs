@@ -385,8 +385,10 @@ fn windows_image_mapping_supported() -> bool {
             Wdk::System::SystemServices::RtlGetVersion,
             Win32::System::SystemInformation::OSVERSIONINFOW,
         };
-        let mut version = OSVERSIONINFOW::default();
-        version.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        let mut version = OSVERSIONINFOW {
+            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
+        };
         // SAFETY: the writable version structure has the required size field.
         (unsafe { RtlGetVersion(&mut version) == 0 })
             && (

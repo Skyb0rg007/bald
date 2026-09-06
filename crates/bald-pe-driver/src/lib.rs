@@ -557,6 +557,62 @@ fn find_pe_default_library(name: &[u8], dirs: &[std::path::PathBuf]) -> Result<s
     Ok(path)
 }
 
+/// Stage each path once while preserving every command-line occurrence. Input
+/// storage is immutable for a link, so repeated objects can safely share bytes
+/// without sharing mutable parser state or changing duplicate-symbol handling.
+fn load_unique_inputs<'a>(
+    paths: &[std::path::PathBuf],
+    load: impl Fn(&std::path::Path) -> Result<&'a [u8]> + Sync,
+) -> Result<Vec<&'a [u8]>> {
+    let mut unique = Vec::new();
+    let mut seen = rustc_hash::FxHashMap::default();
+    let slots: Vec<_> = paths
+        .iter()
+        .map(|path| {
+            *seen.entry(path).or_insert_with(|| {
+                let index = unique.len();
+                unique.push(path);
+                index
+            })
+        })
+        .collect();
+    let loaded = par_collect_ok(unique.par_iter().map(|path| load(path)))?;
+    Ok(slots.into_iter().map(|index| loaded[index]).collect())
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn repeated_paths_share_one_read_but_retain_all_occurrences() {
+        let paths: Vec<_> = ["a.lib", "b.obj", "a.lib", "b.obj", "a.lib"]
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        let loaded = load_unique_inputs(&paths, |path| {
+            let index = usize::from(path == std::path::Path::new("b.obj"));
+            assert_eq!(calls[index].fetch_add(1, Ordering::Relaxed), 0);
+            Ok(if index == 0 { b"archive" } else { b"object" })
+        })
+        .unwrap();
+        assert_eq!(
+            loaded,
+            [
+                b"archive".as_slice(),
+                b"object",
+                b"archive",
+                b"object",
+                b"archive"
+            ]
+        );
+        assert!(calls.iter().all(|calls| calls.load(Ordering::Relaxed) == 1));
+        assert!(load_unique_inputs(&paths, |_| anyhow::bail!("read failed")).is_err());
+    }
+}
+
 fn pe_library_key(path: &std::path::Path) -> String {
     std::fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())
@@ -831,16 +887,25 @@ fn link_inner<'link>(
         input_context.read_medium_windows_inputs();
     }
     timer.phase("pe-inputs");
-    let mut datas: Vec<&[u8]> =
-        par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
+    let mut datas = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     // SCons emits raw Windows resource streams with an .obj suffix. Route
     // them to resource conversion by magic before parsing COFF headers.
     let mut object_paths = Vec::with_capacity(paths.len());
     let mut object_datas = Vec::with_capacity(datas.len());
+    let mut seen_archives = rustc_hash::FxHashSet::default();
     for (path, data) in paths.into_iter().zip(datas) {
         if coff::is_resource(data) {
             resource_paths.push(path);
         } else {
+            // Every archive uses the first definer in command-line order.
+            // Repeated views of the same input cannot introduce a new member.
+            // Keep ordinary objects: repeating one must still diagnose duplicate
+            // definitions (or honor the caller's multiple-definition policy).
+            if coff_archive::is_archive(data)
+                && !seen_archives.insert((data.as_ptr() as usize, data.len()))
+            {
+                continue;
+            }
             object_paths.push(path);
             object_datas.push(data);
         }

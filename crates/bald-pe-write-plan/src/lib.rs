@@ -783,7 +783,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 Some(leader)
             } else {
                 let leaders = fallback_leaders.get_or_insert_with(|| {
-                    let mut index = vec![(None, false); o.sections.len()];
+                    // COFF symbol counts are u32; MAX cannot be a valid index.
+                    // Keep the cold per-section fallback compact instead of a
+                    // 24-byte (Option<usize>, bool) tuple for every section.
+                    let mut index = vec![(u32::MAX, false); o.sections.len()];
                     for (symbol_index, symbol) in o.symbols.iter().enumerate() {
                         if symbol.section_number <= 0 {
                             continue;
@@ -793,8 +796,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                         else {
                             continue;
                         };
-                        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && external.is_none() {
-                            *external = Some(symbol_index);
+                        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && *external == u32::MAX
+                        {
+                            *external =
+                                u32::try_from(symbol_index).expect("COFF symbol index fits u32");
                         } else if symbol.storage_class == IMAGE_SYM_CLASS_STATIC
                             && symbol.aux_count == 0
                         {
@@ -803,7 +808,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                     }
                     index
                 });
-                leaders[sidx].0.map(|index| &o.symbols[index])
+                (leaders[sidx].0 != u32::MAX).then(|| &o.symbols[leaders[sidx].0 as usize])
             };
             let key = if let Some(leader) = leader {
                 o.symbol_name(leader)

@@ -7,6 +7,80 @@ use std::{
 };
 
 #[test]
+fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "repeat-main.c",
+        "int answer(void); int entry(void) { return answer(); }",
+        &["-g", "-gcodeview"],
+    );
+    let first = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "first.c",
+        "int answer(void) { return 42; }",
+        &["-g", "-gcodeview"],
+    );
+    let second = t.cc("second.c", "int answer(void) { return 7; }");
+    let libraries = [t.path("first.lib"), t.path("second.lib")];
+    for (library, object) in libraries.iter().zip([&first, &second]) {
+        assert!(
+            Command::new("llvm-ar")
+                .arg("rcs")
+                .arg(library)
+                .arg(object)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let image = t.path("repeat.exe");
+    let pdb = t.path("repeat.pdb");
+    let mut reference = None;
+    for order in [vec![0, 1], vec![0, 0, 1, 0, 1, 0]] {
+        let output = Command::new(bald_test_support::bald_executable())
+            .args([
+                "/ENTRY:entry",
+                "/SUBSYSTEM:CONSOLE",
+                "/NODEFAULTLIB",
+                "/DEBUG:FULL",
+            ])
+            .arg(format!("/OUT:{}", image.display()))
+            .arg(format!("/PDB:{}", pdb.display()))
+            .arg(&main)
+            .args(order.into_iter().map(|i| &libraries[i]))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bytes = (std::fs::read(&image).unwrap(), std::fs::read(&pdb).unwrap());
+        if let Some(reference) = &reference {
+            assert_eq!(&bytes, reference);
+        } else {
+            reference = Some(bytes);
+        }
+        if let Some(mut command) = pe_command(&image) {
+            assert_eq!(command.status().unwrap().code(), Some(42));
+        }
+    }
+    // Loading bytes once must not silently erase repeated eager objects.
+    let output = Command::new(bald_test_support::bald_executable())
+        .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB"])
+        .arg(format!("/OUT:{}", t.path("duplicate.exe").display()))
+        .args([&main, &main, &libraries[0]])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate"));
+}
+
+#[test]
 fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
     if !tools() {
         return;

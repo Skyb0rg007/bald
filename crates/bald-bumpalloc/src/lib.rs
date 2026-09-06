@@ -16,8 +16,12 @@
 //!   32 KiB upward share mutex-protected lists so worker-built buffers
 //!   freed by a collector can be reused by other workers.
 //! - On an empty list, blocks are carved from a thread-local 2 MiB chunk
-//!   (bump pointer), itself carved from one process-wide `MAP_NORESERVE`
-//!   reservation by a shared `fetch_add`. Every in-region block's extent
+//!   (bump pointer), assigned by a shared `fetch_add`. Unix uses one
+//!   `MAP_NORESERVE` region. Windows with lock-memory privilege reserves
+//!   each magazine separately using large pages; a bitmap distinguishes owned
+//!   magazines from unrelated mappings in its address window. Without that
+//!   privilege, Windows retains its single demand-committed reservation.
+//!   Every in-region block's extent
 //!   is exactly its class bucket size, which is what makes
 //!   `dealloc(layout)` → class → push sound.
 //! - `realloc` is free within a class, extends in place when the block
@@ -27,7 +31,7 @@
 //!   on Windows; other platforms use the system allocator from 128 KiB. Over-page alignments use
 //!   the system allocator on every platform.
 //!
-//! `dealloc`/`realloc` route by address range and allocation layout. If the region reservation
+//! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
 //! fails, allocations use the same outside-region paths. To benchmark
 //! against the system allocator, comment out the `#[global_allocator]`
 //! attribute in main.rs. The design was settled by an end-to-end A/B, not the
@@ -40,7 +44,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Preferred virtual-only address-space reservation, halved on failure.
 /// Full Windows application links can exceed 8 GiB of small allocations;
 /// keep these in magazines instead of spilling into the serialized NT heap.
-/// Commit remains demand-driven in 2 MiB chunks on Windows.
+/// Windows acquires 2 MiB magazines on demand, using large pages when allowed.
 #[cfg(windows)]
 const REGION: usize = 1 << 36;
 #[cfg(not(windows))]
@@ -176,22 +180,101 @@ unsafe fn push_recycled(class: usize, ptr: *mut u8) {
     });
 }
 
+// A bit is published only after we own its complete chunk. Windows large
+// pages require a fresh reservation and commit together, so the arena's
+// address window is not itself held reserved. Unrelated mappings may occupy
+// holes; the bitmap keeps their pointers on the outside-allocation path.
+#[cfg(windows)]
+static SPARSE_REGION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+static OWNED_CHUNKS: [AtomicUsize; REGION / CHUNK / usize::BITS as usize] =
+    [const { AtomicUsize::new(0) }; REGION / CHUNK / usize::BITS as usize];
+
 #[cfg(windows)]
 #[inline]
 fn reserve_region(size: usize) -> usize {
-    use windows_sys::Win32::System::Memory::{MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
-
-    // Reserve address space without charging the whole region as commit.
-    // Individual 2 MiB magazines are committed as workers first acquire them.
-    unsafe { VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_READWRITE) as usize }
+    use windows_sys::Win32::System::Memory::{
+        MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+    };
+    use windows_sys::Win32::System::SystemServices::MEM_TOP_DOWN;
+    let minimum = large_page_minimum();
+    if minimum == 0 || !CHUNK.is_multiple_of(minimum) {
+        // Preserve the single reservation and demand-commit strategy when
+        // large pages are disabled, unsupported, or not permitted.
+        return unsafe {
+            VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_READWRITE) as usize
+        };
+    }
+    SPARSE_REGION.store(true, Ordering::Relaxed);
+    // Find an aligned window away from ordinary bottom-up allocations. It is
+    // merely a search window: each magazine must acquire its own reservation.
+    unsafe {
+        let address = VirtualAlloc(
+            std::ptr::null(),
+            size + CHUNK,
+            MEM_RESERVE | MEM_TOP_DOWN,
+            PAGE_READWRITE,
+        );
+        if address.is_null() {
+            return 0;
+        }
+        let base = (address as usize + CHUNK - 1) & !(CHUNK - 1);
+        if VirtualFree(address, 0, MEM_RELEASE) == 0 {
+            return 0;
+        }
+        base
+    }
 }
 
 #[cfg(windows)]
 #[inline]
 fn commit_chunk(base: usize) -> bool {
-    use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
-
-    unsafe { VirtualAlloc(base as *const _, CHUNK, MEM_COMMIT, PAGE_READWRITE) as usize == base }
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+    };
+    static LARGE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_ADDRESS, GetLastError};
+    let sparse = SPARSE_REGION.load(Ordering::Relaxed);
+    let mut address = std::ptr::null_mut();
+    if sparse && !LARGE_FAILED.load(Ordering::Relaxed) {
+        let minimum = large_page_minimum();
+        if minimum != 0 && CHUNK.is_multiple_of(minimum) {
+            address = unsafe {
+                VirtualAlloc(
+                    base as *const _,
+                    CHUNK,
+                    MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
+                    PAGE_READWRITE,
+                )
+            };
+        }
+        if address.is_null() {
+            // A foreign mapping can occupy an unclaimed hole. Do not touch
+            // it or confuse its address collision with large-page exhaustion.
+            if unsafe { GetLastError() } == ERROR_INVALID_ADDRESS {
+                return false;
+            }
+            LARGE_FAILED.store(true, Ordering::Relaxed);
+        }
+    }
+    if address.is_null() {
+        address = unsafe {
+            VirtualAlloc(
+                base as *const _,
+                CHUNK,
+                MEM_COMMIT | if sparse { MEM_RESERVE } else { 0 },
+                PAGE_READWRITE,
+            )
+        };
+    }
+    if address.is_null() {
+        return false;
+    }
+    debug_assert_eq!(address as usize, base);
+    let index = (base - BASE.load(Ordering::Relaxed)) / CHUNK;
+    OWNED_CHUNKS[index / usize::BITS as usize]
+        .fetch_or(1 << (index % usize::BITS as usize), Ordering::Release);
+    true
 }
 
 #[cold]
@@ -238,12 +321,28 @@ fn ready() -> bool {
 
 #[inline]
 fn in_region(ptr: *mut u8) -> bool {
-    // BASE/END are written once before STATE becomes 2; a stale zero here
-    // just routes to the system allocator, which is only reachable for
-    // pointers the system allocator actually issued.
+    // Publish the complete window before using either its bounds or bitmap.
+    // During initialization only outside allocations can have escaped.
+    if STATE.load(Ordering::Acquire) != 2 {
+        return false;
+    }
     let base = BASE.load(Ordering::Relaxed);
     let end = END.load(Ordering::Relaxed);
-    (ptr as usize).wrapping_sub(base) < end.wrapping_sub(base)
+    let offset = (ptr as usize).wrapping_sub(base);
+    if offset >= end.wrapping_sub(base) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let index = offset / CHUNK;
+        OWNED_CHUNKS[index / usize::BITS as usize].load(Ordering::Acquire)
+            & (1 << (index % usize::BITS as usize))
+            != 0
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
 }
 
 /// Carve a fresh block of `n` bytes (a bucket size, always a multiple of
@@ -648,6 +747,53 @@ mod tests {
             .join()
             .unwrap();
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sparse_arena_does_not_claim_or_overwrite_foreign_mappings() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        assert!(ready());
+        if !SPARSE_REGION.load(Ordering::Relaxed) {
+            return;
+        }
+        // Far from magazines concurrently acquired by the allocator tests.
+        let address = END.load(Ordering::Relaxed) - CHUNK;
+        let foreign = unsafe {
+            VirtualAlloc(
+                address as *const _,
+                CHUNK,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        }
+        .cast::<u8>();
+        assert_eq!(foreign as usize, address);
+        unsafe {
+            std::ptr::write_bytes(foreign, 0xa7, CHUNK);
+        }
+        assert!(!in_region(foreign));
+        assert!(!commit_chunk(address));
+        assert!(!in_region(foreign));
+        assert!(
+            unsafe { std::slice::from_raw_parts(foreign, CHUNK) }
+                .iter()
+                .all(|&byte| byte == 0xa7)
+        );
+        assert_ne!(unsafe { VirtualFree(foreign.cast(), 0, MEM_RELEASE) }, 0);
+        // Only an allocation that actually acquired the hole may publish it.
+        assert!(commit_chunk(address));
+        assert!(in_region(address as *mut u8));
+        assert!(in_region((address + CHUNK - 1) as *mut u8));
+        assert!(!in_region((address - 1) as *mut u8));
+        assert!(!in_region((address + CHUNK) as *mut u8));
+        assert!(
+            unsafe { std::slice::from_raw_parts(address as *const u8, CHUNK) }
+                .iter()
+                .all(|&byte| byte == 0)
+        );
     }
 
     #[cfg(windows)]
