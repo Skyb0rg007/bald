@@ -261,9 +261,11 @@ the account already has `SeLockMemoryPrivilege`. Bald enables that existing
 right only in its process token; it does not grant account rights. An unavailable
 privilege or failed allocation falls back to pageable memory. The independent
 buffer and magazine paths each stop retrying after their first resource failure.
-They also share a process-wide latency backoff: a large-page call exceeding
-2 ms plus 0.25 ms per MiB disables subsequent large-page requests. Successfully
-allocated memory remains valid, and ordinary pages serve later requests. This
+They also share a process-wide latency backoff: cumulative large-page
+allocation time exceeding 64 ms plus 0.15 ms per allocated MiB disables
+subsequent requests. The allowance tolerates isolated delayed calls in otherwise
+fast links; times are summed across workers, rather than measured as link time.
+Successfully allocated memory remains valid, and ordinary pages serve later requests. This
 avoids repeatedly paying for slow successful allocations under file-cache
 pressure; in-flight calls still finish, so it is not a hard latency guarantee.
 Set `BALD_LARGE_PAGES=0` to disable this path. Both native benchmark

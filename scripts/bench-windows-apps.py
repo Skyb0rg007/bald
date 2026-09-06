@@ -163,7 +163,9 @@ def main():
     report_path = directory / 'comparison.json'
     report = {'schema': 'bald.windows-application-comparison.v1', 'head': head, 'dirty': dirty,
               'diagnostic': args.diagnostic, 'rounds': rounds, 'complete': False, 'workloads': {},
-              'started_utc': datetime.now(timezone.utc).isoformat(), 'directory': str(directory)}
+              'started_utc': datetime.now(timezone.utc).isoformat(), 'directory': str(directory),
+              'allocator_environment': {'BALD_LARGE_PAGES': os.environ.get('BALD_LARGE_PAGES')},
+              'worker_environment': {'RAYON_NUM_THREADS': os.environ.get('RAYON_NUM_THREADS')}}
     common.save(report_path, report)
     try:
         chromium = module('chromium_bench', 'bench-chromium-windows.py')

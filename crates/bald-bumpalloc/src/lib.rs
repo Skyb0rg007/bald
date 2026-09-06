@@ -227,11 +227,15 @@ fn reserve_region(size: usize) -> usize {
 }
 
 // Large-page allocation may succeed but take milliseconds per magazine under
-// file-cache pressure. Stop asking after a slow call; retain the allocation
-// already acquired and use ordinary pages for subsequent magazines/buffers.
+// file-cache pressure. Stop asking after accumulated allocation cost becomes
+// excessive; retain acquired memory and use ordinary pages for later requests.
 // This is shared across both routes, with no lock around the OS allocator.
 #[cfg(windows)]
 static LARGE_PAGES_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+static LARGE_PAGE_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static LARGE_PAGE_MIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(windows)]
 fn allocate_large_pages(base: *const std::ffi::c_void, size: usize) -> *mut std::ffi::c_void {
@@ -257,11 +261,22 @@ fn allocate_large_pages(base: *const std::ffi::c_void, size: usize) -> *mut std:
     // Preserve address-collision errors across timing: the sparse arena must
     // never commit an unrelated reservation after a failed large-page request.
     let error = unsafe { GetLastError() };
-    // Allow 2 ms of scheduling slack plus 0.25 ms/MiB for zeroing. Healthy
-    // allocations measured far below this; cache-pressure calls repeatedly
-    // exceeded it. This is a best-effort backoff, not a hard latency bound:
-    // calls already in flight still complete.
-    if start.elapsed().as_nanos() > 2_000_000 + (size as u128 >> 20) * 250_000 {
+    // Isolated slow calls also occur in otherwise fast Clang/LLD links. Use
+    // cumulative worker time relative to acquired memory, allowing 64 ms of
+    // initial slack plus 0.15 ms/MiB. Publish byte credit before elapsed cost
+    // so concurrent completions cannot charge time before their own bytes.
+    // The budget is a heuristic, not a hard elapsed-time bound: calls already
+    // in flight finish and ordinary-page faults/release still have a cost.
+    let mib = if address.is_null() {
+        0
+    } else {
+        size.div_ceil(1 << 20) as u64
+    };
+    LARGE_PAGE_MIB.fetch_add(mib, Ordering::Relaxed);
+    let nanos = start.elapsed().as_nanos() as u64;
+    let all_nanos = LARGE_PAGE_NANOS.fetch_add(nanos, Ordering::AcqRel) + nanos;
+    let all_mib = LARGE_PAGE_MIB.load(Ordering::Relaxed);
+    if all_nanos as u128 > 64_000_000 + all_mib as u128 * 150_000 {
         LARGE_PAGES_SLOW.store(true, Ordering::Relaxed);
     }
     unsafe {
