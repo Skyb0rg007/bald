@@ -37,8 +37,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, UnsafeCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Preferred address-space reservation: 8 GiB (virtual only; pages
-/// materialize on first touch), halved on failure.
+/// Preferred virtual-only address-space reservation, halved on failure.
+/// Full Windows application links can exceed 8 GiB of small allocations;
+/// keep these in magazines instead of spilling into the serialized NT heap.
+/// Commit remains demand-driven in 2 MiB chunks on Windows.
+#[cfg(windows)]
+const REGION: usize = 1 << 36;
+#[cfg(not(windows))]
 const REGION: usize = 1 << 33;
 /// Smallest reservation worth using before giving up on the region.
 const REGION_MIN: usize = 1 << 26;
@@ -116,8 +121,8 @@ fn reserve_region(size: usize) -> usize {
 fn reserve_region(size: usize) -> usize {
     use windows_sys::Win32::System::Memory::{MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
 
-    // Reserve the address space without charging 8 GiB of commit. Individual
-    // 2 MiB magazines are committed as workers first acquire them.
+    // Reserve address space without charging the whole region as commit.
+    // Individual 2 MiB magazines are committed as workers first acquire them.
     unsafe { VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_READWRITE) as usize }
 }
 

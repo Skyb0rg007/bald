@@ -63,6 +63,36 @@ impl ArchiveNames {
     }
 }
 
+struct CachedArchive<'a> {
+    index: Vec<(usize, u64)>,
+    members: Vec<(u64, coff_archive::Member<'a>)>,
+}
+
+/// Input slots are append-only during default-library discovery. Cache only
+/// immutable metadata: every restart still constructs a fresh resolution graph
+/// in command-line order, including weak aliases and first-definition choices.
+#[derive(Default)]
+struct ExtractionCache<'a> {
+    names: ArchiveNames,
+    archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
+    summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<archive_extract::Symbols<usize>>>,
+}
+
+fn cached_archive_symbols(
+    object: &coff::CoffObject,
+    key: (usize, u64),
+    names: &mut ArchiveNames,
+    summaries: &mut rustc_hash::FxHashMap<
+        (usize, u64),
+        std::sync::Arc<archive_extract::Symbols<usize>>,
+    >,
+) -> std::sync::Arc<archive_extract::Symbols<usize>> {
+    summaries
+        .entry(key)
+        .or_insert_with(|| std::sync::Arc::new(coff_archive_symbols(object, names)))
+        .clone()
+}
+
 fn coff_archive_symbols(
     o: &coff::CoffObject,
     names: &mut ArchiveNames,
@@ -124,25 +154,37 @@ fn extract_coff_inputs<'a>(
     datas: &[&'a [u8]],
     entry: &str,
     explicit_exports: &[String],
+    cache: &mut ExtractionCache<'a>,
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff_archive::ShortImport>)> {
-    let mut names = ArchiveNames::default();
+    let ExtractionCache {
+        names,
+        archives,
+        summaries: cached_summaries,
+    } = cache;
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. Member vectors remain in file order, so selected offsets
     // can be found without building another hash table for every member.
     let mut ar_index: rustc_hash::FxHashMap<usize, (usize, u64)> = Default::default();
-    let mut archive_members: Vec<Vec<(u64, coff_archive::Member<'a>)>> =
-        (0..datas.len()).map(|_| Vec::new()).collect();
     for (i, d) in datas.iter().enumerate() {
         if coff_archive::is_archive(d) {
-            let ar = coff_archive::Archive::parse(d)?;
-            for (name, off) in ar.index {
-                ar_index.entry(names.intern_owned(name)).or_insert((i, off));
+            if let std::collections::hash_map::Entry::Vacant(slot) = archives.entry(i) {
+                let ar = coff_archive::Archive::parse(d)?;
+                slot.insert(CachedArchive {
+                    index: ar
+                        .index
+                        .into_iter()
+                        .map(|(name, offset)| (names.intern_owned(name), offset))
+                        .collect(),
+                    members: ar.members,
+                });
             }
-            archive_members[i] = ar.members;
+            for &(name, off) in &archives[&i].index {
+                ar_index.entry(name).or_insert((i, off));
+            }
         } else if coff::is_coff(d) {
             object_slots.push(i);
         } else {
@@ -171,7 +213,10 @@ fn extract_coff_inputs<'a>(
     // must not clone and rehash every long C++ name in the corpus.
     let mut summaries: Vec<_> = objects
         .iter()
-        .map(|object| coff_archive_symbols(object, &mut names))
+        .zip(&object_slots)
+        .map(|(object, &slot)| {
+            cached_archive_symbols(object, (slot, u64::MAX), names, cached_summaries)
+        })
         .collect();
     phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
@@ -227,10 +272,11 @@ fn extract_coff_inputs<'a>(
                     undefined: Vec::new(),
                 });
             }
-            let member = archive_members[loc.0]
+            let members = &archives[&loc.0].members;
+            let member = members
                 .binary_search_by_key(&loc.1, |(offset, _)| *offset)
                 .ok()
-                .map(|index| &archive_members[loc.0][index].1);
+                .map(|index| &members[index].1);
             match member {
                 Some(coff_archive::Member::Coff(bytes)) => {
                     let object = coff::CoffObject::parse(
@@ -238,13 +284,14 @@ fn extract_coff_inputs<'a>(
                         bytes,
                     )
                     .map_err(bald_error::Error::into_anyhow)?;
-                    let symbols = coff_archive_symbols(&object, &mut names);
-                    summaries.push(archive_extract::Symbols {
+                    let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
+                    let selected = archive_extract::Symbols {
                         defined: symbols.defined.clone(),
                         undefined: symbols.undefined.clone(),
-                    });
+                    };
+                    summaries.push(symbols);
                     objects.push(object);
-                    Ok(symbols)
+                    Ok(selected)
                 }
                 Some(coff_archive::Member::Import(bytes)) => {
                     // Import libraries participate in the same lazy, ordered
@@ -272,13 +319,14 @@ fn extract_coff_inputs<'a>(
                     })?;
                     let object = coff::CoffObject::parse(path.display().to_string(), bytes)
                         .map_err(bald_error::Error::into_anyhow)?;
-                    let symbols = coff_archive_symbols(&object, &mut names);
-                    summaries.push(archive_extract::Symbols {
+                    let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
+                    let selected = archive_extract::Symbols {
                         defined: symbols.defined.clone(),
                         undefined: symbols.undefined.clone(),
-                    });
+                    };
+                    summaries.push(symbols);
                     objects.push(object);
-                    Ok(symbols)
+                    Ok(selected)
                 }
                 Some(coff_archive::Member::Meta) | None => anyhow::bail!(
                     "{}: archive index names missing member at {:#x}",
@@ -675,12 +723,14 @@ fn link_inner<'link>(
     // Default-library discovery can revisit extraction. Thin members are real
     // inputs: stage each path once and retain the same bytes for every round.
     let mut thin_datas = rustc_hash::FxHashMap::default();
+    let mut extraction_cache = ExtractionCache::default();
     let (mut objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(
             &paths,
             &datas,
             &entry,
             &explicit_exports,
+            &mut extraction_cache,
             |path| {
                 if let Some(&data) = thin_datas.get(path) {
                     return Ok(data);
@@ -715,6 +765,8 @@ fn link_inner<'link>(
         paths.push(path);
         datas.push(data);
     };
+
+    drop(extraction_cache);
 
     timer.phase("pe-parse");
     directives::validate(&objects)?;

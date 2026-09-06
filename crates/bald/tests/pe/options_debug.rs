@@ -260,7 +260,9 @@ fn pdb_and_codeview_identity_match() {
         .is_ok()
     {
         let summary = Command::new("llvm-pdbutil")
-            .args(["dump", "-summary", "-modules", "-files", "-symbols", "-l"])
+            .args([
+                "dump", "-summary", "-modules", "-files", "-symbols", "-publics", "-l",
+            ])
             .arg(&pdb)
             .output()
             .unwrap();

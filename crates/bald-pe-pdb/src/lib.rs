@@ -172,8 +172,8 @@ pub fn build_pdb_with_options_timed(
     let section_contributions =
         sections::contributions(contributions, &section_headers, modules.len())?;
     let section_map = sections::map(&section_headers)?;
-    let (type_stream, type_hashes) = types::stream(&merged.types, hash_index)?;
-    let (id_stream, id_hashes) = types::stream(&merged.ids, id_hash_index)?;
+    let (type_stream, type_hashes) = types::stream(merged.types, hash_index)?;
+    let (id_stream, id_hashes) = types::stream(merged.ids, id_hash_index)?;
     let mut streams = vec![
         Vec::new(),
         Vec::new(), // named streams are assigned after all payloads exist.
@@ -212,6 +212,11 @@ pub fn build_pdb_with_options_timed(
         build_msf(&streams)
     }?;
     phase("pe-pdb-msf");
+    drop(streams);
+    phase("pe-pdb-free-streams");
+    drop(merged.maps);
+    drop(name_ids);
+    phase("pe-pdb-free-maps");
     Ok(output)
 }
 
@@ -219,7 +224,7 @@ fn build_module_stream(
     module: &Module<'_>,
     name_ids: &FxHashMap<&str, u32>,
     type_map: &types::Map,
-    ids: &[Vec<u8>],
+    ids: &types::Records,
 ) -> Result<ModuleStream> {
     let mut bytes = build_module_symbols(module)?;
     symbols::append(&mut bytes, module, name_ids, type_map, ids)?;
@@ -276,14 +281,13 @@ fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
 }
 
 fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
-    // Most S_PUB32 records fit in 32 bytes. Use the already-known symbol count
-    // to avoid repeated growth without making a separate pass over names.
+    // Public symbols belong to the shared symbol-record stream and PSI,
+    // emitted by index::build. Duplicating them in every module bloats the
+    // PDB and forces the global-index pass to scan them a second time.
     let capacity = module
-        .symbols
+        .name
         .len()
-        .checked_mul(32)
-        .and_then(|size| size.checked_add(module.name.len()))
-        .and_then(|size| size.checked_add(16))
+        .checked_add(16)
         .context("PDB module symbol capacity overflows usize")?;
     let mut out = Vec::with_capacity(capacity);
     push32(&mut out, 4); // CV_SIGNATURE_C13
@@ -294,15 +298,6 @@ fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
     out.push(0);
     finish_symbol_record(&mut out, record)?;
 
-    for symbol in &module.symbols {
-        let record = begin_symbol_record(&mut out, 0x110e); // S_PUB32
-        push32(&mut out, if symbol.function { 2 } else { 0 });
-        push32(&mut out, symbol.offset);
-        push16(&mut out, symbol.section);
-        out.extend_from_slice(symbol.name);
-        out.push(0);
-        finish_symbol_record(&mut out, record)?;
-    }
     Ok(out)
 }
 
