@@ -20,6 +20,7 @@ use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_security_timed as
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
+    pub comdats: Vec<Vec<Option<bald_pe_write_plan::Comdat<'a>>>>,
     pub file_align: u64,
     pub sect_align: u64,
     pub arm64: bool,
@@ -161,6 +162,7 @@ pub fn prepare_timed<'a>(
     )?;
 
     let SectionPlan {
+        comdats,
         outsecs,
         out_index,
         placements,
@@ -201,6 +203,7 @@ pub fn prepare_timed<'a>(
     } = synthetics;
 
     Ok(Prepared {
+        comdats,
         file_align,
         sect_align,
         arm64,

@@ -359,7 +359,7 @@ pub fn write_pdb_artifact(
 ) -> Result<()> {
     let mut file = create_artifact(path, transaction)?;
     #[cfg(windows)]
-    if size >= 64 * 1024 * 1024 && windows_local_mapping(path, &file) {
+    if size >= 4 * 1024 * 1024 && windows_local_mapping(path, &file) {
         file.set_len(size as u64)?;
         // SAFETY: a fresh, zero-filled transaction-owned file, with its exact
         // length fixed before mapping and no concurrent file writers.

@@ -42,7 +42,7 @@ pub enum Member<'a> {
 
 pub struct Archive<'a> {
     pub members: Vec<(u64, Member<'a>)>,
-    pub index: Vec<(Vec<u8>, u64)>,
+    pub index: Vec<(&'a [u8], u64)>,
 }
 
 impl<'a> Archive<'a> {
@@ -130,7 +130,7 @@ impl<'a> Archive<'a> {
                 bail!("archive member at {body_off:#x} is missing its alignment byte");
             }
         }
-        let member_offsets: std::collections::HashSet<u64> =
+        let member_offsets: rustc_hash::FxHashSet<u64> =
             members.iter().map(|(offset, _)| *offset).collect();
         if let Some((_, offset)) = index
             .iter()
@@ -142,7 +142,7 @@ impl<'a> Archive<'a> {
     }
 }
 
-fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Result<()> {
+fn parse_first_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)>) -> Result<()> {
     let header = FixedRecord::<4>::at(body, 0).context("archive linker member is too small")?;
     let n = header.u32_be::<0>() as usize;
     let offsets_start = 4usize;
@@ -151,17 +151,16 @@ fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Re
     };
     let names_start = offsets_start + offsets.bytes().len();
     let mut name_cur = names_start;
+    index.reserve(n);
     for offset in offsets.iter() {
         if name_cur >= body.len() {
             bail!("archive symbol index has fewer than {n} names");
         }
         let moff = offset.u32_be::<0>() as u64;
-        let end = body[name_cur..]
-            .iter()
-            .position(|&c| c == 0)
+        let end = memchr::memchr(0, &body[name_cur..])
             .map(|p| name_cur + p)
             .context("archive symbol-index name is not NUL-terminated")?;
-        index.push((body[name_cur..end].to_vec(), moff));
+        index.push((&body[name_cur..end], moff));
         name_cur = end + 1;
     }
     Ok(())

@@ -64,8 +64,45 @@ fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
 fn radix_pass(
     source: &[Contribution],
     destination: &mut [Contribution],
-    byte: impl Fn(&Contribution) -> u8,
+    byte: impl Fn(&Contribution) -> u8 + Sync,
 ) {
+    if source.len() >= LARGE_SORT_MIN_CONTRIBUTIONS && rayon::current_num_threads() > 1 {
+        const CHUNK: usize = 16384;
+        let counts: Vec<_> = source
+            .par_chunks(CHUNK)
+            .map(|chunk| {
+                let mut counts = [0usize; 256];
+                for value in chunk {
+                    counts[usize::from(byte(value))] += 1;
+                }
+                counts
+            })
+            .collect();
+        let mut positions = vec![[0usize; 256]; counts.len()];
+        let mut offset = 0;
+        for bucket in 0..256 {
+            for (position, count) in positions.iter_mut().zip(&counts) {
+                position[bucket] = offset;
+                offset += count[bucket];
+            }
+        }
+        let writer = bald_parallel_write::SharedMut::new(destination);
+        source
+            .par_chunks(CHUNK)
+            .zip(positions)
+            .for_each(|(chunk, mut positions)| {
+                for &value in chunk {
+                    let bucket = usize::from(byte(&value));
+                    // SAFETY: ordered bucket/chunk prefix sums assign each input
+                    // a unique output slot, preserving input order within a key.
+                    unsafe {
+                        writer.write(positions[bucket], value);
+                    }
+                    positions[bucket] += 1;
+                }
+            });
+        return;
+    }
     let mut positions = [0usize; 256];
     for contribution in source {
         let bucket = byte(contribution);
@@ -85,6 +122,7 @@ fn radix_pass(
 }
 
 pub struct SectionPlan<'a> {
+    pub comdats: Vec<Vec<Option<bald_pe_write_plan::Comdat<'a>>>>,
     pub outsecs: Vec<OutSec>,
     pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
@@ -147,7 +185,7 @@ pub fn plan_with_security_timed<'a>(
     let mut comdat_kept = select_comdats(objects, &comdat_info)?;
     phase("pe-comdat-select");
     if let Some(options) = gc {
-        gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options)?;
+        gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options, phase)?;
     }
     phase("pe-gc");
     let folds = if icf {
@@ -263,6 +301,9 @@ pub fn plan_with_security_timed<'a>(
         }
     }
     for (oi, object) in objects.iter().enumerate() {
+        if import_heads.is_empty() {
+            break;
+        }
         if import_group[oi].is_some() {
             continue;
         }
@@ -489,6 +530,7 @@ pub fn plan_with_security_timed<'a>(
         None
     };
     let mut plan = SectionPlan {
+        comdats: comdat_info,
         outsecs,
         out_index,
         placements,
@@ -516,7 +558,7 @@ mod tests {
         ];
         let outputs = [0, 1, 255, 256, 65_535];
         let mut actual = Vec::new();
-        for original in (0..3).rev() {
+        for original in (0..1000).rev() {
             for &key in keys.iter().rev() {
                 for &output in outputs.iter().rev() {
                     actual.push((
@@ -530,8 +572,14 @@ mod tests {
         let mut expected = actual.clone();
         expected.sort_by_key(|&(_, output, key)| (output, key));
 
-        stable_radix_sort(&mut actual);
-
-        assert_eq!(actual, expected);
+        for threads in [1, 4] {
+            let mut sorted = actual.clone();
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| stable_radix_sort(&mut sorted));
+            assert_eq!(sorted, expected);
+        }
     }
 }

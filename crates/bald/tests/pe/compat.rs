@@ -655,3 +655,62 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         );
     }
 }
+
+#[test]
+fn standalone_manifest_resources_are_readable_for_exes_dlls_and_arm64() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for (machine, target) in [
+        ("X64", "x86_64-pc-windows-msvc"),
+        ("ARM64", "aarch64-pc-windows-msvc"),
+    ] {
+        let object = t.cc_flags(
+            target,
+            "manifest-entry.c",
+            "int entry(void) { return 42; }",
+            &[],
+        );
+        for dll in [false, true] {
+            let output = t.path("manifest.exe");
+            let mut command = Command::new(bald_executable());
+            command
+                .args([
+                    "--no-fork",
+                    "/ENTRY:entry",
+                    "/MANIFEST:EMBED",
+                    "/TIMESTAMP:123",
+                ])
+                .arg(format!("/MACHINE:{machine}"))
+                .arg(format!("/OUT:{}", output.display()))
+                .arg(&object);
+            if dll {
+                command.arg("/DLL");
+            }
+            run(&mut command);
+            let dump = run(Command::new("llvm-readobj")
+                .arg("--coff-resources")
+                .arg(&output));
+            assert!(dump.contains("MANIFEST"), "{dump}");
+            let (_, bytes) = pe_section(&output, b".rsrc");
+            assert!(String::from_utf8_lossy(&bytes).contains("requestedExecutionLevel"));
+            if cfg!(windows) {
+                let manifest = t.path("readback.xml");
+                run(Command::new("mt.exe")
+                    .arg("/nologo")
+                    .arg(format!(
+                        "/inputresource:{};#{}",
+                        output.display(),
+                        if dll { 2 } else { 1 }
+                    ))
+                    .arg(format!("/out:{}", manifest.display())));
+                assert!(
+                    std::fs::read_to_string(manifest)
+                        .unwrap()
+                        .contains("asInvoker")
+                );
+            }
+        }
+    }
+}

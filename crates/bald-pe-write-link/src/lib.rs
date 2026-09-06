@@ -110,6 +110,7 @@ fn link_output<'a>(
     phase("pe-symbols");
     let mut file = image::build(objects, &prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
+    phase("pe-image-copy");
 
     let mut base_relocations = relocations::apply(
         &mut file,
@@ -123,6 +124,7 @@ fn link_output<'a>(
         &import_addresses,
         &section_numbers,
     )?;
+    phase("pe-image-relocate");
     image::write_imports(&mut file, &prepared, &import_addresses)?;
     base_relocations.extend(image::write_delay_imports(
         &mut file,

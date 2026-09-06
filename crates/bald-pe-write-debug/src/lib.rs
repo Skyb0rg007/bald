@@ -37,6 +37,26 @@ pub fn collect_pdb_modules<'a>(
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
 ) -> Result<Vec<pdb::Module<'a>>> {
+    collect_pdb_modules_with_comdats(
+        objects,
+        placements,
+        defs,
+        local_rva,
+        outsecs,
+        out_to_pe_section,
+        None,
+    )
+}
+
+pub fn collect_pdb_modules_with_comdats<'a>(
+    objects: &'a [CoffObject<'a>],
+    placements: &[Vec<Placement>],
+    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
+    local_rva: &[Vec<u64>],
+    outsecs: &[OutSec],
+    out_to_pe_section: &[u16],
+    comdats: Option<&[Vec<Option<Comdat<'a>>>]>,
+) -> Result<Vec<pdb::Module<'a>>> {
     let relocation_context = DebugRelocationContext {
         placements,
         definitions: defs,
@@ -50,7 +70,13 @@ pub fn collect_pdb_modules<'a>(
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
-            collect_pdb_module(object, object_index, defs, &relocation_context)
+            collect_pdb_module(
+                object,
+                object_index,
+                defs,
+                &relocation_context,
+                comdats.map(|rows| rows[object_index].as_slice()),
+            )
         })
         .collect();
     modules.into_iter().collect()
@@ -61,6 +87,7 @@ fn collect_pdb_module<'a>(
     object_index: usize,
     defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
+    comdats: Option<&[Option<Comdat<'a>>]>,
 ) -> Result<pdb::Module<'a>> {
     let object_rvas = context.local_rvas.get(object_index).with_context(|| {
         format!(
@@ -155,7 +182,13 @@ fn collect_pdb_module<'a>(
         checksum_names: Vec::new(),
         sources: Vec::new(),
     };
-    let comdats = comdat_info(object)?;
+    let parsed_comdats;
+    let comdats = if let Some(comdats) = comdats {
+        comdats
+    } else {
+        parsed_comdats = comdat_info(object)?;
+        &parsed_comdats
+    };
     let has_discarded_code_or_data = object_placements
         .iter()
         .enumerate()
@@ -171,6 +204,7 @@ fn collect_pdb_module<'a>(
             break;
         }
     }
+    let mut debug = Vec::new();
     for (section_index, section) in object.sections.iter().enumerate() {
         if object.section_name_at(section_index) == b".debug$T" {
             if !module.types.is_empty() {
@@ -202,7 +236,8 @@ fn collect_pdb_module<'a>(
         } else {
             Vec::new()
         };
-        let mut debug = object.section_data(section).to_vec();
+        debug.clear();
+        debug.extend_from_slice(object.section_data(section));
         relocate_debug_section(object, section_index, &mut debug, object_index, context)?;
         if !dead.is_empty() {
             debug = gc::prune(&debug, &dead)?;
@@ -520,10 +555,7 @@ fn c13_string(strings: &[u8], offset: usize) -> &[u8] {
     let Some(rest) = strings.get(offset..) else {
         return &[];
     };
-    &rest[..rest
-        .iter()
-        .position(|&byte| byte == 0)
-        .unwrap_or(rest.len())]
+    &rest[..memchr::memchr(0, rest).unwrap_or(rest.len())]
 }
 
 #[cfg(test)]

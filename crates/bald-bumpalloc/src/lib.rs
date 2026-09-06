@@ -11,10 +11,10 @@
 //! recycled chunks stay hot. This design keeps both properties:
 //!
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
-//!   up to 128 KiB. Each thread keeps an intrusive LIFO free list per
-//!   class (list heads in TLS, next-pointers in the freed blocks
-//!   themselves). LIFO reuse returns the most-recently-touched block —
-//!   the cache-hot one — in a handful of instructions, with no locks.
+//!   up to 2 MiB on Windows and 128 KiB elsewhere. Small classes use
+//!   per-thread intrusive LIFO free lists. On Windows, classes from
+//!   128 KiB upward share mutex-protected lists so worker-built buffers
+//!   freed by a collector can be reused by other workers.
 //! - On an empty list, blocks are carved from a thread-local 2 MiB chunk
 //!   (bump pointer), itself carved from one process-wide `MAP_NORESERVE`
 //!   reservation by a shared `fetch_add`. Every in-region block's extent
@@ -23,8 +23,8 @@
 //! - `realloc` is free within a class, extends in place when the block
 //!   is the thread's most recent carve (the `Vec` growth pattern), and
 //!   otherwise allocates-copies-frees like any allocator.
-//! - Allocations at or above 128 KiB use independent VirtualAlloc reservations
-//!   on Windows and the system allocator elsewhere. Over-page alignments use
+//! - Allocations at or above 2 MiB use independent VirtualAlloc reservations
+//!   on Windows; other platforms use the system allocator from 128 KiB. Over-page alignments use
 //!   the system allocator on every platform.
 //!
 //! `dealloc`/`realloc` route by address range and allocation layout. If the region reservation
@@ -51,13 +51,16 @@ const REGION_MIN: usize = 1 << 26;
 /// small enough that idle worker threads don't strand much.
 const CHUNK: usize = 1 << 21;
 /// At or above this size, use the outside-region allocator.
+#[cfg(windows)]
+const SYS_BIG: usize = 2 << 20;
+#[cfg(not(windows))]
 const SYS_BIG: usize = 128 << 10;
 const PAGE: usize = 4096;
 
 /// 16-byte-step classes cover (0, 2 KiB]; power-of-two classes cover
-/// (2 KiB, 128 KiB]. Class 0 is unused (size 0 never reaches alloc).
+/// (2 KiB, SYS_BIG]. Class 0 is unused (size 0 never reaches alloc).
 const STEP_CLASSES: usize = 128; // 16, 32, ..., 2048
-const NCLASS: usize = STEP_CLASSES + 1 + 6; // + 4K, 8K, 16K, 32K, 64K, 128K
+const NCLASS: usize = STEP_CLASSES + 1 + (SYS_BIG.trailing_zeros() as usize - 11);
 
 /// Class index for a size in (0, SYS_BIG]. Bucket size for class c:
 /// c <= 128 → c * 16; c > 128 → 1 << (c - 117) (4 KiB at c=129).
@@ -67,7 +70,7 @@ fn class_of(size: usize) -> usize {
         (size + 15) >> 4
     } else {
         // 2049..=4096 → 129 (4 KiB), ..., 65537..=131072 → 134 (128 KiB)
-        let bits = usize::BITS - (size - 1).leading_zeros(); // 12..=17
+        let bits = usize::BITS - (size - 1).leading_zeros(); // 12..=log2(SYS_BIG)
         STEP_CLASSES + (bits as usize) - 11
     }
 }
@@ -114,6 +117,63 @@ fn reserve_region(size: usize) -> usize {
         )
     };
     if p == libc::MAP_FAILED { 0 } else { p as usize }
+}
+
+// Medium buffers are frequently built on workers and dropped by the ordered
+// collector. Share their free lists so the next worker phase can reuse them
+// instead of stranding all recycled memory on the coordinator thread.
+#[cfg(windows)]
+const SHARED_FIRST: usize = STEP_CLASSES + 6;
+#[cfg(windows)]
+static SHARED_FREE: [std::sync::Mutex<usize>; NCLASS - SHARED_FIRST] =
+    [const { std::sync::Mutex::new(0) }; NCLASS - SHARED_FIRST];
+
+#[inline]
+fn pop_recycled(class: usize) -> usize {
+    #[cfg(windows)]
+    if class >= SHARED_FIRST {
+        let mut head = SHARED_FREE[class - SHARED_FIRST]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let value = *head;
+        if value != 0 {
+            // SAFETY: the mutex exclusively owns this list; every entry is a
+            // freed region block with a next pointer in its first word.
+            *head = unsafe { *(value as *const usize) };
+        }
+        return value;
+    }
+    FREE.with(|f| {
+        let heads = unsafe { &mut *f.get() };
+        let head = heads[class];
+        if head != 0 {
+            heads[class] = unsafe { *(head as *const usize) };
+        }
+        head
+    })
+}
+
+#[inline]
+// SAFETY: ptr must be an exclusively owned, freed region block in this class.
+unsafe fn push_recycled(class: usize, ptr: *mut u8) {
+    #[cfg(windows)]
+    if class >= SHARED_FIRST {
+        let mut head = SHARED_FREE[class - SHARED_FIRST]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        unsafe {
+            *(ptr as *mut usize) = *head;
+        }
+        *head = ptr as usize;
+        return;
+    }
+    FREE.with(|f| {
+        let heads = unsafe { &mut *f.get() };
+        unsafe {
+            *(ptr as *mut usize) = heads[class];
+        }
+        heads[class] = ptr as usize;
+    });
 }
 
 #[cfg(windows)]
@@ -407,14 +467,7 @@ unsafe impl GlobalAlloc for Bump {
         let class = class_of(size);
         if align <= 16 {
             // Fast path: pop the most recently freed block of this class.
-            let head = FREE.with(|f| {
-                let heads = unsafe { &mut *f.get() };
-                let h = heads[class];
-                if h != 0 {
-                    heads[class] = unsafe { *(h as *const usize) };
-                }
-                h
-            });
+            let head = pop_recycled(class);
             if head != 0 {
                 return head as *mut u8;
             }
@@ -438,11 +491,9 @@ unsafe impl GlobalAlloc for Bump {
         // bucket to bucket, and shrinks only ever under-declare. All
         // blocks are 16-aligned, so recycling serves align <= 16 users.
         let class = class_of(layout.size());
-        FREE.with(|f| {
-            let heads = unsafe { &mut *f.get() };
-            unsafe { *(ptr as *mut usize) = heads[class] };
-            heads[class] = ptr as usize;
-        });
+        unsafe {
+            push_recycled(class, ptr);
+        }
     }
 
     #[inline]
@@ -451,7 +502,7 @@ unsafe impl GlobalAlloc for Bump {
         if size >= SYS_BIG || align > PAGE || !ready() {
             return unsafe { outside_alloc(layout, true) };
         }
-        // Recycled blocks are dirty; zeroing a <=128 KiB block is cheap.
+        // Recycled blocks are dirty; initialize the requested extent before reuse.
         let p = unsafe { self.alloc(layout) };
         if !p.is_null() {
             unsafe { std::ptr::write_bytes(p, 0, size) };
@@ -546,6 +597,52 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn medium_buffers_can_be_recycled_between_workers() {
+        for size in [128 * 1024, 256 * 1024, 512 * 1024, 1024 * 1024, SYS_BIG - 1] {
+            let layout = Layout::from_size_align(size, 16).unwrap();
+            let address = std::thread::spawn(move || unsafe {
+                let ptr = Bump.alloc(layout);
+                assert!(!ptr.is_null());
+                std::ptr::write_bytes(ptr, 0xa7, size);
+                ptr as usize
+            })
+            .join()
+            .unwrap();
+            std::thread::spawn(move || unsafe {
+                let ptr = address as *mut u8;
+                assert!(
+                    std::slice::from_raw_parts(ptr, size)
+                        .iter()
+                        .all(|&b| b == 0xa7)
+                );
+                Bump.dealloc(ptr, layout);
+            })
+            .join()
+            .unwrap();
+            std::thread::spawn(move || unsafe {
+                let ptr = Bump.alloc_zeroed(layout);
+                assert!(!ptr.is_null());
+                assert!(
+                    std::slice::from_raw_parts(ptr, size)
+                        .iter()
+                        .all(|&b| b == 0)
+                );
+                let larger = Bump.realloc(ptr, layout, SYS_BIG + 17);
+                assert!(!larger.is_null());
+                assert!(
+                    std::slice::from_raw_parts(larger, size)
+                        .iter()
+                        .all(|&b| b == 0)
+                );
+                Bump.dealloc(larger, Layout::from_size_align(SYS_BIG + 17, 16).unwrap());
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn large_pages_zero_resize_and_fallback() {
         let size = 8 * 1024 * 1024 + 117;
         assert!(try_large_pages(size, 0).is_null());
@@ -593,6 +690,6 @@ mod tests {
         assert_eq!(class_of(2049), 129);
         assert_eq!(bucket_size(129), 4096);
         assert_eq!(class_of(SYS_BIG - 1), NCLASS - 1);
-        assert_eq!(bucket_size(NCLASS - 1), 128 << 10);
+        assert_eq!(bucket_size(NCLASS - 1), SYS_BIG);
     }
 }

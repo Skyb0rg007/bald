@@ -105,8 +105,62 @@ pub fn extract_ids<M, D, I, F, S>(
     defined: D,
     roots: I,
     definer: &FxHashMap<usize, M>,
-    mut load: F,
+    load: F,
 ) -> Result<FxHashSet<M>>
+where
+    M: Copy + Eq + Hash,
+    D: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = usize>,
+    F: FnMut(M, &usize) -> Result<S>,
+    S: SymbolIds,
+{
+    extract_ids_lookup(
+        symbol_count,
+        defined,
+        roots,
+        |id| definer.get(&id).copied(),
+        load,
+    )
+}
+
+/// Dense-table variant that does not hash an already-interned symbol ID.
+pub fn extract_ids_lookup<M, D, I, F, S>(
+    symbol_count: usize,
+    defined: D,
+    roots: I,
+    definer: impl Fn(usize) -> Option<M>,
+    load: F,
+) -> Result<FxHashSet<M>>
+where
+    M: Copy + Eq + Hash,
+    D: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = usize>,
+    F: FnMut(M, &usize) -> Result<S>,
+    S: SymbolIds,
+{
+    Ok(extract_ids_with_state(symbol_count, defined, roots, definer, load)?.0)
+}
+
+/// Reachability bits retained for fallback-alias resolution after extraction.
+pub struct IdState(Vec<u8>);
+
+impl IdState {
+    pub fn is_defined(&self, id: usize) -> bool {
+        self.0.get(id).is_some_and(|state| state & 1 != 0)
+    }
+    pub fn referenced_undefined(&self, id: usize) -> bool {
+        self.0.get(id).is_some_and(|state| state & 3 == 2)
+    }
+}
+
+/// Return the computed definition/reference state as well as selected members.
+pub fn extract_ids_with_state<M, D, I, F, S>(
+    symbol_count: usize,
+    defined: D,
+    roots: I,
+    definer: impl Fn(usize) -> Option<M>,
+    mut load: F,
+) -> Result<(FxHashSet<M>, IdState)>
 where
     M: Copy + Eq + Hash,
     D: IntoIterator<Item = usize>,
@@ -141,7 +195,7 @@ where
         if state[name] & 1 != 0 {
             continue;
         }
-        let Some(&member) = definer.get(&name) else {
+        let Some(member) = definer(name) else {
             continue;
         };
         if !pulled.insert(member) {
@@ -157,7 +211,7 @@ where
             }
         }
     }
-    Ok(pulled)
+    Ok((pulled, IdState(state)))
 }
 
 #[cfg(test)]
@@ -204,6 +258,31 @@ mod tests {
             assert_eq!(generic, dense, "seed {seed}");
             assert_eq!(generic_order, dense_order, "seed {seed}");
         }
+    }
+
+    #[test]
+    fn retained_state_tracks_late_import_spellings_and_unresolved_alias_roots() {
+        let (pulled, state) = extract_ids_with_state(
+            2,
+            [0],
+            [0, 1],
+            |id| (id == 1).then_some(7),
+            |_, _| {
+                Ok(Symbols {
+                    defined: vec![1, 1000],
+                    undefined: vec![1000, 1001],
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(pulled, [7].into_iter().collect());
+        for id in [0, 1, 1000] {
+            assert!(state.is_defined(id));
+            assert!(!state.referenced_undefined(id));
+        }
+        assert!(state.referenced_undefined(1001));
+        assert!(!state.is_defined(1001));
+        assert!(!state.referenced_undefined(2000));
     }
 
     #[test]

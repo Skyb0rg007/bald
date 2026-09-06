@@ -19,6 +19,7 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap>,
     random_mmap_input: std::sync::atomic::AtomicBool,
+    read_medium_windows_inputs: std::sync::atomic::AtomicBool,
 }
 
 impl<'a> InputContext<'a> {
@@ -38,6 +39,7 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             random_mmap_input: std::sync::atomic::AtomicBool::new(false),
+            read_medium_windows_inputs: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -53,6 +55,14 @@ impl<'a> InputContext<'a> {
 
     pub fn storage(&self) -> &'a LinkStorage {
         self.storage
+    }
+
+    /// Debug-heavy PE links repeatedly scan archive contents. On Windows,
+    /// staging medium inputs in owned buffers reduces mapped-page faults and
+    /// address-space teardown cost; very large archives remain lazily mapped.
+    pub fn read_medium_windows_inputs(&self) {
+        self.read_medium_windows_inputs
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Every path opened by this invocation, first occurrence only.
@@ -160,6 +170,27 @@ fn mmap_opened<'link>(
     }
     if context.verbose {
         eprintln!("bald: attempt to open {} succeeded", path.display());
+    }
+    #[cfg(windows)]
+    if context
+        .read_medium_windows_inputs
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        use std::io::Read;
+        let len = known_len.or_else(|| {
+            file.metadata()
+                .ok()
+                .and_then(|meta| usize::try_from(meta.len()).ok())
+        });
+        if let Some(len) = len.filter(|len| (8 * 1024 * 1024..=512 * 1024 * 1024).contains(len)) {
+            let mut bytes = Vec::with_capacity(len);
+            let mut reader = file;
+            reader
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            anyhow::ensure!(bytes.len() == len, "input changed size while being read");
+            return Ok(context.storage().retain(bytes));
+        }
     }
     // Small files are read into the arena instead of mmapped. mmap takes the
     // process-wide mmap_lock, while a plain read measured over twice as fast

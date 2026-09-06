@@ -494,7 +494,7 @@ pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<&
 
 pub struct ImportSelection<'a> {
     pub alternate_names: &'a FxHashMap<&'a [u8], &'a [u8]>,
-    pub defined: &'a FxHashSet<&'a [u8]>,
+    pub defined: &'a names::NameMap<'a, ()>,
     pub coff_weak: &'a FxHashMap<&'a [u8], &'a [u8]>,
     pub available: &'a FxHashMap<&'a str, &'a ShortImport>,
     pub needed: &'a mut Vec<import::Needed>,
@@ -508,7 +508,7 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
     for _ in 0..=selection.alternate_names.len() + selection.coff_weak.len() {
         // A real definition or a COFF auxiliary weak alias wins over a
         // `/ALTERNATENAME` directive at every point in an alias chain.
-        if selection.defined.contains(current) {
+        if selection.defined.contains_key(current) {
             return false;
         }
         if let Some(&next) = selection.coff_weak.get(current) {
@@ -879,6 +879,84 @@ struct ComdatWinner {
     selection: u8,
 }
 
+fn merge_comdat(
+    previous: &mut ComdatWinner,
+    mut candidate: ComdatWinner,
+    objects: &[CoffObject],
+    info: &[Vec<Option<Comdat>>],
+) -> Result<()> {
+    let object = &objects[candidate.input.object().index()];
+    let section_index = candidate.input.section().index();
+    let Some(Comdat::Leader { key, .. }) = info[candidate.input.object().index()][section_index]
+    else {
+        unreachable!()
+    };
+    let previous_object = previous.input.object().index();
+    let previous_section = previous.input.section().index();
+    // MSVC uses ANY for /GR- vftables and LARGEST for /GR. Mixed
+    // RTTI settings are valid; use LARGEST regardless of input order.
+    if matches!(
+        (previous.selection, candidate.selection),
+        (IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_LARGEST)
+            | (IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_ANY)
+    ) {
+        previous.selection = IMAGE_COMDAT_SELECT_LARGEST;
+        candidate.selection = IMAGE_COMDAT_SELECT_LARGEST;
+    }
+    if previous.selection != candidate.selection {
+        bail!(
+            "conflicting COMDAT selection for `{}`: {} in {} and {} in {}",
+            String::from_utf8_lossy(key),
+            previous.selection,
+            objects[previous_object].name,
+            candidate.selection,
+            object.name
+        );
+    }
+    let old = &objects[previous_object].sections[previous_section];
+    let new = &object.sections[section_index];
+    match candidate.selection {
+        IMAGE_COMDAT_SELECT_NODUPLICATES => bail!(
+            "duplicate COMDAT `{}` in {} and {}",
+            String::from_utf8_lossy(key),
+            objects[previous_object].name,
+            object.name
+        ),
+        IMAGE_COMDAT_SELECT_ANY => {}
+        IMAGE_COMDAT_SELECT_SAME_SIZE => {
+            if old.size_of_raw_data != new.size_of_raw_data {
+                bail!(
+                    "COMDAT `{}` has different sizes in {} ({}) and {} ({})",
+                    String::from_utf8_lossy(key),
+                    objects[previous_object].name,
+                    old.size_of_raw_data,
+                    object.name,
+                    new.size_of_raw_data
+                );
+            }
+        }
+        IMAGE_COMDAT_SELECT_EXACT_MATCH => {
+            if old.size_of_raw_data != new.size_of_raw_data
+                || object.section_data(new) != objects[previous_object].section_data(old)
+            {
+                bail!(
+                    "COMDAT `{}` has different contents in {} and {}",
+                    String::from_utf8_lossy(key),
+                    objects[previous_object].name,
+                    object.name
+                );
+            }
+        }
+        IMAGE_COMDAT_SELECT_LARGEST => {
+            if new.size_of_raw_data > old.size_of_raw_data {
+                *previous = candidate;
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
 /// Select every leader before output placement. This is necessarily a
 /// separate pass: IMAGE_COMDAT_SELECT_LARGEST may replace an earlier input,
 /// and all associative sections must follow the final winner rather than the
@@ -896,85 +974,45 @@ pub fn select_comdats(
                 .collect()
         })
         .collect();
-    let mut winners: FxHashMap<&[u8], ComdatWinner> = FxHashMap::default();
-
-    for (object_index, object) in objects.iter().enumerate() {
-        for (section_index, role) in info[object_index].iter().enumerate() {
-            let Some(Comdat::Leader { key, selection }) = role else {
-                continue;
-            };
-            let mut candidate = ComdatWinner {
-                input: InputSectionRef::from_indices_unchecked(object_index, section_index),
-                selection: *selection,
-            };
-            let Some(previous) = winners.get_mut(key) else {
-                winners.insert(key, candidate);
-                continue;
-            };
-            let previous_object = previous.input.object().index();
-            let previous_section = previous.input.section().index();
-            // MSVC uses ANY for /GR- vftables and LARGEST for /GR. Mixed
-            // RTTI settings are valid; use LARGEST regardless of input order.
-            if matches!(
-                (previous.selection, candidate.selection),
-                (IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_LARGEST)
-                    | (IMAGE_COMDAT_SELECT_LARGEST, IMAGE_COMDAT_SELECT_ANY)
-            ) {
-                previous.selection = IMAGE_COMDAT_SELECT_LARGEST;
-                candidate.selection = IMAGE_COMDAT_SELECT_LARGEST;
-            }
-            if previous.selection != candidate.selection {
-                bail!(
-                    "conflicting COMDAT selection for `{}`: {} in {} and {} in {}",
-                    String::from_utf8_lossy(key),
-                    previous.selection,
-                    objects[previous_object].name,
-                    selection,
-                    object.name
-                );
-            }
-            let old = &objects[previous_object].sections[previous_section];
-            let new = &object.sections[section_index];
-            match candidate.selection {
-                IMAGE_COMDAT_SELECT_NODUPLICATES => bail!(
-                    "duplicate COMDAT `{}` in {} and {}",
-                    String::from_utf8_lossy(key),
-                    objects[previous_object].name,
-                    object.name
-                ),
-                IMAGE_COMDAT_SELECT_ANY => {}
-                IMAGE_COMDAT_SELECT_SAME_SIZE => {
-                    if old.size_of_raw_data != new.size_of_raw_data {
-                        bail!(
-                            "COMDAT `{}` has different sizes in {} ({}) and {} ({})",
-                            String::from_utf8_lossy(key),
-                            objects[previous_object].name,
-                            old.size_of_raw_data,
-                            object.name,
-                            new.size_of_raw_data
-                        );
-                    }
-                }
-                IMAGE_COMDAT_SELECT_EXACT_MATCH => {
-                    if old.size_of_raw_data != new.size_of_raw_data
-                        || object.section_data(new) != objects[previous_object].section_data(old)
-                    {
-                        bail!(
-                            "COMDAT `{}` has different contents in {} and {}",
-                            String::from_utf8_lossy(key),
-                            objects[previous_object].name,
-                            object.name
-                        );
-                    }
-                }
-                IMAGE_COMDAT_SELECT_LARGEST => {
-                    if new.size_of_raw_data > old.size_of_raw_data {
-                        *previous = candidate;
-                    }
-                }
-                _ => unreachable!(),
+    let groups: Vec<_> = info
+        .par_iter()
+        .enumerate()
+        .map(|(object, roles)| {
+            roles
+                .iter()
+                .enumerate()
+                .filter_map(|(section, role)| {
+                    let Some(Comdat::Leader { key, selection }) = role else {
+                        return None;
+                    };
+                    Some((
+                        *key,
+                        ComdatWinner {
+                            input: InputSectionRef::from_indices_unchecked(object, section),
+                            selection: *selection,
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .collect();
+    // Each name's candidates retain input order even when independent names
+    // are merged concurrently. Preserve the earliest input-order diagnostic.
+    let error = std::sync::Mutex::new(None::<((usize, usize), anyhow::Error)>);
+    let winners = names::NameMap::from_groups(&groups, |previous, candidate| {
+        if let Err(failure) = merge_comdat(previous, candidate, objects, info) {
+            let position = (
+                candidate.input.object().index(),
+                candidate.input.section().index(),
+            );
+            let mut error = error.lock().unwrap();
+            if error.as_ref().is_none_or(|(old, _)| position < *old) {
+                *error = Some((position, failure));
             }
         }
+    });
+    if let Some((_, error)) = error.into_inner().unwrap() {
+        return Err(error);
     }
 
     for winner in winners.values() {

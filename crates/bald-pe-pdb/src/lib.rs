@@ -262,6 +262,16 @@ fn build_module_stream(
     ids: &types::Records,
 ) -> Result<ModuleStream> {
     let mut bytes = build_module_symbols(module)?;
+    let capacity = module
+        .codeview_symbols
+        .iter()
+        .try_fold(module.c13.len(), |size, chunk| {
+            size.checked_add(chunk.len())
+                .context("PDB module size overflow")
+        })?
+        .checked_add(4)
+        .context("PDB module size overflow")?;
+    bytes.reserve(capacity);
     symbols::append(&mut bytes, module, name_ids, type_map, ids)?;
     let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
     let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;

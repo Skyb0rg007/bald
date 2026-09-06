@@ -251,6 +251,8 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "memchr",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2625,6 +2627,7 @@ dependencies = [
  "bald-pe-write-link",
  "bald-pe-write-plan",
  "bald-timing",
+ "hashbrown",
  "rayon",
  "rustc-hash",
  "tempfile",
@@ -2667,6 +2670,7 @@ dependencies = [
  "anyhow",
  "bald-parallel-write",
  "hashbrown",
+ "memchr",
  "rayon",
  "rustc-hash",
  "tempfile",
@@ -2683,6 +2687,7 @@ dependencies = [
  "bald-output-field",
  "bald-pe-pdb",
  "bald-pe-write-plan",
+ "memchr",
  "rayon",
  "rustc-hash",
 ]

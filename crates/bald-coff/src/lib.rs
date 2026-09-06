@@ -233,6 +233,7 @@ impl SymbolRecord<'_> {
             name_raw: [
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ],
+            name_len: 0,
             value: self.0.u32_le::<8>(),
             section_number: self.0.i16_le::<12>(),
             sym_type: self.0.u16_le::<14>(),
@@ -248,6 +249,7 @@ impl SymbolRecord<'_> {
 pub struct Symbol {
     /// Either an inline 8-byte name (`Inline`) or a string-table offset.
     pub name_raw: [u8; 8],
+    name_len: u32,
     pub value: u32,
     pub section_number: i16,
     pub sym_type: u16,
@@ -259,6 +261,7 @@ impl Symbol {
     fn placeholder() -> Symbol {
         Symbol {
             name_raw: [0; 8],
+            name_len: 0,
             value: 0,
             section_number: 0,
             sym_type: 0,
@@ -479,7 +482,7 @@ impl<'a> CoffObject<'a> {
             let record = symbol_records
                 .get(i)
                 .with_context(|| format!("{name}: truncated symbol {i}"))?;
-            let sym = SymbolRecord(record).decode();
+            let mut sym = SymbolRecord(record).decode();
             let naux = sym.aux_count as usize;
             let next = i
                 .checked_add(1 + naux)
@@ -500,6 +503,13 @@ impl<'a> CoffObject<'a> {
                     "symbol",
                     i,
                 )?;
+                sym.name_len = u32::try_from(
+                    memchr::memchr(0, &data[string_table_off + offset..string_table_end])
+                        .expect("validated string terminator"),
+                )
+                .context("COFF symbol name exceeds u32")?;
+            } else {
+                sym.name_len = sym.name_raw.iter().position(|&byte| byte == 0).unwrap_or(8) as u32;
             }
             if sym.storage_class == IMAGE_SYM_CLASS_EXTERNAL && sym.section_number > 0 {
                 defined_external_count += 1;
@@ -584,11 +594,23 @@ impl<'a> CoffObject<'a> {
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
         if let Some(off) = sym.long_name_offset() {
-            self.string_at(self.string_table_off + off)
+            &self.data
+                [self.string_table_off + off..self.string_table_off + off + sym.name_len as usize]
         } else {
-            let end = raw.iter().position(|&c| c == 0).unwrap_or(8);
-            &raw[..end]
+            &raw[..sym.name_len as usize]
         }
+    }
+
+    /// Borrow a validated symbol name directly from the input bytes. Unlike
+    /// `symbol_name`, inline names also survive the decoded object's lifetime.
+    pub fn symbol_name_at(&self, index: SymbolId) -> &'a [u8] {
+        let sym = &self.symbols[index.index()];
+        let at = if let Some(off) = sym.long_name_offset() {
+            self.string_table_off + off
+        } else {
+            self.header.pointer_to_symbol_table as usize + index.index() * SYMBOL_SIZE
+        };
+        &self.data[at..at + sym.name_len as usize]
     }
 
     /// Symbol-table identity named by a weak external's auxiliary record.
@@ -627,7 +649,7 @@ impl<'a> CoffObject<'a> {
         if sh.name[0] == b'/' {
             // "/<decimal offset>" into the string table (long section names).
             let s = &sh.name[1..];
-            let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+            let end = memchr::memchr(0, s).unwrap_or(s.len());
             if let Ok(txt) = std::str::from_utf8(&s[..end])
                 && let Ok(off) = txt.parse::<usize>()
             {
@@ -657,7 +679,7 @@ impl<'a> CoffObject<'a> {
 
     fn string_at(&self, off: usize) -> &'a [u8] {
         let s = &self.data[off.min(self.data.len())..];
-        let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+        let end = memchr::memchr(0, s).unwrap_or(s.len());
         &s[..end]
     }
 
@@ -997,6 +1019,31 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(error.contains("string-table offset"), "{error}");
+    }
+
+    #[test]
+    fn symbol_names_borrow_input_bytes_after_decoded_object_is_dropped() {
+        let long = b"a_long_external_symbol_name\0";
+        let mut bytes = object(20 + 3 * SYMBOL_SIZE + 4 + long.len(), 0, 20, 3);
+        bytes[20..28].copy_from_slice(b"inline\0\0");
+        bytes[20 + SYMBOL_SIZE..28 + SYMBOL_SIZE].copy_from_slice(b"eightchr");
+        put32(&mut bytes, 20 + 2 * SYMBOL_SIZE + 4, 4);
+        put32(&mut bytes, 20 + 3 * SYMBOL_SIZE, (4 + long.len()) as u32);
+        bytes[24 + 3 * SYMBOL_SIZE..].copy_from_slice(long);
+        let names = {
+            let object = CoffObject::parse("names.obj", &bytes).unwrap();
+            (0..3)
+                .map(|i| {
+                    let name = object.symbol_name_at(SymbolId::from_usize_unchecked(i));
+                    assert_eq!(name, object.symbol_name(&object.symbols[i]));
+                    name
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names,
+            [b"inline".as_slice(), b"eightchr", &long[..long.len() - 1]]
+        );
     }
 
     #[test]

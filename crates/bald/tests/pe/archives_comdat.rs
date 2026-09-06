@@ -959,3 +959,129 @@ fn infer_wide_crt_startup_before_archive_extraction() {
         }
     }
 }
+
+#[test]
+fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // Enough leaders and externals to use sharded merging and parallel GC.
+    // Half the graph is a rooted cycle; the other half is an unreachable cycle.
+    let mut source = String::from(".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n");
+    for i in 0..18000 {
+        let next = if i == 8999 {
+            0
+        } else if i == 17999 {
+            9000
+        } else {
+            i + 1
+        };
+        source.push_str(&format!(
+            ".section .text$n{i},\"xr\",discard,node{i}\n.globl node{i}\nnode{i}: jmp node{next}\n"
+        ));
+    }
+    let object = t.cc("graph.s", &source);
+    // Duplicates force winner selection; the rooted cycle must keep exactly
+    // the first object's definitions and its associated references.
+    let duplicate = t.cc(
+        "duplicate.s",
+        &source.replace(
+            ".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n",
+            "",
+        ),
+    );
+    let mut images = Vec::new();
+    for threads in [1, 4] {
+        let output = t.path(&format!("graph-{threads}.exe"));
+        let result = Command::new(bald_test_support::bald_executable())
+            .env("RAYON_NUM_THREADS", threads.to_string())
+            .args([
+                "--no-fork",
+                "/ENTRY:mainCRTStartup",
+                "/OPT:REF,NOICF",
+                "/TIMESTAMP:0",
+            ])
+            .arg(format!("/OUT:{}", output.display()))
+            .args([&object, &duplicate])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let (_, text) = pe_section(&output, b".text");
+        // 9000 live five-byte branches, plus the entry. Section file padding
+        // is below a file-alignment unit and cannot hide another whole cycle.
+        assert!((45005..45517).contains(&text.len()), "{}", text.len());
+        images.push(std::fs::read(output).unwrap());
+    }
+    assert_eq!(images[0], images[1]);
+}
+
+#[test]
+fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones() {
+    if !tools() || Command::new("llvm-ar").arg("--version").output().is_err() {
+        return;
+    }
+    let t = P::new();
+    let good = t.cc("good.c", "int good(void){return 42;}");
+    let bad = t.cc("bad.c", "int bad(void){return 13;}");
+    let root = t.cc("root.c", "int good(void); int entry(void){return good();}");
+    let library = t.path("prefetch.lib");
+    let mut command = Command::new("llvm-ar");
+    command.arg("rcs").arg(&library).arg(&bad);
+    for i in 0..128 {
+        let copy = t.path(&format!("copy{i}.obj"));
+        std::fs::copy(&good, &copy).unwrap();
+        command.arg(copy);
+    }
+    assert!(command.status().unwrap().success());
+    // Corrupt only the first regular member after the valid linker indexes
+    // were written. Its symbol-table offset is now outside the member body.
+    let mut bytes = std::fs::read(&library).unwrap();
+    let mut at = 8;
+    loop {
+        let header = &bytes[at..at + 60];
+        let name = std::str::from_utf8(&header[..16]).unwrap().trim();
+        let size: usize = std::str::from_utf8(&header[48..58])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        if name == "bad.obj/" || name == "bad.obj" {
+            bytes[at + 60 + 8..at + 60 + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+            break;
+        }
+        at += 60 + size + (size & 1);
+        assert!(at + 60 <= bytes.len(), "missing bad.obj member");
+    }
+    std::fs::write(&library, bytes).unwrap();
+    for threads in [1, 4] {
+        for selected in [false, true] {
+            let mut command = Command::new(bald_test_support::bald_executable());
+            command
+                .env("RAYON_NUM_THREADS", threads.to_string())
+                .args(["--no-fork", "/ENTRY:entry"])
+                .arg(format!("/OUT:{}", t.path("prefetch.exe").display()))
+                .args([&root, &library]);
+            if selected {
+                command.arg("/INCLUDE:bad");
+            }
+            let result = command.output().unwrap();
+            assert_eq!(
+                result.status.success(),
+                !selected,
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            if selected {
+                assert!(
+                    String::from_utf8_lossy(&result.stderr)
+                        .contains("symbol table is out of bounds")
+                );
+            }
+        }
+    }
+}

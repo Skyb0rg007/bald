@@ -48,21 +48,48 @@ fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
 }
 
 #[derive(Default)]
-struct ArchiveNames {
-    ids: rustc_hash::FxHashMap<Vec<u8>, usize>,
+struct ArchiveNames<'a> {
+    ids: hashbrown::HashTable<(u64, std::borrow::Cow<'a, [u8]>, usize)>,
 }
-impl ArchiveNames {
+fn archive_name_hash(name: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = rustc_hash::FxHasher::default();
+    name.hash(&mut hash);
+    hash.finish()
+}
+impl<'a> ArchiveNames<'a> {
+    fn lookup(&self, name: &[u8]) -> Option<usize> {
+        self.ids
+            .find(archive_name_hash(name), |(_, key, _)| key.as_ref() == name)
+            .map(|entry| entry.2)
+    }
     fn intern(&mut self, name: &[u8]) -> usize {
-        if let Some(&id) = self.ids.get(name) {
-            return id;
+        let hash = archive_name_hash(name);
+        if let Some(entry) = self.ids.find(hash, |(_, key, _)| key.as_ref() == name) {
+            return entry.2;
         }
-        let id = self.ids.len();
-        self.ids.insert(name.to_vec(), id);
-        id
+        self.insert(hash, std::borrow::Cow::Owned(name.to_vec()))
+    }
+    fn intern_borrowed(&mut self, name: &'a [u8]) -> usize {
+        let hash = archive_name_hash(name);
+        if let Some(entry) = self.ids.find(hash, |(_, key, _)| key.as_ref() == name) {
+            return entry.2;
+        }
+        self.insert(hash, std::borrow::Cow::Borrowed(name))
     }
     fn intern_owned(&mut self, name: Vec<u8>) -> usize {
-        let next = self.ids.len();
-        *self.ids.entry(name).or_insert(next)
+        let hash = archive_name_hash(&name);
+        if let Some(entry) = self.ids.find(hash, |(_, key, _)| key.as_ref() == name) {
+            return entry.2;
+        }
+        self.insert(hash, std::borrow::Cow::Owned(name))
+    }
+    fn insert(&mut self, hash: u64, name: std::borrow::Cow<'a, [u8]>) -> usize {
+        let id = self.ids.len();
+        // Retain hashes so table growth never rescans long C++ names.
+        self.ids
+            .insert_unique(hash, (hash, name, id), |entry| entry.0);
+        id
     }
 }
 
@@ -91,19 +118,20 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 /// in command-line order, including weak aliases and first-definition choices.
 #[derive(Default)]
 struct ExtractionCache<'a> {
-    names: ArchiveNames,
+    names: ArchiveNames<'a>,
     indexed_inputs: usize,
+    prefetched_archives: rustc_hash::FxHashSet<usize>,
     object_slots: Vec<usize>,
-    definers: rustc_hash::FxHashMap<usize, (usize, u64)>,
+    definers: Vec<Option<(usize, u64)>>,
     archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
     summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
     objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
 }
 
-fn cached_archive_symbols(
-    object: &coff::CoffObject,
+fn cached_archive_symbols<'a>(
+    object: &coff::CoffObject<'a>,
     key: (usize, u64),
-    names: &mut ArchiveNames,
+    names: &mut ArchiveNames<'a>,
     summaries: &mut rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
 ) -> std::sync::Arc<ArchiveSymbols> {
     summaries
@@ -112,7 +140,10 @@ fn cached_archive_symbols(
         .clone()
 }
 
-fn coff_archive_symbols(o: &coff::CoffObject, names: &mut ArchiveNames) -> ArchiveSymbols {
+fn coff_archive_symbols<'a>(
+    o: &coff::CoffObject<'a>,
+    names: &mut ArchiveNames<'a>,
+) -> ArchiveSymbols {
     let mut symbols = ArchiveSymbols::default();
     for (index, s) in o.symbols.iter().enumerate() {
         if s.storage_class != coff::IMAGE_SYM_CLASS_EXTERNAL {
@@ -126,10 +157,10 @@ fn coff_archive_symbols(o: &coff::CoffObject, names: &mut ArchiveNames) -> Archi
                 // Retain indices, not new name IDs: default-library restarts
                 // must preserve the original interning and alias-root order.
                 symbols.weak_indices.push(index);
-                if let Some(fallback) = o.symbols.get(fallback.index()) {
+                if o.symbols.get(fallback.index()).is_some() {
                     symbols
                         .undefined
-                        .push(names.intern(o.symbol_name(fallback)));
+                        .push(names.intern_borrowed(o.symbol_name_at(fallback)));
                 }
             }
             continue;
@@ -138,9 +169,13 @@ fn coff_archive_symbols(o: &coff::CoffObject, names: &mut ArchiveNames) -> Archi
             || s.section_number == coff::IMAGE_SYM_ABSOLUTE
             || s.common_size().is_some()
         {
-            symbols.defined.push(names.intern(o.symbol_name(s)));
+            symbols.defined.push(names.intern_borrowed(
+                o.symbol_name_at(bald_coff::SymbolId::from_usize_unchecked(index)),
+            ));
         } else if s.section_number == coff::IMAGE_SYM_UNDEFINED {
-            symbols.undefined.push(names.intern(o.symbol_name(s)));
+            symbols.undefined.push(names.intern_borrowed(
+                o.symbol_name_at(bald_coff::SymbolId::from_usize_unchecked(index)),
+            ));
         }
     }
     // `/INCLUDE:name` in `.drectve` is an artificial undefined reference.
@@ -180,6 +215,7 @@ fn extract_coff_inputs<'a>(
     let ExtractionCache {
         names,
         indexed_inputs,
+        prefetched_archives,
         object_slots,
         definers: ar_index,
         archives,
@@ -202,7 +238,11 @@ fn extract_coff_inputs<'a>(
         if let Some(archive) = archive {
             let ar = archive?;
             for (name, off) in ar.index {
-                ar_index.entry(names.intern_owned(name)).or_insert((i, off));
+                let id = names.intern_borrowed(name);
+                if id >= ar_index.len() {
+                    ar_index.resize(id + 1, None);
+                }
+                ar_index[id].get_or_insert((i, off));
             }
             archives.insert(
                 i,
@@ -304,98 +344,136 @@ fn extract_coff_inputs<'a>(
             .iter()
             .flat_map(|symbols| symbols.undefined.iter().copied())
             .chain(eager.undefined);
-        let before = (objects.len(), imports.len());
-        archive_extract::extract_ids(names.ids.len(), defined, roots, ar_index, |loc, reason| {
-            archive_claims.insert(*reason);
-            if !loaded_archive_members.insert(loc) {
-                return Ok(Arc::new(ArchiveSymbols {
-                    defined: vec![*reason],
-                    ..Default::default()
-                }));
-            }
-            let members = &archives[&loc.0].members;
-            let member = members
-                .binary_search_by_key(&loc.1, |(offset, _)| *offset)
-                .ok()
-                .map(|index| &members[index].1);
-            match member {
-                Some(coff_archive::Member::Coff(bytes)) => {
-                    let object = if let Some(object) = cached_objects.get(&loc) {
-                        object.clone()
-                    } else {
-                        let object = Arc::new(
-                            coff::CoffObject::parse(
-                                format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
-                                bytes,
-                            )
-                            .map_err(bald_error::Error::into_anyhow)?,
-                        );
-                        cached_objects.insert(loc, object.clone());
-                        object
-                    };
-                    let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
-                    let selected = symbols.clone();
-                    summaries.push(symbols);
-                    objects.push(object);
-                    Ok(selected)
-                }
-                Some(coff_archive::Member::Import(bytes)) => {
-                    // Import libraries participate in the same lazy, ordered
-                    // archive resolution as regular object members. Recording
-                    // every short-import member up front made a later DLL win
-                    // when two libraries exported the same name, even though
-                    // the first archive's symbol index was selected.
-                    imports.push(coff_archive::parse_short_import(bytes)?);
-                    Ok(Arc::new(ArchiveSymbols {
+        let (_, live_state) = archive_extract::extract_ids_with_state(
+            names.ids.len(),
+            defined,
+            roots,
+            |id| ar_index.get(id).copied().flatten(),
+            |loc, reason| {
+                archive_claims.insert(*reason);
+                if !loaded_archive_members.insert(loc) {
+                    return Ok(Arc::new(ArchiveSymbols {
                         defined: vec![*reason],
                         ..Default::default()
-                    }))
+                    }));
                 }
-                Some(coff_archive::Member::Thin(name)) => {
-                    let path = paths[loc.0]
-                        .parent()
-                        .unwrap_or_else(|| std::path::Path::new("."))
-                        .join(name);
-                    let bytes = load_thin(&path).with_context(|| {
-                        format!(
-                            "cannot read thin archive member {} from {}",
-                            path.display(),
-                            paths[loc.0].display()
-                        )
-                    })?;
-                    let object = if let Some(object) = cached_objects.get(&loc) {
-                        object.clone()
-                    } else {
-                        let object = Arc::new(
-                            coff::CoffObject::parse(path.display().to_string(), bytes)
+                let members = &archives[&loc.0].members;
+                // Once an archive is actually needed, parse independent COFF
+                // payloads in parallel. Selection, symbol interning and directive
+                // order remain lazy and serial. Errors in unselected members are
+                // ignored here; a selected malformed member is parsed normally
+                // below and reports the original diagnostic.
+                if (members.len() >= 128
+                    || (members.len() >= 8 && datas[loc.0].len() >= 8 * 1024 * 1024))
+                    && datas[loc.0].len() <= 512 * 1024 * 1024
+                    && rayon::current_num_threads() > 1
+                    && prefetched_archives.insert(loc.0)
+                {
+                    let parsed: Vec<_> = members
+                        .par_iter()
+                        .filter_map(|(offset, member)| {
+                            let coff_archive::Member::Coff(bytes) = member else {
+                                return None;
+                            };
+                            let key = (loc.0, *offset);
+                            if cached_objects.contains_key(&key) {
+                                return None;
+                            }
+                            coff::CoffObject::parse(
+                                format!("{}(member at {:#x})", paths[loc.0].display(), offset),
+                                bytes,
+                            )
+                            .ok()
+                            .map(|object| (key, Arc::new(object)))
+                        })
+                        .collect();
+                    cached_objects.extend(parsed);
+                }
+                let member = members
+                    .binary_search_by_key(&loc.1, |(offset, _)| *offset)
+                    .ok()
+                    .map(|index| &members[index].1);
+                match member {
+                    Some(coff_archive::Member::Coff(bytes)) => {
+                        let object = if let Some(object) = cached_objects.get(&loc) {
+                            object.clone()
+                        } else {
+                            let object = Arc::new(
+                                coff::CoffObject::parse(
+                                    format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
+                                    bytes,
+                                )
                                 .map_err(bald_error::Error::into_anyhow)?,
-                        );
-                        cached_objects.insert(loc, object.clone());
-                        object
-                    };
-                    let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
-                    let selected = symbols.clone();
-                    summaries.push(symbols);
-                    objects.push(object);
-                    Ok(selected)
+                            );
+                            cached_objects.insert(loc, object.clone());
+                            object
+                        };
+                        let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
+                        let selected = symbols.clone();
+                        summaries.push(symbols);
+                        objects.push(object);
+                        Ok(selected)
+                    }
+                    Some(coff_archive::Member::Import(bytes)) => {
+                        // Import libraries participate in the same lazy, ordered
+                        // archive resolution as regular object members. Recording
+                        // every short-import member up front made a later DLL win
+                        // when two libraries exported the same name, even though
+                        // the first archive's symbol index was selected.
+                        let import = coff_archive::parse_short_import(bytes)?;
+                        let public = names.intern(import.name.as_bytes());
+                        let indirect =
+                            names.intern_owned(format!("__imp_{}", import.name).into_bytes());
+                        imports.push(import);
+                        Ok(Arc::new(ArchiveSymbols {
+                            defined: vec![*reason, public, indirect],
+                            ..Default::default()
+                        }))
+                    }
+                    Some(coff_archive::Member::Thin(name)) => {
+                        let path = paths[loc.0]
+                            .parent()
+                            .unwrap_or_else(|| std::path::Path::new("."))
+                            .join(name);
+                        let bytes = load_thin(&path).with_context(|| {
+                            format!(
+                                "cannot read thin archive member {} from {}",
+                                path.display(),
+                                paths[loc.0].display()
+                            )
+                        })?;
+                        let object = if let Some(object) = cached_objects.get(&loc) {
+                            object.clone()
+                        } else {
+                            let object = Arc::new(
+                                coff::CoffObject::parse(path.display().to_string(), bytes)
+                                    .map_err(bald_error::Error::into_anyhow)?,
+                            );
+                            cached_objects.insert(loc, object.clone());
+                            object
+                        };
+                        let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
+                        let selected = symbols.clone();
+                        summaries.push(symbols);
+                        objects.push(object);
+                        Ok(selected)
+                    }
+                    Some(coff_archive::Member::Meta) | None => anyhow::bail!(
+                        "{}: archive index names missing member at {:#x}",
+                        paths[loc.0].display(),
+                        loc.1
+                    ),
                 }
-                Some(coff_archive::Member::Meta) | None => anyhow::bail!(
-                    "{}: archive index names missing member at {:#x}",
-                    paths[loc.0].display(),
-                    loc.1
-                ),
-            }
-        })?;
-        if before != (objects.len(), imports.len()) {
-            continue;
-        }
+            },
+        )?;
+        // Both public and IAT spellings of a selected short import enter the
+        // queue's definition set immediately, just like ordinary COFF symbols.
+        // Only directive aliases can require another reachability pass.
 
         let alternate_names = coff::alternate_names(objects.iter().map(Arc::as_ref))?;
         if alternate_names.is_empty() {
-            // Extraction already reached its fixpoint. Rebuilding every
-            // object's symbol sets below is only needed to activate directive
-            // aliases; ordinary references and COFF weak fallbacks have
-            // already participated in extraction.
+            // Ordinary references and COFF weak fallbacks have already
+            // participated in extraction; only directive aliases remain.
             break;
         }
 
@@ -403,44 +481,21 @@ fn extract_coff_inputs<'a>(
         // that are genuinely referenced and still undefined. A COFF weak
         // external already carries its own auxiliary fallback and takes
         // precedence over a directive alias for the same public name.
-        let mut live = archive_extract::Symbols::default();
         let mut coff_weak: rustc_hash::FxHashSet<usize> = Default::default();
         for (object, symbols) in objects.iter().zip(&summaries) {
             for &index in &symbols.weak_indices {
                 coff_weak.insert(names.intern(object.symbol_name(&object.symbols[index])));
             }
         }
-        for import in &imports {
-            live.defined.push(names.intern(import.name.as_bytes()));
-            live.defined
-                .push(names.intern_owned(format!("__imp_{}", import.name).into_bytes()));
-        }
-        live.defined.extend(archive_claims.iter().cloned());
-        live.undefined.push(names.intern(entry.as_bytes()));
-        live.undefined.extend(export_roots.iter().cloned());
-        live.undefined.extend(alternate_roots.iter().cloned());
-        let mut live_state = vec![0u8; names.ids.len()];
-        for symbols in &summaries {
-            for &name in &symbols.defined {
-                live_state[name] |= 1;
-            }
-            for &name in &symbols.undefined {
-                live_state[name] |= 2;
-            }
-        }
-        for name in live.defined {
-            live_state[name] |= 1;
-        }
-        for name in live.undefined {
-            live_state[name] |= 2;
-        }
         let mut added = false;
         for (from, to) in alternate_names {
             let from = names.intern(from);
             let to = names.intern(to);
-            if live_state.get(from).is_some_and(|state| state & 3 == 2)
+            if live_state.referenced_undefined(from)
+                && !archive_claims.contains(&from)
                 && !coff_weak.contains(&from)
-                && live_state.get(to).is_none_or(|state| state & 1 == 0)
+                && !live_state.is_defined(to)
+                && !archive_claims.contains(&to)
                 && alternate_roots.insert(to)
             {
                 added = true;
@@ -756,6 +811,9 @@ fn link_inner<'link>(
     // files into per-worker arenas and maps large files, so these zero-copy
     // CoffObject views remain valid for the whole link. Indexed collection
     // retains command-line order while independent opens run in parallel.
+    if pe_args.pdb.is_some() {
+        input_context.read_medium_windows_inputs();
+    }
     timer.phase("pe-inputs");
     let mut datas: Vec<&[u8]> =
         par_collect_ok(paths.par_iter().map(|path| mmap_input(input_context, path)))?;
@@ -863,11 +921,12 @@ fn link_inner<'link>(
             });
             let has = |index: usize, name: &[u8]| {
                 defined[index]
-                    || extraction_cache
-                        .names
-                        .ids
-                        .get(name)
-                        .is_some_and(|id| extraction_cache.definers.contains_key(id))
+                    || extraction_cache.names.lookup(name).is_some_and(|id| {
+                        extraction_cache
+                            .definers
+                            .get(id)
+                            .is_some_and(Option::is_some)
+                    })
             };
             let inferred = if !has(0, narrow) && has(1, wide) {
                 wide_startup
@@ -949,6 +1008,7 @@ fn link_inner<'link>(
         );
     }
     let resource_data = resources::build(&resource_paths, &objects, pe_args, machine, dll)?;
+    timer.phase("pe-resources");
     if let Some(data) = &resource_data {
         anyhow::ensure!(
             !objects.iter().any(|object| object
