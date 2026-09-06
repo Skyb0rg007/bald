@@ -437,8 +437,12 @@ checks input mutation detection, replay safety, output retention and result
 eligibility. Run the smaller applications for quick iteration and retain the
 separate Chromium run for large-input coverage.
 
-The latest [public workload expansion](results/windows-2026-09-06/windows-public-expanded-42b8a14c.md)
-records 108 validated samples for Clang, LLD and Blender at revision `42b8a14c`;
-RAD leads all three. The preceding [SQLite, ripgrep and Godot report](results/windows-2026-09-06/windows-applications-875e7bcc.md)
-records Bald wins at revision `875e7bcc`. Those inputs were not rerun for the
-expansion. Each report retains its own candidate identity and measurements.
+The latest [Blender comparison](results/windows-2026-09-06/windows-blender-f6514330.md)
+records a 6.35% median lead over ordinary RAD at `f6514330`, with all 36 outputs
+validated. One slow Bald sample makes this a median lead, not a tail-latency or
+arithmetic-mean win. The earlier [public workload expansion](results/windows-2026-09-06/windows-public-expanded-42b8a14c.md)
+records 108 validated Clang, LLD and Blender samples at `42b8a14c`, where RAD led
+all three. Clang and LLD were not rescored against RAD for the Blender change.
+The [SQLite, ripgrep and Godot report](results/windows-2026-09-06/windows-applications-875e7bcc.md)
+records Bald wins at `875e7bcc`. Each report retains its own candidate identity
+and measurements.
