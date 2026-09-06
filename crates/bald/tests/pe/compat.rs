@@ -561,6 +561,82 @@ _load_config_used:
 }
 
 #[test]
+fn executable_import_library_is_optional_without_exports() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for exported in [false, true] {
+        let obj = t.cc("exe-exports.c", if exported {
+            "__declspec(dllexport) int answer(void) { return 42; } int entry(void) { return answer(); }"
+        } else { "int entry(void) { return 42; }" });
+        for (name, linker) in [
+            ("bald", bald_executable()),
+            ("lld", std::path::PathBuf::from("lld-link")),
+        ] {
+            let image = t.path(&format!("{name}-exports.exe"));
+            let library = t.path(&format!("{name}-exports.lib"));
+            std::fs::write(&library, b"preserve if no exports").unwrap();
+            run(Command::new(linker)
+                .args([
+                    "/ENTRY:entry",
+                    "/SUBSYSTEM:CONSOLE",
+                    "/NODEFAULTLIB",
+                    "/VERSION:7.42",
+                ])
+                .arg(format!("/OUT:{}", image.display()))
+                .arg(format!("/IMPLIB:{}", library.display()))
+                .arg(&obj));
+            if exported {
+                let dump = run(Command::new("llvm-readobj")
+                    .arg("--coff-exports")
+                    .arg(&image));
+                assert!(dump.contains("Name: answer"), "{dump}");
+                let archive = std::fs::read(&library).unwrap();
+                assert!(archive.starts_with(b"!<arch>\n"));
+                assert!(archive.windows(6).any(|bytes| bytes == b"answer"));
+            } else {
+                assert_eq!(std::fs::read(&library).unwrap(), b"preserve if no exports");
+            }
+            let headers = run(Command::new("llvm-readobj")
+                .arg("--file-headers")
+                .arg(&image));
+            assert!(headers.contains("MajorImageVersion: 7"), "{headers}");
+            assert!(headers.contains("MinorImageVersion: 42"), "{headers}");
+        }
+    }
+}
+
+#[test]
+fn explicit_manifest_resource_id_overrides_exe_and_dll_defaults() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let obj = t.cc("manifest-entry.c", "int entry(void) { return 42; }");
+    for (dll, id) in [(false, 42), (true, 1)] {
+        for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
+            let image = t.path(if dll { "manifest.dll" } else { "manifest.exe" });
+            let mut command = Command::new(linker);
+            command
+                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB"])
+                .arg(format!("/MANIFEST:EMBED,ID={id}"))
+                .arg(format!("/OUT:{}", image.display()))
+                .arg(&obj);
+            if dll {
+                command.arg("/DLL");
+            }
+            run(&mut command);
+            let dump = run(Command::new("llvm-readobj")
+                .arg("--coff-resources")
+                .arg(&image));
+            assert!(dump.contains(&format!("(ID {id})")), "{dump}");
+            assert!(dump.contains("MANIFEST"), "{dump}");
+        }
+    }
+}
+
+#[test]
 fn resource_inputs_merge_and_manifests_are_embedded() {
     if !tools()
         || Command::new("llvm-rc").arg("/help").output().is_err()
@@ -607,7 +683,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         .args([
             "--no-fork",
             "/ENTRY:mainCRTStartup",
-            "/MANIFEST:EMBED",
+            "/MANIFEST:EMBED,ID=1",
             "/MANIFESTUAC:NO",
             "/DEBUG:FULL",
         ])

@@ -158,7 +158,9 @@ pub fn detect<'input>(
         use std::io::Read;
         // COFF needs 20 bytes; Mach-O, fat, ELF, bitcode and ar need at most
         // eight. One read replaces the old Mach-O and COFF reads.
-        let mut header = [0u8; 20];
+        // Bigobj's distinguishing class ID extends beyond the ordinary
+        // 20-byte COFF header. Read the complete largest supported header.
+        let mut header = [0u8; 56];
         let n = match file.read(&mut header) {
             Ok(n) => n,
             Err(source) => {

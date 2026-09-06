@@ -257,6 +257,11 @@ pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16
 }
 
 fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
+    if bald_coff::is_bigobj(object.data) {
+        let header_identity = u64::from_le_bytes(object.data[..8].try_into().unwrap());
+        return twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[12..])
+            .to_le_bytes();
+    }
     // Parsing has already established that every COFF object has a complete
     // 20-byte file header. Hash its validated representation directly instead
     // of revisiting every parsed section and symbol. Besides avoiding many
@@ -339,6 +344,27 @@ mod guid_hash_tests {
     fn debug_identity_distinguishes_content_and_field_boundaries() {
         assert_ne!(digest(&[b"abc"]), digest(&[b"abd"]));
         assert_ne!(digest(&[b"ab", b"c"]), digest(&[b"a", b"bc"]));
+    }
+
+    #[test]
+    fn bigobj_identity_ignores_its_timestamp_without_ignoring_header_fields() {
+        let mut bytes = vec![0; 56];
+        bytes[..8].copy_from_slice(&[0, 0, 255, 255, 2, 0, 0x64, 0x86]);
+        bytes[12..28].copy_from_slice(&[
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
+            0xdc, 0xb8,
+        ]);
+        let initial = coff_content_digest(&CoffObject::parse("big", &bytes).unwrap());
+        bytes[8..12].copy_from_slice(&123u32.to_le_bytes());
+        assert_eq!(
+            initial,
+            coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
+        );
+        bytes[6..8].copy_from_slice(&bald_coff::IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
+        assert_ne!(
+            initial,
+            coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
+        );
     }
 
     #[test]
@@ -721,7 +747,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         }
         let selection = aux[14];
         if selection == IMAGE_COMDAT_SELECT_ASSOCIATIVE {
-            let parent = u16::from_le_bytes([aux[12], aux[13]]) as usize;
+            let parent = u32::from_le_bytes([aux[12], aux[13], aux[16], aux[17]]) as usize;
             if parent == 0 || parent > o.sections.len() || parent - 1 == sidx {
                 bail!(
                     "{}: COMDAT section {} has invalid associative parent {}",

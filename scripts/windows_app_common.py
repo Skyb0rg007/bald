@@ -80,6 +80,12 @@ def record(path: Path) -> dict:
     return {'path': str(path), 'bytes': stat.st_size, 'sha256': sha256(path)}
 
 
+def output_artifacts(executable: Path) -> list[dict]:
+    required = [executable, Path(str(executable) + '.pdb')]
+    optional = [Path(str(executable) + suffix) for suffix in ('.lib', '.manifest')]
+    return [record(path) for path in [*required, *[p for p in optional if p.is_file()]]]
+
+
 def content_identity(records: list[dict]) -> str:
     digest = hashlib.sha256()
     for item in sorted(records, key=lambda item: item['path']):

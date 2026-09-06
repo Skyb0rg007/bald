@@ -569,9 +569,17 @@ fn pe_library_key(path: &std::path::Path) -> String {
 #[derive(Default)]
 struct DefaultLibraryCache {
     loaded: rustc_hash::FxHashSet<String>,
+    loaded_names: rustc_hash::FxHashSet<Vec<u8>>,
     resolved: rustc_hash::FxHashMap<Vec<u8>, (std::path::PathBuf, String)>,
 }
 impl DefaultLibraryCache {
+    fn mark_loaded(&mut self, path: &std::path::Path) {
+        self.loaded.insert(pe_library_key(path));
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            self.loaded_names
+                .insert(name.to_ascii_lowercase().into_bytes());
+        }
+    }
     fn resolve(
         &mut self,
         name: &[u8],
@@ -621,6 +629,18 @@ fn next_pe_default_library(
             let folded = name.iter().map(u8::to_ascii_lowercase).collect::<Vec<_>>();
             if suppress_all || !visited_names.insert(folded) {
                 continue;
+            }
+            // A bare /DEFAULTLIB names an already supplied archive by its
+            // filename, even when that archive lives outside every /LIBPATH.
+            // Keep explicit path requests distinct.
+            if !name.contains(&b'/') && !name.contains(&b'\\') {
+                let mut filename = name.to_ascii_lowercase();
+                if !filename.contains(&b'.') {
+                    filename.extend_from_slice(b".lib");
+                }
+                if cache.loaded_names.contains(&filename) {
+                    continue;
+                }
             }
             let (path, key) = cache.resolve(name, dirs)?.clone();
             if suppressed.contains(&key) || cache.loaded.contains(&key) {
@@ -698,12 +718,8 @@ fn link_inner<'link>(
     // this before archive extraction because an entry living in a library is
     // itself a reachability root even when no relocation names it.
     let dll = shared;
-    if !dll
-        && (pe_args.out_implib.is_some()
-            || pe_args.output_def.is_some()
-            || pe_args.export_all_symbols)
-    {
-        anyhow::bail!("--out-implib, --output-def, and --export-all-symbols require -shared/--dll");
+    if !dll && (pe_args.output_def.is_some() || pe_args.export_all_symbols) {
+        anyhow::bail!("--output-def and --export-all-symbols require -shared/--dll");
     }
     let side_outputs: Vec<_> = [&pe_args.pdb, &pe_args.out_implib, &pe_args.output_def]
         .into_iter()
@@ -843,8 +859,12 @@ fn link_inner<'link>(
             .or_else(|| {
                 datas
                     .iter()
-                    .find(|data| coff::is_coff(data) && data[..2] != [0, 0])
-                    .map(|data| u16::from_le_bytes([data[0], data[1]]))
+                    .filter(|data| coff::is_coff(data))
+                    .map(|data| {
+                        let at = if coff::is_bigobj(data) { 6 } else { 0 };
+                        u16::from_le_bytes([data[at], data[at + 1]])
+                    })
+                    .find(|machine| *machine != coff::IMAGE_FILE_MACHINE_UNKNOWN)
             })
             .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
         Some(directives::object(machine, &command_directives)?)
@@ -865,7 +885,7 @@ fn link_inner<'link>(
     let mut default_libraries = DefaultLibraryCache::default();
     for (path, data) in paths.iter().zip(&datas) {
         if coff_archive::is_archive(data) {
-            default_libraries.loaded.insert(pe_library_key(path));
+            default_libraries.mark_loaded(path);
         }
     }
     let mut eager_entry_definitions = None;
@@ -961,7 +981,7 @@ fn link_inner<'link>(
             )
         })?;
         if coff_archive::is_archive(data) {
-            default_libraries.loaded.insert(pe_library_key(&path));
+            default_libraries.mark_loaded(&path);
         }
         paths.push(path);
         datas.push(data);
@@ -1143,7 +1163,11 @@ fn link_inner<'link>(
         )
         .with_context(|| format!("cannot create definition file {}", path.display()))?;
     }
-    if let Some(path) = &pe_args.out_implib {
+    // CMake supplies /IMPLIB for executables too. Like link.exe/lld-link,
+    // leave that path untouched when the executable has no exports.
+    if let Some(path) = &pe_args.out_implib
+        && (dll || !linked.exports.is_empty())
+    {
         bald_output_io::write_artifact(
             path,
             &import_library(opts.machine, &opts.dll_name, &linked.exports)?,

@@ -111,8 +111,10 @@ impl<'a> Archive<'a> {
                     bail!("empty thin archive member path");
                 }
                 Member::Thin(path)
-            } else if FixedRecord::<4>::at(body, 0)
-                .is_some_and(|prefix| prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff)
+            } else if !is_bigobj(body)
+                && FixedRecord::<4>::at(body, 0).is_some_and(|prefix| {
+                    prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff
+                })
             {
                 // Validate every member eagerly, but retain the borrowed
                 // record and allocate its strings only if archive extraction
@@ -164,6 +166,16 @@ fn parse_first_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)
         name_cur = end + 1;
     }
     Ok(())
+}
+
+#[doc(hidden)]
+pub fn is_bigobj(body: &[u8]) -> bool {
+    body.starts_with(&[0, 0, 0xff, 0xff])
+        && body.get(12..28)
+            == Some(&[
+                0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
+                0xdc, 0xb8,
+            ])
 }
 
 #[doc(hidden)]

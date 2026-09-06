@@ -12,7 +12,27 @@ import subprocess
 import windows_app_common as common
 
 
-def functional_cases(name: str, fixture: Path) -> list[dict]:
+def functional_cases(name: str, fixture: Path, directory: Path | None = None) -> list[dict]:
+    if name == 'blender':
+        return [{'arguments': ['--background', '--factory-startup', '--python-exit-code', '1', '--python', str(fixture / 'check.py')],
+                 'exit_code': 0, 'stdout_contains': 'BALD_BLENDER_OK:26', 'stderr_forbidden': 'Traceback'}]
+    if name == 'clang':
+        base = ['-cc1', '-triple', 'x86_64-pc-windows-msvc', '-x', 'c++', '-std=c++17']
+        return [{'arguments': [*base, '-O2', '-emit-llvm', '-o', '-', str(fixture / 'compile.cpp')],
+                 'exit_code': 0, 'stdout_contains': 'ret i32 42'},
+                {'arguments': [*base, '-fsyntax-only', str(fixture / 'invalid.cpp')],
+                 'exit_code': 1, 'stderr_contains': 'BALD_EXPECTED_DIAGNOSTIC'}]
+    if name == 'lld':
+        if directory is None:
+            raise ValueError('LLD validation needs an independent output directory')
+        output = directory / 'lld-functional.exe'
+        return [{'arguments': ['-flavor', 'link', '/nologo', '/entry:mainCRTStartup', '/subsystem:console',
+                               '/nodefaultlib', '/out:' + str(output), str(fixture / 'entry.obj'),
+                               str(fixture / 'kernel32.lib')],
+                 'exit_code': 0, 'run_output': str(output), 'output_exit_code': 42},
+                {'arguments': ['-flavor', 'link', '/nologo', '/entry:missing_entry', '/subsystem:console',
+                               '/nodefaultlib', '/out:' + str(directory / 'invalid.exe'), str(fixture / 'entry.obj')],
+                 'exit_code': 1, 'stderr_contains': 'undefined symbol'}]
     if name == 'sqlite':
         sql = ('CREATE TABLE t(x); BEGIN; INSERT INTO t VALUES(17),(25); COMMIT; SELECT sum(x) FROM t; '
                'BEGIN; DELETE FROM t; ROLLBACK; SELECT count(*) FROM t; '
@@ -35,9 +55,32 @@ def functional_cases(name: str, fixture: Path) -> list[dict]:
 
 
 def debug_config(name: str, source: Path, fixture: Path) -> dict:
-    relative = {'sqlite': 'shell.c', 'ripgrep': 'crates/core/main.rs', 'godot': 'main/main.cpp'}[name]
+    relative = {'sqlite': 'shell.c', 'ripgrep': 'crates/core/main.rs', 'godot': 'main/main.cpp',
+                'clang': 'clang/tools/driver/driver.cpp', 'lld': 'lld/tools/lld/lld.cpp',
+                'blender': 'source/creator/creator.cc'}[name]
     path = source / relative
     lines = path.read_text(encoding='utf-8').splitlines()
+    if name == 'blender':
+        line = next(i + 1 for i, text in enumerate(lines) if '  main_callback_setup();' in text)
+        return {'file': path, 'line': line, 'arguments': ['--background', '--factory-startup', '--version'],
+                'variables': ['argc', 'C->data.recursion', 'C->data.py_init'],
+                'patterns': [r'\(int\) argc = 4\b', r'\(int\) C->data.recursion = 0\b',
+                             r'\(bool\) C->data.py_init = false\b'],
+                'stack': [r'\bmain\b', r'__scrt_common_main']}
+    if name == 'clang':
+        line = next(i + 1 for i, text in enumerate(lines) if 'if (llvm::Error Err = expandResponseFiles(' in text)
+        return {'file': path, 'line': line, 'arguments': ['--version'],
+                'variables': ['Args.Size', 'Args.Capacity', 'ToolContext.NeedsPrependArg'],
+                'patterns': [r'\(unsigned int\) Args.Size = 2\b', r'\(unsigned int\) Args.Capacity = 256\b',
+                             r'\(bool\) ToolContext.NeedsPrependArg = false\b'],
+                'stack': [r'\bclang_main\b', r'\bmain\b']}
+    if name == 'lld':
+        line = next(i + 1 for i, text in enumerate(lines) if 'if (!inTestVerbosity()) {' in text)
+        return {'file': path, 'line': line, 'arguments': ['-flavor', 'link', '/version'],
+                'variables': ['args.Length', 'args.Data[1]'],
+                'patterns': [r'\(unsigned long long\) args.Length = 4\b',
+                             r'\(const char \*const\) args.Data\[1\] = 0x[0-9a-fA-F]+ "-flavor"'],
+                'stack': [r'\blld_main\b', r'\bmain\b']}
     if name == 'sqlite':
         start = next(i for i, line in enumerate(lines) if '  main_init(&data);' in line)
         line = next(i + 1 for i in range(start + 1, len(lines)) if '  sqlite3_initialize();' in lines[i])
@@ -80,22 +123,34 @@ def check_debug(text: str, config: dict, exit_code: int) -> None:
 
 
 def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, python_home: Path) -> dict:
-    before = [common.record(executable), common.record(Path(str(executable) + '.pdb'))]
+    before = common.output_artifacts(executable)
     fixture = Path(manifest['fixture_directory'])
+    runtime_env = dict(os.environ)
+    if manifest['name'] == 'blender':
+        runtime_dir = Path(manifest['runtime_directory'])
+        runtime_env['PATH'] = str(runtime_dir) + os.pathsep + runtime_env['PATH']
+        runtime_env['BLENDER_SYSTEM_RESOURCES'] = str(runtime_dir / '4.5')
     runtime = []
-    for index, case in enumerate(functional_cases(manifest['name'], fixture)):
+    for index, case in enumerate(functional_cases(manifest['name'], fixture, directory)):
         command = [str(executable), *case['arguments']]
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
-                                errors='replace', timeout=90, check=False)
+                                errors='replace', timeout=90, check=False, env=runtime_env)
         log = directory / f'runtime-{index}.log'
         log.write_text(f'EXIT: {result.returncode}\n' + result.stdout + '\nSTDERR:\n' + result.stderr, encoding='utf-8')
         if (result.returncode != case['exit_code']
                 or ('stdout' in case and result.stdout != case['stdout'])
                 or ('stdout_contains' in case and case['stdout_contains'] not in result.stdout)
+                or ('stderr_contains' in case and case['stderr_contains'] not in result.stderr)
                 or ('stderr_forbidden' in case and case['stderr_forbidden'] in result.stderr)):
             raise ValueError(f'Functional validation failed: {log}')
         runtime.append({'command': command, 'exit_code': result.returncode, 'log': str(log),
                         'stdout': result.stdout, 'stderr': result.stderr, 'expected': case})
+        if 'run_output' in case:
+            output = Path(case['run_output'])
+            child = subprocess.run([str(output)], capture_output=True, timeout=30)
+            if child.returncode != case['output_exit_code']:
+                raise ValueError(f'Executable produced by LLD failed: {child.returncode}')
+            runtime[-1]['linked_program'] = {'artifact': common.record(output), 'exit_code': child.returncode}
     config = debug_config(manifest['name'], Path(manifest['source']['directory']), fixture)
     commands = ['settings set auto-confirm true', 'target create ' + lldb_quote(executable),
                 f'breakpoint set --file {lldb_quote(config["file"])} --line {config["line"]}',
@@ -103,7 +158,7 @@ def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, pyth
                 'thread backtrace', 'frame variable --show-types ' + ' '.join(config['variables']), 'quit']
     script = directory / 'debug.lldb'
     script.write_text('\n'.join(commands) + '\n', encoding='utf-8')
-    env = dict(os.environ)
+    env = dict(runtime_env)
     env.update(PYTHONHOME=str(python_home), LLDB_USE_NATIVE_PDB_READER='1')
     env['PATH'] = str(python_home) + os.pathsep + env['PATH']
     result = subprocess.run([str(lldb), '--batch', '-s', str(script)], capture_output=True,
@@ -111,7 +166,7 @@ def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, pyth
     text = result.stdout + result.stderr
     (directory / 'debug.log').write_text(text, encoding='utf-8')
     check_debug(text, config, result.returncode)
-    after = [common.record(executable), common.record(Path(str(executable) + '.pdb'))]
+    after = common.output_artifacts(executable)
     if before != after:
         raise ValueError('Measured artifacts changed during validation')
     return {'passed': True, 'artifacts': before, 'runtime': runtime,

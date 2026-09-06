@@ -79,6 +79,12 @@ def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, pytho
     sample = {'arm': arm, 'round': round_index, 'command': command, 'directory': str(directory)}
     common.save(directory / 'sample.json', sample)
     try:
+        if manifest['name'] == 'blender':
+            # Blender's supported clang-cl build uses an external application
+            # manifest. Its pinned bytes must accompany each independent image.
+            shutil.copyfile(Path(manifest['runtime_directory']) / 'blender.exe.manifest',
+                            Path(str(executable) + '.manifest'))
+            sample['runtime_support'] = blender_runtime(manifest, directory)
         env = dict(os.environ)
         env['LIB'] = ''  # Every search path is explicit in the captured response.
         with (directory / 'link.log').open('wb') as log:
@@ -88,18 +94,48 @@ def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, pytho
             sample.update(seconds=time.perf_counter() - start, exit_code=process.returncode)
         if process.returncode:
             raise ValueError(f'Link failed with exit code {process.returncode}; see {directory / "link.log"}')
-        sample['artifacts'] = [common.record(p) for p in (executable, Path(str(executable) + '.pdb'))]
+        sample['artifacts'] = common.output_artifacts(executable)
         sample['validation'] = probe.validate(manifest, executable, directory, lldb, python_home)
-    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        if [common.record(Path(r['path'])) for r in sample.get('runtime_support', [])] != sample.get('runtime_support', []):
+            raise ValueError('Runtime support changed during validation')
+    except (ValueError, OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         sample['failure'] = str(error)
     common.save(directory / 'sample.json', sample)
     return sample
 
 
+def blender_runtime(manifest: dict, directory: Path) -> list[dict]:
+    # Windows activation contexts reject directory junctions across volumes.
+    # Cache a verified copy on the output volume, then use ordinary hardlinked
+    # files in real private-assembly directories for each independent image.
+    source = Path(manifest['runtime_directory'])
+    expected = {item['path']: item for item in manifest['inputs']}
+    cache = directory.parent / '.runtime'
+    records = []
+    for name in ('blender.crt', 'blender.shared'):
+        for path in sorted((source / name).rglob('*')):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(source)
+            cached = cache / relative
+            copied = directory / relative
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            copied.parent.mkdir(parents=True, exist_ok=True)
+            if not cached.exists():
+                shutil.copyfile(path, cached)
+            record = common.record(cached)
+            if any(record[key] != expected[str(path)][key] for key in ('bytes', 'sha256')):
+                raise ValueError(f'Blender runtime cache differs from pinned input: {path}')
+            os.link(cached, copied)
+            records.append({'path': str(copied), 'bytes': record['bytes'], 'sha256': record['sha256']})
+    return records
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(r'D:\bald-workloads'))
-    parser.add_argument('--only', nargs='+', choices=['godot', 'ripgrep', 'sqlite'], default=['sqlite', 'ripgrep', 'godot'])
+    parser.add_argument('--only', nargs='+', choices=['godot', 'ripgrep', 'sqlite', 'clang', 'lld', 'blender'],
+                        default=['sqlite', 'ripgrep', 'godot', 'clang', 'lld', 'blender'])
     parser.add_argument('--rounds', type=int, default=8)
     parser.add_argument('--diagnostic', action='store_true', help='One untimed-claim warmup per arm; allows an explicit existing Bald binary')
     parser.add_argument('--bald', type=Path)

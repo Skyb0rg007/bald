@@ -6,6 +6,100 @@ use std::{
     process::Command,
 };
 
+#[test]
+fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = t.cc("default-main.c", "#pragma comment(lib, \"PYTHON311\")\nint answer(void); int entry(void) { return answer(); }");
+    let implementation = t.cc("answer.c", "int answer(void) { return 42; }");
+    std::fs::create_dir(t.path("private")).unwrap();
+    let library = t.path("private/python311.lib");
+    let result = Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&library)
+        .arg(&implementation)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    for linker in [
+        bald_test_support::bald_executable(),
+        PathBuf::from("lld-link"),
+    ] {
+        let image = t.path("default.exe");
+        let result = Command::new(linker)
+            .env("LIB", "")
+            .current_dir(t.dir.path())
+            .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
+            .arg(format!("/OUT:{}", image.display()))
+            .arg(&main)
+            .arg(&library)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if cfg!(windows) {
+            assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+        }
+    }
+}
+
+#[test]
+fn bigobj_archive_and_wide_associative_comdat_sections_link() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let mut source = String::new();
+    for index in 0..65540 {
+        source.push_str(&format!(".section .pad${index},\"dr\"\n.byte 0\n"));
+    }
+    source.push_str(".section .text$entry,\"xr\",discard,entry\n.globl entry\nentry:\n movl marker(%rip), %eax\n retq\n.section .rdata$assoc,\"dr\",associative,entry\nmarker:\n .long 42\n");
+    let obj = t.cc("big.s", &source);
+    let bytes = std::fs::read(&obj).unwrap();
+    assert_eq!(&bytes[..6], &[0, 0, 255, 255, 2, 0]);
+    let library = t.path("big.lib");
+    let result = Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&library)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for input in [&obj, &library] {
+        for linker in [
+            bald_test_support::bald_executable(),
+            PathBuf::from("lld-link"),
+        ] {
+            let image = t.path("big.exe");
+            let result = Command::new(linker)
+                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:REF,ICF"])
+                .arg(format!("/OUT:{}", image.display()))
+                .arg(input)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let (_, data) = pe_section(&image, b".rdata");
+            assert!(data.windows(4).any(|v| v == 42u32.to_le_bytes()));
+            if cfg!(windows) {
+                assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+            }
+        }
+    }
+}
+
 /// The exception directory (`.pdata`) must be registered in the PE header and
 /// sorted by function start address, or SEH / C++ unwinding can't find a
 /// function's unwind info. Verified against lld-link.

@@ -331,15 +331,18 @@ resolved issues. It is historical context, not the current comparison status.
 
 ## Public application suite beyond Chromium
 
-`scripts/prepare-windows-apps.py` builds and captures three additional programs:
+The native suite has pinned preparation recipes for these public programs:
 
 | Program | Pin | Configuration |
 | --- | --- | --- |
 | Godot editor | `4.4.1-stable`, `49a5bc7b616bd04689a2c89e89bda41f50241464` | x64 LLVM, optimized full editor, full PDB; D3D12 disabled; Vulkan/OpenGL enabled |
 | ripgrep | `15.1.0`, `af60c2de9d85e7f3d81c78601669468cf02dabab` | x64 MSVC Rust release, full debuginfo, default features |
 | SQLite shell | 3.50.4 amalgamation | x64 Clang `/O2 /Z7 /MD`, FTS5 and RTree enabled |
+| Clang compiler | LLVM 22.1.8, `ca7933e47d3a3451d81e72ac174dcb5aa28b59d1` | Optimized native x64 build, X86 target backend, full embedded compiler debug records |
+| LLD linker | Same LLVM revision | Standalone multi-format linker, X86 target backend, optimized full debug build |
+| Blender | 4.5.3, `67807e1800cc48cc7bff3c793525e1179a4d64ca` | Release with full PDB; PCH/unity builds and precompiled GPU kernels disabled; Cycles retained |
 
-All three use full PDB output, GC and ICF, without LTO or incremental linking.
+All use full PDB output, GC and ICF, without LTO or incremental linking.
 These are public breadth targets, not additional reproductions of RAD's private
 UE5/Fortnite demonstration inputs. Build choices follow the upstream
 [Godot Windows instructions](https://docs.godotengine.org/en/stable/development/compiling/compiling_for_windows.html),
@@ -352,10 +355,13 @@ On the native server, from `C:\src\bald`:
 
 ```powershell
 . .\scripts\windows-env.ps1 -Quiet
+$ErrorActionPreference = 'Continue' # Native compiler stderr is diagnostic output in Windows PowerShell 5.1.
 # Server Core needs its application compatibility component for dinput8.dll.
 .\scripts\setup-windows-apps.ps1
 # If setup returns 3010, restart Windows and reload windows-env.ps1 first.
 uv run --python 3.13 scripts/prepare-windows-apps.py --jobs 24
+uv run --python 3.13 scripts/prepare-windows-llvm.py --jobs 24
+uv run --python 3.13 scripts/prepare-windows-blender.py --jobs 24
 uv run --python 3.13 scripts/bench-windows-apps.py
 ```
 
@@ -363,6 +369,38 @@ The runtime setup uses a temporary SYSTEM task because Windows Update capability
 acquisition rejects this host's SSH logon token. It uses the supported
 [Server Core application compatibility component](https://learn.microsoft.com/en-us/windows-server/get-started/server-core-app-compatibility-feature-on-demand)
 and retains servicing logs. It does not restart Windows automatically.
+
+The LLVM and Blender recipes install CMake 3.31.6 and Ninja 1.11.1.4 in the
+corpus Python environment. LLVM disables optional zlib, zstd and libxml2
+dependencies. Blender uses its pinned Windows dependency submodule
+`a5426d2cc41dddeaea3dfa150c24798e02f757fc`; these libraries and all captured
+inputs remain on Windows. Build settings follow the upstream
+[LLVM CMake documentation](https://llvm.org/docs/CMake.html) and
+[Blender Windows build configuration](https://github.com/blender/blender/blob/v4.5.3/build_files/cmake/platform/platform_win32.cmake).
+
+To compare only the new programs, use `--only clang lld blender`. The `lld`
+workload is the linker application being built, distinct from the `lld`
+comparison arm used to link it. Clang validation compiles a C++ template
+fixture to optimized LLVM IR and verifies a deliberate compilation error.
+LLD validation links and executes a fixture returning 42 and checks an
+undefined-symbol failure. Blender validation creates a mesh and evaluates
+a subdivision modifier in background mode with its pinned runtime resources.
+Each program also has a live source breakpoint, initialized typed fields and
+stack checks; a link-time result is ineligible if any check fails.
+
+Blender's external application manifest and private assemblies accompany every
+replay. A verified copy of its CRT/shared libraries is cached on the output
+volume, then hardlinked into ordinary per-sample directories; Windows rejects
+cross-volume directory junctions for these activation contexts. Both copies and
+the measured image, PDB, import library and manifest are checked for content
+changes outside link timing.
+
+The new corpora also exercise CMake's explicit manifest IDs, image version and
+executable import-library options; archive filenames referenced by embedded
+`/DEFAULTLIB` directives; and bigobj's 32-bit section numbers and 20-byte symbol
+records. Captures preserve library basenames inside content-addressed directories.
+Bald recognizes already supplied default libraries even outside `/LIBPATH` and
+handles wide associative COMDAT section references without truncation.
 
 Preparation clones pinned public sources under `D:\bald-workloads`, compiles them
 once, and captures the final invocation before temporary Rust/SCons response

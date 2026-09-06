@@ -42,7 +42,10 @@ def capture(values: list[str], cwd: Path, directory: Path, name: str) -> None:
             if not path.is_file():
                 raise ValueError(f'Missing captured input: {value}')
             digest = common.sha256(path)
-            destination = inputs / (digest + '-' + path.name)
+            # Preserve archive basenames: embedded /DEFAULTLIB:name.lib must
+            # recognize an explicitly supplied library after capture too.
+            destination = inputs / digest / path.name
+            destination.parent.mkdir(exist_ok=True)
             if not destination.exists():
                 shutil.copyfile(path, destination)
             if common.sha256(destination) != digest:

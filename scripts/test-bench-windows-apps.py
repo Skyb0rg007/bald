@@ -20,9 +20,57 @@ def load(name, path):
 
 bench = load('bench_apps', 'bench-windows-apps.py')
 probe = load('probe_apps', 'probe-windows-app.py')
+capture = load('capture_apps', 'capture-windows-link.py')
 
 
 class CorpusTests(unittest.TestCase):
+    def test_blender_runtime_uses_real_directories_and_verifies_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source'
+            records = []
+            for name in ('blender.crt', 'blender.shared'):
+                path = source / name / (name + '.manifest')
+                path.parent.mkdir(parents=True)
+                path.write_text(name)
+                records.append(common.record(path))
+            manifest = {'runtime_directory': str(source), 'inputs': records}
+            first = root / 'samples/first'
+            second = root / 'samples/second'
+            made = bench.blender_runtime(manifest, first)
+            bench.blender_runtime(manifest, second)
+            for item in made:
+                path = Path(item['path'])
+                self.assertFalse(path.parent.is_symlink())
+                self.assertTrue(path.samefile(second / path.relative_to(first)))
+            Path(made[0]['path']).write_bytes(b'corrupted runtime')
+            with self.assertRaisesRegex(ValueError, 'cache differs'):
+                bench.blender_runtime(manifest, root / 'samples/third')
+
+    def test_capture_keeps_library_basename_for_defaultlib_matching(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'python311.lib').write_bytes(b'library')
+            with patch.dict('os.environ', {'LIB': '', 'BALD_CAPTURE_PREPARATION': '{}'}):
+                capture.capture(['python311.lib'], root, root / 'capture', 'fixture')
+            manifest = json.loads((root / 'capture/capture.json').read_text())
+            path = Path(manifest['arguments'][0])
+            self.assertEqual(path.name, 'python311.lib')
+            self.assertEqual(path.read_bytes(), b'library')
+
+    def test_optional_image_artifacts_are_hashed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'app.exe'
+            image.write_bytes(b'image')
+            Path(str(image) + '.pdb').write_bytes(b'pdb')
+            self.assertEqual(len(common.output_artifacts(image)), 2)
+            for suffix in ('.lib', '.manifest'):
+                Path(str(image) + suffix).write_bytes(suffix.encode())
+            before = common.output_artifacts(image)
+            self.assertEqual(len(before), 4)
+            Path(str(image) + '.manifest').write_bytes(b'changed')
+            self.assertNotEqual(before, common.output_artifacts(image))
+
     def test_execution_order_balances_positions_and_predecessors(self):
         for rounds in [8, 16, 24]:
             orders = bench.comparison_orders(rounds)
@@ -90,6 +138,28 @@ class CorpusTests(unittest.TestCase):
 
 
 class ResultTests(unittest.TestCase):
+    def test_compiler_probe_checks_success_and_rejection(self):
+        cases = probe.functional_cases('clang', Path('fixture with spaces'))
+        self.assertEqual([case['exit_code'] for case in cases], [0, 1])
+        self.assertIn('ret i32 42', cases[0]['stdout_contains'])
+        self.assertIn('BALD_EXPECTED_DIAGNOSTIC', cases[1]['stderr_contains'])
+        self.assertEqual(cases[0]['arguments'][-1], str(Path('fixture with spaces/compile.cpp')))
+
+    def test_linker_probe_isolated_output_and_execution(self):
+        with self.assertRaises(ValueError):
+            probe.functional_cases('lld', Path('fixtures'))
+        first = probe.functional_cases('lld', Path('fixtures'), Path('sample one'))
+        second = probe.functional_cases('lld', Path('fixtures'), Path('sample two'))
+        self.assertNotEqual(first[0]['run_output'], second[0]['run_output'])
+        self.assertEqual(first[0]['output_exit_code'], 42)
+        self.assertEqual(first[1]['exit_code'], 1)
+
+    def test_blender_python_failure_is_fatal(self):
+        case = probe.functional_cases('blender', Path('fixtures'))[0]
+        args = case['arguments']
+        self.assertEqual(args[args.index('--python-exit-code') + 1], '1')
+        self.assertEqual(case['stderr_forbidden'], 'Traceback')
+
     def samples(self):
         return [dict(arm=arm, round=r, seconds=(r+1)*(1 if arm == 'bald' else 2),
                      validation={'passed': True}) for arm in bench.ARMS for r in range(8)]
