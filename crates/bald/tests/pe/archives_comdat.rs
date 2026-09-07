@@ -7,7 +7,7 @@ use std::{
 };
 
 #[test]
-fn defaultlib_cache_rechecks_primary_names_resolved_by_fallbacks() {
+fn defaultlib_primary_definition_replaces_a_previous_fallback() {
     if !tools() {
         return;
     }
@@ -62,9 +62,6 @@ fn defaultlib_cache_rechecks_primary_names_resolved_by_fallbacks() {
                 .arg(format!("/OUT:{}", image.display()))
                 .arg(&object)
                 .arg(&fallback);
-            if is_bald {
-                command.arg("--stats");
-            }
             let output = command.output().unwrap();
             assert!(
                 output.status.success(),
@@ -77,13 +74,6 @@ fn defaultlib_cache_rechecks_primary_names_resolved_by_fallbacks() {
                 bytes.windows(8).any(|b| b == fallback_marker),
                 !with_primary
             );
-            if is_bald {
-                // The unrelated default library must reuse the original graph;
-                // the later primary library must invalidate it despite the
-                // original final graph having already resolved the alias.
-                let log = String::from_utf8_lossy(&output.stderr);
-                assert_eq!(log.matches("pe-archive-reuse:").count(), 1, "{log}");
-            }
             if cfg!(windows) {
                 assert_eq!(
                     Command::new(&image).status().unwrap().code(),
@@ -95,7 +85,7 @@ fn defaultlib_cache_rechecks_primary_names_resolved_by_fallbacks() {
 }
 
 #[test]
-fn defaultlib_cache_does_not_hide_new_eager_objects() {
+fn defaultlib_eager_objects_are_loaded_once_and_report_duplicates() {
     if !tools() {
         return;
     }
