@@ -142,6 +142,62 @@ fn icf_keeps_object_specific_weak_targets_across_repeated_relocations() {
 }
 
 #[test]
+fn large_icf_preparation_preserves_weak_bindings_and_serial_image() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
+    let mut objects = vec![entry];
+    // More than 32K retained candidates exercise parallel ICF partitioning.
+    // Half have unique bytes; the others share bytes but have object-specific
+    // weak targets. Singleton pruning must preserve both kinds of sections.
+    for (prefix, value) in [("a", 7), ("b", 42)] {
+        let mut source = format!(".weak external\n.set external, {value}\n");
+        for i in 0..17000 {
+            let name = format!("{prefix}{i}");
+            source += &format!(
+                ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl $external, %eax\n"
+            );
+            if i % 2 != 0 {
+                let unique = i * 2 + usize::from(prefix == "b");
+                source += &format!("movl ${unique}, %edx\n");
+            }
+            source += "retq\n";
+        }
+        objects.push(t.cc(&format!("{prefix}.s"), &source));
+    }
+    let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
+    let mut images = Vec::new();
+    for threads in ["1", "4"] {
+        let output = "large.exe";
+        let thread_flag = format!("--threads={threads}");
+        link(
+            &t,
+            output,
+            &objects,
+            &["/OPT:NOREF,ICF", &thread_flag],
+            &["a0", "a16998", "a16999", "b0", "b16998", "b16999"],
+        );
+        let image = t.path(output);
+        let symbols = exports(&image);
+        assert_eq!(symbols["a0"], symbols["a16998"]);
+        assert_eq!(symbols["b0"], symbols["b16998"]);
+        assert_ne!(symbols["a0"], symbols["b0"]);
+        assert_ne!(symbols["a0"], symbols["a16999"]);
+        assert_ne!(symbols["b0"], symbols["b16999"]);
+        assert_ne!(symbols["a16999"], symbols["b16999"]);
+        for (name, value) in [("a0", 7u32), ("a16999", 7), ("b0", 42), ("b16999", 42)] {
+            let bytes = read_at_rva(&image, symbols[name], 5);
+            assert_eq!(bytes[0], 0xb8);
+            assert_eq!(u32::from_le_bytes(bytes[1..5].try_into().unwrap()), value);
+        }
+        images.push(std::fs::read(&image).unwrap());
+    }
+    assert_eq!(images[0], images[1]);
+}
+
+#[test]
 fn icf_singletons_keep_identity_and_outgoing_relocations() {
     if !available() {
         return;
