@@ -15,7 +15,9 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::{CompactArena, par_collect_ok};
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use bald_pe_implib::{definition_file, import_library};
-use bald_pe_write_link::{link_with_pdb_output_timed, link_with_pdb_timed};
+use bald_pe_write_link::{
+    link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed,
+};
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -1271,11 +1273,54 @@ fn link_inner<'link>(
     if let Some(image_base) = image_base {
         opts.image_base = image_base;
     }
+    // Conventional suffixes guarantee distinct final path components even on
+    // case-insensitive Windows filesystems and through aliased parent paths.
+    // Unusual names and alternate data streams retain serialized output.
+    let conventional = |path: &std::path::Path, extensions: &[&str]| {
+        path.file_name()
+            .is_some_and(|name| !name.to_string_lossy().contains(':'))
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                extensions
+                    .iter()
+                    .any(|allowed| e.eq_ignore_ascii_case(allowed))
+            })
+    };
+    // Overlap wins on moderate images, but Chromium-sized images regressed
+    // in native full-process trials. Keep their established late-write path.
+    const MAX_PARALLEL_IMAGE_BYTES: usize = 256 * 1024 * 1024;
+    let overlap_image = cfg!(windows)
+        && rayon::current_num_threads() > 1
+        && conventional(output, &["exe", "dll"])
+        && pe_args
+            .pdb
+            .as_ref()
+            .is_some_and(|path| conventional(path, &["pdb"]));
+    let write_image = |image: &[u8]| {
+        bald_output_io::write_fresh_file(
+            output,
+            image,
+            output_transaction,
+            bald_output_io::OutputMode::Regular,
+        )
+    };
     let linked = if let Some(path) = &pe_args.pdb {
-        link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut |size, populate| {
+        let mut write_pdb = |size, populate: &mut dyn FnMut(&mut [u8]) -> Result<()>| {
             bald_output_io::write_pdb_artifact(path, size, output_transaction, populate)
                 .with_context(|| format!("cannot create PDB file {}", path.display()))
-        })?
+        };
+        if overlap_image {
+            link_with_outputs_timed(
+                &objects,
+                &imports,
+                &opts,
+                timer,
+                &mut write_pdb,
+                &write_image,
+                MAX_PARALLEL_IMAGE_BYTES,
+            )?
+        } else {
+            link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
+        }
     } else {
         link_with_pdb_timed(&objects, &imports, &opts, timer)?
     };
@@ -1300,12 +1345,14 @@ fn link_inner<'link>(
         )
         .with_context(|| format!("cannot create import library {}", path.display()))?;
     }
-    bald_output_io::write_file(
-        output,
-        &linked.image,
-        output_transaction,
-        bald_output_io::OutputMode::Regular,
-    )?;
+    if !overlap_image || linked.image.len() > MAX_PARALLEL_IMAGE_BYTES {
+        bald_output_io::write_file(
+            output,
+            &linked.image,
+            output_transaction,
+            bald_output_io::OutputMode::Regular,
+        )?;
+    }
     timer.phase("pe-write");
     Ok(())
 }

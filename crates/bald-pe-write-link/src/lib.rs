@@ -22,7 +22,7 @@ pub fn link<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<Vec<u8>> {
-    Ok(link_output(objects, imports, opts, None, None)?.image)
+    Ok(link_output(objects, imports, opts, None, None, None)?.image)
 }
 
 pub fn link_with_pdb<'a>(
@@ -30,7 +30,7 @@ pub fn link_with_pdb<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, None, None)
+    link_output(objects, imports, opts, None, None, None)
 }
 
 pub fn link_with_pdb_timed<'a>(
@@ -39,7 +39,7 @@ pub fn link_with_pdb_timed<'a>(
     opts: &PeOptions,
     timer: &mut bald_timing::Timer,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, Some(timer), None)
+    link_output(objects, imports, opts, Some(timer), None, None)
 }
 
 /// Link while writing the PDB through a caller-owned output transaction.
@@ -51,7 +51,51 @@ pub fn link_with_pdb_output_timed<'a>(
     timer: &mut bald_timing::Timer,
     writer: &mut bald_pe_pdb::OutputWriter<'_>,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, Some(timer), Some(writer))
+    link_output(objects, imports, opts, Some(timer), Some(writer), None)
+}
+
+/// Caller-owned destination for an immutable, completed PE image.
+pub type ImageWriter<'a> = dyn Fn(&[u8]) -> Result<()> + Sync + 'a;
+
+/// Write images up to `max_image_bytes` alongside PDB generation in this pool.
+/// Larger images are returned without writing; the caller writes them later.
+/// The caller must supply distinct image/PDB destinations. Both writers finish
+/// before returning, including on failure, so transaction rollback is safe.
+pub fn link_with_outputs_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    timer: &mut bald_timing::Timer,
+    pdb_writer: &mut bald_pe_pdb::OutputWriter<'_>,
+    image_writer: &ImageWriter<'_>,
+    max_image_bytes: usize,
+) -> Result<LinkOutput> {
+    link_output(
+        objects,
+        imports,
+        opts,
+        Some(timer),
+        Some(pdb_writer),
+        Some((image_writer, max_image_bytes)),
+    )
+}
+
+// Keep PDB construction (and its non-Send timing/writer callbacks) on the
+// calling thread. The image task uses this pool rather than a fresh OS thread
+// which would accidentally dispatch parallel copies into Rayon's global pool.
+fn alongside_image<T>(
+    image: impl FnOnce() -> Result<()> + Send,
+    pdb: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let mut image_result = Ok(());
+    let pdb_result = rayon::in_place_scope(|scope| {
+        scope.spawn(|_| image_result = image());
+        pdb()
+    });
+    // Match the serial path's error precedence even if writing fails first.
+    let pdb = pdb_result?;
+    image_result?;
+    Ok(pdb)
 }
 
 fn link_output<'a>(
@@ -60,6 +104,7 @@ fn link_output<'a>(
     opts: &PeOptions,
     mut timer: Option<&mut bald_timing::Timer>,
     pdb_writer: Option<&mut bald_pe_pdb::OutputWriter<'_>>,
+    image_writer: Option<(&ImageWriter<'_>, usize)>,
 ) -> Result<LinkOutput> {
     let mut phase = |name: &str| {
         if let Some(timer) = timer.as_deref_mut() {
@@ -234,21 +279,87 @@ fn link_output<'a>(
         },
     )?;
     phase("pe-image");
-    let pdb = metadata::pdb(
-        objects,
-        opts,
-        &prepared,
-        &symbols,
-        &section_numbers,
-        &file,
-        &mut phase,
-        pdb_writer,
-        prepared_types,
-    )?;
-    phase("pe-pdb");
+    let image_writer = image_writer
+        .filter(|(_, maximum)| file.len() <= *maximum)
+        .map(|(writer, _)| writer);
+    let build_pdb = || {
+        let pdb = metadata::pdb(
+            objects,
+            opts,
+            &prepared,
+            &symbols,
+            &section_numbers,
+            &file,
+            &mut phase,
+            pdb_writer,
+            prepared_types,
+        );
+        phase("pe-pdb");
+        pdb
+    };
+    let pdb = if let Some(writer) = image_writer {
+        alongside_image(|| writer(&file), build_pdb)?
+    } else {
+        build_pdb()?
+    };
+    if image_writer.is_some() {
+        phase("pe-image-write-wait");
+    }
     Ok(LinkOutput {
         image: file,
         pdb,
         exports,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::alongside_image;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn image_write_overlaps_pdb_and_joins_before_error() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel();
+        let image_done = done.clone();
+        let pdb_done = done.clone();
+        let result: anyhow::Result<()> = pool.install(move || {
+            alongside_image(
+                move || {
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    image_done.store(true, Ordering::SeqCst);
+                    anyhow::bail!("image failure")
+                },
+                move || {
+                    started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    assert!(!pdb_done.load(Ordering::SeqCst));
+                    finish_tx.send(()).unwrap();
+                    anyhow::bail!("PDB failure")
+                },
+            )
+        });
+        assert!(done.load(Ordering::SeqCst));
+        assert_eq!(result.unwrap_err().to_string(), "PDB failure");
+    }
+
+    #[test]
+    fn image_errors_propagate_in_single_worker_pool() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let result = pool.install(|| alongside_image(|| anyhow::bail!("image failure"), || Ok(42)));
+        assert_eq!(result.unwrap_err().to_string(), "image failure");
+    }
 }

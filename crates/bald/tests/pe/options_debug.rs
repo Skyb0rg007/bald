@@ -714,3 +714,62 @@ fn pdb_indexes_only_the_selected_comdat_function() {
         "discarded COMDAT must not contribute a procedure reference"
     );
 }
+
+#[test]
+fn failed_image_or_pdb_write_cleans_up_both_outputs() {
+    if !tools() {
+        eprintln!("skipping: LLVM tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "cleanup.c",
+        "int entry(void) { return 42; }",
+        &["-g", "-gcodeview"],
+    );
+    for fail_image in [false, true] {
+        for previous in [false, true] {
+            let directory = t.path(&format!("failure-{fail_image}-{previous}"));
+            std::fs::create_dir(&directory).unwrap();
+            let image = directory.join("app.exe");
+            let pdb = directory.join("app.pdb");
+            let (blocked, other) = if fail_image {
+                (&image, &pdb)
+            } else {
+                (&pdb, &image)
+            };
+            std::fs::create_dir(blocked).unwrap();
+            let sentinel = blocked.join("keep");
+            std::fs::write(&sentinel, b"previous contents").unwrap();
+            if previous {
+                std::fs::write(other, b"previous artifact").unwrap();
+            }
+            let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args([
+                    "--no-fork",
+                    "/machine:x64",
+                    "/entry:entry",
+                    "/nodefaultlib",
+                    "/debug:full",
+                ])
+                .env("RAYON_NUM_THREADS", "2")
+                .arg(format!("/out:{}", image.display()))
+                .arg(format!("/pdb:{}", pdb.display()))
+                .arg(&object)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            if previous {
+                assert_eq!(std::fs::read(other).unwrap(), b"previous artifact");
+            } else {
+                assert!(
+                    !other.exists(),
+                    "failed link left {} behind: {output:?}",
+                    other.display()
+                );
+            }
+            assert_eq!(std::fs::read(sentinel).unwrap(), b"previous contents");
+        }
+    }
+}

@@ -301,7 +301,29 @@ pub fn write_file(
     transaction: &OutputTransaction,
     mode: OutputMode,
 ) -> Result<()> {
-    let (mut file, _) = open_output_mode(path, transaction, mode, true)?;
+    write_file_mode(path, bytes, transaction, mode, true)
+}
+
+/// Write independently of any previous inode, which may still back an input
+/// mapping. Required when image output overlaps readers in PDB generation.
+/// The transaction restores the predecessor if either parallel job fails.
+pub fn write_fresh_file(
+    path: &Path,
+    bytes: &[u8],
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+) -> Result<()> {
+    write_file_mode(path, bytes, transaction, mode, false)
+}
+
+fn write_file_mode(
+    path: &Path,
+    bytes: &[u8],
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+    reuse: bool,
+) -> Result<()> {
+    let (mut file, _) = open_output_mode(path, transaction, mode, reuse)?;
     #[cfg(windows)]
     if bytes.len() >= 64 * 1024 * 1024
         && windows_image_mapping_supported()
@@ -912,6 +934,40 @@ mod windows_artifact_tests {
         write_file(&output, &bytes, &transaction, OutputMode::Regular).unwrap();
         transaction.commit();
         assert_eq!(std::fs::read(&output).unwrap(), bytes);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod fresh_image_tests {
+    use super::*;
+
+    #[test]
+    fn fresh_image_preserves_live_input_mapping_and_rollback() {
+        let nonce = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("bald-fresh-image-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("image.exe");
+        let original = vec![7; 65536];
+        std::fs::write(&path, &original).unwrap();
+        let input = std::fs::File::open(&path).unwrap();
+        // SAFETY: the writer must create a new inode, leaving this mapping's
+        // backing file unchanged until it is dropped below.
+        let mapping = unsafe { memmap2::Mmap::map(&input) }.unwrap();
+        let transaction = OutputTransaction::default();
+        let image = vec![42; 32768];
+        write_fresh_file(&path, &image, &transaction, OutputMode::Regular).unwrap();
+        assert_eq!(&*mapping, original);
+        assert_eq!(std::fs::read(&path).unwrap(), image);
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(&*mapping, original);
+        drop(mapping);
+        drop(input);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
