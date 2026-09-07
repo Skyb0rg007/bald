@@ -484,3 +484,10 @@ independently rehashed. Together, the reports establish median and mean wins
 on all seven available public workloads, in separate runs with their own
 cache/storage state. Blender and Clang still have occasional slower links.
 The reports retain earlier allocator regressions and every scored artifact.
+
+The [archive-resolution follow-up](results/windows-2026-09-07/archive-resolution-candidate.md)
+completed after retrying the intermittent SSH connection. Its paired Blender
+trial had no cache reuse hits and no convincing timing improvement, so the
+cache was removed. Only the separately tested fix for an eager COFF object
+repeatedly loaded through `/DEFAULTLIB` is retained. This follow-up is a
+diagnostic and does not replace the scored comparisons above.
