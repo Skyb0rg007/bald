@@ -1133,3 +1133,110 @@ fn resolve_comdat_associations(
     }
     Ok(())
 }
+#[cfg(test)]
+mod comdat_key_tests {
+    use super::*;
+
+    fn object_bytes(leader: &[u8], selection: u8, body: &[u8]) -> Vec<u8> {
+        // Put the external leader at symbol zero, before its section record,
+        // and provide no external leader for the GNU .pdata$ fallback key.
+        let table = 20 + 2 * 40 + body.len();
+        let strings = table + 5 * 18;
+        let string_bytes = if leader.len() > 8 {
+            leader.len() + 1
+        } else {
+            0
+        };
+        let mut bytes = vec![0; strings + 4 + string_bytes];
+        bytes[100..table].copy_from_slice(body);
+        bytes[36..40].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes[40..44].copy_from_slice(&100u32.to_le_bytes());
+        bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+        bytes[8..12].copy_from_slice(&(table as u32).to_le_bytes());
+        bytes[12..16].copy_from_slice(&5u32.to_le_bytes());
+        for (section, name) in [b".text$a".as_slice(), b".pdata$x"].iter().enumerate() {
+            let header = 20 + section * 40;
+            bytes[header..header + name.len()].copy_from_slice(name);
+            bytes[header + 36..header + 40].copy_from_slice(&IMAGE_SCN_LNK_COMDAT.to_le_bytes());
+            let record = table + (1 + section * 2) * 18;
+            bytes[record..record + name.len()].copy_from_slice(name);
+            bytes[record + 12..record + 14].copy_from_slice(&((section + 1) as u16).to_le_bytes());
+            bytes[record + 16] = IMAGE_SYM_CLASS_STATIC;
+            bytes[record + 17] = 1;
+            bytes[record + 18 + 14] = if section == 0 {
+                selection
+            } else {
+                IMAGE_COMDAT_SELECT_ANY
+            };
+        }
+        if leader.len() <= 8 {
+            bytes[table..table + leader.len()].copy_from_slice(leader);
+        } else {
+            bytes[table + 4..table + 8].copy_from_slice(&4u32.to_le_bytes());
+            bytes[strings + 4..strings + 4 + leader.len()].copy_from_slice(leader);
+        }
+        bytes[table + 12..table + 14].copy_from_slice(&1u16.to_le_bytes());
+        bytes[table + 16] = IMAGE_SYM_CLASS_EXTERNAL;
+        bytes[strings..strings + 4].copy_from_slice(&((4 + string_bytes) as u32).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn nonadjacent_symbol_zero_and_section_keys_stay_object_local() {
+        let bytes = [
+            object_bytes(b"first", IMAGE_COMDAT_SELECT_ANY, &[]),
+            object_bytes(b"a_long_external_leader", IMAGE_COMDAT_SELECT_ANY, &[]),
+            object_bytes(b"first", IMAGE_COMDAT_SELECT_ANY, &[]),
+        ];
+        let objects: Vec<_> = bytes
+            .iter()
+            .enumerate()
+            .map(|(i, bytes)| CoffObject::parse(format!("object-{i}"), bytes).unwrap())
+            .collect();
+        let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
+        for (i, expected) in [b"first".as_slice(), b"a_long_external_leader", b"first"]
+            .iter()
+            .enumerate()
+        {
+            let Some(Comdat::Leader { key, .. }) = roles[i][0] else {
+                panic!("missing symbol leader")
+            };
+            assert_eq!(key, *expected);
+            let Some(Comdat::Leader { key, .. }) = roles[i][1] else {
+                panic!("missing section leader")
+            };
+            assert_eq!(key, b".pdata$x");
+        }
+        assert_eq!(
+            select_comdats(&objects, &roles).unwrap(),
+            [vec![true, true], vec![true, false], vec![false, false]]
+        );
+    }
+
+    #[test]
+    fn any_duplicates_still_allow_later_largest_promotion() {
+        let any = IMAGE_COMDAT_SELECT_ANY;
+        let largest = IMAGE_COMDAT_SELECT_LARGEST;
+        for (cases, winner) in [
+            (vec![(any, 7), (any, 9), (largest, 8)], 2),
+            (vec![(any, 4), (largest, 1), (any, 3)], 0),
+            (vec![(any, 1), (largest, 2), (any, 3)], 2),
+            (vec![(largest, 4), (any, 2), (any, 3)], 0),
+        ] {
+            let bytes: Vec<_> = cases
+                .iter()
+                .map(|&(selection, size)| object_bytes(b"mixed", selection, &vec![0x90; size]))
+                .collect();
+            let objects: Vec<_> = bytes
+                .iter()
+                .enumerate()
+                .map(|(i, bytes)| CoffObject::parse(format!("mixed-{i}"), bytes).unwrap())
+                .collect();
+            let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
+            let kept = select_comdats(&objects, &roles).unwrap();
+            assert_eq!(kept.iter().position(|sections| sections[0]), Some(winner));
+            assert_eq!(kept.iter().filter(|sections| sections[0]).count(), 1);
+        }
+    }
+}
