@@ -491,3 +491,13 @@ trial had no cache reuse hits and no convincing timing improvement, so the
 cache was removed. Only the separately tested fix for an eager COFF object
 repeatedly loaded through `/DEFAULTLIB` is retained. This follow-up is a
 diagnostic and does not replace the scored comparisons above.
+
+The [alias-continuation follow-up](results/windows-2026-09-07/archive-alias-summary.md)
+continues fallback-alias resolution against an unchanged archive index while
+preserving full default-library restarts. It wins all four measured pairs on
+both Blender and Clang, reducing medians 2.77% and 2.21% against Bald's preserved
+baseline. All seven workloads pass native execution and debugger checks with
+the same release binary. Detailed evidence is retained locally and on Windows,
+including the ineffective first revision, the inconclusive sub-millisecond
+SQLite difference, and every timing. These diagnostics do not replace the
+scored RAD comparisons.

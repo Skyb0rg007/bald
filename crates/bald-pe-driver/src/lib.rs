@@ -315,6 +315,7 @@ fn extract_coff_inputs<'a>(
     // restarted (the COFF fuzzer found exactly that with a mutated import).
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
+    let mut previous_state: Option<archive_extract::IdState> = None;
     loop {
         let mut eager = archive_extract::Symbols::default();
         // A selected short-import member defines both its public spelling and
@@ -335,7 +336,18 @@ fn extract_coff_inputs<'a>(
 
         // Snapshot shared summaries so the loader can append newly selected
         // members without copying millions of IDs on every fixpoint restart.
-        let initial = summaries.clone();
+        // Alias activation only adds roots against the same archive index.
+        // Continue the completed graph instead of rebuilding every loaded
+        // member's definitions and references. Default-library discovery calls
+        // this function anew, so entry changes and new definers still restart.
+        // A malformed index can lie about definitions; preserve the original
+        // full restart and claim handling for that case.
+        let previous = previous_state.take().filter(|state| state.can_extend());
+        let initial = if previous.is_some() {
+            Vec::new()
+        } else {
+            summaries.clone()
+        };
         let defined = initial
             .iter()
             .flat_map(|symbols| symbols.defined.iter().copied())
@@ -344,8 +356,12 @@ fn extract_coff_inputs<'a>(
             .iter()
             .flat_map(|symbols| symbols.undefined.iter().copied())
             .chain(eager.undefined);
-        let (_, live_state) = archive_extract::extract_ids_with_state(
-            names.ids.len(),
+        let state = match previous {
+            Some(state) => state,
+            None => archive_extract::IdState::new(names.ids.len())?,
+        };
+        let (_, mut live_state) = archive_extract::extend_ids_with_state(
+            state,
             defined,
             roots,
             |id| ar_index.get(id).copied().flatten(),
@@ -504,6 +520,11 @@ fn extract_coff_inputs<'a>(
         if !added {
             break;
         }
+        // The old full restart supplies these claims as eager definitions.
+        // Apply them before deciding whether continuation is safe: COFF weak
+        // aliases can legitimately omit their index spelling from definitions.
+        live_state.add_definitions(archive_claims.iter().copied())?;
+        previous_state = Some(live_state);
     }
     phase("pe-archive-extract");
     Ok((objects, imports))

@@ -141,21 +141,84 @@ where
     Ok(extract_ids_with_state(symbol_count, defined, roots, definer, load)?.0)
 }
 
+fn mark(state: &mut Vec<u8>, id: usize, bit: u8) -> Result<bool> {
+    if id >= state.len() {
+        let end = id.checked_add(1).context("archive symbol ID overflow")?;
+        state.try_reserve(end - state.len())?;
+        state.resize(end, 0);
+    }
+    let previous = state[id];
+    state[id] |= bit;
+    Ok(previous & bit == 0)
+}
+
 /// Reachability bits retained for fallback-alias resolution after extraction.
-pub struct IdState(Vec<u8>);
+pub struct IdState {
+    bits: Vec<u8>,
+    unresolved_claims: Vec<usize>,
+}
 
 impl IdState {
+    /// Empty state sized for the current symbol interner; later IDs can grow it.
+    pub fn new(symbol_count: usize) -> Result<Self> {
+        let mut bits = Vec::new();
+        bits.try_reserve(symbol_count)?;
+        bits.resize(symbol_count, 0);
+        Ok(Self {
+            bits,
+            unresolved_claims: Vec::new(),
+        })
+    }
+
+    /// Supply definitions established by the caller, including remembered
+    /// archive claims that its full restart would treat as eager definitions.
+    pub fn add_definitions(&mut self, defined: impl IntoIterator<Item = usize>) -> Result<()> {
+        for id in defined {
+            mark(&mut self.bits, id, 1)?;
+        }
+        Ok(())
+    }
+
+    /// Whether every visited archive claim is now satisfied. Unhandled claims
+    /// require the caller's full restart so their original order is preserved.
+    pub fn can_extend(&self) -> bool {
+        self.unresolved_claims.iter().all(|&id| self.is_defined(id))
+    }
+
     pub fn is_defined(&self, id: usize) -> bool {
-        self.0.get(id).is_some_and(|state| state & 1 != 0)
+        self.bits.get(id).is_some_and(|state| state & 1 != 0)
     }
     pub fn referenced_undefined(&self, id: usize) -> bool {
-        self.0.get(id).is_some_and(|state| state & 3 == 2)
+        self.bits.get(id).is_some_and(|state| state & 3 == 2)
     }
 }
 
 /// Return the computed definition/reference state as well as selected members.
 pub fn extract_ids_with_state<M, D, I, F, S>(
     symbol_count: usize,
+    defined: D,
+    roots: I,
+    definer: impl Fn(usize) -> Option<M>,
+    load: F,
+) -> Result<(FxHashSet<M>, IdState)>
+where
+    M: Copy + Eq + Hash,
+    D: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = usize>,
+    F: FnMut(M, &usize) -> Result<S>,
+    S: SymbolIds,
+{
+    extend_ids_with_state(IdState::new(symbol_count)?, defined, roots, definer, load)
+}
+
+/// Continue a completed extraction with additional roots and eager definitions.
+/// The definer table must be unchanged, and all earlier definitions must remain
+/// live. In particular, adding archives or replacing an entry point requires a
+/// fresh extraction. Previously unresolved names need not be revisited because
+/// the same table still cannot provide them. Check `IdState::can_extend` first:
+/// malformed archive claims require the caller's original restart behavior.
+pub fn extend_ids_with_state<M, D, I, F, S>(
+    previous: IdState,
     defined: D,
     roots: I,
     definer: impl Fn(usize) -> Option<M>,
@@ -168,19 +231,12 @@ where
     F: FnMut(M, &usize) -> Result<S>,
     S: SymbolIds,
 {
-    fn mark(state: &mut Vec<u8>, id: usize, bit: u8) -> Result<bool> {
-        if id >= state.len() {
-            let end = id.checked_add(1).context("archive symbol ID overflow")?;
-            state.try_reserve(end - state.len())?;
-            state.resize(end, 0);
-        }
-        let previous = state[id];
-        state[id] |= bit;
-        Ok(previous & bit == 0)
-    }
-    let mut state = Vec::new();
-    state.try_reserve(symbol_count)?;
-    state.resize(symbol_count, 0);
+    anyhow::ensure!(
+        previous.can_extend(),
+        "cannot extend unresolved archive claims"
+    );
+    let mut state = previous.bits;
+    let mut unresolved_claims = Vec::new();
     for id in defined {
         mark(&mut state, id, 1)?;
     }
@@ -199,11 +255,17 @@ where
             continue;
         };
         if !pulled.insert(member) {
+            // Another name claims an already selected member, but that member
+            // did not define it. A restart may need to process this claim.
+            unresolved_claims.push(name);
             continue;
         }
         let symbols = load(member, &name)?;
         for &id in symbols.defined() {
             mark(&mut state, id, 1)?;
+        }
+        if state[name] & 1 == 0 {
+            unresolved_claims.push(name);
         }
         for &id in symbols.undefined() {
             if mark(&mut state, id, 2)? {
@@ -211,7 +273,13 @@ where
             }
         }
     }
-    Ok((pulled, IdState(state)))
+    Ok((
+        pulled,
+        IdState {
+            bits: state,
+            unresolved_claims,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -257,6 +325,155 @@ mod tests {
             .unwrap();
             assert_eq!(generic, dense, "seed {seed}");
             assert_eq!(generic_order, dense_order, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn alias_continuations_match_full_restarts_in_order_and_state() {
+        for seed in 0..64u64 {
+            let mut random = seed + 1;
+            let mut next = || {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ((random >> 32) as usize) % 320
+            };
+            let members: Vec<_> = (0..64)
+                .map(|i| Symbols {
+                    defined: (i * 4..i * 4 + 4).collect(),
+                    undefined: (0..3).map(|_| next()).collect(),
+                })
+                .collect();
+            let lookup = |id| (id < 256).then_some(id / 4);
+            let eager_objects = vec![next(), next()];
+            let object_roots = vec![next(), next()];
+            let mut aliases = Vec::new();
+            let mut state = IdState::new(1).unwrap();
+            let mut selected: Vec<usize> = Vec::new();
+            for round in 0..4 {
+                aliases.extend([next(), next(), 1000 + round]);
+                // Full restarts walk eager objects, selected member summaries,
+                // then alias roots, exactly as the PE caller does.
+                let mut eager = eager_objects.clone();
+                let mut roots = object_roots.clone();
+                for &member in &selected {
+                    eager.extend(&members[member].defined);
+                    roots.extend(&members[member].undefined);
+                }
+                roots.extend(&aliases);
+                let mut restarted_order = Vec::new();
+                let mut continued_order = Vec::new();
+                let load = |member: usize, reason: &usize, order: &mut Vec<_>| {
+                    order.push((member, *reason));
+                    Ok(Symbols {
+                        defined: members[member].defined.clone(),
+                        undefined: members[member].undefined.clone(),
+                    })
+                };
+                let (_, restarted) = extract_ids_with_state(
+                    1,
+                    eager.iter().copied(),
+                    roots.iter().copied(),
+                    lookup,
+                    |member, reason| load(member, reason, &mut restarted_order),
+                )
+                .unwrap();
+                let (_, continued) = extend_ids_with_state(
+                    state,
+                    eager.iter().copied(),
+                    roots.iter().copied(),
+                    lookup,
+                    |member, reason| load(member, reason, &mut continued_order),
+                )
+                .unwrap();
+                assert_eq!(
+                    restarted_order, continued_order,
+                    "seed {seed}, round {round}"
+                );
+                assert!(continued.can_extend());
+                for id in 0..1010 {
+                    assert_eq!(restarted.is_defined(id), continued.is_defined(id));
+                    assert_eq!(
+                        restarted.referenced_undefined(id),
+                        continued.referenced_undefined(id)
+                    );
+                }
+                selected.extend(continued_order.into_iter().map(|(member, _)| member));
+                state = continued;
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_claims_require_a_full_restart() {
+        for roots in [vec![0], vec![0, 1]] {
+            let (_, state) = extract_ids_with_state(
+                0,
+                [],
+                roots,
+                |_| Some(0),
+                |_, _| {
+                    Ok(Symbols {
+                        defined: vec![1],
+                        undefined: vec![],
+                    })
+                },
+            )
+            .unwrap();
+            assert!(!state.can_extend());
+            assert!(
+                extend_ids_with_state(
+                    state,
+                    [],
+                    [2],
+                    |_| Some(0),
+                    |_, _| -> Result<Symbols<usize>> { unreachable!() },
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn remembered_claims_allow_continuation_without_hiding_other_bad_claims() {
+        let lookup = |id| Some(if id < 2 { 0 } else { 1 });
+        let (_, mut state) = extract_ids_with_state(0, [], [0, 1], lookup, |_, _| {
+            Ok(Symbols {
+                defined: vec![1],
+                undefined: vec![],
+            })
+        })
+        .unwrap();
+        // Member zero was pulled for 1, but also falsely advertised 0. Merely
+        // remembering its real trigger cannot hide that unhandled second claim.
+        state.add_definitions([1]).unwrap();
+        assert!(!state.can_extend());
+        // Once the caller has actually handled 0 and established that claim,
+        // continuation agrees with a restart using those eager definitions.
+        state.add_definitions([0]).unwrap();
+        assert!(state.can_extend());
+        let mut continued_order = Vec::new();
+        let mut restarted_order = Vec::new();
+        let load = |member, reason: &usize, order: &mut Vec<_>| {
+            order.push((member, *reason));
+            Ok(Symbols {
+                defined: vec![2],
+                undefined: vec![0, 1000],
+            })
+        };
+        let (_, continued) = extend_ids_with_state(state, [], [0, 2], lookup, |member, reason| {
+            load(member, reason, &mut continued_order)
+        })
+        .unwrap();
+        let (_, restarted) = extract_ids_with_state(0, [0, 1], [0, 2], lookup, |member, reason| {
+            load(member, reason, &mut restarted_order)
+        })
+        .unwrap();
+        assert_eq!(continued_order, restarted_order);
+        for id in [0, 1, 2, 1000] {
+            assert_eq!(continued.is_defined(id), restarted.is_defined(id));
+            assert_eq!(
+                continued.referenced_undefined(id),
+                restarted.referenced_undefined(id)
+            );
         }
     }
 
