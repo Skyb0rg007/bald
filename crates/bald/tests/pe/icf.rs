@@ -100,6 +100,48 @@ fn icf_refines_recursive_relocations_offsets_and_unwind_metadata() {
 }
 
 #[test]
+fn icf_keeps_object_specific_weak_targets_across_repeated_relocations() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc("entry.c", "int mainCRTStartup(void) { return 42; }");
+    let mut objects = vec![entry];
+    for (prefix, value) in [("a", 7), ("b", 42)] {
+        let mut source = format!(".weak external\n.set external, {value}\n");
+        // Enough identical COMDATs to span several parallel work batches. The
+        // symbol-table layout repeats in the next object, but its weak target
+        // differs. Neither the repeated references nor that boundary may fold
+        // functions with different relocation values together.
+        for i in 0..300 {
+            let name = format!("{prefix}{i}");
+            source += &format!(
+                ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl $external, %eax\naddl $external, %eax\nretq\n"
+            );
+        }
+        objects.push(t.cc(&format!("{prefix}.s"), &source));
+    }
+    let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
+    link(
+        &t,
+        "weak.exe",
+        &objects,
+        &["/OPT:NOREF,ICF"],
+        &["a0", "a299", "b0", "b299"],
+    );
+    let image = t.path("weak.exe");
+    let symbols = exports(&image);
+    assert_eq!(symbols["a0"], symbols["a299"]);
+    assert_eq!(symbols["b0"], symbols["b299"]);
+    assert_ne!(symbols["a0"], symbols["b0"]);
+    for (name, value) in [("a0", 7u32), ("b0", 42)] {
+        let bytes = read_at_rva(&image, symbols[name], 5);
+        assert_eq!(bytes[0], 0xb8);
+        assert_eq!(u32::from_le_bytes(bytes[1..5].try_into().unwrap()), value);
+    }
+}
+
+#[test]
 fn icf_singletons_keep_identity_and_outgoing_relocations() {
     if !available() {
         return;
