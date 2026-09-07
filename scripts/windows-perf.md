@@ -467,6 +467,43 @@ checks input mutation detection, replay safety, output retention and result
 eligibility. Run the smaller applications for quick iteration and retain the
 separate Chromium run for large-input coverage.
 
+For day-to-day candidate development, use the dedicated single-link runner:
+
+```powershell
+. .\scripts\windows-env.ps1 -Quiet
+uv run --python 3.13 scripts/bench-iterate-windows-apps.py --only blender
+# Select affected applications; no automatic RAD/LLD runs or full-suite sweep.
+uv run --python 3.13 scripts/bench-iterate-windows-apps.py --only clang lld
+```
+
+This diagnostic keeps its Cargo target, content-addressed linker snapshots,
+source provenance and reports under `D:\bald-workloads\.bald-iteration`.
+Changed source bytes invalidate the affected local Cargo packages even when a
+transfer preserves old timestamps; dependencies remain cached. Interrupted
+builds invalidate the previous build key. `--bald <path>` skips compilation and
+explicitly records an externally supplied tool. `--state <directory>` selects
+an independent cache and report location; keep it on a drive with ample space.
+
+The first run hashes the complete pinned input corpus. Subsequent diagnostics
+reuse verification when manifest content and input metadata match; this shortcut
+cannot detect every same-size edit with restored timestamps. Use `--fresh-inputs`
+to force hashing. Each new EXE/PDB still receives fresh functional and LLDB
+validation, followed by an independent hash audit before temporary outputs are
+reclaimed. Failed outputs are retained. `--keep-outputs` also retains successful
+EXE/PDBs. Logs, every attempted timing, validation proofs, hashes and linker
+snapshots remain local in either mode. Do not commit generated run directories
+or raw evidence archives; publish code and concise aggregate summaries only.
+
+Stage timings distinguish build, input verification, idle settling, linking,
+output hashing, validation and reclamation. `--repeat N` is an optional diagnostic
+batch, with idle settling once per application. Its as-is-cache samples do not
+support competitive claims. Use the balanced comparison above, plus the native
+tests relevant to the code change, after a candidate shows promise. Avoid full
+test suites, fresh build directories and repeated control-linker conditioning
+for every exploratory edit. Keep one SSH ControlMaster connection open, batch
+source transfers, wait for transfer completion, then invoke this runner once;
+the intermittent pre-authentication resets remain a separate unresolved issue.
+
 The latest [full-suite verification](results/windows-2026-09-06/windows-full-suite-92bbb94d.md)
 records median wins over ordinary RAD of 38.26% on SQLite, 20.35% on ripgrep,
 11.70% on Godot and 37.66% on Chromium at `92bbb94d`. Chromium also saves

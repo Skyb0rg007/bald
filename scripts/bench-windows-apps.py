@@ -74,47 +74,61 @@ def summarize(samples: list[dict], rounds: int) -> dict:
     return result
 
 
-def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, python_home):
+def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, python_home, runtime_cache=None):
     directory.mkdir(parents=True, exist_ok=False)
     executable = directory / 'app.exe'
     rsp = directory / 'link.rsp'
     common.response(rsp, common.replay_arguments(manifest['arguments'], executable, arm))
     command = [str(binary), '@' + str(rsp)]
-    sample = {'arm': arm, 'round': round_index, 'command': command, 'directory': str(directory)}
+    sample = {'arm': arm, 'round': round_index, 'command': command, 'directory': str(directory),
+              'timings_seconds': {}}
     common.save(directory / 'sample.json', sample)
     try:
+        start = time.perf_counter()
         if manifest['name'] == 'blender':
             # Blender's supported clang-cl build uses an external application
             # manifest. Its pinned bytes must accompany each independent image.
             shutil.copyfile(Path(manifest['runtime_directory']) / 'blender.exe.manifest',
                             Path(str(executable) + '.manifest'))
-            sample['runtime_support'] = blender_runtime(manifest, directory)
+            sample['runtime_support'] = blender_runtime(manifest, directory, runtime_cache)
         env = dict(os.environ)
         env['LIB'] = ''  # Every search path is explicit in the captured response.
+        sample['timings_seconds']['setup'] = time.perf_counter() - start
         with (directory / 'link.log').open('wb') as log:
             start = time.perf_counter()
-            process = subprocess.run(command, cwd=manifest['cwd'], stdout=log, stderr=subprocess.STDOUT,
-                                     env=env, timeout=600)
-            sample.update(seconds=time.perf_counter() - start, exit_code=process.returncode)
+            try:
+                process = subprocess.run(command, cwd=manifest['cwd'], stdout=log, stderr=subprocess.STDOUT,
+                                         env=env, timeout=600)
+            finally:
+                sample['seconds'] = time.perf_counter() - start
+                sample['timings_seconds']['link'] = sample['seconds']
+            sample['exit_code'] = process.returncode
         if process.returncode:
             raise ValueError(f'Link failed with exit code {process.returncode}; see {directory / "link.log"}')
+        start = time.perf_counter()
         sample['artifacts'] = common.output_artifacts(executable)
-        sample['validation'] = probe.validate(manifest, executable, directory, lldb, python_home)
+        sample['timings_seconds']['output_hash'] = time.perf_counter() - start
+        start = time.perf_counter()
+        sample['validation'] = probe.validate(manifest, executable, directory, lldb, python_home,
+                                               artifacts=sample['artifacts'])
+        sample['timings_seconds']['validation'] = time.perf_counter() - start
+        start = time.perf_counter()
         if [common.record(Path(r['path'])) for r in sample.get('runtime_support', [])] != sample.get('runtime_support', []):
             raise ValueError('Runtime support changed during validation')
+        sample['timings_seconds']['runtime_support_rehash'] = time.perf_counter() - start
     except (ValueError, OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         sample['failure'] = str(error)
     common.save(directory / 'sample.json', sample)
     return sample
 
 
-def blender_runtime(manifest: dict, directory: Path) -> list[dict]:
+def blender_runtime(manifest: dict, directory: Path, cache: Path | None = None) -> list[dict]:
     # Windows activation contexts reject directory junctions across volumes.
     # Cache a verified copy on the output volume, then use ordinary hardlinked
     # files in real private-assembly directories for each independent image.
     source = Path(manifest['runtime_directory'])
     expected = {item['path']: item for item in manifest['inputs']}
-    cache = directory.parent / '.runtime'
+    cache = cache if cache is not None else directory.parent / '.runtime'
     records = []
     for name in ('blender.crt', 'blender.shared'):
         for path in sorted((source / name).rglob('*')):

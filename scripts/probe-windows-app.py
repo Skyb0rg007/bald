@@ -122,8 +122,11 @@ def check_debug(text: str, config: dict, exit_code: int) -> None:
             raise ValueError(f'Missing typed-local/stack evidence: {pattern}')
 
 
-def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, python_home: Path) -> dict:
-    before = common.output_artifacts(executable)
+def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, python_home: Path,
+             artifacts: list[dict] | None = None) -> dict:
+    # The caller may already have hashed these outputs immediately after linking.
+    # Always independently rehash after runtime/debugger validation below.
+    before = artifacts if artifacts is not None else common.output_artifacts(executable)
     fixture = Path(manifest['fixture_directory'])
     runtime_env = dict(os.environ)
     if manifest['name'] == 'blender':

@@ -4,7 +4,9 @@ from collections import Counter
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +26,43 @@ capture = load('capture_apps', 'capture-windows-link.py')
 
 
 class CorpusTests(unittest.TestCase):
+    def test_timed_out_link_preserves_attempt_timing_and_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample_dir = root / 'sample'
+            manifest = {'name': 'sqlite', 'arguments': ['/machine:x64'], 'cwd': str(root)}
+            with patch.object(bench.subprocess, 'run', side_effect=subprocess.TimeoutExpired('bald', 600)):
+                sample = bench.run_sample(manifest, 'bald', root / 'bald.exe', sample_dir,
+                                          0, probe, root / 'lldb.exe', root)
+            self.assertIn('failure', sample)
+            self.assertGreaterEqual(sample['seconds'], 0)
+            self.assertTrue((sample_dir / 'link.log').exists())
+            self.assertEqual(json.loads((sample_dir / 'sample.json').read_text()), sample)
+
+    def test_prehashed_outputs_are_independently_checked_after_native_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / 'app.exe'
+            image.write_bytes(b'image')
+            Path(str(image) + '.pdb').write_bytes(b'pdb')
+            before = common.output_artifacts(image)
+            manifest = {'name': 'sqlite', 'fixture_directory': str(root),
+                        'source': {'directory': str(root)}}
+            config = {'file': root / 'source.c', 'line': 1, 'arguments': [],
+                      'variables': [], 'patterns': [], 'stack': []}
+            process = SimpleNamespace(returncode=0, stdout='', stderr='')
+            with patch.object(probe, 'functional_cases', return_value=[{'arguments': [], 'exit_code': 0}]), \
+                    patch.object(probe, 'debug_config', return_value=config), \
+                    patch.object(probe, 'check_debug'), \
+                    patch.object(probe.subprocess, 'run', return_value=process), \
+                    patch.object(common, 'output_artifacts', wraps=common.output_artifacts) as hashes:
+                result = probe.validate(manifest, image, root, root / 'lldb', root, artifacts=before)
+                self.assertTrue(result['passed'])
+                self.assertEqual(hashes.call_count, 1)
+                Path(str(image) + '.pdb').write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'changed during validation'):
+                    probe.validate(manifest, image, root, root / 'lldb', root, artifacts=before)
+
     def test_blender_runtime_uses_real_directories_and_verifies_cache(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
