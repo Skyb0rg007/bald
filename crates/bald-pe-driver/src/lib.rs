@@ -126,6 +126,15 @@ struct ExtractionCache<'a> {
     archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
     summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
     objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
+    missing_definers: rustc_hash::FxHashSet<usize>,
+    completed: Option<CompletedExtraction<'a>>,
+}
+
+struct CompletedExtraction<'a> {
+    entry: String,
+    eager_count: usize,
+    objects: Vec<ParsedCoff<'a>>,
+    imports: Vec<coff_archive::ShortImport>,
 }
 
 fn cached_archive_symbols<'a>(
@@ -201,8 +210,8 @@ fn coff_archive_symbols<'a>(
 
 /// Parse eager COFF objects and lazily extract the live members of every
 /// archive currently in the PE input list. Kept separate from `link_pe` so
-/// `/DEFAULTLIB:` discovery can append another archive, discard these borrowed
-/// views, and restart against the enlarged stable byte store.
+/// `/DEFAULTLIB:` discovery can append another archive and either reuse the
+/// ordered result or restart against the enlarged stable byte store.
 fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
     datas: &[&'a [u8]],
@@ -221,7 +230,14 @@ fn extract_coff_inputs<'a>(
         archives,
         summaries: cached_summaries,
         objects: cached_objects,
+        missing_definers,
+        completed,
     } = cache;
+    // Every existing definer stays first in the append-only archive index.
+    // Only a previously failed lookup can change the old traversal. Include
+    // misses later satisfied by another member, not just final undefineds:
+    // a new provider for an early miss can change which later member is pulled.
+    let mut unchanged = !ar_index.is_empty();
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. Member vectors remain in file order, so selected offsets
@@ -242,7 +258,10 @@ fn extract_coff_inputs<'a>(
                 if id >= ar_index.len() {
                     ar_index.resize(id + 1, None);
                 }
-                ar_index[id].get_or_insert((i, off));
+                if ar_index[id].is_none() {
+                    unchanged = unchanged && !missing_definers.contains(&id);
+                    ar_index[id] = Some((i, off));
+                }
             }
             archives.insert(
                 i,
@@ -261,6 +280,16 @@ fn extract_coff_inputs<'a>(
     }
     *indexed_inputs = datas.len();
     phase("pe-archive-index");
+
+    if let Some(previous) = completed.take()
+        && unchanged
+        && previous.entry == entry
+        && previous.eager_count == object_slots.len()
+    {
+        phase("pe-archive-reuse");
+        return Ok((previous.objects, previous.imports));
+    }
+    missing_definers.clear();
 
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.
@@ -364,7 +393,13 @@ fn extract_coff_inputs<'a>(
             state,
             defined,
             roots,
-            |id| ar_index.get(id).copied().flatten(),
+            |id| {
+                let member = ar_index.get(id).copied().flatten();
+                if member.is_none() {
+                    missing_definers.insert(id);
+                }
+                member
+            },
             |loc, reason| {
                 archive_claims.insert(*reason);
                 if !loaded_archive_members.insert(loc) {
@@ -1055,11 +1090,15 @@ fn link_inner<'link>(
         else {
             break (objects, imports);
         };
-        // `objects` borrows the byte vector. Drop the views before growing it;
-        // the next iteration reconstructs the same live graph with this
-        // directive-provided archive appended at the point it was requested.
-        drop(objects);
-        drop(imports);
+        // Retain the exact ordered result while appending the requested input.
+        // Extraction reuses it only if the new index cannot change any prior
+        // lookup; otherwise it rebuilds, including primary/fallback selection.
+        extraction_cache.completed = Some(CompletedExtraction {
+            entry: entry.clone(),
+            eager_count: extraction_cache.object_slots.len(),
+            objects,
+            imports,
+        });
         let data = mmap_input(input_context, &path).with_context(|| {
             format!(
                 "cannot read default library {} requested by {source}",

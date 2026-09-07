@@ -85,6 +85,86 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
 }
 
 #[test]
+fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let archive = |name: &str, source: &str| {
+        let object = t.cc(&format!("{name}.c"), source);
+        let library = t.path(&format!("{name}.lib"));
+        assert!(
+            Command::new("llvm-ar")
+                .arg("rcs")
+                .arg(&library)
+                .arg(object)
+                .status()
+                .unwrap()
+                .success()
+        );
+        library
+    };
+    let carrier = archive(
+        "carrier",
+        "int carrier(void) { return 1; } int primary(void) { return 7; }",
+    );
+    // Omit primary from the archive index, while retaining its definition in
+    // the payload. A reference can miss before carrier pulls the same member.
+    let mut bytes = std::fs::read(&carrier).unwrap();
+    let index_size: usize = std::str::from_utf8(&bytes[56..66])
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let index = &mut bytes[68..68 + index_size];
+    let offset = index
+        .windows(8)
+        .position(|name| name == b"primary\0")
+        .unwrap();
+    index[offset..offset + 7].copy_from_slice(b"omitted");
+    std::fs::write(&carrier, bytes).unwrap();
+    let late = archive("late", "int primary(void) { return 42; }");
+    let mut outcomes = Vec::new();
+    for calls in ["carrier() + primary()", "primary() + carrier()"] {
+        let root = t.cc("root.c", &format!(
+            "#pragma comment(lib, \"late\")\nint carrier(void); int primary(void); int entry(void) {{ return {calls}; }}"
+        ));
+        let mut success = None;
+        for explicit in [true, false] {
+            let mut command = Command::new(bald_test_support::bald_executable());
+            command
+                .env("LIB", "")
+                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
+                .arg(format!("/LIBPATH:{}", t.dir.path().display()))
+                .arg(format!("/OUT:{}", t.path("result.exe").display()))
+                .arg(&root)
+                .arg(&carrier);
+            if explicit {
+                command.arg(&late);
+            }
+            let output = command.output().unwrap();
+            let log = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() {
+                assert!(
+                    log.contains("duplicate") && log.contains("primary"),
+                    "{log}"
+                );
+            }
+            if let Some(previous) = success {
+                assert_eq!(output.status.success(), previous, "{calls}: {log}");
+            }
+            success = Some(output.status.success());
+        }
+        outcomes.push(success.unwrap());
+    }
+    // Exercise both the early miss and the definition-before-reference order.
+    assert!(
+        outcomes.contains(&true) && outcomes.contains(&false),
+        "{outcomes:?}"
+    );
+}
+
+#[test]
 fn defaultlib_eager_objects_are_loaded_once_and_report_duplicates() {
     if !tools() {
         return;

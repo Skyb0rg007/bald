@@ -221,7 +221,7 @@ pub fn extend_ids_with_state<M, D, I, F, S>(
     previous: IdState,
     defined: D,
     roots: I,
-    definer: impl Fn(usize) -> Option<M>,
+    mut definer: impl FnMut(usize) -> Option<M>,
     mut load: F,
 ) -> Result<(FxHashSet<M>, IdState)>
 where
