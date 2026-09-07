@@ -1330,7 +1330,15 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
     let t = P::new();
     // Enough leaders and externals to use sharded merging and parallel GC.
     // Half the graph is a rooted cycle; the other half is an unreachable cycle.
-    let mut source = String::from(".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n");
+    let mut roots = String::from(
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n.section .rdata,\"dr\"\n",
+    );
+    // A wide rooted frontier exercises concurrent marking, including repeated
+    // edges to the same targets. A single cycle alone drains one node at a time.
+    for i in 0..512 {
+        roots.push_str(&format!(".quad node{i}, node{i}, node0\n"));
+    }
+    let mut source = roots.clone();
     for i in 0..18000 {
         let next = if i == 8999 {
             0
@@ -1339,20 +1347,15 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
         } else {
             i + 1
         };
+        let shared = if i < 9000 { 8999 } else { 17999 };
         source.push_str(&format!(
-            ".section .text$n{i},\"xr\",discard,node{i}\n.globl node{i}\nnode{i}: jmp node{next}\n"
+            ".section .text$n{i},\"xr\",discard,node{i}\n.globl node{i}\nnode{i}: jmp node{next}\n.rva node{shared}\n"
         ));
     }
     let object = t.cc("graph.s", &source);
     // Duplicates force winner selection; the rooted cycle must keep exactly
     // the first object's definitions and its associated references.
-    let duplicate = t.cc(
-        "duplicate.s",
-        &source.replace(
-            ".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n",
-            "",
-        ),
-    );
+    let duplicate = t.cc("duplicate.s", &source.replacen(&roots, "", 1));
     let mut images = Vec::new();
     for threads in [1, 4] {
         let output = t.path(&format!("graph-{threads}.exe"));
@@ -1374,9 +1377,9 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
             String::from_utf8_lossy(&result.stderr)
         );
         let (_, text) = pe_section(&output, b".text");
-        // 9000 live five-byte branches, plus the entry. Section file padding
+        // 9000 live nine-byte nodes (branch and shared target), plus the entry. Section file padding
         // is below a file-alignment unit and cannot hide another whole cycle.
-        assert!((45005..45517).contains(&text.len()), "{}", text.len());
+        assert!((81005..81517).contains(&text.len()), "{}", text.len());
         images.push(std::fs::read(output).unwrap());
     }
     assert_eq!(images[0], images[1]);
