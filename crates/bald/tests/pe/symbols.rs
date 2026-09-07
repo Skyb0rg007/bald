@@ -337,6 +337,55 @@ int mainCRTStartup(void){ return chosen(); }
 /// is diagnosed while collecting directives rather than depending on a later
 /// relocation to happen to expose the conflict.
 #[test]
+fn alias_selected_archive_member_still_reports_late_directive_conflicts() {
+    if !tools() || Command::new("llvm-lib").arg("--version").output().is_err() {
+        eprintln!("skipping: LLVM PE archive tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let root = t.cc(
+        "alias_root.c",
+        r#"
+#pragma comment(linker, "/alternatename:chosen=late")
+#pragma comment(linker, "/alternatename:unused=first")
+int chosen(void);
+int mainCRTStartup(void) { return chosen(); }
+"#,
+    );
+    let member = t.cc(
+        "alias_member.c",
+        r#"
+#pragma comment(linker, "/alternatename:unused=second")
+int late(void) { return 42; }
+"#,
+    );
+    let library = t.path("late.lib");
+    let archived = Command::new("llvm-lib")
+        .arg(format!("/out:{}", library.display()))
+        .arg(member)
+        .output()
+        .unwrap();
+    assert!(
+        archived.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-e", "mainCRTStartup", "-o"])
+        .arg(t.path("late.exe"))
+        .args([root, library])
+        .output()
+        .unwrap();
+    assert!(!linked.status.success());
+    assert!(
+        String::from_utf8_lossy(&linked.stderr)
+            .contains("conflicting /ALTERNATENAME for `unused`: `first` and `second`"),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+}
+
+#[test]
 fn conflicting_alternatenames_are_rejected() {
     if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
         eprintln!("skipping: tools unavailable");
