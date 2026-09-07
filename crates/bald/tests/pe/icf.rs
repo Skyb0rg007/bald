@@ -519,6 +519,64 @@ retq
 }
 
 #[test]
+fn output_scheduling_preserves_cross_object_addresses_and_serial_images() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc(
+        "schedule_entry.c",
+        "int a(void); int mainCRTStartup(void) { return a(); }",
+    );
+    let definitions = t.cc(
+        "schedule_definitions.c",
+        "int a(void) { return 42; } int b(void) { return 43; }",
+    );
+    let references = t.cc(
+        "schedule_pointers.s",
+        ".data\n.globl pointers\npointers: .quad a\n.quad b\n",
+    );
+    let padding = t.cc(
+        "schedule_padding.s",
+        ".section .rdata,\"dr\"\n.space 9437184\n",
+    );
+    for large in [false, true] {
+        let mut objects = vec![entry.as_path(), references.as_path(), definitions.as_path()];
+        if large {
+            objects.push(padding.as_path());
+        }
+        let mut images = Vec::new();
+        for threads in ["1", "4"] {
+            link(
+                &t,
+                "schedule.exe",
+                &objects,
+                &[
+                    "/OPT:NOREF,NOICF",
+                    "/BASE:0x140000000",
+                    &format!("--threads={threads}"),
+                ],
+                &["a", "b", "pointers"],
+            );
+            let image = t.path("schedule.exe");
+            let symbols = exports(&image);
+            let pointers = read_at_rva(&image, symbols["pointers"], 16);
+            for (index, name) in ["a", "b"].iter().enumerate() {
+                assert_eq!(
+                    u64::from_le_bytes(pointers[index * 8..index * 8 + 8].try_into().unwrap()),
+                    0x1_4000_0000 + symbols[*name]
+                );
+            }
+            if cfg!(windows) {
+                assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+            }
+            images.push(std::fs::read(image).unwrap());
+        }
+        assert_eq!(images[0], images[1]);
+    }
+}
+
+#[test]
 fn first_relocation_error_precedes_later_undefined_symbol() {
     if !available() {
         return;
@@ -540,23 +598,33 @@ fn first_relocation_error_precedes_later_undefined_symbol() {
     // later missing external must not overtake its diagnostic during binding.
     bytes[relocs + 8..relocs + 10].copy_from_slice(&0x7777u16.to_le_bytes());
     std::fs::write(&references, bytes).unwrap();
-    let output = Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "-e",
-            "mainCRTStartup",
-            "/OPT:NOREF,NOICF",
-            "-o",
-        ])
-        .arg(t.path("binding_errors.exe"))
-        .args([&references, &definitions])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        error.contains("unsupported AMD64 relocation type 0x7777"),
-        "{error}"
+    let padding = t.cc(
+        "binding_padding.s",
+        ".section .rdata,\"dr\"\n.space 9437184\n",
     );
-    assert!(!error.contains("undefined symbol `missing`"), "{error}");
+    for large in [false, true] {
+        let mut command = Command::new(bald_executable());
+        if large {
+            command.arg(&padding);
+        }
+        let output = command
+            .args([
+                "--no-fork",
+                "-e",
+                "mainCRTStartup",
+                "/OPT:NOREF,NOICF",
+                "-o",
+            ])
+            .arg(t.path("binding_errors.exe"))
+            .args([&references, &definitions])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("unsupported AMD64 relocation type 0x7777"),
+            "{error}"
+        );
+        assert!(!error.contains("undefined symbol `missing`"), "{error}");
+    }
 }
