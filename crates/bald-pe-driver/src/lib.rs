@@ -113,9 +113,22 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
     }
 }
 
-/// Input slots are append-only during default-library discovery. Cache only
-/// immutable metadata: every restart still constructs a fresh resolution graph
-/// in command-line order, including weak aliases and first-definition choices.
+// A restart is identical when every previously missing archive lookup still
+// misses. Existing first definers never change when libraries are appended.
+// Record misses from every alias fixpoint, not just final unresolved symbols:
+// a newly supplied primary definition can replace an earlier weak fallback.
+struct ExtractionResult<'a> {
+    entry: String,
+    exports: Vec<String>,
+    eager_count: usize,
+    missed_definers: rustc_hash::FxHashSet<usize>,
+    objects: Vec<ParsedCoff<'a>>,
+    imports: Vec<coff_archive::ShortImport>,
+}
+
+/// Input slots are append-only during default-library discovery. Immutable
+/// metadata is always reusable; resolution results require unchanged roots,
+/// eager objects, and every observed archive lookup.
 #[derive(Default)]
 struct ExtractionCache<'a> {
     names: ArchiveNames<'a>,
@@ -126,6 +139,7 @@ struct ExtractionCache<'a> {
     archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
     summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
     objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
+    result: Option<ExtractionResult<'a>>,
 }
 
 fn cached_archive_symbols<'a>(
@@ -221,6 +235,7 @@ fn extract_coff_inputs<'a>(
         archives,
         summaries: cached_summaries,
         objects: cached_objects,
+        result: cached_result,
     } = cache;
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
@@ -261,6 +276,22 @@ fn extract_coff_inputs<'a>(
     }
     *indexed_inputs = datas.len();
     phase("pe-archive-index");
+
+    if let Some(previous) = cached_result.take()
+        && previous.entry == entry
+        && previous.exports == explicit_exports
+        && previous.eager_count == object_slots.len()
+        && previous
+            .missed_definers
+            .iter()
+            .all(|&id| ar_index.get(id).copied().flatten().is_none())
+    {
+        let objects = previous.objects.clone();
+        let imports = previous.imports.clone();
+        *cached_result = Some(previous);
+        phase("pe-archive-reuse");
+        return Ok((objects, imports));
+    }
 
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.
@@ -315,6 +346,7 @@ fn extract_coff_inputs<'a>(
     // restarted (the COFF fuzzer found exactly that with a mutated import).
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
+    let missed_definers = std::cell::RefCell::new(rustc_hash::FxHashSet::default());
     loop {
         let mut eager = archive_extract::Symbols::default();
         // A selected short-import member defines both its public spelling and
@@ -348,7 +380,13 @@ fn extract_coff_inputs<'a>(
             names.ids.len(),
             defined,
             roots,
-            |id| ar_index.get(id).copied().flatten(),
+            |id| {
+                let definer = ar_index.get(id).copied().flatten();
+                if definer.is_none() {
+                    missed_definers.borrow_mut().insert(id);
+                }
+                definer
+            },
             |loc, reason| {
                 archive_claims.insert(*reason);
                 if !loaded_archive_members.insert(loc) {
@@ -505,6 +543,14 @@ fn extract_coff_inputs<'a>(
             break;
         }
     }
+    *cached_result = Some(ExtractionResult {
+        entry: entry.to_owned(),
+        exports: explicit_exports.to_vec(),
+        eager_count: object_slots.len(),
+        missed_definers: missed_definers.into_inner(),
+        objects: objects.clone(),
+        imports: imports.clone(),
+    });
     phase("pe-archive-extract");
     Ok((objects, imports))
 }
@@ -1045,9 +1091,9 @@ fn link_inner<'link>(
                 path.display()
             )
         })?;
-        if coff_archive::is_archive(data) {
-            default_libraries.mark_loaded(&path);
-        }
+        // A default-library path can also contain an eager COFF object.
+        // Remember it after loading so discovery does not append it forever.
+        default_libraries.mark_loaded(&path);
         paths.push(path);
         datas.push(data);
     };

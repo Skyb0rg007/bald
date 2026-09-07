@@ -7,6 +7,130 @@ use std::{
 };
 
 #[test]
+fn defaultlib_cache_rechecks_primary_names_resolved_by_fallbacks() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let archive = |name: &str, source: &str| {
+        let object = t.cc(&format!("{name}.c"), source);
+        let library = t.path(&format!("{name}.lib"));
+        let output = Command::new("llvm-ar")
+            .arg("rcs")
+            .arg(&library)
+            .arg(object)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        library
+    };
+    let fallback_marker = 0x1839_5abc_de76_102fu64.to_le_bytes();
+    let primary_marker = 0x9712_38ef_ab64_50cdu64.to_le_bytes();
+    let fallback = archive(
+        "fallback",
+        "volatile unsigned long long fallback_marker = 0x18395abcde76102fULL; int fallback(void) { return fallback_marker ? 7 : 0; }",
+    );
+    let _unused = archive(
+        "unused",
+        "#pragma comment(lib, \"missing_dormant_library\")\nint unused(void) { return 1; }",
+    );
+    let _primary = archive(
+        "primary",
+        "volatile unsigned long long primary_marker = 0x971238efab6450cdULL; int primary(void) { return primary_marker ? 42 : 0; }",
+    );
+    for with_primary in [false, true] {
+        let source = format!(
+            "#pragma comment(linker, \"/alternatename:primary=fallback\")\n#pragma comment(lib, \"unused\")\n{}\nint primary(void); int entry(void) {{ return primary(); }}",
+            if with_primary {
+                "#pragma comment(lib, \"primary\")"
+            } else {
+                ""
+            }
+        );
+        let object = t.cc("root.c", &source);
+        for is_bald in [true, false] {
+            let image = t.path("result.exe");
+            let mut command = Command::new(if is_bald {
+                bald_test_support::bald_executable()
+            } else {
+                PathBuf::from("lld-link")
+            });
+            command
+                .env("LIB", "")
+                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
+                .arg(format!("/LIBPATH:{}", t.dir.path().display()))
+                .arg(format!("/OUT:{}", image.display()))
+                .arg(&object)
+                .arg(&fallback);
+            if is_bald {
+                command.arg("--stats");
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let bytes = std::fs::read(&image).unwrap();
+            assert_eq!(bytes.windows(8).any(|b| b == primary_marker), with_primary);
+            assert_eq!(
+                bytes.windows(8).any(|b| b == fallback_marker),
+                !with_primary
+            );
+            if is_bald {
+                // The unrelated default library must reuse the original graph;
+                // the later primary library must invalidate it despite the
+                // original final graph having already resolved the alias.
+                let log = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(log.matches("pe-archive-reuse:").count(), 1, "{log}");
+            }
+            if cfg!(windows) {
+                assert_eq!(
+                    Command::new(&image).status().unwrap().code(),
+                    Some(if with_primary { 42 } else { 7 })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn defaultlib_cache_does_not_hide_new_eager_objects() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let root = t.cc(
+        "root.c",
+        "#pragma comment(linker, \"/defaultlib:late.obj\")\nint entry(void) { return 42; }",
+    );
+    let _late = t.cc("late.c", "int entry(void) { return 7; }");
+    let unused = t.cc("unused.c", "int unused(void) { return 0; }");
+    let library = t.path("unused.lib");
+    assert!(
+        Command::new("llvm-ar")
+            .arg("rcs")
+            .arg(&library)
+            .arg(unused)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = Command::new(bald_test_support::bald_executable())
+        .env("LIB", "")
+        .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
+        .arg(format!("/LIBPATH:{}", t.dir.path().display()))
+        .arg(format!("/OUT:{}", t.path("result.exe").display()))
+        .arg(root)
+        .arg(library)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(log.contains("duplicate") && log.contains("entry"), "{log}");
+}
+
+#[test]
 fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
     if !tools() {
         return;
