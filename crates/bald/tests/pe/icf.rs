@@ -306,3 +306,135 @@ int mainCRTStartup(void) { return first(20)+second(20); }
         }
     }
 }
+
+#[test]
+fn repeated_external_relocations_preserve_aliases_and_section_targets() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let definitions = t.cc(
+        "binding_definitions.s",
+        ".text\n.globl callee\ncallee:\nmovl $42, %eax\nretq\n.data\n.globl target\ntarget:\n.long 42\n",
+    );
+    let references = t.cc(
+        "binding_references.s",
+        r#"
+.section .text$entry,"xr",discard,mainCRTStartup
+.globl mainCRTStartup
+mainCRTStartup:
+subq $40, %rsp
+callq callee
+addq $40, %rsp
+retq
+.section .rdata$refs,"dr"
+.globl refs
+refs:
+.rept 32
+.quad alias
+.quad target
+.endr
+.secrel32 target
+.secidx target
+.section .text$dead,"xr",discard,dead
+.globl dead
+dead:
+callq never_defined
+retq
+"#,
+    );
+    for threads in ["1", "4"] {
+        let output = format!("bindings-{threads}.exe");
+        let thread_flag = format!("--threads={threads}");
+        link(
+            &t,
+            &output,
+            &[&references, &definitions],
+            &[
+                "/OPT:REF,NOICF",
+                "/alternatename:alias=target",
+                &thread_flag,
+            ],
+            &["refs", "target"],
+        );
+        let image = t.path(&output);
+        let symbols = exports(&image);
+        let base = u64::from_str_radix(
+            header_field(&image, "ImageBase").trim_start_matches("0x"),
+            16,
+        )
+        .unwrap();
+        let bytes = read_at_rva(&image, symbols["refs"], 64 * 8 + 6);
+        for pointer in bytes[..64 * 8].chunks_exact(8) {
+            assert_eq!(
+                u64::from_le_bytes(pointer.try_into().unwrap()),
+                base + symbols["target"]
+            );
+        }
+        let data_rva = pe_section(&image, b".data").0;
+        assert_eq!(
+            u32::from_le_bytes(bytes[512..516].try_into().unwrap()) as u64,
+            symbols["target"] - data_rva
+        );
+        let pe = std::fs::read(&image).unwrap();
+        let header = u32::from_le_bytes(pe[0x3c..0x40].try_into().unwrap()) as usize;
+        let sections = u16::from_le_bytes(pe[header + 6..header + 8].try_into().unwrap()) as usize;
+        let optional =
+            u16::from_le_bytes(pe[header + 20..header + 22].try_into().unwrap()) as usize;
+        let section_base = header + 24 + optional;
+        let data_index = (0..sections)
+            .find(|&i| &pe[section_base + i * 40..section_base + i * 40 + 5] == b".data")
+            .unwrap()
+            + 1;
+        assert_eq!(
+            u16::from_le_bytes(bytes[516..518].try_into().unwrap()) as usize,
+            data_index
+        );
+        if cfg!(windows) {
+            assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+        }
+    }
+}
+
+#[test]
+fn first_relocation_error_precedes_later_undefined_symbol() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let definitions = t.cc("binding_known.s", ".data\n.globl known\nknown:\n.quad 42\n");
+    let references = t.cc(
+        "binding_errors.s",
+        ".text\n.globl mainCRTStartup\nmainCRTStartup:\nretq\n.data\n.quad known\n.quad missing\n",
+    );
+    let mut bytes = std::fs::read(&references).unwrap();
+    let count = u16::from_le_bytes(bytes[2..4].try_into().unwrap()) as usize;
+    let data = (0..count)
+        .map(|i| 20 + i * 40)
+        .find(|&i| &bytes[i..i + 5] == b".data")
+        .unwrap();
+    let relocs = u32::from_le_bytes(bytes[data + 24..data + 28].try_into().unwrap()) as usize;
+    // The first reference resolves but has an unsupported relocation. The
+    // later missing external must not overtake its diagnostic during binding.
+    bytes[relocs + 8..relocs + 10].copy_from_slice(&0x7777u16.to_le_bytes());
+    std::fs::write(&references, bytes).unwrap();
+    let output = Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "-e",
+            "mainCRTStartup",
+            "/OPT:NOREF,NOICF",
+            "-o",
+        ])
+        .arg(t.path("binding_errors.exe"))
+        .args([&references, &definitions])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("unsupported AMD64 relocation type 0x7777"),
+        "{error}"
+    );
+    assert!(!error.contains("undefined symbol `missing`"), "{error}");
+}

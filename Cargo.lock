@@ -2711,6 +2711,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
+ "bald-output-io",
  "bald-parallel-write",
  "bald-pe-export",
  "bald-pe-import",

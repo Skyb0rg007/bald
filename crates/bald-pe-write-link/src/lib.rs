@@ -173,7 +173,7 @@ fn link_output<'a>(
     let import_addresses = symbols::import_addresses(&prepared);
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");
-    let mut file = image::build(objects, &prepared, &image_layout)?;
+    let mut file = image::build(&prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
 

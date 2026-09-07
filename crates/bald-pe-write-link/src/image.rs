@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE};
+use bald_coff::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::write_u32;
@@ -7,17 +7,12 @@ use bald_pe_write_reloc::write_u32;
 use crate::layout::ImageLayout;
 use crate::symbols::ImportAddresses;
 
-pub fn build(
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-    layout: &ImageLayout,
-) -> Result<Vec<u8>> {
+pub fn build(prepared: &Prepared<'_>, layout: &ImageLayout) -> Result<Vec<u8>> {
     let file_size =
         usize::try_from(layout.next_file_offset).context("PE file size exceeds usize")?;
     let mut file = vec![0; file_size];
     fill_code_padding(&mut file, prepared)?;
     write_list_sentinels(&mut file, prepared)?;
-    copy_sections(&mut file, objects, prepared)?;
     write_debug_directory(&mut file, prepared)?;
     Ok(file)
 }
@@ -76,37 +71,6 @@ fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> 
             .context("PE constructor list references a missing output section")?;
         let range = output_range(file.len(), section.file_off, 8, "constructor-list sentinel")?;
         file[range].copy_from_slice(&u64::MAX.to_le_bytes());
-    }
-    Ok(())
-}
-
-fn copy_sections(
-    file: &mut [u8],
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-) -> Result<()> {
-    for (object_index, object) in objects.iter().enumerate() {
-        for (section_index, section) in object.sections.iter().enumerate() {
-            let placement = prepared.placements[object_index][section_index];
-            if placement.dropped
-                || placement.folded
-                || !prepared.outsecs[placement.out.index()].has_raw
-            {
-                continue;
-            }
-            // Relocated contributions are copied by the relocation job so
-            // each worker touches its source and destination only once.
-            if object.relocs(section_index).len() != 0 {
-                continue;
-            }
-            let data = object.section_data(section);
-            let offset = prepared.outsecs[placement.out.index()]
-                .file_off
-                .checked_add(placement.off)
-                .context("PE input-section file offset overflows u64")?;
-            let range = output_range(file.len(), offset, data.len(), "input section")?;
-            file[range].copy_from_slice(data);
-        }
     }
     Ok(())
 }
