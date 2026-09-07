@@ -142,6 +142,72 @@ fn icf_keeps_object_specific_weak_targets_across_repeated_relocations() {
 }
 
 #[test]
+fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
+    if !available() {
+        return;
+    }
+    let t = P::new();
+    let mut objects = vec![t.cc("entry.c", "int mainCRTStartup(void) { return 42; }")];
+    for (name, absolute, target, padding) in [
+        ("a", "absolute", "interior", 1),
+        ("b", "absolute", "interior", 17),
+        ("c", "absolute", "data", 3),
+        ("d", "other_absolute", "interior", 5),
+    ] {
+        let mut source = String::new();
+        for i in 0..padding {
+            source += &format!(".globl pad_{name}_{i}\n.set pad_{name}_{i}, {i}\n");
+        }
+        source += &format!(
+            ".section .text,\"xr\",discard,{name}\n.globl {name}\n{name}:\nmovl ${absolute}, %eax\nretq\n.secrel32 {target}\n"
+        );
+        objects.push(t.cc(&format!("{name}.s"), &source));
+    }
+    let mut definitions = String::from(
+        ".globl absolute\n.set absolute, 0xffffffff\n.globl other_absolute\n.set other_absolute, 0x7fffffff\n.data\n.globl data\ndata: .long 1\n.globl interior\ninterior: .long 2\n",
+    );
+    // Exercise both the scalar and sharded definition tables, with referenced
+    // definitions in another object and different reference symbol-table slots.
+    for i in 0..17000 {
+        definitions += &format!(".globl unused_{i}\n.set unused_{i}, {i}\n");
+    }
+    objects.push(t.cc("definitions.s", &definitions));
+    let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
+    let mut images = Vec::new();
+    for threads in ["1", "4"] {
+        let thread_flag = format!("--threads={threads}");
+        link(
+            &t,
+            "external.exe",
+            &objects,
+            &["/OPT:NOREF,ICF", &thread_flag],
+            &["a", "b", "c", "d"],
+        );
+        let image = t.path("external.exe");
+        let symbols = exports(&image);
+        assert_eq!(symbols["a"], symbols["b"]);
+        assert_ne!(symbols["a"], symbols["c"]);
+        assert_ne!(symbols["a"], symbols["d"]);
+        for (name, absolute, offset) in [
+            ("a", u32::MAX, 4),
+            ("b", u32::MAX, 4),
+            ("c", u32::MAX, 0),
+            ("d", 0x7fffffff, 4),
+        ] {
+            let bytes = read_at_rva(&image, symbols[name], 10);
+            assert_eq!(bytes[0], 0xb8);
+            assert_eq!(
+                u32::from_le_bytes(bytes[1..5].try_into().unwrap()),
+                absolute
+            );
+            assert_eq!(u32::from_le_bytes(bytes[6..10].try_into().unwrap()), offset);
+        }
+        images.push(std::fs::read(&image).unwrap());
+    }
+    assert_eq!(images[0], images[1]);
+}
+
+#[test]
 fn large_icf_preparation_preserves_weak_bindings_and_serial_image() {
     if !available() {
         return;
