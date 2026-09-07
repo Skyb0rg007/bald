@@ -100,7 +100,7 @@ fn icf_refines_recursive_relocations_offsets_and_unwind_metadata() {
 }
 
 #[test]
-fn icf_pruned_singletons_keep_identity_and_outgoing_relocations() {
+fn icf_singletons_keep_identity_and_outgoing_relocations() {
     if !available() {
         return;
     }
