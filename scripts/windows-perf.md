@@ -467,14 +467,20 @@ checks input mutation detection, replay safety, output retention and result
 eligibility. Run the smaller applications for quick iteration and retain the
 separate Chromium run for large-input coverage.
 
-The latest [consistency and application comparison](results/windows-2026-09-06/windows-consistency-87b9e1df.md)
-records median wins over ordinary RAD of 7.81% on Blender, 10.06% on Clang and
-7.45% on LLD at `87b9e1df`. All three also win on arithmetic mean, with paired
-95% intervals favoring Bald. All 108 outputs passed native execution and
-live-debugger checks, and all 270 artifacts were independently rehashed.
-Blender and Clang still have occasional slower individual links. The report
-preserves the earlier allocation-stall investigation and the intermediate
-single-call backoff regression, together with every scored artifact.
-The [SQLite, ripgrep and Godot report](results/windows-2026-09-06/windows-applications-875e7bcc.md)
-records Bald wins at `875e7bcc`. Each report retains its own candidate identity
-and measurements.
+The latest [full-suite verification](results/windows-2026-09-06/windows-full-suite-92bbb94d.md)
+records median wins over ordinary RAD of 38.26% on SQLite, 20.35% on ripgrep,
+11.70% on Godot and 37.66% on Chromium at `92bbb94d`. Chromium also saves
+36.60% versus RAD with large pages. All four win on arithmetic mean and every
+measured pair; all 129 outputs passed native execution and debugger checks.
+Every scored artifact is retained and independently rehashed. The report
+preserves Chromium's 98.68-second first Bald warmup and the untimed recovery
+of an interrupted archive copy; no measured timing was changed or removed.
+
+The [same-implementation Blender, Clang and LLD comparison](results/windows-2026-09-06/windows-consistency-87b9e1df.md)
+records median wins of 7.81%, 10.06% and 7.45%, respectively. All three also
+win on arithmetic mean, with paired 95% intervals favoring Bald. All 108
+outputs passed native execution and debugger checks; all 270 artifacts were
+independently rehashed. Together, the reports establish median and mean wins
+on all seven available public workloads, in separate runs with their own
+cache/storage state. Blender and Clang still have occasional slower links.
+The reports retain earlier allocator regressions and every scored artifact.
