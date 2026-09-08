@@ -239,23 +239,26 @@ its IAT slot.
   module-owned type payloads can change when their reference graph and
   deduplication remain stable. Added calls can reuse retained object bindings
   while preserving every original call edge. New local debug-type graphs replay
-  the normal type interner against the module's original prefix; they can reuse
-  earlier records, reshape private records, or grow/shrink a final type range
-  when other modules keep their indices. PDB streams that retain their page
-  counts update in place, including logical growth and shrinkage. Every supported
-  case is tested against a scratch link with the same incremental layout,
-  including chained edits and growing or shrinking PDB streams. `BALD_CACHE=0`
+  the normal type interner against the module's original prefix. They can reuse
+  earlier records or reshape private records without moving other modules.
+  Additions that retain the original type identities can also renumber later
+  modules: symbols, inlinee IDs and type records are repaired together, with a
+  saved baseline mapping for chained edits and reversions. PDB streams that
+  retain their page counts update in place, including logical growth/shrinkage;
+  adjacent dirty pages are written in batches. Supported cases are tested
+  against scratch PE/PDB links with the same incremental layout. `BALD_CACHE=0`
   disables reuse while preserving that requested layout; an explicit `BALD_CACHE`
   path selects the cache location.
   This is partial parity: slot overflow, changed symbol/section identities or
   addresses, unavailable call bindings, removed original call edges, other new
-  relocation bindings, moved base relocations, new unwind records, type changes
-  that alter shared records or move another module's indices, new source names,
-  embedded archive edits and ICF take the full-link route. After a new type graph,
-  other modules conservatively retire their private-type proofs until a full link.
-  Compiler type-server PDBs retain the narrower patch path. Input-path renames
-  and links invoking external resource converters also require full links. Ordinary full-link/RAD benchmarks continue
-  to disable reuse.
+  relocation bindings, moved base relocations, new unwind records, shared-type
+  changes, new source names, embedded archive edits and ICF require full links.
+  Type renumbering also requires a full link when an original baseline type
+  disappears or multiple modules change their type graphs. Other modules retain
+  code-only patching after renumbering but retire their type-edit proofs until a
+  full link. Compiler type-server PDBs retain the narrower patch path. Input-path
+  renames and links invoking external resource converters require full links.
+  Ordinary full-link/RAD benchmarks continue to disable reuse.
 - **Incremental relinking** — with the invariant that a fast path is
   taken only when the result is byte-identical to a full relink:
   - *Null links.* When nothing changed — including inputs whose

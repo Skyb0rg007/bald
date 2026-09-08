@@ -965,7 +965,7 @@ fn new_local_type_graphs_grow_and_shrink_without_renumbering_other_modules() {
 }
 
 #[test]
-fn new_types_reuse_prefixes_and_reject_shifting_later_modules() {
+fn new_types_reuse_prefixes_and_reindex_later_modules() {
     if !tools() {
         return;
     }
@@ -1003,9 +1003,8 @@ fn new_types_reuse_prefixes_and_reject_shifting_later_modules() {
         ] {
             compile(ty);
             let out = link(&t, object, &extra);
-            assert_eq!(
+            assert!(
                 String::from_utf8_lossy(&out.stderr).contains("patch-link"),
-                !early,
                 "early={early}: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
@@ -1062,4 +1061,150 @@ fn acquiring_prefix_types_retires_other_modules_private_type_proofs() {
     let out = link(&t, &first, &extra);
     assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
     equal_to_scratch_retained(&t, &first, &extra);
+}
+
+#[test]
+fn added_types_reindex_later_modules_and_restore_the_original_order() {
+    if !tools() {
+        return;
+    }
+    for reuse_later in [false, true] {
+        let t = P::new();
+        let compile_entry = |extra: &str| {
+            t.cc_flags(
+                "x86_64-pc-windows-msvc",
+                "entry.c",
+                &format!("int entry(void){{int *stable=0;{extra}return 42;}}"),
+                &["-g", "-gcodeview", "-O0"],
+            )
+        };
+        let compile_peer = |ty: &str, result: usize| {
+            t.cc_flags("x86_64-pc-windows-msvc", "peer.c",
+            &format!("struct Peer {{{ty} field;}};struct Peer retained={{42}};int peer(void){{volatile unsigned int *p=0;return {result};}}"), &["-g", "-gcodeview", "-O0"])
+        };
+        let entry = compile_entry("");
+        let peer = compile_peer("double", 42);
+        let args = [
+            peer.to_str().unwrap(),
+            "/include:peer",
+            "/include:retained",
+            "/pdbaltpath:app.pdb",
+            "/pdbpagesize:512",
+        ];
+        link(&t, &entry, &args);
+        let additions = if reuse_later {
+            [
+                "volatile unsigned int *added=0;",
+                "volatile unsigned long long *added=0;",
+            ]
+        } else {
+            [
+                "struct Local {int first;};struct Local *added=0;",
+                "struct Local {int first;int second;};struct Local *added=0;",
+            ]
+        };
+        for (step, extra) in [additions[0], additions[1], additions[0], "", additions[0]]
+            .into_iter()
+            .enumerate()
+        {
+            compile_entry(extra);
+            if step == 0 {
+                compile_peer("double", 43);
+            }
+            let out = link(&t, &entry, &args);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                "reuse={reuse_later}, edit={extra}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            equal_to_scratch_retained(&t, &entry, &args);
+            if cfg!(windows) {
+                assert_eq!(
+                    Command::new(t.path("app.exe")).status().unwrap().code(),
+                    Some(42)
+                );
+            }
+        }
+        if !reuse_later {
+            // Force global type/hash streams across MSF page boundaries, then
+            // remove the new records without leaving stale pages or indices.
+            let before = std::fs::metadata(t.path("app.pdb")).unwrap().len();
+            let fields = (0..512)
+                .map(|i| format!("int field_{i};"))
+                .collect::<String>();
+            compile_entry(&format!("struct Large {{{fields}}};struct Large *added=0;"));
+            let out = link(&t, &entry, &args);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(std::fs::metadata(t.path("app.pdb")).unwrap().len() > before);
+            equal_to_scratch_retained(&t, &entry, &args);
+            compile_entry(additions[0]);
+            let out = link(&t, &entry, &args);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(std::fs::metadata(t.path("app.pdb")).unwrap().len(), before);
+            equal_to_scratch_retained(&t, &entry, &args);
+        }
+        compile_peer("double", 44);
+        let out = link(&t, &entry, &args);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        equal_to_scratch_retained(&t, &entry, &args);
+        // The other module's type allocation/ownership proof was retired.
+        compile_peer("long long", 44);
+        let out = link(&t, &entry, &args);
+        assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+        equal_to_scratch_retained(&t, &entry, &args);
+    }
+}
+
+#[test]
+fn new_inlinee_ids_repair_later_module_symbols_and_inlinee_lines() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |call: bool| {
+        t.cc_flags("x86_64-pc-windows-msvc", "entry.c",
+        &format!("static __forceinline int added(int v){{return v+3;}} int entry(void){{volatile int value=42;{}return value;}}", if call { "value=added(value);" } else { "" }),
+        &["-g", "-gcodeview", "-O2"])
+    };
+    let entry = compile(false);
+    let peer = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "peer.c",
+        "static __forceinline int twice(int v){return v*2;} int peer(int v){return twice(v)+1;}",
+        &["-g", "-gcodeview", "-O2"],
+    );
+    let args = [
+        peer.to_str().unwrap(),
+        "/include:peer",
+        "/pdbaltpath:app.pdb",
+    ];
+    link(&t, &entry, &args);
+    for call in [true, false, true, false] {
+        compile(call);
+        let out = link(&t, &entry, &args);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "call={call}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        equal_to_scratch_retained(&t, &entry, &args);
+        if cfg!(windows) {
+            assert_eq!(
+                Command::new(t.path("app.exe")).status().unwrap().code(),
+                Some(if call { 45 } else { 42 })
+            );
+        }
+    }
 }
