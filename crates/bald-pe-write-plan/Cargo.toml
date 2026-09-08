@@ -7,6 +7,7 @@ edition.workspace = true
 hashbrown.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
+bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 rustc-hash.workspace = true
 twox-hash = { workspace = true, features = ["std"] }

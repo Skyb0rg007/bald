@@ -916,6 +916,13 @@ fn merge_comdat(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
 ) -> Result<()> {
+    // ANY retains the first definition without inspecting either contribution.
+    // Avoid chasing section metadata for the common duplicate-template case.
+    if previous.selection == IMAGE_COMDAT_SELECT_ANY
+        && candidate.selection == IMAGE_COMDAT_SELECT_ANY
+    {
+        return Ok(());
+    }
     let object = &objects[candidate.input.object().index()];
     let section_index = candidate.input.section().index();
     let Some(Comdat::Leader { key, .. }) = info[candidate.input.object().index()][section_index]
@@ -1046,8 +1053,23 @@ pub fn select_comdats(
         return Err(error);
     }
 
-    for winner in winners.values() {
-        kept[winner.input.object().index()][winner.input.section().index()] = true;
+    if winners.len() >= 16384 && rayon::current_num_threads() > 1 {
+        let rows: Vec<_> = kept
+            .iter_mut()
+            .map(|row| bald_parallel_write::SharedMut::new(row))
+            .collect();
+        winners.par_values().for_each(|winner| {
+            // SAFETY: each section supplies exactly one leader key, so winners
+            // have distinct input-section identities. All indices came from
+            // the corresponding info rows used to allocate `kept` above.
+            unsafe {
+                rows[winner.input.object().index()].write(winner.input.section().index(), true);
+            }
+        });
+    } else {
+        for winner in winners.values() {
+            kept[winner.input.object().index()][winner.input.section().index()] = true;
+        }
     }
     // Associations never cross object boundaries. Resolve each object's
     // dropped sections and association chains independently, retaining input

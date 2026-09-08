@@ -2736,6 +2736,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-error",
+ "bald-parallel-write",
  "bald-pe-import",
  "bald-pe-write-types",
  "hashbrown",
