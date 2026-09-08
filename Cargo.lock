@@ -2626,6 +2626,7 @@ dependencies = [
  "bald-pe-implib",
  "bald-pe-write-link",
  "bald-pe-write-plan",
+ "bald-pool",
  "bald-timing",
  "hashbrown",
  "rayon",

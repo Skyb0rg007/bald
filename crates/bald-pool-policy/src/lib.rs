@@ -29,6 +29,31 @@ pub struct ExpandedWorkload {
     pub bytes: u64,
 }
 
+/// Windows PE links with modest command fan-in can expand on a narrow pool,
+/// then price their remaining work from the selected COFF bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PeRoute {
+    pub bootstrap_workers: usize,
+    pub full_workers: usize,
+}
+
+impl PeRoute {
+    pub fn for_capacity(inputs: usize, capacity: usize) -> Option<Self> {
+        ((1..=128).contains(&inputs) && capacity > 8).then_some(Self {
+            bootstrap_workers: 8,
+            full_workers: capacity,
+        })
+    }
+
+    pub fn finish_workers(self, selected_bytes: u64) -> usize {
+        if selected_bytes <= 128 << 20 {
+            self.bootstrap_workers
+        } else {
+            self.full_workers
+        }
+    }
+}
+
 /// A default two-stage ELF execution plan selected before input expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AutomaticRoute {
@@ -389,6 +414,26 @@ impl RoutingPolicy {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pe_route_uses_selected_bytes_and_preserves_small_host_capacity() {
+        for capacity in [1, 4, 8] {
+            assert_eq!(super::PeRoute::for_capacity(5, capacity), None);
+        }
+        for inputs in [0, 129, usize::MAX] {
+            assert_eq!(super::PeRoute::for_capacity(inputs, 32), None);
+        }
+        for inputs in [1, 5, 128] {
+            for capacity in [9, 16, 32, 96] {
+                let route = super::PeRoute::for_capacity(inputs, capacity).unwrap();
+                assert_eq!(route.bootstrap_workers, 8);
+                assert_eq!(route.finish_workers(0), 8);
+                assert_eq!(route.finish_workers(128 << 20), 8);
+                assert_eq!(route.finish_workers((128 << 20) + 1), capacity);
+                assert_eq!(route.finish_workers(u64::MAX), capacity);
+            }
+        }
+    }
+
     use super::*;
 
     fn workload(command_inputs: usize, estimated_bytes: Option<u64>) -> Workload {

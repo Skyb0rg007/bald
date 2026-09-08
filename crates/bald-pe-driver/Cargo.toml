@@ -21,6 +21,7 @@ bald-pe-implib = { path = "../bald-pe-implib" }
 bald-pe-write-link = { path = "../bald-pe-write-link" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-output-io = { path = "../bald-output-io" }
+bald-pool = { path = "../bald-pool" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 rustc-hash.workspace = true

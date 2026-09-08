@@ -54,6 +54,19 @@ use bald_pool_policy::{
 use bald_pool_topology::TopologySnapshot;
 use bald_process_lifetime::ProcessLifetime;
 
+pub use bald_pool_policy::PeRoute;
+
+pub fn pe_route(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    inputs: usize,
+) -> Option<PeRoute> {
+    if !allows_automatic_route(environment, requested) || !(1..=128).contains(&inputs) {
+        return None;
+    }
+    PeRoute::for_capacity(inputs, threads(environment, requested))
+}
+
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
 ///
 /// Opening and faulting hundreds of independent files saturates well before

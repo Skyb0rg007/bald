@@ -180,15 +180,21 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
     for (optimization, threads) in [
         ("/OPT:NOREF,ICF", "1"),
         ("/OPT:NOREF,ICF", "4"),
+        ("/OPT:NOREF,ICF", "default"),
         ("/OPT:REF,ICF", "1"),
         ("/OPT:REF,ICF", "4"),
+        ("/OPT:REF,ICF", "default"),
     ] {
         let thread_flag = format!("--threads={threads}");
+        let mut options = vec![optimization];
+        if threads != "default" {
+            options.push(&thread_flag);
+        }
         link(
             &t,
             "external.exe",
             &objects,
-            &[optimization, &thread_flag],
+            &options,
             &["a", "b", "c", "d"],
         );
         let image = t.path("external.exe");
