@@ -4,6 +4,7 @@
 //! symbols are remapped into those shared index spaces. The writer also emits
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
+pub mod incremental;
 mod index;
 mod injected;
 mod msf;
@@ -136,6 +137,7 @@ pub fn build_pdb_with_image(
 
 #[derive(Default, Clone, Copy)]
 pub struct BuildOptions<'a> {
+    pub incremental_inputs: Option<&'a rustc_hash::FxHashSet<String>>,
     pub page_size: Option<u32>,
     /// Final image directory, used after the recorded and object-relative PDB paths.
     pub type_server_dir: Option<&'a std::path::Path>,
@@ -210,6 +212,7 @@ pub fn write_pdb_with_options_timed(
         phase,
         writer,
     )
+    .map(|_| ())
 }
 
 /// Write with optional types prepared from exactly these immutable modules.
@@ -224,7 +227,7 @@ pub fn write_pdb_with_prepared_types_timed(
     prepared: Option<PreparedTypes<'_>>,
     phase: &mut dyn FnMut(&str),
     writer: &mut OutputWriter<'_>,
-) -> Result<()> {
+) -> Result<Vec<Vec<u8>>> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
     if modules.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
@@ -249,6 +252,9 @@ pub fn write_pdb_with_prepared_types_timed(
     } else {
         types::merge_timed(modules, options.type_server_dir, phase)?
     };
+    let incremental = options.incremental_inputs.map_or_else(Vec::new, |inputs| {
+        incremental::record(modules, &merged, inputs)
+    });
     phase("pe-pdb-types");
     let extra_names: Vec<String> = options
         .injected_sources
@@ -333,7 +339,7 @@ pub fn write_pdb_with_prepared_types_timed(
     drop(merged.maps);
     drop(name_ids);
     phase("pe-pdb-free-maps");
-    Ok(())
+    Ok(incremental)
 }
 
 fn build_module_stream(

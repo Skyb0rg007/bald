@@ -306,7 +306,7 @@ fn equal_to_scratch(t: &P, object: &Path, extra: &[&str]) {
 }
 
 #[test]
-fn codeview_edits_fall_back_and_match_scratch() {
+fn codeview_edits_and_fallbacks_match_scratch() {
     if !tools() {
         return;
     }
@@ -330,11 +330,7 @@ fn codeview_edits_fall_back_and_match_scratch() {
         ] {
             compile(source);
             let out = link(&t, &object, &extra);
-            assert!(
-                full_link(&out),
-                "{target} {source}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(!null(&out));
             equal_to_scratch(&t, &object, &extra);
         }
         if cfg!(windows) && target.starts_with("x86_64") {
@@ -444,7 +440,11 @@ fn unwind_code_growth_updates_sorted_exception_records() {
     for grow in [true, false] {
         compile(grow);
         let out = link(&t, &object, &extra);
-        assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         equal_to_scratch(&t, &object, &extra);
         if cfg!(windows) {
             assert_eq!(
@@ -638,4 +638,197 @@ fn exact_match_debug_comdats_remain_protected() {
     let out = link(&t, &object, &[]);
     assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
     equal_to_scratch(&t, &object, &[]);
+}
+
+#[test]
+fn function_growth_repairs_pdb_sizes_and_reuses_slots() {
+    if !tools() {
+        return;
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let t = P::new();
+        let compile = |n| {
+            t.cc_flags(
+                target,
+                "entry.c",
+                &format!(
+                    "int entry(void){{volatile int value=42;\n{}return value;}}\n",
+                    "value+=1;\n".repeat(n)
+                ),
+                &["-g", "-gcodeview", "-O0"],
+            )
+        };
+        let object = compile(14);
+        link(&t, &object, &[]);
+        for n in [15, 14, 15] {
+            compile(n);
+            let out = link(&t, &object, &[]);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                "{target}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if cfg!(windows) && target.starts_with("x86_64") {
+                assert_eq!(
+                    Command::new(t.path("app.exe")).status().unwrap().code(),
+                    Some(42 + n as i32)
+                );
+            }
+        }
+        equal_to_scratch(&t, &object, &[]);
+    }
+}
+#[test]
+fn unique_type_payload_edits_keep_indices_and_rebuild_hash_streams() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |kind, name| {
+        t.cc_flags("x86_64-pc-windows-msvc","entry.c",&format!("struct Box {{{kind} {name};}};int entry(void){{struct Box volatile box={{42}};return 42;}}"),&["-g","-gcodeview","-O0"])
+    };
+    let object = compile("int", "value");
+    link(&t, &object, &[]);
+    for (kind, name) in [
+        ("unsigned", "value"),
+        ("unsigned", "value_with_a_much_longer_name"),
+        ("int", "value"),
+    ] {
+        compile(kind, name);
+        let out = link(&t, &object, &[]);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "{kind}/{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    equal_to_scratch(&t, &object, &[]);
+}
+#[test]
+fn growing_module_streams_repack_msf_pages() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |n| {
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "entry.c",
+            &format!(
+                "int entry(void){{volatile int value=42;\n{}return value;}}\n",
+                "value+=1;\n".repeat(n)
+            ),
+            &["-g", "-gcodeview", "-O0"],
+        )
+    };
+    let object = compile(1100);
+    link(&t, &object, &["/pdbpagesize:512"]);
+    let before = std::fs::metadata(t.path("app.pdb")).unwrap().len();
+    compile(1400);
+    let out = link(&t, &object, &["/pdbpagesize:512"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::metadata(t.path("app.pdb")).unwrap().len() > before);
+    equal_to_scratch(&t, &object, &["/pdbpagesize:512"]);
+    compile(1100);
+    let out = link(&t, &object, &["/pdbpagesize:512"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("patch-link"));
+    assert_eq!(std::fs::metadata(t.path("app.pdb")).unwrap().len(), before);
+    equal_to_scratch(&t, &object, &["/pdbpagesize:512"]);
+}
+
+#[test]
+fn shared_type_payload_changes_fall_back() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |kind| {
+        t.cc_flags("x86_64-pc-windows-msvc", "entry.c", &format!("struct Box {{{kind} value;}};int peer(void);int entry(void){{struct Box volatile box={{42}};return peer();}}"), &["-g", "-gcodeview", "-O0"])
+    };
+    let peer = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "peer.c",
+        "struct Box {int value;};int peer(void){struct Box volatile box={42};return box.value;}",
+        &["-g", "-gcodeview", "-O0"],
+    );
+    let extra = [peer.to_str().unwrap()];
+    let object = compile("int");
+    link(&t, &object, &extra);
+    compile("unsigned");
+    let out = link(&t, &object, &extra);
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    equal_to_scratch(&t, &object, &extra);
+}
+
+#[test]
+fn moved_calls_and_procedure_references_match_scratch() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = t.cc("peer.c", "int peer(void){return 42;}");
+    let extra = [peer.to_str().unwrap()];
+    let compile = |n| {
+        t.cc_flags("x86_64-pc-windows-msvc", "entry.c", &format!("int peer(void);int entry(void){{volatile int value=0;\n{}return value+peer();}}\nint last(void){{return peer();}}", "value+=1;\n".repeat(n)), &["-g", "-gcodeview", "-O0", "-ffunction-sections"])
+    };
+    let object = compile(8);
+    link(&t, &object, &extra);
+    for n in [9, 8] {
+        compile(n);
+        let out = link(&t, &object, &extra);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                Command::new(t.path("app.exe")).status().unwrap().code(),
+                Some(42 + n as i32)
+            );
+        }
+    }
+    equal_to_scratch(&t, &object, &extra);
+}
+
+#[test]
+fn module_rebuild_and_direct_c13_edits_share_one_transaction() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = |name| {
+        t.cc_flags("x86_64-pc-windows-msvc", "entry.c", &format!("struct Box {{int {name};}};int peer(void);int entry(void){{struct Box volatile box={{42}};return peer();}}"), &["-g", "-gcodeview", "-O0"])
+    };
+    let peer = |prefix| {
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "peer.c",
+            &format!("{prefix}int peer(void){{return 42;}}"),
+            &["-g", "-gcodeview", "-O0"],
+        )
+    };
+    let object = entry("value");
+    let helper = peer("");
+    let extra = [helper.to_str().unwrap()];
+    link(&t, &object, &extra);
+    for (name, prefix) in [
+        ("other", "/* checksum */"),
+        ("longer_member_name", ""),
+        ("value", "/* again */"),
+    ] {
+        entry(name);
+        peer(prefix);
+        let out = link(&t, &object, &extra);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    equal_to_scratch(&t, &object, &extra);
 }

@@ -227,23 +227,27 @@ its IAT slot.
   links. PE reuses the shared null-link proof, including content verification after timestamp
   churn and library-search misses. Its additional guards cover PDB/import-library
   outputs, compiler PDB dependencies, the working directory and `LIB`.
-  Compatible AMD64 and ARM64 object edits patch existing contributions while
-  preserving relocation windows and updating the PE/PDB GUID together.
-  Fixed-size CodeView line tables and checksum values patch their existing PDB
-  module pages directly, reusing unchanged types and symbol indexes. The collector
-  records the input-to-PDB mapping; the patcher verifies each old range and rejects
-  aliased pages before writing. Pruned debug sections remain protected.
-  `.text`, `.data` and `.rdata` contributions use the same growth-slot ladder
-  as ELF. Size changes can patch within a slot when they do not require PDB or
-  unwind repairs. Every supported case is tested against a scratch link with
-  the same incremental layout. `BALD_CACHE=0` disables reuse while preserving
-  that requested layout; an explicit `BALD_CACHE` path selects the cache location.
-  This is partial parity: edits involving changed types, symbols, CodeView record
-  structure or unwind metadata, PDB contribution resizing, moved relocations,
-  archives or ICF take the
-  full-link route. Input-path renames also require a full link. Links invoking
-  external resource converters also remain full links. Ordinary full-link/RAD
-  benchmarks continue to disable reuse.
+  Compatible AMD64 and ARM64 object edits patch existing contributions and
+  update the PE/PDB GUID together. Fixed-size CodeView line/checksum edits update
+  existing PDB pages directly. Broader edits reuse saved relocation bindings,
+  rebuild the changed debug modules and repair procedure references and DBI sizes.
+  Equal-size PDB streams update only changed pages; resized streams use the normal
+  MSF packer. Unchanged modules, symbol indexes and type indices are reused.
+  `.text`, `.data`, `.rdata` and `.xdata` contributions use the same growth-slot
+  ladder as ELF. Function and unwind data can grow within a stable slot; existing
+  `.pdata` records are matched to their sorted output positions. Unique,
+  module-owned type payloads can change when their reference graph and
+  deduplication remain stable. Every supported case is tested against a scratch
+  link with the same incremental layout, including chained edits and growing or
+  shrinking PDB streams. `BALD_CACHE=0` disables reuse while preserving that
+  requested layout; an explicit `BALD_CACHE` path selects the cache location.
+  This is partial parity: slot overflow, changed symbol/section identities or
+  addresses, new relocation bindings, moved base relocations, new unwind records,
+  shared type edits or changed type graphs, new source names, embedded archive
+  edits and ICF take the full-link route. Compiler type-server PDBs retain the
+  narrower patch path. Input-path renames and links invoking external resource
+  converters also require full links. Ordinary full-link/RAD benchmarks continue
+  to disable reuse.
 - **Incremental relinking** — with the invariant that a fast path is
   taken only when the result is byte-identical to a full relink:
   - *Null links.* When nothing changed — including inputs whose

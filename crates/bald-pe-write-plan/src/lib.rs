@@ -1281,7 +1281,7 @@ mod comdat_key_tests {
 pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     let section = &object.sections[index];
     let name = object.section_name_at(index);
-    let eligible = [b".text".as_slice(), b".data", b".rdata"]
+    let eligible = [b".text".as_slice(), b".data", b".rdata", b".xdata"]
         .iter()
         .any(|prefix| {
             name == *prefix

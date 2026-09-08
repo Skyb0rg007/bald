@@ -326,6 +326,11 @@ fn link_output<'a>(
             protected,
             &pdb.patches,
             opts.incremental_inputs.as_ref(),
+            &symbols,
+            &import_addresses,
+            &section_numbers,
+            opts,
+            &pdb.states,
         )
     });
     Ok(LinkOutput {
