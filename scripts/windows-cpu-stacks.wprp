@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1.0">
+ <Profiles>
+  <SystemCollector Id="BaldCollector" Name="Bald CPU and faults"><BufferSize Value="1024"/><Buffers Value="512"/></SystemCollector>
+  <SystemProvider Id="BaldProvider"><Keywords>
+   <Keyword Value="ProcessThread"/><Keyword Value="Loader"/><Keyword Value="SampledProfile"/>
+   <Keyword Value="AllFaults"/><Keyword Value="HardFaults"/><Keyword Value="CSwitch"/>
+  </Keywords><Stacks><Stack Value="SampledProfile"/></Stacks></SystemProvider>
+  <Profile Id="BaldStacks.Verbose.Memory" Name="BaldStacks" Description="Link CPU stacks and page fault counts" LoggingMode="Memory" DetailLevel="Verbose">
+   <Collectors><SystemCollectorId Value="BaldCollector"><SystemProviderId Value="BaldProvider"/></SystemCollectorId></Collectors>
+  </Profile>
+ </Profiles>
+</WindowsPerformanceRecorder>
