@@ -237,16 +237,24 @@ its IAT slot.
   ladder as ELF. Function and unwind data can grow within a stable slot; existing
   `.pdata` records are matched to their sorted output positions. Unique,
   module-owned type payloads can change when their reference graph and
-  deduplication remain stable. Every supported case is tested against a scratch
-  link with the same incremental layout, including chained edits and growing or
-  shrinking PDB streams. `BALD_CACHE=0` disables reuse while preserving that
-  requested layout; an explicit `BALD_CACHE` path selects the cache location.
+  deduplication remain stable. Added calls can reuse retained object bindings
+  while preserving every original call edge. New local debug-type graphs replay
+  the normal type interner against the module's original prefix; they can reuse
+  earlier records, reshape private records, or grow/shrink a final type range
+  when other modules keep their indices. PDB streams that retain their page
+  counts update in place, including logical growth and shrinkage. Every supported
+  case is tested against a scratch link with the same incremental layout,
+  including chained edits and growing or shrinking PDB streams. `BALD_CACHE=0`
+  disables reuse while preserving that requested layout; an explicit `BALD_CACHE`
+  path selects the cache location.
   This is partial parity: slot overflow, changed symbol/section identities or
-  addresses, new relocation bindings, moved base relocations, new unwind records,
-  shared type edits or changed type graphs, new source names, embedded archive
-  edits and ICF take the full-link route. Compiler type-server PDBs retain the
-  narrower patch path. Input-path renames and links invoking external resource
-  converters also require full links. Ordinary full-link/RAD benchmarks continue
+  addresses, unavailable call bindings, removed original call edges, other new
+  relocation bindings, moved base relocations, new unwind records, type changes
+  that alter shared records or move another module's indices, new source names,
+  embedded archive edits and ICF take the full-link route. After a new type graph,
+  other modules conservatively retire their private-type proofs until a full link.
+  Compiler type-server PDBs retain the narrower patch path. Input-path renames
+  and links invoking external resource converters also require full links. Ordinary full-link/RAD benchmarks continue
   to disable reuse.
 - **Incremental relinking** — with the invariant that a fast path is
   taken only when the result is byte-identical to a full relink:

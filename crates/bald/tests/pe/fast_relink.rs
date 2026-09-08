@@ -390,12 +390,20 @@ fn pdb_stream_growth_and_shrink_leave_no_stale_pages() {
     let small = std::fs::metadata(t.path("app.pdb")).unwrap().len();
     compile(1000);
     let out = link(&t, &object, &extra);
-    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(std::fs::metadata(t.path("app.pdb")).unwrap().len() > small);
     equal_to_scratch(&t, &object, &extra);
     compile(1);
     let out = link(&t, &object, &extra);
-    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(std::fs::metadata(t.path("app.pdb")).unwrap().len(), small);
     equal_to_scratch(&t, &object, &extra);
 }
@@ -831,4 +839,227 @@ fn module_rebuild_and_direct_c13_edits_share_one_transaction() {
         );
     }
     equal_to_scratch(&t, &object, &extra);
+}
+
+// A fixed CodeView path lets the scratch link use separate output files while
+// preserving the live cache and every predecessor identity for the next edit.
+fn equal_to_scratch_retained(t: &P, object: &Path, extra: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "/incremental",
+            "/entry:entry",
+            "/nodefaultlib",
+            "/debug:full",
+        ])
+        .arg(format!("/out:{}", t.path("scratch.exe").display()))
+        .arg(format!("/pdb:{}", t.path("scratch.pdb").display()))
+        .arg(object)
+        .args(extra)
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (live, scratch) in [("app.exe", "scratch.exe"), ("app.pdb", "scratch.pdb")] {
+        assert_eq!(
+            std::fs::read(t.path(live)).unwrap(),
+            std::fs::read(t.path(scratch)).unwrap(),
+            "{live}"
+        );
+    }
+}
+
+#[test]
+fn additional_calls_reuse_retained_bindings_and_preserve_gc_edges() {
+    if !tools() {
+        return;
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let t = P::new();
+        let peer = t.cc_target(
+            target,
+            "peer.c",
+            "int peer(void){return 42;}int other(void){return 3;}",
+        );
+        let extra = [
+            peer.to_str().unwrap(),
+            "/include:keeper",
+            "/pdbaltpath:app.pdb",
+        ];
+        let compile = |first: &str, more: &str| {
+            t.cc_flags(target,"entry.c",&format!("int peer(void);int other(void);int keeper(void){{return other();}}int entry(void){{volatile int value={first};{} {more} return value;}}", "value+=1;".repeat(14)),&["-g","-gcodeview","-O0","-ffunction-sections"])
+        };
+        let object = compile("peer()", "");
+        link(&t, &object, &extra);
+        for (more, expected) in [("value+=peer();", 98), ("value+=other();", 59), ("", 56)] {
+            compile("peer()", more);
+            let out = link(&t, &object, &extra);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                "{target}/{more}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            equal_to_scratch_retained(&t, &object, &extra);
+            if cfg!(windows) && target.starts_with("x86_64") {
+                assert_eq!(
+                    Command::new(t.path("app.exe")).status().unwrap().code(),
+                    Some(expected)
+                );
+            }
+        }
+        compile("42", "value+=other();");
+        let out = link(&t, &object, &extra);
+        assert!(
+            full_link(&out),
+            "removing an original GC edge must fall back"
+        );
+        equal_to_scratch_retained(&t, &object, &extra);
+    }
+}
+
+#[test]
+fn new_local_type_graphs_grow_and_shrink_without_renumbering_other_modules() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |fields: usize| {
+        let source = if fields == 0 {
+            "int entry(void){volatile int value=42;return value;}".to_owned()
+        } else {
+            format!(
+                "int entry(void){{struct Local {{int first;{} }}; volatile struct Local value;value.first=42;return value.first;}}",
+                if fields == 1 { "" } else { "int second;" }
+            )
+        };
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "entry.c",
+            &source,
+            &["-g", "-gcodeview", "-O0"],
+        )
+    };
+    let extra = ["/pdbaltpath:app.pdb"];
+    let object = compile(0);
+    link(&t, &object, &extra);
+    for fields in [1, 2, 1, 0] {
+        compile(fields);
+        let out = link(&t, &object, &extra);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+            "{fields}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        equal_to_scratch_retained(&t, &object, &extra);
+        if cfg!(windows) {
+            assert_eq!(
+                Command::new(t.path("app.exe")).status().unwrap().code(),
+                Some(42)
+            );
+        }
+    }
+}
+
+#[test]
+fn new_types_reuse_prefixes_and_reject_shifting_later_modules() {
+    if !tools() {
+        return;
+    }
+    for early in [false, true] {
+        let t = P::new();
+        let peer = t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "peer.c",
+            "int peer(void){struct Peer {double d;};struct Peer *p=0;return p==0;}",
+            &["-g", "-gcodeview", "-O0"],
+        );
+        let compile = |ty: &str| {
+            t.cc_flags(
+                "x86_64-pc-windows-msvc",
+                "entry.c",
+                &format!("int entry(void){{{ty}return 42;}}"),
+                &["-g", "-gcodeview", "-O0"],
+            )
+        };
+        let entry = compile("int *value=0;");
+        let (object, other) = if early {
+            (&entry, &peer)
+        } else {
+            (&peer, &entry)
+        };
+        let extra = [
+            other.to_str().unwrap(),
+            "/pdbaltpath:app.pdb",
+            "/include:peer",
+        ];
+        link(&t, object, &extra);
+        for ty in [
+            "struct Local {int field;};struct Local *value=0;",
+            "int *value=0;",
+        ] {
+            compile(ty);
+            let out = link(&t, object, &extra);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                !early,
+                "early={early}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            equal_to_scratch_retained(&t, object, &extra);
+        }
+    }
+}
+
+#[test]
+fn acquiring_prefix_types_retires_other_modules_private_type_proofs() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = |kind: &str, result: usize| {
+        t.cc_flags("x86_64-pc-windows-msvc", "peer.c", &format!("struct Box {{{kind} value;}};int peer(void){{struct Box volatile box={{42}};return {result};}}"), &["-g", "-gcodeview", "-O0"])
+    };
+    let entry = |ty: &str| {
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "entry.c",
+            &format!("int entry(void){{{ty} *value=0;return 42;}}"),
+            &["-g", "-gcodeview", "-O0"],
+        )
+    };
+    let first = peer("int", 42);
+    let last = entry("int");
+    let extra = [
+        last.to_str().unwrap(),
+        "/include:peer",
+        "/pdbaltpath:app.pdb",
+    ];
+    link(&t, &first, &extra);
+    entry("struct Box {int value;}");
+    let out = link(&t, &first, &extra);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    equal_to_scratch_retained(&t, &first, &extra);
+    // Code-only changes still reuse the now-conservative type map.
+    peer("int", 43);
+    let out = link(&t, &first, &extra);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    equal_to_scratch_retained(&t, &first, &extra);
+    // Its old "private" type is now also used by entry; changing it must not
+    // silently rewrite entry's unchanged debug information.
+    peer("unsigned", 43);
+    let out = link(&t, &first, &extra);
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    equal_to_scratch_retained(&t, &first, &extra);
 }
