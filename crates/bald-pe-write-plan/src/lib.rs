@@ -156,6 +156,8 @@ pub struct ValidationOptions {
 pub struct PeOptions {
     pub incremental: bool,
     pub incremental_record: bool,
+    /// Real file inputs eligible for changed-object patches; archive members have no such path.
+    pub incremental_inputs: Option<FxHashSet<String>>,
     pub cet_compat: bool,
     pub guard_cf: bool,
     pub delay_load: Vec<String>,
@@ -201,6 +203,7 @@ impl Default for PeOptions {
         PeOptions {
             incremental: false,
             incremental_record: false,
+            incremental_inputs: None,
             cet_compat: false,
             guard_cf: false,
             delay_load: Vec::new(),

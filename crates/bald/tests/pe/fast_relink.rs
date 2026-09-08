@@ -477,12 +477,165 @@ fn merged_data_uses_destination_code_padding_after_incremental_edits() {
             link(&t, &object, &extra);
             compile(43);
             let out = link(&t, &object, &extra);
-            if debug {
-                assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
-            } else {
-                assert!(String::from_utf8_lossy(&out.stderr).contains("patch-link"));
-            }
+            assert!(String::from_utf8_lossy(&out.stderr).contains("patch-link"));
             equal_to_scratch(&t, &object, &extra);
         }
     }
+}
+
+#[test]
+fn fixed_codeview_lines_and_checksums_patch_without_rebuilding_pdb() {
+    if !tools() {
+        return;
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let t = P::new();
+        let compile = |n, lines| {
+            t.cc_flags(
+                target,
+                "entry.c",
+                &format!("{}int entry(void){{return {n};}}\n", "\n".repeat(lines)),
+                &["-g", "-gcodeview"],
+            )
+        };
+        let object = compile(42, 0);
+        link(&t, &object, &[]);
+        for (n, lines) in [(43, 3), (42, 0), (42, 7)] {
+            compile(n, lines);
+            let out = link(&t, &object, &[]);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+                "{target}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            equal_to_scratch(&t, &object, &[]);
+        }
+    }
+}
+
+#[test]
+fn large_line_patch_crosses_pdb_pages_and_rejects_corrupt_predecessor() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let body = (0..700)
+        .map(|n| format!("v += {};\n", n % 7))
+        .collect::<String>();
+    let compile = |lines| {
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "entry.c",
+            &format!(
+                "{}int entry(void){{volatile int v=0;\n{body}return v;}}\n",
+                "\n".repeat(lines)
+            ),
+            &["-g", "-gcodeview", "-O0"],
+        )
+    };
+    let object = compile(0);
+    link(&t, &object, &[]);
+    let before = std::fs::read(t.path("app.pdb")).unwrap();
+    compile(5);
+    let out = link(&t, &object, &[]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let after = std::fs::read(t.path("app.pdb")).unwrap();
+    assert!(before.iter().zip(&after).filter(|(a, b)| a != b).count() > 700);
+    equal_to_scratch(&t, &object, &[]);
+    // Preserve identity and mtime so the range proof itself must catch damage.
+    let at = before
+        .iter()
+        .zip(&after)
+        .enumerate()
+        .rfind(|(_, (a, b))| a != b)
+        .unwrap()
+        .0;
+    let path = t.path("app.pdb");
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut corrupted = after;
+    corrupted[at] ^= 0x80;
+    std::fs::write(&path, corrupted).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    compile(0);
+    let out = link(&t, &object, &[]);
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    equal_to_scratch(&t, &object, &[]);
+}
+
+#[test]
+fn archive_members_keep_guid_identity_without_per_member_patch_records() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let member = t.cc("peer.c", "int peer(void){return 39;}");
+    let archive = t.path("peer.lib");
+    let pack = || {
+        assert!(
+            Command::new("llvm-ar")
+                .arg("rcs")
+                .arg(&archive)
+                .arg(&member)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    pack();
+    let compile = |n| {
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "entry(member).c",
+            &format!("int peer(void);int entry(void){{return peer()+{n};}}"),
+            &["-g", "-gcodeview"],
+        )
+    };
+    let object = compile(3);
+    let extra = [archive.to_str().unwrap()];
+    link(&t, &object, &extra);
+    // Keep code and all resolution metadata identical; only source checksum changes.
+    t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "entry(member).c",
+        "int peer(void);int entry(void){return peer()+3;} /* edit */",
+        &["-g", "-gcodeview"],
+    );
+    let out = link(&t, &object, &extra);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("patch-link"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    equal_to_scratch(&t, &object, &extra);
+    t.cc("peer.c", "int peer(void){return 40;}");
+    pack();
+    let out = link(&t, &object, &extra);
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    equal_to_scratch(&t, &object, &extra);
+}
+
+#[test]
+fn exact_match_debug_comdats_remain_protected() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |checksum| {
+        t.cc("entry.s", &format!(".text\n.globl entry\nentry: movl $42,%eax\nretq\n.section .debug$S,\"dr\",same_contents,debug_key\n.globl debug_key\ndebug_key:\n.long 4,0xf4,8,0\n.byte 1,1,{checksum},0\n"))
+    };
+    let object = compile(42);
+    link(&t, &object, &[]);
+    compile(43);
+    let out = link(&t, &object, &[]);
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    equal_to_scratch(&t, &object, &[]);
 }

@@ -222,20 +222,25 @@ its IAT slot.
   the cache itself is harmless by construction — it is an untrusted
   accelerator, and every corruption at worst forces a full relink
   (test-enforced, including truncations and bit flips).
-- **Windows incremental relinking** — opt in with `/INCREMENTAL` or
-  `--incremental`; `/INCREMENTAL:NO` keeps ordinary full links. PE now reuses
-  the shared null-link proof, including content verification after timestamp
+- **Windows incremental relinking** — compiler requests using `/INCREMENTAL` or
+  `--incremental` enable automatic reuse; `/INCREMENTAL:NO` keeps ordinary full
+  links. PE reuses the shared null-link proof, including content verification after timestamp
   churn and library-search misses. Its additional guards cover PDB/import-library
   outputs, compiler PDB dependencies, the working directory and `LIB`.
   Compatible AMD64 and ARM64 object edits patch existing contributions while
   preserving relocation windows and updating the PE/PDB GUID together.
+  Fixed-size CodeView line tables and checksum values patch their existing PDB
+  module pages directly, reusing unchanged types and symbol indexes. The collector
+  records the input-to-PDB mapping; the patcher verifies each old range and rejects
+  aliased pages before writing. Pruned debug sections remain protected.
   `.text`, `.data` and `.rdata` contributions use the same growth-slot ladder
   as ELF. Size changes can patch within a slot when they do not require PDB or
   unwind repairs. Every supported case is tested against a scratch link with
   the same incremental layout. `BALD_CACHE=0` disables reuse while preserving
   that requested layout; an explicit `BALD_CACHE` path selects the cache location.
-  This is partial parity: edits involving changed CodeView/unwind metadata,
-  PDB contribution resizing, moved relocations, archives or ICF take the
+  This is partial parity: edits involving changed types, symbols, CodeView record
+  structure or unwind metadata, PDB contribution resizing, moved relocations,
+  archives or ICF take the
   full-link route. Input-path renames also require a full link. Links invoking
   external resource converters also remain full links. Ordinary full-link/RAD
   benchmarks continue to disable reuse.

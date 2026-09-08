@@ -1261,6 +1261,15 @@ fn link_inner<'link>(
         let mut opts = PeOptions {
             incremental,
             incremental_record: input_context.cache_read().is_enabled(),
+            incremental_inputs: (incremental && input_context.cache_read().is_enabled()).then(
+                || {
+                    paths
+                        .iter()
+                        .chain(thin_datas.keys())
+                        .map(|path| path.display().to_string())
+                        .collect()
+                },
+            ),
             entry,
             dll,
             dll_name,

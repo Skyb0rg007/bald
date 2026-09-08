@@ -65,6 +65,8 @@ pub fn collect_pdb_modules_with_comdats<'a>(
         outsecs,
         out_to_pe_section,
         ModuleMetadata {
+            record_patches: false,
+            patch_inputs: None,
             comdats,
             public_sources: None,
         },
@@ -72,6 +74,8 @@ pub fn collect_pdb_modules_with_comdats<'a>(
 }
 
 pub struct ModuleMetadata<'a, 'data> {
+    pub record_patches: bool,
+    pub patch_inputs: Option<&'a rustc_hash::FxHashSet<String>>,
     pub comdats: Option<&'a [Vec<Option<Comdat<'data>>>]>,
     /// Selected input symbol indices in each object's original symbol order.
     /// Invalidate these if an input definition is subsequently replaced.
@@ -105,6 +109,10 @@ pub fn collect_pdb_modules_with_metadata<'a>(
                 object_index,
                 defs,
                 &relocation_context,
+                metadata.record_patches
+                    && metadata
+                        .patch_inputs
+                        .is_none_or(|inputs| inputs.contains(&object.name)),
                 metadata.comdats.map(|rows| rows[object_index].as_slice()),
                 metadata
                     .public_sources
@@ -120,6 +128,7 @@ fn collect_pdb_module<'a>(
     object_index: usize,
     defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
+    record_patches: bool,
     comdats: Option<&[Option<Comdat<'a>>]>,
     public_sources: Option<&[usize]>,
 ) -> Result<pdb::Module<'a>> {
@@ -218,6 +227,7 @@ fn collect_pdb_module<'a>(
         symbol_names: Vec::new(),
         inlinee_indices: Vec::new(),
         c13: Vec::new(),
+        c13_patches: Vec::new(),
         checksum_names: Vec::new(),
         sources: Vec::new(),
     };
@@ -281,8 +291,26 @@ fn collect_pdb_module<'a>(
         if !dead.is_empty() {
             debug = gc::prune(&debug, &dead)?;
         }
-        append_c13_records(&debug, strings, &mut module)
-            .with_context(|| format!("{}: collecting CodeView symbols", object.name))?;
+        let before = module.c13_patches.len();
+        append_c13_records_with_patches(
+            &debug,
+            strings,
+            &mut module,
+            (record_patches
+                && dead.is_empty()
+                && !matches!(comdats[section_index], Some(Comdat::Leader { selection, .. })
+                    if selection != bald_coff::IMAGE_COMDAT_SELECT_ANY))
+            .then_some(section_index),
+        )
+        .with_context(|| format!("{}: collecting CodeView symbols", object.name))?;
+        // A direct patch must never overwrite a relocation, even in unusual COFF inputs.
+        let patches = module.c13_patches.split_off(before);
+        module.c13_patches.extend(patches.into_iter().filter(|p| {
+            !object.relocs(section_index).any(|r| {
+                let at = r.virtual_address as usize;
+                at < p.input + p.len && at.saturating_add(8) > p.input
+            })
+        }));
     }
     Ok(module)
 }
@@ -425,13 +453,68 @@ fn c13_strings(debug: &[u8]) -> Result<Option<&[u8]>> {
     Ok(None)
 }
 
+// Only values copied verbatim into C13 are mutable. Preserve record counts,
+// source IDs, checksum kinds/sizes, relocation addends and all type references.
+fn direct_c13_ranges(kind: u32, data: &[u8]) -> Option<Vec<Range<usize>>> {
+    let u32_at = |at| bald_binary_read::read_u32_le(data, at).map(|v| v as usize);
+    let mut ranges = Vec::new();
+    match kind {
+        0xf2 => {
+            data.get(..12)?;
+            let columns = bald_binary_read::read_u16_le(data, 6)? & 1 != 0;
+            let mut at = 12;
+            while at < data.len() {
+                let count = u32_at(at + 4)?;
+                let size = u32_at(at + 8)?;
+                let length = count.checked_mul(if columns { 12 } else { 8 })?;
+                if size != 12usize.checked_add(length)? {
+                    return None;
+                }
+                let end = at.checked_add(size)?;
+                data.get(at..end)?;
+                if length != 0 {
+                    ranges.push(at + 12..end);
+                }
+                at = end;
+            }
+        }
+        0xf4 => {
+            let mut at = 0;
+            while at < data.len() {
+                let head = data.get(at..at.checked_add(6)?)?;
+                let len = head[4] as usize;
+                let end = at.checked_add(6)?.checked_add(len)?;
+                data.get(at..end)?;
+                if len != 0 {
+                    ranges.push(at + 6..end);
+                }
+                at = end.checked_add(3)? & !3;
+                data.get(..at)?;
+            }
+        }
+        _ => {}
+    }
+    Some(ranges)
+}
+
+#[cfg(test)]
 fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
+    append_c13_records_with_patches(debug, strings, module, None)
+}
+
+fn append_c13_records_with_patches(
+    debug: &[u8],
+    strings: &[u8],
+    module: &mut pdb::Module<'_>,
+    section: Option<usize>,
+) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
         return Ok(());
     }
     let mut at = 4;
     while at < debug.len() {
         let (kind, data, next) = c13_subsection_at(debug, at)?;
+        let input = at + 8;
         at = next;
         if kind == 0xf1 {
             append_symbols(data, strings, module)?;
@@ -447,6 +530,17 @@ fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut pdb::Module<'_>
         module.c13.extend_from_slice(data);
         while !module.c13.len().is_multiple_of(4) {
             module.c13.push(0);
+        }
+        if let Some(section) = section {
+            let ranges = direct_c13_ranges(kind, data);
+            module
+                .c13_patches
+                .extend(ranges.into_iter().flatten().map(|range| pdb::C13Patch {
+                    section,
+                    input: input + range.start,
+                    c13: record + 8 + range.start,
+                    len: range.len(),
+                }));
         }
         if kind == 0xf6 {
             let signature =
@@ -657,6 +751,8 @@ mod tests {
                 &outputs,
                 &[1],
                 ModuleMetadata {
+                    record_patches: false,
+                    patch_inputs: None,
                     comdats: None,
                     public_sources: sources,
                 },
@@ -698,6 +794,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             c13: Vec::new(),
+            c13_patches: Vec::new(),
             checksum_names: Vec::new(),
             sources: Vec::new(),
         }

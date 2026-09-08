@@ -53,11 +53,21 @@ pub struct Module<'a> {
     /// Relocated C13 lines, checksums, and inlinee lines, including their
     /// eight-byte subsection headers and four-byte padding.
     pub c13: Vec<u8>,
+    /// Direct input ranges retained by the collector, before any type/name remapping.
+    pub c13_patches: Vec<C13Patch>,
     /// `(offset in c13, source path)` patches. Object-file checksum records
     /// name their local string table; PDB records name the global `/names`
     /// table, so the four-byte ID at each offset is rewritten by the writer.
     pub checksum_names: Vec<(usize, String)>,
     pub sources: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct C13Patch {
+    pub section: usize,
+    pub input: usize,
+    pub c13: usize,
+    pub len: usize,
 }
 
 /// Immutable type input, in the same order as the eventual PDB modules.
@@ -697,6 +707,42 @@ fn put32(out: &mut [u8], at: usize, value: u32) {
     out[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+/// Candidate compiler PDB paths in the exact order used by type merging.
+pub fn type_server_search_paths(
+    types: &[u8],
+    module: &str,
+    output_dir: Option<&std::path::Path>,
+) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    Ok(type_server::Dependency::parse(types)?
+        .map_or_else(Vec::new, |d| d.search_paths(module, output_dir)))
+}
+
+/// GUID location in a checked MSF info stream, for a metadata-preserving relink.
+pub fn info_guid_offset(bytes: &[u8]) -> Option<usize> {
+    msf::Reader::new(bytes).ok()?.info_guid_offset()
+}
+
+/// Checked, nonaliasing mapping used only for fixed-size PDB patches.
+pub struct PatchReader<'a>(msf::Reader<'a>);
+impl<'a> PatchReader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Option<Self> {
+        let reader = msf::Reader::new(bytes).ok()?;
+        reader.unaliased()?;
+        Some(Self(reader))
+    }
+    pub fn guid_offset(&self) -> Option<usize> {
+        self.0.info_guid_offset()
+    }
+    pub fn ranges_from_end(
+        &self,
+        stream: usize,
+        from_end: usize,
+        len: usize,
+    ) -> Option<Vec<(usize, usize)>> {
+        self.0.ranges_from_end(stream, from_end, len)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +761,7 @@ mod tests {
                 symbol_names: vec![],
                 inlinee_indices: vec![],
                 c13: vec![],
+                c13_patches: Vec::new(),
                 checksum_names: vec![],
                 sources: vec![],
             })
@@ -782,6 +829,7 @@ mod tests {
                 symbol_names: vec![],
                 inlinee_indices: vec![],
                 c13: vec![],
+                c13_patches: Vec::new(),
                 checksum_names: vec![],
                 sources: (0..40_000).map(|n| format!("{n}.h")).collect(),
             })
@@ -867,6 +915,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             c13: Vec::new(),
+            c13_patches: Vec::new(),
             checksum_names: Vec::new(),
             sources: Vec::new(),
         };
@@ -887,6 +936,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             c13: vec![0; 3],
+            c13_patches: Vec::new(),
             checksum_names: vec![(1, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
@@ -907,6 +957,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             c13: vec![0; 4],
+            c13_patches: Vec::new(),
             checksum_names: vec![(usize::MAX, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
@@ -916,19 +967,4 @@ mod tests {
             "{error}"
         );
     }
-}
-
-/// Candidate compiler PDB paths in the exact order used by type merging.
-pub fn type_server_search_paths(
-    types: &[u8],
-    module: &str,
-    output_dir: Option<&std::path::Path>,
-) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    Ok(type_server::Dependency::parse(types)?
-        .map_or_else(Vec::new, |d| d.search_paths(module, output_dir)))
-}
-
-/// GUID location in a checked MSF info stream, for a metadata-preserving relink.
-pub fn info_guid_offset(bytes: &[u8]) -> Option<usize> {
-    msf::Reader::new(bytes).ok()?.info_guid_offset()
 }
