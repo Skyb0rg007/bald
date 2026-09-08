@@ -18,6 +18,7 @@ fn link(t: &P, object: &Path, extra: &[&str]) -> Output {
         .arg(object)
         .args(extra)
         .env_remove("BALD_CACHE")
+        .env("BALD_PE_REPLAY", "1")
         .output()
         .unwrap();
     assert!(
@@ -289,4 +290,250 @@ fn data_that_controls_load_config_header_requires_full_relink() {
     std::fs::remove_file(t.path("app.exe.bald-cache")).unwrap();
     link(&t, &o, &[]);
     assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), image);
+}
+
+fn replay(out: &Output) -> bool {
+    String::from_utf8_lossy(&out.stderr).contains("pe-replay-link")
+}
+fn equal_to_scratch(t: &P, object: &Path, extra: &[&str]) {
+    let image = std::fs::read(t.path("app.exe")).unwrap();
+    let pdb = std::fs::read(t.path("app.pdb")).unwrap();
+    assert!(null(&link(t, object, extra)));
+    std::fs::remove_file(t.path("app.exe.bald-cache")).unwrap();
+    let full = link(t, object, extra);
+    assert!(!replay(&full));
+    assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), image);
+    assert_eq!(std::fs::read(t.path("app.pdb")).unwrap(), pdb);
+}
+
+#[test]
+fn codeview_lines_types_and_contribution_sizes_replay_against_scratch() {
+    if !tools() {
+        return;
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let t = P::new();
+        let peer = t.cc_target(target, "peer.c", "int peer(void){return 39;}");
+        let extra = [peer.to_str().unwrap()];
+        let compile =
+            |text: &str| t.cc_flags(target, "entry.c", text, &["-g", "-gcodeview", "-O0"]);
+        let initial = if target.starts_with("aarch64") {
+            "int peer(void); int entry(void){int value=peer();return value+3;}"
+        } else {
+            "int peer(void); int entry(void){return peer()+3;}"
+        };
+        let object = compile(initial);
+        link(&t, &object, &extra);
+        for source in [
+            "int peer(void);\nint entry(void){\n int value=peer();\n return value+4;\n}\n",
+            "int peer(void);\nint entry(void){\n struct Pair {int a;};\n struct Pair value={peer()};\n return value.a+5;\n}\n",
+            initial,
+        ] {
+            compile(source);
+            let out = link(&t, &object, &extra);
+            assert!(
+                replay(&out),
+                "{target} {source}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            equal_to_scratch(&t, &object, &extra);
+        }
+        if cfg!(windows) && target.starts_with("x86_64") {
+            assert_eq!(
+                Command::new(t.path("app.exe")).status().unwrap().code(),
+                Some(42)
+            );
+        }
+    }
+}
+
+#[test]
+fn moved_and_added_relocations_rebuild_base_relocation_table() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = t.cc("peer.c", "int peer(void){return 1;}");
+    let extra = [peer.to_str().unwrap()];
+    let compile = |padding, second| {
+        t.cc("entry.s", &format!(
+        ".text\n.globl entry\nentry:\n .fill {padding},1,0x90\n leaq value(%rip),%rcx\n movl (%rcx),%eax\n retq\n.data\nvalue: .long 42\n .quad entry\n {second}\n"
+    ))
+    };
+    let object = compile(2, ".quad 0");
+    link(&t, &object, &extra);
+    for (padding, second) in [(5, ".quad value"), (2, ".quad entry"), (2, ".quad 0")] {
+        compile(padding, second);
+        let out = link(&t, &object, &extra);
+        assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+        equal_to_scratch(&t, &object, &extra);
+    }
+    if cfg!(windows) {
+        assert_eq!(
+            Command::new(t.path("app.exe")).status().unwrap().code(),
+            Some(42)
+        );
+    }
+}
+
+#[test]
+fn corrupt_replay_snapshot_falls_back_before_output_reuse() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let compile = |n| {
+        t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "entry.c",
+            &format!("int entry(void){{return {n};}}"),
+            &["-g", "-gcodeview"],
+        )
+    };
+    let object = compile(42);
+    for broken in [vec![], b"BPERPL01".to_vec(), vec![0xff; 300]] {
+        link(&t, &object, &[]);
+        std::fs::write(t.path("app.exe.bald-cache.pe-replay"), broken).unwrap();
+        compile(43);
+        let out = link(&t, &object, &[]);
+        assert!(!replay(&out));
+        equal_to_scratch(&t, &object, &[]);
+        compile(42);
+    }
+}
+
+#[test]
+fn pdb_stream_growth_and_shrink_replay_without_stale_pages() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = t.cc("peer.c", "int peer(void){return 1;}");
+    let extra = [peer.to_str().unwrap()];
+    let compile = |fields: usize| {
+        let members = (0..fields)
+            .map(|i| format!("int field{i};"))
+            .collect::<String>();
+        t.cc_flags("x86_64-pc-windows-msvc","entry.c",&format!("struct Big {{{members}}}; int entry(void){{struct Big *value=0;return value==0?42:43;}}"),&["-g","-gcodeview","-O0"])
+    };
+    let object = compile(1);
+    link(&t, &object, &extra);
+    let small = std::fs::metadata(t.path("app.pdb")).unwrap().len();
+    compile(1000);
+    let out = link(&t, &object, &extra);
+    assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(std::fs::metadata(t.path("app.pdb")).unwrap().len() > small);
+    equal_to_scratch(&t, &object, &extra);
+    compile(1);
+    let out = link(&t, &object, &extra);
+    assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::metadata(t.path("app.pdb")).unwrap().len(), small);
+    equal_to_scratch(&t, &object, &extra);
+}
+
+#[test]
+fn unwind_code_growth_updates_sorted_exception_records() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = t.cc("peer.c", "int peer(void){return 1;}");
+    let extra = [peer.to_str().unwrap()];
+    let compile = |grow| {
+        let regs = if grow {
+            &['b', 's', 'd', '2', '3'][..]
+        } else {
+            &['b', 's', 'd'][..]
+        };
+        let names = regs
+            .iter()
+            .map(|r| match r {
+                'b' => "rbx",
+                's' => "rsi",
+                'd' => "rdi",
+                '2' => "r12",
+                _ => "r13",
+            })
+            .collect::<Vec<_>>();
+        let push = names
+            .iter()
+            .map(|r| format!("pushq %{r}\n.seh_pushreg %{r}\n"))
+            .collect::<String>();
+        let pop = names
+            .iter()
+            .rev()
+            .map(|r| format!("popq %{r}\n"))
+            .collect::<String>();
+        t.cc("entry.s", &format!(".text\n.globl entry\n.seh_proc entry\nentry:\n{push}subq $32,%rsp\n.seh_stackalloc 32\n.seh_endprologue\nmovl $42,%eax\naddq $32,%rsp\n{pop}retq\n.seh_endproc\n"))
+    };
+    let object = compile(false);
+    link(&t, &object, &extra);
+    for grow in [true, false] {
+        compile(grow);
+        let out = link(&t, &object, &extra);
+        assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+        equal_to_scratch(&t, &object, &extra);
+        if cfg!(windows) {
+            assert_eq!(
+                Command::new(t.path("app.exe")).status().unwrap().code(),
+                Some(42)
+            );
+        }
+    }
+}
+
+#[test]
+fn merged_data_uses_destination_code_padding_on_both_incremental_paths() {
+    if !tools() {
+        return;
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        for debug in [false, true] {
+            let t = P::new();
+            let peer = t.cc_target(target, "peer.c", "int peer(void){return 1;}");
+            let extra = [peer.to_str().unwrap(), "/merge:.rdata=.text"];
+            let compile = |n| {
+                t.cc_flags(
+                    target,
+                    "entry.c",
+                    &format!("const int value={n};int entry(void){{return value;}}"),
+                    if debug { &["-g", "-gcodeview"] } else { &[] },
+                )
+            };
+            let object = compile(42);
+            link(&t, &object, &extra);
+            compile(43);
+            let out = link(&t, &object, &extra);
+            if debug {
+                assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+            } else {
+                assert!(String::from_utf8_lossy(&out.stderr).contains("patch-link"));
+            }
+            equal_to_scratch(&t, &object, &extra);
+        }
+    }
+}
+
+#[test]
+fn metadata_replay_requires_explicit_opt_in() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("entry.c", "int entry(void){return 42;}");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "/incremental", "/entry:entry", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .arg(&object)
+        .env_remove("BALD_PE_REPLAY")
+        .env_remove("BALD_CACHE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(t.path("app.exe.bald-cache.pe-patch").exists());
+    assert!(!t.path("app.exe.bald-cache.pe-replay").exists());
 }

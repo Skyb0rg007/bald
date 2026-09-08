@@ -5,6 +5,7 @@ pub mod incremental;
 mod layout;
 mod metadata;
 mod relocations;
+mod replay;
 mod section_attributes;
 mod security;
 mod symbols;
@@ -175,11 +176,35 @@ fn link_output<'a>(
     let import_addresses = symbols::import_addresses(&prepared);
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");
-    let mut file = image::build(&prepared, &image_layout)?;
+    let mut replay = (opts.incremental_replay_enabled
+        && opts.incremental
+        && opts.incremental_record
+        && !opts.icf)
+        .then(|| replay::Replay::new(objects, &prepared, opts));
+    let mut file = if let Some(mut file) = replay.as_mut().and_then(|r| r.image.take()) {
+        file.truncate(image_layout.next_file_offset as usize);
+        if file.len() != image_layout.next_file_offset as usize {
+            replay.as_mut().unwrap().old.clear();
+            image::build(&prepared, &image_layout)?
+        } else {
+            file[..image_layout.headers_size as usize].fill(0);
+            // Exception records are sorted after relocation, so previous bytes
+            // cannot be reused at their original contribution offsets.
+            if let Some(out) = prepared.out_index.get(b".pdata".as_slice()) {
+                let section = &prepared.outsecs[out.index()];
+                file[section.file_off as usize..(section.file_off + section.size) as usize].fill(0);
+            }
+            image::write_list_sentinels(&mut file, &prepared)?;
+            image::write_debug_directory(&mut file, &prepared)?;
+            file
+        }
+    } else {
+        image::build(&prepared, &image_layout)?
+    };
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
 
-    let mut base_relocations = relocations::apply(
+    let mut base_relocations = relocations::apply_with_replay(
         &mut file,
         objects,
         relocations::RelocationOptions {
@@ -190,7 +215,11 @@ fn link_output<'a>(
         &symbols,
         &import_addresses,
         &section_numbers,
+        replay.as_mut(),
     )?;
+    if replay.as_ref().is_some_and(|r| r.reused > 0) {
+        phase("pe-replay-link");
+    }
     phase("pe-image-relocate");
     image::write_imports(&mut file, &prepared, &import_addresses)?;
     base_relocations.extend(image::write_delay_imports(
@@ -319,7 +348,9 @@ fn link_output<'a>(
         });
     let incremental = (opts.incremental && opts.incremental_record && !opts.icf)
         .then(|| incremental::record(objects, imports, &prepared, &file, protected));
+    let incremental_replay = replay.map(|r| r.encode(&file));
     Ok(LinkOutput {
+        incremental_replay,
         incremental,
         image: file,
         pdb,

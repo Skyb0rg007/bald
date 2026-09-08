@@ -234,11 +234,17 @@ its IAT slot.
   unwind repairs. Every supported case is tested against a scratch link with
   the same incremental layout. `BALD_CACHE=0` disables reuse while preserving
   that requested layout; an explicit `BALD_CACHE` path selects the cache location.
-  This is partial parity: edits involving changed CodeView/unwind metadata,
-  PDB contribution resizing, moved relocations, archives or ICF take the
-  full-link route. Input-path renames also require a full link. Links invoking
-  external resource converters also remain full links. Ordinary full-link/RAD
-  benchmarks continue to disable reuse.
+  An experimental path, enabled with `BALD_PE_REPLAY=1` alongside
+  `/INCREMENTAL`, supports changed CodeView records, PDB stream growth and
+  shrinkage, unwind updates and moved or added relocations. It resolves current
+  inputs, reuses image contributions whose bytes and relocation targets still
+  match, rebuilds exception/base-relocation tables, and regenerates the PDB.
+  `.xdata` also reserves growth slots. This path reports `pe-replay-link` with
+  `--stats`. It is **disabled by default**: native Godot and Blender trials
+  were slower than full links because it still pays for resolution, PDB
+  generation and reuse-ledger processing. ICF and changes that move contribution
+  slots use the full-image route. This is not yet full
+  Linux performance parity. Ordinary full-link/RAD benchmarks disable reuse.
 - **Incremental relinking** — with the invariant that a fast path is
   taken only when the result is byte-identical to a full relink:
   - *Null links.* When nothing changed — including inputs whose
