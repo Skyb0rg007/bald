@@ -25,3 +25,11 @@ bald-pool = { path = "../bald-pool" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 rustc-hash.workspace = true
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-fast-relink = { path = "../bald-fast-relink" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-pe-pdb = { path = "../bald-pe-pdb" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }

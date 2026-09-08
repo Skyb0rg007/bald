@@ -22,3 +22,5 @@ rayon.workspace = true
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
 bald-timing = { path = "../bald-timing" }
+twox-hash.workspace = true
+bald-input-types = { path = "../bald-input-types" }

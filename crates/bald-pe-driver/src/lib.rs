@@ -1,7 +1,9 @@
 //! PE/COFF linker-driver orchestration.
 
 mod directives;
+mod relink;
 mod resources;
+pub use relink::try_relink;
 
 use anyhow::{Context, Result};
 use bald_archive_extract as archive_extract;
@@ -571,7 +573,11 @@ fn extract_coff_inputs<'a>(
 /// MSVC appends `.lib` when the directive has no extension. Bald's PE path is
 /// normally driven by MinGW-style GNU arguments, so retain its established
 /// `lib<name>.a` fallback after the Windows spelling misses.
-fn find_pe_default_library(name: &[u8], dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf> {
+fn find_pe_default_library(
+    name: &[u8],
+    dirs: &[std::path::PathBuf],
+    recorder: bald_input_cache_state::CacheRecorder<'_>,
+) -> Result<std::path::PathBuf> {
     let name = std::str::from_utf8(name).context("/DEFAULTLIB name is not valid UTF-8")?;
     if name.is_empty() {
         anyhow::bail!("/DEFAULTLIB has an empty library name");
@@ -587,11 +593,11 @@ fn find_pe_default_library(name: &[u8], dirs: &[std::path::PathBuf]) -> Result<s
     }
     for dir in dirs {
         let candidate = dir.join(&path);
-        if candidate.exists() {
+        if relink::exists(recorder, &candidate) {
             return Ok(candidate);
         }
     }
-    if path.exists() {
+    if relink::exists(recorder, &path) {
         return Ok(path);
     }
 
@@ -603,11 +609,11 @@ fn find_pe_default_library(name: &[u8], dirs: &[std::path::PathBuf]) -> Result<s
         let mingw = format!("lib{stem}.a");
         for dir in dirs {
             let candidate = dir.join(&mingw);
-            if candidate.exists() {
+            if relink::exists(recorder, &candidate) {
                 return Ok(candidate);
             }
         }
-        if std::path::Path::new(&mingw).exists() {
+        if relink::exists(recorder, std::path::Path::new(&mingw)) {
             return Ok(std::path::PathBuf::from(mingw));
         }
     }
@@ -698,9 +704,10 @@ impl DefaultLibraryCache {
         &mut self,
         name: &[u8],
         dirs: &[std::path::PathBuf],
+        recorder: bald_input_cache_state::CacheRecorder<'_>,
     ) -> Result<&(std::path::PathBuf, String)> {
         if !self.resolved.contains_key(name) {
-            let path = find_pe_default_library(name, dirs)?;
+            let path = find_pe_default_library(name, dirs, recorder)?;
             let key = pe_library_key(&path);
             self.resolved.insert(name.to_vec(), (path, key));
         }
@@ -717,6 +724,7 @@ fn next_pe_default_library(
     cache: &mut DefaultLibraryCache,
     dirs: &[std::path::PathBuf],
     suppress_all: bool,
+    recorder: bald_input_cache_state::CacheRecorder<'_>,
 ) -> Result<Option<(std::path::PathBuf, String)>> {
     let mut visited_names: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
     let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
@@ -731,7 +739,7 @@ fn next_pe_default_library(
                         object.name
                     );
                 };
-                suppressed.insert(cache.resolve(name, dirs)?.1.clone());
+                suppressed.insert(cache.resolve(name, dirs, recorder)?.1.clone());
                 continue;
             }
             if !option.eq_ignore_ascii_case(b"defaultlib") {
@@ -756,7 +764,7 @@ fn next_pe_default_library(
                     continue;
                 }
             }
-            let (path, key) = cache.resolve(name, dirs)?.clone();
+            let (path, key) = cache.resolve(name, dirs, recorder)?.clone();
             if suppressed.contains(&key) || cache.loaded.contains(&key) {
                 continue;
             }
@@ -786,6 +794,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub allow_multiple_definition: bool,
     pub gc_sections: bool,
     pub icf: bool,
+    pub incremental: bool,
     pub options: &'view PeArgs,
 }
 
@@ -794,10 +803,24 @@ pub struct LinkRequest<'view, 'arg> {
 /// driver's default `_start` is remapped to the usual PE CRT entry.
 pub fn link<'link>(
     input_context: &InputContext<'link>,
+    cache_commit: bald_input_cache_state::CacheCommit<'link>,
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> bald_error::Result<()> {
+    let side_outputs: Vec<_> = [
+        &request.options.pdb,
+        &request.options.out_implib,
+        &request.options.output_def,
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect();
+    bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
+    if result.is_ok() {
+        relink::record_outputs(input_context, cache_commit, &side_outputs);
+    }
     timer.phase("pe-cleanup");
     result
 }
@@ -820,6 +843,7 @@ fn link_inner<'link>(
         allow_multiple_definition,
         gc_sections,
         icf,
+        incremental,
         options: pe_args,
     } = request;
     let mut search_dirs = lib_dirs.to_vec();
@@ -876,11 +900,11 @@ fn link_inner<'link>(
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("lib"))
-                    && !path.is_file()
+                    && !relink::is_file(input_context.cache_recorder(), &path)
                     && let Some(found) = lib_dirs
                         .iter()
                         .map(|dir| dir.join(&path))
-                        .find(|p| p.is_file())
+                        .find(|p| relink::is_file(input_context.cache_recorder(), p))
                 {
                     path = found;
                 }
@@ -910,7 +934,7 @@ fn link_inner<'link>(
                 let found = lib_dirs.iter().find_map(|d| {
                     for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
                         let p = d.join(&cand);
-                        if p.exists() {
+                        if relink::exists(input_context.cache_recorder(), &p) {
                             return Some(p);
                         }
                     }
@@ -947,6 +971,16 @@ fn link_inner<'link>(
         input_context.read_medium_windows_inputs();
     }
     timer.phase("pe-inputs");
+    if input_context.cache_recorder().is_enabled() {
+        for path in pe_args
+            .natvis
+            .iter()
+            .chain(&pe_args.manifest_inputs)
+            .chain(&resource_paths)
+        {
+            mmap_input(input_context, path)?;
+        }
+    }
     let mut datas = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     // SCons emits raw Windows resource streams with an .obj suffix. Route
     // them to resource conversion by magic before parsing COFF headers.
@@ -1090,6 +1124,7 @@ fn link_inner<'link>(
             &mut default_libraries,
             lib_dirs,
             pe_args.no_default_libraries,
+            input_context.cache_recorder(),
         )?
         else {
             break (objects, imports);
@@ -1164,7 +1199,14 @@ fn link_inner<'link>(
                 "input machine {machine:#x} does not match /MACHINE {expected:#x}"
             );
         }
-        let resource_data = resources::build(&resource_paths, &objects, pe_args, machine, dll)?;
+        let resource_data = resources::build(
+            &resource_paths,
+            &objects,
+            pe_args,
+            machine,
+            dll,
+            input_context.cache_recorder(),
+        )?;
         timer.phase("pe-resources");
         if let Some(data) = &resource_data {
             anyhow::ensure!(
@@ -1217,6 +1259,8 @@ fn link_inner<'link>(
             }
         }
         let mut opts = PeOptions {
+            incremental,
+            incremental_record: input_context.cache_read().is_enabled(),
             entry,
             dll,
             dll_name,
@@ -1313,6 +1357,24 @@ fn link_inner<'link>(
                 bald_output_io::OutputMode::Regular,
             )
         };
+        if input_context.cache_recorder().is_enabled() {
+            for object in &objects {
+                for section in &object.sections {
+                    if object.section_name(section) == b".debug$T" {
+                        for path in bald_pe_pdb::type_server_search_paths(
+                            object.section_data(section),
+                            &object.name,
+                            opts.type_server_dir.as_deref(),
+                        )? {
+                            if relink::is_file(input_context.cache_recorder(), &path) {
+                                mmap_input(input_context, &path)?;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let linked = if let Some(path) = &pe_args.pdb {
             let mut write_pdb = |size, populate: &mut dyn FnMut(&mut [u8]) -> Result<()>| {
                 bald_output_io::write_pdb_artifact(path, size, output_transaction, populate)
@@ -1362,6 +1424,9 @@ fn link_inner<'link>(
                 output_transaction,
                 bald_output_io::OutputMode::Regular,
             )?;
+        }
+        if let Some(bytes) = &linked.incremental {
+            relink::save_patch(input_context, bytes);
         }
         timer.phase("pe-write");
         Ok(())

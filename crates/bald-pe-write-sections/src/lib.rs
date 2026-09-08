@@ -154,7 +154,7 @@ pub fn plan_with_security<'a>(
     icf: bool,
     guard_cf: bool,
 ) -> Result<SectionPlan<'a>> {
-    plan_with_security_timed(objects, gc, icf, guard_cf, &mut |_| {})
+    plan_with_security_timed(objects, gc, icf, guard_cf, false, &mut |_| {})
 }
 
 pub fn plan_with_security_timed<'a>(
@@ -162,6 +162,7 @@ pub fn plan_with_security_timed<'a>(
     gc: Option<GcOptions<'_>>,
     icf: bool,
     guard_cf: bool,
+    incremental: bool,
     phase: &mut dyn FnMut(&str),
 ) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
@@ -477,7 +478,12 @@ pub fn plan_with_security_timed<'a>(
         if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && size > 0 {
             os.has_raw = true;
         }
-        os.size = off + size;
+        let reserved = if incremental {
+            bald_pe_write_plan::incremental_slot(&objects[object], section)
+        } else {
+            size
+        };
+        os.size = off + reserved;
         placements[object][section].off = off;
     }
 

@@ -1,6 +1,7 @@
 //! PE link orchestration and image construction.
 
 mod image;
+pub mod incremental;
 mod layout;
 mod metadata;
 mod relocations;
@@ -112,6 +113,7 @@ fn link_output<'a>(
         }
     };
     let prepare_options = PrepareOptions {
+        incremental: opts.incremental,
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
         icf: opts.icf,
         guard_cf: opts.guard_cf,
@@ -305,7 +307,20 @@ fn link_output<'a>(
     if image_writer.is_some() {
         phase("pe-image-write-wait");
     }
+    // Load-config Size feeds the optional header, even without /GUARD:CF.
+    // Protect the resolved field, including weak/directive aliases, so changing
+    // it cannot bypass header generation on a data-only patch.
+    let protected = symbols
+        .definitions
+        .get(b"_load_config_used".as_slice())
+        .map(|def| {
+            let section = &prepared.outsecs[def.out.index()];
+            (section.file_off + def.rva - section.rva) as usize
+        });
+    let incremental = (opts.incremental && opts.incremental_record && !opts.icf)
+        .then(|| incremental::record(objects, imports, &prepared, &file, protected));
     Ok(LinkOutput {
+        incremental,
         image: file,
         pdb,
         exports,

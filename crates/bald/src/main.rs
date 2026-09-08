@@ -430,7 +430,35 @@ fn run() -> std::result::Result<(), CliFailure> {
         }),
     );
     let link_storage = link_storage.value();
-    let cache_session = if input_format != InputFormat::Coff {
+    let (args_hash, rename_args_hash) = if input_format == InputFormat::Coff {
+        let (mut strict, mut rename) = (args_hash, rename_args_hash);
+        let hash_byte =
+            |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        // PE resolution depends on the working directory and LIB as well
+        // as the expanded command. Keep the cache namespace format-specific.
+        for value in [
+            Some(std::ffi::OsString::from("PE-relink-v1")),
+            std::env::current_dir().ok().map(|p| p.into_os_string()),
+            (!parsed.pe.ignore_env)
+                .then(|| std::env::var_os("LIB"))
+                .flatten(),
+        ] {
+            if let Some(value) = value {
+                for &b in value.as_encoded_bytes() {
+                    hash_byte(&mut strict, b);
+                    hash_byte(&mut rename, b);
+                }
+            }
+            hash_byte(&mut strict, 0);
+            hash_byte(&mut rename, 0);
+        }
+        // PE PDB module names include input paths, so positional renames
+        // require a fresh link even when their object bytes are unchanged.
+        (strict, strict)
+    } else {
+        (args_hash, rename_args_hash)
+    };
+    let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
         let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(
             link_storage,
@@ -748,8 +776,18 @@ fn link<'arg: 'link, 'link>(
                 options: &args.pe,
                 gc_sections: args.elf.layout.gc_sections,
                 icf: args.common.icf == bald_args_common::IcfArg::All,
+                incremental: args.elf.linking.incremental,
             };
-            let run = || bald_pe_driver::link(input_context, request, timer);
+            if let Some(result) = bald_pe_driver::try_relink(
+                input_context,
+                cache_commit,
+                &request,
+                args.common.stats,
+                timer,
+            ) {
+                return result;
+            }
+            let run = || bald_pe_driver::link(input_context, cache_commit, request, timer);
             return if execution.defer_pool {
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)

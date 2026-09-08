@@ -65,6 +65,16 @@ impl<'a> InputContext<'a> {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Restore dependency reporting when a backend reuses a cached input ledger.
+    pub fn record_cached_dependency(&self, path: &Path) {
+        if self.record_dependencies {
+            self.dependencies
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(path.to_path_buf());
+        }
+    }
+
     /// Every path opened by this invocation, first occurrence only.
     pub fn dependencies(&self) -> Vec<PathBuf> {
         let mut seen = rustc_hash::FxHashSet::default();
@@ -150,6 +160,9 @@ fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> std::borrow::Cow<
 }
 
 pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
+    if context.cache_recorder().is_enabled() {
+        return mmap_input_meta(context, path).map(|(data, _)| data);
+    }
     let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(context, path, &file, None)

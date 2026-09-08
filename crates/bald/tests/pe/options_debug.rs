@@ -49,7 +49,9 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     assert!(archived.status.success(), "{archived:?}");
     let image = t.path("typeserver.exe");
     let pdb = t.path("typeserver.pdb");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let mut linker = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let linked = linker
+        .args(["/incremental", "--stats"])
         .args([
             "--no-fork",
             "/machine:x64",
@@ -81,6 +83,24 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     assert!(!text.contains("<unknown UDT>"), "{text}");
+    let warm = linker.output().unwrap();
+    assert!(warm.status.success(), "{warm:?}");
+    assert!(
+        String::from_utf8_lossy(&warm.stderr).contains("null-link"),
+        "{warm:?}"
+    );
+    // A compiler PDB is a real dependency, even though its object/archive
+    // has not changed. Corruption must be diagnosed by a fresh full link.
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(relocated.join("compiler.pdb"))
+        .unwrap()
+        .write_all(&[1])
+        .unwrap();
+    let changed = linker.output().unwrap();
+    assert!(!changed.status.success(), "{changed:?}");
+    assert!(!String::from_utf8_lossy(&changed.stderr).contains("null-link"));
 }
 
 /// PE links must populate the shared profiler, including when --stats is off.

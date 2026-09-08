@@ -917,3 +917,18 @@ mod tests {
         );
     }
 }
+
+/// Candidate compiler PDB paths in the exact order used by type merging.
+pub fn type_server_search_paths(
+    types: &[u8],
+    module: &str,
+    output_dir: Option<&std::path::Path>,
+) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    Ok(type_server::Dependency::parse(types)?
+        .map_or_else(Vec::new, |d| d.search_paths(module, output_dir)))
+}
+
+/// GUID location in a checked MSF info stream, for a metadata-preserving relink.
+pub fn info_guid_offset(bytes: &[u8]) -> Option<usize> {
+    msf::Reader::new(bytes).ok()?.info_guid_offset()
+}

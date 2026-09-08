@@ -154,6 +154,8 @@ pub struct ValidationOptions {
 }
 
 pub struct PeOptions {
+    pub incremental: bool,
+    pub incremental_record: bool,
     pub cet_compat: bool,
     pub guard_cf: bool,
     pub delay_load: Vec<String>,
@@ -197,6 +199,8 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            incremental: false,
+            incremental_record: false,
             cet_compat: false,
             guard_cf: false,
             delay_load: Vec::new(),
@@ -256,7 +260,7 @@ pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16
     hash.finish()
 }
 
-fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
+pub fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
     if bald_coff::is_bigobj(object.data) {
         let header_identity = u64::from_le_bytes(object.data[..8].try_into().unwrap());
         return twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[12..])
@@ -276,20 +280,26 @@ fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[8..]).to_le_bytes()
 }
 
-struct GuidHash {
+pub struct GuidHash {
     a: u64,
     b: u64,
 }
 
+impl Default for GuidHash {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GuidHash {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             a: 0xcbf2_9ce4_8422_2325,
             b: 0x8422_2325_cbf2_9ce4,
         }
     }
 
-    fn mix(&mut self, bytes: &[u8]) {
+    pub fn mix(&mut self, bytes: &[u8]) {
         const A_PRIME: u64 = 0x9e37_79b1_85eb_ca87;
         const B_PRIME: u64 = 0xc2b2_ae3d_27d4_eb4f;
         let Self { a, b } = self;
@@ -310,7 +320,7 @@ impl GuidHash {
         *b = (*b ^ tail.swap_bytes() ^ len.rotate_left(41)).wrapping_mul(B_PRIME);
     }
 
-    fn finish(self) -> [u8; 16] {
+    pub fn finish(self) -> [u8; 16] {
         let mut guid = [0u8; 16];
         guid[..8].copy_from_slice(&avalanche(self.a).to_le_bytes());
         guid[8..].copy_from_slice(&avalanche(self.b).to_le_bytes());
@@ -627,6 +637,7 @@ pub struct TraditionalImportPlan {
 }
 
 pub struct LinkOutput {
+    pub incremental: Option<Vec<u8>>,
     pub image: Vec<u8>,
     pub pdb: Option<Vec<u8>>,
     pub exports: Vec<ExportSymbol>,
@@ -1260,5 +1271,24 @@ mod comdat_key_tests {
             assert_eq!(kept.iter().position(|sections| sections[0]), Some(winner));
             assert_eq!(kept.iter().filter(|sections| sections[0]).count(), 1);
         }
+    }
+}
+
+/// PE uses the same deterministic growth ladder as ELF incremental links.
+pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
+    let section = &object.sections[index];
+    let name = object.section_name_at(index);
+    let eligible = [b".text".as_slice(), b".data", b".rdata"]
+        .iter()
+        .any(|prefix| {
+            name == *prefix
+                || name
+                    .strip_prefix(*prefix)
+                    .is_some_and(|tail| tail.starts_with(b"$"))
+        });
+    if eligible && section.characteristics & bald_coff::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
+        bald_input_types::incremental_slot_of(section.size_of_raw_data as u64)
+    } else {
+        section.size_of_raw_data.max(section.virtual_size) as u64
     }
 }

@@ -15,3 +15,4 @@ bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-import = { path = "../bald-pe-import" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-input-types = { path = "../bald-input-types" }

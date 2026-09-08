@@ -56,6 +56,7 @@ pub struct Prepared<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub incremental: bool,
     pub gc_entry: Option<&'a str>,
     pub icf: bool,
     pub guard_cf: bool,
@@ -136,6 +137,7 @@ pub fn prepare_timed<'a>(
         }),
         opts.icf,
         opts.guard_cf,
+        opts.incremental,
         phase,
     )?;
     phase("pe-section-layout");

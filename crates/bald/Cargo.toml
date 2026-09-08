@@ -250,3 +250,7 @@ path = "tests/pe/icf.rs"
 [[test]]
 name = "pe_compat"
 path = "tests/pe/compat.rs"
+
+[[test]]
+name = "pe_fast_relink"
+path = "tests/pe/fast_relink.rs"
