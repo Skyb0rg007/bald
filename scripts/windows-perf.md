@@ -1,5 +1,10 @@
 # Windows performance targets
 
+The [final September 9 full-link comparison](results/windows-2026-09-09/final-full-link-summary.md)
+covers all seven available public workloads against both RAD configurations and
+LLD. It measures fresh full links with incremental reuse disabled and warm
+filesystem caches.
+
 RAD's [published benchmark](https://github.com/EpicGames/raddebugger#the-rad-linker)
 uses these application targets:
 
