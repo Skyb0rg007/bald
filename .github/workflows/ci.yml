@@ -215,6 +215,7 @@ jobs:
           --test pe_arm64
           --test pe_core_runtime
           --test pe_exports
+          --test pe_fast_relink
           --test pe_imports
           --test pe_options_debug
           --test pe_runtime

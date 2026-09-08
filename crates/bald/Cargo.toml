@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf-driver = { path = "../bald-elf-driver" }
@@ -227,6 +228,10 @@ name = "pe_exports"
 path = "tests/pe/exports.rs"
 
 [[test]]
+name = "pe_gc"
+path = "tests/pe/gc.rs"
+
+[[test]]
 name = "pe_imports"
 path = "tests/pe/imports.rs"
 
@@ -237,3 +242,15 @@ path = "tests/pe/options_debug.rs"
 [[test]]
 name = "pe_runtime"
 path = "tests/pe/runtime.rs"
+
+[[test]]
+name = "pe_icf"
+path = "tests/pe/icf.rs"
+
+[[test]]
+name = "pe_compat"
+path = "tests/pe/compat.rs"
+
+[[test]]
+name = "pe_fast_relink"
+path = "tests/pe/fast_relink.rs"

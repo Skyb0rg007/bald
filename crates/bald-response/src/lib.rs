@@ -59,6 +59,7 @@ pub struct Arguments {
     buffers: Vec<String>,
     decoded: Vec<u8>,
     expanded: Vec<Span>,
+    windows_quoting: bool,
 }
 
 impl Arguments {
@@ -73,6 +74,7 @@ impl Arguments {
             buffers: Vec::new(),
             decoded: Vec::new(),
             expanded: Vec::new(),
+            windows_quoting: false,
         };
         #[cfg(target_os = "linux")]
         let unexpanded = match std::fs::read("/proc/self/cmdline") {
@@ -81,6 +83,20 @@ impl Arguments {
         };
         #[cfg(not(target_os = "linux"))]
         let unexpanded = arguments.push_environment_args()?;
+        arguments.windows_quoting = cfg!(windows)
+            || unexpanded.iter().any(|&span| {
+                let text = arguments.text(span).as_bytes();
+                text.len() >= 5
+                    && (text[..5].eq_ignore_ascii_case(b"/out:")
+                        || text[..5].eq_ignore_ascii_case(b"-out:"))
+            });
+        for &span in &unexpanded {
+            match arguments.text(span) {
+                "--rsp-quoting=windows" => arguments.windows_quoting = true,
+                "--rsp-quoting=posix" => arguments.windows_quoting = false,
+                _ => {}
+            }
+        }
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
     }
@@ -109,6 +125,7 @@ impl Arguments {
             buffers: vec![text.to_owned()],
             decoded: Vec::new(),
             expanded: Vec::new(),
+            windows_quoting: false,
         };
         let _ = arguments.tokenize_response(0);
     }
@@ -182,11 +199,16 @@ impl Arguments {
         let data = {
             let argument = self.text(argument);
             let path = &argument[1..];
-            std::fs::read_to_string(path).with_context(|| format!("cannot open {argument}"))?
+            let bytes = std::fs::read(path).with_context(|| format!("cannot open {argument}"))?;
+            decode_response(bytes).with_context(|| format!("cannot decode {argument}"))?
         };
         let buffer = self.buffers.len();
         self.buffers.push(data);
-        let spans = self.tokenize_response(buffer)?;
+        let spans = if self.windows_quoting {
+            self.tokenize_windows_response(buffer)?
+        } else {
+            self.tokenize_response(buffer)?
+        };
         self.expand_all(spans, response_depth + 1)
     }
 
@@ -271,12 +293,67 @@ impl Arguments {
         Ok(spans)
     }
 
+    fn tokenize_windows_response(&mut self, buffer: usize) -> Result<Vec<Span>> {
+        let bytes = self.buffers[buffer].as_bytes();
+        let mut spans = Vec::new();
+        let mut index = 0;
+        while index < bytes.len() {
+            while index < bytes.len() && response_whitespace(bytes[index]) {
+                index += 1;
+            }
+            if index == bytes.len() {
+                break;
+            }
+            let start = index;
+            while index < bytes.len() && !response_whitespace(bytes[index]) && bytes[index] != b'"'
+            {
+                index += 1;
+            }
+            if index == bytes.len() || bytes[index] != b'"' {
+                spans.push(Span::buffer(buffer, start, index));
+                continue;
+            }
+            index = start;
+            let decoded_start = self.decoded.len();
+            let mut quoted = false;
+            while index < bytes.len() && (quoted || !response_whitespace(bytes[index])) {
+                let slash_start = index;
+                while index < bytes.len() && bytes[index] == b'\\' {
+                    index += 1;
+                }
+                let slashes = index - slash_start;
+                if index < bytes.len() && bytes[index] == b'"' {
+                    self.decoded.extend(std::iter::repeat_n(b'\\', slashes / 2));
+                    index += 1;
+                    if slashes % 2 != 0 || (quoted && index < bytes.len() && bytes[index] == b'"') {
+                        self.decoded.push(b'"');
+                        if slashes % 2 == 0 {
+                            index += 1;
+                        }
+                    } else {
+                        quoted = !quoted;
+                    }
+                } else {
+                    self.decoded.extend_from_slice(&bytes[slash_start..index]);
+                    if index < bytes.len() && (quoted || !response_whitespace(bytes[index])) {
+                        self.decoded.push(bytes[index]);
+                        index += 1;
+                    }
+                }
+            }
+            std::str::from_utf8(&self.decoded[decoded_start..])?;
+            spans.push(Span::decoded(decoded_start, self.decoded.len()));
+        }
+        Ok(spans)
+    }
+
     #[cfg(test)]
     fn from_strings(arguments: &[&str]) -> Result<Self> {
         let mut result = Self {
             buffers: Vec::new(),
             decoded: Vec::new(),
             expanded: Vec::new(),
+            windows_quoting: false,
         };
         let buffer = result.buffers.len();
         let mut text = String::new();
@@ -289,6 +366,32 @@ impl Arguments {
         result.buffers.push(text);
         result.expand_all(spans, 0)?;
         Ok(result)
+    }
+}
+
+fn decode_response(bytes: Vec<u8>) -> Result<String> {
+    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        if !bytes.len().is_multiple_of(2) {
+            bail!("truncated UTF-16 response file");
+        }
+        let little = bytes[0] == 0xff;
+        let words: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|b| {
+                if little {
+                    u16::from_le_bytes([b[0], b[1]])
+                } else {
+                    u16::from_be_bytes([b[0], b[1]])
+                }
+            })
+            .collect();
+        Ok(String::from_utf16(&words)?)
+    } else {
+        let mut text = String::from_utf8(bytes)?;
+        if text.starts_with('\u{feff}') {
+            text.drain(..3);
+        }
+        Ok(text)
     }
 }
 
@@ -342,6 +445,52 @@ mod tests {
             .replace('\\', "\\\\")
             .replace('"', "\\\"");
         format!("\"@{escaped}\"")
+    }
+
+    #[test]
+    fn windows_quoting_preserves_paths_and_apostrophes() {
+        let mut args = Arguments { buffers: vec![r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#.into()], decoded: Vec::new(), expanded: Vec::new(), windows_quoting: true };
+        args.expanded = args.tokenize_windows_response(0).unwrap();
+        assert_eq!(
+            args.iter().collect::<Vec<_>>(),
+            [
+                r"/OUT:C:\build path\app.dll",
+                r"C:\obj\one.obj",
+                "'literal'",
+                "",
+                r#"a\"b"#,
+                "a\"b",
+                "trailing\\",
+                "C:\\end\\",
+                "next"
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_response_byte_order_marks_and_rejects_corrupt_utf16() {
+        let text = "/OUT:C:\\build path\\日本.dll";
+        for little in [true, false] {
+            let mut bytes = if little {
+                vec![0xff, 0xfe]
+            } else {
+                vec![0xfe, 0xff]
+            };
+            for word in text.encode_utf16() {
+                bytes.extend_from_slice(&if little {
+                    word.to_le_bytes()
+                } else {
+                    word.to_be_bytes()
+                });
+            }
+            assert_eq!(decode_response(bytes).unwrap(), text);
+        }
+        assert_eq!(
+            decode_response(format!("\u{feff}{text}").into_bytes()).unwrap(),
+            text
+        );
+        assert!(decode_response(vec![0xff, 0xfe, 0]).is_err());
+        assert!(decode_response(vec![0xff, 0xfe, 0, 0xd8]).is_err());
     }
 
     #[test]
@@ -401,6 +550,7 @@ mod tests {
             buffers: Vec::new(),
             decoded: Vec::new(),
             expanded: Vec::new(),
+            windows_quoting: false,
         };
         let spans = arguments
             .push_proc_cmdline(b"bald\0first\0\0last\0".to_vec())

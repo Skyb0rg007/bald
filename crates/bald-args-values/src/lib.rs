@@ -672,6 +672,7 @@ OPTIONS:
     --output-def <file>  Write a module-definition file for DLL exports
     --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
     /DEF:<file>          Read exports from a PE module-definition file
+    /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --stats         Print per-phase timing to stderr
     -v, --version   Print version";

@@ -16,7 +16,11 @@ bald-pe-write-debug = { path = "../bald-pe-write-debug" }
 bald-pe-write-headers = { path = "../bald-pe-write-headers" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-output-io = { path = "../bald-output-io" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
+bald-timing = { path = "../bald-timing" }
+twox-hash.workspace = true
+bald-input-types = { path = "../bald-input-types" }

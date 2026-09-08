@@ -77,8 +77,13 @@ ordinal flag instead of a fabricated name entry. Multi-object links
 resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
 `SAME_SIZE`, `EXACT_MATCH`, and `LARGEST` selection (inline functions /
 vtables / templates), with associative `.pdata`/`.xdata` following the
-selected leader, and
-**static archives** are extracted lazily by a reachability fixpoint — only
+selected leader. `--gc-sections` (also `/OPT:REF`) then discards unreachable
+COMDAT code/data and their unwind/debug contributions; entry points, exports,
+`/INCLUDE` roots and TLS metadata remain live. `/OPT:ICF` (also `--icf=all`)
+folds identical functions and compatible unwind metadata, comparing bytes and
+relocation graphs while preserving symbol/debug aliases. `--icf=safe` remains
+unsupported and is rejected explicitly.
+**Static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled, including transitive roots introduced by COFF
 `.drectve` `/INCLUDE:` options and libraries requested transitively through
 `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression);
@@ -103,9 +108,25 @@ outputs. Local export targets pull lazy archive members, while
 `/EXPORT:public=DLL.symbol` writes a loader-resolved forwarded export. The TLS
 data directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
+Native MSVC/LLD spellings support Windows response-file quoting and UTF-16
+response files, explicit `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`,
+`/INCLUDE` and `/ALTERNATENAME`. Thin COFF archives load referenced members
+lazily. On x64, `/DELAYLOAD` builds delayed import descriptors, lazy thunks,
+and unwind records using `__delayLoadHelper2`. `/GUARD:CF` emits live function,
+IAT and longjmp target tables and the load-configuration directory;
+`/CETCOMPAT` emits extended DLL characteristics. `.res` inputs and embedded
+manifests are merged using MSVC/SDK `cvtres.exe` and `mt.exe` on Windows,
+or `llvm-cvtres` and `llvm-mt` elsewhere. These tools run inside each full link.
+`/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`, and embedded
+`/NATVIS` are supported; both LLVM and native DIA read the injected sources.
+
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
-deterministic PDB with per-object modules, public symbols, source checksums,
-and relocated line tables. The **ARM64** target
+deterministic PDB with per-object modules, merged embedded CodeView types in
+TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated
+line tables. Type-server PDBs and precompiled type streams are not supported;
+compile with `/Z7` without a PCH. Name/address indexes and section metadata support CDB symbol lookup, source
+breakpoints, locals, and stacks; application-level debugger parity is still to
+be validated (see [Windows validation](scripts/windows-perf.md)). The **ARM64** target
 runs the same pipeline (machine inferred from the objects) with the ARM64
 relocations — ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/
 ADDR32NB — an adrp/ldr/br import thunk, 8-byte RUNTIME_FUNCTIONs, and
@@ -201,6 +222,43 @@ its IAT slot.
   the cache itself is harmless by construction — it is an untrusted
   accelerator, and every corruption at worst forces a full relink
   (test-enforced, including truncations and bit flips).
+- **Windows incremental relinking** — compiler requests using `/INCREMENTAL` or
+  `--incremental` enable automatic reuse; `/INCREMENTAL:NO` keeps ordinary full
+  links. PE reuses the shared null-link proof, including content verification after timestamp
+  churn and library-search misses. Its additional guards cover PDB/import-library
+  outputs, compiler PDB dependencies, the working directory and `LIB`.
+  Compatible AMD64 and ARM64 object edits patch existing contributions and
+  update the PE/PDB GUID together. Fixed-size CodeView line/checksum edits update
+  existing PDB pages directly. Broader edits reuse saved relocation bindings,
+  rebuild the changed debug modules and repair procedure references and DBI sizes.
+  Equal-size PDB streams update only changed pages; resized streams use the normal
+  MSF packer. Unchanged modules, symbol indexes and type indices are reused.
+  `.text`, `.data`, `.rdata` and `.xdata` contributions use the same growth-slot
+  ladder as ELF. Function and unwind data can grow within a stable slot; existing
+  `.pdata` records are matched to their sorted output positions. Unique,
+  module-owned type payloads can change when their reference graph and
+  deduplication remain stable. Added calls can reuse retained object bindings
+  while preserving every original call edge. New local debug-type graphs replay
+  the normal type interner against the module's original prefix. They can reuse
+  earlier records or reshape private records without moving other modules.
+  Additions that retain the original type identities can also renumber later
+  modules: symbols, inlinee IDs and type records are repaired together, with a
+  saved baseline mapping for chained edits and reversions. PDB streams that
+  retain their page counts update in place, including logical growth/shrinkage;
+  adjacent dirty pages are written in batches. Supported cases are tested
+  against scratch PE/PDB links with the same incremental layout. `BALD_CACHE=0`
+  disables reuse while preserving that requested layout; an explicit `BALD_CACHE`
+  path selects the cache location.
+  This is partial parity: slot overflow, changed symbol/section identities or
+  addresses, unavailable call bindings, removed original call edges, other new
+  relocation bindings, moved base relocations, new unwind records, shared-type
+  changes, new source names, embedded archive edits and ICF require full links.
+  Type renumbering also requires a full link when an original baseline type
+  disappears or multiple modules change their type graphs. Other modules retain
+  code-only patching after renumbering but retire their type-edit proofs until a
+  full link. Compiler type-server PDBs retain the narrower patch path. Input-path
+  renames and links invoking external resource converters require full links.
+  Ordinary full-link/RAD benchmarks continue to disable reuse.
 - **Incremental relinking** — with the invariant that a fast path is
   taken only when the result is byte-identical to a full relink:
   - *Null links.* When nothing changed — including inputs whose

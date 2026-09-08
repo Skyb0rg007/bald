@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-types",
@@ -250,6 +251,8 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "memchr",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2458,6 +2461,7 @@ dependencies = [
  "bald-parallel-write",
  "libc",
  "memmap2",
+ "rayon",
  "windows-sys",
 ]
 
@@ -2614,16 +2618,28 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-error",
+ "bald-fast-relink",
+ "bald-fast-relink-plan",
+ "bald-fast-relink-probe",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
  "bald-input-format",
  "bald-input-load",
  "bald-input-storage",
  "bald-output-io",
  "bald-pe-definition",
  "bald-pe-implib",
+ "bald-pe-pdb",
  "bald-pe-write-link",
  "bald-pe-write-plan",
+ "bald-pool",
+ "bald-timing",
+ "hashbrown",
  "rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -2650,6 +2666,7 @@ dependencies = [
 name = "bald-pe-import"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-arithmetic",
  "bald-error",
  "rustc-hash",
@@ -2660,8 +2677,12 @@ name = "bald-pe-pdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-parallel-write",
+ "hashbrown",
+ "memchr",
  "rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -2675,6 +2696,7 @@ dependencies = [
  "bald-output-field",
  "bald-pe-pdb",
  "bald-pe-write-plan",
+ "memchr",
  "rayon",
  "rustc-hash",
 ]
@@ -2698,6 +2720,8 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
+ "bald-input-types",
+ "bald-output-io",
  "bald-parallel-write",
  "bald-pe-export",
  "bald-pe-import",
@@ -2708,8 +2732,10 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "bald-timing",
  "rayon",
  "rustc-hash",
+ "twox-hash",
 ]
 
 [[package]]
@@ -2720,8 +2746,11 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-error",
+ "bald-input-types",
+ "bald-parallel-write",
  "bald-pe-import",
  "bald-pe-write-types",
+ "hashbrown",
  "rayon",
  "rustc-hash",
  "twox-hash",
@@ -2741,6 +2770,7 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-sections",
  "bald-pe-write-types",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2763,6 +2793,8 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-coff",
+ "bald-coff-archive",
+ "bald-parallel-write",
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "rayon",

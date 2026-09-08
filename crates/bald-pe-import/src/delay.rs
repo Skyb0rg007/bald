@@ -1,0 +1,231 @@
+//! PE32+ delayed imports and x64 resolver thunks.
+use super::{Needed, group};
+use anyhow::{Context, Result, ensure};
+use rustc_hash::FxHashMap;
+
+pub struct Plan {
+    pub size: u64,
+    pub directory_size: u64,
+    pub text_size: u64,
+    pub slots: FxHashMap<String, u64>,
+    pub load_thunks: FxHashMap<String, u64>,
+    pub dlls: Vec<Dll>,
+}
+pub struct Dll {
+    pub descriptor: u64,
+    pub module: u64,
+    pub iat: u64,
+    pub int: u64,
+    pub resolver: u64,
+    name: String,
+    name_off: u64,
+    imports: Vec<Import>,
+}
+struct Import {
+    needed: Needed,
+    name_off: u64,
+    thunk: u64,
+}
+
+pub fn plan(needed: &[Needed]) -> Result<Plan> {
+    let groups = group(needed);
+    let directory_size = if groups.is_empty() {
+        0
+    } else {
+        u64::try_from(groups.len() + 1)?
+            .checked_mul(32)
+            .context("delay import directory overflow")?
+    };
+    let mut size = directory_size;
+    let mut text_size = 0;
+    let mut slots = FxHashMap::default();
+    let mut load_thunks = FxHashMap::default();
+    let mut dlls = Vec::new();
+    for (i, (name, imports)) in groups.into_iter().enumerate() {
+        let module = size;
+        size += 8;
+        let iat = size;
+        size += (imports.len() as u64 + 1) * 8;
+        let int = size;
+        size += (imports.len() as u64 + 1) * 8;
+        text_size = (text_size + 15) & !15;
+        let resolver = text_size;
+        text_size += resolver_code().0.len() as u64;
+        let mut entries = Vec::new();
+        for (j, needed) in imports.into_iter().enumerate() {
+            slots.insert(needed.symbol.clone(), iat + j as u64 * 8);
+            let name_off = size;
+            if !needed.by_ordinal {
+                size += (needed.name.len() as u64 + 3 + 1) & !1;
+            }
+            text_size = (text_size + 15) & !15;
+            let thunk = text_size;
+            load_thunks.insert(needed.symbol.clone(), thunk);
+            text_size += 12;
+            entries.push(Import {
+                needed,
+                name_off,
+                thunk,
+            });
+        }
+        let name_off = size;
+        size += name.len() as u64 + 1;
+        size = (size + 7) & !7;
+        dlls.push(Dll {
+            descriptor: i as u64 * 32,
+            module,
+            iat,
+            int,
+            resolver,
+            name,
+            name_off,
+            imports: entries,
+        });
+    }
+    ensure!(
+        size <= u32::MAX as u64 && text_size <= u32::MAX as u64,
+        "delay import table exceeds PE limits"
+    );
+    Ok(Plan {
+        size,
+        directory_size,
+        text_size,
+        slots,
+        load_thunks,
+        dlls,
+    })
+}
+
+/// RVA-dependent data/code plus the base relocation sites for initialized IAT pointers.
+pub struct Output {
+    pub data: Vec<u8>,
+    pub text: Vec<u8>,
+    pub pdata: Vec<u8>,
+    pub xdata: Vec<u8>,
+    pub base_relocations: Vec<(u64, u16)>,
+}
+
+pub fn write(
+    plan: &Plan,
+    data_rva: u64,
+    text_rva: u64,
+    xdata_rva: u64,
+    image_base: u64,
+    helper_rva: u64,
+) -> Result<Output> {
+    let mut data = vec![0; usize::try_from(plan.size)?];
+    let mut text = vec![0xcc; usize::try_from(plan.text_size)?];
+    let mut pdata = Vec::new();
+    let mut base_relocations = Vec::new();
+    let (resolver, desc_patch, helper_patch) = resolver_code();
+    for dll in &plan.dlls {
+        let fields = [
+            1,
+            data_rva + dll.name_off,
+            data_rva + dll.module,
+            data_rva + dll.iat,
+            data_rva + dll.int,
+            0,
+            0,
+            0,
+        ];
+        for (i, value) in fields.into_iter().enumerate() {
+            put32(&mut data, dll.descriptor as usize + i * 4, value)?;
+        }
+        let at = dll.name_off as usize;
+        data[at..at + dll.name.len()].copy_from_slice(dll.name.as_bytes());
+        let start = dll.resolver as usize;
+        text[start..start + resolver.len()].copy_from_slice(&resolver);
+        rel32(
+            &mut text,
+            start + desc_patch,
+            text_rva,
+            data_rva + dll.descriptor,
+        )?;
+        rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
+        for value in [
+            text_rva + dll.resolver,
+            text_rva + dll.resolver + resolver.len() as u64,
+            xdata_rva,
+        ] {
+            pdata.extend_from_slice(&u32::try_from(value)?.to_le_bytes());
+        }
+        for (i, import) in dll.imports.iter().enumerate() {
+            let slot = dll.iat + i as u64 * 8;
+            let ptr = image_base
+                .checked_add(text_rva + import.thunk)
+                .context("delay IAT address overflow")?;
+            data[slot as usize..slot as usize + 8].copy_from_slice(&ptr.to_le_bytes());
+            base_relocations.push((data_rva + slot, 10)); // IMAGE_REL_BASED_DIR64
+            let lookup = if import.needed.by_ordinal {
+                1u64 << 63 | u64::from(import.needed.hint)
+            } else {
+                let at = import.name_off as usize;
+                data[at..at + 2].copy_from_slice(&import.needed.hint.to_le_bytes());
+                data[at + 2..at + 2 + import.needed.name.len()]
+                    .copy_from_slice(import.needed.name.as_bytes());
+                data_rva + import.name_off
+            };
+            let int = (dll.int + i as u64 * 8) as usize;
+            data[int..int + 8].copy_from_slice(&lookup.to_le_bytes());
+            let at = import.thunk as usize;
+            text[at..at + 12].copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
+            rel32(&mut text, at + 3, text_rva, data_rva + slot)?;
+            rel32(&mut text, at + 8, text_rva, text_rva + dll.resolver)?;
+        }
+    }
+    // The resolver allocates 136 bytes in its seven-byte prologue. Volatile
+    // saves need no unwind entries; ALLOC_LARGE uses two unwind-code slots.
+    let xdata = vec![1, 7, 2, 0, 7, 1, 17, 0];
+    Ok(Output {
+        data,
+        text,
+        pdata,
+        xdata,
+        base_relocations,
+    })
+}
+fn put32(bytes: &mut [u8], at: usize, value: u64) -> Result<()> {
+    bytes[at..at + 4].copy_from_slice(&u32::try_from(value)?.to_le_bytes());
+    Ok(())
+}
+fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
+    let displacement = i32::try_from(target as i64 - (rva + at as u64 + 4) as i64)
+        .context("delay import thunk target is outside REL32 range")?;
+    bytes[at..at + 4].copy_from_slice(&displacement.to_le_bytes());
+    Ok(())
+}
+fn resolver_code() -> (Vec<u8>, usize, usize) {
+    let mut code = vec![0x48, 0x81, 0xec, 0x88, 0, 0, 0]; // sub rsp,136 (shadow space, GPRs, XMMs, alignment)
+    for (rex, modrm, off) in [
+        (0x48, 0x4c, 0x20),
+        (0x48, 0x54, 0x28),
+        (0x4c, 0x44, 0x30),
+        (0x4c, 0x4c, 0x38),
+    ] {
+        code.extend_from_slice(&[rex, 0x89, modrm, 0x24, off]);
+    }
+    for i in 0..4 {
+        code.extend_from_slice(&[0x66, 0x0f, 0x7f, 0x44 + i * 8, 0x24, 0x40 + i * 16]);
+    }
+    code.extend_from_slice(&[0x48, 0x89, 0xc2]); // mov rdx,rax (IAT slot)
+    code.extend_from_slice(&[0x48, 0x8d, 0x0d]);
+    let desc = code.len();
+    code.extend_from_slice(&[0; 4]); // lea rcx,descriptor
+    code.push(0xe8);
+    let helper = code.len();
+    code.extend_from_slice(&[0; 4]);
+    for i in 0..4 {
+        code.extend_from_slice(&[0x66, 0x0f, 0x6f, 0x44 + i * 8, 0x24, 0x40 + i * 16]);
+    }
+    for (rex, modrm, off) in [
+        (0x48, 0x4c, 0x20),
+        (0x48, 0x54, 0x28),
+        (0x4c, 0x44, 0x30),
+        (0x4c, 0x4c, 0x38),
+    ] {
+        code.extend_from_slice(&[rex, 0x8b, modrm, 0x24, off]);
+    }
+    code.extend_from_slice(&[0x48, 0x81, 0xc4, 0x88, 0, 0, 0, 0xff, 0xe0]); // add rsp,136; jmp rax
+    (code, desc, helper)
+}

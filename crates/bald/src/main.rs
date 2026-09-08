@@ -13,6 +13,7 @@ use bald_subprocess as subprocess;
 use bald_timing::Timer;
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
+static COLOR_DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 use anyhow::Result as AnyResult;
 
@@ -80,6 +81,14 @@ fn run() -> std::result::Result<(), CliFailure> {
     let diagnostics = Diagnostics::default();
     let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
+    for arg in &argv {
+        if matches!(*arg, "--color-diagnostics" | "--no-color-diagnostics") {
+            COLOR_DIAGNOSTICS.store(
+                *arg == "--color-diagnostics",
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
     let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
@@ -281,7 +290,14 @@ fn run() -> std::result::Result<(), CliFailure> {
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
-    let input_format = match detect_input_format(&parsed.common.inputs, &parsed.pe.definitions) {
+    // /MACHINE is an explicit PE target. Its library inputs can require
+    // /LIBPATH lookup before any concrete object is available to inspect.
+    let detection = if parsed.pe.machine.is_some() {
+        Detection::Recognized(InputFormat::Coff)
+    } else {
+        detect_input_format(&parsed.common.inputs, &parsed.pe.definitions)
+    };
+    let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text can be a GNU linker script. The ELF input layer owns
         // that content-level decision, so weak/unknown evidence retains the
@@ -325,6 +341,16 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
     };
     let elf_input = input_format == InputFormat::Elf;
+    let pe_route = (cfg!(windows) && input_format == InputFormat::Coff)
+        .then(|| {
+            pool::pe_route(
+                worker_environment,
+                parsed.common.threads,
+                parsed.common.inputs.len(),
+            )
+        })
+        .flatten();
+    let defer_pool = defer_pool && pe_route.is_none();
     let layout_tuning = if elf_input {
         let environment = bald_env::layout();
         bald_layout_options::Tuning {
@@ -342,7 +368,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             || pool::threads(worker_environment, parsed.common.threads) <= 4);
     let allow_automatic_route =
         elf_input && pool::allows_automatic_route(worker_environment, parsed.common.threads);
-    let input_estimate = if defer_pool || fixed_macho_pool {
+    let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
         None
     } else {
         Some(bald_elf_estimate::input_bytes_estimate(
@@ -374,7 +400,9 @@ fn run() -> std::result::Result<(), CliFailure> {
             })
             .flatten()
     });
-    let initial_pool = if fixed_macho_pool && !defer_pool {
+    let initial_pool = if let Some(route) = pe_route {
+        pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
+    } else if fixed_macho_pool && !defer_pool {
         pool::build(worker_environment, parsed.common.threads).map(Some)
     } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
         pool::build_sized(
@@ -402,7 +430,35 @@ fn run() -> std::result::Result<(), CliFailure> {
         }),
     );
     let link_storage = link_storage.value();
-    let cache_session = if input_format != InputFormat::Coff {
+    let (args_hash, rename_args_hash) = if input_format == InputFormat::Coff {
+        let (mut strict, mut rename) = (args_hash, rename_args_hash);
+        let hash_byte =
+            |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        // PE resolution depends on the working directory and LIB as well
+        // as the expanded command. Keep the cache namespace format-specific.
+        for value in [
+            Some(std::ffi::OsString::from("PE-relink-v1")),
+            std::env::current_dir().ok().map(|p| p.into_os_string()),
+            (!parsed.pe.ignore_env)
+                .then(|| std::env::var_os("LIB"))
+                .flatten(),
+        ] {
+            if let Some(value) = value {
+                for &b in value.as_encoded_bytes() {
+                    hash_byte(&mut strict, b);
+                    hash_byte(&mut rename, b);
+                }
+            }
+            hash_byte(&mut strict, 0);
+            hash_byte(&mut rename, 0);
+        }
+        // PE PDB module names include input paths, so positional renames
+        // require a fresh link even when their object bytes are unchanged.
+        (strict, strict)
+    } else {
+        (args_hash, rename_args_hash)
+    };
+    let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
         let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(
             link_storage,
@@ -446,6 +502,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 &parsed,
                 &mut timer,
                 input_format,
+                pe_route,
                 execution,
                 cache_handles.commit(),
             )
@@ -457,6 +514,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             &parsed,
             &mut timer,
             input_format,
+            pe_route,
             execution,
             cache_handles.commit(),
         ),
@@ -607,7 +665,11 @@ fn rollback_output_reporting(transaction: &OutputTransaction) {
 
 fn report_error(error: &bald_error::Error) {
     let kind = bald_error::kind(error);
-    eprintln!("bald: error[{}]: {error:#}", kind.code());
+    if COLOR_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("bald: \x1b[1;31merror[{}]:\x1b[0m {error:#}", kind.code());
+    } else {
+        eprintln!("bald: error[{}]: {error:#}", kind.code());
+    }
 }
 
 fn report_boundary_error(default_kind: ErrorKind, error: impl Into<anyhow::Error>) {
@@ -632,6 +694,7 @@ fn link<'arg: 'link, 'link>(
     args: &Args<'arg>,
     timer: &mut Timer,
     input_format: InputFormat,
+    pe_route: Option<pool::PeRoute>,
     execution: bald_elf_driver::LinkExecution<'_>,
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
@@ -694,7 +757,14 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
+            if args.common.icf == bald_args_common::IcfArg::Safe {
+                return Err(bald_error::message(
+                    ErrorKind::UnsupportedFeature,
+                    "PE address-significance-aware safe ICF is not implemented",
+                ));
+            }
             let request = bald_pe_driver::LinkRequest {
+                worker_route: pe_route,
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
                 output: &args.common.output,
@@ -704,8 +774,20 @@ fn link<'arg: 'link, 'link>(
                 image_base: args.common.image_base,
                 allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
+                gc_sections: args.elf.layout.gc_sections,
+                icf: args.common.icf == bald_args_common::IcfArg::All,
+                incremental: args.elf.linking.incremental,
             };
-            let run = || bald_pe_driver::link(input_context, request);
+            if let Some(result) = bald_pe_driver::try_relink(
+                input_context,
+                cache_commit,
+                &request,
+                args.common.stats,
+                timer,
+            ) {
+                return result;
+            }
+            let run = || bald_pe_driver::link(input_context, cache_commit, request, timer);
             return if execution.defer_pool {
                 pool::install_one_shot(
                     pool::build(execution.runtime.workers, args.common.threads)

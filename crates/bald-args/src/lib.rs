@@ -4,6 +4,8 @@
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
 
+mod pe;
+
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
@@ -62,8 +64,49 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
+    let mut native_subsystem = false;
+    let mut explicit_os_version = false;
+    let mut explicit_ref = false;
+    let mut explicit_icf = false;
 
     while let Some(arg) = argv.next() {
+        if matches!(arg, "--color-diagnostics" | "--no-color-diagnostics") {
+            diagnostics.set_color(arg == "--color-diagnostics");
+            continue;
+        }
+        if pe::handle(arg, &mut state)? {
+            let key = arg[1..].split(':').next().unwrap_or("");
+            native_subsystem |= key.eq_ignore_ascii_case("subsystem");
+            explicit_os_version |= key.eq_ignore_ascii_case("osversion");
+            continue;
+        }
+        if arg.len() >= 5
+            && (arg.as_bytes()[..5].eq_ignore_ascii_case(b"/opt:")
+                || arg.as_bytes()[..5].eq_ignore_ascii_case(b"-opt:"))
+        {
+            for option in arg[5..].split(',') {
+                if option.eq_ignore_ascii_case("ref") {
+                    state.elf_layout.gc_sections = true;
+                    explicit_ref = true;
+                } else if option.eq_ignore_ascii_case("noref") {
+                    state.elf_layout.gc_sections = false;
+                    explicit_ref = true;
+                } else if option.eq_ignore_ascii_case("icf") {
+                    state.common.icf = bald_args_common::IcfArg::All;
+                    explicit_icf = true;
+                } else if option.eq_ignore_ascii_case("noicf") {
+                    state.common.icf = Default::default();
+                    explicit_icf = true;
+                } else if option.eq_ignore_ascii_case("nolldtailmerge") {
+                    // PE string tail merging is disabled.
+                } else {
+                    bail!(
+                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, NOICF"
+                    );
+                }
+            }
+            continue;
+        }
         // Keep slash-form recognition narrow so ordinary absolute Unix paths
         // such as `/tmp/input.obj` remain input filenames.
         let bytes = arg.as_bytes();
@@ -116,6 +159,12 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         // One dash or two: the same option either way.
         let canonical = canonical_option(arg);
         let arg = canonical.as_deref().unwrap_or(arg);
+        explicit_os_version |= matches!(
+            arg.split('=').next(),
+            Some("--major-os-version" | "--minor-os-version")
+        );
+        explicit_ref |= matches!(arg, "--gc-sections" | "--no-gc-sections");
+        explicit_icf |= arg.starts_with("--icf");
         match bald_args_parse_a::handle(
             diagnostics,
             arg,
@@ -172,6 +221,20 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
                 script: &mut state.script,
             },
         )?;
+    }
+    if native_subsystem && !explicit_os_version {
+        state.pe.os_version = state.pe.subsystem_version;
+    }
+    if state.pe.profile {
+        if !explicit_ref {
+            state.elf_layout.gc_sections = true;
+        }
+        if !explicit_icf {
+            state.common.icf = Default::default();
+        }
+    }
+    if state.pe.debug && state.pe.pdb.is_none() {
+        state.pe.pdb = Some(state.common.output.with_extension("pdb"));
     }
     Ok(ControlFlow::Continue(state))
 }

@@ -7,9 +7,10 @@ const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
 pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
+pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
 
 pub fn is_archive(data: &[u8]) -> bool {
-    data.starts_with(ARCHIVE_MAGIC)
+    data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)
 }
 
 pub const IMPORT_TYPE_CODE: u16 = 0;
@@ -34,13 +35,14 @@ pub struct ShortImport {
 
 pub enum Member<'a> {
     Coff(&'a [u8]),
+    Thin(&'a str),
     Import(&'a [u8]),
     Meta,
 }
 
 pub struct Archive<'a> {
     pub members: Vec<(u64, Member<'a>)>,
-    pub index: Vec<(Vec<u8>, u64)>,
+    pub index: Vec<(&'a [u8], u64)>,
 }
 
 impl<'a> Archive<'a> {
@@ -52,6 +54,8 @@ impl<'a> Archive<'a> {
         let mut index = Vec::new();
         let mut off = ARCHIVE_MAGIC.len();
         let mut linker_member_seen = 0u32;
+        let thin = data.starts_with(THIN_MAGIC);
+        let mut long_names = &[][..];
         while off < data.len() {
             let Some(header) = FixedRecord::<60>::at(data, off) else {
                 bail!("truncated archive member header at {off:#x}");
@@ -70,7 +74,9 @@ impl<'a> Archive<'a> {
                 format!("invalid archive member size `{size_text}` at {off:#x}")
             })?;
             let body_off = off + 60;
-            let body = bald_binary_read::slice(data, body_off, size)
+            let external = thin && !matches!(name, "/" | "//" | "/SYM64/" | "");
+            let stored_size = if external { 0 } else { size };
+            let body = bald_binary_read::slice(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
             let body_end = body_off + body.len();
             let member = if name == "/" || name.is_empty() {
@@ -80,9 +86,35 @@ impl<'a> Archive<'a> {
                 linker_member_seen += 1;
                 Member::Meta
             } else if name == "//" {
+                long_names = body;
                 Member::Meta
-            } else if FixedRecord::<4>::at(body, 0)
-                .is_some_and(|prefix| prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff)
+            } else if external {
+                let path = if let Some(offset) = name.strip_prefix('/') {
+                    let offset: usize = offset
+                        .trim_end_matches('/')
+                        .trim()
+                        .parse()
+                        .context("invalid thin archive name offset")?;
+                    let entry = long_names
+                        .get(offset..)
+                        .context("thin archive name offset is out of bounds")?;
+                    let end = entry
+                        .windows(2)
+                        .position(|w| w == b"/\n")
+                        .or_else(|| entry.iter().position(|&b| b == 0))
+                        .context("unterminated thin archive member name")?;
+                    std::str::from_utf8(&entry[..end]).context("thin archive path is not UTF-8")?
+                } else {
+                    name.trim_end_matches('/')
+                };
+                if path.is_empty() {
+                    bail!("empty thin archive member path");
+                }
+                Member::Thin(path)
+            } else if !is_bigobj(body)
+                && FixedRecord::<4>::at(body, 0).is_some_and(|prefix| {
+                    prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff
+                })
             {
                 // Validate every member eagerly, but retain the borrowed
                 // record and allocate its strings only if archive extraction
@@ -94,13 +126,13 @@ impl<'a> Archive<'a> {
             };
             members.push((off as u64, member));
             off = body_end
-                .checked_add(size & 1)
+                .checked_add(stored_size & 1)
                 .context("archive member alignment overflow")?;
             if off > data.len() {
                 bail!("archive member at {body_off:#x} is missing its alignment byte");
             }
         }
-        let member_offsets: std::collections::HashSet<u64> =
+        let member_offsets: rustc_hash::FxHashSet<u64> =
             members.iter().map(|(offset, _)| *offset).collect();
         if let Some((_, offset)) = index
             .iter()
@@ -112,7 +144,7 @@ impl<'a> Archive<'a> {
     }
 }
 
-fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Result<()> {
+fn parse_first_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)>) -> Result<()> {
     let header = FixedRecord::<4>::at(body, 0).context("archive linker member is too small")?;
     let n = header.u32_be::<0>() as usize;
     let offsets_start = 4usize;
@@ -121,20 +153,29 @@ fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Re
     };
     let names_start = offsets_start + offsets.bytes().len();
     let mut name_cur = names_start;
+    index.reserve(n);
     for offset in offsets.iter() {
         if name_cur >= body.len() {
             bail!("archive symbol index has fewer than {n} names");
         }
         let moff = offset.u32_be::<0>() as u64;
-        let end = body[name_cur..]
-            .iter()
-            .position(|&c| c == 0)
+        let end = memchr::memchr(0, &body[name_cur..])
             .map(|p| name_cur + p)
             .context("archive symbol-index name is not NUL-terminated")?;
-        index.push((body[name_cur..end].to_vec(), moff));
+        index.push((&body[name_cur..end], moff));
         name_cur = end + 1;
     }
     Ok(())
+}
+
+#[doc(hidden)]
+pub fn is_bigobj(body: &[u8]) -> bool {
+    body.starts_with(&[0, 0, 0xff, 0xff])
+        && body.get(12..28)
+            == Some(&[
+                0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
+                0xdc, 0xb8,
+            ])
 }
 
 #[doc(hidden)]

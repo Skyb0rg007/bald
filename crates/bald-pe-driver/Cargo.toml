@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+hashbrown.workspace = true
+tempfile.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-archive-extract = { path = "../bald-archive-extract" }
@@ -19,5 +21,15 @@ bald-pe-implib = { path = "../bald-pe-implib" }
 bald-pe-write-link = { path = "../bald-pe-write-link" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-output-io = { path = "../bald-output-io" }
+bald-pool = { path = "../bald-pool" }
+bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 rustc-hash.workspace = true
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-fast-relink = { path = "../bald-fast-relink" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-pe-pdb = { path = "../bald-pe-pdb" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }

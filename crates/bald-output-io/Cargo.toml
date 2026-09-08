@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 anyhow.workspace = true
 libc.workspace = true
 memmap2.workspace = true
@@ -13,5 +14,6 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
+    "Wdk_System_SystemServices",
     "Win32_System_SystemInformation",
 ] }

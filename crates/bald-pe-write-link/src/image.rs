@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE};
+use bald_coff::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::write_u32;
@@ -7,17 +7,12 @@ use bald_pe_write_reloc::write_u32;
 use crate::layout::ImageLayout;
 use crate::symbols::ImportAddresses;
 
-pub fn build(
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-    layout: &ImageLayout,
-) -> Result<Vec<u8>> {
+pub fn build(prepared: &Prepared<'_>, layout: &ImageLayout) -> Result<Vec<u8>> {
     let file_size =
         usize::try_from(layout.next_file_offset).context("PE file size exceeds usize")?;
     let mut file = vec![0; file_size];
     fill_code_padding(&mut file, prepared)?;
     write_list_sentinels(&mut file, prepared)?;
-    copy_sections(&mut file, objects, prepared)?;
     write_debug_directory(&mut file, prepared)?;
     Ok(file)
 }
@@ -80,34 +75,6 @@ fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> 
     Ok(())
 }
 
-fn copy_sections(
-    file: &mut [u8],
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-) -> Result<()> {
-    for (object_index, object) in objects.iter().enumerate() {
-        for (section_index, section) in object.sections.iter().enumerate() {
-            let placement = prepared.placements[object_index][section_index];
-            if placement.dropped || !prepared.outsecs[placement.out.index()].has_raw {
-                continue;
-            }
-            // Relocated contributions are copied by the relocation job so
-            // each worker touches its source and destination only once.
-            if object.relocs(section_index).len() != 0 {
-                continue;
-            }
-            let data = object.section_data(section);
-            let offset = prepared.outsecs[placement.out.index()]
-                .file_off
-                .checked_add(placement.off)
-                .context("PE input-section file offset overflows u64")?;
-            let range = output_range(file.len(), offset, data.len(), "input section")?;
-            file[range].copy_from_slice(data);
-        }
-    }
-    Ok(())
-}
-
 fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     let Some(debug) = &prepared.debug_plan else {
         return Ok(());
@@ -120,6 +87,21 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .file_off
         .checked_add(debug.directory_off)
         .context("PE debug-directory file offset overflows u64")?;
+    if let Some(cet) = debug.cet_off {
+        let directory = directory_offset + if debug.record_size == 0 { 0 } else { 28 };
+        let directory = output_range(file.len(), directory, 28, "CET debug directory")?.start;
+        let payload =
+            output_range(file.len(), section.file_off + cet, 4, "CET debug record")?.start;
+        write_u32(file, directory + 4, debug.timestamp);
+        write_u32(file, directory + 12, 20); // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS
+        write_u32(file, directory + 16, 4);
+        write_u32(file, directory + 20, u32::try_from(section.rva + cet)?);
+        write_u32(file, directory + 24, u32::try_from(payload)?);
+        write_u32(file, payload, 1); // IMAGE_DLL_CHARACTERISTICS_EX_CET_COMPAT
+    }
+    if debug.record_size == 0 {
+        return Ok(());
+    }
     let record_offset = section
         .file_off
         .checked_add(debug.record_off)
@@ -145,6 +127,7 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .context("PE CodeView-record RVA overflows u64")?;
     let record_rva = u32::try_from(record_rva).context("PE CodeView-record RVA exceeds u32")?;
     let record_pointer = u32::try_from(record).context("PE CodeView file offset exceeds u32")?;
+    write_u32(file, directory + 4, debug.timestamp);
     write_u32(file, directory + 12, 2);
     write_u32(file, directory + 16, debug.record_size);
     write_u32(file, directory + 20, record_rva);
@@ -259,6 +242,47 @@ fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u6
         file[2..6].copy_from_slice(&displacement.to_le_bytes());
     }
     Ok(())
+}
+
+pub fn write_delay_imports(
+    file: &mut [u8],
+    prepared: &Prepared<'_>,
+    symbols: &crate::symbols::Symbols<'_>,
+    image_base: u64,
+) -> Result<Vec<(u64, u16)>> {
+    let Some(layout) = prepared.delay_layout else {
+        return Ok(Vec::new());
+    };
+    let helper = symbols
+        .definitions
+        .get(b"__delayLoadHelper2".as_slice())
+        .context("undefined delay import helper __delayLoadHelper2")?;
+    let rva = |id: bald_pe_write_types::OutputSectionId, offset| {
+        prepared.outsecs[id.index()].rva + offset
+    };
+    let output = import::delay::write(
+        &prepared.delay_plan,
+        rva(layout.data, 0),
+        rva(layout.text, layout.text_off),
+        rva(layout.xdata, layout.xdata_off),
+        image_base,
+        helper.rva,
+    )?;
+    for (id, offset, bytes) in [
+        (layout.data, 0, &output.data),
+        (layout.text, layout.text_off, &output.text),
+        (layout.pdata, layout.pdata_off, &output.pdata),
+        (layout.xdata, layout.xdata_off, &output.xdata),
+    ] {
+        let range = output_range(
+            file.len(),
+            prepared.outsecs[id.index()].file_off + offset,
+            bytes.len(),
+            "delayed imports",
+        )?;
+        file[range].copy_from_slice(bytes);
+    }
+    Ok(output.base_relocations)
 }
 
 #[cfg(test)]

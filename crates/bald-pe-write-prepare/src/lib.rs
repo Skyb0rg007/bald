@@ -16,10 +16,11 @@ use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_write_sections::{SectionPlan, plan as plan_sections};
+use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_security_timed as plan_sections};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
+    pub comdats: Vec<Vec<Option<bald_pe_write_plan::Comdat<'a>>>>,
     pub file_align: u64,
     pub sect_align: u64,
     pub arm64: bool,
@@ -40,6 +41,8 @@ pub struct Prepared<'a> {
     pub forced_imports: FxHashSet<&'a [u8]>,
     pub thunk_syms: Vec<String>,
     pub idata_plan: import::Idata,
+    pub delay_plan: import::delay::Plan,
+    pub delay_layout: Option<DelayLayout>,
     pub idata_section: Option<IdataSection>,
     pub export_requests: Vec<AssignedExport>,
     pub edata_plan: Option<export::Edata>,
@@ -53,6 +56,11 @@ pub struct Prepared<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub incremental: bool,
+    pub gc_entry: Option<&'a str>,
+    pub icf: bool,
+    pub guard_cf: bool,
+    pub delay_load: &'a [String],
     pub validation: ValidationOptions,
     pub exports: ExportOptions<'a>,
     pub synthetics: SyntheticOptions<'a>,
@@ -67,9 +75,23 @@ pub struct ExportOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct SyntheticOptions<'a> {
+    pub cet_compat: bool,
+    pub guard_cf: bool,
+    pub timestamp: u32,
     pub machine: u16,
     pub section_alignment: u32,
     pub pdb_path: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub struct DelayLayout {
+    pub data: OutputSectionId,
+    pub text: OutputSectionId,
+    pub text_off: u64,
+    pub pdata: OutputSectionId,
+    pub pdata_off: u64,
+    pub xdata: OutputSectionId,
+    pub xdata_off: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -91,18 +113,46 @@ pub fn prepare<'a>(
     source_imports: &[ShortImport],
     opts: PrepareOptions<'_>,
 ) -> Result<Prepared<'a>> {
-    let (file_align, sect_align, arm64, thunk_size) =
+    prepare_timed(objects, source_imports, opts, &mut |_| {})
+}
+
+pub fn prepare_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    source_imports: &[ShortImport],
+    opts: PrepareOptions<'_>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<Prepared<'a>> {
+    let (file_align, sect_align, arm64, mut thunk_size) =
         validate_options(objects, source_imports, opts.validation)?;
-    let mut sections = plan_sections(objects)?;
+    if opts.guard_cf {
+        thunk_size = 16;
+    }
+    let mut sections = plan_sections(
+        objects,
+        opts.gc_entry.map(|entry| GcOptions {
+            entry,
+            exports: opts.exports.requests,
+            export_all: opts.exports.all_symbols,
+            imports: source_imports,
+        }),
+        opts.icf,
+        opts.guard_cf,
+        opts.incremental,
+        phase,
+    )?;
+    phase("pe-section-layout");
     let symbols = symbols::plan(objects, &mut sections)?;
+    phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
         source_imports,
+        opts.delay_load,
         &mut sections,
         &symbols.defined,
         &symbols.alternate_by_source,
         &symbols.coff_weak_by_source,
     )?;
+    phase("pe-import-plan");
     let exports = exports::plan(objects, &sections.placements, opts.exports)?;
     let synthetics = synthetics::plan(
         objects,
@@ -114,6 +164,7 @@ pub fn prepare<'a>(
     )?;
 
     let SectionPlan {
+        comdats,
         outsecs,
         out_index,
         placements,
@@ -135,6 +186,7 @@ pub fn prepare<'a>(
         forced_imports,
         thunk_syms,
         idata: idata_plan,
+        delay: delay_plan,
         mixed_out: _,
     } = imports;
     let exports::ExportPlan {
@@ -144,6 +196,7 @@ pub fn prepare<'a>(
     let synthetics::SyntheticPlan {
         thunk_base,
         text_idx,
+        delay_layout,
         idata_section,
         edata_idx,
         debug_plan,
@@ -152,6 +205,7 @@ pub fn prepare<'a>(
     } = synthetics;
 
     Ok(Prepared {
+        comdats,
         file_align,
         sect_align,
         arm64,
@@ -172,6 +226,8 @@ pub fn prepare<'a>(
         forced_imports,
         thunk_syms,
         idata_plan,
+        delay_plan,
+        delay_layout,
         idata_section,
         export_requests,
         edata_plan,

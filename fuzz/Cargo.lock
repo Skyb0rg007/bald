@@ -199,6 +199,8 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "memchr",
+ "rustc-hash",
 ]
 
 [[package]]

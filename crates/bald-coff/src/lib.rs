@@ -8,6 +8,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{FixedRecord, FixedRecordTable};
+pub use bald_coff_archive::is_bigobj;
 use bald_error::{ErrorKind, ResultExt as _};
 use bytemuck::{Pod, Zeroable};
 
@@ -17,6 +18,7 @@ bald_id::define_u32_id! {
 }
 
 // --- Machine types ---------------------------------------------------------
+pub const IMAGE_FILE_MACHINE_UNKNOWN: u16 = 0;
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
@@ -51,10 +53,10 @@ pub const IMAGE_SYM_CLASS_FUNCTION: u8 = 101;
 pub const IMAGE_SYM_CLASS_FILE: u8 = 103;
 pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
 
-// --- Special section numbers (stored as i16) ------------------------------
-pub const IMAGE_SYM_UNDEFINED: i16 = 0;
-pub const IMAGE_SYM_ABSOLUTE: i16 = -1;
-pub const IMAGE_SYM_DEBUG: i16 = -2;
+// --- Special section numbers (normalized to i32 for bigobj) ---------------
+pub const IMAGE_SYM_UNDEFINED: i32 = 0;
+pub const IMAGE_SYM_ABSOLUTE: i32 = -1;
+pub const IMAGE_SYM_DEBUG: i32 = -2;
 
 // --- COMDAT selection (in the aux section-definition record) ---------------
 pub const IMAGE_COMDAT_SELECT_NODUPLICATES: u8 = 1;
@@ -109,6 +111,31 @@ pub struct FileHeader {
     pub number_of_symbols: u32,
     pub size_of_optional_header: u16,
     pub characteristics: u16,
+}
+
+/// Normalized object header, retaining bigobj's 32-bit section count.
+pub struct ObjectHeader {
+    pub machine: u16,
+    pub number_of_sections: u32,
+    pub time_date_stamp: u32,
+    pub pointer_to_symbol_table: u32,
+    pub number_of_symbols: u32,
+    pub size_of_optional_header: u16,
+    pub characteristics: u16,
+}
+
+impl From<FileHeader> for ObjectHeader {
+    fn from(h: FileHeader) -> Self {
+        Self {
+            machine: h.machine,
+            number_of_sections: h.number_of_sections.into(),
+            time_date_stamp: h.time_date_stamp,
+            pointer_to_symbol_table: h.pointer_to_symbol_table,
+            number_of_symbols: h.number_of_symbols,
+            size_of_optional_header: h.size_of_optional_header,
+            characteristics: h.characteristics,
+        }
+    }
 }
 
 /// Section header — 40 bytes, naturally sized.
@@ -232,8 +259,12 @@ impl SymbolRecord<'_> {
             name_raw: [
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ],
+            name_len: 0,
             value: self.0.u32_le::<8>(),
-            section_number: self.0.i16_le::<12>(),
+            section_number: match self.0.u16_le::<12>() {
+                section @ 0..=0xfeff => i32::from(section),
+                section => i32::from(section as i16),
+            },
             sym_type: self.0.u16_le::<14>(),
             storage_class: self.0.u8::<16>(),
             aux_count: self.0.u8::<17>(),
@@ -241,14 +272,15 @@ impl SymbolRecord<'_> {
     }
 }
 
-/// One COFF symbol-table entry, decoded from its 18 packed bytes. Aux records
-/// that follow are exposed as raw byte slices via `Symbol::aux`.
+/// One COFF symbol-table entry, decoded from 18-byte COFF or 20-byte bigobj
+/// records. Auxiliary records remain borrowed via `CoffObject::first_aux_record`.
 #[derive(Clone, Copy, Debug)]
 pub struct Symbol {
     /// Either an inline 8-byte name (`Inline`) or a string-table offset.
     pub name_raw: [u8; 8],
+    name_len: u32,
     pub value: u32,
-    pub section_number: i16,
+    pub section_number: i32,
     pub sym_type: u16,
     pub storage_class: u8,
     pub aux_count: u8,
@@ -258,6 +290,7 @@ impl Symbol {
     fn placeholder() -> Symbol {
         Symbol {
             name_raw: [0; 8],
+            name_len: 0,
             value: 0,
             section_number: 0,
             sym_type: 0,
@@ -297,12 +330,13 @@ impl Symbol {
 pub struct CoffObject<'a> {
     pub name: String,
     pub data: &'a [u8],
-    pub header: FileHeader,
+    pub header: ObjectHeader,
     pub sections: Vec<SectionHeader>,
     pub symbols: Vec<Symbol>,
     // Retain the validated raw table so rarely used auxiliary records remain
     // zero-copy and need no per-symbol storage.
-    symbol_records: FixedRecordTable<'a, SYMBOL_SIZE>,
+    symbol_records: &'a [u8],
+    symbol_size: usize,
     defined_external_count: usize,
     string_table_off: usize,
     section_names: Vec<SectionName>,
@@ -332,11 +366,36 @@ impl<'a> CoffObject<'a> {
         // slice is aligned for the type, and this one need not be — a COFF
         // object inside an archive starts at whatever offset the member header
         // left it at, not a 4-byte boundary.
-        let header: FileHeader = bald_binary_read::pod(data, 0)
-            .with_context(|| format!("{name}: too small for a COFF header"))?;
+        let bigobj = bald_coff_archive::is_bigobj(data);
+        let (header, sec_off, symbol_size) = if bigobj {
+            let h = FixedRecord::<56>::at(data, 0).context("truncated bigobj header")?;
+            if h.u16_le::<4>() != 2 {
+                bail!("{name}: unsupported bigobj version {}", h.u16_le::<4>());
+            }
+            (
+                ObjectHeader {
+                    machine: h.u16_le::<6>(),
+                    number_of_sections: h.u32_le::<44>(),
+                    time_date_stamp: h.u32_le::<8>(),
+                    pointer_to_symbol_table: h.u32_le::<48>(),
+                    number_of_symbols: h.u32_le::<52>(),
+                    size_of_optional_header: 0,
+                    characteristics: 0,
+                },
+                56,
+                20,
+            )
+        } else {
+            let h: FileHeader = bald_binary_read::pod(data, 0)
+                .with_context(|| format!("{name}: too small for a COFF header"))?;
+            let off = 20usize
+                .checked_add(h.size_of_optional_header as usize)
+                .context("COFF section-header offset overflow")?;
+            (ObjectHeader::from(h), off, SYMBOL_SIZE)
+        };
         if !matches!(
             header.machine,
-            IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+            IMAGE_FILE_MACHINE_UNKNOWN | IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
         ) {
             return Err(bald_error::unsupported(format!(
                 "{name}: unsupported COFF machine {:#06x}",
@@ -345,9 +404,6 @@ impl<'a> CoffObject<'a> {
         }
         // Section headers follow the (optional-header-less for objects) file
         // header immediately.
-        let sec_off = 20usize
-            .checked_add(header.size_of_optional_header as usize)
-            .context("COFF section-header offset overflow")?;
         let nsec = header.number_of_sections as usize;
         let Some(section_headers_end) =
             bald_binary_read::array_end(data, sec_off, nsec, std::mem::size_of::<SectionHeader>())
@@ -437,19 +493,22 @@ impl<'a> CoffObject<'a> {
         if nsym != 0 && (symtab == 0 || symtab < section_headers_end) {
             bail!("{name}: invalid COFF symbol-table offset {symtab:#x}");
         }
-        let Some(symbol_records) = FixedRecordTable::<SYMBOL_SIZE>::new(data, symtab, nsym) else {
+        let Some(symbol_end) = bald_binary_read::array_end(data, symtab, nsym, symbol_size) else {
             bail!(
                 "{name}: symbol table is out of bounds in the {:#x}-byte object",
                 data.len()
             );
         };
-        let string_table_off = symtab + symbol_records.bytes().len();
+        let symbol_records = &data[symtab..symbol_end];
+        let string_table_off = symbol_end;
         let has_long_section_name = sections.iter().any(|section| section.name[0] == b'/');
         let string_table_end = if nsym != 0 || symtab != 0 || has_long_section_name {
             let size = bald_binary_read::read_u32_le(data, string_table_off)
                 .with_context(|| format!("{name}: missing COFF string-table header"))?
                 as usize;
-            if size < 4 {
+            // cvtres emits zero for an empty string table. Long-name offsets
+            // are still validated against the resulting empty range below.
+            if size != 0 && size < 4 {
                 bail!("{name}: invalid COFF string-table size {size}");
             }
             let Some(end) = bald_binary_read::range_end(data, string_table_off, size) else {
@@ -473,10 +532,27 @@ impl<'a> CoffObject<'a> {
         let mut defined_external_count = 0usize;
         let mut i = 0;
         while i < nsym {
-            let record = symbol_records
-                .get(i)
-                .with_context(|| format!("{name}: truncated symbol {i}"))?;
-            let sym = SymbolRecord(record).decode();
+            let mut sym = if bigobj {
+                let r = FixedRecord::<20>::at(symbol_records, i * symbol_size)
+                    .context("truncated bigobj symbol")?;
+                let mut name_raw = [0; 8];
+                name_raw.copy_from_slice(&r.bytes()[..8]);
+                Symbol {
+                    name_raw,
+                    name_len: 0,
+                    value: r.u32_le::<8>(),
+                    section_number: r.u32_le::<12>() as i32,
+                    sym_type: r.u16_le::<16>(),
+                    storage_class: r.u8::<18>(),
+                    aux_count: r.u8::<19>(),
+                }
+            } else {
+                SymbolRecord(
+                    FixedRecord::<SYMBOL_SIZE>::at(symbol_records, i * symbol_size)
+                        .context("truncated COFF symbol")?,
+                )
+                .decode()
+            };
             let naux = sym.aux_count as usize;
             let next = i
                 .checked_add(1 + naux)
@@ -497,6 +573,13 @@ impl<'a> CoffObject<'a> {
                     "symbol",
                     i,
                 )?;
+                sym.name_len = u32::try_from(
+                    memchr::memchr(0, &data[string_table_off + offset..string_table_end])
+                        .expect("validated string terminator"),
+                )
+                .context("COFF symbol name exceeds u32")?;
+            } else {
+                sym.name_len = sym.name_raw.iter().position(|&byte| byte == 0).unwrap_or(8) as u32;
             }
             if sym.storage_class == IMAGE_SYM_CLASS_EXTERNAL && sym.section_number > 0 {
                 defined_external_count += 1;
@@ -566,6 +649,7 @@ impl<'a> CoffObject<'a> {
             sections,
             symbols,
             symbol_records,
+            symbol_size,
             defined_external_count,
             string_table_off,
             section_names,
@@ -581,11 +665,23 @@ impl<'a> CoffObject<'a> {
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
         if let Some(off) = sym.long_name_offset() {
-            self.string_at(self.string_table_off + off)
+            &self.data
+                [self.string_table_off + off..self.string_table_off + off + sym.name_len as usize]
         } else {
-            let end = raw.iter().position(|&c| c == 0).unwrap_or(8);
-            &raw[..end]
+            &raw[..sym.name_len as usize]
         }
+    }
+
+    /// Borrow a validated symbol name directly from the input bytes. Unlike
+    /// `symbol_name`, inline names also survive the decoded object's lifetime.
+    pub fn symbol_name_at(&self, index: SymbolId) -> &'a [u8] {
+        let sym = &self.symbols[index.index()];
+        let at = if let Some(off) = sym.long_name_offset() {
+            self.string_table_off + off
+        } else {
+            self.header.pointer_to_symbol_table as usize + index.index() * self.symbol_size
+        };
+        &self.data[at..at + sym.name_len as usize]
     }
 
     /// Symbol-table identity named by a weak external's auxiliary record.
@@ -604,14 +700,14 @@ impl<'a> CoffObject<'a> {
     }
 
     /// Borrow the first auxiliary record following a decoded primary symbol.
-    pub fn first_aux_record(&self, index: usize) -> Option<&[u8; SYMBOL_SIZE]> {
+    pub fn first_aux_record(&self, index: usize) -> Option<&[u8]> {
         let symbol = self.symbols.get(index)?;
         if symbol.aux_count == 0 {
             return None;
         }
+        let start = index.checked_add(1)?.checked_mul(self.symbol_size)?;
         self.symbol_records
-            .get(index.checked_add(1)?)
-            .map(|record| record.bytes())
+            .get(start..start.checked_add(self.symbol_size)?)
     }
 
     /// Number of primary external symbols defined in an input section.
@@ -624,7 +720,7 @@ impl<'a> CoffObject<'a> {
         if sh.name[0] == b'/' {
             // "/<decimal offset>" into the string table (long section names).
             let s = &sh.name[1..];
-            let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+            let end = memchr::memchr(0, s).unwrap_or(s.len());
             if let Ok(txt) = std::str::from_utf8(&s[..end])
                 && let Ok(off) = txt.parse::<usize>()
             {
@@ -654,7 +750,7 @@ impl<'a> CoffObject<'a> {
 
     fn string_at(&self, off: usize) -> &'a [u8] {
         let s = &self.data[off.min(self.data.len())..];
-        let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+        let end = memchr::memchr(0, s).unwrap_or(s.len());
         &s[..end]
     }
 
@@ -691,6 +787,10 @@ impl<'a> CoffObject<'a> {
 
 fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
     section.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0
+        || matches!(
+            name,
+            b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y"
+        )
         || name == b".llvm_addrsig"
         || name.starts_with(b".debug")
         || name == b".drectve"
@@ -759,7 +859,9 @@ fn append_directives<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
 /// Identical repetitions are harmless (common headers emit them in many
 /// translation units), while two different fallbacks for one name are a link
 /// error regardless of whether that name is ultimately referenced.
-pub fn alternate_names<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {
+pub fn alternate_names<'a>(
+    objects: impl IntoIterator<Item = &'a CoffObject<'a>>,
+) -> Result<Vec<(&'a [u8], &'a [u8])>> {
     let mut mappings = Vec::new();
     let mut by_source: std::collections::HashMap<&[u8], &[u8]> = std::collections::HashMap::new();
     for object in objects {
@@ -867,14 +969,25 @@ fn validate_string_offset(
     Ok(())
 }
 
+/// Windows resource streams start with a null resource header. Build systems
+/// such as SCons can give these files an .obj extension; inspect their bytes.
+pub fn is_resource(data: &[u8]) -> bool {
+    data.starts_with(&[0, 0, 0, 0, 32, 0, 0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0])
+}
+
 /// A quick magic check: COFF objects begin with a known machine word. (Import
 /// libraries and archives are detected separately, before this.)
 pub fn is_coff(data: &[u8]) -> bool {
-    data.len() >= 20
-        && matches!(
-            bald_binary_read::read_u16_le(data, 0),
-            Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64)
-        )
+    bald_coff_archive::is_bigobj(data)
+        || !is_resource(data)
+            && data.len() >= 20
+            && (matches!(
+                bald_binary_read::read_u16_le(data, 0),
+                Some(IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64)
+            ) || (bald_binary_read::read_u16_le(data, 0) == Some(IMAGE_FILE_MACHINE_UNKNOWN)
+                && bald_binary_read::read_u16_le(data, 2).is_some_and(|n| n != 0xffff)
+                && bald_binary_read::read_u16_le(data, 16) == Some(0)
+                && bald_binary_read::read_u32_le(data, 8).is_some_and(|offset| offset >= 20)))
 }
 
 #[cfg(test)]
@@ -930,6 +1043,62 @@ mod tests {
     }
 
     #[test]
+    fn bigobj_keeps_wide_sections_auxiliary_records_and_borrowed_names() {
+        let nsec = 70000;
+        let symtab = 56 + nsec * 40;
+        let long = b"long-bigobj-symbol\0";
+        let mut bytes = vec![0; symtab + 5 * 20 + 4 + long.len()];
+        put16(&mut bytes, 2, 0xffff);
+        put16(&mut bytes, 4, 2);
+        put16(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
+        bytes[12..28].copy_from_slice(&[
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
+            0xdc, 0xb8,
+        ]);
+        put32(&mut bytes, 44, nsec as u32);
+        put32(&mut bytes, 48, symtab as u32);
+        put32(&mut bytes, 52, 5);
+        bytes[symtab..symtab + 5].copy_from_slice(b".text");
+        put32(&mut bytes, symtab + 12, nsec as u32);
+        bytes[symtab + 18] = IMAGE_SYM_CLASS_STATIC;
+        bytes[symtab + 19] = 1;
+        bytes[symtab + 20 + 14] = IMAGE_COMDAT_SELECT_ANY;
+        put32(&mut bytes, symtab + 40 + 4, 4);
+        put32(&mut bytes, symtab + 40 + 12, nsec as u32);
+        bytes[symtab + 40 + 18] = IMAGE_SYM_CLASS_EXTERNAL;
+        bytes[symtab + 60..symtab + 64].copy_from_slice(b"weak");
+        bytes[symtab + 60 + 18] = IMAGE_SYM_CLASS_WEAK_EXTERNAL;
+        bytes[symtab + 60 + 19] = 1;
+        put32(&mut bytes, symtab + 80, 2);
+        put32(&mut bytes, symtab + 100, (4 + long.len()) as u32);
+        bytes[symtab + 104..].copy_from_slice(long);
+        assert!(is_coff(&bytes));
+        let object = CoffObject::parse("big", &bytes).unwrap();
+        assert_eq!(object.header.number_of_sections, 70000);
+        assert_eq!(object.symbols[2].section_number, 70000);
+        assert_eq!(object.first_aux_record(0).unwrap().len(), 20);
+        assert_eq!(
+            object.weak_fallback_index(SymbolId::from_u32(3)),
+            Some(SymbolId::from_u32(2))
+        );
+        assert_eq!(
+            object.symbol_name_at(SymbolId::from_u32(2)),
+            &long[..long.len() - 1]
+        );
+        assert_eq!(object.symbol_name_at(SymbolId::from_u32(3)), b"weak");
+        let archive = archive_member("big.obj/", &bytes, bytes.len());
+        assert!(matches!(
+            Archive::parse(&archive).unwrap().members[0].1,
+            bald_coff_archive::Member::Coff(_)
+        ));
+        for end in [28, 55, symtab, symtab + 99] {
+            assert!(CoffObject::parse("truncated", &bytes[..end]).is_err());
+        }
+        put16(&mut bytes, 4, 3);
+        assert!(CoffObject::parse("version", &bytes).is_err());
+    }
+
+    #[test]
     fn rejects_truncated_relocation_table() {
         let mut bytes = object(60, 1, 0, 0);
         put32(&mut bytes, 20 + 24, 60);
@@ -964,6 +1133,45 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(error.contains("auxiliary records"), "{error}");
+    }
+
+    #[test]
+    fn accepts_cvtres_empty_string_table_but_rejects_names_in_it() {
+        let mut bytes = object(42, 0, 20, 1);
+        bytes[20] = b'x';
+        CoffObject::parse("resource.obj", &bytes).unwrap();
+        bytes[20] = 0;
+        put32(&mut bytes, 24, 4);
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("string-table offset"), "{error}");
+    }
+
+    #[test]
+    fn symbol_names_borrow_input_bytes_after_decoded_object_is_dropped() {
+        let long = b"a_long_external_symbol_name\0";
+        let mut bytes = object(20 + 3 * SYMBOL_SIZE + 4 + long.len(), 0, 20, 3);
+        bytes[20..28].copy_from_slice(b"inline\0\0");
+        bytes[20 + SYMBOL_SIZE..28 + SYMBOL_SIZE].copy_from_slice(b"eightchr");
+        put32(&mut bytes, 20 + 2 * SYMBOL_SIZE + 4, 4);
+        put32(&mut bytes, 20 + 3 * SYMBOL_SIZE, (4 + long.len()) as u32);
+        bytes[24 + 3 * SYMBOL_SIZE..].copy_from_slice(long);
+        let names = {
+            let object = CoffObject::parse("names.obj", &bytes).unwrap();
+            (0..3)
+                .map(|i| {
+                    let name = object.symbol_name_at(SymbolId::from_usize_unchecked(i));
+                    assert_eq!(name, object.symbol_name(&object.symbols[i]));
+                    name
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names,
+            [b"inline".as_slice(), b"eightchr", &long[..long.len() - 1]]
+        );
     }
 
     #[test]

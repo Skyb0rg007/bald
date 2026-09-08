@@ -178,6 +178,22 @@ volume; outputs are still recreated on every timed link. A busy host fails the
 run unless `-AllowBusyHost` is explicitly supplied for a non-decisional
 diagnostic.
 
+These are synthetic iteration workloads, not RAD's application benchmarks.
+GC and ICF are explicitly disabled on every arm: reference linkers otherwise
+discard the synthetic padding by default while Bald retains it. These settings
+do not represent optimized application links.
+With `-DebugInfo`, the synthetic cross-linker timing ratios remain **diagnostic
+only**: running the resulting executable does not validate PDB fidelity. Bald
+now merges TPI/IPI types, but full-debug performance claims use the application
+suite's source, type, variable, and stack checks. Synthetic reports include the
+final image/PDB sizes.
+
+For the application targets and reproduction protocol, see
+[Windows performance work](windows-perf.md). `--stats` and `--time-trace`
+now separate PE input preparation, loading, parsing/archive extraction, linking,
+output writing, and cleanup. These phase timings do not include all process
+startup/exit overhead; use the harness's external wall time for comparisons.
+
 `-RadLargePages` is deliberately separate. RAD recommends large pages only in
 a disposable VM because repeated use can fragment Windows memory and require a
 reboot; headline comparisons leave them disabled for every arm. To test that

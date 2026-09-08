@@ -1,5 +1,10 @@
 //! Input-section placement and traditional import contribution planning.
 
+mod gc;
+mod icf;
+mod merge;
+pub use gc::GcOptions;
+
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::{
@@ -59,8 +64,45 @@ fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
 fn radix_pass(
     source: &[Contribution],
     destination: &mut [Contribution],
-    byte: impl Fn(&Contribution) -> u8,
+    byte: impl Fn(&Contribution) -> u8 + Sync,
 ) {
+    if source.len() >= LARGE_SORT_MIN_CONTRIBUTIONS && rayon::current_num_threads() > 1 {
+        const CHUNK: usize = 16384;
+        let counts: Vec<_> = source
+            .par_chunks(CHUNK)
+            .map(|chunk| {
+                let mut counts = [0usize; 256];
+                for value in chunk {
+                    counts[usize::from(byte(value))] += 1;
+                }
+                counts
+            })
+            .collect();
+        let mut positions = vec![[0usize; 256]; counts.len()];
+        let mut offset = 0;
+        for bucket in 0..256 {
+            for (position, count) in positions.iter_mut().zip(&counts) {
+                position[bucket] = offset;
+                offset += count[bucket];
+            }
+        }
+        let writer = bald_parallel_write::SharedMut::new(destination);
+        source
+            .par_chunks(CHUNK)
+            .zip(positions)
+            .for_each(|(chunk, mut positions)| {
+                for &value in chunk {
+                    let bucket = usize::from(byte(&value));
+                    // SAFETY: ordered bucket/chunk prefix sums assign each input
+                    // a unique output slot, preserving input order within a key.
+                    unsafe {
+                        writer.write(positions[bucket], value);
+                    }
+                    positions[bucket] += 1;
+                }
+            });
+        return;
+    }
     let mut positions = [0usize; 256];
     for contribution in source {
         let bucket = byte(contribution);
@@ -80,6 +122,7 @@ fn radix_pass(
 }
 
 pub struct SectionPlan<'a> {
+    pub comdats: Vec<Vec<Option<bald_pe_write_plan::Comdat<'a>>>>,
     pub outsecs: Vec<OutSec>,
     pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
@@ -87,6 +130,41 @@ pub struct SectionPlan<'a> {
 }
 
 pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
+    plan_with_gc(objects, None)
+}
+
+pub fn plan_with_gc<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+) -> Result<SectionPlan<'a>> {
+    plan_with_optimizations(objects, gc, false)
+}
+
+pub fn plan_with_optimizations<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+    icf: bool,
+) -> Result<SectionPlan<'a>> {
+    plan_with_security(objects, gc, icf, false)
+}
+
+pub fn plan_with_security<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+    icf: bool,
+    guard_cf: bool,
+) -> Result<SectionPlan<'a>> {
+    plan_with_security_timed(objects, gc, icf, guard_cf, false, &mut |_| {})
+}
+
+pub fn plan_with_security_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    gc: Option<GcOptions<'_>>,
+    icf: bool,
+    guard_cf: bool,
+    incremental: bool,
+    phase: &mut dyn FnMut(&str),
+) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
     // contribution's offset so symbol RVAs and relocation sites can be found.
     let mut outsecs: Vec<OutSec> = Vec::new();
@@ -104,61 +182,147 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         } else {
             objects.iter().map(comdat_info).collect::<Result<_>>()?
         };
-    let comdat_kept = select_comdats(objects, &comdat_info)?;
-    let mut contributions = Vec::new(); // (input section, output section)
-
-    for (oi, o) in objects.iter().enumerate() {
-        let mut pl = vec![Placement::default(); o.sections.len()];
-        for (si, sh) in o.sections.iter().enumerate() {
-            if is_droppable(o, si) || !comdat_kept[oi][si] {
-                pl[si].dropped = true;
-                continue;
-            }
-            // Every COMDAT/`.text$xx` section canonicalizes to one of a handful
-            // of output sections, so this is almost always a lookup. Borrow the
-            // canonical name to probe the map; only allocate an owned key on the
-            // first occurrence of each output section.
-            let cn = canonical(o.section_name_at(si));
-            let idx = match out_index.get(cn) {
-                Some(&idx) => idx,
-                None => {
-                    outsecs.push(OutSec {
-                        name: cn.to_vec(),
-                        chars: sh.characteristics & 0xFF00_0000, // memory perms only
-                        align: 1,
-                        size: 0,
-                        rva: 0,
-                        file_off: 0,
-                        has_raw: false,
-                    });
-                    let output = OutputSectionId::from_usize_unchecked(outsecs.len() - 1);
-                    out_index.insert(cn, output);
-                    output
+    phase("pe-comdat-info");
+    let mut comdat_kept = select_comdats(objects, &comdat_info)?;
+    phase("pe-comdat-select");
+    let definitions = if let Some(options) = gc {
+        Some(gc::retain_reachable(
+            objects,
+            &comdat_info,
+            &mut comdat_kept,
+            options,
+            phase,
+        )?)
+    } else {
+        None
+    };
+    phase("pe-gc");
+    let folds = if icf {
+        icf::fold(objects, &comdat_info, &comdat_kept, definitions, phase)
+    } else {
+        drop(definitions);
+        FxHashMap::default()
+    };
+    phase("pe-icf");
+    // Classify contributions locally. Only the handful of output-section
+    // names per object need an ordered merge; the full section walk and
+    // placement initialization remain on independent workers.
+    let discovered: Vec<_> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, o)| {
+            let mut outsecs: Vec<OutSec> = Vec::new();
+            let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
+            let mut names = Vec::new();
+            let mut contributions = Vec::new();
+            let mut pl = vec![Placement::default(); o.sections.len()];
+            for (si, sh) in o.sections.iter().enumerate() {
+                if is_droppable(o, si) || !comdat_kept[oi][si] {
+                    pl[si].dropped = true;
+                    continue;
                 }
-            };
-            let os = &mut outsecs[idx.index()];
-            os.chars |= sh.characteristics & 0xFF00_0000;
-            // Content flags: code / initialized / uninitialized.
-            os.chars |= sh.characteristics
-                & (IMAGE_SCN_CNT_CODE
-                    | IMAGE_SCN_CNT_INITIALIZED_DATA
-                    | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
-            let a = align_of_characteristics(sh.characteristics).max(1);
-            os.align = os.align.max(a);
-            pl[si] = Placement {
-                out: idx,
-                off: 0,
-                dropped: false,
-            };
-            contributions.push((
-                InputSectionRef::from_indices_unchecked(oi, si),
-                idx,
-                u64::from_be_bytes(sh.name),
-            ));
+                // Every COMDAT/`.text$xx` section canonicalizes to one of a handful
+                // of output sections, so this is almost always a lookup. Borrow the
+                // canonical name to probe the map; only allocate an owned key on the
+                // first occurrence of each output section.
+                let cn = canonical(o.section_name_at(si));
+                let idx = match out_index.get(cn) {
+                    Some(&idx) => idx,
+                    None => {
+                        outsecs.push(OutSec {
+                            name: cn.to_vec(),
+                            chars: sh.characteristics & 0xFF00_0000, // memory perms only
+                            align: 1,
+                            size: 0,
+                            rva: 0,
+                            file_off: 0,
+                            has_raw: false,
+                        });
+                        let output = OutputSectionId::from_usize_unchecked(outsecs.len() - 1);
+                        out_index.insert(cn, output);
+                        names.push(cn);
+                        output
+                    }
+                };
+                let os = &mut outsecs[idx.index()];
+                os.chars |= sh.characteristics & 0xFF00_0000;
+                // Content flags: code / initialized / uninitialized.
+                os.chars |= sh.characteristics
+                    & (IMAGE_SCN_CNT_CODE
+                        | IMAGE_SCN_CNT_INITIALIZED_DATA
+                        | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
+                let a = align_of_characteristics(sh.characteristics).max(
+                    if guard_cf && sh.characteristics & bald_coff::IMAGE_SCN_MEM_EXECUTE != 0 {
+                        16
+                    } else {
+                        1
+                    },
+                );
+                os.align = os.align.max(a);
+                pl[si] = Placement {
+                    out: idx,
+                    off: 0,
+                    dropped: false,
+                    folded: false,
+                };
+                if folds.contains_key(&InputSectionRef::from_indices_unchecked(oi, si)) {
+                    continue;
+                }
+                contributions.push((
+                    InputSectionRef::from_indices_unchecked(oi, si),
+                    idx,
+                    u64::from_be_bytes(sh.name),
+                ));
+            }
+            (outsecs, names, pl, contributions)
+        })
+        .collect();
+    let mut remaps = Vec::with_capacity(discovered.len());
+    for (sections, names, _, _) in &discovered {
+        let mut remap = Vec::with_capacity(names.len());
+        for (section, &name) in sections.iter().zip(names) {
+            let index = *out_index.entry(name).or_insert_with(|| {
+                let index = OutputSectionId::from_usize_unchecked(outsecs.len());
+                outsecs.push(OutSec {
+                    name: name.to_vec(),
+                    chars: 0,
+                    align: 1,
+                    size: 0,
+                    rva: 0,
+                    file_off: 0,
+                    has_raw: false,
+                });
+                index
+            });
+            let output = &mut outsecs[index.index()];
+            output.chars |= section.chars;
+            output.align = output.align.max(section.align);
+            remap.push(index);
         }
+        remaps.push(remap);
+    }
+    let remapped: Vec<_> = discovered
+        .into_par_iter()
+        .zip(remaps)
+        .map(|((_, _, mut pl, mut contributions), remap)| {
+            for placement in &mut pl {
+                if !placement.dropped {
+                    placement.out = remap[placement.out.index()];
+                }
+            }
+            for (_, out, _) in &mut contributions {
+                *out = remap[out.index()];
+            }
+            (pl, contributions)
+        })
+        .collect();
+    let mut contributions = Vec::with_capacity(remapped.iter().map(|(_, c)| c.len()).sum());
+    for (pl, local) in remapped {
         placements.push(pl);
+        contributions.extend(local);
     }
 
+    phase("pe-section-discovery");
     // Traditional GNU import libraries use zero-length `.idata$4`/`$5`
     // sections in a DLL's header object as position markers, import entries in
     // the symbol members, and zero terminators in a tail object. Lazy archive
@@ -202,6 +366,9 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         }
     }
     for (oi, object) in objects.iter().enumerate() {
+        if import_heads.is_empty() {
+            break;
+        }
         if import_group[oi].is_some() {
             continue;
         }
@@ -235,6 +402,7 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         }
     }
 
+    phase("pe-section-import-groups");
     // A `$` suffix controls contribution order even when the objects arrived
     // in the opposite command-line order. Use a stable sort so every block of
     // identical full section names remains contiguous while retaining input
@@ -288,12 +456,19 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     } else {
         contributions.sort_by(compare);
     }
+    phase("pe-section-sort");
     for (input, out, _) in contributions {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
-        let align = align_of_characteristics(sh.characteristics).max(1);
+        let align = align_of_characteristics(sh.characteristics).max(
+            if guard_cf && sh.characteristics & bald_coff::IMAGE_SCN_MEM_EXECUTE != 0 {
+                16
+            } else {
+                1
+            },
+        );
         let off = align_up(os.size, align);
         let size = if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             sh.size_of_raw_data.max(sh.virtual_size) as u64
@@ -303,8 +478,20 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
         if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && size > 0 {
             os.has_raw = true;
         }
-        os.size = off + size;
+        let reserved = if incremental {
+            bald_pe_write_plan::incremental_slot(&objects[object], section)
+        } else {
+            size
+        };
+        os.size = off + reserved;
         placements[object][section].off = off;
+    }
+
+    for (input, representative) in folds {
+        let mut placement =
+            placements[representative.object().index()][representative.section().index()];
+        placement.folded = true;
+        placements[input.object().index()][input.section().index()] = placement;
     }
 
     // GNU/MinGW import libraries encode the import directory as ordinary
@@ -414,12 +601,15 @@ pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
     } else {
         None
     };
-    Ok(SectionPlan {
+    let mut plan = SectionPlan {
+        comdats: comdat_info,
         outsecs,
         out_index,
         placements,
         traditional_import,
-    })
+    };
+    merge::apply(objects, &mut plan)?;
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -440,7 +630,7 @@ mod tests {
         ];
         let outputs = [0, 1, 255, 256, 65_535];
         let mut actual = Vec::new();
-        for original in (0..3).rev() {
+        for original in (0..1000).rev() {
             for &key in keys.iter().rev() {
                 for &output in outputs.iter().rev() {
                     actual.push((
@@ -454,8 +644,14 @@ mod tests {
         let mut expected = actual.clone();
         expected.sort_by_key(|&(_, output, key)| (output, key));
 
-        stable_radix_sort(&mut actual);
-
-        assert_eq!(actual, expected);
+        for threads in [1, 4] {
+            let mut sorted = actual.clone();
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| stable_radix_sort(&mut sorted));
+            assert_eq!(sorted, expected);
+        }
     }
 }

@@ -1,9 +1,12 @@
 //! PE link orchestration and image construction.
 
 mod image;
+pub mod incremental;
 mod layout;
 mod metadata;
 mod relocations;
+mod section_attributes;
+mod security;
 mod symbols;
 
 use anyhow::{Result, bail};
@@ -13,14 +16,14 @@ use bald_pe_write_headers::{
     CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, write_headers,
 };
 use bald_pe_write_plan::{LinkOutput, PeOptions};
-use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare};
+use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare_timed};
 
 pub fn link<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<Vec<u8>> {
-    Ok(link_output(objects, imports, opts)?.image)
+    Ok(link_output(objects, imports, opts, None, None, None)?.image)
 }
 
 pub fn link_with_pdb<'a>(
@@ -28,46 +31,155 @@ pub fn link_with_pdb<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
 ) -> Result<LinkOutput> {
-    link_output(objects, imports, opts)
+    link_output(objects, imports, opts, None, None, None)
+}
+
+pub fn link_with_pdb_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    timer: &mut bald_timing::Timer,
+) -> Result<LinkOutput> {
+    link_output(objects, imports, opts, Some(timer), None, None)
+}
+
+/// Link while writing the PDB through a caller-owned output transaction.
+/// The in-memory API remains available to library callers and unit tests.
+pub fn link_with_pdb_output_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    timer: &mut bald_timing::Timer,
+    writer: &mut bald_pe_pdb::OutputWriter<'_>,
+) -> Result<LinkOutput> {
+    link_output(objects, imports, opts, Some(timer), Some(writer), None)
+}
+
+/// Caller-owned destination for an immutable, completed PE image.
+pub type ImageWriter<'a> = dyn Fn(&[u8]) -> Result<()> + Sync + 'a;
+
+/// Write images up to `max_image_bytes` alongside PDB generation in this pool.
+/// Larger images are returned without writing; the caller writes them later.
+/// The caller must supply distinct image/PDB destinations. Both writers finish
+/// before returning, including on failure, so transaction rollback is safe.
+pub fn link_with_outputs_timed<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    timer: &mut bald_timing::Timer,
+    pdb_writer: &mut bald_pe_pdb::OutputWriter<'_>,
+    image_writer: &ImageWriter<'_>,
+    max_image_bytes: usize,
+) -> Result<LinkOutput> {
+    link_output(
+        objects,
+        imports,
+        opts,
+        Some(timer),
+        Some(pdb_writer),
+        Some((image_writer, max_image_bytes)),
+    )
+}
+
+// Keep PDB construction (and its non-Send timing/writer callbacks) on the
+// calling thread. The image task uses this pool rather than a fresh OS thread
+// which would accidentally dispatch parallel copies into Rayon's global pool.
+fn alongside_image<T>(
+    image: impl FnOnce() -> Result<()> + Send,
+    pdb: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let mut image_result = Ok(());
+    let pdb_result = rayon::in_place_scope(|scope| {
+        scope.spawn(|_| image_result = image());
+        pdb()
+    });
+    // Match the serial path's error precedence even if writing fails first.
+    let pdb = pdb_result?;
+    image_result?;
+    Ok(pdb)
 }
 
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
     opts: &PeOptions,
+    mut timer: Option<&mut bald_timing::Timer>,
+    pdb_writer: Option<&mut bald_pe_pdb::OutputWriter<'_>>,
+    image_writer: Option<(&ImageWriter<'_>, usize)>,
 ) -> Result<LinkOutput> {
-    let mut prepared = prepare(
-        objects,
-        imports,
-        PrepareOptions {
-            validation: bald_pe_write_plan::ValidationOptions {
-                machine: opts.machine,
-                file_alignment: opts.file_alignment,
-                section_alignment: opts.section_alignment,
-                stack_reserve: opts.stack_reserve,
-                stack_commit: opts.stack_commit,
-                heap_reserve: opts.heap_reserve,
-                heap_commit: opts.heap_commit,
-            },
-            exports: ExportOptions {
-                requests: &opts.exports,
-                all_symbols: opts.export_all_symbols,
-                dll_name: &opts.dll_name,
-            },
-            synthetics: SyntheticOptions {
-                machine: opts.machine,
-                section_alignment: opts.section_alignment,
-                pdb_path: opts.pdb_path.as_deref(),
-            },
+    let mut phase = |name: &str| {
+        if let Some(timer) = timer.as_deref_mut() {
+            timer.phase(name);
+        }
+    };
+    let prepare_options = PrepareOptions {
+        incremental: opts.incremental,
+        gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
+        icf: opts.icf,
+        guard_cf: opts.guard_cf,
+        delay_load: &opts.delay_load,
+        validation: bald_pe_write_plan::ValidationOptions {
+            machine: opts.machine,
+            file_alignment: opts.file_alignment,
+            section_alignment: opts.section_alignment,
+            stack_reserve: opts.stack_reserve,
+            stack_commit: opts.stack_commit,
+            heap_reserve: opts.heap_reserve,
+            heap_commit: opts.heap_commit,
         },
-    )?;
+        exports: ExportOptions {
+            requests: &opts.exports,
+            all_symbols: opts.export_all_symbols,
+            dll_name: &opts.dll_name,
+        },
+        synthetics: SyntheticOptions {
+            cet_compat: opts.cet_compat,
+            guard_cf: opts.guard_cf,
+            timestamp: opts.timestamp,
+            machine: opts.machine,
+            section_alignment: opts.section_alignment,
+            pdb_path: opts.pdb_path.as_deref(),
+        },
+    };
+    // Type graphs need no output addresses. Overlap their merge with COMDAT,
+    // GC and layout planning for substantial PDB links, joining before either
+    // result is consumed. Error selection still prefers section planning.
+    let type_sources = if opts.pdb_path.is_some() && rayon::current_num_threads() > 1 {
+        metadata::type_sources(objects)?
+    } else {
+        Vec::new()
+    };
+    let parallel_types = type_sources
+        .iter()
+        .map(|source| source.types.len())
+        .fold(0usize, usize::saturating_add)
+        >= 32 * 1024 * 1024;
+    let (mut prepared, prepared_types) = if parallel_types {
+        let (types, sections) = rayon::join(
+            || bald_pe_pdb::prepare_types(&type_sources, opts.type_server_dir.as_deref()),
+            || prepare_timed(objects, imports, prepare_options, &mut phase),
+        );
+        (sections?, Some(types?))
+    } else {
+        (
+            prepare_timed(objects, imports, prepare_options, &mut phase)?,
+            None,
+        )
+    };
+    phase("pe-sections");
+    let mut security = security::reserve(objects, &mut prepared, opts)?;
+    phase("pe-security-reserve");
     let image_layout = layout::place_sections(&mut prepared)?;
-    let symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
+    let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
+    phase("pe-symbol-resolve");
     let import_addresses = symbols::import_addresses(&prepared);
-    let mut file = image::build(objects, &prepared, &image_layout)?;
+    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
+    phase("pe-symbols");
+    let mut file = image::build(&prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
+    phase("pe-image-copy");
 
-    let base_relocations = relocations::apply(
+    let mut base_relocations = relocations::apply(
         &mut file,
         objects,
         relocations::RelocationOptions {
@@ -79,7 +191,16 @@ fn link_output<'a>(
         &import_addresses,
         &section_numbers,
     )?;
+    phase("pe-image-relocate");
     image::write_imports(&mut file, &prepared, &import_addresses)?;
+    base_relocations.extend(image::write_delay_imports(
+        &mut file,
+        &prepared,
+        &symbols,
+        opts.image_base,
+    )?);
+    security.write(&mut file, &prepared)?;
+    let load_config = security::load_config(&file, &prepared, &symbols)?;
     let export_directory = metadata::write_exports(&mut file, &prepared, &symbols)?;
     let reloc_layout = layout::append_base_relocations(
         &mut file,
@@ -89,6 +210,7 @@ fn link_output<'a>(
         &base_relocations,
     )?;
     let exception_directory = metadata::exception_directory(&mut file, &prepared)?;
+    section_attributes::apply(objects, &mut prepared.outsecs)?;
     let tls_directory = symbols
         .definitions
         .get(b"_tls_used".as_slice())
@@ -98,7 +220,6 @@ fn link_output<'a>(
         None if opts.dll => 0,
         None => bail!("undefined entry symbol `{}`", opts.entry),
     };
-    let pdb = metadata::pdb(objects, opts.machine, &prepared, &symbols, &section_numbers)?;
     let exports = metadata::exported_symbols(&prepared, &symbols);
 
     write_headers(
@@ -106,6 +227,7 @@ fn link_output<'a>(
         &HeaderInputs {
             options: HeaderOptions {
                 coff: CoffOptions {
+                    timestamp: opts.timestamp,
                     machine: opts.machine,
                     large_address_aware: opts.large_address_aware,
                     dll: opts.dll,
@@ -113,6 +235,7 @@ fn link_output<'a>(
                 optional: OptionalHeaderOptions {
                     image_base: opts.image_base,
                     subsystem: opts.subsystem,
+                    guard_cf: opts.guard_cf,
                     file_alignment: opts.file_alignment,
                     section_alignment: opts.section_alignment,
                     stack_reserve: opts.stack_reserve,
@@ -132,20 +255,140 @@ fn link_output<'a>(
             reloc_rva: reloc_layout.directory[0],
             reloc_size: reloc_layout.directory[1],
             import_dirs: metadata::import_directories(&prepared, &import_addresses),
+            delay_dir: prepared.delay_layout.map_or([0, 0], |layout| {
+                [
+                    prepared.outsecs[layout.data.index()].rva,
+                    prepared.delay_plan.directory_size,
+                ]
+            }),
             exception_dir: exception_directory,
             export_dir: export_directory,
             tls_dir: tls_directory,
+            load_config_dir: load_config,
+            resource_dir: prepared
+                .out_index
+                .get(b".rsrc".as_slice())
+                .map_or([0, 0], |id| {
+                    let section = &prepared.outsecs[id.index()];
+                    [section.rva, section.size]
+                }),
             debug_dir: prepared.debug_plan.as_ref().map_or([0, 0], |debug| {
                 [
                     prepared.outsecs[debug.out.index()].rva + debug.directory_off,
-                    28,
+                    u64::from(debug.directory_size),
                 ]
             }),
         },
     )?;
+    phase("pe-image");
+    let image_writer = image_writer
+        .filter(|(_, maximum)| file.len() <= *maximum)
+        .map(|(writer, _)| writer);
+    let build_pdb = || {
+        let pdb = metadata::pdb(
+            objects,
+            opts,
+            &prepared,
+            &symbols,
+            &section_numbers,
+            &file,
+            &mut phase,
+            pdb_writer,
+            prepared_types,
+        );
+        phase("pe-pdb");
+        pdb
+    };
+    let pdb = if let Some(writer) = image_writer {
+        alongside_image(|| writer(&file), build_pdb)?
+    } else {
+        build_pdb()?
+    };
+    if image_writer.is_some() {
+        phase("pe-image-write-wait");
+    }
+    // Load-config Size feeds the optional header, even without /GUARD:CF.
+    // Protect the resolved field, including weak/directive aliases, so changing
+    // it cannot bypass header generation on a data-only patch.
+    let protected = symbols
+        .definitions
+        .get(b"_load_config_used".as_slice())
+        .map(|def| {
+            let section = &prepared.outsecs[def.out.index()];
+            (section.file_off + def.rva - section.rva) as usize
+        });
+    let incremental = (opts.incremental && opts.incremental_record && !opts.icf).then(|| {
+        incremental::record(
+            objects,
+            imports,
+            &prepared,
+            &file,
+            protected,
+            &pdb.patches,
+            opts.incremental_inputs.as_ref(),
+            &symbols,
+            &import_addresses,
+            &section_numbers,
+            opts,
+            &pdb.states,
+        )
+    });
     Ok(LinkOutput {
+        incremental,
         image: file,
-        pdb,
+        pdb: pdb.bytes,
         exports,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::alongside_image;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn image_write_overlaps_pdb_and_joins_before_error() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel();
+        let image_done = done.clone();
+        let pdb_done = done.clone();
+        let result: anyhow::Result<()> = pool.install(move || {
+            alongside_image(
+                move || {
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    image_done.store(true, Ordering::SeqCst);
+                    anyhow::bail!("image failure")
+                },
+                move || {
+                    started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    assert!(!pdb_done.load(Ordering::SeqCst));
+                    finish_tx.send(()).unwrap();
+                    anyhow::bail!("PDB failure")
+                },
+            )
+        });
+        assert!(done.load(Ordering::SeqCst));
+        assert_eq!(result.unwrap_err().to_string(), "PDB failure");
+    }
+
+    #[test]
+    fn image_errors_propagate_in_single_worker_pool() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let result = pool.install(|| alongside_image(|| anyhow::bail!("image failure"), || Ok(42)));
+        assert_eq!(result.unwrap_err().to_string(), "image failure");
+    }
 }

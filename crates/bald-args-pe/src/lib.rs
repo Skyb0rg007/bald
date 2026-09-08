@@ -6,6 +6,23 @@ use std::path::PathBuf;
 /// driver a stable, narrow input and prevents unrelated ELF and Mach-O option
 /// work from leaking into its API.
 pub struct PeArgs {
+    pub machine: Option<u16>,
+    pub timestamp: u32,
+    pub debug: bool,
+    pub pdb_page_size: Option<u32>,
+    pub pdb_alt_path: Option<String>,
+    pub pdb_source_path: Option<PathBuf>,
+    pub natvis: Vec<PathBuf>,
+    pub delay_load: Vec<String>,
+    pub guard_cf: bool,
+    pub cet_compat: bool,
+    pub manifest_embed: bool,
+    pub manifest_id: Option<u16>,
+    pub manifest_uac: bool,
+    pub manifest_inputs: Vec<PathBuf>,
+    pub directives: Vec<String>,
+    pub ignore_env: bool,
+    pub profile: bool,
     /// `--subsystem <name>`: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
     /// PE32+ optional-header controls.
@@ -37,6 +54,23 @@ pub struct PeArgs {
 impl Default for PeArgs {
     fn default() -> Self {
         Self {
+            machine: None,
+            timestamp: 0,
+            debug: false,
+            pdb_page_size: None,
+            pdb_alt_path: None,
+            pdb_source_path: None,
+            natvis: Vec::new(),
+            delay_load: Vec::new(),
+            guard_cf: false,
+            cet_compat: false,
+            manifest_embed: false,
+            manifest_id: None,
+            manifest_uac: true,
+            manifest_inputs: Vec::new(),
+            directives: Vec::new(),
+            ignore_env: false,
+            profile: false,
             subsystem: None,
             stack_reserve: 0x10_0000,
             stack_commit: 0x1000,

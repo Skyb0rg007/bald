@@ -110,6 +110,9 @@ impl<'link> CacheRead<'link> {
     pub fn output_path(self) -> Option<&'link std::path::Path> {
         self.0.map(CacheSession::output_path)
     }
+    pub fn cache_path(self) -> Option<&'link std::path::Path> {
+        self.0.map(CacheSession::cache_path)
+    }
 }
 
 impl<'link> CacheRecorder<'link> {

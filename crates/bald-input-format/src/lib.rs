@@ -58,7 +58,7 @@ enum HeaderEvidence {
 fn header_evidence(data: &[u8]) -> HeaderEvidence {
     if macho_input::is_macho(data) || bald_macho_fat::is_fat(data) {
         HeaderEvidence::Recognized(InputFormat::Macho)
-    } else if coff::is_coff(data) {
+    } else if coff::is_coff(data) || coff::is_resource(data) {
         HeaderEvidence::Recognized(InputFormat::Coff)
     } else if data.starts_with(&bald_elf::ELF_MAGIC) {
         HeaderEvidence::Recognized(InputFormat::Elf)
@@ -158,7 +158,9 @@ pub fn detect<'input>(
         use std::io::Read;
         // COFF needs 20 bytes; Mach-O, fat, ELF, bitcode and ar need at most
         // eight. One read replaces the old Mach-O and COFF reads.
-        let mut header = [0u8; 20];
+        // Bigobj's distinguishing class ID extends beyond the ordinary
+        // 20-byte COFF header. Read the complete largest supported header.
+        let mut header = [0u8; 56];
         let n = match file.read(&mut header) {
             Ok(n) => n,
             Err(source) => {
