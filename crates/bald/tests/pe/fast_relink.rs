@@ -18,7 +18,6 @@ fn link(t: &P, object: &Path, extra: &[&str]) -> Output {
         .arg(object)
         .args(extra)
         .env_remove("BALD_CACHE")
-        .env("BALD_PE_REPLAY", "1")
         .output()
         .unwrap();
     assert!(
@@ -292,8 +291,8 @@ fn data_that_controls_load_config_header_requires_full_relink() {
     assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), image);
 }
 
-fn replay(out: &Output) -> bool {
-    String::from_utf8_lossy(&out.stderr).contains("pe-replay-link")
+fn full_link(out: &Output) -> bool {
+    !null(out) && !String::from_utf8_lossy(&out.stderr).contains("patch-link")
 }
 fn equal_to_scratch(t: &P, object: &Path, extra: &[&str]) {
     let image = std::fs::read(t.path("app.exe")).unwrap();
@@ -301,13 +300,13 @@ fn equal_to_scratch(t: &P, object: &Path, extra: &[&str]) {
     assert!(null(&link(t, object, extra)));
     std::fs::remove_file(t.path("app.exe.bald-cache")).unwrap();
     let full = link(t, object, extra);
-    assert!(!replay(&full));
+    assert!(full_link(&full));
     assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), image);
     assert_eq!(std::fs::read(t.path("app.pdb")).unwrap(), pdb);
 }
 
 #[test]
-fn codeview_lines_types_and_contribution_sizes_replay_against_scratch() {
+fn codeview_edits_fall_back_and_match_scratch() {
     if !tools() {
         return;
     }
@@ -332,7 +331,7 @@ fn codeview_lines_types_and_contribution_sizes_replay_against_scratch() {
             compile(source);
             let out = link(&t, &object, &extra);
             assert!(
-                replay(&out),
+                full_link(&out),
                 "{target} {source}: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
@@ -365,7 +364,7 @@ fn moved_and_added_relocations_rebuild_base_relocation_table() {
     for (padding, second) in [(5, ".quad value"), (2, ".quad entry"), (2, ".quad 0")] {
         compile(padding, second);
         let out = link(&t, &object, &extra);
-        assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
         equal_to_scratch(&t, &object, &extra);
     }
     if cfg!(windows) {
@@ -377,33 +376,7 @@ fn moved_and_added_relocations_rebuild_base_relocation_table() {
 }
 
 #[test]
-fn corrupt_replay_snapshot_falls_back_before_output_reuse() {
-    if !tools() {
-        return;
-    }
-    let t = P::new();
-    let compile = |n| {
-        t.cc_flags(
-            "x86_64-pc-windows-msvc",
-            "entry.c",
-            &format!("int entry(void){{return {n};}}"),
-            &["-g", "-gcodeview"],
-        )
-    };
-    let object = compile(42);
-    for broken in [vec![], b"BPERPL01".to_vec(), vec![0xff; 300]] {
-        link(&t, &object, &[]);
-        std::fs::write(t.path("app.exe.bald-cache.pe-replay"), broken).unwrap();
-        compile(43);
-        let out = link(&t, &object, &[]);
-        assert!(!replay(&out));
-        equal_to_scratch(&t, &object, &[]);
-        compile(42);
-    }
-}
-
-#[test]
-fn pdb_stream_growth_and_shrink_replay_without_stale_pages() {
+fn pdb_stream_growth_and_shrink_leave_no_stale_pages() {
     if !tools() {
         return;
     }
@@ -421,12 +394,12 @@ fn pdb_stream_growth_and_shrink_replay_without_stale_pages() {
     let small = std::fs::metadata(t.path("app.pdb")).unwrap().len();
     compile(1000);
     let out = link(&t, &object, &extra);
-    assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(std::fs::metadata(t.path("app.pdb")).unwrap().len() > small);
     equal_to_scratch(&t, &object, &extra);
     compile(1);
     let out = link(&t, &object, &extra);
-    assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(std::fs::metadata(t.path("app.pdb")).unwrap().len(), small);
     equal_to_scratch(&t, &object, &extra);
 }
@@ -471,7 +444,7 @@ fn unwind_code_growth_updates_sorted_exception_records() {
     for grow in [true, false] {
         compile(grow);
         let out = link(&t, &object, &extra);
-        assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
         equal_to_scratch(&t, &object, &extra);
         if cfg!(windows) {
             assert_eq!(
@@ -483,7 +456,7 @@ fn unwind_code_growth_updates_sorted_exception_records() {
 }
 
 #[test]
-fn merged_data_uses_destination_code_padding_on_both_incremental_paths() {
+fn merged_data_uses_destination_code_padding_after_incremental_edits() {
     if !tools() {
         return;
     }
@@ -505,35 +478,11 @@ fn merged_data_uses_destination_code_padding_on_both_incremental_paths() {
             compile(43);
             let out = link(&t, &object, &extra);
             if debug {
-                assert!(replay(&out), "{}", String::from_utf8_lossy(&out.stderr));
+                assert!(full_link(&out), "{}", String::from_utf8_lossy(&out.stderr));
             } else {
                 assert!(String::from_utf8_lossy(&out.stderr).contains("patch-link"));
             }
             equal_to_scratch(&t, &object, &extra);
         }
     }
-}
-
-#[test]
-fn metadata_replay_requires_explicit_opt_in() {
-    if !tools() {
-        return;
-    }
-    let t = P::new();
-    let object = t.cc("entry.c", "int entry(void){return 42;}");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "/incremental", "/entry:entry", "/nodefaultlib"])
-        .arg(format!("/out:{}", t.path("app.exe").display()))
-        .arg(&object)
-        .env_remove("BALD_PE_REPLAY")
-        .env_remove("BALD_CACHE")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(t.path("app.exe.bald-cache.pe-patch").exists());
-    assert!(!t.path("app.exe.bald-cache.pe-replay").exists());
 }

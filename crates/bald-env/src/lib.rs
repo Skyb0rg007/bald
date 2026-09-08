@@ -21,12 +21,6 @@ fn nonempty_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// Experimental PE metadata replay; native large-application trials are slower
-/// than full linking, so this must remain explicitly opted in.
-pub fn pe_replay() -> bool {
-    std::env::var_os("BALD_PE_REPLAY").is_some_and(|value| value == "1")
-}
-
 pub fn cache() -> CacheMode {
     cache_mode_value(std::env::var_os("BALD_CACHE"))
 }

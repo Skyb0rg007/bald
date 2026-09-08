@@ -60,7 +60,7 @@ fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
+fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     for out in [prepared.ctor_list_out, prepared.dtor_list_out]
         .into_iter()
         .flatten()
@@ -75,7 +75,7 @@ pub(super) fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> 
     Ok(())
 }
 
-pub(super) fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
+fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
     let Some(debug) = &prepared.debug_plan else {
         return Ok(());
     };

@@ -777,7 +777,6 @@ fn link<'arg: 'link, 'link>(
                 gc_sections: args.elf.layout.gc_sections,
                 icf: args.common.icf == bald_args_common::IcfArg::All,
                 incremental: args.elf.linking.incremental,
-                incremental_replay: bald_env::pe_replay(),
             };
             if let Some(result) = bald_pe_driver::try_relink(
                 input_context,

@@ -154,9 +154,6 @@ pub struct ValidationOptions {
 }
 
 pub struct PeOptions {
-    pub incremental_replay_enabled: bool,
-    /// Checked prior contribution ledger and image for metadata-aware replay.
-    pub incremental_replay: Option<(Vec<u8>, Vec<u8>)>,
     pub incremental: bool,
     pub incremental_record: bool,
     pub cet_compat: bool,
@@ -202,8 +199,6 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
-            incremental_replay_enabled: false,
-            incremental_replay: None,
             incremental: false,
             incremental_record: false,
             cet_compat: false,
@@ -642,7 +637,6 @@ pub struct TraditionalImportPlan {
 }
 
 pub struct LinkOutput {
-    pub incremental_replay: Option<Vec<u8>>,
     pub incremental: Option<Vec<u8>>,
     pub image: Vec<u8>,
     pub pdb: Option<Vec<u8>>,
@@ -1284,7 +1278,7 @@ mod comdat_key_tests {
 pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     let section = &object.sections[index];
     let name = object.section_name_at(index);
-    let eligible = [b".text".as_slice(), b".data", b".rdata", b".xdata"]
+    let eligible = [b".text".as_slice(), b".data", b".rdata"]
         .iter()
         .any(|prefix| {
             name == *prefix

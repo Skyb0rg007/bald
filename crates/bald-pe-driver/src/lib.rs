@@ -795,7 +795,6 @@ pub struct LinkRequest<'view, 'arg> {
     pub gc_sections: bool,
     pub icf: bool,
     pub incremental: bool,
-    pub incremental_replay: bool,
     pub options: &'view PeArgs,
 }
 
@@ -845,7 +844,6 @@ fn link_inner<'link>(
         gc_sections,
         icf,
         incremental,
-        incremental_replay,
         options: pe_args,
     } = request;
     let mut search_dirs = lib_dirs.to_vec();
@@ -1263,10 +1261,6 @@ fn link_inner<'link>(
         let mut opts = PeOptions {
             incremental,
             incremental_record: input_context.cache_read().is_enabled(),
-            incremental_replay_enabled: incremental_replay,
-            incremental_replay: incremental_replay
-                .then(|| relink::load_replay(input_context, output))
-                .flatten(),
             entry,
             dll,
             dll_name,
@@ -1433,9 +1427,6 @@ fn link_inner<'link>(
         }
         if let Some(bytes) = &linked.incremental {
             relink::save_patch(input_context, bytes);
-        }
-        if let Some(bytes) = &linked.incremental_replay {
-            relink::save_replay(input_context, bytes);
         }
         timer.phase("pe-write");
         Ok(())
