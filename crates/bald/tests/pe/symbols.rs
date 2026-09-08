@@ -95,11 +95,13 @@ fn duplicate_external_definitions_are_rejected_unless_allowed() {
         .args([
             "--no-fork",
             "--allow-multiple-definition",
+            "/debug:full",
             "-e",
             "mainCRTStartup",
             "-o",
         ])
         .arg(t.path("multiple.exe"))
+        .arg(format!("/pdb:{}", t.path("multiple.pdb").display()))
         .args([&entry, &first, &second])
         .output()
         .unwrap();
@@ -108,6 +110,7 @@ fn duplicate_external_definitions_are_rejected_unless_allowed() {
         "bald: {}",
         String::from_utf8_lossy(&allowed.stderr)
     );
+    assert!(t.path("multiple.pdb").is_file());
 }
 
 /// A COFF weak external is an alias described by its auxiliary symbol record.

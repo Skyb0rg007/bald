@@ -57,6 +57,36 @@ pub fn collect_pdb_modules_with_comdats<'a>(
     out_to_pe_section: &[u16],
     comdats: Option<&[Vec<Option<Comdat<'a>>>]>,
 ) -> Result<Vec<pdb::Module<'a>>> {
+    collect_pdb_modules_with_metadata(
+        objects,
+        placements,
+        defs,
+        local_rva,
+        outsecs,
+        out_to_pe_section,
+        ModuleMetadata {
+            comdats,
+            public_sources: None,
+        },
+    )
+}
+
+pub struct ModuleMetadata<'a, 'data> {
+    pub comdats: Option<&'a [Vec<Option<Comdat<'data>>>]>,
+    /// Selected input symbol indices in each object's original symbol order.
+    /// Invalidate these if an input definition is subsequently replaced.
+    pub public_sources: Option<&'a [Vec<usize>]>,
+}
+
+pub fn collect_pdb_modules_with_metadata<'a>(
+    objects: &'a [CoffObject<'a>],
+    placements: &[Vec<Placement>],
+    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
+    local_rva: &[Vec<u64>],
+    outsecs: &[OutSec],
+    out_to_pe_section: &[u16],
+    metadata: ModuleMetadata<'_, 'a>,
+) -> Result<Vec<pdb::Module<'a>>> {
     let relocation_context = DebugRelocationContext {
         placements,
         definitions: defs,
@@ -75,7 +105,10 @@ pub fn collect_pdb_modules_with_comdats<'a>(
                 object_index,
                 defs,
                 &relocation_context,
-                comdats.map(|rows| rows[object_index].as_slice()),
+                metadata.comdats.map(|rows| rows[object_index].as_slice()),
+                metadata
+                    .public_sources
+                    .map(|rows| rows[object_index].as_slice()),
             )
         })
         .collect();
@@ -88,6 +121,7 @@ fn collect_pdb_module<'a>(
     defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
     comdats: Option<&[Option<Comdat<'a>>]>,
+    public_sources: Option<&[usize]>,
 ) -> Result<pdb::Module<'a>> {
     let object_rvas = context.local_rvas.get(object_index).with_context(|| {
         format!(
@@ -101,9 +135,13 @@ fn collect_pdb_module<'a>(
             object.name
         )
     })?;
-    let public_capacity = object.defined_external_count();
+    let public_capacity =
+        public_sources.map_or_else(|| object.defined_external_count(), <[_]>::len);
     let mut symbols = Vec::with_capacity(public_capacity);
-    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+    let count = public_sources.map_or(object.symbols.len(), <[_]>::len);
+    for position in 0..count {
+        let symbol_index = public_sources.map_or(position, |indices| indices[position]);
+        let symbol = &object.symbols[symbol_index];
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;
         }
@@ -117,9 +155,10 @@ fn collect_pdb_module<'a>(
             continue;
         }
         let name = object.symbol_name(symbol);
-        if defs
-            .get(name)
-            .is_none_or(|def| !def.is_source(object_index, symbol_index))
+        if public_sources.is_none()
+            && defs
+                .get(name)
+                .is_none_or(|def| !def.is_source(object_index, symbol_index))
         {
             continue;
         }
@@ -561,6 +600,94 @@ fn c13_string(strings: &[u8], offset: usize) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_public_indices_match_the_original_collector() {
+        let mut bytes = vec![0u8; 60];
+        bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&4u32.to_le_bytes());
+        bytes[20..25].copy_from_slice(b".text");
+        for (name, class, section) in [
+            (b"dup".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 1i16),
+            (b"keep".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 1),
+            (b"local".as_slice(), 3, 1),
+            (b"undef".as_slice(), IMAGE_SYM_CLASS_EXTERNAL, 0),
+        ] {
+            let start = bytes.len();
+            bytes.resize(start + 18, 0);
+            bytes[start..start + name.len()].copy_from_slice(name);
+            bytes[start + 12..start + 14].copy_from_slice(&section.to_le_bytes());
+            bytes[start + 16] = class;
+        }
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        let objects = [
+            CoffObject::parse("first", &bytes).unwrap(),
+            CoffObject::parse("second", &bytes).unwrap(),
+        ];
+        let placements = vec![vec![Placement::default()]; 2];
+        let out = placements[0][0].out;
+        let defs = bald_pe_write_plan::names::NameMap::from_groups(
+            &[vec![
+                (b"dup".as_slice(), Def::from_input(100, out, 1, 0)),
+                (b"keep".as_slice(), Def::from_input(101, out, 0, 1)),
+                (b"alias".as_slice(), Def::from_input(101, out, 0, 1)),
+                (b"synthetic".as_slice(), Def::synthetic(100, out)),
+            ]],
+            |_, _| {},
+        );
+        let rvas = vec![vec![100, 101, 102, NO_RVA]; 2];
+        let outputs = [OutSec {
+            name: b".text".to_vec(),
+            chars: IMAGE_SCN_CNT_CODE,
+            align: 1,
+            size: 4,
+            rva: 100,
+            file_off: 0,
+            has_raw: true,
+        }];
+        let indices = [vec![1], vec![0]];
+        let collect = |sources| {
+            collect_pdb_modules_with_metadata(
+                &objects,
+                &placements,
+                &defs,
+                &rvas,
+                &outputs,
+                &[1],
+                ModuleMetadata {
+                    comdats: None,
+                    public_sources: sources,
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|module| {
+                module
+                    .symbols
+                    .into_iter()
+                    .map(|symbol| {
+                        (
+                            symbol.name.to_vec(),
+                            symbol.section,
+                            symbol.offset,
+                            symbol.function,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(collect(Some(&indices)), collect(None));
+        assert_eq!(
+            collect(Some(&indices)),
+            vec![
+                vec![(b"keep".to_vec(), 1, 1, true)],
+                vec![(b"dup".to_vec(), 1, 0, true)],
+            ]
+        );
+    }
 
     fn empty_module() -> pdb::Module<'static> {
         pdb::Module {
