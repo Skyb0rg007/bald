@@ -184,13 +184,22 @@ pub fn plan_with_security_timed<'a>(
     phase("pe-comdat-info");
     let mut comdat_kept = select_comdats(objects, &comdat_info)?;
     phase("pe-comdat-select");
-    if let Some(options) = gc {
-        gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options, phase)?;
-    }
+    let definitions = if let Some(options) = gc {
+        Some(gc::retain_reachable(
+            objects,
+            &comdat_info,
+            &mut comdat_kept,
+            options,
+            phase,
+        )?)
+    } else {
+        None
+    };
     phase("pe-gc");
     let folds = if icf {
-        icf::fold(objects, &comdat_info, &comdat_kept, phase)
+        icf::fold(objects, &comdat_info, &comdat_kept, definitions, phase)
     } else {
+        drop(definitions);
         FxHashMap::default()
     };
     phase("pe-icf");

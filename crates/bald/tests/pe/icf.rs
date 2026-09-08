@@ -171,16 +171,24 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
     for i in 0..17000 {
         definitions += &format!(".globl unused_{i}\n.set unused_{i}, {i}\n");
     }
+    // GC must prefer the later strong data definition over this common,
+    // while ICF retains the strong definition's section-relative offsets.
+    objects.push(t.cc("common.s", ".comm data, 8, 2\n"));
     objects.push(t.cc("definitions.s", &definitions));
     let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
     let mut images = Vec::new();
-    for threads in ["1", "4"] {
+    for (optimization, threads) in [
+        ("/OPT:NOREF,ICF", "1"),
+        ("/OPT:NOREF,ICF", "4"),
+        ("/OPT:REF,ICF", "1"),
+        ("/OPT:REF,ICF", "4"),
+    ] {
         let thread_flag = format!("--threads={threads}");
         link(
             &t,
             "external.exe",
             &objects,
-            &["/OPT:NOREF,ICF", &thread_flag],
+            &[optimization, &thread_flag],
             &["a", "b", "c", "d"],
         );
         let image = t.path("external.exe");
@@ -204,7 +212,9 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
         }
         images.push(std::fs::read(&image).unwrap());
     }
-    assert_eq!(images[0], images[1]);
+    for image in &images[1..] {
+        assert_eq!(&images[0], image);
+    }
 }
 
 #[test]
