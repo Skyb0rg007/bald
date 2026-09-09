@@ -2656,6 +2656,7 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-common",
  "bald-args-pe",
+ "bald-binary-read",
  "bald-coff",
  "bald-coff-archive",
  "bald-error",
