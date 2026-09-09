@@ -256,6 +256,7 @@ pub fn link(
                     symbols: EmitSymbolOptions {
                         discard_locals: opts.discard_locals,
                         debug_map: !opts.strip_debug,
+                        ast_paths: opts.ast_paths,
                         exported: opts.exported_symbols,
                         unexported: opts.unexported_symbols,
                         aliases: opts.aliases,

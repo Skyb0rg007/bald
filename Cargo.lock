@@ -427,6 +427,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-input",
+ "bald-input-cache-state",
  "bald-input-load",
  "bald-input-types",
  "bald-output-io",
@@ -1782,6 +1783,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-input-load",
  "bald-input-storage",
  "bald-macho-core",
  "bald-macho-driver-load",

@@ -175,6 +175,8 @@ pub const N_BNSYM: u8 = 0x2e;
 pub const N_ENSYM: u8 = 0x4e;
 pub const N_SO: u8 = 0x64;
 pub const N_OSO: u8 = 0x66;
+/// Swift AST file named by -add_ast_path.
+pub const N_AST: u8 = 0x32;
 
 pub const ARM64_RELOC_SUBTRACTOR: u8 = 1;
 pub const ARM64_RELOC_BRANCH26: u8 = 2;
@@ -212,6 +214,7 @@ pub const X86_64_RELOC_SIGNED_4: u8 = 8;
 pub const X86_64_RELOC_TLV: u8 = 9;
 
 pub const LC_ID_DYLIB: u32 = 0xd;
+pub const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
 pub const LC_UUID: u32 = 0x1b;
 /// `uuid_command`: cmd + cmdsize + 16 raw bytes.
 pub const UUID_CMD_SIZE: u32 = 24;

@@ -16,6 +16,11 @@ const LITERAL_VALUE_OPTS: &[&str] = &[
     "-rpath",
     "--rpath",
     "-R",
+    "-rpath-link",
+    "--rpath-link",
+    "-dylib_file",
+    "-object_path_lto",
+    "-add_ast_path",
 ];
 
 #[derive(Clone, Copy)]
@@ -507,6 +512,10 @@ mod tests {
 
     #[test]
     fn literal_at_values_are_not_response_files() {
+        for flag in LITERAL_VALUE_OPTS {
+            let arguments = Arguments::from_strings(&[flag, "@literal"]).unwrap();
+            assert_eq!(arguments.iter().collect::<Vec<_>>(), [*flag, "@literal"]);
+        }
         let arguments = Arguments::from_strings(&[
             "-install_name",
             "@rpath/libfoo.dylib",

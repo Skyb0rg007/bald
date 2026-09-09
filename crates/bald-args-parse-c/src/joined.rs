@@ -129,9 +129,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--rpath=") => {
             state.common.rpath.push(s["--rpath=".len()..].to_string())
         }
-        s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => bail!(
-            "{s} is not implemented: it adds link-time-only DSO search paths, which are not equivalent to -L"
-        ),
+        s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => {
+            state
+                .elf_dynamic
+                .rpath_link
+                .push(s.split_once('=').unwrap().1.to_string());
+        }
         s if s.starts_with("-soname=") => {
             state.common.soname = Some(s["-soname=".len()..].to_string())
         }

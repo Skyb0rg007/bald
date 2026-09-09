@@ -130,6 +130,7 @@ where
             soname: opts.dynamic.soname,
             output_basename: opts.dynamic.output_basename,
             rpath: opts.dynamic.rpath,
+            legacy_rpath: opts.dynamic.legacy_rpath,
             audit: opts.dynamic.audit.as_deref(),
             depaudit: opts.dynamic.depaudit.as_deref(),
             filter: opts.dynamic.filter,

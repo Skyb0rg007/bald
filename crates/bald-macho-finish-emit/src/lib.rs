@@ -39,6 +39,7 @@ pub struct EmitOptions<'a> {
 pub struct EmitSymbolOptions<'a> {
     pub discard_locals: bool,
     pub debug_map: bool,
+    pub ast_paths: &'a [String],
     pub exported: Option<&'a [String]>,
     pub unexported: Option<&'a [String]>,
     pub aliases: &'a [(String, String)],
@@ -188,6 +189,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
         base,
         discard_locals: options.symbols.discard_locals,
         debug_map: options.symbols.debug_map,
+        ast_paths: options.symbols.ast_paths,
         exported: options.symbols.exported,
         unexported: options.symbols.unexported,
         aliases: options.symbols.aliases,

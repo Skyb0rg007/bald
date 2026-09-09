@@ -496,6 +496,8 @@ fn build_elf_args(
         plugin_opts,
     } = link;
     let ElfDynamicState {
+        rpath_link,
+        legacy_rpath,
         audit,
         depaudit,
         filter,
@@ -614,6 +616,8 @@ fn build_elf_args(
             plugin_opts,
         },
         dynamic: DynamicArgs {
+            rpath_link,
+            legacy_rpath,
             audit,
             depaudit,
             filter,

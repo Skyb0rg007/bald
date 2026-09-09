@@ -1,14 +1,18 @@
 //! Mach-O dynamic-library parsing and re-export discovery.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::par_collect_ok;
 use bald_macho_core::Arch;
 use bald_macho_driver_load::DylibKind;
 use bald_macho_input::{self as macho_input, MachoDylib, MachoObject};
 
-pub struct DylibRequest<'a> {
-    pub inputs: &'a [(std::path::PathBuf, DylibKind, bool, &'a [u8])],
-    pub objects: &'a [MachoObject<'a>],
+pub struct DylibRequest<'a, 'link> {
+    pub input_context: &'a InputContext<'link>,
+    pub record_paths: bool,
+    pub overrides: &'a [(String, std::path::PathBuf)],
+    pub inputs: &'a [(std::path::PathBuf, DylibKind, bool, &'link [u8])],
+    pub objects: &'a [MachoObject<'link>],
     pub target_cputype: i32,
     pub syslibroot: &'a Option<std::path::PathBuf>,
 }
@@ -52,8 +56,16 @@ fn tbd_for_install_name(
     candidates.into_iter().find(|candidate| candidate.exists())
 }
 
-pub fn parse(request: DylibRequest<'_>) -> Result<Vec<MachoDylib>> {
+pub struct ParsedDylibs {
+    pub dylibs: Vec<MachoDylib>,
+    pub dependency_paths: Vec<std::path::PathBuf>,
+}
+
+pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
     let DylibRequest {
+        input_context,
+        record_paths,
+        overrides,
         inputs,
         objects,
         target_cputype,
@@ -123,53 +135,74 @@ pub fn parse(request: DylibRequest<'_>) -> Result<Vec<MachoDylib>> {
     use rayon::prelude::*;
     let pending = inputs
         .par_iter()
-        .map(|(path, kind, _, data)| -> anyhow::Result<_> {
-            match kind {
-                DylibKind::Binary => Ok(macho_input::parse_dylib_bytes(
-                    &path.display().to_string(),
-                    data,
-                    target_cputype,
-                )
-                .map_err(bald_error::Error::into_anyhow)?),
-                DylibKind::Tbd => {
-                    let mut dylib = if metadata_only {
+        .map(|(path, _, _, data)| -> anyhow::Result<_> {
+            let parse_bytes = |path: &std::path::Path, data: &[u8]| {
+                if macho_input::is_tbd(data) {
+                    if metadata_only {
                         macho_input::parse_tbd_metadata_bytes(path, data, arch_name)
-                            .map_err(bald_error::Error::into_anyhow)?
                     } else {
                         macho_input::parse_tbd_bytes(path, data, arch_name, &|name| {
                             wanted.contains(name)
                         })
-                        .map_err(bald_error::Error::into_anyhow)?
-                    };
-
-                    // A re-exporting library publishes the nested library's
-                    // exports under its own ordinal. Follow that graph with cycle
-                    // detection and a breadth cap for malformed SDKs.
-                    let mut queue: Vec<String> = std::mem::take(&mut dylib.reexported);
-                    let mut seen: rustc_hash::FxHashSet<String> = Default::default();
-                    let mut budget = 64usize;
-                    while let Some(install_name) = queue.pop() {
-                        if budget == 0 || !seen.insert(install_name.clone()) {
-                            continue;
-                        }
-                        budget -= 1;
-                        let Some(stub) = tbd_for_install_name(syslibroot, &install_name) else {
-                            continue;
-                        };
-                        let parsed = if metadata_only {
-                            macho_input::parse_tbd_metadata(&stub, arch_name)
-                        } else {
-                            macho_input::parse_tbd(&stub, arch_name, &|name| wanted.contains(name))
-                        };
-                        let Ok(mut nested) = parsed else {
-                            continue;
-                        };
-                        dylib.exports.append(&mut nested.exports);
-                        queue.append(&mut nested.reexported);
                     }
-                    Ok(dylib)
+                } else {
+                    macho_input::parse_dylib_bytes(
+                        &path.display().to_string(),
+                        data,
+                        target_cputype,
+                    )
                 }
+                .map_err(bald_error::Error::into_anyhow)
+            };
+            let mut dylib = parse_bytes(path, data)?;
+            let mut dependency_paths = Vec::new();
+            // Re-exports use the umbrella's ordinal, regardless of where the
+            // nested library was found. An override changes its source only.
+            let mut queue = std::mem::take(&mut dylib.reexported);
+            let mut seen: rustc_hash::FxHashSet<String> = Default::default();
+            let mut budget = 64usize;
+            while let Some(install_name) = queue.pop() {
+                if budget == 0 || !seen.insert(install_name.clone()) {
+                    continue;
+                }
+                budget -= 1;
+                let replacement = overrides
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == &install_name)
+                    .map(|(_, path)| path.clone());
+                let explicit = replacement.is_some();
+                let Some(stub) =
+                    replacement.or_else(|| tbd_for_install_name(syslibroot, &install_name))
+                else {
+                    continue;
+                };
+                let nested =
+                    mmap_input(input_context, &stub).and_then(|data| parse_bytes(&stub, data));
+                let mut nested = match nested {
+                    Ok(nested) => nested,
+                    Err(error) if explicit => {
+                        return Err(error).with_context(|| {
+                            format!("-dylib_file {install_name}:{}", stub.display())
+                        });
+                    }
+                    Err(_) => continue,
+                };
+                if record_paths {
+                    dependency_paths.push(stub);
+                }
+                dylib.exports.append(&mut nested.exports);
+                queue.append(&mut nested.reexported);
             }
+            Ok((dylib, dependency_paths))
         });
-    par_collect_ok(pending)
+    let mut result = ParsedDylibs {
+        dylibs: Vec::with_capacity(inputs.len()),
+        dependency_paths: Vec::new(),
+    };
+    for (dylib, paths) in par_collect_ok(pending)? {
+        result.dylibs.push(dylib);
+        result.dependency_paths.extend(paths);
+    }
+    Ok(result)
 }

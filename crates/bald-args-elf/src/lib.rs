@@ -364,6 +364,10 @@ pub struct LinkingArgs {
 
 /// Dynamic symbol and loader metadata controls.
 pub struct DynamicArgs {
+    /// Link-time-only search paths for indirect shared-library dependencies.
+    pub rpath_link: Vec<String>,
+    /// Emit DT_RPATH instead of DT_RUNPATH.
+    pub legacy_rpath: bool,
     /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
     /// and for its dependencies (DT_DEPAUDIT).
     pub audit: Vec<String>,

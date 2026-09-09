@@ -715,6 +715,7 @@ pub struct DynamicMetadata {
     pub soname_off: Option<DynStringOffset>,
     /// dynstr offset of DT_RUNPATH (-rpath), if any.
     pub runpath_off: Option<DynStringOffset>,
+    pub legacy_rpath: bool,
     /// dynstr offsets of DT_AUDIT/DT_DEPAUDIT and of each DT_FILTER /
     /// DT_AUXILIARY: names the loader acts on, in the order given.
     pub audit_off: Option<DynStringOffset>,

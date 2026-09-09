@@ -205,6 +205,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         soname: args.common.soname.as_deref(),
         export_dynamic: args.elf.linking.export_dynamic,
         rpath,
+        legacy_rpath: args.elf.dynamic.legacy_rpath,
         // The tags carry a colon-separated list, which is how the loader
         // reads several audit libraries out of one entry.
         audit: (!args.elf.dynamic.audit.is_empty()).then(|| args.elf.dynamic.audit.join(":")),

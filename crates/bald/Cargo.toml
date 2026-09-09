@@ -254,3 +254,11 @@ path = "tests/pe/compat.rs"
 [[test]]
 name = "pe_fast_relink"
 path = "tests/pe/fast_relink.rs"
+
+[[test]]
+name = "elf_library_search"
+path = "tests/elf/library_search.rs"
+
+[[test]]
+name = "macho_option_outputs"
+path = "tests/macho/option_outputs.rs"

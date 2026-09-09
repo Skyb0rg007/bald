@@ -38,6 +38,20 @@ fn stored_path(path: &Path, cwd: &Path) -> String {
     text.trim_start_matches('/').to_string()
 }
 
+fn stored_search_path(value: &str, cwd: &Path) -> String {
+    value
+        .split(':')
+        .map(|entry| {
+            if entry.contains("$ORIGIN") || entry.contains("${ORIGIN}") {
+                entry.to_string()
+            } else {
+                stored_path(Path::new(entry), cwd)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 /// Write a tar holding every file the link read and a response file that
 /// re-runs it. The layout matches lld because tooling and bug-report habits
 /// already assume that shape.
@@ -112,6 +126,8 @@ pub fn write(
             "-R",
             "-rpath-link",
             "--rpath-link",
+            "-object_path_lto",
+            "-add_ast_path",
             "-Map",
             "--Map",
             "--dependency-file",
@@ -138,7 +154,11 @@ pub fn write(
             }
             continue;
         }
-        let out = if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
+        let out = if let Some((flag, value)) = arg.split_once('=')
+            && matches!(flag, "-rpath-link" | "--rpath-link")
+        {
+            format!("{flag}={}", stored_search_path(value, &cwd))
+        } else if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
             format!("-L{}", stored_path(Path::new(dir), &cwd))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
             format!("--library-path={}", stored_path(Path::new(dir), &cwd))
@@ -162,7 +182,24 @@ pub fn write(
     while let Some(line) = lines.next() {
         fixed.push_str(line);
         fixed.push('\n');
-        if (line == "-L" || line == "--library-path")
+        if matches!(line, "-rpath-link" | "--rpath-link") {
+            if let Some(value) = lines.next() {
+                let paths = stored_search_path(value, &cwd);
+                fixed.push_str(&paths);
+                fixed.push('\n');
+            }
+        } else if line == "-dylib_file" {
+            if let Some(value) = lines.next() {
+                if let Some((install, path)) = value.split_once(':') {
+                    fixed.push_str(install);
+                    fixed.push(':');
+                    fixed.push_str(rewritten.get(path).map_or(path, String::as_str));
+                } else {
+                    fixed.push_str(value);
+                }
+                fixed.push('\n');
+            }
+        } else if (line == "-L" || line == "--library-path")
             && let Some(dir) = lines.next()
         {
             fixed.push_str(&stored_path(Path::new(dir), &cwd));

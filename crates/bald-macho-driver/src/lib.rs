@@ -91,7 +91,11 @@ fn link_inner(
         options: macho_args,
     } = request;
 
-    if let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache_read(), inputs) {
+    // The null-link proof covers the image, not the requested LTO side file.
+    if macho_args.object_path_lto.is_none()
+        && macho_args.dependency_info.is_none()
+        && let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache_read(), inputs)
+    {
         // chmod changes ctime, not the output identity used by the null-link
         // proof, so restore an accidentally cleared executable bit explicitly.
         #[cfg(unix)]
@@ -102,11 +106,12 @@ fn link_inner(
     }
 
     let LoadedInputs {
-        paths,
+        mut paths,
         mut objects,
         dylib_paths,
         target_cputype,
         explicit_dylibs,
+        lto_object,
     } = load(
         input_context,
         LoadRequest {
@@ -122,6 +127,20 @@ fn link_inner(
         },
         &mut |phase| timer.phase(phase),
     )?;
+
+    if let (Some(path), Some(bytes)) = (&macho_args.object_path_lto, lto_object) {
+        // Refuse an input alias before opening the side output for writing.
+        if let Ok(existing) = std::fs::canonicalize(path) {
+            anyhow::ensure!(
+                !paths
+                    .iter()
+                    .any(|input| std::fs::canonicalize(input).ok().as_ref() == Some(&existing)),
+                "-object_path_lto must not overwrite an input"
+            );
+        }
+        write_artifact(path, bytes, output_transaction)
+            .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;
+    }
 
     // A partial link does not bind against dylibs and has a separate writer.
     if relocatable {
@@ -140,12 +159,18 @@ fn link_inner(
         return Ok(());
     }
 
-    let dylibs = parse_dylibs(DylibRequest {
+    let parsed_dylibs = parse_dylibs(DylibRequest {
+        input_context,
+        record_paths: macho_args.dependency_info.is_some(),
+        overrides: &macho_args.dylib_files,
         inputs: &dylib_paths,
         objects: &objects,
         target_cputype,
         syslibroot: &macho_args.syslibroot,
     })?;
+
+    paths.extend(parsed_dylibs.dependency_paths);
+    let dylibs = parsed_dylibs.dylibs;
 
     // Read synthetic section contents before the backend starts writing.
     let sectcreate: Vec<(String, String, Vec<u8>)> = macho_args
@@ -177,6 +202,7 @@ fn link_inner(
         unexported_symbols: macho_args.unexported_symbols.as_deref(),
         order_file: macho_args.order_file.as_deref(),
         rpaths,
+        ast_paths: &macho_args.ast_paths,
         dead_strip: macho_args.dead_strip,
         undefined_dynamic: macho_args.undefined_dynamic,
         flat_namespace: macho_args.flat_namespace,

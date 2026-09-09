@@ -38,6 +38,8 @@ pub struct SharedObjectOptions<'a> {
     pub check_undefined: bool,
     pub dynamic_linker: &'a str,
     pub library_paths: &'a [PathBuf],
+    pub rpath_link: &'a [String],
+    pub rpath: &'a [String],
 }
 
 #[derive(Clone, Copy)]
@@ -275,8 +277,12 @@ fn check_shared_objects<'link>(
     check_shlib_undefined(
         input_context,
         diagnostics,
-        options.dynamic_linker,
-        options.library_paths,
+        bald_elf_driver_inputs::DsoSearchPaths {
+            dynamic_linker: options.dynamic_linker,
+            libraries: options.library_paths,
+            link: options.rpath_link,
+            runtime: options.rpath,
+        },
         dsos,
         resolution,
         &retained,

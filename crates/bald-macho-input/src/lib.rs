@@ -380,6 +380,7 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
     // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     let mut install_name = name.to_string();
+    let mut reexported = Vec::new();
     let mut compatibility_version = 0x1_0000u32;
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
@@ -396,10 +397,12 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
             bail!("{name}: bad load command size");
         }
         match lc.cmd {
-            LC_ID_DYLIB => {
+            LC_ID_DYLIB | bald_macho::LC_REEXPORT_DYLIB => {
                 let dc: DylibCommand = read_at(data, off, "LC_ID_DYLIB")?;
-                compatibility_version = dc.compatibility_version;
-                current_version = dc.current_version;
+                if lc.cmd == LC_ID_DYLIB {
+                    compatibility_version = dc.compatibility_version;
+                    current_version = dc.current_version;
+                }
                 let command_end = off + cmdsize;
                 let nstart = off
                     .checked_add(dc.name_off as usize)
@@ -410,9 +413,14 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
                     .iter()
                     .position(|&byte| byte == 0)
                     .with_context(|| format!("{name}: unterminated LC_ID_DYLIB name"))?;
-                install_name = std::str::from_utf8(&rest[..end])
+                let dylib_name = std::str::from_utf8(&rest[..end])
                     .with_context(|| format!("{name}: LC_ID_DYLIB name is not UTF-8"))?
                     .to_owned();
+                if lc.cmd == LC_ID_DYLIB {
+                    install_name = dylib_name;
+                } else {
+                    reexported.push(dylib_name);
+                }
             }
             LC_DYLD_INFO_ONLY | LC_DYLD_INFO => {
                 let di: DyldInfoCommand = read_at(data, off, "LC_DYLD_INFO")?;
@@ -468,7 +476,7 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
     Ok(MachoDylib {
         install_name,
         exports,
-        reexported: Vec::new(),
+        reexported,
         compatibility_version,
         current_version,
     })

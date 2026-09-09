@@ -185,6 +185,7 @@ pub struct MachoOpts<'a> {
     pub icf: bald_macho_atoms::IcfMode,
     /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
     pub rpaths: &'a [String],
+    pub ast_paths: &'a [String],
     /// `-dead_strip`: drop atoms nothing reaches.
     pub dead_strip: bool,
     /// `-x` (or `-s`): omit local symbols from the output symbol table.

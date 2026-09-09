@@ -1,0 +1,270 @@
+use bald_test_support::macho::{Md, have_arm64_clang};
+use std::process::Command;
+
+fn success(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn ast_paths_match_reference_debug_map() {
+    if !have_arm64_clang() || Command::new("ld64.lld").arg("--version").output().is_err() {
+        eprintln!("skipping: Mach-O LLVM tools unavailable");
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc("main.c", "int main(void) { return 0; }");
+    let first = t.path("one.swiftmodule");
+    let second = t.path("two.swiftmodule");
+    for linker in [env!("CARGO_BIN_EXE_bald"), "ld64.lld"] {
+        let out = t.path("out");
+        success(
+            Command::new(linker)
+                .args([
+                    "-arch",
+                    "arm64",
+                    "-platform_version",
+                    "macos",
+                    "11.0",
+                    "11.0",
+                    "-o",
+                ])
+                .arg(&out)
+                .arg(&object)
+                .arg("-add_ast_path")
+                .arg(&first)
+                .arg("-add_ast_path")
+                .arg(&second),
+        );
+        let table = success(Command::new("dsymutil").arg("-s").arg(&out));
+        let rows: Vec<_> = table
+            .lines()
+            .filter(|line| line.contains("N_AST"))
+            .collect();
+        assert_eq!(rows.len(), 2, "{table}");
+        assert!(
+            rows[0].contains(first.to_str().unwrap()) && rows[1].contains(second.to_str().unwrap()),
+            "{table}"
+        );
+        assert!(
+            rows.iter().all(|line| line.contains("0000000000000000")),
+            "{table}"
+        );
+    }
+}
+
+#[test]
+fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: ARM64 clang unavailable");
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc(
+        "main.c",
+        "int selected(void); int main(void) { return selected(); }",
+    );
+    let umbrella = t.path("umbrella.tbd");
+    let replacement = t.path("replacement.tbd");
+    let install = "/unavailable/libnested.dylib";
+    std::fs::write(&umbrella, format!("--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /example/libumbrella.dylib\nreexported-libraries:\n  - archs: [ arm64 ]\n    libraries: [ '{install}' ]\n...\n")).unwrap();
+    let stub = |symbol: &str| {
+        format!(
+            "--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: {install}\nexports:\n  - archs: [ arm64 ]\n    symbols: [ {symbol} ]\n...\n"
+        )
+    };
+    std::fs::write(&replacement, stub("_selected")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command.env("BALD_CACHE", t.path("cache"));
+    command
+        .arg("-o")
+        .arg(t.path("out"))
+        .arg(&object)
+        .arg(&umbrella)
+        .arg("-dylib_file")
+        .arg(format!("{install}:{}", replacement.display()));
+    success(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(command.get_args())
+            .env("BALD_CACHE", t.path("cache"))
+            .arg("-dependency_info")
+            .arg(t.path("dependencies")),
+    );
+    let dependencies = std::fs::read(t.path("dependencies")).unwrap();
+    assert!(
+        dependencies
+            .windows(replacement.as_os_str().as_encoded_bytes().len())
+            .any(|window| window == replacement.as_os_str().as_encoded_bytes())
+    );
+    let libraries = success(
+        Command::new("llvm-objdump")
+            .args(["--macho", "--dylibs-used"])
+            .arg(t.path("out")),
+    );
+    assert!(
+        libraries.contains("/example/libumbrella.dylib") && !libraries.contains("replacement.tbd"),
+        "{libraries}"
+    );
+    success(&mut command);
+    success(&mut command);
+    // A same-command relink must reread the selected replacement.
+    std::fs::write(&replacement, stub("_different")).unwrap();
+    let failed = command.output().unwrap();
+    assert!(
+        !failed.status.success(),
+        "stale replacement exports accepted"
+    );
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("selected"));
+}
+
+#[test]
+fn retained_lto_object_supports_debugging_and_is_recreated() {
+    if !cfg!(target_os = "macos") {
+        eprintln!("skipping: native macOS libLTO required");
+        return;
+    }
+    let t = Md::new();
+    let source = t.path("main.c");
+    let object = t.path("main.o");
+    let retained = t.path("retained.o");
+    std::fs::write(&source, "int main(void) { return 0; }").unwrap();
+    success(
+        Command::new("xcrun")
+            .args(["clang", "-flto", "-g", "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object),
+    );
+    let clang = success(Command::new("xcrun").args(["-f", "clang"]));
+    let lto = std::path::Path::new(clang.trim())
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("lib/libLTO.dylib");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command.env("BALD_CACHE", t.path("cache"));
+    command
+        .args(["-arch", "arm64", "-o"])
+        .arg(t.path("out"))
+        .arg(&object)
+        .arg("-lto_library")
+        .arg(lto)
+        .arg("-object_path_lto")
+        .arg(&retained);
+    for _ in 0..2 {
+        success(&mut command);
+        assert!(retained.exists());
+        let map = success(
+            Command::new("dsymutil")
+                .args(["--dump-debug-map"])
+                .arg(t.path("out")),
+        );
+        assert!(
+            map.contains(retained.to_str().unwrap()) && !map.contains("<lto>"),
+            "{map}"
+        );
+        success(
+            Command::new("dsymutil")
+                .arg(t.path("out"))
+                .arg("-o")
+                .arg(t.path("out.dSYM")),
+        );
+        std::fs::remove_file(&retained).unwrap();
+    }
+    std::fs::write(&retained, b"previous side output").unwrap();
+    // Failure after code generation must roll back the requested side output.
+    let failed = command
+        .args(["-sectcreate", "__TEXT", "__probe"])
+        .arg(t.path("missing-section-data"))
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(std::fs::read(&retained).unwrap(), b"previous side output");
+}
+
+#[test]
+fn binary_reexport_override_matches_apple_linker() {
+    if !cfg!(target_os = "macos") {
+        eprintln!("skipping: Apple linker required for -dylib_file reference");
+        return;
+    }
+    let t = Md::new();
+    let sdk = bald_test_support::macho::sdk_path().expect("macOS SDK");
+    let nested = t.cc("nested.c", "int selected(void) { return 42; }");
+    let umbrella = t.cc("umbrella.c", "int anchor(void) { return 0; }");
+    let main = t.cc(
+        "main.c",
+        "int selected(void); int main(void) { return selected(); }",
+    );
+    let install = "/unavailable/libnested.dylib";
+    let nested_dylib = t.path("nested.dylib");
+    let umbrella_dylib = t.path("umbrella.dylib");
+    let replacement = t.path("relocated.dylib");
+    let base = || {
+        let mut command = Command::new("ld64.lld");
+        command.args([
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+        ]);
+        command
+    };
+    success(
+        base()
+            .args(["-dylib", "-install_name", install])
+            .arg(nested)
+            .arg("-o")
+            .arg(&nested_dylib),
+    );
+    success(
+        base()
+            .args(["-dylib", "-install_name", "/example/umbrella.dylib"])
+            .arg(umbrella)
+            .arg("-reexport_library")
+            .arg(&nested_dylib)
+            .arg("-o")
+            .arg(&umbrella_dylib),
+    );
+    std::fs::rename(nested_dylib, &replacement).unwrap();
+    for linker in [env!("CARGO_BIN_EXE_bald"), "/usr/bin/ld"] {
+        let output = t.path("out");
+        success(
+            Command::new(linker)
+                .args([
+                    "-arch",
+                    "arm64",
+                    "-platform_version",
+                    "macos",
+                    "11.0",
+                    "11.0",
+                    "-syslibroot",
+                ])
+                .arg(&sdk)
+                .arg("-lSystem")
+                .arg(&main)
+                .arg(&umbrella_dylib)
+                .arg("-dylib_file")
+                .arg(format!("{install}:{}", replacement.display()))
+                .arg("-o")
+                .arg(&output),
+        );
+        let libs = success(
+            Command::new("llvm-objdump")
+                .args(["--macho", "--dylibs-used"])
+                .arg(&output),
+        );
+        assert!(
+            libs.contains("/example/umbrella.dylib") && !libs.contains("relocated.dylib"),
+            "{libs}"
+        );
+    }
+}

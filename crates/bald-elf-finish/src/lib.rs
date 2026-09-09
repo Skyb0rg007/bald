@@ -360,6 +360,8 @@ pub fn finish_link_expanded<'link>(
                         && !args.elf.output_kind.is_relocatable(),
                     dynamic_linker: &args.elf.layout.dynamic_linker,
                     library_paths: &args.common.lib_dirs,
+                    rpath_link: &args.elf.dynamic.rpath_link,
+                    rpath: &args.common.rpath,
                 },
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {

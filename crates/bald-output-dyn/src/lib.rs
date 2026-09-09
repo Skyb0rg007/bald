@@ -181,6 +181,7 @@ pub fn write_dynamic<'link>(
                 needed: &metadata.needed_off,
                 soname: metadata.soname_off,
                 runpath: metadata.runpath_off,
+                legacy_rpath: metadata.legacy_rpath,
                 filters: &metadata.filter_offs,
                 auxiliaries: &metadata.auxiliary_offs,
                 audit: metadata.audit_off,

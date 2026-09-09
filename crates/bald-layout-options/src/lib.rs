@@ -87,6 +87,7 @@ pub struct DynamicOptions<'a> {
     pub soname: Option<&'a str>,
     pub export_dynamic: bool,
     pub rpath: Option<&'a str>,
+    pub legacy_rpath: bool,
     pub audit: Option<String>,
     pub depaudit: Option<String>,
     pub filter: &'a [String],

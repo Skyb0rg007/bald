@@ -183,6 +183,8 @@ pub struct ElfLinkState {
 }
 
 pub struct ElfDynamicState {
+    pub rpath_link: Vec<String>,
+    pub legacy_rpath: bool,
     pub audit: Vec<String>,
     pub depaudit: Vec<String>,
     pub filter: Vec<String>,
@@ -345,6 +347,8 @@ impl Default for ElfLinkState {
 impl Default for ElfDynamicState {
     fn default() -> Self {
         Self {
+            rpath_link: Vec::new(),
+            legacy_rpath: false,
             audit: Vec::new(),
             depaudit: Vec::new(),
             filter: Vec::new(),

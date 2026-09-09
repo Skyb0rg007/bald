@@ -136,11 +136,17 @@ pub fn write_dependency_file(
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
 /// resolvable, and it is walked only when the check runs.
+pub struct DsoSearchPaths<'a> {
+    pub dynamic_linker: &'a str,
+    pub libraries: &'a [std::path::PathBuf],
+    pub link: &'a [String],
+    pub runtime: &'a [String],
+}
+
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    dynamic_linker: &str,
-    library_directories: &[std::path::PathBuf],
+    paths: DsoSearchPaths<'_>,
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
@@ -151,6 +157,7 @@ pub fn check_shlib_undefined<'link>(
     // AS_NEEDED input. Positional selection correctly omits a duplicate
     // DT_NEEDED entry, but the interpreter is still in the process-wide
     // lookup scope and satisfies libc's private `_dl_*` imports.
+    let dynamic_linker = paths.dynamic_linker;
     let interpreter_soname = Path::new(dynamic_linker)
         .file_name()
         .map(|name| name.as_encoded_bytes());
@@ -202,7 +209,15 @@ pub fn check_shlib_undefined<'link>(
     // Something is missing, so the DT_NEEDED chain has to be walked: a
     // library commonly leans on one it names itself rather than one the
     // command line mentions, and those definitions count.
-    let mut dirs: Vec<PathBuf> = library_directories.to_vec();
+    let mut dirs: Vec<PathBuf> = paths.libraries.to_vec();
+    let lib_token = if dsos
+        .first()
+        .is_some_and(|dso| dso.e_machine == bald_elf::EM_386)
+    {
+        "lib"
+    } else {
+        "lib64"
+    };
     if !dynamic_linker.is_empty()
         && let Some(parent) = Path::new(dynamic_linker).parent()
     {
@@ -257,16 +272,46 @@ pub fn check_shlib_undefined<'link>(
             continue;
         }
         let text = String::from_utf8_lossy(&name).into_owned();
-        let found = search
+        let origin = std::fs::canonicalize(
+            Path::new(&from)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
+        let expand = |entry: &str| {
+            PathBuf::from(
+                entry
+                    .replace("${ORIGIN}", &origin.to_string_lossy())
+                    .replace("$ORIGIN", &origin.to_string_lossy())
+                    .replace("${LIB}", lib_token)
+                    .replace("$LIB", lib_token),
+            )
+        };
+        let link_dirs: Vec<PathBuf> = paths
+            .link
             .iter()
+            .chain(paths.runtime)
+            .flat_map(|entry| entry.split(':'))
+            .map(expand)
+            .collect();
+        let found = link_dirs
+            .iter()
+            .chain(search.iter())
             .chain(dirs.iter())
             .map(|dir| dir.join(&text))
-            .find(|path| path.exists());
+            .find(|path| {
+                if path.exists() {
+                    true
+                } else {
+                    bald_input_cache_state::note_miss(input_context.cache_recorder(), path);
+                    false
+                }
+            });
         let Some(path) = found else {
             // ld warns and carries on; whatever it could not rule out is
             // reported below on its own.
             diagnostics.warn(format_args!(
-                "{text}, needed by {from}, not found (try -rpath)"
+                "{text}, needed by {from}, not found (try -rpath-link)"
             ));
             continue;
         };

@@ -108,6 +108,7 @@ pub struct SymtabInputs<'a> {
     pub discard_locals: bool,
     // Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
     pub debug_map: bool,
+    pub ast_paths: &'a [String],
     // -exported_symbols_list: the only names that stay EXTERNAL. Anything
     // else defined here becomes a local symbol.
     pub exported: Option<&'a [String]>,
@@ -237,6 +238,16 @@ impl<'data> SymtabBuilder<'data> {
         if !input.debug_map || input.discard_locals {
             return Ok(());
         }
+        for path in input.ast_paths {
+            let n_strx = intern(&mut self.strtab, &mut self.interned, path.as_bytes())?;
+            self.nlists.push(Nlist64 {
+                n_strx,
+                n_type: bald_macho::N_AST,
+                n_sect: 0,
+                n_desc: 0,
+                n_value: 0,
+            });
+        }
         let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
         for (object_index, object) in input.objects.iter().enumerate() {
             let object_id = ObjectId::from_usize_unchecked(object_index);
@@ -277,7 +288,7 @@ impl<'data> SymtabBuilder<'data> {
                     )),
             )?;
             match symbol.n_type {
-                N_SO | N_OSO => {}
+                N_SO | N_OSO | bald_macho::N_AST => {}
                 N_FUN if name.is_empty() => {}
                 _ => {
                     let Some((section, address)) =

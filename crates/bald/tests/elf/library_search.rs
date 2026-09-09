@@ -1,0 +1,184 @@
+use bald_test_support::elf_tools::readelf;
+use std::{path::Path, process::Command};
+
+fn success(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn indirect_search_paths_and_dynamic_tags() {
+    if !["clang", "ld.lld", readelf()].iter().all(|tool| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }) {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for directory in ["good", "bad"] {
+        std::fs::create_dir(root.join(directory)).unwrap();
+    }
+    let compile = |name: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let child = compile("child", "int child(void) { return 42; }");
+    let wrong = compile("wrong", "int wrong(void) { return 1; }");
+    let parent = compile(
+        "parent",
+        "int child(void); int parent(void) { return child(); }",
+    );
+    let main = compile("main", "int parent(void); void _start(void) { parent(); }");
+    for (directory, object) in [("good", &child), ("bad", &wrong)] {
+        success(
+            Command::new("ld.lld")
+                .args(["-shared", "-soname", "libchild.so", "-o"])
+                .arg(root.join(directory).join("libchild.so"))
+                .arg(object),
+        );
+    }
+    let library = root.join("libparent.so");
+    success(
+        Command::new("ld.lld")
+            .args(["-shared", "-soname", "libparent.so", "-o"])
+            .arg(&library)
+            .arg(parent)
+            .arg(root.join("good/libchild.so")),
+    );
+    let link = |linker: &Path, extra: &[String]| {
+        let mut command = Command::new(linker);
+        command
+            .args(["-m", "elf_x86_64", "--no-allow-shlib-undefined"])
+            .arg("-o")
+            .arg(root.join("out"))
+            .arg(&main)
+            .arg(&library)
+            .args(extra);
+        command
+    };
+    let good = root.join("good").display().to_string();
+    let bad = root.join("bad").display().to_string();
+    let mut linkers = vec![Path::new(env!("CARGO_BIN_EXE_bald")), Path::new("ld.lld")];
+    if cfg!(target_os = "linux") && Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(Path::new("ld.bfd"));
+    }
+    for linker in linkers {
+        // LLD does not walk the indirect dependency graph for this diagnostic.
+        if linker != Path::new("ld.lld") {
+            assert!(
+                !link(linker, &[]).output().unwrap().status.success(),
+                "baseline unexpectedly passed: {linker:?}"
+            );
+        }
+        for flags in [
+            vec!["-rpath-link".into(), good.clone()],
+            vec![format!(
+                "--rpath-link={}:{good}",
+                root.join("missing").display()
+            )],
+            vec![
+                "--rpath-link".into(),
+                root.join("missing").display().to_string(),
+                format!("-rpath-link={good}"),
+            ],
+        ] {
+            success(&mut link(linker, &flags));
+            let tags = success(Command::new(readelf()).arg("-d").arg(root.join("out")));
+            assert!(tags.contains("libparent.so"));
+            assert!(
+                !tags.contains("libchild.so")
+                    && !tags.contains("RPATH")
+                    && !tags.contains("RUNPATH"),
+                "{tags}"
+            );
+        }
+        // The first existing dependency wins; a later directory must not
+        // replace it merely because it would satisfy more symbols.
+        if linker != Path::new("ld.lld") {
+            assert!(
+                !link(linker, &[format!("-rpath-link={bad}:{good}")])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        }
+        assert!(
+            !link(linker, &[format!("-rpath-link={good}"), "-lchild".into()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        for (flags, expected, absent) in [
+            (vec!["--disable-new-dtags"], "(RPATH)", "(RUNPATH)"),
+            (vec!["--enable-new-dtags"], "(RUNPATH)", "(RPATH)"),
+            (
+                vec!["--enable-new-dtags", "--disable-new-dtags"],
+                "(RPATH)",
+                "(RUNPATH)",
+            ),
+            (
+                vec!["--disable-new-dtags", "--enable-new-dtags"],
+                "(RUNPATH)",
+                "(RPATH)",
+            ),
+        ] {
+            let mut flags: Vec<String> = flags.into_iter().map(str::to_owned).collect();
+            flags.extend([
+                format!("-rpath-link={good}"),
+                "-rpath=$ORIGIN/runtime".into(),
+            ]);
+            success(&mut link(linker, &flags));
+            let tags = success(Command::new(readelf()).arg("-d").arg(root.join("out")));
+            assert!(
+                tags.contains(expected)
+                    && !tags.contains(absent)
+                    && tags.contains("$ORIGIN/runtime"),
+                "{tags}"
+            );
+        }
+    }
+    // A reproducer must use the archived dependency search tree, even after
+    // the original libraries disappear.
+    let archive = root.join("repro.tar");
+    success(&mut link(
+        Path::new(env!("CARGO_BIN_EXE_bald")),
+        &[
+            format!("-rpath-link={good}"),
+            format!("--reproduce={}", archive.display()),
+        ],
+    ));
+    success(
+        Command::new("tar")
+            .arg("-xf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(root),
+    );
+    std::fs::rename(root.join("good"), root.join("original-good")).unwrap();
+    std::fs::rename(&library, root.join("original-parent.so")).unwrap();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(root.join("repro"))
+            .arg("@response.txt"),
+    );
+}

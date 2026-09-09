@@ -428,6 +428,7 @@ pub struct LoadedInputs<'link> {
     pub dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     pub target_cputype: i32,
     pub explicit_dylibs: usize,
+    pub lto_object: Option<&'link [u8]>,
 }
 enum LoadedInput<'link> {
     Object(macho_input::MachoObject<'link>),
@@ -452,6 +453,7 @@ struct LoadedState<'link> {
     dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     archive_members: Vec<ArchiveMember<'link>>,
     bitcode: Vec<&'link [u8]>,
+    lto_object: Option<&'link [u8]>,
     bitcode_members: Vec<(String, &'link [u8])>,
 }
 
@@ -502,6 +504,7 @@ pub fn load<'link>(
         dylib_paths: state.dylibs,
         target_cputype,
         explicit_dylibs,
+        lto_object: state.lto_object,
     })
 }
 
@@ -776,10 +779,15 @@ fn run_lto<'link>(
     let preserve = lto_preserve_set(state, request, &lto)?;
     let object = lto.compile(&state.bitcode, preserve.iter())?;
     let generated = storage.retain(object).as_slice();
-    state.objects.push(
-        macho_input::parse_bytes("<lto>".to_string(), generated)
-            .map_err(bald_error::Error::into_anyhow)?,
-    );
+    state.lto_object = Some(generated);
+    let name = request
+        .options
+        .object_path_lto
+        .as_ref()
+        .map_or_else(|| "<lto>".to_string(), |path| path.display().to_string());
+    state
+        .objects
+        .push(macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?);
     phase("lto");
     Ok(())
 }

@@ -1,6 +1,6 @@
 use super::{
     Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState,
-    ElfLinkState, Path, PathBuf, Result, UndefAction, bail, load_dynamic_list, load_version_script,
+    ElfLinkState, Path, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
     parse_address, parse_orphan_handling, parse_section_start, parse_u64, parse_unresolved,
 };
 
@@ -106,14 +106,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-undefined-version" => state.elf_dynamic.no_undefined_version = true,
         "--undefined-version" => state.elf_dynamic.no_undefined_version = false,
         "--wrap" => state.elf_dynamic.wrap.push(next(arg)?.to_string()),
-        "-rpath-link" | "--rpath-link" => bail!(
-            "{arg} is not implemented: it adds link-time-only DSO search paths, which are not equivalent to -L"
-        ),
-        // Bald emits DT_RUNPATH, so the positive form is already satisfied.
-        "--enable-new-dtags" => {}
-        "--disable-new-dtags" => bail!(
-            "--disable-new-dtags is not implemented: it requires DT_RPATH instead of DT_RUNPATH"
-        ),
+        "-rpath-link" | "--rpath-link" => state.elf_dynamic.rpath_link.push(next(arg)?.to_string()),
+        "--enable-new-dtags" => state.elf_dynamic.legacy_rpath = false,
+        "--disable-new-dtags" => state.elf_dynamic.legacy_rpath = true,
         "--no-dynamic-linker" => state.elf_layout.dynamic_linker.clear(),
         "-Bsymbolic" => state.elf_dynamic.bsymbolic = Bsymbolic::All,
         "-Bsymbolic-functions" => state.elf_dynamic.bsymbolic = Bsymbolic::Functions,
