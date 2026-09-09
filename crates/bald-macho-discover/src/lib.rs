@@ -278,8 +278,26 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             // A record's function is the relocation at offset 0 of its
             // 32-byte entry. Anything that cannot be resolved counts as live:
             // the reservation must never be short.
+            let record_count = sec.size / 32;
+            // Only filtered, multi-record sections need repeated lookups.
+            // Index their function relocations once. Reverse traversal keeps
+            // the first relocation at a duplicate offset, matching `find`.
+            let function_relocs = (live.is_some() && record_count > 1).then(|| {
+                let mut indexed = vec![None; record_count as usize];
+                for r in sec.relocs.iter().rev() {
+                    let at = r.r_address as u64;
+                    if at.is_multiple_of(32) && at / 32 < record_count {
+                        indexed[(at / 32) as usize] = Some(r);
+                    }
+                }
+                indexed
+            });
             let record_live = |at: u64| -> bool {
-                let Some(r) = sec.relocs.iter().find(|r| r.r_address as u64 == at) else {
+                let relocation = match &function_relocs {
+                    Some(indexed) => indexed[(at / 32) as usize],
+                    None => sec.relocs.iter().find(|r| r.r_address as u64 == at),
+                };
+                let Some(r) = relocation else {
                     return true;
                 };
                 let target_section = if r.is_extern() {
@@ -306,7 +324,6 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         .unwrap_or(true)
                 })
             };
-            let record_count = sec.size / 32;
             // Repeated relocation searches grow quadratically with the
             // number of records in this section. When dead stripping is off,
             // the complete range is live and needs neither searches nor a
@@ -485,15 +502,20 @@ mod tests {
                 "__compact_unwind",
                 96,
                 0,
-                // Reverse order, as emitted by Mach-O assemblers. The last
-                // record has no function relocation and must be reserved
-                // conservatively even when dead stripping is enabled.
+                // Mostly reverse order, as emitted by Mach-O assemblers,
+                // with duplicate offsets appended out of order. The first
+                // relocation must win for both live and dead functions.
+                // The last record has no function relocation and must be
+                // reserved conservatively even with dead stripping enabled.
                 vec![
                     local(88, 1),
                     local(56, 2),
                     local(32, 2),
                     local(24, 1),
                     local(0, 1),
+                    local(32, 1),
+                    local(0, 2),
+                    local(1, 2), // not a function field
                 ],
             ),
         ];

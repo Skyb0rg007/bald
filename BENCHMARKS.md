@@ -335,6 +335,41 @@ followed by an object that must still split and remap its relocation.
 Plans, raw samples, phase diagnostics, binary identities, and test logs are
 in `.tmp/macos-perf-20260906/unsplit/`.
 
+#### Index compact-unwind function relocations for liveness filtering
+
+When dead stripping filters a compact-unwind section with multiple records,
+build an offset-indexed table of function relocations once. Previously,
+reservation sizing searched the full relocation list for each record. The
+table changes this lookup work from quadratic to linear, costs one pointer
+per record (about 96 KB for 12,000 records), and is temporary per section.
+Single-record sections retain their search path, and unfiltered sections do
+not allocate the index. Reverse traversal preserves the first relocation at
+duplicate offsets; absent or unresolved function relocations still count as
+live.
+
+Six alternating phase diagnostics per arm against parent `91126258` reduced
+the large unwind layout phase from 18.055 to 0.118 ms and LLVM layout from
+29.322 to 20.438 ms. All diagnostic outputs matched and executed correctly.
+A three-block, eight-round end-to-end screen completed in 131 seconds under
+an external 180-second limit, with executed warmup references and byte
+validation of every timed output:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -79.51% | -96.58% | -0.12% |
+| LLVM application, dead strip | -3.52% | -42.38% | +0.17% |
+| 2,000-object chain, dead strip | -0.25% | +0.74% | +0.53% |
+| 2,000-object chain, ordinary link | +0.54% | +0.73% | -0.94% |
+
+This remains **experimental and not accepted under the 0.5% gate**. There
+are too few blocks for simultaneous bounds; small-case estimates and control
+variation exceed the budget. The run was not extended after seeing results.
+All 60 native Mach-O tests and the focused discovery test passed, along with
+formatting and clippy. The discovery test now includes out-of-order duplicate
+offsets for both live and dead functions, a non-function field, missing
+function relocations, and the zero/single/multiple-record boundary. Evidence
+is in `.tmp/macos-perf-20260906/cu-index/`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
