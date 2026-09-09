@@ -12,6 +12,7 @@
 //! just occasionally a couple of instructions larger than a relaxing linker.
 
 use anyhow::{Result, bail};
+use bald_riscv_encoding::{patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
 use rustc_hash::FxHashMap;
 
 use bald_elf::{
@@ -76,17 +77,6 @@ fn write_uleb128_fixed(b: &mut [u8], o: usize, v: u64, len: usize) {
     }
 }
 
-/// Put the 20-bit high part of `v` into a U-type instruction (auipc/lui). The
-/// +0x800 compensates for the paired low part's sign extension.
-fn set_hi20(insn: u32, v: i64) -> u32 {
-    let hi = ((v + 0x800) >> 12) as u32 & 0xf_ffff;
-    (insn & 0xfff) | (hi << 12)
-}
-/// Put the 12-bit low part of `v` into an I-type instruction (addi/jalr/load).
-fn set_lo12_i(insn: u32, v: i64) -> u32 {
-    let lo = (v as u32) & 0xfff;
-    (insn & 0x000f_ffff) | (lo << 20)
-}
 /// Put the 12-bit low part of `v` into an S-type instruction (store).
 fn set_lo12_s(insn: u32, v: i64) -> u32 {
     let lo = (v as u32) & 0xfff;

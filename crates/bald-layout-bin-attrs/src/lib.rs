@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use bald_binary_write::write_uleb128 as push_uleb;
+
 use anyhow::{Context, Result, bail};
 
 use bald_elf::{
@@ -377,20 +379,6 @@ fn merge_riscv_attribute(
     };
     merged.insert(tag, result);
     Ok(())
-}
-
-fn push_uleb(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let mut byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value != 0 {
-            byte |= 0x80;
-        }
-        out.push(byte);
-        if value == 0 {
-            break;
-        }
-    }
 }
 
 fn encode_riscv_attributes(

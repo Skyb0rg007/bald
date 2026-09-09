@@ -167,10 +167,7 @@ pub fn write_plt_riscv64(
     gp: &OutputSection,
     rp: &OutputSection,
 ) {
-    // High 20 bits of `v` (auipc), with the +0x800 low-part carry.
-    let hi20 = |insn: u32, v: i64| (insn & 0xfff) | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12;
-    // Low 12 bits of `v` into an I-type immediate (ld/addi).
-    let lo12 = |insn: u32, v: i64| (insn & 0x000f_ffff) | ((v as u32 & 0xfff) << 20);
+    use bald_riscv_encoding::{patch_hi20 as hi20, patch_lo12_i as lo12};
 
     // PLT0: derive &.got.plt PC-relatively from the first instruction.
     let p0 = plt.offset as usize;

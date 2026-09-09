@@ -14,19 +14,7 @@ use bald_macho::{
 use bald_macho_chained as chained;
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 
-pub fn uleb(out: &mut Vec<u8>, mut v: u64) {
-    loop {
-        let mut byte = (v & 0x7f) as u8;
-        v >>= 7;
-        if v != 0 {
-            byte |= 0x80;
-        }
-        out.push(byte);
-        if v == 0 {
-            break;
-        }
-    }
-}
+pub use bald_binary_write::write_uleb128 as uleb;
 
 pub fn sleb(out: &mut Vec<u8>, mut v: i64) {
     loop {

@@ -1,0 +1,49 @@
+//! RISC-V instruction fields shared by relocation and PLT writers.
+//! Callers own displacement arithmetic and range validation.
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// Set a U-type immediate, including the carry for a signed low 12-bit part.
+#[inline(always)]
+pub const fn patch_hi20(instruction: u32, value: i64) -> u32 {
+    let hi = ((value + 0x800) >> 12) as u32 & 0xf_ffff;
+    (instruction & 0xfff) | (hi << 12)
+}
+
+/// Set the low 12 bits of `value` in an I-type instruction.
+#[inline(always)]
+pub const fn patch_lo12_i(instruction: u32, value: i64) -> u32 {
+    (instruction & 0x000f_ffff) | ((value as u32 & 0xfff) << 20)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paired_immediates_preserve_signed_low_part_carries() {
+        for value in [
+            -0x8000_0000,
+            -4097,
+            -2049,
+            -2048,
+            -1,
+            0,
+            2047,
+            2048,
+            4095,
+            0x7fff_f7ff,
+        ] {
+            // AUIPC t2 and LD t3, disp(t2), with stale immediate bits set.
+            let hi = patch_hi20(0xffff_f397, value);
+            let lo = patch_lo12_i(0xfff3_be03, value);
+            assert_eq!(hi & 0xfff, 0x397);
+            assert_eq!(lo & 0x000f_ffff, 0x3be03);
+            let decoded_hi = (hi & 0xffff_f000) as i32 as i64;
+            let decoded_lo = (lo as i32 >> 20) as i64;
+            assert_eq!(decoded_hi + decoded_lo, value);
+        }
+        assert_eq!(patch_hi20(0x397, 2048), 0x1397);
+        assert_eq!(patch_lo12_i(0x3be03, 2048), 0x8003_be03);
+    }
+}

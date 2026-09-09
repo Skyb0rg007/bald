@@ -1,0 +1,4 @@
+[package]
+name = "bald-riscv-encoding"
+version.workspace = true
+edition.workspace = true

@@ -5,6 +5,79 @@ use bald_test_support::elf_tools::{read_at_va, readelf, sym_addr};
 use std::{path::PathBuf, process::Command};
 
 #[test]
+fn safe_icf_disables_folding_for_malformed_address_significance() {
+    if !tools()
+        || Command::new("llvm-objcopy")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        eprintln!("skipping: LLVM tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "addrsig.s",
+        r#"
+.section .text.a,"ax",@progbits
+.globl a
+.type a,@function
+a: ret
+.size a, .-a
+.section .text.b,"ax",@progbits
+.globl b
+.type b,@function
+b: ret
+.size b, .-b
+.addrsig
+.addrsig_sym a
+"#,
+    );
+    for (name, payload, folds) in [
+        ("original", None, false),
+        ("empty", Some(&[][..]), true),
+        ("padded_null", Some(&[0x80, 0][..]), true),
+        ("truncated", Some(&[0x80][..]), false),
+        ("overlong", Some(&[0x80; 11][..]), false),
+        (
+            "overflow",
+            Some(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..]),
+            false,
+        ),
+    ] {
+        let input = if let Some(payload) = payload {
+            let data = t.path(&format!("{name}.bin"));
+            std::fs::write(&data, payload).unwrap();
+            let patched = t.path(&format!("{name}.o"));
+            let output = Command::new("llvm-objcopy")
+                .arg("--update-section")
+                .arg(format!(".llvm_addrsig={}", data.display()))
+                .arg(&object)
+                .arg(&patched)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            patched
+        } else {
+            object.clone()
+        };
+        let image = t.path(&format!("{name}.elf"));
+        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--icf=safe", "-e", "a", "-o"])
+            .arg(&image)
+            .arg(input)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        assert_eq!(
+            sym_addr(&image, "a") == sym_addr(&image, "b"),
+            folds,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn static_executable_is_valid_aarch64_elf() {
     if !tools() {
         eprintln!("skipping: llvm/clang tools not available");

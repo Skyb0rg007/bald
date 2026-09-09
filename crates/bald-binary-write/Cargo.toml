@@ -1,0 +1,4 @@
+[package]
+name = "bald-binary-write"
+version.workspace = true
+edition.workspace = true

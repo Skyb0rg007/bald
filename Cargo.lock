@@ -231,6 +231,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-binary-write"
+version = "0.1.0"
+
+[[package]]
 name = "bald-bumpalloc"
 version = "0.1.0"
 dependencies = [
@@ -710,6 +714,7 @@ name = "bald-icf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
@@ -1172,6 +1177,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-binary-write",
  "bald-elf",
  "bald-error",
  "bald-input-types",
@@ -1811,6 +1817,7 @@ dependencies = [
 name = "bald-macho-dyld"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-write",
  "bald-macho",
  "bald-macho-chained",
  "bald-macho-ids",
@@ -2302,6 +2309,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-riscv-encoding",
  "rustc-hash",
 ]
 
@@ -2546,6 +2554,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-util",
+ "bald-riscv-encoding",
  "bytemuck",
 ]
 
@@ -2720,6 +2729,7 @@ name = "bald-pe-pdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-cache-codec",
  "bald-parallel-write",
  "hashbrown",
@@ -3014,6 +3024,10 @@ dependencies = [
  "bald-error",
  "libc",
 ]
+
+[[package]]
+name = "bald-riscv-encoding"
+version = "0.1.0"
 
 [[package]]
 name = "bald-route"

@@ -675,24 +675,23 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 )?;
                 let mut pos = start;
                 let read_uleb = |pos: &mut usize| -> Result<u64> {
-                    let mut value = 0u64;
-                    let mut shift = 0u32;
-                    loop {
-                        if *pos >= end {
-                            bail!("truncated ULEB in linker optimization hints");
+                    use bald_binary_read::Leb128Error;
+
+                    bald_binary_read::read_uleb128(&data[..end], pos).map_err(|error| {
+                        match error {
+                            Leb128Error::Truncated => {
+                                anyhow::anyhow!("truncated ULEB in linker optimization hints")
+                            }
+                            // The old decoder checked the command boundary before
+                            // inspecting an eleventh byte. Preserve its diagnostic.
+                            Leb128Error::TooLong if *pos == end => {
+                                anyhow::anyhow!("truncated ULEB in linker optimization hints")
+                            }
+                            Leb128Error::Overflow | Leb128Error::TooLong => {
+                                anyhow::anyhow!("overflowing ULEB in linker optimization hints")
+                            }
                         }
-                        let byte = data[*pos];
-                        *pos += 1;
-                        let payload = (byte & 0x7f) as u64;
-                        if shift > 63 || (shift == 63 && payload > 1) {
-                            bail!("overflowing ULEB in linker optimization hints");
-                        }
-                        value |= payload << shift;
-                        if byte & 0x80 == 0 {
-                            return Ok(value);
-                        }
-                        shift += 7;
-                    }
+                    })
                 };
                 while pos < end {
                     let kind = read_uleb(&mut pos)?;
@@ -1230,6 +1229,67 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         compatibility_version: tbd_compat.unwrap_or(0x1_0000),
         current_version: tbd_current.unwrap_or(0x1_0000),
     })
+}
+
+#[cfg(test)]
+mod optimization_hint_tests {
+    use super::*;
+
+    fn object(payload: &[u8]) -> Vec<u8> {
+        let mut bytes: Vec<u8> = [
+            MH_MAGIC_64,
+            CPU_TYPE_ARM64 as u32,
+            0,
+            MH_OBJECT,
+            1,
+            16,
+            0,
+            0,
+            LC_LINKER_OPTIMIZATION_HINT,
+            16,
+            48,
+            payload.len() as u32,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    #[test]
+    fn decodes_hint_arguments_with_absolute_command_offsets() {
+        let bytes = object(&[LOH_ARM64_ADRP_ADRP, 2, 0x80, 0x20, 0x84, 0x20, 0]);
+        let parsed = parse_bytes("hints.o".into(), &bytes).unwrap();
+        assert_eq!(parsed.optimization_hints.len(), 1);
+        assert_eq!(parsed.optimization_hints[0].kind, LOH_ARM64_ADRP_ADRP);
+        assert_eq!(parsed.optimization_hints[0].args, [4096, 4100, 0]);
+    }
+
+    #[test]
+    fn malformed_hints_preserve_boundary_and_overflow_diagnostics() {
+        for (payload, reason) in [
+            (&[0x80][..], "truncated"),
+            (&[0x80; 10][..], "truncated"),
+            (&[0x80; 11][..], "overflowing"),
+            (
+                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..],
+                "overflowing",
+            ),
+        ] {
+            let mut bytes = object(payload);
+            // Bytes outside the command's payload cannot terminate its ULEB.
+            bytes.push(0);
+            let error = match parse_bytes("hints.o".into(), &bytes) {
+                Ok(_) => panic!("malformed hint was accepted"),
+                Err(error) => error,
+            };
+            assert_eq!(
+                error.to_string(),
+                format!("{reason} ULEB in linker optimization hints")
+            );
+        }
+    }
 }
 
 #[cfg(test)]
