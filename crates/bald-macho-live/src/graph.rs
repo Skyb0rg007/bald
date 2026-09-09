@@ -3,17 +3,22 @@ use bald_macho::{
 };
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_names::ObjectNames;
 use bald_ragged_table::RaggedTable;
-use rustc_hash::FxHashMap;
 
 use crate::unwind;
 
-pub type Definitions = FxHashMap<NameId, Vec<AtomId>>;
+pub type Definitions = Vec<Vec<AtomId>>;
 type Edges = RaggedTable<Vec<AtomId>>;
 
-pub fn definitions(objects: &[MachoObject], object_names: &ObjectNames) -> Definitions {
-    let mut definitions = FxHashMap::default();
+pub fn definitions(
+    objects: &[MachoObject],
+    object_names: &ObjectNames,
+    name_count: usize,
+) -> Definitions {
+    // Name IDs are already contiguous within the link; indexing them directly
+    // avoids hashing for every definition and every reached named relocation.
+    let mut definitions = vec![Vec::new(); name_count];
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
@@ -21,16 +26,14 @@ pub fn definitions(objects: &[MachoObject], object_names: &ObjectNames) -> Defin
             }
             let section = object.sym_sect[symbol_index];
             if section.index() < object.sections.len() {
-                definitions
-                    .entry(object_names.get(InputSymbolId::new(
-                        ObjectId::from_usize_unchecked(object_index),
-                        SymbolId::from_usize_unchecked(symbol_index),
-                    )))
-                    .or_insert_with(Vec::new)
-                    .push(AtomId::new(
-                        ObjectId::from_usize_unchecked(object_index),
-                        section,
-                    ));
+                let name = object_names.get(InputSymbolId::new(
+                    ObjectId::from_usize_unchecked(object_index),
+                    SymbolId::from_usize_unchecked(symbol_index),
+                ));
+                definitions[name.index()].push(AtomId::new(
+                    ObjectId::from_usize_unchecked(object_index),
+                    section,
+                ));
             }
         }
     }
@@ -157,7 +160,7 @@ fn add_section_dependencies(
                 dependencies.push(AtomId::new(object_index, section));
             }
             let name = object_names.get(InputSymbolId::new(object_index, symbol_id));
-            if let Some(atoms) = definitions.get_mut(&name) {
+            if let Some(atoms) = definitions.get_mut(name.index()) {
                 dependencies.append(atoms);
             }
         } else if let Some(section_id) = InputSectionId::from_macho_ordinal(reloc.symbolnum())
@@ -184,7 +187,7 @@ fn add_named_target(
         return;
     }
     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-    if let Some(atoms) = definitions.get_mut(&name) {
+    if let Some(atoms) = definitions.get_mut(name.index()) {
         dependencies.append(atoms);
     }
 }

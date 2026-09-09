@@ -1988,7 +1988,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-ragged-table",
- "rustc-hash",
 ]
 
 [[package]]

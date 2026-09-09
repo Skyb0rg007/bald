@@ -38,7 +38,7 @@ pub fn collect(
     }
     for candidate in candidates {
         if let Some(name) = names.find(candidate)
-            && let Some(atoms) = definitions.get(&name)
+            && let Some(atoms) = definitions.get(name.index())
         {
             roots.extend(atoms.iter().copied());
         }

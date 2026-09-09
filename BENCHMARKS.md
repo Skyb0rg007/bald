@@ -460,6 +460,45 @@ same-numbered symbols have different names, while another name is shared
 across the objects. Final plans, diagnostics, raw samples, and test logs are
 in `.tmp/macos-perf-20260906/live-names/`.
 
+#### Index definition lists directly by name ID
+
+The reachability definition table now uses a vector indexed by the existing
+contiguous name IDs, removing the remaining hash lookups during definition
+construction and traversal. A name with no object definition has an empty
+slot and contributes no roots. Storage is proportional to all interned names,
+including those without definitions; the observed tables were dense:
+100,192 defined names out of 101,922 on LLVM, and 6,005 out of 6,007 on the
+many-object case. The reachability crate no longer depends on `rustc-hash`.
+
+Six alternating phase diagnostics per arm against parent `bb0ad8a3` reduced
+LLVM preparation from 52.231 to 47.167 ms and many-object dead-strip
+preparation from 0.663 to 0.565 ms. A three-block, eight-round full-link
+screen completed in 124 seconds under an external 180-second limit. Every
+warmup output executed successfully; every timed output matched its executed
+reference bytes.
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -2.38% | -96.68% | -0.06% |
+| LLVM application, dead strip | -3.08% | -63.15% | -0.02% |
+| 2,000-object chain, dead strip | -1.19% | -2.24% | +0.19% |
+| 2,000-object chain, ordinary link | -1.95% | +0.39% | +0.85% |
+
+No workload's paired estimate was slower than the parent. **The 0.5% bound
+remains unverified:** three blocks cannot establish the required simultaneous
+bounds, and ordinary-link baseline-copy variation exceeds the budget. No run
+was extended after results. Separate three-run alternating memory diagnostics
+measured essentially unchanged LLVM median peak resident memory: 369.70 MiB
+for the parent and 369.66 MiB for the candidate, with matching output bytes
+and successful execution.
+
+All 60 native tests, two focused reachability/discovery tests, formatting,
+and clippy passed. The reachability test now also checks an interned name
+without an object definition, including its use as a requested root. Final
+evidence is in `.tmp/macos-perf-20260906/live-dense/`; the preliminary table
+counts are in `live-inline/` in the same campaign. The single-target inline
+representation considered during that diagnostic was not implemented.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

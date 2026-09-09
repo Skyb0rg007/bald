@@ -55,7 +55,7 @@ pub fn compute_with_names(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> LiveSections {
-    let mut definitions = graph::definitions(objects, object_names);
+    let mut definitions = graph::definitions(objects, object_names, names.len());
     let roots = roots::collect(
         objects,
         root_candidates,
@@ -196,9 +196,12 @@ mod tests {
         other.symbols[1].n_sect = 2;
         other.sym_sect = [0, 1].map(InputSectionId::from_usize_unchecked).to_vec();
         let objects = [object, other];
-        let (names, object_names) = index_names(&objects);
+        let (mut names, object_names) = index_names(&objects);
+        // The shared index also contains names with no object definition,
+        // such as dylib exports. They must not introduce any roots.
+        names.intern_unchecked(b"imported_only");
         for root in [b"entry".as_slice(), b"shared".as_slice()] {
-            let mut definitions = graph::definitions(&objects, &object_names);
+            let mut definitions = graph::definitions(&objects, &object_names, names.len());
             let roots = roots::collect(&objects, &[root], false, &definitions, &names);
             let mut edges = graph::unwind_edges(&objects);
             let live = reachable(&objects, &object_names, &mut definitions, &mut edges, roots);
@@ -211,11 +214,13 @@ mod tests {
                     Some(expected)
                 );
             }
-            assert!(definitions[&names.find(b"shared").unwrap()].is_empty());
-            assert_eq!(definitions[&names.find(b"unused").unwrap()].len(), 2);
+            assert!(definitions[names.find(b"shared").unwrap().index()].is_empty());
+            assert_eq!(definitions[names.find(b"unused").unwrap().index()].len(), 2);
             assert_eq!(live.sections[1], [false, true]);
         }
         let live = compute(&objects, &[], false);
+        assert!(live.sections.iter().flatten().all(|&value| !value));
+        let live = compute_with_names(&objects, &[b"imported_only"], false, &names, &object_names);
         assert!(live.sections.iter().flatten().all(|&value| !value));
     }
 }
