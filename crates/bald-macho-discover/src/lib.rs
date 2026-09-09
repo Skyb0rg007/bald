@@ -183,10 +183,55 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     // is to be dereferenced.
     let mut local_got_def: Vec<Option<Def>> = Vec::new();
     let mut local_got_idx: FxHashMap<NameId, LocalGotSlotId> = FxHashMap::default();
+    // Thread-local variable references (TLVP): each unique TLV descriptor a
+    // TLVP_LOAD reloc points at gets a slot in __DATA,__thread_ptrs holding
+    // the descriptor's address. dyld reads the slot, calls the descriptor's
+    // thunk, and returns the variable's per-thread address.
+    //
+    // A descriptor's symbol need not be global. An "external" relocation on
+    // Mach-O only means r_symbolnum indexes the symbol table, not that the
+    // symbol is exported, and a translation unit's own thread-locals are
+    // referenced this way while staying local — every thread-local in Rust's
+    // std is. Those never reach `globals`, so remember the defining object
+    // alongside the name: here is the last point at which a local symbol's
+    // identity is unambiguous. A local is only ever referenced from the object
+    // that defines it, so the referencing object is the defining one.
+    let mut tlvp_names: Vec<NameId> = Vec::new();
+    let mut tlvp_local: Vec<Option<Def>> = Vec::new();
+    let mut tlvp_idx: FxHashMap<NameId, TlvpSlotId> = FxHashMap::default();
+    // GOT and TLVP kinds are disjoint. Share the traversal while keeping
+    // each table's first-reference order and definition updates independent.
     for (oi, obj) in objects.iter().enumerate() {
         let object_id = ObjectId::from_usize_unchecked(oi);
         for sec in &obj.sections {
             for r in &sec.relocs {
+                if !r.is_extern() {
+                    continue;
+                }
+                if has_dyld && is_tlvp_reloc(arch, r.r_type()) {
+                    let symbol_id = SymbolId::from_raw(r.symbolnum());
+                    let sym = &obj.symbols[symbol_id.index()];
+                    let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                    let def = sym.is_defined_sect().then(|| Def::Section {
+                        obj: object_id,
+                        sect: obj.sym_sect[symbol_id.index()],
+                        value: sym.n_value,
+                    });
+                    match tlvp_idx.get(&name) {
+                        // Seen only as undefined so far; take the definition.
+                        Some(&slot) if tlvp_local[slot.index()].is_none() => {
+                            tlvp_local[slot.index()] = def;
+                        }
+                        Some(_) => {}
+                        None => {
+                            tlvp_idx
+                                .insert(name, TlvpSlotId::from_usize_unchecked(tlvp_names.len()));
+                            tlvp_names.push(name);
+                            tlvp_local.push(def);
+                        }
+                    }
+                    continue;
+                }
                 // Every GOT-KIND relocation, and only those. Both spellings
                 // need a slot against a local definition:
                 //
@@ -204,9 +249,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 // NOT ImportRef::Call: a BRANCH26 to a local definition is an
                 // ordinary direct call wanting no slot at all, and giving it
                 // one changed the output of every link that needs none.
-                if !r.is_extern()
-                    || !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got))
-                {
+                if !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got)) {
                     continue;
                 }
                 let symbol_id = SymbolId::from_raw(r.symbolnum());
@@ -407,56 +450,6 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             }
         }
     }
-    // Thread-local variable references (TLVP): each unique TLV descriptor a
-    // TLVP_LOAD reloc points at gets a slot in __DATA,__thread_ptrs holding
-    // the descriptor's address. dyld reads the slot, calls the descriptor's
-    // thunk, and returns the variable's per-thread address.
-    //
-    // A descriptor's symbol need not be global. An "external" relocation on
-    // Mach-O only means r_symbolnum indexes the symbol table, not that the
-    // symbol is exported, and a translation unit's own thread-locals are
-    // referenced this way while staying local — every thread-local in Rust's
-    // std is. Those never reach `globals`, so remember the defining object
-    // alongside the name: here is the last point at which a local symbol's
-    // identity is unambiguous. A local is only ever referenced from the object
-    // that defines it, so the referencing object is the defining one.
-    let mut tlvp_names: Vec<NameId> = Vec::new();
-    let mut tlvp_local: Vec<Option<Def>> = Vec::new();
-    let mut tlvp_idx: FxHashMap<NameId, TlvpSlotId> = FxHashMap::default();
-    if has_dyld {
-        for (oi, obj) in objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize_unchecked(oi);
-            for sec in &obj.sections {
-                for r in &sec.relocs {
-                    if r.is_extern() && is_tlvp_reloc(arch, r.r_type()) {
-                        let symbol_id = SymbolId::from_raw(r.symbolnum());
-                        let sym = &obj.symbols[symbol_id.index()];
-                        let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                        let def = sym.is_defined_sect().then(|| Def::Section {
-                            obj: object_id,
-                            sect: obj.sym_sect[symbol_id.index()],
-                            value: sym.n_value,
-                        });
-                        match tlvp_idx.get(&name) {
-                            // Seen only as undefined so far; take the definition.
-                            Some(&slot) if tlvp_local[slot.index()].is_none() => {
-                                tlvp_local[slot.index()] = def;
-                            }
-                            Some(_) => {}
-                            None => {
-                                tlvp_idx.insert(
-                                    name,
-                                    TlvpSlotId::from_usize_unchecked(tlvp_names.len()),
-                                );
-                                tlvp_names.push(name);
-                                tlvp_local.push(def);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
     Discovery {
         stub_names,
         objc_stub_names,
@@ -481,6 +474,101 @@ mod tests {
         CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
     };
     use bald_macho_input::{MachoSection, parse_bytes};
+
+    #[test]
+    fn indirection_slots_take_a_late_definition_once() {
+        use bald_macho::{
+            ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21, N_EXT, N_SECT, N_UNDF,
+            Nlist64,
+        };
+
+        let mut header = [0u8; 32];
+        header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
+        header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
+        header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        let mut names = NameTable::default();
+        let name = names.intern_unchecked(b"_local_got");
+        let mut object_names = ObjectNames::default();
+        let objects: Vec<_> = (0..4)
+            .map(|index| {
+                let mut object = parse_bytes(format!("got-{index}.o"), &header).unwrap();
+                object_names.start_object();
+                object_names.push(name);
+                object.symbols.push(Nlist64 {
+                    n_strx: 0,
+                    n_type: N_EXT
+                        | if matches!(index, 1 | 2) {
+                            N_SECT
+                        } else {
+                            N_UNDF
+                        },
+                    n_sect: 1,
+                    n_desc: 0,
+                    n_value: index * 8,
+                });
+                object
+                    .sym_sect
+                    .push(InputSectionId::from_usize_unchecked(0));
+                object.sections.push(MachoSection {
+                    segname: "__DATA".into(),
+                    sectname: "__data".into(),
+                    addr: index * 8,
+                    size: 8,
+                    offset: 0,
+                    align_pow2: 3,
+                    flags: 0,
+                    relocs: [ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21]
+                        .into_iter()
+                        .flat_map(|kind| [kind; 2])
+                        .map(|kind| RelocationInfo {
+                            r_address: 0,
+                            r_info: (1 << 27) | (2 << 25) | (u32::from(kind) << 28),
+                        })
+                        .collect(),
+                    rewritten: None,
+                });
+                object
+            })
+            .collect();
+        object_names.finish();
+        let globals = [(
+            name,
+            Def::Section {
+                obj: ObjectId::from_usize_unchecked(1),
+                sect: InputSectionId::from_usize_unchecked(0),
+                value: 8,
+            },
+        )]
+        .into_iter()
+        .collect();
+        for has_dyld in [false, true] {
+            let found = discover(DiscoveryInputs {
+                arch: Arch::Arm64,
+                has_dyld,
+                objects: &objects,
+                live: None,
+                names: &names,
+                object_names: &object_names,
+                globals: &globals,
+                commons: &FxHashMap::default(),
+                import_ordinal: &FxHashMap::default(),
+                flat_ok: true,
+            });
+            assert_eq!(found.local_got_names, [name]);
+            assert!(matches!(found.local_got_def.as_slice(),
+                [Some(Def::Section { obj, sect, value: 8 })]
+                    if obj.index() == 1 && sect.index() == 0));
+            if has_dyld {
+                assert_eq!(found.tlvp_names, [name]);
+                assert!(matches!(found.tlvp_local.as_slice(),
+                    [Some(Def::Section { obj, sect, value: 8 })]
+                        if obj.index() == 1 && sect.index() == 0));
+            } else {
+                assert!(found.tlvp_names.is_empty());
+            }
+            assert!(found.import_all.is_empty());
+        }
+    }
 
     #[test]
     fn repeated_names_preserve_each_relocations_import_kind() {

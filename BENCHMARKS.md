@@ -704,6 +704,60 @@ to the measured candidate. Evidence is in
 `trace-report.json`, completed `replacement-report.json`, and
 `small-report.json`.
 
+### Discover GOT and thread-local slots in one relocation walk
+
+Local GOT and thread-local pointer discovery previously traversed every
+object, section, and relocation separately. Their relocation kinds are
+disjoint on both supported architectures, so they now share a traversal.
+Their slot tables, first-reference order, and late-definition updates remain
+independent. Thread-local discovery still requires a dynamic image, and
+compact-unwind personalities are processed after local GOT slots as before.
+
+Two earlier candidates reused known local GOT slots before eligibility
+checks, first with the existing hash map and then with a lazily allocated
+direct index. Both saved only about 0.3 ms in LLVM layout diagnostics; neither
+was retained or taken to full-link measurement. Their artifacts remain in
+`.tmp/macos-perf-20260906/local-got-cache/` and `local-got-index/`.
+
+Six alternating diagnostics for the combined walk against parent `be1c3da8`
+measured LLVM layout at 19.721 to 17.696 ms. Unwind layout changed from 0.147
+to 0.153 ms. All diagnostic outputs matched and executed. A declared
+three-block, eight-round full-link screen completed in 67 seconds:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | +1.91% | -96.80% | -0.14% |
+| LLVM application, dead strip | -0.94% | -65.89% | -0.19% |
+| 2,000-object chain, dead strip | +0.10% | -3.31% | -0.91% |
+| 2,000-object chain, ordinary link | -0.85% | -0.93% | +0.20% |
+
+The unwind slowdown prompted one fixed confirmation covering unwind and
+both small cases: twelve blocks, sixteen rounds, four arms, and a 180-second
+cap. It completed in 111 seconds, with these simultaneous intervals:
+
+| Workload | Change vs parent | Interval vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|---:|
+| 12,000-function object, dead strip | -0.321% | [-2.128%, +0.941%] | -96.861% | -0.078% |
+| 2,000-object chain, dead strip | +0.281% | [-0.917%, +0.757%] | -2.853% | -0.364% |
+| 2,000-object chain, ordinary link | -0.254% | [-1.313%, +0.536%] | +0.220% | +0.302% |
+
+The initial unwind slowdown did not repeat. **Overall 0.5% acceptance remains
+unverified:** all three focused comparisons against the parent exceeded
+the upper-bound budget, and both many-object control equivalence checks
+failed. The unwind control passed. LLVM has only exploratory full-link
+results. The combined traversal is retained for the measured LLVM layout
+and full-link gains; the small dead-strip case measured 0.28% slower, and
+these results do not establish non-regression within 0.5% across the set.
+Neither screen nor confirmation was extended after observing its results.
+
+Reference validation matched every output to executed bytes. Three discovery
+tests and 60 native tests passed, as did formatting and clippy. The new test
+covers repeated GOT and TLVP references, undefined references followed by a
+definition in a later object, retaining that first definition when another
+appears, and static versus dynamic discovery. Final-version evidence is in
+`.tmp/macos-perf-20260906/discover-slots/`: `phase-comparison.json`,
+`screen-report.json`, and `confirmation-report.json`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
