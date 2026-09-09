@@ -648,6 +648,62 @@ Formatting and clippy passed. Final-version evidence is in
 `.tmp/macos-perf-20260906/atom-eligibility/`: `screen-report.json`,
 `small-report.json`, and `phase-comparison.json`.
 
+### Cache import eligibility by interned name
+
+Temporary subphase diagnostics put LLVM import discovery at 11.625 ms and
+image construction at 8.457 ms within the layout phase. Discovery repeatedly
+checked the same name against common definitions, global definitions, and
+dylib exports for each relocation. It now lazily caches ordinary-import and
+Objective-C-stub eligibility by `NameId`. Each relocation still selects its
+own call, GOT, or direct-pointer behavior. The cache exists only during the
+dynamic import scan; local definitions continue to take precedence.
+
+Six alternating diagnostics against parent `0bd6608a` measured LLVM layout
+at 20.845 to 20.009 ms, with matching executed output bytes. The initial
+three-block screen hit its 180-second cap without completing a block and
+is invalid. It stopped while waiting for a linker process; the delay's cause
+was not established. A separate launch trace completed all 176 links in
+28 seconds with no timeouts, with the slowest launch taking 0.568 seconds.
+Trace timings were not used as acceptance evidence.
+
+One fixed replacement screen retained the three-block, eight-round design
+and completed in 100 seconds:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -0.63% | -96.81% | -0.22% |
+| LLVM application, dead strip | -0.48% | -65.69% | +0.25% |
+| 2,000-object chain, dead strip | -0.27% | -4.30% | -1.92% |
+| 2,000-object chain, ordinary link | -0.23% | +1.13% | +0.47% |
+
+The ordinary-link result against the fixed baseline prompted one fixed
+confirmation of the two small cases: twelve blocks, thirty-two rounds,
+four arms, and a 180-second cap. It completed in 73 seconds:
+
+| Workload | Change vs parent | Simultaneous interval vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|---:|
+| 2,000-object chain, dead strip | -0.347% | [-1.299%, +0.535%] | -2.977% | -0.269% |
+| 2,000-object chain, ordinary link | -0.171% | [-0.789%, +0.613%] | +0.004% | +0.060% |
+
+The apparent cumulative slowdown did not repeat. **Overall 0.5% acceptance
+remains unverified:** both focused comparisons against the parent exceeded
+the upper-bound budget, and both control equivalence checks failed. The
+large-workload gains are exploratory point estimates. The cache is retained
+for reduced discovery work and the modest measured LLVM improvement; these
+results do not establish sub-percent non-regression. No run was extended
+after observing its results, and the invalid run has no usable blocks.
+
+All comparisons used reference validation and matched executed output bytes.
+Two discovery tests and 60 native tests passed, as did formatting and clippy.
+The new test covers repeated pointer/call/GOT references to the same name,
+Objective-C selector stubs with and without flat lookup, and definitions
+that must win over dylib exports. The final release rebuild was byte-identical
+to the measured candidate. Evidence is in
+`.tmp/macos-perf-20260906/discovery-cache/`: `diagnostic-phases.json`,
+`phase-comparison.json`, invalid `screen-report.json`, diagnostic
+`trace-report.json`, completed `replacement-report.json`, and
+`small-report.json`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

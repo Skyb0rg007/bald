@@ -85,6 +85,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         }
     };
     if has_dyld {
+        // Import eligibility depends on the name, not on how often it is
+        // referenced. Cache both ordinary and Objective-C stub eligibility;
+        // each relocation still selects its own kind of indirection below.
+        let mut import_kinds = vec![None; names.len()];
         for (object_index, obj) in objects.iter().enumerate() {
             let object_id = ObjectId::from_usize_unchecked(object_index);
             for sec in &obj.sections {
@@ -98,9 +102,6 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         continue;
                     }
                     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                    if commons.contains_key(&name) {
-                        continue; // a common is defined in __common, not imported
-                    }
                     // Undefined HERE is not undefined in the link: another
                     // object — usually an archive member pulled in for exactly
                     // this reference — may define it. That check is implicit
@@ -112,12 +113,20 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     // twice, N_SECT and N_UNDF, and dyld was asked to bind a
                     // name the image itself defines — which is why rustc could
                     // not load a bald-linked proc-macro dylib.
-                    if globals.contains_key(&name) {
-                        continue;
-                    }
-                    if arch == Arch::Arm64
+                    let (importable, objc_stub) =
+                        *import_kinds[name.index()].get_or_insert_with(|| {
+                            if commons.contains_key(&name) || globals.contains_key(&name) {
+                                return (false, false);
+                            }
+                            (
+                                import_ord_of(name).is_some(),
+                                arch == Arch::Arm64
+                                    && objc_msg_send.is_some()
+                                    && names[name].starts_with(b"_objc_msgSend$"),
+                            )
+                        });
+                    if objc_stub
                         && r.r_type() == ARM64_RELOC_BRANCH26
-                        && names[name].starts_with(b"_objc_msgSend$")
                         && let Some(msg_send) = objc_msg_send
                     {
                         if seen_objc_stubs.insert(name) {
@@ -127,7 +136,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         add_got(msg_send, &mut got_names, &mut seen_got);
                         continue;
                     }
-                    if import_ord_of(name).is_none() {
+                    if !importable {
                         continue;
                     }
                     import_all.insert(name);
@@ -472,6 +481,99 @@ mod tests {
         CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
     };
     use bald_macho_input::{MachoSection, parse_bytes};
+
+    #[test]
+    fn repeated_names_preserve_each_relocations_import_kind() {
+        use bald_macho::{ARM64_RELOC_GOT_LOAD_PAGE21, N_EXT, N_UNDF, Nlist64};
+
+        let mut header = [0u8; 32];
+        header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
+        header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
+        header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        let mut object = parse_bytes("import-kinds.o".into(), &header).unwrap();
+        let mut names = NameTable::default();
+        let ids = [
+            "_foreign",
+            "_objc_msgSend$selector",
+            "_defined",
+            "_common",
+            "_objc_msgSend",
+        ]
+        .map(|name| names.intern_unchecked(name.as_bytes()));
+        let [foreign, objc, defined, common, msg_send] = ids;
+        let mut object_names = ObjectNames::default();
+        object_names.start_object();
+        for name in ids {
+            object_names.push(name);
+            object.symbols.push(Nlist64 {
+                n_strx: 0,
+                n_type: N_UNDF | N_EXT,
+                n_sect: 0,
+                n_desc: 0,
+                n_value: 0,
+            });
+        }
+        object_names.finish();
+        // A plain pointer comes first: remembering only its relocation kind
+        // would lose the later call/GOT requirements for the same name.
+        let relocs = [0, ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21]
+            .into_iter()
+            .flat_map(|kind| {
+                (0..4).map(move |symbol| RelocationInfo {
+                    r_address: 0,
+                    r_info: symbol | (1 << 27) | (3 << 25) | (u32::from(kind) << 28),
+                })
+            })
+            .collect();
+        object.sections.push(MachoSection {
+            segname: "__DATA".into(),
+            sectname: "__data".into(),
+            addr: 0,
+            size: 8,
+            offset: 0,
+            align_pow2: 3,
+            flags: 0,
+            relocs,
+            rewritten: None,
+        });
+        let globals = [(defined, Def::Common { addr: 0 })].into_iter().collect();
+        let commons = [(common, (8, 3))].into_iter().collect();
+        // Definitions must take precedence even when a dylib exports a name.
+        let import_ordinal = [foreign, defined, common, msg_send]
+            .map(|name| (name, DylibOrdinal::from_raw(1)))
+            .into_iter()
+            .collect();
+        for flat_ok in [false, true] {
+            let found = discover(DiscoveryInputs {
+                arch: Arch::Arm64,
+                has_dyld: true,
+                objects: std::slice::from_ref(&object),
+                live: None,
+                names: &names,
+                object_names: &object_names,
+                globals: &globals,
+                commons: &commons,
+                import_ordinal: &import_ordinal,
+                flat_ok,
+            });
+            assert_eq!(found.stub_names, [foreign]);
+            assert_eq!(found.objc_stub_names, [objc]);
+            assert_eq!(
+                found.got_names,
+                if flat_ok {
+                    vec![foreign, msg_send, objc]
+                } else {
+                    vec![foreign, msg_send]
+                }
+            );
+            assert!(found.import_all.contains(&foreign));
+            assert!(found.import_all.contains(&msg_send));
+            assert_eq!(found.import_all.contains(&objc), flat_ok);
+            assert!(!found.import_all.contains(&defined));
+            assert!(!found.import_all.contains(&common));
+            assert_eq!(found.local_got_names, [defined, common]);
+        }
+    }
 
     #[test]
     fn compact_unwind_counts_follow_function_liveness() {
