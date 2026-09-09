@@ -80,6 +80,16 @@ The default is `"validation": "execute"`. Inputs that intentionally produce
 different bytes need a different validation harness. Rounds must be a multiple
 of twice the arm count.
 
+For fewer repeated program launches, predeclare `"validation": "reference"`.
+This executes the first linked output for each arm/workload pair once across
+the entire run. Every output, including all later warmups and timed outputs,
+must match the executed reference bytes for its workload. Each arm must pass
+its own execution check. Warmup link counts and timing boundaries stay the
+same; this changes the untimed validation workload, so record the mode in the
+plan rather than treating results from different modes as interchangeable.
+Use `timeout` to bound each link and output execution; it defaults to 120
+seconds and can be much shorter for programs that immediately return.
+
 The harness records the plan, binary hashes, copy identities, randomized slot
 assignments, workload and execution orders, raw times, output hashes, affinity,
 host controls, harness source hashes, and controlled benchmark environment.
