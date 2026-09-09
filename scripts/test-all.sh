@@ -48,6 +48,7 @@ echo "== native fuzz harness check =="
 # change underneath it. Compilation is cheap and requires neither nightly nor
 # the cargo-fuzz command itself.
 cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked || exit 1
+cargo test --manifest-path fuzz/Cargo.toml --test codec_contracts --locked || exit 1
 echo
 
 echo "== production release build =="

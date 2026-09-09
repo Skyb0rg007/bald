@@ -27,6 +27,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
+name = "bald-ar"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+]
+
+[[package]]
 name = "bald-args"
 version = "0.1.0"
 dependencies = [
@@ -176,6 +183,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-binary-write"
+version = "0.1.0"
+
+[[package]]
+name = "bald-cache-codec"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+]
+
+[[package]]
 name = "bald-call-graph-types"
 version = "0.1.0"
 
@@ -197,6 +215,7 @@ name = "bald-coff-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-binary-read",
  "bald-error",
  "memchr",
@@ -262,6 +281,9 @@ name = "bald-fuzz"
 version = "0.0.0"
 dependencies = [
  "bald-args",
+ "bald-binary-read",
+ "bald-binary-write",
+ "bald-cache-codec",
  "bald-coff",
  "bald-coff-archive",
  "bald-dynamic",
@@ -288,6 +310,7 @@ name = "bald-input-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-input-load",
  "bald-input-storage",
  "bald-performance-policy",
@@ -497,8 +520,27 @@ dependencies = [
  "bald-macho",
  "bald-macho-fat",
  "bald-macho-ids",
+ "bald-macho-names",
  "bytemuck",
  "memchr",
+]
+
+[[package]]
+name = "bald-macho-names"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-name-table",
+ "cpp_demangle",
+ "hashbrown",
+]
+
+[[package]]
+name = "bald-name-table"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -683,10 +725,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
 
 [[package]]
+name = "equivalent"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
+
+[[package]]
+name = "foldhash"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "getrandom"
@@ -697,6 +751,17 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi",
+]
+
+[[package]]
+name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash",
 ]
 
 [[package]]

@@ -14,6 +14,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+bald-binary-read = { path = "../crates/bald-binary-read" }
+bald-binary-write = { path = "../crates/bald-binary-write" }
+bald-cache-codec = { path = "../crates/bald-cache-codec" }
 bald-dynamic = { path = "../crates/bald-dynamic" }
 bald-input-archive = { path = "../crates/bald-input-archive" }
 bald-input-cache-store = { path = "../crates/bald-input-cache-store" }
@@ -34,6 +37,12 @@ bald-script-parse = { path = "../crates/bald-script-parse" }
 # workspace's performance patch automatically.
 [patch.crates-io]
 rayon-core = { path = "../third-party/rayon-core" }
+
+[[bin]]
+name = "codecs"
+path = "fuzz_targets/codecs.rs"
+test = false
+doc = false
 
 [[bin]]
 name = "parse_object"
