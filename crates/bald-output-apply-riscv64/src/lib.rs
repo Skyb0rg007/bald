@@ -45,20 +45,19 @@ fn write32(b: &mut [u8], o: usize, v: u32) {
 }
 
 /// Decode the ULEB128 at `o`, returning its value and encoded byte length.
-fn read_uleb128(b: &[u8], o: usize) -> (u64, usize) {
-    let mut val = 0u64;
-    let mut shift = 0u32;
-    let mut len = 0usize;
-    loop {
-        let byte = b[o + len];
-        val |= ((byte & 0x7f) as u64) << shift;
-        len += 1;
-        if byte & 0x80 == 0 {
-            break;
-        }
-        shift += 7;
-    }
-    (val, len)
+fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
+    use bald_binary_read::Leb128Error;
+
+    let mut end = o;
+    let value = bald_binary_read::read_uleb128(b, &mut end).map_err(|error| {
+        let reason = match error {
+            Leb128Error::Truncated => "truncated value",
+            Leb128Error::Overflow => "value overflows u64",
+            Leb128Error::TooLong => "value is too long",
+        };
+        anyhow::anyhow!("RISC-V ULEB128 relocation at {o:#x}: {reason}")
+    })?;
+    Ok((value, end - o))
 }
 
 /// Re-encode `v` as ULEB128 into exactly `len` bytes (the width the assembler
@@ -445,7 +444,7 @@ pub fn apply_section<'link>(
             // never growing (the assembler pre-pads with 0x80 continuation
             // bytes so any in-range value fits).
             R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
-                let (cur, len) = read_uleb128(dst, off);
+                let (cur, len) = read_uleb128(dst, off)?;
                 let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
                 let out = if rtype == R_RISCV_SET_ULEB128 {
                     v
@@ -497,4 +496,39 @@ pub fn apply_section<'link>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod uleb_tests {
+    use super::{read_uleb128, write_uleb128_fixed};
+
+    #[test]
+    fn fixed_width_relocation_preserves_padding_and_surrounding_bytes() {
+        let mut bytes = [0xaa, 0x80, 0x80, 0x80, 0, 0xbb];
+        let (value, len) = read_uleb128(&bytes, 1).unwrap();
+        assert_eq!((value, len), (0, 4));
+        write_uleb128_fixed(&mut bytes, 1, 129, len);
+        assert_eq!(bytes, [0xaa, 0x81, 0x81, 0x80, 0, 0xbb]);
+        assert_eq!(read_uleb128(&bytes, 1).unwrap(), (129, 4));
+    }
+
+    #[test]
+    fn malformed_relocation_values_return_errors() {
+        for (bytes, offset, reason) in [
+            (&[][..], 0, "truncated value"),
+            (&[0][..], usize::MAX, "truncated value"),
+            (&[0x80][..], 0, "truncated value"),
+            (&[0x80; 10][..], 0, "value is too long"),
+            (
+                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..],
+                0,
+                "value overflows u64",
+            ),
+        ] {
+            assert_eq!(
+                read_uleb128(bytes, offset).unwrap_err().to_string(),
+                format!("RISC-V ULEB128 relocation at {offset:#x}: {reason}")
+            );
+        }
+    }
 }

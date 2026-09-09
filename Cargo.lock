@@ -2294,6 +2294,7 @@ name = "bald-output-apply-riscv64"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-elf",
  "bald-error",
  "bald-input-types",

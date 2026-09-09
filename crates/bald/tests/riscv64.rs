@@ -133,6 +133,47 @@ impl R {
 }
 
 #[test]
+fn uleb_relocations_preserve_reserved_width_and_reject_malformed_fields() {
+    if !tools() {
+        eprintln!("skip: RISC-V LLVM tools unavailable");
+        return;
+    }
+    let t = R::new();
+    for (name, field, error) in [
+        ("padded", ".byte 0x80,0x80,0x80,0x80,0", None),
+        ("truncated", ".byte 0x80", Some("truncated value")),
+        ("long", ".fill 10,1,0x80", Some("value is too long")),
+        (
+            "overflow",
+            ".fill 9,1,0x80\n.byte 2",
+            Some("value overflows u64"),
+        ),
+    ] {
+        // Put the field last so decoding cannot consume unrelated data after
+        // a missing terminator. The SET/SUB pair should resolve to 129.
+        let source = format!(
+            ".text\n.globl _start\n_start: ret\n\
+             .data\nstart: .space 129\nend:\n\
+             .globl uleb_field\nuleb_field:\n\
+             .reloc uleb_field, R_RISCV_SET_ULEB128, end\n\
+             .reloc uleb_field, R_RISCV_SUB_ULEB128, start\n{field}\n"
+        );
+        let object = t.cc(&format!("{name}.s"), &source, "medlow");
+        let (image, linked) = t.link(&format!("{name}.elf"), "_start", &[&object]);
+        let stderr = String::from_utf8_lossy(&linked.stderr);
+        if let Some(error) = error {
+            assert!(!linked.status.success(), "{name} was accepted");
+            assert!(stderr.contains("RISC-V ULEB128 relocation"), "{stderr}");
+            assert!(stderr.contains(error), "{stderr}");
+        } else {
+            assert!(linked.status.success(), "{stderr}");
+            let address = sym_addr(&image, "uleb_field");
+            assert_eq!(read_at_va(&image, address, 5), [0x81, 0x81, 0x80, 0x80, 0]);
+        }
+    }
+}
+
+#[test]
 fn elf_flags_and_arch_attributes_merge_for_final_and_partial_links() {
     if !tools() {
         eprintln!("skip: RISC-V LLVM tools unavailable");
