@@ -548,6 +548,54 @@ later warmups and timed outputs, and a failing second reference arm. Evidence
 is in `.tmp/macos-perf-20260906/live-single/`; `screen-report.json` is the
 interrupted run, and `reference-report.json` is the completed comparison.
 
+### Route ordered relocations through atom ranges
+
+Atom splitting previously searched the sorted atom ranges for every
+relocation and grew each destination vector incrementally. When a section
+has at least as many relocations as atoms and relocation addresses are in
+non-increasing order, distribution now walks the ranges and relocations
+together and allocates each destination vector to its exact count. Sparse
+or unordered lists retain binary-search routing. Relocation order and paired
+entries remain unchanged. Unsplit sections bypass distribution as before.
+
+Six alternating diagnostics against parent `a50c608b` measured LLVM
+preparation at 47.374 to 38.557 ms. A declared three-block, eight-round
+full-link screen completed in 68 seconds using reference validation:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -0.59% | -96.77% | +0.02% |
+| LLVM application, dead strip | -5.22% | -65.30% | +0.13% |
+| 2,000-object chain, dead strip | +1.24% | -2.42% | -0.50% |
+| 2,000-object chain, ordinary link | +0.05% | -0.38% | -0.35% |
+
+The small dead-strip slowdown prompted a separately declared, fixed
+confirmation of the two small workloads: twelve blocks, thirty-two rounds,
+the same four arms, and a 180-second cap. It completed in 117 seconds. The
+original screen was retained, and neither run was extended after results.
+
+| Workload | Change vs parent | Simultaneous interval vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|---:|
+| 2,000-object chain, dead strip | +0.002% | [-0.957%, +0.173%] | -3.02% | -0.45% |
+| 2,000-object chain, ordinary link | -0.007% | [-1.011%, +0.706%] | -0.14% | -0.22% |
+
+The initial slowdown did not repeat, and the focused dead-strip comparison
+met the 0.5% upper-bound requirement. **Overall 0.5% acceptance remains
+unverified:** ordinary linking's upper bound exceeded the budget, both
+control equivalence intervals exceeded it, and the large workloads have
+only the exploratory screen. The optimization is retained for the measured
+LLVM improvement; these results do not establish non-regression within
+0.5% across the workload set.
+
+All benchmark outputs matched their executed reference bytes. Separate
+three-run alternating memory diagnostics measured LLVM median peak resident
+memory of 367.00 to 364.02 MiB. Five atom tests and 60 native tests passed,
+as did formatting and clippy. The new distribution test covers ordered,
+unordered, sparse, and empty lists, equal-address pairs, half-open range
+boundaries, gaps, and invalid addresses. Evidence is in
+`.tmp/macos-perf-20260906/atom-relocs/`: `screen-report.json`,
+`small-report.json`, `phase-comparison.json`, and `memory-report.json`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

@@ -1,6 +1,8 @@
 //! Mach-O atom splitting and ICF mode types.
 
-use bald_macho::{ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, S_ATTR_PURE_INSTRUCTIONS};
+use bald_macho::{
+    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS,
+};
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
@@ -70,6 +72,48 @@ fn find_piece(pieces: &[(u64, u64, usize)], offset: u64) -> Option<&(u64, u64, u
         pieces.get(after.checked_sub(1)?)?
     };
     (offset >= piece.0 && offset < piece.1).then_some(piece)
+}
+
+/// Populate newly created atoms, retaining relocation order and paired entries.
+fn distribute_relocations(
+    relocs: Vec<RelocationInfo>,
+    pieces: &[(u64, u64, usize)],
+    sections: &mut [MachoSection],
+) {
+    // With few relocations, searching just their targets is cheaper than
+    // walking every atom. Otherwise exploit the usual descending order.
+    if relocs.len() >= pieces.len()
+        && relocs.is_sorted_by(|a, b| a.r_address as u64 >= b.r_address as u64)
+    {
+        let mut remaining = relocs.as_slice();
+        for &(start, end, index) in pieces.iter().rev() {
+            let outside = remaining
+                .iter()
+                .take_while(|r| r.r_address as u64 >= end)
+                .count();
+            remaining = &remaining[outside..];
+            let count = remaining
+                .iter()
+                .take_while(|r| r.r_address as u64 >= start)
+                .count();
+            sections[index].relocs = remaining[..count]
+                .iter()
+                .map(|&r| {
+                    let mut r = r;
+                    r.r_address -= start as i32;
+                    r
+                })
+                .collect();
+            remaining = &remaining[count..];
+        }
+    } else {
+        for mut reloc in relocs {
+            if let Some(&(start, _, index)) = find_piece(pieces, reloc.r_address as u64) {
+                reloc.r_address -= start as i32;
+                sections[index].relocs.push(reloc);
+            }
+        }
+    }
 }
 
 /// Cut every code section into one section per symbol-delimited atom.
@@ -325,12 +369,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             // Route each relocation once, preserving its original order
             // within the destination atom. Paired ADDEND/SUBTRACTOR entries
             // share an address, so they stay together in the same order.
-            for mut reloc in relocs {
-                if let Some(&(start, _, index)) = find_piece(&pieces[si], reloc.r_address as u64) {
-                    reloc.r_address -= start as i32;
-                    new_secs[index].relocs.push(reloc);
-                }
-            }
+            distribute_relocations(relocs, &pieces[si], &mut new_secs);
         }
 
         // Repoint every symbol at the atom that now contains it. This
@@ -363,6 +402,69 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
 #[cfg(test)]
 mod tests {
     use super::find_piece;
+
+    #[test]
+    fn relocation_distribution_preserves_pairs_order_and_range_boundaries() {
+        use super::*;
+        let pieces = [(0, 8, 2), (8, 16, 0), (20, 24, 1)];
+        let ordered: Vec<_> = [-1, 24, 23, 20, 19, 16, 15, 8, 8, 7, 0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, r_address)| RelocationInfo {
+                r_address,
+                r_info: if i == 7 {
+                    (ARM64_RELOC_ADDEND as u32) << 28
+                } else {
+                    i as u32
+                },
+            })
+            .collect();
+        let reversed = ordered.iter().copied().rev().collect();
+        let mut shuffled = ordered.clone();
+        shuffled.rotate_left(3);
+        for relocs in [
+            ordered.clone(),
+            reversed,
+            shuffled,
+            vec![ordered[7]],
+            vec![],
+        ] {
+            let mut sections: Vec<_> = (0..3)
+                .map(|_| MachoSection {
+                    segname: "__TEXT".into(),
+                    sectname: "__text".into(),
+                    addr: 0,
+                    size: 0,
+                    offset: 0,
+                    align_pow2: 0,
+                    flags: 0,
+                    relocs: vec![],
+                    rewritten: None,
+                })
+                .collect();
+            let expected: Vec<Vec<_>> = pieces
+                .iter()
+                .map(|&(start, end, _)| {
+                    relocs
+                        .iter()
+                        .filter_map(|r| {
+                            let at = r.r_address as u64;
+                            (at >= start && at < end).then(|| ((at - start) as i32, r.r_info))
+                        })
+                        .collect()
+                })
+                .collect();
+            distribute_relocations(relocs, &pieces, &mut sections);
+            for (piece, expected) in pieces.iter().zip(expected) {
+                let actual: Vec<_> = sections[piece.2]
+                    .relocs
+                    .iter()
+                    .map(|r| (r.r_address, r.r_info))
+                    .collect();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn unsplit_aliases_preserve_relocations_and_allow_later_objects_to_split() {
