@@ -71,46 +71,26 @@ impl<'a> Reader<'a> {
         self.bytes.take(n).ok_or_else(short)
     }
     fn uleb(&mut self) -> Result<u64> {
-        let mut value = 0u64;
-        let mut shift = 0;
-        loop {
-            let b = self.u8()?;
-            let payload = u64::from(b & 0x7f);
-            if shift == 63 && payload > 1 {
-                bail!("malformed DWARF: unsigned LEB128 exceeds u64");
+        self.bytes.read_uleb128().map_err(|error| match error {
+            bald_binary_read::Leb128Error::Truncated => short(),
+            bald_binary_read::Leb128Error::Overflow => {
+                anyhow::anyhow!("malformed DWARF: unsigned LEB128 exceeds u64")
             }
-            value |= payload << shift;
-            if b & 0x80 == 0 {
-                return Ok(value);
+            bald_binary_read::Leb128Error::TooLong => {
+                anyhow::anyhow!("malformed DWARF: unsigned LEB128 too long")
             }
-            if shift == 63 {
-                bail!("malformed DWARF: unsigned LEB128 too long");
-            }
-            shift += 7;
-        }
+        })
     }
     fn sleb(&mut self) -> Result<i64> {
-        let mut value = 0i64;
-        let mut shift = 0;
-        loop {
-            let b = self.u8()?;
-            let payload = i64::from(b & 0x7f);
-            if shift == 63 && payload != 0 && payload != 0x7f {
-                bail!("malformed DWARF: signed LEB128 exceeds i64");
+        self.bytes.read_sleb128().map_err(|error| match error {
+            bald_binary_read::Leb128Error::Truncated => short(),
+            bald_binary_read::Leb128Error::Overflow => {
+                anyhow::anyhow!("malformed DWARF: signed LEB128 exceeds i64")
             }
-            value |= payload << shift;
-            if b & 0x80 == 0 {
-                let consumed = shift + 7;
-                if consumed < 64 && b & 0x40 != 0 {
-                    value |= -1i64 << consumed;
-                }
-                return Ok(value);
+            bald_binary_read::Leb128Error::TooLong => {
+                anyhow::anyhow!("malformed DWARF: signed LEB128 too long")
             }
-            if shift == 63 {
-                bail!("malformed DWARF: signed LEB128 too long");
-            }
-            shift += 7;
-        }
+        })
     }
     fn cstr(&mut self) -> Result<&'a [u8]> {
         let remaining = self.bytes.remaining();

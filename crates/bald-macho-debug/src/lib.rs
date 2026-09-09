@@ -296,41 +296,31 @@ impl<'a> Cur<'a> {
         self.bytes.read_u32_le()
     }
     fn uleb(&mut self) -> Option<u64> {
-        let (mut v, mut shift) = (0u64, 0u32);
-        loop {
-            let b = self.u8()?;
-            v |= u64::from(b & 0x7f).checked_shl(shift)?;
-            if b & 0x80 == 0 {
-                return Some(v);
-            }
-            shift += 7;
-            if shift > 63 {
-                return None;
-            }
-        }
+        self.bytes.read_uleb128().ok()
     }
     fn sleb(&mut self) -> Option<i64> {
-        let (mut v, mut shift) = (0i64, 0u32);
-        loop {
-            let b = self.u8()?;
-            v |= i64::from(b & 0x7f).checked_shl(shift)?;
-            shift += 7;
-            if b & 0x80 == 0 {
-                if shift < 64 && b & 0x40 != 0 {
-                    v |= -1i64 << shift;
-                }
-                return Some(v);
-            }
-            if shift > 63 {
-                return None;
-            }
-        }
+        self.bytes.read_sleb128().ok()
     }
     fn cstr(&mut self) -> Option<&'a str> {
         let rest = self.bytes.remaining();
         let end = rest.iter().position(|&b| b == 0)?;
         self.bytes.skip(end + 1)?;
         std::str::from_utf8(&rest[..end]).ok()
+    }
+}
+
+#[cfg(test)]
+mod leb_tests {
+    use super::Cur;
+
+    #[test]
+    fn rejects_leb128_payload_overflow() {
+        let mut unsigned = [0x80; 10];
+        unsigned[9] = 0x02;
+        assert_eq!(Cur::new(&unsigned).uleb(), None);
+        let mut signed = [0x80; 10];
+        signed[9] = 0x01;
+        assert_eq!(Cur::new(&signed).sleb(), None);
     }
 }
 

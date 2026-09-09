@@ -477,21 +477,10 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
 /// Walk an export trie, collecting the full exported symbol names.
 fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
     fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
-        let mut value = 0u64;
-        let mut shift = 0u32;
-        loop {
-            let byte = *blob.get(*pos).context("truncated ULEB")?;
-            *pos += 1;
-            let payload = u64::from(byte & 0x7f);
-            if shift > 63 || (shift == 63 && payload > 1) {
-                bail!("overflowing ULEB");
-            }
-            value |= payload << shift;
-            if byte & 0x80 == 0 {
-                return Ok(value);
-            }
-            shift += 7;
-        }
+        bald_binary_read::read_uleb128(blob, pos).map_err(|error| match error {
+            bald_binary_read::Leb128Error::Truncated => anyhow::anyhow!("truncated ULEB"),
+            _ => anyhow::anyhow!("overflowing ULEB"),
+        })
     }
 
     fn walk(

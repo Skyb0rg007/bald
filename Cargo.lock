@@ -228,6 +228,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-cache-codec"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+]
+
+[[package]]
 name = "bald-call-graph-types"
 version = "0.1.0"
 
@@ -2466,6 +2473,7 @@ dependencies = [
  "libc",
  "memmap2",
  "rayon",
+ "tempfile",
  "windows-sys",
 ]
 
@@ -2681,6 +2689,7 @@ name = "bald-pe-pdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-cache-codec",
  "bald-parallel-write",
  "hashbrown",
  "memchr",
@@ -2722,6 +2731,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-cache-codec",
  "bald-coff",
  "bald-coff-archive",
  "bald-input-types",

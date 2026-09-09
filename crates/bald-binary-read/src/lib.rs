@@ -8,6 +8,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod leb128;
+pub use leb128::{Leb128Error, read_sleb128, read_uleb128};
+
 /// Return the exclusive end of a byte range when it fits in `bytes`.
 #[inline]
 pub fn range_end(bytes: &[u8], offset: usize, size: usize) -> Option<usize> {
@@ -275,8 +278,8 @@ endian_readers! {
 }
 
 /// A checked cursor for sequential binary formats. Format-specific readers
-/// keep ownership of diagnostics and variable-length encodings; this type
-/// centralizes position arithmetic and fixed-width reads.
+/// keep ownership of diagnostics; this type centralizes position arithmetic
+/// and binary decoding.
 #[derive(Clone, Copy)]
 pub struct Cursor<'a> {
     bytes: &'a [u8],
@@ -342,6 +345,17 @@ impl<'a> Cursor<'a> {
     #[inline]
     pub fn read_u8(&mut self) -> Option<u8> {
         Some(*self.take(1)?.first()?)
+    }
+
+    /// On error, consumed bytes remain consumed, as in the slice decoder.
+    #[inline]
+    pub fn read_uleb128(&mut self) -> Result<u64, Leb128Error> {
+        read_uleb128(self.bytes, &mut self.position)
+    }
+
+    #[inline]
+    pub fn read_sleb128(&mut self) -> Result<i64, Leb128Error> {
+        read_sleb128(self.bytes, &mut self.position)
     }
 
     cursor_readers! {

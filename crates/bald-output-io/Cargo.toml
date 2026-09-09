@@ -11,6 +11,9 @@ memmap2.workspace = true
 bald-error = { path = "../bald-error" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",

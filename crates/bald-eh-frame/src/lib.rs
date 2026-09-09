@@ -56,46 +56,26 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
     fn uleb(&mut self) -> Result<u64> {
-        let mut v = 0u64;
-        let mut shift = 0;
-        loop {
-            let b = self.u8()?;
-            let payload = u64::from(b & 0x7f);
-            if shift == 63 && payload > 1 {
-                bail!("eh_frame: unsigned LEB128 exceeds u64");
+        bald_binary_read::read_uleb128(self.data, &mut self.pos).map_err(|error| match error {
+            bald_binary_read::Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
+            bald_binary_read::Leb128Error::Overflow => {
+                anyhow::anyhow!("eh_frame: unsigned LEB128 exceeds u64")
             }
-            v |= payload << shift;
-            if b & 0x80 == 0 {
-                return Ok(v);
+            bald_binary_read::Leb128Error::TooLong => {
+                anyhow::anyhow!("eh_frame: unsigned LEB128 is too long")
             }
-            if shift == 63 {
-                bail!("eh_frame: unsigned LEB128 is too long");
-            }
-            shift += 7;
-        }
+        })
     }
     fn sleb(&mut self) -> Result<i64> {
-        let mut value = 0i64;
-        let mut shift = 0;
-        loop {
-            let b = self.u8()?;
-            let payload = i64::from(b & 0x7f);
-            if shift == 63 && payload != 0 && payload != 0x7f {
-                bail!("eh_frame: signed LEB128 exceeds i64");
+        bald_binary_read::read_sleb128(self.data, &mut self.pos).map_err(|error| match error {
+            bald_binary_read::Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
+            bald_binary_read::Leb128Error::Overflow => {
+                anyhow::anyhow!("eh_frame: signed LEB128 exceeds i64")
             }
-            value |= payload << shift;
-            if b & 0x80 == 0 {
-                let consumed = shift + 7;
-                if consumed < 64 && b & 0x40 != 0 {
-                    value |= -1i64 << consumed;
-                }
-                return Ok(value);
+            bald_binary_read::Leb128Error::TooLong => {
+                anyhow::anyhow!("eh_frame: signed LEB128 is too long")
             }
-            if shift == 63 {
-                bail!("eh_frame: signed LEB128 is too long");
-            }
-            shift += 7;
-        }
+        })
     }
     fn skip(&mut self, n: usize) -> Result<()> {
         self.pos =

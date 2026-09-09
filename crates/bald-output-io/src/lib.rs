@@ -720,74 +720,47 @@ fn displaced_path(path: &Path) -> std::path::PathBuf {
     unreachable!()
 }
 
+// Platform policy stays outside the shared replacement/transaction sequence.
 #[cfg(unix)]
+fn reusable_metadata(metadata: &std::fs::Metadata, mode: OutputMode) -> bool {
+    metadata.is_file()
+        && (mode == OutputMode::Regular || metadata.mode() & 0o7777 == 0o755)
+        && metadata.nlink() == 1
+}
+
+#[cfg(windows)]
+fn reusable_metadata(metadata: &std::fs::Metadata, _mode: OutputMode) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+#[cfg(unix)]
+fn reusable_handle(_file: &std::fs::File) -> bool {
+    // Unix link count was checked in reusable_metadata.
+    true
+}
+
+#[cfg(windows)]
+fn reusable_handle(file: &std::fs::File) -> bool {
+    windows_single_link(file)
+}
+
 fn open_output_mode(
     path: &Path,
     transaction: &OutputTransaction,
     mode: OutputMode,
     reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
-    // Relink fast path: REUSE the existing output inode. Its page cache is
-    // already allocated, so the mapping faults in without page allocation
-    // or zeroing, and no displaced inode needs evicting (whose page-freeing
-    // is a full-file memset on init_on_free kernels — measured 40% of the
-    // link's CPU before it was deferred, and it still lands on the machine
-    // somewhere). The caller restores the fresh-mapping zero contract by
-    // explicitly zeroing every byte no copy job covers. Reuse wants exactly
-    // the permissions a fresh create would produce, a plain file, and a
-    // writable open — ETXTBSY (relinking a running binary), symlinks, and
-    // odd modes all fall back to the rename-aside + fresh-inode path.
-    use std::os::unix::fs::MetadataExt;
-    if let Ok(m) = std::fs::symlink_metadata(path) {
-        if reuse
-            && m.is_file()
-            && (mode == OutputMode::Regular || m.mode() & 0o7777 == 0o755)
-            && m.nlink() == 1
-            && let Ok(f) = OpenOptions::new().read(true).write(true).open(path)
-        {
-            transaction.track_opened(path, &f)?;
-            return Ok((f, true));
-        }
-        transaction.ensure_path_untracked(path)?;
-        if !m.is_dir() {
-            let tmp = displaced_path(path);
-            std::fs::rename(path, &tmp)
-                .with_context(|| format!("cannot replace output file {}", path.display()))?;
-            transaction.record_displaced(path, tmp);
-        }
-    } else {
-        transaction.ensure_path_untracked(path)?;
-    }
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(true);
-    options.mode(if mode == OutputMode::Executable {
-        0o755
-    } else {
-        0o666
-    });
-    let f = options
-        .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))?;
-    transaction.track_opened(path, &f)?;
-    Ok((f, false))
-}
-
-#[cfg(windows)]
-fn open_output_mode(
-    path: &Path,
-    transaction: &OutputTransaction,
-    _mode: OutputMode,
-    reuse: bool,
-) -> Result<(std::fs::File, bool)> {
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-
+    // Reusing the existing file preserves allocated page-cache storage. The
+    // caller restores the zero contract for bytes not covered by copy jobs.
+    // Files that cannot be reused are renamed aside before creating a new
+    // file; the transaction owns restoration and displaced-file cleanup.
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         if reuse
-            && metadata.is_file()
-            && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && reusable_metadata(&metadata, mode)
             && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
-            && windows_single_link(&file)
+            && reusable_handle(&file)
         {
             transaction.track_opened(path, &file)?;
             return Ok((file, true));
@@ -802,11 +775,15 @@ fn open_output_mode(
     } else {
         transaction.ensure_path_untracked(path)?;
     }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(if mode == OutputMode::Executable {
+        0o755
+    } else {
+        0o666
+    });
+    let file = options
         .open(path)
         .with_context(|| format!("cannot create output file {}", path.display()))?;
     transaction.track_opened(path, &file)?;
@@ -935,6 +912,74 @@ mod windows_artifact_tests {
         transaction.commit();
         assert_eq!(std::fs::read(&output).unwrap(), bytes);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+
+    #[test]
+    fn regular_file_reuse_and_hardlink_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output");
+        let peer = directory.path().join("peer");
+        std::fs::write(&path, b"original").unwrap();
+        let transaction = OutputTransaction::default();
+        let (file, reused) = open_regular_output(&path, &transaction).unwrap();
+        assert!(reused);
+        drop(file);
+        transaction.commit();
+
+        std::fs::hard_link(&path, &peer).unwrap();
+        let transaction = OutputTransaction::default();
+        write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
+        assert_eq!(std::fs::read(&peer).unwrap(), b"original");
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(std::fs::read(&peer).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn directory_failure_preserves_existing_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("keep"), b"original").unwrap();
+        let transaction = OutputTransaction::default();
+        assert!(open_regular_output(&path, &transaction).is_err());
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::read(path.join("keep")).unwrap(), b"original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_and_nonexecutable_modes_are_replaced() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output");
+        let peer = directory.path().join("peer");
+        std::fs::write(&peer, b"original").unwrap();
+        symlink(&peer, &path).unwrap();
+        let transaction = OutputTransaction::default();
+        write_file(&path, b"replacement", &transaction, OutputMode::Regular).unwrap();
+        assert!(!std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&peer).unwrap(), b"original");
+        transaction.rollback().unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let transaction = OutputTransaction::default();
+        let (file, reused) = open_output(&path, &transaction).unwrap();
+        assert!(!reused);
+        drop(file);
+        transaction.rollback().unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
     }
 }
 

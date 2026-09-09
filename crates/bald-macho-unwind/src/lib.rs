@@ -359,43 +359,26 @@ fn read_encoded(d: &[u8], at: usize, enc: u8, sec_addr: u64) -> Option<u64> {
 }
 
 fn uleb(d: &[u8], i: &mut usize) -> Option<u64> {
-    let (mut v, mut shift) = (0u64, 0u32);
-    loop {
-        let b = *d.get(*i)?;
-        *i += 1;
-        v |= u64::from(b & 0x7f) << shift;
-        if b & 0x80 == 0 {
-            return Some(v);
-        }
-        shift += 7;
-        if shift > 63 {
-            return None;
-        }
-    }
+    bald_binary_read::read_uleb128(d, i).ok()
 }
 
 fn sleb(d: &[u8], i: &mut usize) -> Option<i64> {
-    let (mut v, mut shift) = (0i64, 0u32);
-    loop {
-        let b = *d.get(*i)?;
-        *i += 1;
-        v |= i64::from(b & 0x7f) << shift;
-        shift += 7;
-        if b & 0x80 == 0 {
-            if shift < 64 && b & 0x40 != 0 {
-                v |= -1i64 << shift;
-            }
-            return Some(v);
-        }
-        if shift > 63 {
-            return None;
-        }
-    }
+    bald_binary_read::read_sleb128(d, i).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_leb128_payload_overflow() {
+        let mut unsigned = [0x80; 10];
+        unsigned[9] = 0x02;
+        assert_eq!(uleb(&unsigned, &mut 0), None);
+        let mut signed = [0x80; 10];
+        signed[9] = 0x01;
+        assert_eq!(sleb(&signed, &mut 0), None);
+    }
 
     #[test]
     fn encoded_size_matches_plan_across_regular_pages() {
