@@ -214,8 +214,19 @@ mod tests {
                     Some(expected)
                 );
             }
-            assert!(definitions[names.find(b"shared").unwrap().index()].is_empty());
-            assert_eq!(definitions[names.find(b"unused").unwrap().index()].len(), 2);
+            assert!(
+                definitions
+                    .get(names.find(b"shared").unwrap().index())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                definitions
+                    .get(names.find(b"unused").unwrap().index())
+                    .unwrap()
+                    .len(),
+                2
+            );
             assert_eq!(live.sections[1], [false, true]);
         }
         let live = compute(&objects, &[], false);

@@ -8,7 +8,55 @@ use bald_ragged_table::RaggedTable;
 
 use crate::unwind;
 
-pub type Definitions = Vec<Vec<AtomId>>;
+/// Most names have one definition. Keep that target inline and allocate only
+/// when another definition of the same name needs to be retained.
+#[derive(Clone, Copy, Default)]
+enum DefinitionTargets {
+    #[default]
+    Empty,
+    One(AtomId),
+    Many(usize),
+}
+
+pub struct Definitions {
+    targets: Vec<DefinitionTargets>,
+    // Keep the uncommon vectors out of the densely indexed name table.
+    multiple: Vec<Vec<AtomId>>,
+}
+
+impl Definitions {
+    fn push(&mut self, name: usize, atom: AtomId) {
+        match self.targets[name] {
+            DefinitionTargets::Empty => self.targets[name] = DefinitionTargets::One(atom),
+            DefinitionTargets::One(first) => {
+                let index = self.multiple.len();
+                self.multiple.push(vec![first, atom]);
+                self.targets[name] = DefinitionTargets::Many(index);
+            }
+            DefinitionTargets::Many(index) => self.multiple[index].push(atom),
+        }
+    }
+
+    pub fn get(&self, name: usize) -> Option<&[AtomId]> {
+        Some(match self.targets.get(name)? {
+            DefinitionTargets::Empty => &[],
+            DefinitionTargets::One(atom) => std::slice::from_ref(atom),
+            DefinitionTargets::Many(index) => &self.multiple[*index],
+        })
+    }
+
+    fn take_into(&mut self, name: usize, dependencies: &mut Vec<AtomId>) {
+        let Some(targets) = self.targets.get_mut(name) else {
+            return;
+        };
+        match std::mem::take(targets) {
+            DefinitionTargets::Empty => {}
+            DefinitionTargets::One(atom) => dependencies.push(atom),
+            DefinitionTargets::Many(index) => dependencies.append(&mut self.multiple[index]),
+        }
+    }
+}
+
 type Edges = RaggedTable<Vec<AtomId>>;
 
 pub fn definitions(
@@ -18,7 +66,10 @@ pub fn definitions(
 ) -> Definitions {
     // Name IDs are already contiguous within the link; indexing them directly
     // avoids hashing for every definition and every reached named relocation.
-    let mut definitions = vec![Vec::new(); name_count];
+    let mut definitions = Definitions {
+        targets: vec![DefinitionTargets::Empty; name_count],
+        multiple: Vec::new(),
+    };
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_defined_sect() {
@@ -30,10 +81,10 @@ pub fn definitions(
                     ObjectId::from_usize_unchecked(object_index),
                     SymbolId::from_usize_unchecked(symbol_index),
                 ));
-                definitions[name.index()].push(AtomId::new(
-                    ObjectId::from_usize_unchecked(object_index),
-                    section,
-                ));
+                definitions.push(
+                    name.index(),
+                    AtomId::new(ObjectId::from_usize_unchecked(object_index), section),
+                );
             }
         }
     }
@@ -160,9 +211,7 @@ fn add_section_dependencies(
                 dependencies.push(AtomId::new(object_index, section));
             }
             let name = object_names.get(InputSymbolId::new(object_index, symbol_id));
-            if let Some(atoms) = definitions.get_mut(name.index()) {
-                dependencies.append(atoms);
-            }
+            definitions.take_into(name.index(), dependencies);
         } else if let Some(section_id) = InputSectionId::from_macho_ordinal(reloc.symbolnum())
             && section_id.index() < object.sections.len()
         {
@@ -187,9 +236,7 @@ fn add_named_target(
         return;
     }
     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-    if let Some(atoms) = definitions.get_mut(name.index()) {
-        dependencies.append(atoms);
-    }
+    definitions.take_into(name.index(), dependencies);
 }
 
 pub fn subtractor_type(object: &MachoObject) -> u8 {
@@ -197,5 +244,36 @@ pub fn subtractor_type(object: &MachoObject) -> u8 {
         X86_64_RELOC_SUBTRACTOR
     } else {
         ARM64_RELOC_SUBTRACTOR
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_preserve_order_and_are_consumed_once() {
+        let mut definitions = Definitions {
+            targets: vec![DefinitionTargets::Empty; 3],
+            multiple: Vec::new(),
+        };
+        let a = AtomId::from_indices_unchecked(0, 1);
+        let b = AtomId::from_indices_unchecked(1, 0);
+        definitions.push(1, a);
+        assert!(definitions.multiple.is_empty());
+        assert_eq!(definitions.get(1), Some([a].as_slice()));
+        definitions.push(2, b);
+        definitions.push(2, a);
+        definitions.push(2, b);
+        assert_eq!(definitions.get(0), Some([].as_slice()));
+        assert_eq!(definitions.get(2), Some([b, a, b].as_slice()));
+        assert_eq!(definitions.get(3), None);
+
+        let mut dependencies = vec![b];
+        for name in [0, 1, 1, 2, 2, 3] {
+            definitions.take_into(name, &mut dependencies);
+        }
+        assert_eq!(dependencies, [b, a, b, a, b]);
+        assert!((0..3).all(|name| definitions.get(name).unwrap().is_empty()));
     }
 }

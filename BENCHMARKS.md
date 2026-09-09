@@ -499,6 +499,55 @@ evidence is in `.tmp/macos-perf-20260906/live-dense/`; the preliminary table
 counts are in `live-inline/` in the same campaign. The single-target inline
 representation considered during that diagnostic was not implemented.
 
+#### Store single-definition targets inline
+
+The definition table now stores an empty state, one inline atom, or an index
+into a separate array of multi-target vectors. Only names with multiple
+definitions allocate a target vector. Earlier counts found 89,043 singleton
+names on LLVM and 6,001 on the many-object case. Target order, duplicates,
+and once-only consumption retain their previous semantics.
+
+An initial enum containing the vectors directly did not improve LLVM
+preparation and was replaced with the compact table plus separate vectors.
+Six alternating diagnostics for the final layout against parent `03ad8d78`
+measured LLVM preparation at 47.903 to 45.608 ms and many-object dead-strip
+preparation at 0.586 to 0.546 ms. Diagnostic outputs matched and executed.
+
+The first full-link screen hit its 180-second cap while executing a warmup
+output, with zero complete blocks. It contains no usable block observations;
+the cause of the execution delay was not established. Benchmark commit
+`fcbc5cb5` added explicit `reference` validation, which executes the first
+output for every arm/workload pair and requires every later output, including
+warmups, to match the executed bytes. The existing validation modes remain
+available, and timing boundaries and warmup link counts are unchanged.
+
+A separately declared three-block, eight-round screen used that mode, a
+10-second per-command timeout, and a 180-second overall cap. It completed in
+68 seconds with matching output bytes throughout. These are paired results
+within the new validation regime, not comparisons of absolute times across
+validation regimes:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -3.00% | -96.83% | +0.06% |
+| LLVM application, dead strip | -0.60% | -63.36% | -0.23% |
+| 2,000-object chain, dead strip | -0.34% | -2.65% | -0.49% |
+| 2,000-object chain, ordinary link | +0.24% | -0.59% | +0.58% |
+
+**The 0.5% bound remains unverified.** Three blocks cannot establish the
+required simultaneous bounds, and ordinary-link control variation exceeds
+the budget. The completed run was not extended. Separate three-run
+alternating memory diagnostics measured median LLVM peak resident memory
+of 369.75 to 367.03 MiB, with matching output bytes and successful execution.
+
+All 60 native tests, three focused Rust tests, formatting, and clippy passed.
+The new target-storage test covers empty/single/multiple states, duplicate
+order, repeated consumption, and missing indices. All ten harness tests
+passed, including execution checks for each arm/workload, changed bytes in
+later warmups and timed outputs, and a failing second reference arm. Evidence
+is in `.tmp/macos-perf-20260906/live-single/`; `screen-report.json` is the
+interrupted run, and `reference-report.json` is the completed comparison.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

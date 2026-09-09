@@ -40,7 +40,7 @@ pub fn collect(
         if let Some(name) = names.find(candidate)
             && let Some(atoms) = definitions.get(name.index())
         {
-            roots.extend(atoms.iter().copied());
+            roots.extend_from_slice(atoms);
         }
     }
     roots
