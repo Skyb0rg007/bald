@@ -167,10 +167,19 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             }
             cuts[si].push(sym.n_value - sec.addr);
         }
+        let mut has_splits = false;
         for c in cuts.iter_mut() {
             c.push(0);
             c.sort_unstable();
             c.dedup();
+            has_splits |= c.len() > 1;
+        }
+        // With no cuts, every section and symbol keeps its original index.
+        // Avoid building piece tables, remapping unchanged relocations, and
+        // reallocating the section list for these common small objects.
+        if !has_splits {
+            obj.sections = old;
+            continue;
         }
 
         // Where each old section's pieces will land, computed before anything
@@ -354,6 +363,73 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
 #[cfg(test)]
 mod tests {
     use super::find_piece;
+
+    #[test]
+    fn unsplit_aliases_preserve_relocations_and_allow_later_objects_to_split() {
+        use super::*;
+        use bald_macho::{
+            CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo,
+        };
+        use bald_macho_input::parse_bytes;
+
+        let mut data = [0u8; 48];
+        data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
+        data[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
+        data[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        data[24..28].copy_from_slice(&MH_SUBSECTIONS_VIA_SYMBOLS.to_le_bytes());
+        let object = |values: [u64; 2]| {
+            let mut obj = parse_bytes("atoms.o".into(), &data).unwrap();
+            obj.sections.push(MachoSection {
+                segname: "__TEXT".into(),
+                sectname: "__text".into(),
+                addr: 0,
+                size: 16,
+                offset: 32,
+                align_pow2: 2,
+                flags: S_ATTR_PURE_INSTRUCTIONS,
+                relocs: vec![RelocationInfo {
+                    r_address: 8,
+                    r_info: 1 | (3 << 25),
+                }],
+                rewritten: None,
+            });
+            obj.symbols = values
+                .into_iter()
+                .map(|n_value| Nlist64 {
+                    n_strx: 0,
+                    n_type: N_SECT | N_EXT,
+                    n_sect: 1,
+                    n_desc: 0,
+                    n_value,
+                })
+                .collect();
+            obj.sym_sect = vec![InputSectionId::from_usize_unchecked(0); 2];
+            obj
+        };
+        let mut objects = [object([0, 0]), object([0, 8])];
+        split_atoms(&mut objects);
+
+        let unchanged = &objects[0];
+        assert_eq!(unchanged.sections.len(), 1);
+        assert_eq!(unchanged.sections[0].size, 16);
+        assert_eq!(unchanged.sections[0].relocs[0].r_address, 8);
+        assert_eq!(unchanged.sections[0].relocs[0].r_info, 1 | (3 << 25));
+        assert!(
+            unchanged
+                .sym_sect
+                .iter()
+                .all(|section| section.index() == 0)
+        );
+
+        let split = &objects[1];
+        assert_eq!(split.sections.len(), 2);
+        assert_eq!(split.sections[0].size, 8);
+        assert_eq!(split.sections[1].size, 8);
+        assert_eq!(split.sym_sect[1].index(), 1);
+        assert!(split.sections[0].relocs.is_empty());
+        assert_eq!(split.sections[1].relocs[0].r_address, 0);
+        assert_eq!(split.sections[1].relocs[0].symbolnum(), 1);
+    }
 
     #[test]
     fn piece_boundaries_are_half_open() {

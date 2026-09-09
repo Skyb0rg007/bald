@@ -299,6 +299,42 @@ The source passed all 60 native Mach-O tests, three atom-range boundary tests,
 and clippy. Evidence, including the bounded runner, plans, raw samples, phase
 diagnostics, and test logs, is in `.tmp/macos-perf-20260906/atoms/`.
 
+#### Skip atom remapping when nothing splits
+
+The next experimental change checks the already deduplicated cut points and
+returns an object's original sections when none has an interior cut. This
+avoids allocating piece tables and a replacement section list, and avoids
+remapping symbols and relocations to their existing indices. The check adds
+no extra input scan. Aliased symbols at the same section start do not count
+as a split.
+
+Six alternating phase diagnostics per arm against parent `80708092` reduced
+many-object dead-strip preparation from 0.917 to 0.775 ms (15.5%). LLVM
+preparation measured 131.6 to 130.3 ms; the large unwind case measured 1.393
+to 1.406 ms. These phase measurements are diagnostic, not acceptance bounds.
+All diagnostic outputs matched between arms and executed successfully.
+
+A separate four-block, 24-round screen of the two small cases completed in
+70 seconds under an external 180-second limit. Every warmup output was
+executed and hashed, and every timed output matched its executed reference.
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 2,000-object chain, dead strip | -0.39% | -0.35% | +0.04% |
+| 2,000-object chain, ordinary link | +0.49% | +0.15% | -0.60% |
+
+This remains **experimental and not accepted under the 0.5% gate**. The
+screen has too few blocks for simultaneous bounds, and ordinary-link control
+variation exceeds the budget. Ordinary links do not call atom splitting;
+these results do not establish the cause of their latency variation or prove
+the absence of regressions. The run was not extended after seeing results.
+
+All 60 native Mach-O tests, four atom tests, formatting, and clippy passed.
+The new test covers an unsplit object with aliases and a local relocation,
+followed by an object that must still split and remap its relocation.
+Plans, raw samples, phase diagnostics, binary identities, and test logs are
+in `.tmp/macos-perf-20260906/unsplit/`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
