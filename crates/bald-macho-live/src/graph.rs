@@ -33,38 +33,44 @@ pub fn definitions<'a>(objects: &'a [MachoObject<'_>]) -> Definitions<'a> {
     definitions
 }
 
-pub fn build(objects: &[MachoObject], definitions: &Definitions<'_>) -> Edges {
+pub fn unwind_edges(objects: &[MachoObject]) -> Edges {
     let mut edges = RaggedTable::from_fn(
         objects.iter().map(|object| object.sections.len()),
         |_, _| Vec::new(),
     );
     unwind::add_lsda_edges(objects, &mut edges);
-    for (object_index, object) in objects.iter().enumerate() {
-        for (section_index, section) in object.sections.iter().enumerate() {
-            let dependencies = &mut edges[object_index][section_index];
-            match section.sectname.as_str() {
-                "__eh_frame" => {
-                    add_eh_frame_dependencies(object, definitions, section, dependencies)
-                }
-                "__compact_unwind" => {
-                    add_compact_unwind_dependencies(object, definitions, section, dependencies)
-                }
-                _ => add_section_dependencies(
-                    object,
-                    ObjectId::from_usize_unchecked(object_index),
-                    definitions,
-                    &section.relocs,
-                    dependencies,
-                ),
-            }
-        }
-    }
     edges
+}
+
+/// Called once per reached atom. Named definition lists are consumed only
+/// here: every target is then marked live, so later references to the same
+/// name need not copy or walk that list again. Unreached atoms consume nothing.
+pub fn add_dependencies(
+    objects: &[MachoObject],
+    source: AtomId,
+    definitions: &mut Definitions<'_>,
+    dependencies: &mut Vec<AtomId>,
+) {
+    let object = &objects[source.object().index()];
+    let section = &object.sections[source.section().index()];
+    match section.sectname.as_str() {
+        "__eh_frame" => add_eh_frame_dependencies(object, definitions, section, dependencies),
+        "__compact_unwind" => {
+            add_compact_unwind_dependencies(object, definitions, section, dependencies)
+        }
+        _ => add_section_dependencies(
+            object,
+            source.object(),
+            definitions,
+            &section.relocs,
+            dependencies,
+        ),
+    }
 }
 
 fn add_eh_frame_dependencies(
     object: &MachoObject,
-    definitions: &Definitions<'_>,
+    definitions: &mut Definitions<'_>,
     section: &bald_macho_input::MachoSection,
     dependencies: &mut Vec<AtomId>,
 ) {
@@ -83,7 +89,7 @@ fn add_eh_frame_dependencies(
 
 fn add_compact_unwind_dependencies(
     object: &MachoObject,
-    definitions: &Definitions<'_>,
+    definitions: &mut Definitions<'_>,
     section: &bald_macho_input::MachoSection,
     dependencies: &mut Vec<AtomId>,
 ) {
@@ -97,7 +103,7 @@ fn add_compact_unwind_dependencies(
 fn add_section_dependencies(
     object: &MachoObject,
     object_index: ObjectId,
-    definitions: &Definitions<'_>,
+    definitions: &mut Definitions<'_>,
     relocations: &[RelocationInfo],
     dependencies: &mut Vec<AtomId>,
 ) {
@@ -113,8 +119,8 @@ fn add_section_dependencies(
             {
                 dependencies.push(AtomId::new(object_index, section));
             }
-            if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
-                dependencies.extend(atoms.iter().copied());
+            if let Some(atoms) = definitions.get_mut(object.sym_name(symbol)) {
+                dependencies.append(atoms);
             }
         } else if let Some(section_id) = InputSectionId::from_macho_ordinal(reloc.symbolnum())
             && section_id.index() < object.sections.len()
@@ -126,7 +132,7 @@ fn add_section_dependencies(
 
 fn add_named_target(
     object: &MachoObject,
-    definitions: &Definitions<'_>,
+    definitions: &mut Definitions<'_>,
     reloc: &RelocationInfo,
     dependencies: &mut Vec<AtomId>,
 ) {
@@ -137,8 +143,8 @@ fn add_named_target(
     let Some(symbol) = object.symbols.get(symbol_id.index()) else {
         return;
     };
-    if let Some(atoms) = definitions.get(object.sym_name(symbol)) {
-        dependencies.extend(atoms.iter().copied());
+    if let Some(atoms) = definitions.get_mut(object.sym_name(symbol)) {
+        dependencies.append(atoms);
     }
 }
 

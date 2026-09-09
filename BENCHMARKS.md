@@ -370,6 +370,54 @@ offsets for both live and dead functions, a non-function field, missing
 function relocations, and the zero/single/multiple-record boundary. Evidence
 is in `.tmp/macos-perf-20260906/cu-index/`.
 
+#### Expand reachability dependencies only when reached
+
+LLVM diagnostics found 44,862,156 dependency edges in the eager graph.
+Repeated references copied the same name's full list of definitions into
+many source atoms. Building that graph took about 59 ms and traversing it
+another 30 ms; compact-unwind and DWARF edge discovery together took about
+1 ms. A compact-unwind LSDA indexing attempt did not improve preparation
+time and was discarded before end-to-end benchmarking.
+
+Reachability now builds relocation dependencies only when visiting a live
+atom. The first reached reference to a name consumes its definition list,
+and all those targets are marked live. Later references need not copy or
+walk that list again. Dead atoms consume nothing, roots are collected before
+any lists are consumed, and unwind edges retain their existing construction.
+This preserves the previous conservative treatment of multiple definitions.
+
+Six alternating phase diagnostics per arm against parent `7cd3cd7e` reduced
+LLVM preparation from 133.076 to 68.744 ms. Many-object dead-strip preparation
+measured 0.824 to 0.803 ms. A three-block, eight-round full-link screen
+completed in 155 seconds under an external 180-second limit. Every warmup
+output executed successfully, and all timed output bytes matched their
+executed references.
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -0.54% | -96.64% | +0.09% |
+| LLVM application, dead strip | -26.86% | -58.22% | -0.07% |
+| 2,000-object chain, dead strip | +0.68% | +1.29% | +2.30% |
+| 2,000-object chain, ordinary link | -0.41% | +0.15% | -0.64% |
+
+Three separate alternating `/usr/bin/time -l` runs per arm measured median
+LLVM maximum resident memory of 811.5 MiB for the parent and 370.8 MiB for
+the candidate. These used `--no-fork`, disabled cache, and fresh outputs;
+output bytes matched, and the final output executed correctly.
+
+**Small-case verification remains unresolved under the 0.5% gate.** The
+screen has too few blocks for simultaneous bounds, and small-case estimates
+and control variation exceed the budget. No run was extended after results.
+All 60 native Mach-O tests, the focused reachability test, formatting, and
+clippy passed. The focused test covers multiple definitions, repeated names
+from different sources, cycles, named roots, and dead references that must
+neither keep targets alive nor consume their definition lists.
+
+Final evidence is in `.tmp/macos-perf-20260906/lazy-live/`. The discarded
+LSDA attempt and temporary diagnostics are preserved in the `lsda-index/`
+and `eh-index/` directories of the same campaign; no diagnostic logging
+remains in the source.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
