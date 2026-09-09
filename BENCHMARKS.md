@@ -596,6 +596,58 @@ boundaries, gaps, and invalid addresses. Evidence is in
 `.tmp/macos-perf-20260906/atom-relocs/`: `screen-report.json`,
 `small-report.json`, `phase-comparison.json`, and `memory-report.json`.
 
+### Avoid redundant atom-cut allocation and eligibility checks
+
+Atom splitting now treats the section-start boundary as implicit while
+collecting cuts. If no interior symbol or string boundary exists, it returns
+before allocating zero-only cut vectors and sorting them. For objects that
+split, zero is inserted before sorting as before. Section eligibility is
+also cached in the existing `keep_whole` flags, avoiding repeated section
+name and flag checks for each symbol without adding an allocation.
+
+The allocation-only version was not committed separately. Its three-block
+screen measured -1.49% for the large unwind link, -0.13% for LLVM, +0.04%
+for many-object dead stripping, and +0.99% for ordinary linking versus parent
+`e08753a3`. Evidence for that version remains in
+`.tmp/macos-perf-20260906/atom-cuts/`.
+
+The revised version includes cached eligibility. Six alternating diagnostics
+measured preparation at 1.641 to 1.568 ms for the unwind object, 39.174 to
+37.978 ms for LLVM, and 0.557 to 0.488 ms for many-object dead stripping.
+Its separately declared three-block, eight-round full-link screen completed
+in 67 seconds:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -1.71% | -96.86% | -0.15% |
+| LLVM application, dead strip | -0.12% | -65.40% | +0.32% |
+| 2,000-object chain, dead strip | +0.36% | -2.25% | +1.07% |
+| 2,000-object chain, ordinary link | -1.31% | -0.07% | -0.39% |
+
+The small dead-strip result and control variation prompted one fixed
+confirmation of the two small workloads, with twelve blocks, thirty-two
+rounds, four arms, and a 180-second cap. It completed in 72 seconds:
+
+| Workload | Change vs parent | Simultaneous interval vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|---:|
+| 2,000-object chain, dead strip | -0.247% | [-0.878%, +0.118%] | -3.76% | -0.07% |
+| 2,000-object chain, ordinary link | -0.316% | [-0.569%, +0.695%] | +0.14% | +0.19% |
+
+The slowdowns did not repeat. **Overall 0.5% acceptance remains unverified:**
+the focused dead-strip comparison met its upper-bound requirement, but the
+ordinary-link comparison and both control equivalence checks did not. The
+large workloads have only exploratory results. The change is retained for
+the measured unwind improvement and reduced preparation work; small-case
+point estimates do not establish a speedup or the required overall bound.
+Neither screen nor confirmation was extended after its results.
+
+All runs used reference validation and matched executed output bytes. All
+five atom tests and 60 native tests passed, including existing coverage for
+section-start aliases, preserved relocations, and splitting later objects.
+Formatting and clippy passed. Final-version evidence is in
+`.tmp/macos-perf-20260906/atom-eligibility/`: `screen-report.json`,
+`small-report.json`, and `phase-comparison.json`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

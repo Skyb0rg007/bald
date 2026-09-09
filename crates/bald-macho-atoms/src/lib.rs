@@ -144,7 +144,10 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         // the target address, so the exact atom is knowable — or not, in which
         // case the section it points into is left unsplit so that a plain
         // index remap stays exact.
-        let mut keep_whole = vec![false; old.len()];
+        // Section eligibility is invariant while collecting cuts. Cache it
+        // alongside relocation restrictions instead of checking names and
+        // flags again for every symbol in a large section.
+        let mut keep_whole: Vec<bool> = old.iter().map(|sec| !can_split(sec)).collect();
         for sec in &old {
             for r in &sec.relocs {
                 // ARM64_RELOC_ADDEND is not a relocation of its own: it
@@ -178,7 +181,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         // strings, which carry no symbols — after each terminator.
         let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
         for (si, sec) in old.iter().enumerate() {
-            if sec.sect_type() != 0x2 || !can_split(sec) || keep_whole[si] {
+            if sec.sect_type() != 0x2 || keep_whole[si] {
                 continue;
             }
             let bytes = {
@@ -203,27 +206,27 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             }
             let si = obj.sym_sect[syi].index();
             let Some(sec) = old.get(si) else { continue };
-            if !can_split(sec) || keep_whole[si] {
+            if keep_whole[si] {
                 continue;
             }
-            if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
+            // Zero is implicit. Only interior symbols can cause a split;
+            // aliases at the section start need no cut-vector allocation.
+            if sym.n_value <= sec.addr || sym.n_value >= sec.addr + sec.size {
                 continue;
             }
             cuts[si].push(sym.n_value - sec.addr);
         }
-        let mut has_splits = false;
+        // With no cuts, every section and symbol keeps its original index.
+        // Avoid building piece tables, remapping unchanged relocations, and
+        // reallocating the section list for these common small objects.
+        if cuts.iter().all(Vec::is_empty) {
+            obj.sections = old;
+            continue;
+        }
         for c in cuts.iter_mut() {
             c.push(0);
             c.sort_unstable();
             c.dedup();
-            has_splits |= c.len() > 1;
-        }
-        // With no cuts, every section and symbol keeps its original index.
-        // Avoid building piece tables, remapping unchanged relocations, and
-        // reallocating the section list for these common small objects.
-        if !has_splits {
-            obj.sections = old;
-            continue;
         }
 
         // Where each old section's pieces will land, computed before anything
@@ -233,7 +236,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         let mut pieces: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); old.len()];
         let mut next = 0usize;
         for (si, sec) in old.iter().enumerate() {
-            if !can_split(sec) || keep_whole[si] || cuts[si].len() <= 1 {
+            if keep_whole[si] || cuts[si].len() <= 1 {
                 pieces[si].push((0, sec.size, next));
                 next += 1;
                 continue;
