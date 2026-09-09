@@ -65,6 +65,9 @@ dependencies = [
 [[package]]
 name = "bald-aarch64-encoding"
 version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "bald-ar"
