@@ -414,7 +414,10 @@ impl<'data> SymtabBuilder<'data> {
                     + (symbol.n_value - input_section.addr);
                 let name = object.sym_name(symbol);
                 let output_section = output_section_number(input, placement.out_sec)?;
-                self.defined_at.insert(name, (output_section, address));
+                // Only alias emission needs the name-to-address map.
+                if !input.aliases.is_empty() {
+                    self.defined_at.insert(name, (output_section, address));
+                }
                 if is_exported(input, name) {
                     self.push_symbol(name, N_SECT | N_EXT, output_section, address)?;
                 }
@@ -426,7 +429,9 @@ impl<'data> SymtabBuilder<'data> {
     fn write_common_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
         for (name, address, section) in input.common_syms {
             let bytes = &input.names[*name];
-            self.defined_at.insert(bytes, (*section, *address));
+            if !input.aliases.is_empty() {
+                self.defined_at.insert(bytes, (*section, *address));
+            }
             self.push_symbol(bytes, N_SECT | N_EXT, *section, *address)?;
         }
         Ok(())

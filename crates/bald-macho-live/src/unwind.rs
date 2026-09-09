@@ -18,7 +18,19 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec
             .iter()
             .filter(|section| section.sectname == "__compact_unwind")
         {
-            for record in 0..section.size / 32 {
+            let record_count = section.size / 32;
+            // A section without LSDA relocations cannot add any edges here.
+            // Detect that once instead of searching its full relocation list
+            // twice per record. Leave single-record sections on the small path.
+            if record_count > 1
+                && !section
+                    .relocs
+                    .iter()
+                    .any(|reloc| reloc.r_address as u64 % 32 == 24)
+            {
+                continue;
+            }
+            for record in 0..record_count {
                 let offset = record * 32;
                 let function = relocation_at(section, offset).and_then(|reloc| atom(object, reloc));
                 let lsda =

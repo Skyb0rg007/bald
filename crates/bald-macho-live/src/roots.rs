@@ -1,13 +1,15 @@
+use crate::graph::Definitions;
 use bald_macho::{N_NO_DEAD_STRIP, S_ATTR_NO_DEAD_STRIP};
 use bald_macho_ids::AtomId;
 use bald_macho_input::{MachoObject, MachoSection};
-use rustc_hash::FxHashMap;
+use bald_macho_names::NameTable;
 
 pub fn collect(
     objects: &[MachoObject],
     candidates: &[&[u8]],
     keep_all_globals: bool,
-    definitions: &FxHashMap<&[u8], Vec<AtomId>>,
+    definitions: &Definitions,
+    names: &NameTable,
 ) -> Vec<AtomId> {
     let mut roots = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
@@ -35,8 +37,10 @@ pub fn collect(
         }
     }
     for candidate in candidates {
-        if let Some(atoms) = definitions.get(*candidate) {
-            roots.extend(atoms.iter().copied());
+        if let Some(name) = names.find(candidate)
+            && let Some(atoms) = definitions.get(name.index())
+        {
+            roots.extend_from_slice(atoms);
         }
     }
     roots

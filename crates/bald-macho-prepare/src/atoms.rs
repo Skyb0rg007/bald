@@ -1,5 +1,6 @@
 use bald_macho_atoms::{Folds, IcfMode};
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameTable, ObjectNames};
 
 pub struct Plan {
     pub folds: Folds,
@@ -15,7 +16,13 @@ pub struct AtomOptions<'a> {
     pub aliases: &'a [(String, String)],
 }
 
-pub fn plan(opts: AtomOptions<'_>, objects: &mut [MachoObject], dylib: bool) -> Plan {
+pub fn plan(
+    opts: AtomOptions<'_>,
+    objects: &mut [MachoObject],
+    dylib: bool,
+    names: &NameTable,
+    object_names: &ObjectNames,
+) -> Plan {
     let want_atoms = opts.icf == IcfMode::All || opts.dead_strip;
     if want_atoms {
         bald_macho_atoms::split_atoms(objects);
@@ -42,7 +49,7 @@ pub fn plan(opts: AtomOptions<'_>, objects: &mut [MachoObject], dylib: bool) -> 
             roots.push(init.as_bytes());
         }
         roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
-        bald_macho_live::compute(objects, &roots, dylib)
+        bald_macho_live::compute_with_names(objects, &roots, dylib, names, object_names)
     });
     if let Some(live) = &live {
         bald_macho_icf::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));

@@ -1,6 +1,8 @@
 //! Mach-O atom splitting and ICF mode types.
 
-use bald_macho::{ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, S_ATTR_PURE_INSTRUCTIONS};
+use bald_macho::{
+    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS,
+};
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
@@ -58,15 +60,71 @@ pub fn can_split(sec: &MachoSection) -> bool {
 /// which is what makes such a relocation re-targetable at an atom.
 const UNSIGNED_RELOC: u8 = 0;
 
+/// Piece ranges are disjoint and sorted by start after cut-point deduplication.
+/// Keep single-piece lookups simple; large sections need logarithmic lookup
+/// for each symbol and relocation instead of repeatedly walking every atom.
+#[inline]
+fn find_piece(pieces: &[(u64, u64, usize)], offset: u64) -> Option<&(u64, u64, usize)> {
+    let piece = if pieces.len() == 1 {
+        &pieces[0]
+    } else {
+        let after = pieces.partition_point(|&(start, _, _)| start <= offset);
+        pieces.get(after.checked_sub(1)?)?
+    };
+    (offset >= piece.0 && offset < piece.1).then_some(piece)
+}
+
+/// Populate newly created atoms, retaining relocation order and paired entries.
+fn distribute_relocations(
+    relocs: Vec<RelocationInfo>,
+    pieces: &[(u64, u64, usize)],
+    sections: &mut [MachoSection],
+) {
+    // With few relocations, searching just their targets is cheaper than
+    // walking every atom. Otherwise exploit the usual descending order.
+    if relocs.len() >= pieces.len()
+        && relocs.is_sorted_by(|a, b| a.r_address as u64 >= b.r_address as u64)
+    {
+        let mut remaining = relocs.as_slice();
+        for &(start, end, index) in pieces.iter().rev() {
+            let outside = remaining
+                .iter()
+                .take_while(|r| r.r_address as u64 >= end)
+                .count();
+            remaining = &remaining[outside..];
+            let count = remaining
+                .iter()
+                .take_while(|r| r.r_address as u64 >= start)
+                .count();
+            sections[index].relocs = remaining[..count]
+                .iter()
+                .map(|&r| {
+                    let mut r = r;
+                    r.r_address -= start as i32;
+                    r
+                })
+                .collect();
+            remaining = &remaining[count..];
+        }
+    } else {
+        for mut reloc in relocs {
+            if let Some(&(start, _, index)) = find_piece(pieces, reloc.r_address as u64) {
+                reloc.r_address -= start as i32;
+                sections[index].relocs.push(reloc);
+            }
+        }
+    }
+}
+
 /// Cut every code section into one section per symbol-delimited atom.
 ///
 /// Only objects that set `MH_SUBSECTIONS_VIA_SYMBOLS` are touched: without
 /// that promise a section's pieces may depend on their relative placement,
 /// and splitting would be a miscompile rather than an optimization.
 ///
-/// Runs only under `--icf`. It changes how sections are laid out (each atom
-/// aligns and places on its own), so leaving it off the default path keeps
-/// ordinary links byte-for-byte what they were.
+/// Runs for dead stripping or full ICF. It changes how sections are laid out
+/// (each atom aligns and places on its own), so leaving it off the default
+/// path keeps ordinary links byte-for-byte what they were.
 pub fn split_atoms(objects: &mut [MachoObject]) {
     for obj in objects.iter_mut() {
         if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
@@ -86,7 +144,10 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         // the target address, so the exact atom is knowable — or not, in which
         // case the section it points into is left unsplit so that a plain
         // index remap stays exact.
-        let mut keep_whole = vec![false; old.len()];
+        // Section eligibility is invariant while collecting cuts. Cache it
+        // alongside relocation restrictions instead of checking names and
+        // flags again for every symbol in a large section.
+        let mut keep_whole: Vec<bool> = old.iter().map(|sec| !can_split(sec)).collect();
         for sec in &old {
             for r in &sec.relocs {
                 // ARM64_RELOC_ADDEND is not a relocation of its own: it
@@ -120,7 +181,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         // strings, which carry no symbols — after each terminator.
         let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
         for (si, sec) in old.iter().enumerate() {
-            if sec.sect_type() != 0x2 || !can_split(sec) || keep_whole[si] {
+            if sec.sect_type() != 0x2 || keep_whole[si] {
                 continue;
             }
             let bytes = {
@@ -145,13 +206,22 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             }
             let si = obj.sym_sect[syi].index();
             let Some(sec) = old.get(si) else { continue };
-            if !can_split(sec) || keep_whole[si] {
+            if keep_whole[si] {
                 continue;
             }
-            if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
+            // Zero is implicit. Only interior symbols can cause a split;
+            // aliases at the section start need no cut-vector allocation.
+            if sym.n_value <= sec.addr || sym.n_value >= sec.addr + sec.size {
                 continue;
             }
             cuts[si].push(sym.n_value - sec.addr);
+        }
+        // With no cuts, every section and symbol keeps its original index.
+        // Avoid building piece tables, remapping unchanged relocations, and
+        // reallocating the section list for these common small objects.
+        if cuts.iter().all(Vec::is_empty) {
+            obj.sections = old;
+            continue;
         }
         for c in cuts.iter_mut() {
             c.push(0);
@@ -166,7 +236,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         let mut pieces: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); old.len()];
         let mut next = 0usize;
         for (si, sec) in old.iter().enumerate() {
-            if !can_split(sec) || keep_whole[si] || cuts[si].len() <= 1 {
+            if keep_whole[si] || cuts[si].len() <= 1 {
                 pieces[si].push((0, sec.size, next));
                 next += 1;
                 continue;
@@ -253,9 +323,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                         .unwrap_or(old[ts].addr)
                         .saturating_sub(old[ts].addr),
                 };
-                let &(start, _, idx) = pieces[ts]
-                    .iter()
-                    .find(|&&(s, e, _)| target >= s && target < e)
+                let &(start, _, idx) = find_piece(&pieces[ts], target)
                     .or_else(|| pieces[ts].last())
                     .unwrap_or(&pieces[ts][0]);
                 fixed[i].r_info =
@@ -298,24 +366,13 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                     offset: sec.offset + start as u32,
                     align_pow2: align,
                     flags: sec.flags,
-                    // A relocation belongs to the atom containing its site,
-                    // rebased onto it. Paired entries (ARM64_RELOC_ADDEND,
-                    // SUBTRACTOR) share an address with their partner, so
-                    // they land together without special handling.
-                    relocs: relocs
-                        .iter()
-                        .filter(|r| {
-                            let a = r.r_address as u64;
-                            a >= start && a < end
-                        })
-                        .map(|r| {
-                            let mut r = *r;
-                            r.r_address -= start as i32;
-                            r
-                        })
-                        .collect(),
+                    relocs: Vec::new(),
                 });
             }
+            // Route each relocation once, preserving its original order
+            // within the destination atom. Paired ADDEND/SUBTRACTOR entries
+            // share an address, so they stay together in the same order.
+            distribute_relocations(relocs, &pieces[si], &mut new_secs);
         }
 
         // Repoint every symbol at the atom that now contains it. This
@@ -335,14 +392,181 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             // the first piece still carries.
             let base = new_secs[ps[0].2].addr - ps[0].0;
             let off = sym.n_value.saturating_sub(base);
-            let idx = ps
-                .iter()
-                .find(|&&(s, e, _)| off >= s && off < e)
+            let idx = find_piece(ps, off)
                 .or_else(|| ps.last())
                 .map(|&(_, _, i)| i)
                 .unwrap_or(0);
             obj.sym_sect[syi] = InputSectionId::from_usize_unchecked(idx);
         }
         obj.sections = new_secs;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_piece;
+
+    #[test]
+    fn relocation_distribution_preserves_pairs_order_and_range_boundaries() {
+        use super::*;
+        let pieces = [(0, 8, 2), (8, 16, 0), (20, 24, 1)];
+        let ordered: Vec<_> = [-1, 24, 23, 20, 19, 16, 15, 8, 8, 7, 0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, r_address)| RelocationInfo {
+                r_address,
+                r_info: if i == 7 {
+                    (ARM64_RELOC_ADDEND as u32) << 28
+                } else {
+                    i as u32
+                },
+            })
+            .collect();
+        let reversed = ordered.iter().copied().rev().collect();
+        let mut shuffled = ordered.clone();
+        shuffled.rotate_left(3);
+        for relocs in [
+            ordered.clone(),
+            reversed,
+            shuffled,
+            vec![ordered[7]],
+            vec![],
+        ] {
+            let mut sections: Vec<_> = (0..3)
+                .map(|_| MachoSection {
+                    segname: "__TEXT".into(),
+                    sectname: "__text".into(),
+                    addr: 0,
+                    size: 0,
+                    offset: 0,
+                    align_pow2: 0,
+                    flags: 0,
+                    relocs: vec![],
+                    rewritten: None,
+                })
+                .collect();
+            let expected: Vec<Vec<_>> = pieces
+                .iter()
+                .map(|&(start, end, _)| {
+                    relocs
+                        .iter()
+                        .filter_map(|r| {
+                            let at = r.r_address as u64;
+                            (at >= start && at < end).then(|| ((at - start) as i32, r.r_info))
+                        })
+                        .collect()
+                })
+                .collect();
+            distribute_relocations(relocs, &pieces, &mut sections);
+            for (piece, expected) in pieces.iter().zip(expected) {
+                let actual: Vec<_> = sections[piece.2]
+                    .relocs
+                    .iter()
+                    .map(|r| (r.r_address, r.r_info))
+                    .collect();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn unsplit_aliases_preserve_relocations_and_allow_later_objects_to_split() {
+        use super::*;
+        use bald_macho::{
+            CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo,
+        };
+        use bald_macho_input::parse_bytes;
+
+        let mut data = [0u8; 48];
+        data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
+        data[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
+        data[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        data[24..28].copy_from_slice(&MH_SUBSECTIONS_VIA_SYMBOLS.to_le_bytes());
+        let object = |values: [u64; 2]| {
+            let mut obj = parse_bytes("atoms.o".into(), &data).unwrap();
+            obj.sections.push(MachoSection {
+                segname: "__TEXT".into(),
+                sectname: "__text".into(),
+                addr: 0,
+                size: 16,
+                offset: 32,
+                align_pow2: 2,
+                flags: S_ATTR_PURE_INSTRUCTIONS,
+                relocs: vec![RelocationInfo {
+                    r_address: 8,
+                    r_info: 1 | (3 << 25),
+                }],
+                rewritten: None,
+            });
+            obj.symbols = values
+                .into_iter()
+                .map(|n_value| Nlist64 {
+                    n_strx: 0,
+                    n_type: N_SECT | N_EXT,
+                    n_sect: 1,
+                    n_desc: 0,
+                    n_value,
+                })
+                .collect();
+            obj.sym_sect = vec![InputSectionId::from_usize_unchecked(0); 2];
+            obj
+        };
+        let mut objects = [object([0, 0]), object([0, 8])];
+        split_atoms(&mut objects);
+
+        let unchanged = &objects[0];
+        assert_eq!(unchanged.sections.len(), 1);
+        assert_eq!(unchanged.sections[0].size, 16);
+        assert_eq!(unchanged.sections[0].relocs[0].r_address, 8);
+        assert_eq!(unchanged.sections[0].relocs[0].r_info, 1 | (3 << 25));
+        assert!(
+            unchanged
+                .sym_sect
+                .iter()
+                .all(|section| section.index() == 0)
+        );
+
+        let split = &objects[1];
+        assert_eq!(split.sections.len(), 2);
+        assert_eq!(split.sections[0].size, 8);
+        assert_eq!(split.sections[1].size, 8);
+        assert_eq!(split.sym_sect[1].index(), 1);
+        assert!(split.sections[0].relocs.is_empty());
+        assert_eq!(split.sections[1].relocs[0].r_address, 0);
+        assert_eq!(split.sections[1].relocs[0].symbolnum(), 1);
+    }
+
+    #[test]
+    fn piece_boundaries_are_half_open() {
+        let pieces = [(0, 4, 40), (4, 12, 9), (12, 16, 2)];
+        for (offset, index) in [(0, 40), (3, 40), (4, 9), (11, 9), (12, 2), (15, 2)] {
+            assert_eq!(
+                find_piece(&pieces, offset).map(|piece| piece.2),
+                Some(index)
+            );
+        }
+        assert_eq!(find_piece(&pieces, 16), None);
+        assert_eq!(find_piece(&pieces, u64::MAX), None);
+    }
+
+    #[test]
+    fn missing_ranges_do_not_match_a_neighbor() {
+        let pieces = [(4, 8, 7), (12, 16, 3)];
+        for offset in [0, 3, 8, 10, 11, 16] {
+            assert_eq!(find_piece(&pieces, offset), None);
+        }
+        assert_eq!(find_piece(&pieces, 4), Some(&pieces[0]));
+        assert_eq!(find_piece(&pieces, 15), Some(&pieces[1]));
+    }
+
+    #[test]
+    fn single_and_empty_piece_tables() {
+        assert_eq!(find_piece(&[], 0), None);
+        assert_eq!(find_piece(&[(0, 0, 3)], 0), None);
+        let pieces = [(4, 8, 3)];
+        assert_eq!(find_piece(&pieces, 3), None);
+        assert_eq!(find_piece(&pieces, 4), Some(&pieces[0]));
+        assert_eq!(find_piece(&pieces, 7), Some(&pieces[0]));
+        assert_eq!(find_piece(&pieces, 8), None);
     }
 }
