@@ -51,49 +51,55 @@ fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     }
 }
 
+struct ArchiveName<'a> {
+    hash: u64,
+    name: std::borrow::Cow<'a, [u8]>,
+    id: usize,
+}
+impl bald_name_table::NameEntry<()> for ArchiveName<'_> {
+    type Id = usize;
+    fn name<'a>(&'a self, _: &'a ()) -> &'a [u8] {
+        &self.name
+    }
+    fn hash(&self, _: &()) -> u64 {
+        self.hash
+    }
+    fn id(&self) -> usize {
+        self.id
+    }
+}
+
 #[derive(Default)]
 struct ArchiveNames<'a> {
-    ids: hashbrown::HashTable<(u64, std::borrow::Cow<'a, [u8]>, usize)>,
-}
-fn archive_name_hash(name: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = rustc_hash::FxHasher::default();
-    name.hash(&mut hash);
-    hash.finish()
+    ids: hashbrown::HashTable<ArchiveName<'a>>,
 }
 impl<'a> ArchiveNames<'a> {
     fn lookup(&self, name: &[u8]) -> Option<usize> {
-        self.ids
-            .find(archive_name_hash(name), |(_, key, _)| key.as_ref() == name)
-            .map(|entry| entry.2)
+        bald_name_table::find(&self.ids, &(), bald_name_table::hash_slice(name), name)
     }
     fn intern(&mut self, name: &[u8]) -> usize {
-        let hash = archive_name_hash(name);
-        if let Some(entry) = self.ids.find(hash, |(_, key, _)| key.as_ref() == name) {
-            return entry.2;
-        }
-        self.insert(hash, std::borrow::Cow::Owned(name.to_vec()))
+        let hash = bald_name_table::hash_slice(name);
+        bald_name_table::intern(&mut self.ids, &mut (), hash, name, |_, name, id| {
+            Some(ArchiveName {
+                hash,
+                name: std::borrow::Cow::Owned(name.to_vec()),
+                id,
+            })
+        })
+        .expect("archive interning always supplies an ID")
     }
     fn intern_borrowed(&mut self, name: &'a [u8]) -> usize {
-        let hash = archive_name_hash(name);
-        if let Some(entry) = self.ids.find(hash, |(_, key, _)| key.as_ref() == name) {
-            return entry.2;
-        }
-        self.insert(hash, std::borrow::Cow::Borrowed(name))
+        self.intern_cow(std::borrow::Cow::Borrowed(name))
     }
     fn intern_owned(&mut self, name: Vec<u8>) -> usize {
-        let hash = archive_name_hash(&name);
-        if let Some(entry) = self.ids.find(hash, |(_, key, _)| key.as_ref() == name) {
-            return entry.2;
-        }
-        self.insert(hash, std::borrow::Cow::Owned(name))
+        self.intern_cow(std::borrow::Cow::Owned(name))
     }
-    fn insert(&mut self, hash: u64, name: std::borrow::Cow<'a, [u8]>) -> usize {
-        let id = self.ids.len();
-        // Retain hashes so table growth never rescans long C++ names.
-        self.ids
-            .insert_unique(hash, (hash, name, id), |entry| entry.0);
-        id
+    fn intern_cow(&mut self, name: std::borrow::Cow<'a, [u8]>) -> usize {
+        let hash = bald_name_table::hash_slice(&name);
+        bald_name_table::intern(&mut self.ids, &mut (), hash, name, |_, name, id| {
+            Some(ArchiveName { hash, name, id })
+        })
+        .expect("archive interning always supplies an ID")
     }
 }
 
@@ -648,6 +654,25 @@ fn load_unique_inputs<'a>(
 mod input_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn archive_names_preserve_borrows_and_owned_names_across_growth() {
+        let mut names = ArchiveNames::default();
+        let borrowed = b"borrowed";
+        let id = names.intern_borrowed(borrowed);
+        assert_eq!(names.intern(borrowed), id);
+        assert_eq!(names.intern_owned(borrowed.to_vec()), id);
+        for i in 0..1024 {
+            let name = format!("symbol_{i}").into_bytes();
+            let id = names.intern_owned(name.clone());
+            assert_eq!(names.lookup(&name), Some(id));
+            assert_eq!(names.intern(&name), id);
+        }
+        let entry = names.ids.iter().find(|entry| entry.id == id).unwrap();
+        assert!(matches!(entry.name, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(entry.name.as_ptr(), borrowed.as_ptr());
+        assert_eq!(names.ids.len(), 1025);
+    }
 
     #[test]
     fn repeated_paths_share_one_read_but_retain_all_occurrences() {

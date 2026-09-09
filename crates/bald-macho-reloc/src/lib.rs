@@ -153,8 +153,7 @@ fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
     if instruction & 0x9f00_0000 != 0x9000_0000 {
         return None;
     }
-    let encoded = (((instruction >> 5) & 0x7ffff) << 2) | ((instruction >> 29) & 3);
-    let pages = ((encoded as i64) << 43) >> 43;
+    let pages = bald_aarch64_encoding::adr_immediate(instruction);
     Some(((pc & !0xfff) as i64).wrapping_add(pages << 12) as u64)
 }
 
@@ -166,13 +165,10 @@ fn encode_adr(pc: u64, target: u64, register: u32) -> Option<u32> {
     if !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
         return None;
     }
-    let encoded = displacement as u64 & 0x1f_ffff;
-    Some(
-        0x1000_0000
-            | (((encoded as u32) & 3) << 29)
-            | ((((encoded as u32) >> 2) & 0x7ffff) << 5)
-            | register,
-    )
+    Some(bald_aarch64_encoding::patch_adr(
+        0x1000_0000 | register,
+        displacement as i64,
+    ))
 }
 
 fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
@@ -183,11 +179,7 @@ fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
     if !(-(1i128 << 20)..(1i128 << 20)).contains(&pages) {
         return None;
     }
-    let encoded = pages as u64 & 0x1f_ffff;
-    let adrp = 0x9000_0000
-        | (((encoded as u32) & 3) << 29)
-        | ((((encoded as u32) >> 2) & 0x7ffff) << 5)
-        | register;
+    let adrp = bald_aarch64_encoding::patch_adr(0x9000_0000 | register, pages as i64);
     let add = 0x9100_0000 | (((target as u32) & 0xfff) << 10) | (register << 5) | register;
     Some((adrp, add))
 }
@@ -795,19 +787,22 @@ pub fn apply_relocs_arm64(
                 }
                 let imm = ((disp >> 2) & 0x03ff_ffff) as u32;
                 let mut output = relocation_field32(out, field, &obj.name)?;
-                let insn = output.read_le() & 0xfc00_0000;
-                output.write_le(insn | imm);
+                output.write_le(bald_aarch64_encoding::patch_field(
+                    output.read_le(),
+                    0,
+                    26,
+                    imm,
+                ));
             }
             ARM64_RELOC_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGE21 => {
                 let page_s = s & !0xfff;
                 let page_p = p & !0xfff;
                 let disp = page_s as i64 - page_p as i64;
-                let imm = (disp >> 12) as u32;
-                let immlo = (imm & 3) << 29;
-                let immhi = ((imm >> 2) & 0x7ffff) << 5;
                 let mut output = relocation_field32(out, field, &obj.name)?;
-                let insn = output.read_le() & 0x9f00_001f;
-                output.write_le(insn | immlo | immhi);
+                output.write_le(bald_aarch64_encoding::patch_adr(
+                    output.read_le(),
+                    disp >> 12,
+                ));
             }
             ARM64_RELOC_PAGEOFF12
             | ARM64_RELOC_GOT_LOAD_PAGEOFF12
@@ -845,8 +840,7 @@ pub fn apply_relocs_arm64(
                 } else {
                     off
                 };
-                let insn = insn & !(0xfff << 10);
-                output.write_le(insn | ((scaled & 0xfff) << 10));
+                output.write_le(bald_aarch64_encoding::patch_field(insn, 10, 12, scaled));
             }
             ARM64_RELOC_POINTER_TO_GOT => {
                 // The value of the GOT slot itself: pc-relative 32-bit (used in

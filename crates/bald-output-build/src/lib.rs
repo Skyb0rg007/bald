@@ -318,9 +318,7 @@ pub fn apply_compressed_sections(
                 "internal error: output-section alignment is not a power of two",
             ));
         }
-        let o = c
-            .checked_add(align - 1)
-            .map(|value| value & !(align - 1))
+        let o = bald_arithmetic::checked_align_up_pow2(c, align)
             .context("compressed output-section alignment overflows")?;
         osec.offset = o;
         cursor = Some(

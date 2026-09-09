@@ -6,8 +6,7 @@ use bald_binary_read::{FixedRecord, FixedRecordTable};
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
-pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
-pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
+pub use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 pub fn is_archive(data: &[u8]) -> bool {
     data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)
@@ -57,28 +56,28 @@ impl<'a> Archive<'a> {
         let thin = data.starts_with(THIN_MAGIC);
         let mut long_names = &[][..];
         while off < data.len() {
-            let Some(header) = FixedRecord::<60>::at(data, off) else {
-                bail!("truncated archive member header at {off:#x}");
-            };
-            let hdr = header.bytes();
-            if &hdr[58..60] != b"`\n" {
-                bail!("invalid archive member header at {off:#x}");
-            }
-            let name = std::str::from_utf8(&hdr[0..16])
+            let header = bald_ar::Header::at(data, off).map_err(|error| match error {
+                bald_ar::HeaderError::Truncated => {
+                    anyhow::anyhow!("truncated archive member header at {off:#x}")
+                }
+                bald_ar::HeaderError::InvalidTrailer => {
+                    anyhow::anyhow!("invalid archive member header at {off:#x}")
+                }
+            })?;
+            let name = std::str::from_utf8(header.name_field())
                 .context("archive member name is not ASCII")?
                 .trim_end();
-            let size_text = std::str::from_utf8(&hdr[48..58])
+            let size_text = std::str::from_utf8(header.size_field())
                 .context("archive member size is not ASCII")?
                 .trim();
             let size: usize = size_text.parse().with_context(|| {
                 format!("invalid archive member size `{size_text}` at {off:#x}")
             })?;
-            let body_off = off + 60;
+            let body_off = header.body_start();
             let external = thin && !matches!(name, "/" | "//" | "/SYM64/" | "");
             let stored_size = if external { 0 } else { size };
-            let body = bald_binary_read::slice(data, body_off, stored_size)
+            let body = bald_ar::member_body(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
-            let body_end = body_off + body.len();
             let member = if name == "/" || name.is_empty() {
                 if linker_member_seen == 0 {
                     parse_first_linker_member(body, &mut index)?;
@@ -98,10 +97,7 @@ impl<'a> Archive<'a> {
                     let entry = long_names
                         .get(offset..)
                         .context("thin archive name offset is out of bounds")?;
-                    let end = entry
-                        .windows(2)
-                        .position(|w| w == b"/\n")
-                        .or_else(|| entry.iter().position(|&b| b == 0))
+                    let end = bald_ar::long_name_end(entry, 0)
                         .context("unterminated thin archive member name")?;
                     std::str::from_utf8(&entry[..end]).context("thin archive path is not UTF-8")?
                 } else {
@@ -125,8 +121,7 @@ impl<'a> Archive<'a> {
                 Member::Coff(body)
             };
             members.push((off as u64, member));
-            off = body_end
-                .checked_add(stored_size & 1)
+            off = bald_ar::next_member(body_off, stored_size)
                 .context("archive member alignment overflow")?;
             if off > data.len() {
                 bail!("archive member at {body_off:#x} is missing its alignment byte");

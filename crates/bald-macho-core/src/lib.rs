@@ -393,10 +393,11 @@ pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot
             let page_s = slot_addr & !0xfff;
             let page_p = stub_addr & !0xfff;
             let disp = page_s as i64 - page_p as i64;
-            let imm = (disp >> 12) as u32;
-            let immlo = (imm & 3) << 29;
-            let immhi = ((imm >> 2) & 0x7ffff) << 5;
-            write32(out, field, 0x9000_0010 | immlo | immhi);
+            write32(
+                out,
+                field,
+                bald_aarch64_encoding::patch_adr(0x9000_0010, disp >> 12),
+            );
             let off12 = ((slot_addr & 0xfff) >> 3) as u32;
             write32(out, field + 4, 0xf940_0210 | (off12 << 10));
             write32(out, field + 8, 0xd61f_0200);

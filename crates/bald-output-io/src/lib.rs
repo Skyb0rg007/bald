@@ -796,28 +796,14 @@ fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<
 }
 
 #[cfg(windows)]
-fn windows_file_information(
-    file: &std::fs::File,
-) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
-
-    let mut information = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) };
-    (ok != 0).then_some(information)
-}
-
-#[cfg(windows)]
 fn file_identity(file: &std::fs::File, _metadata: &std::fs::Metadata) -> Option<FileIdentity> {
-    windows_file_information(file).map(|information| {
-        let index = ((information.nFileIndexHigh as u64) << 32) | information.nFileIndexLow as u64;
-        FileIdentity(information.dwVolumeSerialNumber as u64, index)
-    })
+    bald_input_name::windows_file_identity(file)
+        .map(|identity| FileIdentity(identity.device, identity.inode))
 }
 
 #[cfg(windows)]
 fn windows_single_link(file: &std::fs::File) -> bool {
-    windows_file_information(file).is_some_and(|information| information.nNumberOfLinks == 1)
+    bald_input_name::windows_file_identity(file).is_some_and(|identity| identity.links == 1)
 }
 
 #[cfg(unix)]
@@ -918,6 +904,30 @@ mod windows_artifact_tests {
 #[cfg(test)]
 mod replacement_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn input_and_output_identity_agree_for_hardlinks() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output");
+        let peer = directory.path().join("peer");
+        std::fs::write(&path, b"original").unwrap();
+        std::fs::hard_link(&path, &peer).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let metadata = file.metadata().unwrap();
+        let input = bald_input_name::file_identity(&file, &metadata).unwrap();
+        let output = file_identity(&file, &metadata).unwrap();
+        assert_eq!(output, FileIdentity(input.device, input.inode));
+        let peer = std::fs::File::open(&peer).unwrap();
+        assert_eq!(
+            file_identity(&peer, &peer.metadata().unwrap()),
+            Some(output)
+        );
+        assert!(!windows_single_link(&file));
+        drop(peer);
+        std::fs::remove_file(directory.path().join("peer")).unwrap();
+        assert!(windows_single_link(&file));
+    }
 
     #[test]
     fn regular_file_reuse_and_hardlink_replacement() {

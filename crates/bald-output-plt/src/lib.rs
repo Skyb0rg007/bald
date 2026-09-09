@@ -110,9 +110,7 @@ pub fn write_plt_aarch64(
     // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
     let adrp = |rd: u32, from: u64, to: u64| -> u32 {
         let v = ((to as i64 & !0xfff) - (from as i64 & !0xfff)) >> 12;
-        let immlo = (v as u32) & 0x3;
-        let immhi = ((v as u32) >> 2) & 0x7_ffff;
-        0x9000_0000 | rd | (immlo << 29) | (immhi << 5)
+        bald_aarch64_encoding::patch_adr(0x9000_0000 | rd, v)
     };
     // LDR (unsigned imm, 64-bit): imm scaled by 8 at bits 21:10.
     let ldr = |rt: u32, rn: u32, off: u64| -> u32 {

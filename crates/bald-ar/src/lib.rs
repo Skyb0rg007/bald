@@ -1,0 +1,140 @@
+//! Shared ar container primitives. Dialect adapters retain symbol-index policy,
+//! thin-member loading, text conversion and tolerance of incomplete padding.
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
+pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderError {
+    Truncated,
+    InvalidTrailer,
+}
+
+pub struct Header<'a> {
+    bytes: &'a [u8],
+    body_start: usize,
+}
+
+impl<'a> Header<'a> {
+    #[inline]
+    pub fn at(data: &'a [u8], offset: usize) -> Result<Self, HeaderError> {
+        let bytes = bald_binary_read::slice(data, offset, 60).ok_or(HeaderError::Truncated)?;
+        if &bytes[58..60] != b"`\n" {
+            return Err(HeaderError::InvalidTrailer);
+        }
+        Ok(Self {
+            bytes,
+            body_start: offset + 60,
+        })
+    }
+    #[inline]
+    pub fn name_field(&self) -> &'a [u8] {
+        &self.bytes[..16]
+    }
+    #[inline]
+    pub fn size_field(&self) -> &'a [u8] {
+        &self.bytes[48..58]
+    }
+    #[inline]
+    pub fn body_start(&self) -> usize {
+        self.body_start
+    }
+}
+
+#[inline]
+pub fn member_body(data: &[u8], start: usize, size: usize) -> Option<&[u8]> {
+    bald_binary_read::slice(data, start, size)
+}
+
+#[inline]
+pub fn align2(value: usize) -> Option<usize> {
+    value.checked_add(1).map(|next| next & !1)
+}
+
+/// Return the two-byte-aligned next header position. The adapter decides
+/// whether a missing final padding byte is acceptable.
+#[inline]
+pub fn next_member(body_start: usize, stored_size: usize) -> Option<usize> {
+    align2(body_start.checked_add(stored_size)?)
+}
+
+/// Prefer the GNU /newline terminator, then the caller's dialect fallback.
+#[inline]
+pub fn long_name_end(entry: &[u8], fallback: u8) -> Option<usize> {
+    entry
+        .windows(2)
+        .position(|w| w == b"/\n")
+        .or_else(|| entry.iter().position(|&b| b == fallback))
+}
+
+#[inline]
+fn decimal_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut value = 0usize;
+    let mut count = 0;
+    while count < bytes.len() && bytes[count].is_ascii_digit() {
+        value = value
+            .checked_mul(10)?
+            .checked_add((bytes[count] - b'0') as usize)?;
+        count += 1;
+    }
+    (count != 0).then_some((value, count))
+}
+
+/// GNU long-name references permit suffixes after the initial digits.
+#[inline]
+pub fn leading_decimal(bytes: &[u8]) -> Option<usize> {
+    decimal_prefix(bytes).map(|(value, _)| value)
+}
+
+/// Strict space-padded decimal used by GNU/BSD member sizes and BSD names.
+#[inline]
+pub fn decimal_field(bytes: &[u8]) -> Option<usize> {
+    let (value, count) = decimal_prefix(bytes)?;
+    bytes[count..].iter().all(|&b| b == b' ').then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_headers_bodies_and_padding() {
+        let mut bytes = [b' '; 63];
+        bytes[58..60].copy_from_slice(b"`\n");
+        let header = Header::at(&bytes, 0).unwrap();
+        assert_eq!(header.body_start(), 60);
+        assert_eq!(member_body(&bytes, 60, 3), Some(&bytes[60..]));
+        assert_eq!(member_body(&bytes, 60, 4), None);
+        assert_eq!(next_member(60, 3), Some(64));
+        assert_eq!(next_member(60, 0), Some(60));
+        assert_eq!(next_member(usize::MAX, 1), None);
+        assert!(matches!(
+            Header::at(&bytes, usize::MAX),
+            Err(HeaderError::Truncated)
+        ));
+        assert!(matches!(
+            Header::at(&bytes[..59], 0),
+            Err(HeaderError::Truncated)
+        ));
+        bytes[59] = 0;
+        assert!(matches!(
+            Header::at(&bytes, 0),
+            Err(HeaderError::InvalidTrailer)
+        ));
+    }
+
+    #[test]
+    fn decimal_and_long_name_dialects_stay_distinct() {
+        assert_eq!(decimal_field(b"123   "), Some(123));
+        assert_eq!(decimal_field(b"123 /"), None);
+        assert_eq!(decimal_field(b" 123"), None);
+        assert_eq!(leading_decimal(b"123 /"), Some(123));
+        assert_eq!(leading_decimal(b"999999999999999999999999999999999"), None);
+        assert_eq!(long_name_end(b"dir/a.o/\n", 0), Some(7));
+        assert_eq!(long_name_end(b"dir/a.o\0", 0), Some(7));
+        assert_eq!(long_name_end(b"dir/a.o\0", b'\n'), None);
+        assert_eq!(long_name_end(b"dir/a.o\n", b'\n'), Some(7));
+    }
+}

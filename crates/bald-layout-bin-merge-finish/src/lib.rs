@@ -563,15 +563,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                         let start = f.in_off as usize;
                         let write =
                             MergeWrite::new(&data[start..start + f.len as usize], f.out_off);
-                        let coalesced = writes.len() > first_write
-                            && writes.last_mut().is_some_and(|last| {
-                                // SAFETY: records since first_write point into
-                                // this one validated input section.
-                                unsafe { last.try_coalesce(write) }
-                            });
-                        if !coalesced {
-                            writes.push(write);
-                        }
+                        // SAFETY: every record since `first_write` points into
+                        // this input section's `data` slice.
+                        unsafe { write.push_coalesced(&mut writes, first_write) };
                     }
                 }
                 merge_writes.push(outsec, writes, outsecs.secs[outsec.index()].size)?;

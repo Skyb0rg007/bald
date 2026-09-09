@@ -5,10 +5,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     input: &mut InputState<'arg>,
 ) -> Result<bool> {
-    let mut next = |flag: &str| -> Result<&'arg str> {
-        argv.next()
-            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
-    };
+    let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
             // Defaults or process-tuning hints that cannot change the image.
             "--no-warn-common" | "--no-warn-mismatch"

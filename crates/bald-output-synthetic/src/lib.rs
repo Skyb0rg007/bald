@@ -114,9 +114,11 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
             // add x16, x16, #:lo12:slot; br x17.
             let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
-            let immlo = (page as u32) & 0x3;
-            let immhi = ((page as u32) >> 2) & 0x7_ffff;
-            write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+            write32(
+                out,
+                stub,
+                bald_aarch64_encoding::patch_adr(0x9000_0010, page),
+            ); // adrp x16
             write32(
                 out,
                 stub + 4,
@@ -200,9 +202,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
         };
         let o = (sec.offset + (addr - sec.addr)) as usize;
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
-        let immlo = (page as u32) & 0x3;
-        let immhi = ((page as u32) >> 2) & 0x7_ffff;
-        write32(out, o, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+        write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)

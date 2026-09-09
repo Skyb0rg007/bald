@@ -1,0 +1,8 @@
+[package]
+name = "bald-name-table"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hashbrown.workspace = true
+rustc-hash.workspace = true

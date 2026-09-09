@@ -63,6 +63,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-encoding"
+version = "0.1.0"
+
+[[package]]
+name = "bald-ar"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+]
+
+[[package]]
 name = "bald-archive-extract"
 version = "0.1.0"
 dependencies = [
@@ -256,6 +267,7 @@ name = "bald-coff-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-binary-read",
  "bald-error",
  "memchr",
@@ -748,6 +760,7 @@ name = "bald-input-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-input-load",
  "bald-input-storage",
  "bald-performance-policy",
@@ -1698,6 +1711,7 @@ name = "bald-macho-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-error",
  "bald-macho",
  "bald-macho-atoms",
@@ -2024,9 +2038,9 @@ name = "bald-macho-names"
 version = "0.1.0"
 dependencies = [
  "bald-macho-ids",
+ "bald-name-table",
  "cpp_demangle",
  "hashbrown",
- "rustc-hash",
 ]
 
 [[package]]
@@ -2100,6 +2114,7 @@ name = "bald-macho-reloc"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-error",
  "bald-macho",
  "bald-macho-chained",
@@ -2177,6 +2192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-name-table"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-output"
 version = "0.1.0"
 dependencies = [
@@ -2236,6 +2259,7 @@ name = "bald-output-apply-aarch64"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-elf",
  "bald-error",
 ]
@@ -2322,6 +2346,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -2469,6 +2494,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-input-name",
  "bald-parallel-write",
  "libc",
  "memmap2",
@@ -2512,6 +2538,7 @@ dependencies = [
 name = "bald-output-plt"
 version = "0.1.0"
 dependencies = [
+ "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
  "bald-input-types",
@@ -2580,6 +2607,7 @@ dependencies = [
 name = "bald-output-synthetic"
 version = "0.1.0"
 dependencies = [
+ "bald-aarch64-encoding",
  "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
@@ -2640,6 +2668,7 @@ dependencies = [
  "bald-input-format",
  "bald-input-load",
  "bald-input-storage",
+ "bald-name-table",
  "bald-output-io",
  "bald-pe-definition",
  "bald-pe-implib",
@@ -2761,6 +2790,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-error",
  "bald-input-types",
+ "bald-name-table",
  "bald-parallel-write",
  "bald-pe-import",
  "bald-pe-write-types",
@@ -2793,6 +2823,7 @@ name = "bald-pe-write-reloc"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-coff",
  "bald-error",
  "bald-output-field",

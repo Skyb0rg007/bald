@@ -9,6 +9,16 @@ use bald_elf::{
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
 };
 
+/// Consume the next option value, retaining the flag in missing-value errors.
+#[inline]
+pub fn required_value<'arg>(
+    argv: &mut impl Iterator<Item = &'arg str>,
+    flag: &str,
+) -> Result<&'arg str> {
+    argv.next()
+        .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+}
+
 /// One `--compress-sections` rule: the glob and what to do with what it
 /// matches.
 pub fn parse_compress_rule(

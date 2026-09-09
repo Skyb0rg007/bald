@@ -427,15 +427,7 @@ pub fn resolve_mid<'link>(
                         Some(entry) => ShardGlobalId::from_u32(entry.global_index()),
                         None => {
                             let g = ShardGlobalId::from_usize_unchecked(globals.len());
-                            globals.push(Global {
-                                name,
-                                def: Definition::WeakUndef,
-                                value: SymbolValue::ZERO,
-                                rank: RANK_UNDEF,
-                                strong_ref: None,
-                                undef_type: STT_NOTYPE,
-                                visibility: 0,
-                            });
+                            globals.push(Global::undefined(name));
                             map.insert_unique(
                                 confirm,
                                 ShardEntry::new(confirm, name.len() as u32, g.get()),

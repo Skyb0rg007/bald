@@ -1,0 +1,4 @@
+[package]
+name = "bald-aarch64-encoding"
+version.workspace = true
+edition.workspace = true

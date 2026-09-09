@@ -457,21 +457,42 @@ pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
 /// metadata helper above stays cheap for mtime-only input bookkeeping.
 #[cfg(windows)]
 pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<MetadataIdentity> {
+    let identity = windows_file_identity(file)?;
+    Some(MetadataIdentity {
+        size: md.len(),
+        mtime_ns: metadata_identity(md).mtime_ns,
+        inode: identity.inode,
+        device: identity.device,
+    })
+}
+
+/// Identity and link count from one open Windows file handle. Shared by input
+/// cache proofs and output replacement, which must agree on file identity.
+#[cfg(windows)]
+pub struct WindowsFileIdentity {
+    pub inode: u64,
+    pub device: u64,
+    pub links: u32,
+}
+
+#[cfg(windows)]
+pub fn windows_file_identity(file: &std::fs::File) -> Option<WindowsFileIdentity> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
 
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: File owns a live handle and the output record is writable for
+    // the duration of this synchronous query. No handle ownership transfers.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) } == 0 {
         return None;
     }
     let file_index = ((information.nFileIndexHigh as u64) << 32) | information.nFileIndexLow as u64;
-    Some(MetadataIdentity {
-        size: md.len(),
-        mtime_ns: metadata_identity(md).mtime_ns,
+    Some(WindowsFileIdentity {
         inode: file_index,
         device: information.dwVolumeSerialNumber as u64,
+        links: information.nNumberOfLinks,
     })
 }
 

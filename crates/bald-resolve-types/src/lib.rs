@@ -213,7 +213,21 @@ pub enum PositionalHistory {
     CommonDefinition { global: GlobalId },
 }
 
-impl Global<'_> {
+impl<'link> Global<'link> {
+    /// Initial state before any declaration or definition has been merged.
+    #[inline]
+    pub fn undefined(name: &'link [u8]) -> Self {
+        Self {
+            name,
+            def: Definition::WeakUndef,
+            value: SymbolValue::ZERO,
+            rank: RANK_UNDEF,
+            strong_ref: None,
+            undef_type: STT_NOTYPE,
+            visibility: 0,
+        }
+    }
+
     /// Earliest strong regular-object reference, or a command-line `-u`
     /// reference. Dynamic dependency selection uses the file ordinal to keep
     /// `--as-needed` decisions positional after global resolution completes.
@@ -327,15 +341,7 @@ pub fn intern_extra<'link>(
         return GlobalId::from_u32(entry.global_index());
     }
     let g = globals.len() as u32;
-    globals.push(Global {
-        name,
-        def: Definition::WeakUndef,
-        value: SymbolValue::ZERO,
-        rank: RANK_UNDEF,
-        strong_ref: None,
-        undef_type: STT_NOTYPE,
-        visibility: 0,
-    });
+    globals.push(Global::undefined(name));
     shard.insert_unique(c, ShardEntry::new(c, name.len() as u32, g), |entry| {
         entry.table_hash()
     });

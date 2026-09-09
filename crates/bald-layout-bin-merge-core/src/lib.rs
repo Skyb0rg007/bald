@@ -250,15 +250,9 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
                 });
                 if let Some(writes) = writes.as_mut() {
                     let write = MergeWrite::new(frag, o as u32);
-                    let coalesced = writes.len() > first_write
-                        && writes.last_mut().is_some_and(|last| {
-                            // SAFETY: every record since `first_write` points
-                            // into this invocation's `data` slice.
-                            unsafe { last.try_coalesce(write) }
-                        });
-                    if !coalesced {
-                        writes.push(write);
-                    }
+                    // SAFETY: every record since `first_write` points into
+                    // this input section's `data` slice.
+                    unsafe { write.push_coalesced(writes, first_write) };
                 }
                 (o, true)
             }
@@ -334,15 +328,9 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
                 });
                 if let Some(writes) = writes.as_mut() {
                     let write = MergeWrite::new(frag, o as u32);
-                    let coalesced = writes.len() > first_write
-                        && writes.last_mut().is_some_and(|last| {
-                            // SAFETY: every record since `first_write` points
-                            // into this invocation's `data` slice.
-                            unsafe { last.try_coalesce(write) }
-                        });
-                    if !coalesced {
-                        writes.push(write);
-                    }
+                    // SAFETY: every record since `first_write` points into
+                    // this input section's `data` slice.
+                    unsafe { write.push_coalesced(writes, first_write) };
                 }
                 (o, true)
             }

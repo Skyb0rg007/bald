@@ -12,8 +12,8 @@ use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
 use std::path::Path;
 
-pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
-pub const THIN_MAGIC: &[u8] = b"!<thin>\n";
+pub use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
+use bald_ar::{align2, decimal_field as dec_field, leading_decimal as leading_dec};
 /// A member's display name and raw contents. LinkStorage retains the name so
 /// every downstream structure
 /// carries a two-word borrow instead of an owned String.
@@ -58,19 +58,22 @@ pub fn parse_archive_with_stats<'link>(
     let mut pos = ARCHIVE_MAGIC.len();
     let archive_name = archive_path;
 
-    while let Some(header_end) = pos.checked_add(60).filter(|&end| end <= data.len()) {
-        let hdr = &data[pos..header_end];
-        if &hdr[58..60] != b"`\n" {
-            bail!("{archive_name}: malformed member header at offset {pos}");
-        }
+    loop {
+        let header = match bald_ar::Header::at(data, pos) {
+            Ok(header) => header,
+            Err(bald_ar::HeaderError::Truncated) => break,
+            Err(bald_ar::HeaderError::InvalidTrailer) => {
+                bail!("{archive_name}: malformed member header at offset {pos}");
+            }
+        };
         // Option receiver, so no source error is being preserved here — only a
         // message. `let ... else` keeps it identical and leaves the success
         // path (one per member) free of anyhow's Context conversion.
-        let Some(size) = dec_field(&hdr[48..58]) else {
+        let Some(size) = dec_field(header.size_field()) else {
             bail!("{archive_name}: bad member size at offset {pos}");
         };
-        let name_field = &hdr[..16];
-        let body_start = header_end;
+        let name_field = header.name_field();
+        let body_start = header.body_start();
 
         // Special members (symbol tables, long-name table) are always inline,
         // even in thin archives.
@@ -203,10 +206,8 @@ fn member_body<'link>(
     size: usize,
     archive_name: &dyn std::fmt::Display,
 ) -> Result<&'link [u8]> {
-    let Some(end) = start.checked_add(size).filter(|&e| e <= data.len()) else {
-        bail!("{archive_name}: member data out of bounds");
-    };
-    Ok(&data[start..end])
+    bald_ar::member_body(data, start, size)
+        .ok_or_else(|| anyhow::anyhow!("{archive_name}: member data out of bounds"))
 }
 
 fn next_inline_member(
@@ -215,11 +216,9 @@ fn next_inline_member(
     size: usize,
     archive_name: &str,
 ) -> Result<usize> {
-    let end = body_start
-        .checked_add(size)
-        .filter(|&end| end <= data.len())
-        .ok_or_else(|| anyhow::anyhow!("{archive_name}: member data out of bounds"))?;
-    align2(end).ok_or_else(|| anyhow::anyhow!("{archive_name}: member offset overflow"))
+    member_body(data, body_start, size, &archive_name)?;
+    bald_ar::next_member(body_start, size)
+        .ok_or_else(|| anyhow::anyhow!("{archive_name}: member offset overflow"))
 }
 
 /// Build the `archive(member)` display name directly in one exactly-sized
@@ -241,34 +240,6 @@ fn join_member_name<'link>(
     // SAFETY: both inputs are valid UTF-8 and the only inserted bytes are
     // ASCII punctuation. Arena storage is retained for the life of the link.
     unsafe { std::str::from_utf8_unchecked(out) }
-}
-
-/// Parse an ar header's ASCII decimal field: digits followed by space
-/// padding. Byte-wise on purpose — `from_utf8` + `trim_end` + `str::parse`
-/// cost ~250 instructions per call, which a 1342-member archive walk pays
-/// 2700 times; this is ~15.
-/// The number a field starts with, ignoring anything after the digits.
-fn leading_dec(bytes: &[u8]) -> Option<usize> {
-    let mut v: usize = 0;
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        v = v.checked_mul(10)?.checked_add((bytes[i] - b'0') as usize)?;
-        i += 1;
-    }
-    (i != 0).then_some(v)
-}
-
-fn dec_field(bytes: &[u8]) -> Option<usize> {
-    let mut v: usize = 0;
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        v = v.checked_mul(10)?.checked_add((bytes[i] - b'0') as usize)?;
-        i += 1;
-    }
-    if i == 0 || bytes[i..].iter().any(|&b| b != b' ') {
-        return None;
-    }
-    Some(v)
 }
 
 /// Bytes-to-str for member names: the overwhelmingly common ASCII case
@@ -302,11 +273,7 @@ fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>
         let entry = &long_names[offset..];
         // Entries are "<name>/\n". Search for the "/\n" terminator, not the
         // first '/': thin-archive member names are paths containing slashes.
-        let end = entry
-            .windows(2)
-            .position(|w| w == b"/\n")
-            .or_else(|| entry.iter().position(|&b| b == b'\n'))
-            .unwrap_or(entry.len());
+        let end = bald_ar::long_name_end(entry, b'\n').unwrap_or(entry.len());
         return Ok(field_str(&entry[..end]));
     }
     // Short name: "name/" padded with spaces.
@@ -315,11 +282,6 @@ fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>
         .position(|&b| b == b'/')
         .unwrap_or_else(|| field.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1));
     Ok(field_str(&field[..end]))
-}
-
-#[inline]
-fn align2(v: usize) -> Option<usize> {
-    v.checked_add(1).map(|next| next & !1)
 }
 
 #[cfg(test)]

@@ -26,11 +26,9 @@ struct ArchiveName<'a> {
 
 impl<'a> ArchiveName<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        let mut hasher = rustc_hash::FxHasher::default();
-        hasher.write(bytes);
         Self {
             bytes,
-            hash: hasher.finish(),
+            hash: bald_macho_names::name_hash(bytes),
         }
     }
 }

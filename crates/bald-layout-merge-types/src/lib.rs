@@ -160,6 +160,27 @@ impl<'link> MergeWrite<'link> {
         unsafe { std::slice::from_raw_parts(self.src, self.len as usize) }
     }
 
+    /// Append a copy, coalescing only within the current input's write stream.
+    /// `first_write` is the list length before collecting that input's copies.
+    ///
+    /// # Safety
+    ///
+    /// This copy and every record since `first_write` must belong to the same
+    /// input mapping. Earlier records may come from unrelated allocations.
+    #[inline]
+    pub unsafe fn push_coalesced(self, writes: &mut Vec<Self>, first_write: usize) {
+        debug_assert!(first_write <= writes.len());
+        let coalesced = writes.len() > first_write
+            && writes.last_mut().is_some_and(|last| {
+                // SAFETY: the stream boundary excludes earlier mappings, and
+                // the caller guarantees one mapping for this stream.
+                unsafe { last.try_coalesce(self) }
+            });
+        if !coalesced {
+            writes.push(self);
+        }
+    }
+
     /// Extend this copy across an immediately adjacent source and output run.
     /// SHF_MERGE bytes carry no relocations, so the combined memcpy is exactly
     /// equivalent to the two fragment copies it replaces.
@@ -653,6 +674,35 @@ mod tests {
     use bald_input_storage::LinkStorage;
 
     static BYTES: [u8; 8] = [0; 8];
+
+    #[test]
+    fn merge_write_coalescing_preserves_input_boundaries_and_gaps() {
+        let data = *b"abcdefgh";
+        let mut writes = Vec::new();
+        // SAFETY: all source ranges in this test are slices of `data`.
+        unsafe {
+            MergeWrite::new(&data[..1], 0).push_coalesced(&mut writes, 0);
+            MergeWrite::new(&data[1..2], 1).push_coalesced(&mut writes, 0);
+            assert_eq!(writes.len(), 1);
+            assert_eq!(writes[0].bytes(), b"ab");
+
+            // Even adjacent source/output ranges must stay separate when a
+            // new input stream starts: addresses alone cannot prove provenance.
+            let first_write = writes.len();
+            MergeWrite::new(&data[2..3], 2).push_coalesced(&mut writes, first_write);
+            MergeWrite::new(&data[3..4], 3).push_coalesced(&mut writes, first_write);
+            assert_eq!(writes.len(), 2);
+            assert_eq!(writes[1].bytes(), b"cd");
+
+            MergeWrite::new(&data[5..6], 4).push_coalesced(&mut writes, first_write);
+            MergeWrite::new(&data[6..7], 6).push_coalesced(&mut writes, first_write);
+        }
+        assert_eq!(writes.len(), 4);
+        assert_eq!(writes[2].bytes(), b"f");
+        assert_eq!(writes[2].out_off, 4);
+        assert_eq!(writes[3].bytes(), b"g");
+        assert_eq!(writes[3].out_off, 6);
+    }
 
     #[test]
     fn merge_write_plan_proves_disjoint_ranges() {

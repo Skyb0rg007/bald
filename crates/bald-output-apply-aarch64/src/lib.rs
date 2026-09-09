@@ -29,20 +29,7 @@ fn write32(dst: &mut [u8], off: usize, v: u32) {
     dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-/// Insert `field` (already masked to `width` bits) into `insn` at `lsb`.
-fn patch(insn: u32, lsb: u32, width: u32, field: u32) -> u32 {
-    let mask = ((1u64 << width) - 1) as u32;
-    (insn & !(mask << lsb)) | ((field & mask) << lsb)
-}
-
-/// ADRP/ADR immediate: low 2 bits → immlo (30:29), next 19 → immhi (23:5).
-fn patch_adr(insn: u32, imm: i64) -> u32 {
-    let imm = imm as u32;
-    let immlo = imm & 0x3;
-    let immhi = (imm >> 2) & 0x7_ffff;
-    let i = patch(insn, 29, 2, immlo);
-    patch(i, 5, 19, immhi)
-}
+use bald_aarch64_encoding::{patch_adr, patch_field as patch};
 
 /// Values used to apply one AArch64 relocation.
 ///

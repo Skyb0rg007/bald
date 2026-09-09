@@ -32,26 +32,15 @@ fn read_attr_u32(data: &[u8], off: usize) -> Result<u32> {
 }
 
 fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = *data
-            .get(*pos)
-            .filter(|_| *pos < end)
-            .ok_or_else(|| anyhow::anyhow!("truncated ULEB128 attribute value"))?;
-        *pos += 1;
-        if shift >= 64 && byte & 0x7f != 0 {
-            bail!("RISC-V attribute ULEB128 value overflows u64");
-        }
-        value |= u64::from(byte & 0x7f) << shift.min(63);
-        if byte & 0x80 == 0 {
-            return Ok(value);
-        }
-        shift += 7;
-        if shift > 63 {
-            bail!("RISC-V attribute ULEB128 value is too long");
-        }
-    }
+    use bald_binary_read::Leb128Error;
+
+    bald_binary_read::read_uleb128(&data[..end.min(data.len())], pos).map_err(|error| {
+        anyhow::anyhow!(match error {
+            Leb128Error::Truncated => "truncated ULEB128 attribute value",
+            Leb128Error::Overflow => "RISC-V attribute ULEB128 value overflows u64",
+            Leb128Error::TooLong => "RISC-V attribute ULEB128 value is too long",
+        })
+    })
 }
 
 fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
@@ -513,7 +502,50 @@ pub fn is_or_property(pr_type: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::merge_arch_strings;
+    use super::{merge_arch_strings, read_uleb};
+
+    #[test]
+    fn attribute_uleb_respects_record_and_slice_bounds() {
+        let data = [0, 0x80, 1];
+        for end in [2, 3, 4] {
+            let mut pos = 1;
+            if end == 2 {
+                assert_eq!(
+                    read_uleb(&data, &mut pos, end).unwrap_err().to_string(),
+                    "truncated ULEB128 attribute value"
+                );
+                assert_eq!(pos, 2);
+            } else {
+                assert_eq!(read_uleb(&data, &mut pos, end).unwrap(), 128);
+                assert_eq!(pos, 3);
+            }
+        }
+        let mut pos = 1;
+        assert!(read_uleb(&data[..2], &mut pos, 3).is_err());
+        assert_eq!(pos, 2);
+    }
+
+    #[test]
+    fn attribute_uleb_rejects_overflow_without_truncating_payload() {
+        for (last, expected) in [
+            (2, "RISC-V attribute ULEB128 value overflows u64"),
+            (0x80, "RISC-V attribute ULEB128 value is too long"),
+        ] {
+            let mut data = [0x80; 10];
+            data[9] = last;
+            let mut pos = 0;
+            assert_eq!(
+                read_uleb(&data, &mut pos, data.len())
+                    .unwrap_err()
+                    .to_string(),
+                expected
+            );
+            assert_eq!(pos, 10);
+        }
+        let mut data = [0xff; 10];
+        data[9] = 1;
+        assert_eq!(read_uleb(&data, &mut 0, data.len()).unwrap(), u64::MAX);
+    }
 
     #[test]
     fn merges_typed_riscv_base_isa() {

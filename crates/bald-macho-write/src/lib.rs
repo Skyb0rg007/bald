@@ -2,8 +2,7 @@
 //! symbol table, and the header/load-command writer.
 
 use anyhow::{Context, Result};
-use rustc_hash::{FxHashMap, FxHasher};
-use std::hash::Hasher;
+use rustc_hash::FxHashMap;
 
 use bald_macho::{
     N_EXT, N_FUN, N_GSYM, N_OSO, N_SECT, N_SO, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY,
@@ -39,9 +38,7 @@ fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> Resul
     if name.is_empty() {
         return Ok(0);
     }
-    let mut hasher = FxHasher::default();
-    hasher.write(name);
-    intern_hashed(strtab, names, name, hasher.finish())
+    intern_hashed(strtab, names, name, bald_macho_names::name_hash(name))
 }
 
 fn intern_hashed(

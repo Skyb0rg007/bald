@@ -283,11 +283,15 @@ pub fn write_u32(b: &mut [u8], o: usize, v: u32) {
 /// `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.
 fn apply_arm64_imm12(mut output: Field<'_, 4>, imm: u64, range_limit: u32) {
-    let mut orig = output.read_le();
+    let orig = output.read_le();
     let encoded = imm.wrapping_add(((orig >> 10) & 0xfff) as u64);
-    orig &= !(0xfff << 10);
     let mask = 0xfff >> range_limit;
-    output.write_le(orig | (((encoded as u32) & mask) << 10));
+    output.write_le(bald_aarch64_encoding::patch_field(
+        orig,
+        10,
+        12,
+        (encoded as u32) & mask,
+    ));
 }
 
 /// Patch an ARM64 unsigned-immediate load/store. Scalar accesses encode
@@ -319,17 +323,14 @@ pub fn apply_arm64_addr(
 ) -> Result<()> {
     let mut output = output_field::<4>(file, field)?;
     let orig = output.read_le();
-    let encoded = (((orig >> 29) & 0x3) | ((orig >> 3) & 0x1f_fffc)) as i64;
-    let addend = (encoded << 43) >> 43;
+    let addend = bald_aarch64_encoding::adr_immediate(orig);
     let imm =
         ((i128::from(target_rva) + i128::from(addend)) >> shift) - (i128::from(site_rva) >> shift);
     let limit = 1i128 << 20;
     if !(-limit..limit).contains(&imm) {
         bail!("ARM64 {name} relocation offset {imm:#x} is out of range");
     }
-    let imm = imm as u32;
-    let cleared = orig & !((0x3 << 29) | (0x7ffff << 5));
-    output.write_le(cleared | ((imm & 0x3) << 29) | (((imm >> 2) & 0x7ffff) << 5));
+    output.write_le(bald_aarch64_encoding::patch_adr(orig, imm as i64));
     Ok(())
 }
 
@@ -488,7 +489,7 @@ pub fn apply_reloc_arm64(
             let imm = ((delta >> 2) & 0x3ff_ffff) as u32;
             let mut output = output_field::<4>(file, field)?;
             let orig = output.read_le();
-            output.write_le((orig & !0x3ff_ffff) | imm);
+            output.write_le(bald_aarch64_encoding::patch_field(orig, 0, 26, imm));
         }
         // B.cond / CBZ: 19-bit offset into bits 23:5.
         IMAGE_REL_ARM64_BRANCH19 => {
@@ -498,7 +499,7 @@ pub fn apply_reloc_arm64(
             let imm = ((delta >> 2) & 0x7ffff) as u32;
             let mut output = output_field::<4>(file, field)?;
             let orig = output.read_le();
-            output.write_le((orig & !(0x7ffff << 5)) | (imm << 5));
+            output.write_le(bald_aarch64_encoding::patch_field(orig, 5, 19, imm));
         }
         // TBZ/TBNZ: 14-bit offset into bits 18:5.
         IMAGE_REL_ARM64_BRANCH14 => {
@@ -508,7 +509,7 @@ pub fn apply_reloc_arm64(
             let imm = ((delta >> 2) & 0x3fff) as u32;
             let mut output = output_field::<4>(file, field)?;
             let orig = output.read_le();
-            output.write_le((orig & !(0x3fff << 5)) | (imm << 5));
+            output.write_le(bald_aarch64_encoding::patch_field(orig, 5, 14, imm));
         }
         IMAGE_REL_ARM64_REL32 => {
             let output = output_field::<4>(file, field)?;
@@ -535,14 +536,13 @@ pub fn apply_reloc_arm64(
             let offset = target_section_offset
                 .context("ARM64 split SECREL relocation targets a non-section symbol")?;
             let mut output = output_field::<4>(file, field)?;
-            let mut orig = output.read_le();
+            let orig = output.read_le();
             let addend = ((orig >> 10) & 0xfff) as u64;
             let imm = (offset + addend) >> 12;
             if imm > 0xfff {
                 bail!("ARM64 SECREL_HIGH12A target exceeds 24-bit section offset");
             }
-            orig &= !(0xfff << 10);
-            output.write_le(orig | ((imm as u32) << 10));
+            output.write_le(bald_aarch64_encoding::patch_field(orig, 10, 12, imm as u32));
         }
         // LDR/STR unsigned immediate: the low 12 bits of the section offset,
         // scaled by the access size encoded in instruction bits 31:30.

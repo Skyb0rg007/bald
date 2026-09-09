@@ -15,6 +15,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+bald-input-name = { path = "../bald-input-name" }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Wdk_System_SystemServices",

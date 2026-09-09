@@ -35,9 +35,7 @@ fn output_range(
 }
 
 fn aligned_size(value: u64, alignment: u64) -> Result<u64> {
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value / alignment * alignment)
+    bald_arithmetic::checked_align_up(value, alignment)
         .context("PE section size overflows while aligning")
 }
 

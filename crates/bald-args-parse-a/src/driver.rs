@@ -16,10 +16,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
-    let mut next = |flag: &str| -> Result<&'arg str> {
-        argv.next()
-            .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
-    };
+    let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         "-o" | "--output" => state.common.output = PathBuf::from(next("-o")?),
         "-e" | "--entry" => {

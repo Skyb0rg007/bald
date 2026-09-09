@@ -1,9 +1,7 @@
 //! Per-link Mach-O symbol-name interning.
 
 use hashbrown::HashTable;
-use rustc_hash::FxHasher;
 use std::borrow::Cow;
-use std::hash::Hasher;
 use std::ops::Index;
 
 use bald_macho_ids::{InputSymbolId, ObjectId};
@@ -54,9 +52,27 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<NameId>()];
 /// already-seen name.
 #[derive(Default)]
 pub struct NameTable {
+    storage: NameStorage,
+    ids: HashTable<NameId>,
+}
+
+#[derive(Default)]
+struct NameStorage {
     names: Vec<Box<[u8]>>,
     hashes: Vec<u64>,
-    ids: HashTable<NameId>,
+}
+
+impl bald_name_table::NameEntry<NameStorage> for NameId {
+    type Id = Self;
+    fn name<'a>(&'a self, storage: &'a NameStorage) -> &'a [u8] {
+        &storage.names[self.index()]
+    }
+    fn hash(&self, storage: &NameStorage) -> u64 {
+        storage.hashes[self.index()]
+    }
+    fn id(&self) -> Self {
+        *self
+    }
 }
 
 /// Flat object-symbol matrix used to resolve input symbol names without hashing.
@@ -118,71 +134,63 @@ impl NameTable {
     /// `hash` must be the result of `name_hash(name)`.
     #[inline]
     pub fn intern_hashed_unchecked(&mut self, name: &[u8], hash: u64) -> NameId {
-        if let Some(id) = self
-            .ids
-            .find(hash, |id| self.names[id.index()].as_ref() == name)
-        {
-            return *id;
-        }
-        let id = NameId::from_usize_unchecked(self.names.len());
-        self.insert_new(hash, id, name);
-        id
+        bald_name_table::intern(
+            &mut self.ids,
+            &mut self.storage,
+            hash,
+            name,
+            |storage, name, next| {
+                let id = NameId::from_usize_unchecked(next);
+                storage.names.push(name.into());
+                storage.hashes.push(hash);
+                Some(id)
+            },
+        )
+        .expect("unchecked interning always supplies an ID")
     }
 
-    /// Intern a name when the producer cannot establish its total cardinality
-    /// without another pass (notably libLTO's streaming symbol callback).
+    /// Intern streaming input whose total name count cannot be checked first.
     #[inline]
     pub fn try_intern(&mut self, name: &[u8]) -> Option<NameId> {
         let hash = name_hash(name);
-        if let Some(id) = self
-            .ids
-            .find(hash, |id| self.names[id.index()].as_ref() == name)
-        {
-            return Some(*id);
-        }
-        let id = u32::try_from(self.names.len())
-            .ok()
-            .map(|id| NameId::from_usize_unchecked(id as usize))?;
-        self.insert_new(hash, id, name);
-        Some(id)
-    }
-
-    #[inline]
-    fn insert_new(&mut self, hash: u64, id: NameId, name: &[u8]) {
-        self.names.push(name.into());
-        self.hashes.push(hash);
-        let hashes = &self.hashes;
-        self.ids.insert_unique(hash, id, |id| hashes[id.index()]);
+        bald_name_table::intern(
+            &mut self.ids,
+            &mut self.storage,
+            hash,
+            name,
+            |storage, name, next| {
+                let id = NameId(u32::try_from(next).ok()?);
+                storage.names.push(name.into());
+                storage.hashes.push(hash);
+                Some(id)
+            },
+        )
     }
 
     /// The interning hash, retained for later name-table consumers.
     #[inline]
     pub fn hash(&self, id: NameId) -> u64 {
-        self.hashes[id.index()]
+        self.storage.hashes[id.index()]
     }
 
     #[inline]
     pub fn find(&self, name: &[u8]) -> Option<NameId> {
-        self.ids
-            .find(name_hash(name), |id| {
-                self.names[id.index()].as_ref() == name
-            })
-            .copied()
+        bald_name_table::find(&self.ids, &self.storage, name_hash(name), name)
     }
 
     #[inline]
     pub fn get(&self, id: NameId) -> &[u8] {
-        &self.names[id.index()]
+        &self.storage.names[id.index()]
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.names.len()
+        self.storage.names.len()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.names.is_empty()
+        self.storage.names.is_empty()
     }
 }
 
@@ -195,12 +203,7 @@ impl Index<NameId> for NameTable {
     }
 }
 
-#[inline]
-pub fn name_hash(name: &[u8]) -> u64 {
-    let mut hasher = FxHasher::default();
-    hasher.write(name);
-    hasher.finish()
-}
+pub use bald_name_table::hash_bytes as name_hash;
 
 #[cfg(test)]
 mod tests {
