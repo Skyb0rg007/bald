@@ -758,6 +758,58 @@ appears, and static versus dynamic discovery. Final-version evidence is in
 `.tmp/macos-perf-20260906/discover-slots/`: `phase-comparison.json`,
 `screen-report.json`, and `confirmation-report.json`.
 
+### Skip alias-address bookkeeping when no aliases are requested
+
+Symbol-table emission built a byte-name-to-address hash map for every
+external definition and common symbol. Only alias emission reads that map.
+The writer now inserts entries only when the link requests aliases; ordinary
+symbol and string-table emission remains the same. Links with aliases still
+build the full map, including definitions made local by export policies.
+
+Six alternating diagnostics against parent `54b1c751` measured symbol-table
+emission at 8.980 to 7.335 ms for LLVM, 0.277 to 0.193 ms for many-object
+dead stripping, and 0.317 to 0.228 ms for ordinary many-object linking. All
+outputs matched and executed. A declared three-block, eight-round full-link
+screen completed in 67 seconds:
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | +1.44% | -96.84% | -0.12% |
+| LLVM application, dead strip | -1.56% | -66.32% | +0.03% |
+| 2,000-object chain, dead strip | -1.48% | -4.52% | -2.11% |
+| 2,000-object chain, ordinary link | -2.56% | -1.47% | -1.00% |
+
+The unwind slowdown prompted one fixed confirmation: twelve blocks,
+thirty-two rounds, four arms, and a 180-second cap. For this confirmation
+the identical-binary control copied the current parent, matching the fast
+candidate's timescale; the immutable original baseline remained a separate
+comparison arm. It completed in 79 seconds:
+
+| Comparison | Change | Simultaneous interval |
+|---|---:|---:|
+| Candidate vs parent | -0.829% | [-1.904%, +0.578%] |
+| Candidate vs fixed baseline | -96.875% | [-96.916%, -96.835%] |
+| Parent-copy control vs parent | -0.072% | [-1.346%, +0.967%] |
+
+The apparent unwind slowdown did not repeat. **Overall 0.5% acceptance
+remains unverified:** the focused parent comparison's upper bound exceeded
+the budget, its control equivalence interval failed, and the other workloads
+have only exploratory results. The initial many-object controls also varied
+beyond the budget. The change is retained for eliminating unused work and
+the measured symbol-table and full-link gains; these observations do not
+establish non-regression within 0.5% across the workload set. Neither run
+was extended after observing its results.
+
+All benchmark outputs matched their executed reference bytes. Separate
+three-run alternating memory diagnostics measured LLVM median peak resident
+memory of 363.97 versus 364.03 MiB: effectively unchanged. One writer unit
+test and 70 native tests passed, as did formatting and clippy. Native coverage
+includes debug symbols, reverse-order alias chains, calling an exported alias
+through `dlsym`, common symbols, dead stripping, and runtime execution.
+Evidence is in `.tmp/macos-perf-20260906/alias-map/`:
+`phase-comparison.json`, `screen-report.json`, `confirmation-report.json`,
+and `memory-report.json`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
