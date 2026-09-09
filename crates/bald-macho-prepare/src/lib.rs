@@ -101,7 +101,8 @@ pub fn prepare<'link>(
     for object in &objects {
         object_names.start_object();
         for symbol in &object.symbols {
-            object_names.push(names.intern_unchecked(object.sym_name(symbol)));
+            let (name, hash) = object.sym_name_hashed(symbol);
+            object_names.push(names.intern_hashed_unchecked(name, hash));
         }
     }
     object_names.finish();

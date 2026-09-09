@@ -204,6 +204,38 @@ impl<'data> SymtabBuilder<'data> {
         Ok(())
     }
 
+    fn intern_named(&mut self, names: &NameTable, name: NameId) -> Result<u32> {
+        let bytes = names.get(name);
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        intern_hashed(
+            &mut self.strtab,
+            &mut self.interned,
+            bytes,
+            names.hash(name),
+        )
+    }
+
+    fn push_named(
+        &mut self,
+        names: &NameTable,
+        name: NameId,
+        n_type: u8,
+        n_sect: u8,
+        n_value: u64,
+    ) -> Result<()> {
+        let n_strx = self.intern_named(names, name)?;
+        self.nlists.push(Nlist64 {
+            n_strx,
+            n_type,
+            n_sect,
+            n_desc: 0,
+            n_value,
+        });
+        Ok(())
+    }
+
     fn write_debug_map(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
         if !input.debug_map || input.discard_locals {
             return Ok(());
@@ -230,10 +262,23 @@ impl<'data> SymtabBuilder<'data> {
         object_id: ObjectId,
         object: &'data MachoObject,
     ) -> Result<()> {
-        for symbol in object.symbols.iter().filter(|symbol| symbol.is_stab()) {
+        for (symbol_index, symbol) in object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, symbol)| symbol.is_stab())
+        {
             let name = object.sym_name(symbol);
             let mut output = *symbol;
-            output.n_strx = intern(&mut self.strtab, &mut self.interned, name)?;
+            output.n_strx = self.intern_named(
+                input.names,
+                input
+                    .object_names
+                    .get(InputSymbolId::from_indices_unchecked(
+                        object_id.index(),
+                        symbol_index,
+                    )),
+            )?;
             match symbol.n_type {
                 N_SO | N_OSO => {}
                 N_FUN if name.is_empty() => {}
@@ -323,7 +368,9 @@ impl<'data> SymtabBuilder<'data> {
         let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
         for (position, &(value, symbol_id)) in symbols.iter().enumerate() {
             let symbol = &object.symbols[symbol_id.index()];
-            let name = object.sym_name(symbol);
+            let name = input
+                .object_names
+                .get(InputSymbolId::new(object_id, symbol_id));
             let address = input.out_secs[placement.out_sec.index()].addr
                 + placement.offset
                 + (value - input_section.addr);
@@ -333,10 +380,10 @@ impl<'data> SymtabBuilder<'data> {
                     .get(position + 1)
                     .map(|&(next, _)| next)
                     .unwrap_or(input_section.addr + input_section.size);
-                self.push_symbol(name, N_FUN, output_section, address)?;
+                self.push_named(input.names, name, N_FUN, output_section, address)?;
                 self.push_symbol(b"", N_FUN, 0, end.saturating_sub(value))?;
             } else if symbol.is_ext() {
-                self.push_symbol(name, N_GSYM, output_section, address)?;
+                self.push_named(input.names, name, N_GSYM, output_section, address)?;
             }
         }
         Ok(())
@@ -366,8 +413,14 @@ impl<'data> SymtabBuilder<'data> {
                 let address = input.out_secs[placement.out_sec.index()].addr
                     + placement.offset
                     + (symbol.n_value - input_section.addr);
-                self.push_symbol(
-                    name,
+                self.push_named(
+                    input.names,
+                    input
+                        .object_names
+                        .get(InputSymbolId::from_indices_unchecked(
+                            object_index,
+                            symbol_index,
+                        )),
                     N_SECT,
                     output_section_number(input, placement.out_sec)?,
                     address,
@@ -419,7 +472,18 @@ impl<'data> SymtabBuilder<'data> {
                     self.defined_at.insert(name, (output_section, address));
                 }
                 if is_exported(input, name) {
-                    self.push_symbol(name, N_SECT | N_EXT, output_section, address)?;
+                    self.push_named(
+                        input.names,
+                        input
+                            .object_names
+                            .get(InputSymbolId::from_indices_unchecked(
+                                object_index,
+                                symbol_index,
+                            )),
+                        N_SECT | N_EXT,
+                        output_section,
+                        address,
+                    )?;
                 }
             }
         }
@@ -432,7 +496,7 @@ impl<'data> SymtabBuilder<'data> {
             if !input.aliases.is_empty() {
                 self.defined_at.insert(bytes, (*section, *address));
             }
-            self.push_symbol(bytes, N_SECT | N_EXT, *section, *address)?;
+            self.push_named(input.names, *name, N_SECT | N_EXT, *section, *address)?;
         }
         Ok(())
     }
@@ -609,5 +673,22 @@ mod tests {
             7
         );
         assert_eq!(strtab, b"\0first\0second\0");
+    }
+
+    #[test]
+    fn cached_and_raw_names_share_string_offsets_in_either_order() {
+        let mut names = NameTable::default();
+        let first = names.intern_unchecked(b"_first");
+        let second = names.intern_unchecked(b"_second");
+        let empty = names.intern_unchecked(b"");
+        let mut builder = SymtabBuilder::new();
+        builder.push_symbol(b"_first", N_SECT, 1, 0).unwrap();
+        builder.push_named(&names, first, N_SECT, 1, 0).unwrap();
+        builder.push_named(&names, second, N_SECT, 1, 0).unwrap();
+        builder.push_symbol(b"_second", N_SECT, 1, 0).unwrap();
+        builder.push_named(&names, empty, N_FUN, 0, 0).unwrap();
+        let offsets: Vec<_> = builder.nlists.iter().map(|symbol| symbol.n_strx).collect();
+        assert_eq!(offsets, [1, 1, 8, 8, 0]);
+        assert_eq!(builder.strtab, b"\0_first\0_second\0");
     }
 }

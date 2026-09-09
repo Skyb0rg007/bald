@@ -3,6 +3,81 @@
 use bald_test_support::macho::*;
 use std::{path::PathBuf, process::Command};
 
+#[test]
+fn archive_relocations_are_validated_when_the_member_is_selected() {
+    if !can_execute_macho() {
+        eprintln!("skipping: needs native Mach-O execution");
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let member = t.cc(
+        "member.c",
+        "extern int missing(void); int member(void) { return missing(); }",
+    );
+    let mut bytes = std::fs::read(&member).unwrap();
+    let mut off = 32;
+    let mut patched = false;
+    for _ in 0..le32(&bytes, 16) {
+        if le32(&bytes, off) == 0x19 {
+            for i in 0..le32(&bytes, off + 64) as usize {
+                let section = off + 72 + i * 80;
+                if le32(&bytes, section + 60) != 0 {
+                    let reloc = le32(&bytes, section + 56) as usize;
+                    bytes[reloc..reloc + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+                    patched = true;
+                    break;
+                }
+            }
+        }
+        off += le32(&bytes, off + 4) as usize;
+    }
+    assert!(patched, "fixture must contain a relocation");
+    std::fs::write(&member, bytes).unwrap();
+    // A large archive takes the summary path; its unrelated definitions stay
+    // unselected even when many members provide the same name.
+    let padding = t.cc("padding.c", "int unrelated(void) { return 0; }");
+    let padding: Vec<_> = (0..127)
+        .map(|i| {
+            let path = t.path(&format!("unused_{i}.o"));
+            std::fs::copy(&padding, &path).unwrap();
+            path
+        })
+        .collect();
+    let archive = t.path("libmember.a");
+    let ar = Command::new("ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&member)
+        .args(&padding)
+        .output()
+        .unwrap();
+    assert!(
+        ar.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ar.stderr)
+    );
+    let main = t.cc("main.c", "int main(void) { return 42; }");
+    let libdir = format!("{sdk}/usr/lib");
+    let (exe, linked) = t.link(&[&main, &archive], &["-lSystem", "-L", &libdir]);
+    assert!(
+        linked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&linked.stderr)
+    );
+    assert_eq!(Command::new(exe).status().unwrap().code(), Some(42));
+
+    let main = t.cc(
+        "needed.c",
+        "extern int member(void); int main(void) { return member(); }",
+    );
+    let (_, linked) = t.link(&[&main, &archive], &["-lSystem", "-L", &libdir]);
+    assert!(!linked.status.success());
+    assert!(String::from_utf8_lossy(&linked.stderr).contains("relocation field"));
+}
+
 /// Static archives link, and only the members a link needs are pulled.
 ///
 /// The Mach-O path had no archive support at all — `-l<name>` searched only

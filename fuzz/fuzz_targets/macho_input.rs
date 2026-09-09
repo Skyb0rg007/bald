@@ -5,8 +5,25 @@ mod common;
 fuzz_target!(|data: &[u8]| {
     let data = common::AlignedBytes::new(data);
     let data = data.as_slice();
+    let summary = bald_macho_input::scan_archive_symbols("fuzz.o", data);
 
     if let Ok(object) = bald_macho_input::parse_bytes("fuzz.o".to_owned(), data) {
+        if let Some(summary) = summary.expect("a valid object must allow archive analysis") {
+            let mut defined = Vec::new();
+            let mut undefined = Vec::new();
+            for symbol in &object.symbols {
+                if symbol.is_stab() || !symbol.is_ext() {
+                    continue;
+                }
+                if symbol.is_defined_sect() || symbol.is_common() {
+                    defined.push(object.sym_name(symbol));
+                } else if symbol.is_undef() {
+                    undefined.push(object.sym_name(symbol));
+                }
+            }
+            assert_eq!(summary.defined, defined);
+            assert_eq!(summary.undefined, undefined);
+        }
         for section in &object.sections {
             let _ = object.section_bytes(section);
         }

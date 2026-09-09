@@ -2,6 +2,7 @@ use bald_macho::RelocationInfo;
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_ragged_table::RaggedTable;
+use std::borrow::Cow;
 
 use crate::graph::subtractor_type;
 
@@ -30,11 +31,13 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec
             {
                 continue;
             }
+            let ordered = ordered_relocations(&section.relocs);
+            let mut remaining = ordered.as_ref();
             for record in 0..record_count {
                 let offset = record * 32;
-                let function = relocation_at(section, offset).and_then(|reloc| atom(object, reloc));
-                let lsda =
-                    relocation_at(section, offset + 24).and_then(|reloc| atom(object, reloc));
+                let relocs = take_before(&mut remaining, offset + 32);
+                let function = relocation_at(relocs, offset).and_then(|reloc| atom(object, reloc));
+                let lsda = relocation_at(relocs, offset + 24).and_then(|reloc| atom(object, reloc));
                 if let (Some(function), Some(lsda)) = (function, lsda) {
                     edges[object_id.index()][function.index()].push(AtomId::new(object_id, lsda));
                 }
@@ -64,6 +67,8 @@ fn index_eh_frame(
 ) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
+    let ordered = ordered_relocations(&section.relocs);
+    let mut remaining = ordered.as_ref();
     for entry in bald_eh_frame_read::records(bytes) {
         let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
             break;
@@ -71,9 +76,9 @@ fn index_eh_frame(
         if record.format() != bald_eh_frame_read::Format::Dwarf32 {
             break;
         }
+        let relocs = take_before(&mut remaining, record.end() as u64);
         if record.is_fde() {
-            let references =
-                frame_references(object, section, record.offset(), record.end(), subtractor);
+            let references = frame_references(object, relocs, subtractor);
             if let Some(&function) = references.first() {
                 for &other in &references[1..] {
                     if object
@@ -92,27 +97,45 @@ fn index_eh_frame(
 
 fn frame_references(
     object: &MachoObject,
-    section: &MachoSection,
-    start: usize,
-    end: usize,
+    relocs: &[RelocationInfo],
     subtractor: u8,
 ) -> Vec<InputSectionId> {
-    let mut references: Vec<_> = section
-        .relocs
+    let mut references: Vec<_> = relocs
         .iter()
-        .filter(|reloc| {
-            let address = reloc.r_address as usize;
-            address >= start && address < end && reloc.r_type() != subtractor
-        })
+        .filter(|reloc| reloc.r_type() != subtractor)
         .filter_map(|reloc| atom(object, reloc).map(|target| (reloc.r_address, target)))
         .collect();
     references.sort_unstable();
     references.into_iter().map(|(_, atom)| atom).collect()
 }
 
-fn relocation_at(section: &MachoSection, address: u64) -> Option<&RelocationInfo> {
-    section
-        .relocs
+/// Keep the source relocation list intact: relocation application depends on
+/// adjacent paired records. Stable sorting also preserves the first match at
+/// duplicate addresses, including an unresolved first match.
+fn ordered_relocations(relocs: &[RelocationInfo]) -> Cow<'_, [RelocationInfo]> {
+    if relocs.is_sorted_by_key(|reloc| reloc.r_address as u64) {
+        Cow::Borrowed(relocs)
+    } else {
+        let mut ordered = relocs.to_vec();
+        ordered.sort_by_key(|reloc| reloc.r_address as u64);
+        Cow::Owned(ordered)
+    }
+}
+
+/// Records are contiguous and visited in offset order. Consume each relocation
+/// once rather than searching the entire section again for every record.
+fn take_before<'a>(remaining: &mut &'a [RelocationInfo], end: u64) -> &'a [RelocationInfo] {
+    let count = remaining
+        .iter()
+        .take_while(|reloc| (reloc.r_address as u64) < end)
+        .count();
+    let (record, rest) = remaining.split_at(count);
+    *remaining = rest;
+    record
+}
+
+fn relocation_at(relocs: &[RelocationInfo], address: u64) -> Option<&RelocationInfo> {
+    relocs
         .iter()
         .find(|reloc| reloc.r_address as u64 == address)
 }
@@ -127,5 +150,92 @@ fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> 
         object.sym_sect.get(symbol_id.index()).copied()
     } else {
         InputSectionId::from_macho_ordinal(reloc.symbolnum())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(relocs: &[RelocationInfo]) -> Vec<(i32, u32)> {
+        relocs.iter().map(|r| (r.r_address, r.r_info)).collect()
+    }
+
+    #[test]
+    fn ordered_record_ranges_match_full_scans() {
+        for count in [0, 1, 129] {
+            let mut input: Vec<_> = (0..count)
+                .flat_map(|record| {
+                    [0, 8, 24, 24].map(|field| RelocationInfo {
+                        r_address: record * 32 + field,
+                        r_info: (record * 32 + field) as u32,
+                    })
+                })
+                .collect();
+            input.extend([
+                RelocationInfo {
+                    r_address: -1,
+                    r_info: 1,
+                },
+                RelocationInfo {
+                    r_address: count * 32,
+                    r_info: 2,
+                },
+            ]);
+            for order in 0..3 {
+                if order == 1 {
+                    input.reverse();
+                } else if order == 2 {
+                    // Deterministic permutation, including duplicate addresses.
+                    for i in 0..input.len() {
+                        let j = (i * 73 + 17) % input.len();
+                        input.swap(i, j);
+                    }
+                }
+                let original = words(&input);
+                let ordered = ordered_relocations(&input);
+                let mut remaining = ordered.as_ref();
+                for record in 0..count {
+                    let start = (record * 32) as u64;
+                    let end = start + 32;
+                    let actual = take_before(&mut remaining, end);
+                    let mut expected: Vec<_> = input
+                        .iter()
+                        .copied()
+                        .filter(|r| (r.r_address as u64) >= start && (r.r_address as u64) < end)
+                        .collect();
+                    expected.sort_by_key(|r| r.r_address as u64);
+                    assert_eq!(words(actual), words(&expected));
+                    for field in [start, start + 24] {
+                        assert_eq!(
+                            relocation_at(actual, field).map(|r| r.r_info),
+                            relocation_at(&input, field).map(|r| r.r_info),
+                        );
+                    }
+                }
+                assert_eq!(words(&input), original);
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_addresses_keep_the_first_relocation() {
+        let input = [
+            RelocationInfo {
+                r_address: 24,
+                r_info: 99,
+            },
+            RelocationInfo {
+                r_address: 0,
+                r_info: 1,
+            },
+            RelocationInfo {
+                r_address: 24,
+                r_info: 2,
+            },
+        ];
+        let ordered = ordered_relocations(&input);
+        assert_eq!(relocation_at(&ordered, 24).unwrap().r_info, 99);
+        assert!(matches!(ordered_relocations(&ordered), Cow::Borrowed(_)));
     }
 }

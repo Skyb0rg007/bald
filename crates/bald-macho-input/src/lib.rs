@@ -27,6 +27,9 @@ use bald_macho::{
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_ids::InputSectionId;
 
+mod archive;
+pub use archive::{ArchiveSymbols, scan_archive_symbols};
+
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object
 /// can point any load-command field anywhere, so every structured read from the
 /// file goes through here rather than a raw `data[off..off+N]` slice (which
@@ -202,6 +205,9 @@ pub struct MachoObject<'link> {
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
     sym_name_lens: Vec<u32>,
+    /// Computed with name lengths during parsing, reused before input symbol
+    /// names are rewritten. Parallel to the original symbol table.
+    sym_name_hashes: Vec<u64>,
     /// Arguments from this object's `LC_LINKER_OPTION` commands, one Vec per
     /// command (`["-lswiftCore"]`, or `["-framework", "IOKit"]`).
     ///
@@ -228,6 +234,20 @@ pub struct MachoObject<'link> {
 }
 
 impl MachoObject<'_> {
+    /// As with cached name lengths, existing symbols must retain their parsed
+    /// names. Copied or appended symbol records fall back to hashing the bytes.
+    pub fn sym_name_hashed(&self, sym: &Nlist64) -> (&[u8], u64) {
+        let bytes = self.sym_name(sym);
+        let width = std::mem::size_of::<Nlist64>();
+        let offset = (sym as *const Nlist64 as usize).wrapping_sub(self.symbols.as_ptr() as usize);
+        let hash = offset
+            .is_multiple_of(width)
+            .then(|| self.sym_name_hashes.get(offset / width).copied())
+            .flatten()
+            .unwrap_or_else(|| bald_macho_names::name_hash(bytes));
+        (bytes, hash)
+    }
+
     pub fn sym_name(&self, sym: &Nlist64) -> &[u8] {
         let base = self.strtab_off + sym.n_strx as usize;
         if sym.n_strx == 0 || base >= self.strtab_off + self.strtab_len {
@@ -823,19 +843,20 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     }
 
     let strtab_end = strtab_off + strtab_len;
-    let sym_name_lens = symbols
+    let (sym_name_lens, sym_name_hashes) = symbols
         .iter()
         .map(|sym| {
             let base = strtab_off + sym.n_strx as usize;
             if sym.n_strx == 0 || base >= strtab_end {
-                return 0;
+                return (0, bald_macho_names::name_hash(b""));
             }
             let rest = &data[base..strtab_end];
             // LC_SYMTAB's strsize is u32, so every position in its validated
             // string-table slice is representable without another check.
-            memchr::memchr(0, rest).unwrap() as u32
+            let len = memchr::memchr(0, rest).unwrap();
+            (len as u32, bald_macho_names::name_hash(&rest[..len]))
         })
-        .collect();
+        .unzip();
 
     Ok(MachoObject {
         name,
@@ -854,6 +875,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         sections,
         symbols,
         sym_name_lens,
+        sym_name_hashes,
         strtab_off,
         strtab_len,
     })

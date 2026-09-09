@@ -1781,6 +1781,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-lto",
  "bald-macho-names",
+ "bald-performance-policy",
  "rayon",
  "rustc-hash",
 ]
@@ -1887,6 +1888,8 @@ dependencies = [
  "bald-macho-atoms",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-names",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -1907,6 +1910,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-fat",
  "bald-macho-ids",
+ "bald-macho-names",
  "bytemuck",
  "memchr",
 ]

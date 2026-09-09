@@ -55,6 +55,7 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<NameId>()];
 #[derive(Default)]
 pub struct NameTable {
     names: Vec<Box<[u8]>>,
+    hashes: Vec<u64>,
     ids: HashTable<NameId>,
 }
 
@@ -111,6 +112,12 @@ impl NameTable {
     #[inline]
     pub fn intern_unchecked(&mut self, name: &[u8]) -> NameId {
         let hash = name_hash(name);
+        self.intern_hashed_unchecked(name, hash)
+    }
+
+    /// `hash` must be the result of `name_hash(name)`.
+    #[inline]
+    pub fn intern_hashed_unchecked(&mut self, name: &[u8], hash: u64) -> NameId {
         if let Some(id) = self
             .ids
             .find(hash, |id| self.names[id.index()].as_ref() == name)
@@ -143,9 +150,15 @@ impl NameTable {
     #[inline]
     fn insert_new(&mut self, hash: u64, id: NameId, name: &[u8]) {
         self.names.push(name.into());
-        let names = &self.names;
-        self.ids
-            .insert_unique(hash, id, |id| name_hash(&names[id.index()]));
+        self.hashes.push(hash);
+        let hashes = &self.hashes;
+        self.ids.insert_unique(hash, id, |id| hashes[id.index()]);
+    }
+
+    /// The interning hash, retained for later name-table consumers.
+    #[inline]
+    pub fn hash(&self, id: NameId) -> u64 {
+        self.hashes[id.index()]
     }
 
     #[inline]
@@ -183,7 +196,7 @@ impl Index<NameId> for NameTable {
 }
 
 #[inline]
-fn name_hash(name: &[u8]) -> u64 {
+pub fn name_hash(name: &[u8]) -> u64 {
     let mut hasher = FxHasher::default();
     hasher.write(name);
     hasher.finish()
@@ -204,6 +217,25 @@ mod tests {
         assert_eq!(&names[bar], b"_bar");
         assert_eq!(names.find(b"_foo"), Some(foo));
         assert_eq!(names.find(b"_missing"), None);
+    }
+
+    #[test]
+    fn names_and_hashes_survive_growth_and_reused_source_buffers() {
+        let mut table = NameTable::default();
+        let mut expected = Vec::new();
+        for i in 0..4096 {
+            let mut name = format!("_function_{i}_{}", "x".repeat(i % 127)).into_bytes();
+            let id = table.intern_unchecked(&name);
+            expected.push((id, name.clone()));
+            name.fill(b'?');
+        }
+        for (id, name) in expected {
+            assert_eq!(table.get(id), name);
+            assert_eq!(table.find(&name), Some(id));
+            assert_eq!(table.hash(id), name_hash(&name));
+            assert_eq!(table.intern_unchecked(&name), id);
+            assert_eq!(table.intern_hashed_unchecked(&name, name_hash(&name)), id);
+        }
     }
 
     #[test]

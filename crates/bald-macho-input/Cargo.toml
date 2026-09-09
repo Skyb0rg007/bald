@@ -12,3 +12,4 @@ bald-macho = { path = "../bald-macho" }
 bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 memchr.workspace = true
+bald-macho-names = { path = "../bald-macho-names" }

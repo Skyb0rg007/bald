@@ -42,8 +42,8 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         demangle,
     } = input;
 
-    // Each input section patches only its own output range, so the jobs can
-    // share the image while retaining disjoint writes.
+    // Each job copies and patches only its own input section's output range,
+    // so the jobs can share the image while retaining disjoint writes.
     {
         use rayon::prelude::*;
         let view = bald_parallel_write::SharedMut::new(output);
@@ -83,6 +83,11 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             |(object_index, section_index, placement)| -> Result<()> {
                 // SAFETY: every job owns its placement's non-overlapping range.
                 let output = unsafe { view.as_mut_slice() };
+                let object = &objects[object_index.index()];
+                let bytes = object.section_bytes(&object.sections[section_index.index()]);
+                let destination =
+                    sections[placement.out_sec.index()].offset as usize + placement.offset as usize;
+                output[destination..destination + bytes.len()].copy_from_slice(bytes);
                 match arch {
                     Arch::Arm64 => {
                         apply_relocs_arm64(output, &context, object_index, section_index, placement)

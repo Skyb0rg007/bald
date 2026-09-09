@@ -36,8 +36,10 @@ use bald_macho::{
     X86_64_RELOC_SUBTRACTOR,
 };
 use bald_macho_atoms::{Folds, IcfMode, splittable};
-use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
+use bald_macho_names::{NameId, ObjectNames};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 fn hash(mut x: u64, v: u64) -> u64 {
@@ -53,17 +55,30 @@ fn hash_bytes(mut x: u64, b: &[u8]) -> u64 {
     x
 }
 /// What a relocation points at, as an identity comparable across objects.
+#[derive(Clone, Copy)]
 enum Target {
     /// An undefined external: the name is the identity, since two objects
     /// referring to the same name will resolve to the same definition.
-    Name(u64),
+    Name(NameId),
     /// Something defined in this object: (section, offset into it). Whether
     /// two of these match depends on whether the sections turn out to be
     /// equivalent, which is what the fixpoint decides.
     Local(InputSectionId, u64),
 }
 
-fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
+enum RefinementTarget {
+    Candidate(usize, u64),
+    Local(InputSectionId, u64),
+    Name(NameId),
+    Missing,
+}
+
+fn target_of(
+    obj: &MachoObject,
+    oi: ObjectId,
+    object_names: &ObjectNames,
+    r: &RelocationInfo,
+) -> Option<Target> {
     if !r.is_extern() {
         // A section-based relocation names a 1-based section of this object;
         // the addend sits in the field, which the byte comparison covers.
@@ -77,27 +92,26 @@ fn target_of(obj: &MachoObject, r: &RelocationInfo) -> Option<Target> {
         let sec = obj.sections.get(section.index())?;
         Some(Target::Local(section, sym.n_value.saturating_sub(sec.addr)))
     } else {
-        Some(Target::Name(hash_bytes(
-            0xcbf2_9ce4_8422_2325,
-            obj.sym_name(sym),
-        )))
+        Some(Target::Name(
+            object_names.get(InputSymbolId::new(oi, symbol_id)),
+        ))
     }
 }
 
 /// Everything about an atom that does not depend on what its relocations
 /// resolve to: size, bytes, and the shape of the relocation list.
-fn shape(obj: &MachoObject, sec: &MachoSection) -> u64 {
+fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) -> u64 {
     let mut h = hash(0x517c_c1b7_2722_0a95, sec.size);
     h = hash_bytes(h, obj.section_bytes(sec));
     h = hash(h, sec.relocs.len() as u64);
-    for r in &sec.relocs {
+    for (r, target) in sec.relocs.iter().zip(targets) {
         h = hash(h, r.r_address as u64);
         h = hash(h, r.r_type() as u64);
         h = hash(h, r.length() as u64);
         h = hash(h, r.pcrel() as u64);
         h = hash(h, r.is_extern() as u64);
-        if let Some(Target::Name(n)) = target_of(obj, r) {
-            h = hash(h, n);
+        if let RefinementTarget::Name(n) = target {
+            h = hash(h, n.index() as u64);
         }
     }
     h
@@ -111,16 +125,13 @@ fn shape(obj: &MachoObject, sec: &MachoSection) -> u64 {
 /// same relocation type, the same zeroed immediate) from being folded
 /// together, which masking the field would have allowed.
 ///
-/// What is exact here and what is not, stated plainly: content, relocation
-/// metadata and undefined-symbol names are compared byte-for-byte, so a hash
-/// collision in those cannot fold anything. Local TARGETS are compared by
-/// their class, which is a 64-bit hash — two genuinely different targets
-/// colliding would fold two atoms that differ. That is the same assumption
-/// every production ICF makes (lld included), and at 64 bits over the atom
-/// counts a link produces it is not a practical risk; it is recorded because
-/// "verified exactly" would be too strong a claim for this line.
+/// Content and relocation metadata are compared in full. Undefined-symbol
+/// names use interned IDs assigned with byte equality, so name-hash collisions
+/// cannot make different names compare equal. Local targets still compare by
+/// their 64-bit class hash; collisions there can fold different targets.
 fn equivalent(
     objects: &[MachoObject],
+    object_names: &ObjectNames,
     class: &FxHashMap<AtomId, u64>,
     a: AtomId,
     b: AtomId,
@@ -143,7 +154,10 @@ fn equivalent(
         if ra.r_address != rb.r_address || ra.r_info != rb.r_info {
             return false;
         }
-        match (target_of(ao, ra), target_of(bo, rb)) {
+        match (
+            target_of(ao, a.object(), object_names, ra),
+            target_of(bo, b.object(), object_names, rb),
+        ) {
             (Some(Target::Name(x)), Some(Target::Name(y))) if x == y => {}
             (Some(Target::Local(sa, oa)), Some(Target::Local(sb, ob))) => {
                 if oa != ob {
@@ -170,7 +184,7 @@ fn equivalent(
 /// Fold identical code atoms, returning the folded -> representative map.
 ///
 /// Call after [`split_atoms`].
-pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
+pub fn compute(objects: &[MachoObject], mode: IcfMode, object_names: &ObjectNames) -> Folds {
     let mut folds = Folds::default();
     if mode != IcfMode::All {
         return folds;
@@ -192,60 +206,81 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
         return folds;
     }
 
-    // Initial classes: everything the atom is, ignoring where its local
-    // references land.
-    let mut class: FxHashMap<AtomId, u64> = atoms
+    // Resolve relocation identities once. Refinement then visits dense class
+    // arrays, as on ELF, without rehashing names or probing an atom map.
+    let ids: FxHashMap<AtomId, usize> = atoms
         .iter()
+        .copied()
+        .enumerate()
+        .map(|(id, atom)| (atom, id))
+        .collect();
+    let prepared: Vec<_> = atoms
+        .par_iter()
         .map(|&atom| {
             let object = &objects[atom.object().index()];
-            (
-                atom,
-                shape(object, &object.sections[atom.section().index()]),
-            )
+            let section = &object.sections[atom.section().index()];
+            let targets: Vec<_> = section
+                .relocs
+                .iter()
+                .map(|relocation| {
+                    match target_of(object, atom.object(), object_names, relocation) {
+                        Some(Target::Name(name)) => RefinementTarget::Name(name),
+                        Some(Target::Local(section, offset)) => {
+                            match ids.get(&AtomId::new(atom.object(), section)) {
+                                Some(&id) => RefinementTarget::Candidate(id, offset),
+                                None => RefinementTarget::Local(section, offset),
+                            }
+                        }
+                        None => RefinementTarget::Missing,
+                    }
+                })
+                .collect();
+            (shape(object, section, &targets), targets)
         })
         .collect();
+    drop(ids);
+    let mut classes: Vec<u64> = prepared.iter().map(|(seed, _)| *seed).collect();
 
     // Refine: an atom's class absorbs the classes of what it references, so
     // two functions that call different things separate on the next round.
     // A round that splits nothing has reached the fixpoint.
-    let count = |c: &FxHashMap<AtomId, u64>| {
-        c.values()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
+    let count = |classes: &[u64]| {
+        let mut distinct = classes.to_vec();
+        distinct.sort_unstable();
+        distinct.dedup();
+        distinct.len()
     };
-    let mut prev = count(&class);
+    let mut prev = count(&classes);
     for _ in 0..16 {
-        let mut next = FxHashMap::default();
-        for &atom in &atoms {
-            let object_id = atom.object();
-            let oi = object_id.index();
-            let obj = &objects[oi];
-            let mut h = class[&atom];
-            for r in &obj.sections[atom.section().index()].relocs {
-                match target_of(obj, r) {
-                    Some(Target::Local(ts, off)) => {
-                        h = hash(h, off);
-                        // An unclassified target keeps its own identity, so
-                        // atoms pointing into different data never merge.
-                        h = match class.get(&AtomId::new(object_id, ts)) {
-                            Some(&c) => hash(h, c),
-                            None => hash(hash(h, oi as u64), ts.index() as u64),
-                        };
+        let next: Vec<_> = prepared
+            .par_iter()
+            .enumerate()
+            .map(|(id, (_, targets))| {
+                let oi = atoms[id].object().index();
+                let mut h = classes[id];
+                for target in targets {
+                    h = match *target {
+                        RefinementTarget::Candidate(target, offset) => {
+                            hash(hash(h, offset), classes[target])
+                        }
+                        RefinementTarget::Local(section, offset) => {
+                            hash(hash(hash(h, offset), oi as u64), section.index() as u64)
+                        }
+                        RefinementTarget::Name(name) => hash(h, name.index() as u64),
+                        RefinementTarget::Missing => hash(h, 0xdead),
                     }
-                    Some(Target::Name(n)) => h = hash(h, n),
-                    None => h = hash(h, 0xdead),
                 }
-            }
-            next.insert(atom, h);
-        }
-        class = next;
-        let now = count(&class);
+                h
+            })
+            .collect();
+        classes = next;
+        let now = count(&classes);
         if now == prev {
             break;
         }
         prev = now;
     }
+    let class: FxHashMap<_, _> = atoms.iter().copied().zip(classes).collect();
 
     // Group by final class, then VERIFY exactly before folding anything: a
     // hash collision may cost a fold, never correctness.
@@ -262,7 +297,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
         // verify against it is left alone rather than folded on faith.
         let rep = members[0];
         for &m in &members[1..] {
-            if equivalent(objects, &class, rep, m) {
+            if equivalent(objects, object_names, &class, rep, m) {
                 folds.insert(m, rep);
             }
         }
@@ -355,9 +390,31 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         }
         // `tail` starts the terminator/alignment bytes after the last record.
 
+        // Locate each relocation's record once without reordering the source
+        // list: paired relocations must remain adjacent in the final output.
+        // The entry count is the sentinel for terminator/out-of-range bytes.
+        let reloc_entries: Vec<_> = relocs
+            .iter()
+            .map(|r| {
+                let address = r.r_address as usize;
+                entries.partition_point(|&(_, end, _)| end <= address)
+            })
+            .collect();
+        let mut function_relocs = vec![None; entries.len()];
+        for r in &relocs {
+            if let Some(start) = (r.r_address as usize).checked_sub(8)
+                && r.r_type() != subtractor
+                && let Ok(k) = entries.binary_search_by_key(&start, |&(start, _, _)| start)
+            {
+                // Match the exact field even for a short unexpected record,
+                // preserving the previous lookup's conservative behavior.
+                function_relocs[k].get_or_insert(r);
+            }
+        }
+
         // An FDE lives if the function its first relocation names does.
         let mut keep: Vec<bool> = Vec::with_capacity(entries.len());
-        for &(start, _end, is_cie) in &entries {
+        for (k, &(_, _, is_cie)) in entries.iter().enumerate() {
             if is_cie {
                 keep.push(true);
                 continue;
@@ -384,10 +441,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             // points at an FDE that is no longer there, and the unwinder
             // reads a CIE as a frame.
             let mut alive = true;
-            let func_rel = relocs
-                .iter()
-                .find(|r| r.r_address as usize == start + 8 && r.r_type() != subtractor);
-            if let Some(r) = func_rel {
+            if let Some(r) = function_relocs[k] {
                 if r.is_extern() {
                     alive = sym_live(obj, SymbolId::from_raw(r.symbolnum()));
                 } else if let Some(section_id) = InputSectionId::from_macho_ordinal(r.symbolnum()) {
@@ -448,10 +502,16 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         // it — otherwise the relocation resolves `func` to wherever the entry
         // USED to be, and the unwinder cannot find a frame for a function
         // whose FDE is present and correct in every other respect.
-        for (k, &(start, _, _)) in entries.iter().enumerate() {
-            if !keep[k] {
-                continue;
-            }
+        let mut adjustments: Vec<_> = relocs
+            .iter()
+            .zip(&reloc_entries)
+            .filter(|(r, k)| r.r_type() == subtractor && keep.get(**k).copied().unwrap_or(false))
+            .collect();
+        // Preserve the former entry-then-relocation write order, even for
+        // unusual overlapping fields. Stable sorting retains ties.
+        adjustments.sort_by_key(|(_, k)| **k);
+        for (r, &k) in adjustments {
+            let (start, _, _) = entries[k];
             let Some(&new_start) = moved.get(&start) else {
                 continue;
             };
@@ -459,26 +519,18 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             if delta == 0 {
                 continue;
             }
-            for r in &relocs {
-                if r.r_type() != subtractor {
-                    continue;
+            let a = r.r_address as usize;
+            let at = new_start + (a - start);
+            match r.field_width() {
+                8 => {
+                    let v = i64::from_le_bytes(out[at..at + 8].try_into().unwrap());
+                    out[at..at + 8].copy_from_slice(&(v - delta).to_le_bytes());
                 }
-                let a = r.r_address as usize;
-                if a < start || a >= entries[k].1 {
-                    continue;
+                4 => {
+                    let v = i32::from_le_bytes(out[at..at + 4].try_into().unwrap());
+                    out[at..at + 4].copy_from_slice(&((v as i64 - delta) as i32).to_le_bytes());
                 }
-                let at = new_start + (a - start);
-                match r.field_width() {
-                    8 => {
-                        let v = i64::from_le_bytes(out[at..at + 8].try_into().unwrap());
-                        out[at..at + 8].copy_from_slice(&(v - delta).to_le_bytes());
-                    }
-                    4 => {
-                        let v = i32::from_le_bytes(out[at..at + 4].try_into().unwrap());
-                        out[at..at + 4].copy_from_slice(&((v as i64 - delta) as i32).to_le_bytes());
-                    }
-                    _ => {}
-                }
+                _ => {}
             }
         }
 
@@ -504,11 +556,11 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
 
         // Relocations follow their entry to its new place.
         let mut kept_relocs: Vec<RelocationInfo> = Vec::with_capacity(relocs.len());
-        for r in relocs {
+        for (r, k) in relocs.into_iter().zip(reloc_entries) {
             let a = r.r_address as usize;
-            let Some(k) = entries.iter().position(|&(s, e, _)| a >= s && a < e) else {
+            if k == entries.len() {
                 continue;
-            };
+            }
             if !keep[k] {
                 continue;
             }

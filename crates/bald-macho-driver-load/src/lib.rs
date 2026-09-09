@@ -14,6 +14,38 @@ use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_input as macho_input;
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 use rayon::prelude::*;
+use std::hash::{Hash, Hasher};
+
+/// Reuse a name's hash across the extraction table, sets and worklist while
+/// retaining byte equality, including on hash collisions.
+#[derive(Clone, Copy, Eq)]
+struct ArchiveName<'a> {
+    bytes: &'a [u8],
+    hash: u64,
+}
+
+impl<'a> ArchiveName<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(bytes);
+        Self {
+            bytes,
+            hash: hasher.finish(),
+        }
+    }
+}
+
+impl PartialEq for ArchiveName<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Hash for ArchiveName<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
@@ -191,16 +223,18 @@ fn macho_target_cputype(
 /// exports does not get dragged in by that alone.
 fn macho_archive_symbols<'a>(
     o: &'a macho_input::MachoObject<'_>,
-) -> archive_extract::Symbols<&'a [u8]> {
+) -> archive_extract::Symbols<ArchiveName<'a>> {
     let mut symbols = archive_extract::Symbols::default();
     for s in &o.symbols {
         if s.is_stab() || !s.is_ext() {
             continue;
         }
         if s.is_defined_sect() || s.is_common() {
-            symbols.defined.push(o.sym_name(s));
+            let (bytes, hash) = o.sym_name_hashed(s);
+            symbols.defined.push(ArchiveName { bytes, hash });
         } else if s.is_undef() {
-            symbols.undefined.push(o.sym_name(s));
+            let (bytes, hash) = o.sym_name_hashed(s);
+            symbols.undefined.push(ArchiveName { bytes, hash });
         }
     }
     symbols
@@ -208,7 +242,7 @@ fn macho_archive_symbols<'a>(
 
 fn extract_archive_members<'link>(
     objects: &mut Vec<macho_input::MachoObject<'link>>,
-    members: Vec<macho_input::MachoObject<'link>>,
+    members: Vec<ArchiveMember<'link>>,
     // -why_load: name the symbol that pulled each member in. The reason is
     // only knowable HERE — by the time the member is an ordinary object,
     // nothing records why it joined.
@@ -233,18 +267,17 @@ fn extract_archive_members<'link>(
         // not allocate an owned byte vector for every symbol table entry.
         // symbol -> index of the first member defining it. A common symbol
         // counts: it satisfies a reference just as a section definition does.
-        let mut defines: rustc_hash::FxHashMap<&[u8], usize> = Default::default();
+        let mut defines: rustc_hash::FxHashMap<ArchiveName<'_>, usize> = Default::default();
         for (i, m) in members.iter().enumerate() {
-            for s in &m.symbols {
-                if s.is_stab() || !s.is_ext() || !(s.is_defined_sect() || s.is_common()) {
-                    continue;
-                }
-                defines.entry(m.sym_name(s)).or_insert(i);
-            }
+            m.for_each_definition(|name| {
+                defines.entry(name).or_insert(i);
+            });
         }
 
         let mut eager = archive_extract::Symbols::default();
-        eager.undefined.extend(link_roots.iter().copied());
+        eager
+            .undefined
+            .extend(link_roots.iter().copied().map(ArchiveName::new));
         for o in objects.iter() {
             let symbols = macho_archive_symbols(o);
             eager.defined.extend(symbols.defined);
@@ -256,19 +289,121 @@ fn extract_archive_members<'link>(
             if why_load {
                 println!(
                     "'{}' caused load of {}",
-                    diagnostic_symbol(reason, demangle),
-                    members[i].name
+                    diagnostic_symbol(reason.bytes, demangle),
+                    members[i].name()
                 );
             }
-            Ok(macho_archive_symbols(&members[i]))
+            Ok(members[i].symbols())
         })?
     };
-    for (i, m) in members.into_iter().enumerate() {
-        if pulled.contains(&i) {
-            objects.push(m);
+    // Materialize selected members in parallel, retaining archive order.
+    let selected: Vec<_> = members
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, member)| pulled.contains(&i).then_some(member))
+        .collect();
+    if selected
+        .iter()
+        .all(|member| matches!(member, ArchiveMember::Parsed(_)))
+    {
+        for member in selected {
+            objects.push(member.materialize()?);
         }
+    } else {
+        objects.extend(par_collect_ok(
+            selected.into_par_iter().map(ArchiveMember::materialize),
+        )?);
     }
     Ok(())
+}
+
+enum ArchiveMember<'link> {
+    Lazy {
+        name: String,
+        data: &'link [u8],
+        symbols: macho_input::ArchiveSymbols<'link>,
+    },
+    Parsed(macho_input::MachoObject<'link>),
+}
+
+impl<'link> ArchiveMember<'link> {
+    fn scan(name: String, data: &'link [u8]) -> Result<Self> {
+        match macho_input::scan_archive_symbols(&name, data)
+            .map_err(bald_error::Error::into_anyhow)?
+        {
+            Some(symbols) => Ok(Self::Lazy {
+                name,
+                data,
+                symbols,
+            }),
+            None => Ok(Self::Parsed(
+                macho_input::parse_bytes(name, data).map_err(bald_error::Error::into_anyhow)?,
+            )),
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Lazy { name, .. } => name,
+            Self::Parsed(object) => &object.name,
+        }
+    }
+
+    fn symbols(&self) -> archive_extract::Symbols<ArchiveName<'_>> {
+        match self {
+            Self::Lazy { symbols, .. } => archive_extract::Symbols {
+                defined: symbols
+                    .defined
+                    .iter()
+                    .copied()
+                    .map(ArchiveName::new)
+                    .collect(),
+                undefined: symbols
+                    .undefined
+                    .iter()
+                    .copied()
+                    .map(ArchiveName::new)
+                    .collect(),
+            },
+            Self::Parsed(object) => macho_archive_symbols(object),
+        }
+    }
+
+    fn for_each_definition<'a>(&'a self, mut visit: impl FnMut(ArchiveName<'a>)) {
+        match self {
+            Self::Lazy { symbols, .. } => symbols
+                .defined
+                .iter()
+                .for_each(|name| visit(ArchiveName::new(name))),
+            Self::Parsed(object) => {
+                for symbol in &object.symbols {
+                    if !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (symbol.is_defined_sect() || symbol.is_common())
+                    {
+                        let (bytes, hash) = object.sym_name_hashed(symbol);
+                        visit(ArchiveName { bytes, hash });
+                    }
+                }
+            }
+        }
+    }
+
+    fn linker_options(&self) -> &[Vec<String>] {
+        match self {
+            Self::Lazy { .. } => &[],
+            Self::Parsed(object) => &object.linker_options,
+        }
+    }
+
+    fn materialize(self) -> Result<macho_input::MachoObject<'link>> {
+        match self {
+            Self::Lazy { name, data, .. } => {
+                macho_input::parse_bytes(name, data).map_err(bald_error::Error::into_anyhow)
+            }
+            Self::Parsed(object) => Ok(object),
+        }
+    }
 }
 
 pub struct LoadRequest<'view, 'arg> {
@@ -299,7 +434,7 @@ pub struct LoadedInputs<'link> {
 enum LoadedInput<'link> {
     Object(macho_input::MachoObject<'link>),
     Dylib(std::path::PathBuf, DylibKind, bool, &'link [u8]),
-    Archive(Vec<macho_input::MachoObject<'link>>),
+    Archive(Vec<ArchiveMember<'link>>),
     WholeArchive(Vec<macho_input::MachoObject<'link>>),
     ObjcArchive(
         Vec<macho_input::MachoObject<'link>>,
@@ -317,7 +452,7 @@ enum LoadedInput<'link> {
 struct LoadedState<'link> {
     objects: Vec<macho_input::MachoObject<'link>>,
     dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
-    archive_members: Vec<macho_input::MachoObject<'link>>,
+    archive_members: Vec<ArchiveMember<'link>>,
     bitcode: Vec<&'link [u8]>,
     bitcode_members: Vec<(String, &'link [u8])>,
 }
@@ -484,6 +619,17 @@ fn load_archive<'link>(
         .into_iter()
         .map(|member| (member.name.to_string(), member.data))
         .collect();
+    if bitcode.is_empty()
+        && !whole_archive
+        && !objc_load
+        && bald_performance_policy::macho::PRODUCTION.lazy_archive_symbols(macho.len())
+    {
+        return Ok(LoadedInput::Archive(par_collect_ok(
+            macho
+                .into_par_iter()
+                .map(|member| ArchiveMember::scan(member.name.to_string(), member.data)),
+        )?));
+    }
     let parsed = par_collect_ok(macho.into_par_iter().map(|member| {
         macho_input::parse_bytes(member.name.to_string(), member.data)
             .map_err(bald_error::Error::into_anyhow)
@@ -503,7 +649,9 @@ fn load_archive<'link>(
         });
         return Ok(LoadedInput::ObjcArchive(objc, rest));
     }
-    Ok(LoadedInput::Archive(parsed))
+    Ok(LoadedInput::Archive(
+        parsed.into_iter().map(ArchiveMember::Parsed).collect(),
+    ))
 }
 
 fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedState<'link> {
@@ -519,7 +667,9 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
             }
             LoadedInput::Bitcode(data) => state.bitcode.push(data),
             LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
-                state.archive_members.extend(members);
+                state
+                    .archive_members
+                    .extend(members.into_iter().map(ArchiveMember::Parsed));
                 if whole {
                     state
                         .bitcode
@@ -532,7 +682,9 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
             LoadedInput::WholeArchive(members) => state.objects.extend(members),
             LoadedInput::ObjcArchive(objc, rest) => {
                 state.objects.extend(objc);
-                state.archive_members.extend(rest);
+                state
+                    .archive_members
+                    .extend(rest.into_iter().map(ArchiveMember::Parsed));
             }
         }
     }
@@ -552,8 +704,14 @@ fn add_autolinked_dylibs<'link>(
     let wanted: Vec<Vec<String>> = state
         .objects
         .iter()
-        .chain(&state.archive_members)
-        .flat_map(|object| object.linker_options.iter().cloned())
+        .map(|object| object.linker_options.as_slice())
+        .chain(
+            state
+                .archive_members
+                .iter()
+                .map(ArchiveMember::linker_options),
+        )
+        .flat_map(|options| options.iter().cloned())
         .collect();
 
     for option in wanted {
@@ -821,5 +979,40 @@ fn trace_loaded_inputs(
     }
     for (path, _, _, _) in dylibs {
         println!("{}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod archive_hash_tests {
+    use super::*;
+
+    #[test]
+    fn colliding_names_keep_distinct_members_and_extraction_order() {
+        let names = [b"first".as_slice(), b"second", b"unused"];
+        // Deliberately force collisions; equality must still compare bytes.
+        let cached = names.map(|bytes| ArchiveName { bytes, hash: 7 });
+        let run = |keys: [ArchiveName<'_>; 3]| {
+            let mut defines = rustc_hash::FxHashMap::default();
+            for (i, key) in keys.into_iter().enumerate() {
+                defines.entry(key).or_insert(i);
+            }
+            defines.entry(keys[0]).or_insert(2);
+            let mut order = Vec::new();
+            let pulled =
+                archive_extract::extract(Default::default(), [keys[0]], &defines, |i, reason| {
+                    order.push((i, reason.bytes.to_vec()));
+                    Ok(archive_extract::Symbols {
+                        defined: vec![keys[i]],
+                        undefined: vec![keys[1 - i]],
+                    })
+                })
+                .unwrap();
+            assert_eq!(pulled.len(), 2);
+            assert!(!pulled.contains(&2));
+            order
+        };
+        let expected = vec![(0, b"first".to_vec()), (1, b"second".to_vec())];
+        assert_eq!(run(cached), expected);
+        assert_eq!(run(names.map(ArchiveName::new)), expected);
     }
 }

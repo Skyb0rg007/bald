@@ -28,7 +28,7 @@ pub fn plan(
         bald_macho_atoms::split_atoms(objects);
     }
     let mut folds = if opts.icf == IcfMode::All {
-        bald_macho_icf::compute(objects, opts.icf)
+        bald_macho_icf::compute(objects, opts.icf, object_names)
     } else {
         Folds::default()
     };

@@ -52,6 +52,8 @@ pub(super) struct ImageSynthetics<'a> {
 }
 
 pub(super) struct BuiltImage {
+    // Input sections with relocations are initialized by finish's relocation
+    // jobs; only relocation-free inputs and synthetic data are populated here.
     pub output: Vec<u8>,
     pub out_secs: Vec<OutSec>,
     pub imports: Imports,
@@ -193,6 +195,11 @@ fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]
             let object_index = atom.object().index();
             let section_index = atom.section().index();
             let section = &objects[object_index].sections[section_index];
+            // Relocated sections are copied by their relocation job, keeping
+            // the freshly written bytes local to the worker that patches them.
+            if !section.relocs.is_empty() {
+                continue;
+            }
             let bytes = objects[object_index].section_bytes(section);
             let destination = output_section.offset as usize + offset as usize;
             output[destination..destination + bytes.len()].copy_from_slice(bytes);

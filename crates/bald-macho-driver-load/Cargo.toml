@@ -22,3 +22,4 @@ bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-lto = { path = "../bald-macho-lto" }
 bald-macho-names = { path = "../bald-macho-names" }
+bald-performance-policy = { path = "../bald-performance-policy" }
