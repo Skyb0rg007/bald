@@ -213,15 +213,13 @@ fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u6
         if !(-(1 << 20)..(1 << 20)).contains(&page) {
             anyhow::bail!("PE ARM64 import thunk cannot reach its IAT page");
         }
-        let page_bits = page.cast_unsigned() & 0x1f_ffff;
-        let page_bits = u32::try_from(page_bits).expect("masked page delta fits u32");
-        let adrp = 0x9000_0010u32 | ((page_bits & 0x3) << 29) | (((page_bits >> 2) & 0x7ffff) << 5);
+        let adrp = bald_aarch64_encoding::patch_adr(0x9000_0010, page);
         let page_offset = slot_rva & 0xfff;
         if !page_offset.is_multiple_of(8) {
             anyhow::bail!("PE ARM64 IAT slot is not eight-byte aligned");
         }
         let ldr_offset = u32::try_from(page_offset >> 3).expect("page offset fits u32");
-        let ldr = 0xf940_0210u32 | (ldr_offset << 10);
+        let ldr = bald_aarch64_encoding::patch_field(0xf940_0210, 10, 12, ldr_offset);
         write_u32(file, 0, adrp);
         write_u32(file, 4, ldr);
         write_u32(file, 8, 0xd61f_0200);

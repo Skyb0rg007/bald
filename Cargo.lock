@@ -2759,6 +2759,7 @@ name = "bald-pe-write-link"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-arithmetic",
  "bald-cache-codec",
  "bald-coff",

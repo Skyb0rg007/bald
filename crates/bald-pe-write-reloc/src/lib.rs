@@ -387,9 +387,8 @@ pub fn write_arm64_range_thunk(
     if !fits_signed(page_delta, 21) {
         bail!("ARM64 range-extension thunk target is outside ADRP's +/-4 GiB range");
     }
-    let encoded = page_delta as u32;
-    let adrp = 0x9000_0010u32 | ((encoded & 0x3) << 29) | (((encoded >> 2) & 0x7ffff) << 5);
-    let add = 0x9100_0210u32 | ((target32 & 0xfff) << 10);
+    let adrp = bald_aarch64_encoding::patch_adr(0x9000_0010, page_delta);
+    let add = bald_aarch64_encoding::patch_field(0x9100_0210, 10, 12, target32 & 0xfff);
     output[..4].copy_from_slice(&adrp.to_le_bytes());
     output[4..8].copy_from_slice(&add.to_le_bytes());
     output[8..].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
