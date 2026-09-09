@@ -418,6 +418,48 @@ LSDA attempt and temporary diagnostics are preserved in the `lsda-index/`
 and `eh-index/` directories of the same campaign; no diagnostic logging
 remains in the source.
 
+#### Reuse interned names during reachability
+
+Reachability now keys definition lists by the link's existing `NameId`s and
+uses `ObjectNames` to resolve relocation symbol indices. It previously hashed
+the full symbol string again for each definition and named relocation lookup.
+Preparation passes its existing tables through atom planning; splitting only
+changes section identities, so symbol-name IDs remain valid. Standalone
+`compute` callers retain their API and build a temporary index.
+
+An earlier attempt to reuse one dependency buffer was discarded: its screen
+measured LLVM 1.04% faster and 5 MiB smaller, but many-object dead stripping
+1.62% slower than the parent. That change is absent from this candidate;
+its evidence is in `.tmp/macos-perf-20260906/live-scratch/`.
+
+Six alternating phase diagnostics per arm against parent `c5564f38` reduced
+LLVM preparation from 70.129 to 53.849 ms and many-object dead-strip
+preparation from 0.819 to 0.684 ms. A three-block, eight-round full-link
+screen completed in 132 seconds under an external 180-second limit. Every
+warmup output executed successfully; every timed output matched its executed
+reference bytes.
+
+| Workload | Change vs parent | Change vs fixed baseline | Baseline-copy control |
+|---|---:|---:|---:|
+| 12,000-function object, dead strip | -0.71% | -96.60% | +1.08% |
+| LLVM application, dead strip | -9.23% | -61.72% | -0.07% |
+| 2,000-object chain, dead strip | -0.66% | -1.46% | -0.57% |
+| 2,000-object chain, ordinary link | -0.29% | -1.99% | -1.96% |
+
+No workload's paired estimate was slower than the parent in this screen.
+**The 0.5% bound remains unverified:** three blocks cannot establish the
+required simultaneous bounds, and baseline-copy variation exceeds the
+budget on several cases. No run was extended after seeing results. Separate
+three-run alternating memory diagnostics measured median LLVM peak resident
+memory of 370.8 MiB for the parent and 369.7 MiB for the candidate, with
+matching output bytes and successful execution.
+
+All 60 native tests, two focused reachability/discovery tests, formatting,
+and clippy passed. The reachability test now also covers two objects whose
+same-numbered symbols have different names, while another name is shared
+across the objects. Final plans, diagnostics, raw samples, and test logs are
+in `.tmp/macos-perf-20260906/live-names/`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by

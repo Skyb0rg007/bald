@@ -6,6 +6,7 @@ mod unwind;
 
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
+use bald_macho_names::{NameTable, ObjectNames};
 use bald_ragged_table::RaggedTable;
 
 pub struct LiveSections {
@@ -35,15 +36,57 @@ pub fn compute(
     root_candidates: &[&[u8]],
     keep_all_globals: bool,
 ) -> LiveSections {
-    let mut definitions = graph::definitions(objects);
-    let roots = roots::collect(objects, root_candidates, keep_all_globals, &definitions);
+    let (names, object_names) = index_names(objects);
+    compute_with_names(
+        objects,
+        root_candidates,
+        keep_all_globals,
+        &names,
+        &object_names,
+    )
+}
+
+/// Use the link's existing name index. Atom splitting may change section
+/// identities, but the index must still describe these objects' symbol lists.
+pub fn compute_with_names(
+    objects: &[MachoObject],
+    root_candidates: &[&[u8]],
+    keep_all_globals: bool,
+    names: &NameTable,
+    object_names: &ObjectNames,
+) -> LiveSections {
+    let mut definitions = graph::definitions(objects, object_names);
+    let roots = roots::collect(
+        objects,
+        root_candidates,
+        keep_all_globals,
+        &definitions,
+        names,
+    );
     let mut edges = graph::unwind_edges(objects);
-    reachable(objects, &mut definitions, &mut edges, roots)
+    reachable(objects, object_names, &mut definitions, &mut edges, roots)
+}
+
+fn index_names(objects: &[MachoObject]) -> (NameTable, ObjectNames) {
+    let mut names = NameTable::default();
+    let mut object_names = ObjectNames::with_capacity(
+        objects.len(),
+        objects.iter().map(|object| object.symbols.len()).sum(),
+    );
+    for object in objects {
+        object_names.start_object();
+        for symbol in &object.symbols {
+            object_names.push(names.intern_unchecked(object.sym_name(symbol)));
+        }
+    }
+    object_names.finish();
+    (names, object_names)
 }
 
 fn reachable(
     objects: &[MachoObject],
-    definitions: &mut graph::Definitions<'_>,
+    object_names: &ObjectNames,
+    definitions: &mut graph::Definitions,
     edges: &mut RaggedTable<Vec<AtomId>>,
     roots: Vec<AtomId>,
 ) -> LiveSections {
@@ -56,7 +99,7 @@ fn reachable(
     }
     while let Some(atom) = work.pop() {
         let dependencies = &mut edges[atom.object().index()][atom.section().index()];
-        graph::add_dependencies(objects, atom, definitions, dependencies);
+        graph::add_dependencies(objects, atom, definitions, object_names, dependencies);
         for dependency in dependencies.drain(..) {
             mark(&mut live, &mut work, dependency);
         }
@@ -130,12 +173,35 @@ mod tests {
         object.sections[1].relocs = vec![named(0), named(0), local(5)];
         object.sections[3].relocs = vec![local(2)]; // cycle back to the entry
         object.sections[4].relocs = vec![named(0)]; // same name, another source
-        let objects = [object];
+        // Symbol indices are object-local: index zero names "shared" above
+        // but "unused" here. Only the second section shares a live name.
+        let mut other = parse_bytes("other-definitions.o".into(), &data).unwrap();
+        other.strtab_off = 32;
+        other.strtab_len = strings.len();
+        other.sections = (0..2)
+            .map(|_| MachoSection {
+                segname: "__TEXT".into(),
+                sectname: "__text".into(),
+                addr: 0,
+                size: 4,
+                offset: 0,
+                align_pow2: 2,
+                flags: 0,
+                relocs: vec![],
+                rewritten: None,
+            })
+            .collect();
+        other.symbols = vec![object.symbols[4], object.symbols[1]];
+        other.symbols[0].n_sect = 1;
+        other.symbols[1].n_sect = 2;
+        other.sym_sect = [0, 1].map(InputSectionId::from_usize_unchecked).to_vec();
+        let objects = [object, other];
+        let (names, object_names) = index_names(&objects);
         for root in [b"entry".as_slice(), b"shared".as_slice()] {
-            let mut definitions = graph::definitions(&objects);
-            let roots = roots::collect(&objects, &[root], false, &definitions);
+            let mut definitions = graph::definitions(&objects, &object_names);
+            let roots = roots::collect(&objects, &[root], false, &definitions, &names);
             let mut edges = graph::unwind_edges(&objects);
-            let live = reachable(&objects, &mut definitions, &mut edges, roots);
+            let live = reachable(&objects, &object_names, &mut definitions, &mut edges, roots);
             for (section, expected) in [false, true, true, true, true, false]
                 .into_iter()
                 .enumerate()
@@ -145,10 +211,11 @@ mod tests {
                     Some(expected)
                 );
             }
-            assert!(definitions[b"shared".as_slice()].is_empty());
-            assert_eq!(definitions[b"unused".as_slice()].len(), 1);
+            assert!(definitions[&names.find(b"shared").unwrap()].is_empty());
+            assert_eq!(definitions[&names.find(b"unused").unwrap()].len(), 2);
+            assert_eq!(live.sections[1], [false, true]);
         }
         let live = compute(&objects, &[], false);
-        assert!(live.sections[0].iter().all(|&value| !value));
+        assert!(live.sections.iter().flatten().all(|&value| !value));
     }
 }

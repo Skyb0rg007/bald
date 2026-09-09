@@ -127,6 +127,8 @@ pub fn prepare<'link>(
         },
         &mut objects,
         dylib,
+        &names,
+        &object_names,
     );
     phase("macho-icf");
     let sections::Plan {
