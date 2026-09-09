@@ -134,6 +134,21 @@ mod tests {
     }
 
     #[test]
+    fn expression_references_preserve_order_duplicates_and_both_branches() {
+        let script = parse(
+            "SECTIONS {
+                result = DEFINED(guard)
+                    ? ABSOLUTE(ALIGN(value, 16) + ADDR(.text))
+                    : LOADADDR(.data) + value;
+                other = ALIGN(ADDR(.text)) + SIZEOF(.ignored) + ORIGIN(RAM);
+            }",
+        );
+        let sections = script.sections.unwrap();
+        assert_eq!(sections.symbol_refs(), ["guard", "value", "value"]);
+        assert_eq!(sections.address_refs(), [".text", ".data", ".text"]);
+    }
+
+    #[test]
     fn a_minimal_sections_script_parses() {
         let s = parse(
             "ENTRY(_start)

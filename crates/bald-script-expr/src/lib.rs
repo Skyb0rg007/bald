@@ -384,36 +384,7 @@ impl Expr {
 
     /// Symbol names this expression reads.
     pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
-        match self {
-            Expr::Sym(n) | Expr::Defined(n) => out.push(n),
-            Expr::Neg(a)
-            | Expr::Not(a)
-            | Expr::LogicalNot(a)
-            | Expr::Absolute(a)
-            | Expr::SegmentStart(a)
-            | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => a.symbol_refs(out),
-            Expr::Bin(_, a, b)
-            | Expr::Max(a, b)
-            | Expr::Min(a, b)
-            | Expr::DataSegmentAlign(a, b)
-            | Expr::DataSegmentRelroEnd(a, b) => {
-                a.symbol_refs(out);
-                b.symbol_refs(out);
-            }
-            Expr::Cond(c, a, b) => {
-                c.symbol_refs(out);
-                a.symbol_refs(out);
-                b.symbol_refs(out);
-            }
-            Expr::Align(v, a) => {
-                if let Some(v) = v {
-                    v.symbol_refs(out);
-                }
-                a.symbol_refs(out);
-            }
-            _ => {}
-        }
+        self.collect_refs::<false>(out);
     }
 
     /// Output section names this expression asks the address of. A typo in
@@ -421,33 +392,40 @@ impl Expr {
     /// has not reached yet from the previous pass — so callers check the
     /// names against the real output sections first.
     pub fn address_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+        self.collect_refs::<true>(out);
+    }
+
+    /// Walk both branches and retain reference order, including duplicates.
+    /// The const parameter specializes leaf selection without a runtime mode.
+    fn collect_refs<'a, const ADDRESSES: bool>(&'a self, out: &mut Vec<&'a str>) {
         match self {
-            Expr::Addr(n) | Expr::LoadAddr(n) => out.push(n),
+            Expr::Addr(n) | Expr::LoadAddr(n) if ADDRESSES => out.push(n),
+            Expr::Sym(n) | Expr::Defined(n) if !ADDRESSES => out.push(n),
             Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)
             | Expr::SegmentStart(a)
             | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => a.address_refs(out),
+            | Expr::DataSegmentEnd(a) => a.collect_refs::<ADDRESSES>(out),
             Expr::Bin(_, a, b)
             | Expr::Max(a, b)
             | Expr::Min(a, b)
             | Expr::DataSegmentAlign(a, b)
             | Expr::DataSegmentRelroEnd(a, b) => {
-                a.address_refs(out);
-                b.address_refs(out);
+                a.collect_refs::<ADDRESSES>(out);
+                b.collect_refs::<ADDRESSES>(out);
             }
             Expr::Cond(c, a, b) => {
-                c.address_refs(out);
-                a.address_refs(out);
-                b.address_refs(out);
+                c.collect_refs::<ADDRESSES>(out);
+                a.collect_refs::<ADDRESSES>(out);
+                b.collect_refs::<ADDRESSES>(out);
             }
             Expr::Align(v, a) => {
                 if let Some(v) = v {
-                    v.address_refs(out);
+                    v.collect_refs::<ADDRESSES>(out);
                 }
-                a.address_refs(out);
+                a.collect_refs::<ADDRESSES>(out);
             }
             _ => {}
         }

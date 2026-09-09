@@ -50,6 +50,19 @@ impl MergeNameId {
 
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<MergeNameId>()];
 
+/// Preserve file/section order in both ordinary and pipelined prescans.
+fn collect_merge_inputs(pre: &PreClass) -> Vec<InputSectionId> {
+    let mut merge_inputs: Vec<InputSectionId> = Vec::new();
+    for (fi, pfile) in pre.per_file.iter().enumerate() {
+        for (shndx, class) in pfile.active.iter() {
+            if matches!(class, PreSec::Merge) {
+                merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
+            }
+        }
+    }
+    merge_inputs
+}
+
 /// Scan AND dedup merge fragments from the pre-pass alone — for gc links
 /// this runs CONCURRENTLY with the gc mark. Its scan and initial dedup depend
 /// only on input contents; the completed mark is applied to those fragment
@@ -60,14 +73,7 @@ pub fn prescan_merge<'link>(
     files: &[FileRef<'link>],
     pre: &PreClass,
 ) -> Result<Prescanned<'link>> {
-    let mut merge_inputs: Vec<InputSectionId> = Vec::new();
-    for (fi, pfile) in pre.per_file.iter().enumerate() {
-        for (shndx, class) in pfile.active.iter() {
-            if matches!(class, PreSec::Merge) {
-                merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
-            }
-        }
-    }
+    let merge_inputs = collect_merge_inputs(pre);
     let scanned =
         scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs)?;
     let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned)?;
@@ -87,14 +93,7 @@ pub fn prescan_merge_pipelined<'link>(
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<Prescanned<'link>> {
-    let mut merge_inputs: Vec<InputSectionId> = Vec::new();
-    for (fi, pfile) in pre.per_file.iter().enumerate() {
-        for (shndx, class) in pfile.active.iter() {
-            if matches!(class, PreSec::Merge) {
-                merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
-            }
-        }
-    }
+    let merge_inputs = collect_merge_inputs(pre);
     let scanned = scan_merge_sections_dispatch_pipelined(
         storage,
         cache_session.read(),
