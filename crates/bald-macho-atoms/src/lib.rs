@@ -58,15 +58,29 @@ pub fn can_split(sec: &MachoSection) -> bool {
 /// which is what makes such a relocation re-targetable at an atom.
 const UNSIGNED_RELOC: u8 = 0;
 
+/// Piece ranges are disjoint and sorted by start after cut-point deduplication.
+/// Keep single-piece lookups simple; large sections need logarithmic lookup
+/// for each symbol and relocation instead of repeatedly walking every atom.
+#[inline]
+fn find_piece(pieces: &[(u64, u64, usize)], offset: u64) -> Option<&(u64, u64, usize)> {
+    let piece = if pieces.len() == 1 {
+        &pieces[0]
+    } else {
+        let after = pieces.partition_point(|&(start, _, _)| start <= offset);
+        pieces.get(after.checked_sub(1)?)?
+    };
+    (offset >= piece.0 && offset < piece.1).then_some(piece)
+}
+
 /// Cut every code section into one section per symbol-delimited atom.
 ///
 /// Only objects that set `MH_SUBSECTIONS_VIA_SYMBOLS` are touched: without
 /// that promise a section's pieces may depend on their relative placement,
 /// and splitting would be a miscompile rather than an optimization.
 ///
-/// Runs only under `--icf`. It changes how sections are laid out (each atom
-/// aligns and places on its own), so leaving it off the default path keeps
-/// ordinary links byte-for-byte what they were.
+/// Runs for dead stripping or full ICF. It changes how sections are laid out
+/// (each atom aligns and places on its own), so leaving it off the default
+/// path keeps ordinary links byte-for-byte what they were.
 pub fn split_atoms(objects: &mut [MachoObject]) {
     for obj in objects.iter_mut() {
         if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
@@ -253,9 +267,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                         .unwrap_or(old[ts].addr)
                         .saturating_sub(old[ts].addr),
                 };
-                let &(start, _, idx) = pieces[ts]
-                    .iter()
-                    .find(|&&(s, e, _)| target >= s && target < e)
+                let &(start, _, idx) = find_piece(&pieces[ts], target)
                     .or_else(|| pieces[ts].last())
                     .unwrap_or(&pieces[ts][0]);
                 fixed[i].r_info =
@@ -298,23 +310,17 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                     offset: sec.offset + start as u32,
                     align_pow2: align,
                     flags: sec.flags,
-                    // A relocation belongs to the atom containing its site,
-                    // rebased onto it. Paired entries (ARM64_RELOC_ADDEND,
-                    // SUBTRACTOR) share an address with their partner, so
-                    // they land together without special handling.
-                    relocs: relocs
-                        .iter()
-                        .filter(|r| {
-                            let a = r.r_address as u64;
-                            a >= start && a < end
-                        })
-                        .map(|r| {
-                            let mut r = *r;
-                            r.r_address -= start as i32;
-                            r
-                        })
-                        .collect(),
+                    relocs: Vec::new(),
                 });
+            }
+            // Route each relocation once, preserving its original order
+            // within the destination atom. Paired ADDEND/SUBTRACTOR entries
+            // share an address, so they stay together in the same order.
+            for mut reloc in relocs {
+                if let Some(&(start, _, index)) = find_piece(&pieces[si], reloc.r_address as u64) {
+                    reloc.r_address -= start as i32;
+                    new_secs[index].relocs.push(reloc);
+                }
             }
         }
 
@@ -335,14 +341,51 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             // the first piece still carries.
             let base = new_secs[ps[0].2].addr - ps[0].0;
             let off = sym.n_value.saturating_sub(base);
-            let idx = ps
-                .iter()
-                .find(|&&(s, e, _)| off >= s && off < e)
+            let idx = find_piece(ps, off)
                 .or_else(|| ps.last())
                 .map(|&(_, _, i)| i)
                 .unwrap_or(0);
             obj.sym_sect[syi] = InputSectionId::from_usize_unchecked(idx);
         }
         obj.sections = new_secs;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_piece;
+
+    #[test]
+    fn piece_boundaries_are_half_open() {
+        let pieces = [(0, 4, 40), (4, 12, 9), (12, 16, 2)];
+        for (offset, index) in [(0, 40), (3, 40), (4, 9), (11, 9), (12, 2), (15, 2)] {
+            assert_eq!(
+                find_piece(&pieces, offset).map(|piece| piece.2),
+                Some(index)
+            );
+        }
+        assert_eq!(find_piece(&pieces, 16), None);
+        assert_eq!(find_piece(&pieces, u64::MAX), None);
+    }
+
+    #[test]
+    fn missing_ranges_do_not_match_a_neighbor() {
+        let pieces = [(4, 8, 7), (12, 16, 3)];
+        for offset in [0, 3, 8, 10, 11, 16] {
+            assert_eq!(find_piece(&pieces, offset), None);
+        }
+        assert_eq!(find_piece(&pieces, 4), Some(&pieces[0]));
+        assert_eq!(find_piece(&pieces, 15), Some(&pieces[1]));
+    }
+
+    #[test]
+    fn single_and_empty_piece_tables() {
+        assert_eq!(find_piece(&[], 0), None);
+        assert_eq!(find_piece(&[(0, 0, 3)], 0), None);
+        let pieces = [(4, 8, 3)];
+        assert_eq!(find_piece(&pieces, 3), None);
+        assert_eq!(find_piece(&pieces, 4), Some(&pieces[0]));
+        assert_eq!(find_piece(&pieces, 7), Some(&pieces[0]));
+        assert_eq!(find_piece(&pieces, 8), None);
     }
 }

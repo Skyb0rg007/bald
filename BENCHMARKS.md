@@ -267,6 +267,38 @@ first block also spent 2,536 seconds elapsed against 18.6 seconds of timed
 links; the cause of this untimed gap has not been established. No samples
 were discarded. Raw evidence is in `.tmp/macos-perf-20260906/deadstrip/`.
 
+#### Atom range lookup and relocation distribution
+
+The next experimental change uses binary search over the already sorted atom
+ranges when locating a symbol or relocation target. It also distributes each
+section's relocations to their destination atoms in one pass, preserving
+relocation order, instead of scanning every relocation for every atom.
+Single-piece range lookups retain a direct check. This pass runs for dead
+stripping and full ICF.
+
+Balanced phase diagnostics against parent `53fccad5` reduced preparation from
+50.8 to 1.4 ms on the large unwind case and from 276.9 to 136.7 ms on LLVM.
+A two-block, eight-round end-to-end screen then completed in 94 seconds,
+within an external 180-second wall-clock limit. All output bytes matched
+their executed references. The exploratory paired latency estimates were:
+
+| Workload | Change vs parent | Change vs fixed baseline |
+|---|---:|---:|
+| 12,000-function object, dead strip | -70.93% | -82.84% |
+| LLVM application, dead strip | -35.73% | -39.94% |
+| 2,000-object chain, dead strip | +3.30% | -0.07% |
+| 2,000-object chain, ordinary link | +0.96% | +0.81% |
+
+This remains **experimental and not accepted under the 0.5% gate**. There are
+too few blocks to establish simultaneous bounds, and the small-case estimates
+include regressions above the budget. The many-object dead-strip A/A estimate
+was -0.90%, so control variation is also material. Neither the large-case gains
+nor unchanged output bytes establish a small-case performance guarantee.
+
+The source passed all 60 native Mach-O tests, three atom-range boundary tests,
+and clippy. Evidence, including the bounded runner, plans, raw samples, phase
+diagnostics, and test logs, is in `.tmp/macos-perf-20260906/atoms/`.
+
 ## How to read the results
 
 - Bald targets many-input links. Small archive links can be dominated by
