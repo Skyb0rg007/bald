@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod archive;
 mod binary;
+mod compress;
 mod link;
 mod lto;
 mod object;
@@ -19,6 +20,7 @@ pub struct Options {
     pub initial_heap: u32,
     pub no_growable_memory: bool,
     pub strip_debug: bool,
+    pub compress_relocations: bool,
     pub strip_all: bool,
     pub inputs: Vec<(PathBuf, bool)>,
     pub exports: Vec<String>,
@@ -29,9 +31,14 @@ pub struct Options {
     pub import_memory: Option<(String, String)>,
     pub export_memory: Option<String>,
     pub export_table: bool,
+    pub import_table: bool,
+    pub table_base: u32,
     pub growable_table: bool,
     pub entry: Option<String>,
     pub allow_undefined: bool,
+    pub ignore_undefined: bool,
+    pub import_dynamic: bool,
+    pub allowed_undefined: std::collections::HashSet<String>,
     pub gc: bool,
     pub stack_size: u32,
     pub stack_first: bool,
@@ -50,6 +57,7 @@ impl Default for Options {
             initial_heap: 0,
             no_growable_memory: false,
             strip_debug: false,
+            compress_relocations: false,
             strip_all: false,
             inputs: vec![],
             exports: vec![],
@@ -60,9 +68,14 @@ impl Default for Options {
             import_memory: None,
             export_memory: Some("memory".into()),
             export_table: false,
+            import_table: false,
+            table_base: 1,
             growable_table: false,
             entry: Some("_start".into()),
             allow_undefined: false,
+            ignore_undefined: false,
+            import_dynamic: false,
+            allowed_undefined: Default::default(),
             gc: true,
             stack_size: 65536,
             stack_first: false,
@@ -96,8 +109,9 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--initial-heap" => {
                 opts.initial_heap = value()?.parse().context("invalid initial heap")?
             }
+            "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
-            "--table-base" => ensure!(value()? == "1", "only table base 1 is supported"),
+            "--table-base" => opts.table_base = value()?.parse().context("invalid table base")?,
             "--keep-section" => ensure!(
                 value()? == "target_features",
                 "unsupported retained section"
@@ -110,7 +124,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --export-table  --growable-table  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all\nMemory64, shared memory, dynamic linking and relocatable output are unsupported."
+                    "bald --wasm [options] objects...\nwasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nMemory64, shared memory, dynamic linking and relocatable output are unsupported."
                 );
                 return Ok(());
             }
@@ -138,6 +152,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--export-memory" => opts.export_memory = Some(inline.unwrap_or("memory").into()),
             "--no-export-memory" => opts.export_memory = None,
+            "--import-table" => opts.import_table = true,
             "--export-table" => opts.export_table = true,
             "--growable-table" => opts.growable_table = true,
             "--entry" | "-e" => opts.entry = Some(value()?.to_owned()),
@@ -149,7 +164,38 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--no-threads" => opts.threads = Some(1),
             "--no-entry" => opts.entry = None,
             "--export-all" => opts.export_all = true,
-            "--allow-undefined" | "--import-undefined" => opts.allow_undefined = true,
+            "--allow-undefined" => {
+                opts.allow_undefined = true;
+                opts.ignore_undefined = true;
+                opts.import_dynamic = false;
+            }
+            "--import-undefined" => opts.allow_undefined = true,
+            "--unresolved-symbols" => match value()? {
+                "report-all" => {
+                    opts.ignore_undefined = false;
+                    opts.import_dynamic = false;
+                }
+                "ignore-all" => {
+                    opts.ignore_undefined = true;
+                    opts.import_dynamic = false;
+                }
+                "import-dynamic" => {
+                    opts.ignore_undefined = false;
+                    opts.import_dynamic = true;
+                }
+                v => bail!("unsupported unresolved-symbol policy: {v}"),
+            },
+            "--allow-undefined-file" => {
+                let path = value()?;
+                let text =
+                    std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+                opts.allowed_undefined.extend(
+                    text.lines()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                );
+            }
             "--gc-sections" => opts.gc = true,
             "--no-gc-sections" => opts.gc = false,
             "--whole-archive" => whole = true,
@@ -193,9 +239,19 @@ pub fn run(args: &[&str]) -> Result<()> {
             _ => opts.inputs.push((arg.into(), whole)),
         }
     }
+    // Static links reserve slot zero for the null function pointer.
+    opts.table_base = opts.table_base.max(1);
     for (index, n) in libraries {
         opts.inputs[index].0 = library(&n, &search)?;
     }
+    ensure!(
+        !opts.compress_relocations || opts.strip_debug,
+        "--compress-relocations requires --strip-debug or --strip-all"
+    );
+    ensure!(
+        !(opts.import_table && opts.export_table),
+        "--import-table and --export-table may not be used together"
+    );
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
     let bytes = link::link(&opts)?;
     // Validation catches malformed instruction streams as well as linker mistakes.

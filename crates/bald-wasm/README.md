@@ -31,8 +31,13 @@ memory bounds. Stack size must be a multiple of 16, and memory sizes a multiple
 of 64 KiB. Unresolved function imports require `--allow-undefined`, except those
 explicitly named compiler imports, non-`env` imports such as WASI calls, and
 functions provided by JS stub libraries.
-Unresolved strong data remains an error. Other global imports follow the function
-import policy.
+`--import-undefined` imports functions but still rejects unresolved strong data.
+`--allow-undefined` additionally permits unresolved data to become zero.
+`--unresolved-symbols=ignore-all` uses zero addresses and trapping function stubs;
+`--allow-undefined-file=FILE` limits permission to the listed names. With
+`--unresolved-symbols=import-dynamic`, PIC data references become mutable
+`GOT.mem` imports. Absolute data relocations cannot use that mode.
+Other global imports follow the function import policy.
 
 Archive expansion uses bald's existing local worker-pool sizing and archive
 fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
@@ -48,7 +53,8 @@ serial. These flags control linker workers, not WebAssembly application threads.
 - Functions, globals and exception tags; function pointer tables; static linking
   of PIC inputs, including GOT globals; single-thread TLS and atomics in
   unshared memory. Relocations 0–13, 20, 21, 23 and 26 are implemented.
-- Memory imports/exports, exported/growable tables, stack-first layout,
+- Memory imports/exports, imported or exported/growable function tables, configurable
+  table bases, stack-first layout,
   explicit stack/data/heap bounds, linker-defined layout and named-section
   boundary symbols.
 - Explicit/conditional/dynamic exports, forced archive references, Emscripten
@@ -70,9 +76,13 @@ workloads rather than compatibility with every application or SDK version.
 
 Memory64, shared-memory threads and per-thread TLS initialization, dynamic
 linking, relocatable output, multiple/custom tables, GC/reference-type objects,
-and passive input data/element segments remain unsupported. The static ABI's
-ordinary active data segments are supported. LEB relocation slots remain padded;
-relocation compression and identical-code folding are not implemented. Unsupported
+and passive input data/element segments remain unsupported. Static modules can
+import unresolved PIC data, but producing or consuming shared libraries is not
+yet supported. The static ABI's
+ordinary active data segments are supported. `--compress-relocations` removes padding from code relocations using the shared
+LEB encoders. It requires `--strip-debug` or `--strip-all`, preserves fixed-width
+fields and adjusts retained function-offset metadata. Identical-code folding is
+not implemented. Unsupported
 options or input semantics fail explicitly.
 
 ## Shared implementation
@@ -132,3 +142,5 @@ cost is included. These are synthetic instruction counts, not wall-time speed
 claims or evidence of broad workload coverage.
 
 Format reference: [WebAssembly linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).
+
+The parity roadmap and tested gaps are tracked in [PARITY.md](PARITY.md).

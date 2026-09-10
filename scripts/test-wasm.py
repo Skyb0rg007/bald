@@ -65,7 +65,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
     def compare(self, objects, flags, expression, expected, imports='{}'):
         for linker in (BINARY, LLD):
             out = self.link(objects, *flags, linker=linker)
-            self.assertEqual(self.execute(out, expression, imports), expected)
+            self.assertEqual(self.execute(out, expression, imports), expected, linker)
 
     def test_cross_object_calls_data_and_bss(self):
         a = self.obj('a', 'extern int value; extern int twice(int); int zero; int result(void) { zero = twice(value); return zero; }')
@@ -390,6 +390,99 @@ counter:
             return path
         out=self.link([obj('left'),obj('right')], '--export=left_read','--export=right_read','--allow-undefined')
         self.assertEqual(self.execute(out,'[e.left_read(),e.right_read()]','{env:{left:7,right:42}}'),[7,42])
+
+    def test_imported_table_with_custom_base(self):
+        a = self.obj('table', 'int twice(int n) { return n*2; } int (*volatile ptr)(int)=twice; int result(void) { return ptr(21); }')
+        for base in (0,1,17):
+            self.compare([a], ['--export=result','--import-table',f'--table-base={base}'],
+                         'e.result()', 42,
+                         '{env:{__indirect_function_table:new WebAssembly.Table({element:"anyfunc",initial:32})}}')
+            self.compare([a], ['--export=result','--export-table',f'--table-base={base}'],
+                         '[e.result(),e.__indirect_function_table.length]', [42,max(1,base)+1])
+
+    def test_unresolved_symbol_policies(self):
+        a = self.obj('missing', 'extern int absent; extern int missing(void); int *pointer=&absent+3; int address(void) { return (unsigned long)pointer; } int call(void) { return missing(); }')
+        flags=['--export=address','--export=call']
+        self.compare([a], [*flags,'--unresolved-symbols=ignore-all'],
+                     '[e.address(),(()=>{try{e.call();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()]', [0,True])
+        self.compare([a], [*flags,'--allow-undefined'], '[e.address(),e.call()]', [0,42], '{env:{missing:()=>42}}')
+        failed=run(BINARY,'--no-entry',*flags,'--import-undefined',a,'-o',self.dir/'bad.wasm',ok=False)
+        self.assertNotEqual(failed.returncode,0)
+        self.assertIn('undefined symbol: absent',failed.stderr)
+        allowed=self.dir/'allowed.txt'
+        allowed.write_text('missing\nabsent\n')
+        self.compare([a], [*flags,'--allow-undefined-file='+str(allowed)], '[e.address(),e.call()]',[0,42],'{env:{missing:()=>42}}')
+
+    def test_compressed_relocations(self):
+        a = self.obj('calls', 'extern int helper(int); int result(int n) {'+'n=helper(n);'*25+'return n;}', '-g')
+        b = self.obj('helper', 'int helper(int n) { return n+1; }', '-g')
+        flags=['--export=result','--strip-debug']
+        normal=self.link([a,b],*flags).stat().st_size
+        self.compare([a,b], [*flags,'--compress-relocations'], 'e.result(17)', 42)
+        compressed=self.link([a,b],*flags,'--compress-relocations')
+        self.assertLess(compressed.stat().st_size, normal-90)
+        preserved=self.dir/'preserved.wasm'
+        preserved.write_bytes(b'previous')
+        failed=run(BINARY,'--no-entry','--export=result','--compress-relocations',a,b,'-o',preserved,ok=False)
+        self.assertNotEqual(failed.returncode,0)
+        self.assertEqual(preserved.read_bytes(),b'previous')
+
+    def test_compressed_pic_function_addresses(self):
+        a = self.obj('pic', 'int twice(int n) { return n*2; } int (*volatile ptr)(int)=twice; int result(void) { return ptr(21); }','-fPIC')
+        self.compare([a], ['--export=result','--strip-all','--compress-relocations','--table-base=127'], 'e.result()', 42)
+
+    def test_dynamic_data_import_in_static_module(self):
+        a = self.obj('dynamic', 'extern int value, local; extern int twice(int); int result(void) { return twice(value)+local; }', '-fPIC')
+        local = self.obj('local', 'int local=2;')
+        imports='(()=>{const memory=new WebAssembly.Memory({initial:2});new Int32Array(memory.buffer)[16]=21;return {env:{memory,twice:n=>n*2},"GOT.mem":{value:new WebAssembly.Global({value:"i32",mutable:true},64)}}})()'
+        self.compare([a,local], ['--export=result','--unresolved-symbols=import-dynamic','--import-memory'], 'e.result()',44,imports)
+        b = self.obj('absolute', 'extern int value; int *ptr=&value; int result(void) { return *ptr; }')
+        failed=run(BINARY,'--no-entry','--export=result','--unresolved-symbols=import-dynamic',b,'-o',self.dir/'bad.wasm',ok=False)
+        self.assertNotEqual(failed.returncode,0)
+        self.assertIn('compile input with -fPIC',failed.stderr)
+
+    def test_compressed_function_offset_metadata(self):
+        def leb(n):
+            out=bytearray()
+            while n>=128: out.append((n&127)|128); n>>=7
+            return bytes(out)+bytes([n])
+        def blob(b): return leb(len(b))+b
+        def section(k,b): return bytes([k])+blob(b)
+        def read(b,p):
+            value=0; shift=0
+            while True:
+                byte=b[p]; p+=1; value|=(byte&127)<<shift
+                if byte<128:return value,p
+                shift+=7
+        def sections(b):
+            p=8
+            while p<len(b):
+                k=b[p]; size,p=read(b,p+1)
+                yield k,b[p:p+size]
+                p+=size
+        body=bytes([0])+bytes([0x10,0x81,0x80,0x80,0x80,0,0x1a])*25+bytes([0x41,42,0x0b])
+        code=bytes([2])+blob(body)+blob(bytes([0,0x41,0,0x0b]))
+        symbols=bytes([2,0,0,0])+blob(b'result')+bytes([0,0,1])+blob(b'helper')
+        metadata=blob(b'linking')+bytes([2])+section(8,symbols)
+        reloc=bytes([2,25])+b''.join(bytes([0])+leb(5+i*7)+bytes([1]) for i in range(25))
+        # 179 as signed LEB128; points one past the original first function body.
+        anchor=bytes([3,1,8,0,0,0xb3,1])
+        obj=self.dir/'offsets.o'
+        obj.write_bytes(b'\0asm\1\0\0\0'+section(1,bytes([1,0x60,0,1,0x7f]))+
+                        section(3,bytes([2,0,0]))+section(10,code)+section(0,blob(b'anchors')+bytes(4))+
+                        section(0,metadata)+section(0,blob(b'reloc.CODE')+reloc)+section(0,blob(b'reloc.anchors')+anchor))
+        # LLD 18 leaves custom function-offset addends stale under compression.
+        # Validate the fixture with LLD without compression, then bald's remapping.
+        for linker,compress in ((BINARY,True),(LLD,False)):
+            flags=['--export=result','--strip-debug']
+            if compress: flags.append('--compress-relocations')
+            out=self.link([obj],*flags,linker=linker)
+            self.assertEqual(self.execute(out,'e.result()'),42)
+            parsed=list(sections(out.read_bytes()))
+            code=next(b for k,b in parsed if k==10)
+            count,p=read(code,0); size,p=read(code,p)
+            anchors=next(b for k,b in parsed if k==0 and b.startswith(blob(b'anchors')))
+            self.assertEqual(int.from_bytes(anchors[-4:],'little'),p+size,linker)
 
     def test_pic_static_link(self):
         a = self.obj('a', 'extern int value; extern int twice(int); int (*volatile ptr)(int)=twice; int result(void) { return ptr(value); }', '-fPIC')

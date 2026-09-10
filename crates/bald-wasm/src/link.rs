@@ -589,6 +589,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut tag_import_ids = HashMap::new();
     let mut global_imports = Vec::<Import>::new();
     let mut global_import_ids = HashMap::new();
+    let mut dynamic_got = BTreeMap::new();
     let mut synthetic_refs = Vec::new();
     for r in &symbols {
         let o = &objects[r.0];
@@ -636,15 +637,43 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 | "__stack_high"
                 | "__dso_handle",
             ) => {}
-            (1, _) if s.weak() => {
+            (1, _)
+                if s.weak()
+                    || (!opts.import_dynamic
+                        && (opts.ignore_undefined || opts.allowed_undefined.contains(&s.name))) =>
+            {
                 values.insert(*r, 0);
             }
-            (0, _) if s.weak() => {
+            (1, _) if opts.import_dynamic => {
+                let key = ("GOT.mem".to_owned(), s.name.clone());
+                let index = *global_import_ids.entry(key).or_insert_with(|| {
+                    let index = global_imports.len() as u32;
+                    global_imports.push(Import {
+                        module: "GOT.mem".into(),
+                        name: s.name.clone(),
+                        ty: 0x17f,
+                    });
+                    index
+                });
+                dynamic_got.insert(*r, index);
+                values.insert(*r, 0);
+            }
+            (0, _)
+                if s.weak()
+                    || (opts.ignore_undefined
+                        && !opts.allow_undefined
+                        && !opts.allowed_undefined.contains(&s.name)
+                        && !stubs.contains_key(&s.name)
+                        && s.flags & 0x40 == 0
+                        && o.imports[s.index as usize].module == "env") =>
+            {
                 weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
             }
 
             (0, _)
                 if opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(&s.name)
                     || stubs.contains_key(&s.name)
                     || s.flags & 0x40 != 0
                     || o.imports[s.index as usize].module != "env" =>
@@ -668,7 +697,12 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 };
                 values.insert(*r, index);
             }
-            (2, _) if opts.allow_undefined || o.globals[s.index as usize].module != "env" => {
+            (2, _)
+                if opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(&s.name)
+                    || o.globals[s.index as usize].module != "env" =>
+            {
                 let import = &o.globals[s.index as usize];
                 let key = (import.module.clone(), import.name.clone());
                 let index = if let Some(&index) = global_import_ids.get(&key) {
@@ -686,7 +720,12 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 };
                 values.insert(*r, index);
             }
-            (4, _) if opts.allow_undefined || o.tag_imports[s.index as usize].module != "env" => {
+            (4, _)
+                if opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(&s.name)
+                    || o.tag_imports[s.index as usize].module != "env" =>
+            {
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
                 let key = (import.module.clone(), import.name.clone());
@@ -939,12 +978,17 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             }
         }
     }
+    let table_size = opts
+        .table_base
+        .checked_add(table_functions.len().try_into()?)
+        .context("function table size overflow")?;
     let table_ids: HashMap<_, _> = table_functions
         .iter()
         .enumerate()
-        .map(|(i, f)| (*f, i as u32 + 1))
+        .map(|(i, f)| (*f, i as u32 + opts.table_base))
         .collect();
-    let mut got = BTreeMap::new();
+    let mut got = dynamic_got.clone();
+    let mut local_got_count = 0;
     for &(oi, chunk) in &chunks {
         for rel in &chunk.relocs {
             if matches!(rel.kind, 7 | 13) {
@@ -953,8 +997,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     let index = global_imports.len() as u32
                         + synthetic_globals.len() as u32
                         + live_globals.len() as u32
-                        + got.len() as u32;
-                    got.entry(r).or_insert(index);
+                        + local_got_count;
+                    if let std::collections::btree_map::Entry::Vacant(entry) = got.entry(r) {
+                        entry.insert(index);
+                        local_got_count += 1;
+                    }
                 }
             }
         }
@@ -1004,7 +1051,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         prefix.clear();
         uint(&mut prefix, objects[oi].code[ci].bytes.len().try_into()?);
         code_offset += prefix.len() as u32;
-        code_offsets.insert((oi, ci), code_offset);
+        code_offsets.insert(
+            (oi, ci),
+            crate::compress::Location {
+                start: code_offset,
+                removed: vec![],
+            },
+        );
         code_offset = code_offset
             .checked_add(objects[oi].code[ci].bytes.len().try_into()?)
             .context("code section overflow")?;
@@ -1023,7 +1076,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 .context("custom section overflow")?;
         }
     }
-    let patch = |oi: usize, c: &Chunk, debug: bool| -> Result<Vec<u8>> {
+    let patch = |oi: usize,
+                 c: &Chunk,
+                 debug: bool,
+                 code_offsets: &HashMap<(usize, usize), crate::compress::Location>|
+     -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         for r in &c.relocs {
             let mut value = if r.kind == 6 {
@@ -1034,7 +1091,9 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 let sym = &obj.symbols[target.1];
                 sym.index
                     .checked_sub(obj.imports.len() as u32)
-                    .and_then(|ci| code_offsets.get(&(target.0, ci as usize)).copied())
+                    .and_then(|ci| code_offsets.get(&(target.0, ci as usize)))
+                    .map(|location| location.address(r.addend))
+                    .transpose()?
                     .unwrap_or(0)
             } else if r.kind == 9 {
                 *custom_offsets
@@ -1055,6 +1114,12 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             } else {
                 Some(resolve(&objects, &defs, (oi, r.index)))
             };
+            ensure!(
+                debug
+                    || !target.is_some_and(|r| dynamic_got.contains_key(&r))
+                    || matches!(r.kind, 7 | 13),
+                "dynamic data import requires a GOT relocation; compile input with -fPIC"
+            );
             if matches!(r.kind, 7 | 13) && target.is_some_and(|r| got.contains_key(&r)) {
                 value = got[&target.unwrap()];
             }
@@ -1062,10 +1127,15 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 value = if (weak_start..ctors_id).contains(&value) {
                     0
                 } else {
-                    table_ids[&value] - u32::from(r.kind == 12)
+                    table_ids[&value] - if r.kind == 12 { opts.table_base } else { 0 }
                 };
             }
-            if matches!(r.kind, 3..=5 | 8 | 9 | 11 | 21 | 23) {
+            if matches!(r.kind, 3..=5 | 9 | 11 | 21 | 23)
+                && !target.is_some_and(|target| {
+                    let symbol = &objects[target.0].symbols[target.1];
+                    symbol.kind == 1 && symbol.undefined()
+                })
+            {
                 let n = i64::from(value) + i64::from(r.addend);
                 ensure!(
                     (0..=i64::from(u32::MAX)).contains(&n),
@@ -1073,10 +1143,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 );
                 value = n as u32;
             }
-            if r.kind == 21 {
+            if r.kind == 21 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
                 value = value.wrapping_sub(tls_base);
             }
-            if r.kind == 23 {
+            if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
                 let di = objects[oi]
                     .data
                     .iter()
@@ -1098,6 +1168,34 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
         Ok(bytes)
     };
+    let mut compressed_bodies = Vec::new();
+    if opts.compress_relocations {
+        let mut offset = Vec::new();
+        uint(&mut offset, function_count);
+        let mut position = offset.len() as u32;
+        let mut locations = HashMap::new();
+        for &(oi, ci) in &functions {
+            let chunk = &objects[oi].code[ci];
+            ensure!(
+                !chunk.relocs.iter().any(|r| r.kind == 8),
+                "function-offset relocation in compressed code is unsupported"
+            );
+            let patched = patch(oi, chunk, false, &code_offsets)?;
+            let (bytes, mut location) = crate::compress::body(&patched, &chunk.relocs)?;
+            offset.clear();
+            uint(&mut offset, bytes.len().try_into()?);
+            position = position
+                .checked_add(offset.len().try_into()?)
+                .context("code section overflow")?;
+            location.start = position;
+            locations.insert((oi, ci), location);
+            position = position
+                .checked_add(bytes.len().try_into()?)
+                .context("code section overflow")?;
+            compressed_bodies.push(bytes);
+        }
+        code_offsets = locations;
+    }
     let mut output = b"\0asm\x01\0\0\0".to_vec();
     let mut p = vec![];
     uint(&mut p, types.values.len() as u32);
@@ -1108,6 +1206,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     if !imports.is_empty()
         || !global_imports.is_empty()
         || !tag_imports.is_empty()
+        || opts.import_table
         || opts.import_memory.is_some()
     {
         p.clear();
@@ -1116,7 +1215,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             imports.len() as u32
                 + global_imports.len() as u32
                 + tag_imports.len() as u32
-                + u32::from(opts.import_memory.is_some()),
+                + u32::from(opts.import_memory.is_some())
+                + u32::from(opts.import_table),
         );
         for (i, ty) in &imports {
             name(&mut p, &i.module);
@@ -1136,6 +1236,12 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             p.push(3);
             p.push(import.ty as u8);
             p.push((import.ty >> 8) as u8);
+        }
+        if opts.import_table {
+            name(&mut p, "env");
+            name(&mut p, "__indirect_function_table");
+            p.extend([1, 0x70, 0]);
+            uint(&mut p, table_size);
         }
         if let Some((module, field)) = &opts.import_memory {
             name(&mut p, module);
@@ -1169,14 +1275,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let need_table = opts.export_table
         || !table_functions.is_empty()
         || symbols.iter().any(|r| objects[r.0].symbols[r.1].kind == 5);
-    if need_table {
+    if need_table && !opts.import_table {
         p.clear();
         uint(&mut p, 1);
         p.push(0x70);
         p.push(u8::from(!opts.growable_table));
-        uint(&mut p, table_functions.len() as u32 + 1);
+        uint(&mut p, table_size);
         if !opts.growable_table {
-            uint(&mut p, table_functions.len() as u32 + 1);
+            uint(&mut p, table_size);
         }
         section(&mut output, 4, &p);
     }
@@ -1211,7 +1317,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         let (mutable, value) = match name.as_str() {
             "__stack_pointer" => (true, stack_top),
             "__memory_base" => (mutable, 0),
-            "__table_base" => (mutable, 1),
+            "__table_base" => (mutable, opts.table_base),
             "__tls_base" => (mutable, tls_base),
             _ => unreachable!(),
         };
@@ -1221,7 +1327,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     }
     for &(oi, gi) in &live_globals {
         let chunk = &objects[oi].defined_globals[gi];
-        let patched = patch(oi, chunk, false)?;
+        let patched = patch(oi, chunk, false, &code_offsets)?;
         let mut init = Vec::new();
         let mut last = 0;
         for reference in &objects[oi].global_refs[gi] {
@@ -1236,7 +1342,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         init.extend_from_slice(&patched[last..]);
         globals.push((objects[oi].global_types[gi], init));
     }
-    let mut got_rows: Vec<_> = got.iter().collect();
+    let mut got_rows: Vec<_> = got
+        .iter()
+        .filter(|(r, _)| !dynamic_got.contains_key(r))
+        .collect();
     got_rows.sort_unstable_by_key(|(_, index)| **index);
     for (&r, _) in got_rows {
         let mut value = values[&r];
@@ -1293,7 +1402,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         p.clear();
         uint(&mut p, 1);
         uint(&mut p, 0);
-        constant(&mut p, 1);
+        constant(&mut p, opts.table_base);
         uint(&mut p, table_functions.len() as u32);
         for f in table_functions {
             uint(&mut p, f);
@@ -1302,8 +1411,15 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     }
     p.clear();
     uint(&mut p, function_count);
-    for &(i, ci) in &functions {
-        blob(&mut p, &patch(i, &objects[i].code[ci], false)?);
+    for (index, &(i, ci)) in functions.iter().enumerate() {
+        if opts.compress_relocations {
+            blob(&mut p, &compressed_bodies[index]);
+        } else {
+            blob(
+                &mut p,
+                &patch(i, &objects[i].code[ci], false, &code_offsets)?,
+            );
+        }
     }
     for _ in &weak_functions {
         blob(&mut p, &[0, 0, 0x0b]);
@@ -1328,7 +1444,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         for &(i, di) in &data {
             uint(&mut p, 0);
             constant(&mut p, data_addrs[&(i, di)]);
-            blob(&mut p, &patch(i, &objects[i].data[di], false)?);
+            blob(
+                &mut p,
+                &patch(i, &objects[i].data[di], false, &code_offsets)?,
+            );
         }
         for &(address, size) in commons.values() {
             uint(&mut p, 0);
@@ -1352,7 +1471,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 custom_output
                     .entry(custom.name.clone())
                     .or_default()
-                    .extend(patch(oi, &custom.chunk, true)?);
+                    .extend(patch(oi, &custom.chunk, true, &code_offsets)?);
             }
         }
     }

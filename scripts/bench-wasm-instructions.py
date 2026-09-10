@@ -26,16 +26,19 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--compress-relocations', action='store_true')
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
     bald = Path(args.bald).resolve()
+    flags = ['--compress-relocations'] if args.compress_relocations else []
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
         'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
+        'compress_relocations': args.compress_relocations,
         'kernel': platform.release(),
         'cpu': next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
         'clang': run(['clang','--version']).stdout.splitlines()[0],
@@ -62,7 +65,7 @@ def main():
             results = {name: {'instructions': [], 'counter_running_percent': [], 'output_bytes': 0} for name in ['bald', 'lld']}
             for name, tool in [('bald',bald), ('lld',args.lld)]:
                 out = work / f'{name}.wasm'
-                cmd = [tool, '--no-entry','--export=f0','--gc-sections','--strip-all', '@'+str(response), '-o', out]
+                cmd = [tool, '--no-entry','--export=f0','--gc-sections','--strip-all', *flags, '@'+str(response), '-o', out]
                 run(cmd)
                 js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(e.f0(0)!==Number(process.argv[2])) process.exit(1);"
                 run(['node','-e',js,out,n])
@@ -75,7 +78,7 @@ def main():
                     out = work / f'{name}.wasm'
                     out.unlink(missing_ok=True)
                     counters = work / f'{name}.perf.csv'
-                    cmd = [tool,'--no-entry','--export=f0','--gc-sections','--strip-all','@'+str(response),'-o',out]
+                    cmd = [tool,'--no-entry','--export=f0','--gc-sections','--strip-all',*flags,'@'+str(response),'-o',out]
                     run(['perf','stat','--no-big-num','-x',',','-o',counters,'-e','instructions:u','--',*cmd])
                     rows = list(csv.reader(counters.read_text().splitlines()))
                     event = next(r for r in rows if len(r)>4 and r[2]=='instructions:u')
