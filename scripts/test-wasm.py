@@ -1644,6 +1644,100 @@ counter:
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
                 self.assertTrue(any((self.dir/'cache').iterdir()))
 
+    def test_advanced_lto_internalization_and_empty_modules(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():self.skipTest('requires LLVM resolution worker')
+        for mode in ['full','thin']:
+            ir=self.obj('internalize_ir','int needed(int x){return x*2;} int ir_result(void){return needed(20)+2;} int unused_unique(void){return 99;}','-flto='+mode)
+            native=self.obj('internalize_native','extern int needed(int),ir_result(void); int result(void){return needed(20)+ir_result()-40;}')
+            out=self.link([ir,native],'--export=result','--save-temps','--lto-worker='+str(worker))
+            self.assertEqual(self.execute(out,'e.result()'),42)
+            optimized=list(self.dir.glob('*.opt.bc'))
+            self.assertTrue(optimized)
+            for path in optimized:
+                text=run('llvm-dis',path,'-o','-').stdout
+                self.assertNotRegex(text,r'define[^\n]*@unused_unique')
+            attributes=self.obj('attributes_ir', 'static int x; __attribute__((constructor)) static void init(void){x=42;} __attribute__((export_name("answer"))) int answer_impl(void){return x;}', '-flto='+mode)
+            out=self.link([attributes],'--export=__wasm_call_ctors','--lto-worker='+str(worker))
+            self.assertEqual(self.execute(out,'(e.__wasm_call_ctors(),e.answer())'),42)
+            for wide in [False,True]:
+                dead=self.obj('empty_ir','int unused(void){return 42;}','-flto='+mode,*(['--target=wasm64'] if wide else []))
+                out=self.link([dead],'--lto-worker='+str(worker),*(['-mwasm64'] if wide else []))
+                self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+                self.assertEqual(self.execute(out,'WebAssembly.Module.exports(m).filter(x=>x.kind==="function").length'),0)
+
+    def test_advanced_lto_shared_memory64_and_partial(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():self.skipTest('requires LLVM resolution worker')
+        for mode in ['full','thin']:
+            for wide in [False,True]:
+                flags=['-flto='+mode,'-fPIC',*(['--target=wasm64'] if wide else [])]
+                a=self.obj('worker_pic_a','extern int twice(int); int value=21; int *p=&value; int result(void){return twice(*p);}',*flags)
+                b=self.obj('worker_pic_b','int twice(int x){return x*2;}',*flags)
+                for partial in [False,True]:
+                    for linker in [BINARY,LLD]:
+                        controls=['--lto-CGO3','--lto-partitions=2','--thinlto-jobs=2',
+                            *(['-mwasm64'] if wide else []),*(['--lto-worker='+str(worker)] if linker==BINARY else [])]
+                        inputs=[self.partial([a,b],*controls,linker=linker)] if partial else [a,b]
+                        out=self.link(inputs,'--shared','-Bsymbolic','--export-all',*controls,linker=linker)
+                        self.assertEqual(self.shared_execute(out,'a.result()',memory64=wide),42)
+
+    @unittest.skipUnless(os.name == 'posix', 'executable discovery fixture uses POSIX scripts')
+    def test_advanced_lto_worker_discovery_and_install_failure(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():self.skipTest('requires LLVM resolution worker')
+        identity=run(worker,'--version').stdout
+        major=identity.split('LLVM ')[1].split('.')[0]
+        isolated=self.dir/'isolated';isolated.mkdir()
+        executable=isolated/'bald-wasm'
+        os.link(BINARY,executable)
+        wrong=isolated/'bald-lto-worker'
+        wrong.write_text('#!/bin/sh\nprintf "bald-lto-worker protocol 1 LLVM 99.0.0\\n"\n')
+        wrong.chmod(0o755)
+        matching=self.dir/'matching';matching.mkdir()
+        installed=matching/('bald-lto-worker-'+major)
+        os.link(worker,installed)
+        obj=self.obj('worker_discovery','int result(void){return 42;}','-flto=thin')
+        out=self.dir/'discovery.wasm'
+        env=dict(os.environ,PATH=str(matching)+os.pathsep+os.environ['PATH'])
+        env.pop('BALD_LTO_WORKER',None)
+        command=[str(executable),'--no-entry','--export=result','--lto-CGO2',str(obj),'-o',str(out)]
+        result=subprocess.run(command,env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(self.execute(out,'e.result()'),42)
+        previous=out.read_bytes()
+        result=subprocess.run([*command,'--lto-worker='+str(wrong)],env=env,capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('does not match libLTO',result.stderr)
+        self.assertEqual(out.read_bytes(),previous)
+        script=Path(__file__).resolve().with_name('build-lto-worker.py')
+        previous=installed.stat().st_ino
+        failed=run(sys.executable,script,'--cxx','/bin/false','--output',installed,ok=False)
+        self.assertNotEqual(failed.returncode,0)
+        self.assertEqual(installed.stat().st_ino,previous)
+        self.assertEqual(run(installed,'--version').stdout,identity)
+
+    def test_advanced_lto_mixed_definition_order(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():self.skipTest('requires LLVM resolution worker')
+        for mode in ['full','thin']:
+            for native_weak,ir_weak in [(False,False),(True,True),(True,False),(False,True)]:
+                native=self.obj('order_native',('__attribute__((weak)) ' if native_weak else '')+'int value(void){return 21;}')
+                ir=self.obj('order_ir',('__attribute__((weak)) ' if ir_weak else '')+'int value(void){return 42;}','-flto='+mode)
+                caller=self.obj('order_caller','extern int value(void); int result(void){return value();}','-flto='+mode)
+                for inputs in [[native,ir,caller],[ir,native,caller]]:
+                    for flag in ['--allow-multiple-definition','--noinhibit-exec']:
+                        if native_weak != ir_weak:
+                            expected=42 if native_weak else 21
+                        else:
+                            last = flag=='--noinhibit-exec' and not native_weak
+                            expected=42 if inputs[-2 if last else 0]==ir else 21
+                        if 'LLD 18.' not in run(LLD,'--version').stdout:
+                            reference=self.execute(self.link(inputs,'--export=result',flag,linker=LLD),'e.result()')
+                            self.assertEqual(reference,expected)
+                        actual=self.execute(self.link(inputs,'--export=result',flag,'--lto-worker='+str(worker)),'e.result()')
+                        self.assertEqual(actual,expected,(mode,native_weak,ir_weak,inputs,flag))
+
     def test_lto_duplicate_resolution_controls(self):
         if not Path(BINARY).with_name('bald-lto-worker').is_file():self.skipTest('requires LLVM resolution worker')
         for mode in ['full','thin']:

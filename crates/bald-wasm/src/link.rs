@@ -37,6 +37,7 @@ fn definitions(
     active: &[bool],
     opts: &Options,
     warnings: &mut Vec<String>,
+    lto: &crate::lto::Lto,
 ) -> Result<(
     HashMap<String, Ref>,
     BTreeMap<String, crate::variants::Resolution>,
@@ -66,6 +67,16 @@ fn definitions(
             if let Some(&(pi, ps)) = defs.get(&s.name) {
                 let prev = &objects[pi].symbols[ps];
                 ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
+                if lto.winning_bitcode.contains(&s.name) {
+                    let new_lto = lto.generated.contains(&oi);
+                    let old_lto = lto.generated.contains(&pi);
+                    if new_lto != old_lto {
+                        if new_lto {
+                            defs.insert(s.name.clone(), (oi, si));
+                        }
+                        continue;
+                    }
+                }
                 let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
                 if duplicate && !opts.allow_multiple_definition {
                     let message = format!(
@@ -302,7 +313,9 @@ fn link_impl<'a>(
     let environment = bald_env::workers();
     ensure!(!environment.invalid(), "invalid RAYON_NUM_THREADS");
     let mut archive_pool = None;
+    let mut input_names = Vec::new();
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
+        input_names.push(path.to_string_lossy());
         let bytes = bald_input_load::mmap_input(context, path)?;
         if bytes.starts_with(b"#STUB") {
             for line in std::str::from_utf8(bytes)?
@@ -365,6 +378,7 @@ fn link_impl<'a>(
                 bald_input_archive::parse_archive(context, archive_name, bytes, thin)
             })?;
             for member in members {
+                input_names.push(std::borrow::Cow::Borrowed(member.name));
                 if member.name.ends_with(".rmeta)") || member.name.ends_with(".rmeta") {
                     continue;
                 }
@@ -422,7 +436,7 @@ fn link_impl<'a>(
     let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(&mut objects, &active);
         let mut duplicate_warnings = Vec::new();
-        let (defs, variants) = definitions(&objects, &active, opts, &mut duplicate_warnings)?;
+        let (defs, variants) = definitions(&objects, &active, opts, &mut duplicate_warnings, &lto)?;
         let mut needed: HashSet<String> = roots.iter().chain(&opts.undefined).cloned().collect();
         for (_, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
             needed.extend(
@@ -486,22 +500,81 @@ fn link_impl<'a>(
                     member.bytes,
                 )?);
                 active.push(true);
+                if !lto.generated.is_empty()
+                    && objects
+                        .last()
+                        .unwrap()
+                        .symbols
+                        .iter()
+                        .any(|s| !s.local() && lto.has_symbol(&s.name))
+                {
+                    lto.dirty = true;
+                }
             }
         } else if lto.dirty {
             for index in lto.generated.drain(..) {
                 active[index] = false;
             }
-            let native = defs
+            // Recompute after retiring generated objects: the previous merged
+            // symbol table can hide a native definition behind an LTO winner.
+            let (native_defs, _) = definitions(&objects, &active, opts, &mut Vec::new(), &lto)?;
+            let mut input_order = HashMap::new();
+            for (order, name) in input_names.iter().enumerate() {
+                input_order.entry(name.to_string()).or_insert(order);
+            }
+            let native = native_defs
                 .iter()
                 .filter(|(_, (oi, _))| active[*oi])
-                .map(|(name, &(oi, si))| (name.clone(), objects[oi].symbols[si].weak()))
+                .map(|(name, &(oi, si))| {
+                    let symbol = &objects[oi].symbols[si];
+                    (
+                        name.clone(),
+                        crate::lto::NativeDefinition {
+                            rank: if symbol.weak() {
+                                0
+                            } else if symbol.common() {
+                                1
+                            } else {
+                                2
+                            },
+                            order: input_order[&objects[oi].name],
+                        },
+                    )
+                })
                 .collect();
             let skipped = lazy
                 .iter()
                 .filter(|m| !m.selected && bald_llvm_lto::is_bitcode(m.bytes))
                 .map(|m| m.name.to_owned())
                 .collect::<Vec<_>>();
-            let generated = lto.compile(opts, &native, &skipped, diagnostics)?;
+            let visible = roots
+                .iter()
+                .chain(&opts.undefined)
+                .chain(&opts.export_if_defined)
+                .cloned()
+                .chain(
+                    objects
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| active[*i])
+                        .flat_map(|(_, o)| {
+                            o.symbols
+                                .iter()
+                                .filter(|s| !s.local())
+                                .map(|s| s.name.clone())
+                        }),
+                )
+                .collect();
+            let generated = lto.compile(
+                opts,
+                crate::lto::Resolution {
+                    native: &native,
+                    input_order: &input_order,
+                    visible: &visible,
+                },
+                &skipped,
+                diagnostics,
+            )?;
             if opts.lto_worker.index_only {
                 return Ok(Vec::new());
             }

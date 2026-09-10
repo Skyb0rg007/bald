@@ -26,6 +26,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
+    parser.add_argument('--lto', choices=['full','thin'], help='compile bitcode and measure LTO, including worker descendants')
+    parser.add_argument('--lto-worker', type=Path, help='force the bald LLVM resolution worker for LTO')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
     parser.add_argument('--dependency', action='store_true', help='link against a shared-library dependency')
     parser.add_argument('--shared-library', action='store_true')
@@ -40,6 +42,8 @@ def main():
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    if args.lto_worker and not args.lto:
+        parser.error('--lto-worker requires --lto')
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
     if args.symbolic and not args.shared_library:
@@ -61,6 +65,7 @@ def main():
     if args.symbolic:
         base_flags.extend(['-Bsymbolic', '--no-export-dynamic'])
     bald = Path(args.bald).resolve()
+    bald_flags = ['--lto-worker='+str(args.lto_worker.resolve())] if args.lto_worker else []
     flags = ['--compress-relocations'] if args.compress_relocations else []
     flags.extend('--rpath='+path for path in args.rpath)
     if args.shared_memory:
@@ -69,13 +74,21 @@ def main():
         flags.append('-mwasm64')
         if args.shared_memory:
             flags.append('--max-memory=16777216')
+    if args.lto:
+        flags.extend(['--lto-O2','--lto-CGO2','--thinlto-jobs=2','--lto-partitions=1'])
     node_flags = ['--experimental-wasm-memory64'] if args.memory64 and '--experimental-wasm-memory64' in run(['node','--v8-options']).stdout else []
     compile_flags = ['-matomics', '-mbulk-memory'] if args.shared_memory else []
+    if args.lto:
+        compile_flags.append('-flto='+args.lto)
     if pic:
         compile_flags.extend(['-fPIC', '-fvisibility=default' if args.symbolic else '-fvisibility=hidden'])
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
-        'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
+        'scope': 'process and descendants; bald includes output validation; fresh output; warm input cache; no persistent ThinLTO cache',
+        'lto': args.lto,
+        'bald_extra_flags': bald_flags,
+        'lto_worker_sha256': hashlib.sha256(args.lto_worker.read_bytes()).hexdigest() if args.lto_worker else None,
+        'lto_worker_version': run([args.lto_worker,'--version']).stdout.strip() if args.lto_worker else None,
         'build': 'bald-wasm standalone release profile (ThinLTO); comparison LLD identified below',
         'memory64': args.memory64,
         'relocatable': args.relocatable,
@@ -128,7 +141,7 @@ def main():
             results = {name: {'instructions': [], 'counter_running_percent': [], 'output_bytes': 0} for name in ['bald', 'lld']}
             for name, tool in [('bald',bald), ('lld',args.lld)]:
                 out = work / f'{name}.wasm'
-                cmd = [tool, *base_flags, *flags, '@'+str(response), '-o', out]
+                cmd = [tool, *base_flags, *flags, *(bald_flags if name=='bald' else []), '@'+str(response), '-o', out]
                 run(cmd)
                 executable = out
                 if args.relocatable:
@@ -159,7 +172,7 @@ def main():
                     out = work / f'{name}.wasm'
                     out.unlink(missing_ok=True)
                     counters = work / f'{name}.perf.csv'
-                    cmd = [tool,*base_flags,*flags,'@'+str(response),'-o',out]
+                    cmd = [tool,*base_flags,*flags,*(bald_flags if name=='bald' else []),'@'+str(response),'-o',out]
                     run(['perf','stat','--no-big-num','-x',',','-o',counters,'-e','instructions:u','--',*cmd])
                     rows = list(csv.reader(counters.read_text().splitlines()))
                     event = next(r for r in rows if len(r)>4 and r[2]=='instructions:u')

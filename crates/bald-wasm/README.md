@@ -260,11 +260,19 @@ selection, symbol resolution and final linking remain in bald.
 
 ```sh
 python3 scripts/build-lto-worker.py --llvm-config llvm-config \
-  --output target/release/bald-lto-worker
+  --install-dir target/release
 ```
 
-Place the worker beside bald, on PATH, set `BALD_LTO_WORKER`, or pass
-`--lto-worker=PATH`. This enables `--lto-CGO0..3`, `--lto-partitions=N`,
+The installer publishes `bald-lto-worker-<LLVM major>` only after compilation and
+version validation succeed; failed builds preserve the installed worker. Its
+compiler defaults to `clang++` from the selected LLVM SDK.
+
+Automatic discovery checks beside libLTO, its sibling `bin` directory, beside
+bald, and on PATH. It recognizes versioned and unversioned worker names and
+continues past incompatible installations. Set `BALD_LTO_WORKER` or pass
+`--lto-worker=PATH` to select a worker explicitly; these overrides require a
+matching LLVM major and worker protocol and also enable the worker for ordinary LTO.
+The worker enables `--lto-CGO0..3`, `--lto-partitions=N`,
 `--save-temps`, `--thinlto-cache-policy`, `--lto-debug-pass-manager`, and distributed
 ThinLTO's `--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
 `--thinlto-index-only[=FILE]`, prefix replacement and object-suffix replacement.
@@ -276,6 +284,9 @@ Wrapping uses per-symbol `LinkerRedefined` resolutions when the worker is availa
 so other IR optimization can run normally. Without the worker, wrapping still
 works through libLTO's code-generation-only path, with reduced interprocedural
 optimization. Ordinary full/ThinLTO continues to use the shared libLTO implementation.
+Mixed native/bitcode definitions follow strength and original input order,
+including duplicate-definition policies. The worker internalizes unused IR while
+preserving native references, exports, wrapping and partial-link symbols.
 The worker build and distributed backend round trip are tested with LLVM 18;
 newer option behavior is compared with the pinned LLVM 22 linker.
 

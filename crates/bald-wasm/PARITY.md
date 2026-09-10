@@ -82,7 +82,13 @@ bald retains input selection and final linking. Without the worker, wrapped LTO
 uses a functional but less optimized libLTO fallback. This dependency is explicit;
 accepting a flag without executing its behavior is not used to claim parity.
 
-The integration suite contains 140 tests per entry point. Differential tests use
+Advanced-worker coverage also includes mixed native/IR definition ordering,
+unused-IR internalization, constructors and named exports, empty modules, and
+full/ThinLTO shared and partial output in both memory widths. Worker discovery
+skips incompatible automatic candidates; explicit overrides remain strict, and
+failed installations preserve the existing worker.
+
+The integration suite contains 144 tests per entry point. Differential tests use
 LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit
 unreadable retained relocations for compressed memory64 output; that combination
 is checked against bald's reader/runtime result and the reference's runtime result.
@@ -94,3 +100,6 @@ compiler release or loader has been tested. Existing application and pthread/TLS
 acceptance suites remain the regression boundary. The earlier instruction-count
 baseline is in [the output-layout report](../../scripts/results/wasm-2026-09-10/output-layout.md);
 current measurements are in [the closure report](../../scripts/results/wasm-2026-09-10/parity-closure.md).
+
+Worker-inclusive full/ThinLTO instruction measurements and the advanced-LTO
+validation record are in [the advanced LTO report](../../scripts/results/wasm-2026-09-10/advanced-lto.md).
