@@ -74,6 +74,36 @@ undefined rather than becoming runtime imports simply because they passed
 through a partial link. Both object metadata and the emitted Wasm instruction
 stream are validated before atomic publication.
 
+## Shared-library output
+
+`--shared` emits position-independent wasm32/wasm64 side modules. Compile native
+inputs with `-fPIC`. The loader supplies memory, a function table, stack pointer,
+and memory/table bases. `dylink.0` is the first section and describes allocation
+sizes, alignment and weak imports. The loader resolves GOT entries and calls
+`__wasm_apply_data_relocs` before `__wasm_call_ctors` or application exports.
+Data exports contain offsets; the loader adds the allocated memory base.
+
+```sh
+clang --target=wasm32-unknown-unknown -fPIC -fvisibility=default -c library.c -o library.o
+target/release/bald-wasm --shared library.o -o library.wasm
+```
+
+Default-visible data/function addresses can be resolved through the loader's GOT;
+local and hidden addresses use module bases. Stored pointers and local GOT values
+are recomputed by the fixup function, so applying fixups again does not add the
+base twice. Full/ThinLTO and partial-link inputs reuse the existing pipeline with
+PIC code generation. Legacy memory64/table32 and newer table64 ABIs are supported.
+
+Shared-library inputs, dependency records, dynamic main executables (`--pie`),
+dynamic TLS and shared-memory side modules remain unsupported. Final memory and
+stack layout options are rejected. Emscripten loader acceptance tests deliberately
+use its SDK linker for the host executable and bald for side modules:
+
+```sh
+python3 scripts/test-wasm-dylink.py --sdk /path/to/emsdk --linker target/release/bald-wasm
+python3 scripts/test-wasm-dylink.py --partial --sdk /path/to/emsdk --linker target/release/bald-wasm
+```
+
 ## Static WebAssembly feature set
 
 - Strong, weak, local, common and absolute symbols; common size/alignment
@@ -111,10 +141,9 @@ modes. The same workloads also pass through a partial link using the scripts’
 
 ## Separate parity work
 
-Dynamic linking, multiple/custom tables, GC/reference-type objects,
-and passive input data/element segments remain unsupported. Static modules can
-import unresolved PIC data, but producing or consuming shared libraries is not
-yet supported. Ordinary active object data segments are supported and become
+Shared-library inputs, dynamic main executables, multiple/custom tables,
+GC/reference-type objects and passive input data/element segments remain
+unsupported. Shared output is supported as described above. Ordinary active object data segments are supported and become
 passive output segments when linking shared memory. `--compress-relocations` removes padding from code relocations using the shared
 LEB encoders. It requires `--strip-debug` or `--strip-all`, preserves fixed-width
 fields and adjusts retained function-offset metadata. Identical-code folding is

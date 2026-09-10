@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--shared-library', action='store_true')
     parser.add_argument('--relocatable', action='store_true')
     parser.add_argument('--memory64', action='store_true')
     parser.add_argument('--shared-memory', action='store_true')
@@ -36,9 +37,13 @@ def main():
     args = parser.parse_args()
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
+    if args.shared_library and (args.relocatable or args.shared_memory):
+        parser.error('shared libraries cannot combine with partial/shared-memory output')
     if args.relocatable and (args.shared_memory or args.compress_relocations):
         parser.error('partial links do not use final shared-memory/compression modes')
     base_flags = ['-r', '--strip-debug'] if args.relocatable else ['--no-entry', '--export=f0', '--gc-sections', '--strip-all']
+    if args.shared_library:
+        base_flags = ['--shared', '--export=f0', '--export=__wasm_call_ctors', '--strip-all']
     bald = Path(args.bald).resolve()
     flags = ['--compress-relocations'] if args.compress_relocations else []
     if args.shared_memory:
@@ -49,12 +54,15 @@ def main():
             flags.append('--max-memory=16777216')
     node_flags = ['--experimental-wasm-memory64'] if args.memory64 and '--experimental-wasm-memory64' in run(['node','--v8-options']).stdout else []
     compile_flags = ['-matomics', '-mbulk-memory'] if args.shared_memory else []
+    if args.shared_library:
+        compile_flags.extend(['-fPIC', '-fvisibility=hidden'])
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
         'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
         'memory64': args.memory64,
         'relocatable': args.relocatable,
+        'shared_library': args.shared_library,
         'link_flags': [*base_flags, *flags],
         'shared_memory': args.shared_memory,
         'compress_relocations': args.compress_relocations,
@@ -76,7 +84,7 @@ def main():
                 source.write_text(
                     (f'extern int f{i+1}(int); int f{i}(int x) {{ return f{i+1}(x)+1; }}' if i+1 < n else f'int f{i}(int x) {{ return x+1; }}')
                     + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
-                if args.shared_memory:
+                if args.shared_memory or args.shared_library:
                     source.write_text(f'volatile int value{i} = 1;\n' + source.read_text().replace('return x+1;', f'return x+value{i};').replace('(x)+1;', f'(x)+value{i};'))
                 if args.memory64:
                     source.write_text(re.sub(r'\bint\b', 'long', source.read_text()))
@@ -95,6 +103,15 @@ def main():
                     executable = work / f'{name}.linked.wasm'
                     run([args.lld, '--no-entry', '--export=f0', '--gc-sections', '--strip-all', *flags, out, '-o', executable])
                 js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(Number(e.f0(process.argv[3]==='64'?0n:0))!==Number(process.argv[2])) process.exit(1);"
+                if args.shared_library:
+                    js = """const fs=require('fs'); const wide=process.argv[3]==='64',ptr=n=>wide?BigInt(n):n;
+                    const memory=new WebAssembly.Memory({initial:16,...(wide?{address:'i64'}:{})});
+                    const table=new WebAssembly.Table({initial:2048,element:'anyfunc'});
+                    const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1])),{env:{
+                    memory,__indirect_function_table:table,__memory_base:ptr(4096),__table_base:ptr(1),__table_base32:1,
+                    __stack_pointer:new WebAssembly.Global({value:wide?'i64':'i32',mutable:true},ptr(65536))}}).exports;
+                    e.__wasm_apply_data_relocs();e.__wasm_call_ctors();
+                    if(Number(e.f0(ptr(0)))!==Number(process.argv[2]))process.exit(1);"""
                 run(['node',*node_flags,'-e',js,executable,n,'64' if args.memory64 else '32'])
                 results[name]['output_bytes'] = out.stat().st_size
             for sample in range(args.samples):

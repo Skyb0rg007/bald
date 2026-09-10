@@ -9,13 +9,13 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | Static wasm32 | C/C++, Rust, WASI and Emscripten runtime cases pass | Broader application compatibility and diagnostics |
 | Tables | Table32/table64 import/export, table base, growable function tables | Multiple and arbitrary tables, full element-segment remapping |
 | Undefined symbols | Report, ignore/trap, explicit import and allow-list policies | Warning-mode parity and signature-mismatch stubs |
-| Runtime symbol imports | PIC data via mutable GOT.mem imports; absolute references rejected | Full dynamic relocation and loader metadata |
+| Runtime symbol imports | PIC data/function GOT imports, shared-library data fixups and weak-symbol metadata | Additional dynamic symbol policies and loader coverage |
 | Output compression | Code LEB padding removal, body lengths and custom function offsets remapped | Additional output-size optimizations |
 | LTO | Shared full/ThinLTO, cache and backend options | Additional wasm-ld tuning flags and SDK-version coverage |
 | Memory64 | 64-bit layout/relocations, memory/global ABI, LTO, shared TLS, table64 and real Emscripten programs | Broader application, compiler and engine coverage |
 | Shared memory | Passive output segments, atomic once-only startup, concurrent worker tests | Broader pthread application and SDK coverage; segment merging and BSS output-size optimization |
 | TLS | Static and per-thread TLS, allocation metadata, retained templates and __wasm_init_tls | Dynamic-library TLS relocations and broader runtime coverage |
-| Shared libraries | Not implemented | dylink.0, imported bases, dynamic relocations, dependencies and runtime loading |
+| Shared libraries | wasm32/wasm64 shared output, dylink.0 allocation/weak-import metadata, imported bases, GOT preemption, runtime data fixups and real dlopen tests | Shared-library inputs/dependencies, dynamic main executables, dynamic TLS, runtime paths and broader loaders |
 | Relocatable output | Symbolic relocations, COMDAT/constructor/TLS metadata, native/LTO/archive input, mixed bald/LLD link chains and real toolchains | Partial-link GC, additional object forms and broader application coverage |
 | Modern reference types | Basic function/reference value types | GC/typed-reference types and related index spaces |
 | Metadata | DWARF, function names, producers and custom sections | Complete name subsections and advanced debug relocation coverage |
@@ -36,6 +36,7 @@ exception and pthread cases also run with memory64/table64. The toolchain cases
 run directly and through an intermediate relocatable object. These are acceptance workloads,
 not proof that every project or compiler version is supported.
 
-The next dependency-heavy milestone is dynamic-library support, including loader
-metadata and runtime relocation tests. Remaining object-model and partial-link
-gaps retain their own round-trip acceptance tests.
+Shared output is tested with Emscripten dlopen/dlsym in wasm32 and memory64/table64,
+including through a partial link. The host executable and loader use the SDK
+linker. Shared-library inputs and dynamic main executables are the next major
+gaps, along with dynamic TLS and remaining object-model/partial-link work.

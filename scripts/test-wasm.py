@@ -71,6 +71,140 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
             out = self.link(objects, *flags, linker=linker)
             self.assertEqual(self.execute(out, expression, imports), expected, linker)
 
+    def shared_execute(self, path, expression, overrides='{}', memory64=False):
+        saved = self.dir/'side-module.wasm'
+        saved.write_bytes(path.read_bytes()); path=saved
+        helper = self.obj('host_callback', 'int callback(int x) { return x*2; }')
+        host = self.link([helper], '--export=callback', linker=LLD)
+        js = '''const fs = require('fs');
+const host = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
+const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const wide=MEMORY64, ptr=n=>wide?BigInt(n):n, type=wide?'i64':'i32';
+const memory = new WebAssembly.Memory({initial:4,...(wide?{address:'i64'}:{})});
+const table = new WebAssembly.Table({initial:128, element:'anyfunc'});
+table.set(1,host.callback);
+new DataView(memory.buffer).setInt32(1024,10,true);
+function load(base,tableBase) {
+ const imports = {env:{memory,__indirect_function_table:table,callback:host.callback,
+   __memory_base:ptr(base),__table_base:ptr(tableBase),__table_base32:tableBase,__stack_pointer:new WebAssembly.Global({value:type,mutable:true},ptr(250000))},
+   'GOT.mem':{},'GOT.func':{}};
+ for(const i of WebAssembly.Module.imports(module)) {
+  if(i.module==='env' && i.kind==='function' && !(i.name in imports.env)) imports.env[i.name]=()=>0;
+  if(i.module.startsWith('GOT.')) imports[i.module][i.name]=new WebAssembly.Global({value:type,mutable:true},ptr(0));
+ }
+ const e = new WebAssembly.Instance(module,imports).exports;
+ const overrides = OVERRIDES;
+ for(const [name,g] of Object.entries(imports['GOT.mem']))
+   g.value = ptr(overrides[name] ?? (name==='external'?1024:(e[name]?base+Number(e[name].value):0)));
+ let next=100;
+ for(const [name,g] of Object.entries(imports['GOT.func'])) {
+  if(name==='callback') g.value=ptr(1);
+  else if(!e[name]) g.value=ptr(0);
+  else { table.set(next,e[name]); g.value=ptr(next++); }
+ }
+ e.__wasm_apply_data_relocs(); e.__wasm_call_ctors();
+ return e;
+}
+const a=load(4096,16),b=load(8192,32);
+console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64',str(memory64).lower())
+        return json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if memory64 else []), '-e', js, path, host).stdout)
+
+    def test_shared_library_runtime_relocations(self):
+        obj = self.obj('sharedlib', '''
+            extern int external; extern int callback(int);
+            int value=20; static volatile int local=21;
+            int *p=&value; int *q=&external; int (*f)(int)=callback;
+            static int twice(int x) { return x*2; }
+            int (*own)(int)=twice;
+            __attribute__((constructor)) static void init(void) { value++; }
+            extern void __wasm_apply_data_relocs(void);
+            int result(void) { __wasm_apply_data_relocs(); return *p+local+*q+f(1)+own(1); }
+            void set(int n) { value=n; }
+        ''', '-fPIC', '-fvisibility=default')
+        for linker in [BINARY,LLD]:
+            for inputs in [[obj], [self.partial([obj])]]:
+                for flags in [[],['--strip-all','--compress-relocations'],['--no-export-dynamic']]:
+                    out=self.link(inputs,'--shared','--export=__wasm_call_ctors','--export=result','--export=set','--export=__wasm_apply_data_relocs',*flags,linker=linker)
+                    self.assertEqual(self.shared_execute(out,
+                        '[a.result(),b.result(),(a.set(7),a.result()),b.result(),(a.__wasm_apply_data_relocs(),a.result())]'),
+                        [56,56,42,56,42])
+
+    def test_shared_library_symbol_preemption(self):
+        obj=self.obj('preempt', 'int value=42; int *p=&value; int result(void){return value+*p;}', '-fPIC','-fvisibility=default')
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
+            self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}'),[20,20])
+
+    def test_shared_allocation_metadata_and_addends(self):
+        obj=self.obj('aligned_side', 'int values[3] __attribute__((aligned(128)))={1,2,42}; int *p=&values[2]; int result(void){return *p;}',
+            '-fPIC','-fvisibility=default')
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
+            raw=out.read_bytes();pos=8
+            def leb():
+                nonlocal pos
+                value=0;shift=0
+                while True:
+                    byte=raw[pos];pos+=1;value|=(byte&127)<<shift;shift+=7
+                    if byte<128:return value
+            self.assertEqual(raw[pos],0);pos+=1;section_size=leb();end=pos+section_size
+            size=leb();self.assertEqual(raw[pos:pos+size],b'dylink.0');pos+=size
+            self.assertEqual(raw[pos],1);pos+=1;size=leb();info_end=pos+size
+            memory_size=leb();alignment=leb();table_size=leb();table_alignment=leb()
+            self.assertEqual(pos,info_end);self.assertLessEqual(pos,end)
+            self.assertEqual(alignment,7);self.assertGreaterEqual(memory_size,16)
+            self.assertEqual(table_alignment,0)
+            self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+
+    def test_shared_library_lto(self):
+        for mode in ['-flto','-flto=thin']:
+            obj=self.obj('lto_side','int value=42; int *p=&value; int result(void){return *p;}',
+                '-fPIC','-fvisibility=default',mode)
+            for inputs in [[obj],[self.partial([obj])]]:
+                out=self.link(inputs,'--shared','--export=__wasm_call_ctors','--export=result')
+                self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+
+    def test_shared_weak_imports_and_metadata(self):
+        obj=self.obj('weak_side', '__attribute__((weak)) extern int missing_data; __attribute__((weak)) extern int missing_function(void); int result(void){return !&missing_data && !missing_function ? 42 : 0;}',
+            '-fPIC','-fvisibility=default')
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
+            self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+            js="const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));console.log(JSON.stringify([...new Uint8Array(WebAssembly.Module.customSections(m,'dylink.0')[0])]));"
+            raw=bytes(json.loads(run(NODE,'-e',js,self.dir/'side-module.wasm').stdout))
+            def leb(pos):
+                value=0;shift=0
+                while True:
+                    byte=raw[pos];pos+=1;value|=(byte&127)<<shift;shift+=7
+                    if byte<128:return value,pos
+            def string(pos):
+                size,pos=leb(pos);return raw[pos:pos+size].decode(),pos+size
+            flags={};pos=0
+            while pos<len(raw):
+                kind=raw[pos];size,start=leb(pos+1);end=start+size;pos=end
+                if kind!=4:continue
+                count,start=leb(start)
+                for _ in range(count):
+                    module,start=string(start);field,start=string(start);value,start=leb(start)
+                    flags[(module,field)]=value
+            self.assertEqual(flags[('env','missing_data')]&0x11,0x11)
+            self.assertEqual(flags[('env','missing_function')]&0x11,0x11)
+
+    def test_shared_library_memory64(self):
+        obj=self.obj('wide_side', 'extern int external; static int value=32; int *p=&value; int result(void){return *p+external;}',
+            '--target=wasm64','-fPIC','-fvisibility=default')
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'-mwasm64','--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
+            self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',memory64=True),[42,42])
+
+    def test_shared_rejects_non_pic_and_preserves_output(self):
+        obj=self.obj('nonpic','int value=42; int result(void){return value;}')
+        out=self.dir/'shared.wasm';out.write_bytes(b'previous')
+        result=run(BINARY,'--shared','--export=__wasm_call_ctors','--export=result',obj,'-o',out,ok=False)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('-fPIC',result.stderr)
+        self.assertEqual(out.read_bytes(),b'previous')
+
     def test_shared_memory_initializes_once(self):
         obj = self.obj('shared', '''
             volatile int initialized = 42, zero;
@@ -914,7 +1048,7 @@ counter:
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--shared', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
+        for flag in ('--pie', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
             p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)

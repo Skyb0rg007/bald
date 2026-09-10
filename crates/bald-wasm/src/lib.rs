@@ -9,6 +9,7 @@ mod metadata;
 mod object;
 mod partial;
 mod runtime;
+mod shared;
 mod types;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 pub struct Options {
     pub output: PathBuf,
     pub relocatable: bool,
+    pub shared: bool,
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
@@ -58,6 +60,7 @@ impl Default for Options {
         Self {
             output: "a.out.wasm".into(),
             relocatable: false,
+            shared: false,
             lto_library: None,
             lto_cache: None,
             llvm_args: vec![],
@@ -123,6 +126,11 @@ pub fn run(args: &[&str]) -> Result<()> {
                 opts.entry = None;
                 opts.gc = false;
             }
+            "--shared" | "-shared" => {
+                opts.shared = true;
+                opts.export_dynamic = true;
+            }
+            "--experimental-pic" => {}
             "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
@@ -139,7 +147,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 static linker\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nDynamic linking is unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nDynamic main executables and shared-library inputs are unsupported."
                 );
                 return Ok(());
             }
@@ -260,7 +268,33 @@ pub fn run(args: &[&str]) -> Result<()> {
         }
     }
     // Static links reserve slot zero for the null function pointer.
-    opts.table_base = opts.table_base.max(1);
+    if opts.shared {
+        ensure!(
+            !opts.relocatable
+                && !opts.shared_memory
+                && !opts.stack_first
+                && opts.global_base.is_none()
+                && opts.initial_memory.is_none()
+                && opts.max_memory.is_none()
+                && opts.initial_heap == 0
+                && opts.stack_size == 65536
+                && !opts.export_table
+                && !opts.no_growable_memory
+                && !opts.growable_table
+                && opts.table_base == 1,
+            "shared output does not support partial links, shared-memory TLS or final memory layout options"
+        );
+        opts.entry = None;
+        opts.import_dynamic = true;
+        opts.import_table = true;
+        opts.import_memory = Some(("env".into(), "memory".into()));
+        opts.export_memory = None;
+        opts.table_base = 0;
+        opts.global_base = Some(0);
+        opts.stack_size = 0;
+    } else {
+        opts.table_base = opts.table_base.max(1);
+    }
     for (index, n) in libraries {
         opts.inputs[index].0 = library(&n, &search)?;
     }

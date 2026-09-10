@@ -411,8 +411,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
-    let mut want_ctors = false;
+    let mut want_ctors = opts.shared;
     for name in roots {
+        if opts.shared && name == "__wasm_apply_data_relocs" && !defs.contains_key(&name) {
+            continue;
+        }
         if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(&name)
         {
             runtime_exports.insert(name);
@@ -470,7 +473,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 continue;
             }
             let r = resolve(&objects, &defs, (i, si));
-            if !s.undefined()
+            if !(opts.shared && i == synthetic_object && s.name != "__dso_handle")
+                && !s.undefined()
                 && !s.local()
                 && (s.flags & 0x20 != 0
                     || opts.export_all
@@ -654,6 +658,27 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut global_import_ids = HashMap::new();
     let mut dynamic_got = BTreeMap::new();
     let mut synthetic_refs = Vec::new();
+    if opts.shared {
+        for (name, mutable) in [
+            ("__memory_base", false),
+            ("__table_base", false),
+            ("__stack_pointer", true),
+        ] {
+            global_import_ids.insert(("env".into(), name.into()), global_imports.len() as u32);
+            global_imports.push(Import {
+                module: "env".into(),
+                name: name.into(),
+                ty: u32::from(pointer_type) | (u32::from(mutable) << 8),
+            });
+        }
+    }
+    if opts.shared && memory64 && !table64 {
+        global_imports.push(Import {
+            module: "env".into(),
+            name: "__table_base32".into(),
+            ty: 0x7f,
+        });
+    }
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -662,6 +687,20 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
         match (s.kind, s.name.as_str()) {
             (0, "__wasm_call_ctors") => want_ctors = true,
+            (0, "__wasm_apply_data_relocs") if opts.shared => {
+                ensure!(
+                    function_type(&objects, *r)? == [0x60, 0, 0],
+                    "invalid __wasm_apply_data_relocs signature"
+                );
+            }
+            (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.shared => {
+                let index = global_import_ids[&("env".into(), name.into())];
+                ensure!(
+                    o.globals[s.index as usize].ty == global_imports[index as usize].ty,
+                    "invalid shared global type for {name}"
+                );
+                values.insert(*r, u64::from(index));
+            }
             (0, "__wasm_init_tls") if opts.shared_memory => {
                 ensure!(
                     function_type(&objects, *r)? == [0x60, 1, pointer_type, 0],
@@ -722,7 +761,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 | "__dso_handle",
             ) => {}
             (1, _)
-                if s.weak()
+                if (s.weak() && !opts.shared)
                     || (!opts.import_dynamic
                         && (opts.ignore_undefined || opts.allowed_undefined.contains(&s.name))) =>
             {
@@ -743,7 +782,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 values.insert(*r, 0);
             }
             (0, _)
-                if s.weak()
+                if (s.weak() && !opts.shared)
                     || (opts.ignore_undefined
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(&s.name)
@@ -763,7 +802,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     || o.imports[s.index as usize].module != "env" =>
             {
                 ensure!(
-                    !s.weak(),
+                    !s.weak() || opts.shared,
                     "undefined weak function {} is unsupported",
                     s.name
                 );
@@ -831,6 +870,64 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             _ => bail!("undefined symbol: {} (in {})", s.name, o.name),
         }
     }
+    if opts.shared {
+        for &(oi, ci) in &live_code {
+            ensure!(
+                !objects[oi].code[ci]
+                    .relocs
+                    .iter()
+                    .any(|r| matches!(r.kind, 1..=5 | 14..=16 | 18 | 19)),
+                "shared output requires position-independent code; compile with -fPIC"
+            );
+        }
+        ensure!(
+            !symbols
+                .iter()
+                .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0),
+            "dynamic TLS is not yet supported"
+        );
+        let mut imported_addresses = BTreeSet::new();
+        for (oi, chunk) in live_code
+            .iter()
+            .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
+            .chain(
+                live_data
+                    .iter()
+                    .map(|&(oi, di)| (oi, &objects[oi].data[di])),
+            )
+        {
+            ensure!(!chunk.tls, "dynamic TLS is not yet supported");
+            for rel in &chunk.relocs {
+                if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
+                    continue;
+                }
+                let r = resolve(&objects, &defs, (oi, rel.index));
+                let s = &objects[r.0].symbols[r.1];
+                if matches!(s.kind, 0 | 1)
+                    && !s.absolute()
+                    && (s.undefined() || (!s.local() && s.flags & 4 == 0))
+                    && !dynamic_got.contains_key(&r)
+                {
+                    imported_addresses.insert(r);
+                }
+            }
+        }
+        for r in imported_addresses {
+            let s = &objects[r.0].symbols[r.1];
+            if !s.undefined() {
+                // Even --no-export-dynamic must expose definitions needed by GOT lookup.
+                add_export(&mut exports, s.name.clone(), r)?;
+            }
+            let index = global_imports.len() as u32;
+            global_imports.push(Import {
+                module: if s.kind == 0 { "GOT.func" } else { "GOT.mem" }.into(),
+                name: s.name.clone(),
+                ty: 0x100 | u32::from(pointer_type),
+            });
+            dynamic_got.insert(r, index);
+        }
+    }
+
     if opts.shared_memory {
         for (name, mutable) in [
             ("__tls_base", true),
@@ -951,9 +1048,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .checked_add(opts.initial_heap)
         .context("linear memory overflow")?;
     let pages = memory_bytes.div_ceil(65536);
-    let initial = opts.initial_memory.map(|n| n / 65536).unwrap_or(pages);
+    let initial = opts
+        .initial_memory
+        .map(|n| n / 65536)
+        .unwrap_or(if opts.shared { 0 } else { pages });
     ensure!(
-        opts.initial_memory.is_none_or(|n| n.is_multiple_of(65536)) && initial >= pages,
+        opts.initial_memory.is_none_or(|n| n.is_multiple_of(65536))
+            && (opts.shared || initial >= pages),
         "initial memory must be page-aligned and cover data and stack"
     );
     ensure!(
@@ -1017,6 +1118,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         } else if s.undefined() {
             match (s.kind, s.name.as_str()) {
                 (0, "__wasm_call_ctors") => Some(u64::from(ctors_id)),
+                (0, "__wasm_apply_data_relocs") if opts.shared => Some(u64::from(ctors_id + 1)),
                 (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
                 (1, "__heap_base") => Some(heap_base),
                 (1, "__data_end") => Some(data_end),
@@ -1174,7 +1276,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
     }
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
-    let function_count = functions.len() as u32
+    let function_count = u32::from(opts.shared)
+        + functions.len() as u32
         + 2 * u32::from(opts.shared_memory)
         + weak_functions.len() as u32
         + u32::from(emit_ctors)
@@ -1219,6 +1322,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
      -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         for r in &c.relocs {
+            if opts.shared && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
+                ensure!(
+                    objects[oi].data.iter().any(|d| std::ptr::eq(d, c)),
+                    "absolute dynamic relocation outside data; compile with -fPIC"
+                );
+                bytes[r.offset..r.offset + r.width()].fill(0);
+                continue;
+            }
             let mut value = if r.kind == 6 {
                 u64::from(type_maps[oi][r.index])
             } else if matches!(r.kind, 8 | 22) {
@@ -1255,7 +1366,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             ensure!(
                 debug
                     || !target.is_some_and(|r| dynamic_got.contains_key(&r))
-                    || matches!(r.kind, 7 | 13),
+                    || matches!(r.kind, 0 | 7 | 13 | 20),
                 "dynamic data import requires a GOT relocation; compile input with -fPIC"
             );
             if matches!(r.kind, 7 | 13) && target.is_some_and(|r| got.contains_key(&r)) {
@@ -1336,6 +1447,62 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     }
     let mut output = b"\0asm\x01\0\0\0".to_vec();
     let mut p = vec![];
+    if opts.shared {
+        let alignment = data
+            .iter()
+            .map(|&(oi, di)| objects[oi].data[di].align)
+            .chain(
+                objects
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| active[*i])
+                    .flat_map(|(_, object)| object.symbols.iter())
+                    .filter_map(|s| s.common().then_some(s.alignment)),
+            )
+            .max()
+            .unwrap_or(0);
+        let mut info = vec![];
+        uint(
+            &mut info,
+            data_end
+                .try_into()
+                .context("dynamic memory exceeds dylink.0 size limit")?,
+        );
+        uint(&mut info, alignment);
+        uint(&mut info, table_size.try_into()?);
+        uint(&mut info, 0);
+        name(&mut p, "dylink.0");
+        p.push(1);
+        blob(&mut p, &info);
+        let mut weak = BTreeSet::new();
+        for r in &symbols {
+            let sym = &objects[r.0].symbols[r.1];
+            if !sym.weak() || !sym.undefined() {
+                continue;
+            }
+            if sym.kind == 0 {
+                let import = &objects[r.0].imports[sym.index as usize];
+                weak.insert((import.module.clone(), import.name.clone()));
+            }
+            if sym.kind == 1 {
+                // The loader resolves GOT entries by symbol name in env.
+                weak.insert(("env".into(), sym.name.clone()));
+            }
+        }
+        if !weak.is_empty() {
+            info.clear();
+            uint(&mut info, weak.len() as u32);
+            for (module, field) in weak {
+                name(&mut info, &module);
+                name(&mut info, &field);
+                uint(&mut info, 0x11);
+            }
+            p.push(4);
+            blob(&mut p, &info);
+        }
+        section(&mut output, 0, &p);
+        p.clear();
+    }
     uint(&mut p, types.values.len() as u32);
     for ty in types.values {
         p.extend(ty);
@@ -1417,7 +1584,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     for (ty, _) in &wrappers {
         uint(&mut p, *ty);
     }
-    if opts.shared_memory {
+    if opts.shared_memory || opts.shared {
         uint(&mut p, void_type);
     }
     section(&mut output, 3, &p);
@@ -1524,7 +1691,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
         let mut init = Vec::new();
         pointer(&mut init, value, memory64);
-        globals.push((u32::from(pointer_type), init));
+        globals.push((
+            u32::from(pointer_type) | (u32::from(opts.shared) << 8),
+            init,
+        ));
     }
     for (name, r) in exports {
         let s = &objects[r.0].symbols[r.1];
@@ -1546,6 +1716,9 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             4 => export_rows.push((name, 4, value.try_into()?)),
             _ => bail!("unsupported export {name}"),
         }
+    }
+    if opts.shared {
+        export_rows.push(("__wasm_apply_data_relocs".into(), 0, init_memory_id));
     }
     if want_ctors && !export_rows.iter().any(|(n, _, _)| n == "__wasm_call_ctors") {
         export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
@@ -1585,7 +1758,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         p.clear();
         uint(&mut p, 1);
         uint(&mut p, 0);
-        pointer(&mut p, opts.table_base, table64);
+        if opts.shared {
+            p.push(0x23);
+            uint(&mut p, if memory64 && !table64 { 3 } else { 1 });
+            p.push(0x0b);
+        } else {
+            pointer(&mut p, opts.table_base, table64);
+        }
         uint(&mut p, table_functions.len() as u32);
         for f in table_functions {
             uint(&mut p, f.try_into()?);
@@ -1668,8 +1847,60 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             ),
         );
     }
+    if opts.shared {
+        let target_address = |r: Ref, addend: i64| {
+            let symbol = &objects[r.0].symbols[r.1];
+            let (global, value) = if let Some(&global) = dynamic_got.get(&r) {
+                (Some(global), 0)
+            } else if symbol.kind == 0 {
+                (Some(1), table_ids[&values[&r]])
+            } else {
+                ((!symbol.absolute()).then_some(0), values[&r])
+            };
+            crate::shared::Address {
+                global,
+                offset: value.wrapping_add(addend as u64) & address_limit,
+            }
+        };
+        let initializers: Vec<_> = got
+            .iter()
+            .filter(|(r, _)| !dynamic_got.contains_key(r))
+            .map(|(&r, &index)| (index, target_address(r, 0)))
+            .collect();
+        let mut stores = vec![];
+        for &(oi, di) in &data {
+            for rel in &objects[oi].data[di].relocs {
+                if matches!(rel.kind, 2 | 5 | 16 | 19) {
+                    ensure!(
+                        rel.width() == if memory64 { 8 } else { 4 },
+                        "dynamic data relocation width does not match memory width"
+                    );
+                    stores.push((
+                        data_addrs[&(oi, di)] + rel.offset as u64,
+                        target_address(resolve(&objects, &defs, (oi, rel.index)), rel.addend),
+                    ));
+                }
+            }
+        }
+        blob(
+            &mut p,
+            &crate::shared::apply_relocations(&initializers, &stores, memory64),
+        );
+    }
     section(&mut output, 10, &p);
-    if !data.is_empty() || !commons.is_empty() {
+    if opts.shared && data_end != 0 {
+        let mut merged = vec![0; usize::try_from(data_end)?];
+        for &(oi, di) in &data {
+            let bytes = patch(oi, &objects[oi].data[di], false, &code_offsets)?;
+            let start = data_addrs[&(oi, di)] as usize;
+            merged[start..start + bytes.len()].copy_from_slice(&bytes);
+        }
+        p.clear();
+        uint(&mut p, 1);
+        p.extend([0, 0x23, 0, 0x0b]);
+        blob(&mut p, &merged);
+        section(&mut output, 11, &p);
+    } else if !opts.shared && (!data.is_empty() || !commons.is_empty()) {
         p.clear();
         uint(&mut p, data.len() as u32 + commons.len() as u32);
         for &(i, di) in &data {
