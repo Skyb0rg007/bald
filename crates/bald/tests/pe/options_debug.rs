@@ -1,5 +1,7 @@
 //! Windows PE/COFF option and debug-information tests.
 
+mod lto;
+
 use bald_test_support::pe::*;
 use std::{path::Path, process::Command};
 

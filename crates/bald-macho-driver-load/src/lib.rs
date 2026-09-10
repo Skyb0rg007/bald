@@ -571,7 +571,7 @@ fn load_resolved_input<'link>(
         data
     };
 
-    if bald_macho_lto::is_bitcode(data) {
+    if bald_llvm_lto::is_bitcode(data) {
         return Ok(LoadedInput::Bitcode(data));
     }
     if macho_input::is_tbd(data) {
@@ -615,7 +615,7 @@ fn load_archive<'link>(
     let members = archive::parse_archive(input_context, name, data, thin)?;
     let (bitcode, macho): (Vec<_>, Vec<_>) = members
         .into_iter()
-        .partition(|member| bald_macho_lto::is_bitcode(member.data));
+        .partition(|member| bald_llvm_lto::is_bitcode(member.data));
     let bitcode: Vec<(String, &'link [u8])> = bitcode
         .into_iter()
         .map(|member| (member.name.to_string(), member.data))
@@ -769,7 +769,7 @@ fn run_lto<'link>(
                 "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
             )
         })?;
-    let lto = bald_macho_lto::Session::open(&library)?;
+    let lto = bald_llvm_lto::Session::open(&library)?;
 
     select_bitcode_archive_members(state, request, &lto)?;
     if state.bitcode.is_empty() {
@@ -795,7 +795,7 @@ fn run_lto<'link>(
 fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
-    lto: &bald_macho_lto::Session,
+    lto: &bald_llvm_lto::Session,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
         return Ok(());
@@ -818,7 +818,7 @@ fn select_bitcode_archive_members(
     for module in &state.bitcode {
         let mut capacity_exceeded = false;
         lto.visit_module_symbols(module, |kind, name| {
-            if kind == bald_macho_lto::ModuleSymbolKind::Undefined {
+            if kind == bald_llvm_lto::ModuleSymbolKind::Undefined {
                 if let Some(name) = names.try_intern(name) {
                     wanted.insert(name);
                 } else {
@@ -878,7 +878,7 @@ struct LtoModuleSymbols {
 
 fn intern_lto_module_symbols(
     names: &mut NameTable,
-    lto: &bald_macho_lto::Session,
+    lto: &bald_llvm_lto::Session,
     module: &[u8],
 ) -> Result<LtoModuleSymbols> {
     let mut symbols = LtoModuleSymbols::default();
@@ -889,8 +889,8 @@ fn intern_lto_module_symbols(
             return;
         };
         match kind {
-            bald_macho_lto::ModuleSymbolKind::Defined => symbols.defined.push(name),
-            bald_macho_lto::ModuleSymbolKind::Undefined => symbols.undefined.push(name),
+            bald_llvm_lto::ModuleSymbolKind::Defined => symbols.defined.push(name),
+            bald_llvm_lto::ModuleSymbolKind::Undefined => symbols.undefined.push(name),
         }
     })?;
     if capacity_exceeded {
@@ -909,7 +909,7 @@ fn intern_lto_name(names: &mut NameTable, name: &[u8]) -> Result<NameId> {
 fn lto_preserve_set(
     state: &LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
-    lto: &bald_macho_lto::Session,
+    lto: &bald_llvm_lto::Session,
 ) -> Result<LtoPreserveSet> {
     let mut names = NameTable::default();
     let mut preserve = Vec::new();
@@ -935,7 +935,7 @@ fn lto_preserve_set(
         for module in &state.bitcode {
             let mut capacity_exceeded = false;
             lto.visit_module_symbols(module, |kind, name| {
-                if kind == bald_macho_lto::ModuleSymbolKind::Defined {
+                if kind == bald_llvm_lto::ModuleSymbolKind::Defined {
                     if let Some(name) = names.try_intern(name) {
                         preserve.push(name);
                     } else {

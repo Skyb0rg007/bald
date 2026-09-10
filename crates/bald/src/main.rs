@@ -292,7 +292,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     // here and then repeated both probes inside `link`.
     // /MACHINE is an explicit PE target. Its library inputs can require
     // /LIBPATH lookup before any concrete object is available to inspect.
-    let detection = if parsed.pe.machine.is_some() {
+    let detection = if parsed.pe.machine.is_some() || parsed.pe.lto_library.is_some() {
         Detection::Recognized(InputFormat::Coff)
     } else {
         detect_input_format(&parsed.common.inputs, &parsed.pe.definitions)
@@ -434,13 +434,19 @@ fn run() -> std::result::Result<(), CliFailure> {
         let (mut strict, mut rename) = (args_hash, rename_args_hash);
         let hash_byte =
             |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
-        // PE resolution depends on the working directory and LIB as well
-        // as the expanded command. Keep the cache namespace format-specific.
+        // PE resolution also depends on the working directory, LIB and
+        // libLTO's PATH search. Keep the cache namespace format-specific.
         for value in [
             Some(std::ffi::OsString::from("PE-relink-v1")),
             std::env::current_dir().ok().map(|p| p.into_os_string()),
             (!parsed.pe.ignore_env)
                 .then(|| std::env::var_os("LIB"))
+                .flatten(),
+            parsed
+                .pe
+                .lto_library
+                .is_none()
+                .then(|| std::env::var_os("PATH"))
                 .flatten(),
         ] {
             if let Some(value) = value {

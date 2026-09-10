@@ -877,10 +877,10 @@ dependencies = [
  "bald-input-archive",
  "bald-input-load",
  "bald-input-storage",
+ "bald-llvm-lto",
  "bald-macho",
  "bald-macho-fat",
  "bald-macho-input",
- "bald-macho-lto",
  "tempfile",
 ]
 
@@ -1668,6 +1668,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-lto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "bald-lto"
 version = "0.1.0"
 dependencies = [
@@ -1807,11 +1816,11 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
+ "bald-llvm-lto",
  "bald-macho",
  "bald-macho-core",
  "bald-macho-fat",
  "bald-macho-input",
- "bald-macho-lto",
  "bald-macho-names",
  "bald-performance-policy",
  "rayon",
@@ -2025,14 +2034,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-ragged-table",
-]
-
-[[package]]
-name = "bald-macho-lto"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
 ]
 
 [[package]]
@@ -2684,6 +2685,7 @@ dependencies = [
  "bald-input-format",
  "bald-input-load",
  "bald-input-storage",
+ "bald-llvm-lto",
  "bald-name-table",
  "bald-output-io",
  "bald-pe-definition",

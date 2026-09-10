@@ -13,7 +13,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-fat = { path = "../bald-macho-fat" }
-bald-macho-lto = { path = "../bald-macho-lto" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
 
 [dev-dependencies]
 bald-args = { path = "../bald-args" }

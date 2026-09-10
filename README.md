@@ -120,6 +120,16 @@ or `llvm-cvtres` and `llvm-mt` elsewhere. These tools run inside each full link.
 `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`, and embedded
 `/NATVIS` are supported; both LLVM and native DIA read the injected sources.
 
+Clang LLVM bitcode links on x64 and ARM64, including lazy regular/thin archives,
+mixed native objects, exports, compiler-requested libraries, and CodeView debug
+information. PE and Mach-O share the LLVM C LTO implementation. PE searches for
+the compiler's libLTO beside tools on `PATH`; `--lto-library PATH` selects it
+explicitly. For bitcode-only inputs, select PE with `/MACHINE:x64` or
+`/MACHINE:arm64` (an explicit `--lto-library` also selects PE). This uses full
+LTO, including for `-flto=thin` inputs, and retains externally visible definitions
+for native references and subsequent library discovery. Bitcode edits recompile;
+unchanged links can reuse the output. MSVC `/GL` objects are not LLVM bitcode.
+
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
 deterministic PDB with per-object modules, merged embedded CodeView types in
 TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated

@@ -62,7 +62,7 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
         HeaderEvidence::Recognized(InputFormat::Coff)
     } else if data.starts_with(&bald_elf::ELF_MAGIC) {
         HeaderEvidence::Recognized(InputFormat::Elf)
-    } else if bald_macho_lto::is_bitcode(data) {
+    } else if bald_llvm_lto::is_bitcode(data) {
         // Raw LLVM bitcode is format-neutral. The command normally carries a
         // backend-specific plugin/LTO option, but the host OS is not evidence
         // of the module's target.

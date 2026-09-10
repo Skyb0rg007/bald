@@ -6,6 +6,7 @@ use std::path::PathBuf;
 /// driver a stable, narrow input and prevents unrelated ELF and Mach-O option
 /// work from leaking into its API.
 pub struct PeArgs {
+    pub lto_library: Option<PathBuf>,
     pub machine: Option<u16>,
     pub timestamp: u32,
     pub debug: bool,
@@ -54,6 +55,7 @@ pub struct PeArgs {
 impl Default for PeArgs {
     fn default() -> Self {
         Self {
+            lto_library: None,
             machine: None,
             timestamp: 0,
             debug: false,

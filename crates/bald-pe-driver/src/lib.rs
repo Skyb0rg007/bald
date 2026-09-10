@@ -1,6 +1,7 @@
 //! PE/COFF linker-driver orchestration.
 
 mod directives;
+mod lto;
 mod relink;
 mod resources;
 pub use relink::try_relink;
@@ -132,6 +133,7 @@ struct ExtractionCache<'a> {
     indexed_inputs: usize,
     prefetched_archives: rustc_hash::FxHashSet<usize>,
     object_slots: Vec<usize>,
+    bitcode_slots: Vec<usize>,
     definers: Vec<Option<(usize, u64)>>,
     archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
     summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
@@ -228,7 +230,7 @@ fn extract_coff_inputs<'a>(
     entry: &str,
     explicit_exports: &[String],
     cache: &mut ExtractionCache<'a>,
-    mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
+    lto: &mut lto::Lto<'_, 'a>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
     let ExtractionCache {
@@ -236,6 +238,7 @@ fn extract_coff_inputs<'a>(
         indexed_inputs,
         prefetched_archives,
         object_slots,
+        bitcode_slots,
         definers: ar_index,
         archives,
         summaries: cached_summaries,
@@ -281,6 +284,9 @@ fn extract_coff_inputs<'a>(
             );
         } else if coff::is_coff(d) {
             object_slots.push(i);
+        } else if bald_llvm_lto::is_bitcode(d) {
+            object_slots.push(i);
+            bitcode_slots.push(i);
         } else {
             anyhow::bail!(
                 "{} is neither a supported COFF object nor an archive",
@@ -301,6 +307,13 @@ fn extract_coff_inputs<'a>(
     }
     missing_definers.clear();
 
+    // libLTO's global context is serial; keep native COFF parsing parallel.
+    for &i in bitcode_slots.iter() {
+        if let std::collections::hash_map::Entry::Vacant(slot) = cached_objects.entry((i, u64::MAX))
+        {
+            slot.insert(lto.parse(paths[i].display().to_string(), datas[i])?);
+        }
+    }
     // Indexed parallel collection preserves command-line order, which keeps
     // first-definition and section-layout semantics deterministic.
     let mut objects: Vec<ParsedCoff> = par_collect_ok(object_slots.par_iter().map(|&i| {
@@ -459,13 +472,10 @@ fn extract_coff_inputs<'a>(
                         let object = if let Some(object) = cached_objects.get(&loc) {
                             object.clone()
                         } else {
-                            let object = Arc::new(
-                                coff::CoffObject::parse(
-                                    format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
-                                    bytes,
-                                )
-                                .map_err(bald_error::Error::into_anyhow)?,
-                            );
+                            let object = lto.parse(
+                                format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
+                                bytes,
+                            )?;
                             cached_objects.insert(loc, object.clone());
                             object
                         };
@@ -496,7 +506,7 @@ fn extract_coff_inputs<'a>(
                             .parent()
                             .unwrap_or_else(|| std::path::Path::new("."))
                             .join(name);
-                        let bytes = load_thin(&path).with_context(|| {
+                        let bytes = lto.load_thin(&path).with_context(|| {
                             format!(
                                 "cannot read thin archive member {} from {}",
                                 path.display(),
@@ -506,10 +516,7 @@ fn extract_coff_inputs<'a>(
                         let object = if let Some(object) = cached_objects.get(&loc) {
                             object.clone()
                         } else {
-                            let object = Arc::new(
-                                coff::CoffObject::parse(path.display().to_string(), bytes)
-                                    .map_err(bald_error::Error::into_anyhow)?,
-                            );
+                            let object = lto.parse(path.display().to_string(), bytes)?;
                             cached_objects.insert(loc, object.clone());
                             object
                         };
@@ -1031,6 +1038,7 @@ fn link_inner<'link>(
     }
     paths = object_paths;
     datas = object_datas;
+    let mut lto = lto::Lto::new(input_context, pe_args.lto_library.clone());
     let mut command_directives = pe_args.directives.clone();
     if !pe_args.delay_load.is_empty() {
         command_directives.push("/include:__delayLoadHelper2".into());
@@ -1038,24 +1046,32 @@ fn link_inner<'link>(
     let directive_data = if command_directives.is_empty() {
         None
     } else {
-        let machine = pe_args
-            .machine
-            .or_else(|| {
-                datas
-                    .iter()
-                    .filter(|data| coff::is_coff(data))
-                    .map(|data| {
-                        let at = if coff::is_bigobj(data) { 6 } else { 0 };
-                        u16::from_le_bytes([data[at], data[at + 1]])
-                    })
-                    .find(|machine| *machine != coff::IMAGE_FILE_MACHINE_UNKNOWN)
-            })
-            .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+        let machine = pe_args.machine.or_else(|| {
+            datas
+                .iter()
+                .filter(|data| coff::is_coff(data))
+                .map(|data| {
+                    let at = if coff::is_bigobj(data) { 6 } else { 0 };
+                    u16::from_le_bytes([data[at], data[at + 1]])
+                })
+                .find(|machine| *machine != coff::IMAGE_FILE_MACHINE_UNKNOWN)
+        });
+        let machine = if let Some(machine) = machine {
+            machine
+        } else if let Some((data, path)) = datas
+            .iter()
+            .zip(&paths)
+            .find(|(data, _)| bald_llvm_lto::is_bitcode(data))
+        {
+            lto.parse(path.display().to_string(), data)?.header.machine
+        } else {
+            coff::IMAGE_FILE_MACHINE_AMD64
+        };
         Some(directives::object(machine, &command_directives)?)
     };
-    if let Some(data) = &directive_data {
+    if let Some(data) = directive_data {
         paths.insert(0, "<command line>".into());
-        datas.insert(0, data);
+        datas.insert(0, input_context.storage().retain(data).as_slice());
     }
     timer.phase("pe-load");
     let mut explicit_exports = pe_args.exports.clone();
@@ -1064,8 +1080,8 @@ fn link_inner<'link>(
     }
     // Default-library discovery can revisit extraction. Thin members are real
     // inputs: stage each path once and retain the same bytes for every round.
-    let mut thin_datas = rustc_hash::FxHashMap::default();
     let mut extraction_cache = ExtractionCache::default();
+    let mut generated_slot = None;
     let mut default_libraries = DefaultLibraryCache::default();
     for (path, data) in paths.iter().zip(&datas) {
         if coff_archive::is_archive(data) {
@@ -1080,14 +1096,7 @@ fn link_inner<'link>(
             &entry,
             &explicit_exports,
             &mut extraction_cache,
-            |path| {
-                if let Some(&data) = thin_datas.get(path) {
-                    return Ok(data);
-                }
-                let data = mmap_input(input_context, path)?;
-                thin_datas.insert(path.to_path_buf(), data);
-                Ok(data)
-            },
+            &mut lto,
             &mut |name| timer.phase(name),
         )?;
         if !dll && requested_entry == "_start" {
@@ -1152,6 +1161,22 @@ fn link_inner<'link>(
             input_context.cache_recorder(),
         )?
         else {
+            if let Some(generated) = lto.compile(&objects)? {
+                if let Some(slot) = generated_slot {
+                    datas[slot] = generated;
+                } else {
+                    generated_slot = Some(datas.len());
+                    paths.push("<lto>".into());
+                    datas.push(generated);
+                }
+                // Replace every selected IR view with an empty symbol table;
+                // definitions now belong to the generated object. Resolve any
+                // runtime calls introduced by code generation on the next pass.
+                extraction_cache = ExtractionCache::default();
+                eager_entry_definitions = None;
+                timer.phase("pe-lto");
+                continue;
+            }
             break (objects, imports);
         };
         // Retain the exact ordered result while appending the requested input.
@@ -1177,6 +1202,7 @@ fn link_inner<'link>(
     };
 
     drop(extraction_cache);
+    let thin_paths = lto.into_thin_paths();
     // Each live input is selected once. Releasing the metadata cache leaves
     // sole ownership in graph order, so no COFF headers/symbols need copying.
     let objects: Vec<_> = objects
@@ -1290,7 +1316,7 @@ fn link_inner<'link>(
                 || {
                     paths
                         .iter()
-                        .chain(thin_datas.keys())
+                        .chain(thin_paths.iter())
                         .map(|path| path.display().to_string())
                         .collect()
                 },

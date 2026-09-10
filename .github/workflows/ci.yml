@@ -212,6 +212,8 @@ jobs:
       - name: Workspace unit tests
         run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
       - name: Native PE integration tests
+        env:
+          BALD_REQUIRE_PE_LTO: "1"
         run: >-
           cargo test --profile ci-test --locked -p bald
           --test pe
