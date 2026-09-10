@@ -3190,8 +3190,18 @@ name = "bald-wasm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-ar",
+ "bald-arithmetic",
+ "bald-binary-read",
+ "bald-binary-write",
+ "bald-env",
+ "bald-input-archive",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-input-storage",
+ "bald-name-table",
+ "bald-pool",
  "bald-response",
+ "hashbrown 0.15.5",
  "tempfile",
  "wasmparser",
 ]

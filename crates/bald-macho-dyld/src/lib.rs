@@ -16,17 +16,7 @@ use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 
 pub use bald_binary_write::write_uleb128 as uleb;
 
-pub fn sleb(out: &mut Vec<u8>, mut v: i64) {
-    loop {
-        let byte = (v & 0x7f) as u8;
-        v >>= 7;
-        let done = (v == 0 && byte & 0x40 == 0) || (v == -1 && byte & 0x40 != 0);
-        out.push(if done { byte } else { byte | 0x80 });
-        if done {
-            break;
-        }
-    }
-}
+pub use bald_binary_write::write_sleb128 as sleb;
 
 /// One pointer-sized location to rebase (slide by the load bias).
 #[derive(Clone)]

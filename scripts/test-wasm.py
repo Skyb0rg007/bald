@@ -91,6 +91,25 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
         run(AR, 'rcs', archive, d, c, b)
         self.compare([a, archive], ['--export=result'], 'e.result()', 42)
 
+    def test_shared_bsd_and_thin_archives(self):
+        a = self.obj('a', 'extern int helper(void); int result(void) { return helper(); }')
+        b = self.obj('helper_with_a_long_member_name', 'int helper(void) { return 42; }')
+        for style, flags in [('bsd', ['--format=bsd', 'rcs']), ('thin', ['rcsT'])]:
+            archive = self.dir / (style+'.a')
+            run(AR, *flags, archive, b)
+            self.compare([a, archive], ['--export=result'], 'e.result()', 42)
+
+    def test_shared_archive_pool(self):
+        a = self.obj('a', 'extern int helper(void); int result(void) { return helper(); }')
+        b = self.obj('b', 'int helper(void) { return 42; }')
+        archive = self.dir / 'many.a'
+        # Repeated inactive members exercise the shared archive fan-out without
+        # requiring a large compiler workload. Only one helper is extracted.
+        run(AR, 'qc', archive, *([b]*70))
+        for threads in [1, 2]:
+            out = self.link([a,archive], '--export=result', '--threads='+str(threads))
+            self.assertEqual(self.execute(out,'e.result()'),42)
+
     def test_dead_undefined_reference_is_discarded(self):
         a = self.obj('a', 'extern int missing(void); int dead(void) { return missing(); } int result(void) { return 42; }')
         self.compare([a], ['--export=result'], 'e.result()', 42)

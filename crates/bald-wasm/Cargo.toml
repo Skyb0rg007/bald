@@ -5,7 +5,17 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-ar = { path = "../bald-ar" }
+hashbrown.workspace = true
+bald-name-table = { path = "../bald-name-table" }
+bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-write = { path = "../bald-binary-write" }
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-archive = { path = "../bald-input-archive" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-pool = { path = "../bald-pool" }
+bald-env = { path = "../bald-env" }
 bald-response = { path = "../bald-response" }
 tempfile.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }

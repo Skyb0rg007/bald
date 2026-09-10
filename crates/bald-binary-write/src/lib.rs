@@ -21,9 +21,49 @@ pub fn write_uleb128(out: &mut Vec<u8>, mut value: u64) {
     }
 }
 
+/// Append the shortest signed LEB128 encoding of `value`.
+#[inline]
+pub fn write_sleb128(out: &mut Vec<u8>, mut v: i64) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        let done = (v == 0 && byte & 0x40 == 0) || (v == -1 && byte & 0x40 != 0);
+        out.push(if done { byte } else { byte | 0x80 });
+        if done {
+            break;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_encodings_preserve_sign_and_extremes() {
+        for (value, expected) in [
+            (0, &[0][..]),
+            (-1, &[0x7f][..]),
+            (63, &[0x3f][..]),
+            (64, &[0xc0, 0][..]),
+            (-64, &[0x40][..]),
+            (-65, &[0xbf, 0x7f][..]),
+            (-624485, &[0x9b, 0xf1, 0x59][..]),
+            (
+                i64::MIN,
+                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f][..],
+            ),
+            (
+                i64::MAX,
+                &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0][..],
+            ),
+        ] {
+            let mut bytes = alloc::vec![0xaa];
+            write_sleb128(&mut bytes, value);
+            assert_eq!(bytes[0], 0xaa);
+            assert_eq!(&bytes[1..], expected);
+        }
+    }
 
     #[test]
     fn canonical_encodings_append_without_changing_existing_bytes() {

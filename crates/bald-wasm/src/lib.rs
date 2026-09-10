@@ -3,6 +3,7 @@
 mod binary;
 mod link;
 mod object;
+mod types;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ pub struct Options {
     pub allow_undefined: bool,
     pub gc: bool,
     pub stack_size: u32,
+    pub threads: Option<usize>,
     pub initial_memory: Option<u32>,
     pub max_memory: Option<u32>,
 }
@@ -31,6 +33,7 @@ impl Default for Options {
             allow_undefined: false,
             gc: true,
             stack_size: 65536,
+            threads: None,
             initial_memory: None,
             max_memory: None,
         }
@@ -55,7 +58,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--wasm" => {}
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nInitial wasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --allow-undefined  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --initial-memory=BYTES  --max-memory=BYTES\nDebug/custom sections are stripped. LTO, COMDAT, TLS, defined globals,\nshared libraries, and memory64 are not yet supported."
+                    "bald --wasm [options] objects...\nInitial wasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --allow-undefined  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --threads=N  --no-threads (archive expansion)\n  --initial-memory=BYTES  --max-memory=BYTES\nDebug/custom sections are stripped. LTO, COMDAT, TLS, defined globals,\nshared libraries, and memory64 are not yet supported."
                 );
                 return Ok(());
             }
@@ -70,6 +73,12 @@ pub fn run(args: &[&str]) -> Result<()> {
             "-o" | "--output" => opts.output = value()?.into(),
             "--export" => opts.exports.push(value()?.to_owned()),
             "--entry" | "-e" => opts.entry = Some(value()?.to_owned()),
+            "--threads" => {
+                let n: usize = value()?.parse().context("invalid thread count")?;
+                ensure!(n != 0, "thread count must be positive");
+                opts.threads = Some(n);
+            }
+            "--no-threads" => opts.threads = Some(1),
             "--no-entry" => opts.entry = None,
             "--export-all" => opts.export_all = true,
             "--allow-undefined" | "--import-undefined" => opts.allow_undefined = true,

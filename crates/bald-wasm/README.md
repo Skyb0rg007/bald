@@ -32,6 +32,11 @@ of 64 KiB. Unresolved function imports require `--allow-undefined`, except those
 explicitly assigned a non-`env` import module by the compiler, such as WASI calls.
 Unresolved data and unsupported globals remain errors.
 
+Archive expansion uses bald's existing local worker-pool sizing and archive
+fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
+The pool is created only for archive inputs; Wasm resolution and layout remain
+serial. These flags control linker workers, not WebAssembly application threads.
+
 ## Supported scope
 
 - Function type merging, cross-object function calls, strong/weak/local symbols,
@@ -42,7 +47,7 @@ Unresolved data and unsupported globals remain errors.
   wasm32 relocations numbered 0–7 and 20 in the linking convention.
 - Reachability-based function/data collection (default), `--no-gc-sections`,
   retained symbols/segments, and constructor dispatch in priority order.
-- GNU/BSD regular archives, long member names, transitive lazy member selection,
+- GNU/BSD regular archives and GNU thin archives, long member names, transitive lazy member selection,
   `--whole-archive`, `-L`, `-l`, and the shared GNU response-file reader.
 - Target feature conflict checking, output validation with `wasmparser`, and
   atomic output publication. Failed links preserve an existing output file.
@@ -57,7 +62,7 @@ links that would need them fail explicitly.
 COMDAT groups, undefined weak functions, common/TLS/absolute symbols, defined
 Wasm globals, imported globals other than `__stack_pointer`, memory64, threads,
 exception tags, passive data segments, relocatable output, dynamic linking, and
-LLVM bitcode/LTO are not implemented. Thin archives are not implemented. Archive
+LLVM bitcode/LTO are not implemented. Archive
 members are parsed eagerly, even though selection and emission are lazy; an
 unsupported member currently rejects its archive even when unselected.
 
@@ -68,6 +73,29 @@ compression or identical-code folding. Unsupported command-line options fail.
 
 This supports small freestanding C programs and directly imported WASI APIs;
 it is not a claim that arbitrary WASI libc, Emscripten, C++, or Rust projects link.
+
+## Shared implementation
+
+The backend reuses `bald-binary-read` for bounds checks and LEB decoding,
+`bald-binary-write` for unsigned/signed LEB encoding, and `bald-arithmetic` for
+checked alignment. Wasm's five-byte integer-width restriction remains in its
+format adapter. The signed writer is also used by Mach-O dyld metadata.
+
+`bald-name-table` interns function-type byte signatures, retaining full-byte
+collision checks and allocating storage only on an interning miss. Input loading
+and lifetime ownership use `bald-input-load` and `bald-input-storage`. Function
+bodies, data payloads, and input type signatures borrow from that storage instead
+of being copied during parsing; relocation writes still use an output-owned
+buffer. The complete
+`bald-input-archive` parser handles member names and thin-member loading, under
+`bald-pool` and the existing archive scheduling policy. `bald-response` continues
+to own command-line and response-file expansion.
+
+Wasm symbol precedence, reachability, index remapping and output sections remain
+format-specific. Input caching is disabled; using the shared input context does
+not enable incremental linking. The existing native output writer can expose a
+partially written output during publication, so Wasm retains its atomic temporary
+file publication instead of changing that contract for the sake of reuse.
 
 ## Validation and measurements
 

@@ -4,45 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type Ref = (usize, usize);
 
-fn archive(path: &std::path::Path, bytes: &[u8]) -> Result<Vec<Object>> {
-    let mut objects = Vec::new();
-    let mut offset = 8;
-    let mut names = &[][..];
-    while offset < bytes.len() {
-        let h = bald_ar::Header::at(bytes, offset)
-            .map_err(|e| anyhow::anyhow!("invalid archive header: {e:?}"))?;
-        let size = bald_ar::decimal_field(h.size_field()).context("invalid archive member size")?;
-        let body = bald_ar::member_body(bytes, h.body_start(), size)
-            .context("truncated archive member")?;
-        let raw = std::str::from_utf8(h.name_field())?.trim_end();
-        if raw == "//" {
-            names = body;
-        } else if !matches!(raw, "/" | "/SYM64/") {
-            let (name, body) = if let Some(n) = raw.strip_prefix("#1/") {
-                let n: usize = n.parse()?;
-                let name =
-                    std::str::from_utf8(body.get(..n).context("truncated BSD archive name")?)?
-                        .trim_end_matches('\0')
-                        .to_owned();
-                (name, &body[n..])
-            } else if let Some(n) = raw.strip_prefix('/') {
-                let n: usize = n.parse()?;
-                let entry = names.get(n..).context("invalid archive long name")?;
-                let end = bald_ar::long_name_end(entry, b'\n')
-                    .context("unterminated archive long name")?;
-                (std::str::from_utf8(&entry[..end])?.to_owned(), body)
-            } else {
-                (raw.trim_end_matches('/').to_owned(), body)
-            };
-            if !name.starts_with("__.SYMDEF") {
-                objects.push(Object::parse(format!("{}({name})", path.display()), body)?);
-            }
-        }
-        offset = bald_ar::next_member(h.body_start(), size).context("archive offset overflow")?;
-    }
-    Ok(objects)
-}
-
 fn definitions(objects: &[Object], active: &[bool]) -> Result<HashMap<String, Ref>> {
     let mut defs: HashMap<String, Ref> = HashMap::new();
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -88,7 +49,7 @@ fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref) ->
     Ok(())
 }
 
-fn function_type(objects: &[Object], r: Ref) -> Result<&[u8]> {
+fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a [u8]> {
     let o = &objects[r.0];
     let s = &o.symbols[r.1];
     ensure!(s.kind == 0, "{} is not a function", s.name);
@@ -100,24 +61,56 @@ fn function_type(objects: &[Object], r: Ref) -> Result<&[u8]> {
             .get(index - o.imports.len())
             .context("invalid function index")?
     };
-    Ok(&o.types[ty as usize])
+    Ok(o.types[ty as usize])
 }
 fn align(n: u32, power: u32) -> Result<u32> {
-    let mask = (1u32.checked_shl(power).context("alignment overflow")?) - 1;
-    Ok(n.checked_add(mask).context("linear memory overflow")? & !mask)
+    let alignment = 1u32.checked_shl(power).context("alignment overflow")?;
+    let aligned = bald_arithmetic::checked_align_up_pow2(u64::from(n), u64::from(alignment))
+        .context("linear memory overflow")?;
+    aligned.try_into().context("linear memory overflow")
 }
 
 pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut objects = Vec::new();
     let mut active = Vec::new();
+    let storage = bald_input_storage::LinkStorage::new();
+    let context = bald_input_load::InputContext::new(
+        &storage,
+        bald_input_cache_state::CacheRecorder::disabled(),
+        false,
+        false,
+        None,
+    );
+    let environment = bald_env::workers();
+    ensure!(!environment.invalid(), "invalid RAYON_NUM_THREADS");
+    let mut archive_pool = None;
     for (path, whole) in &opts.inputs {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        if bytes.starts_with(bald_ar::ARCHIVE_MAGIC) {
-            let members = archive(path, &bytes)?;
+        let bytes = bald_input_load::mmap_input(&context, path)?;
+        let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
+        if thin || bytes.starts_with(bald_input_archive::ARCHIVE_MAGIC) {
+            // The shared parser owns GNU/BSD names, thin-member loading and
+            // archive fan-out policy. Keep its work in bald's bounded local
+            // pool rather than implicitly starting Rayon's global executor.
+            if archive_pool.is_none() {
+                archive_pool = Some(bald_pool::build_sized(
+                    environment,
+                    opts.threads,
+                    opts.inputs.len(),
+                    Some(bytes.len() as u64),
+                    false,
+                    false,
+                )?);
+            }
+            let archive_name = storage.retain(path.display().to_string());
+            let members = archive_pool.as_ref().unwrap().install(|| {
+                bald_input_archive::parse_archive(&context, archive_name, bytes, thin)
+            })?;
             active.extend(std::iter::repeat_n(*whole, members.len()));
-            objects.extend(members);
+            for member in members {
+                objects.push(Object::parse(member.name.to_owned(), member.data)?);
+            }
         } else {
-            objects.push(Object::parse(path.display().to_string(), &bytes)?);
+            objects.push(Object::parse(path.display().to_string(), bytes)?);
             active.push(true);
         }
     }
@@ -284,24 +277,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 .map(|rel| (r.0, rel.index)),
         );
     }
-    let mut type_ids = HashMap::<Vec<u8>, u32>::new();
-    let mut types = Vec::new();
+    let mut types = crate::types::Types::default();
     let mut type_maps = vec![Vec::new(); objects.len()];
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for ty in &o.types {
-            let index = *type_ids.entry(ty.clone()).or_insert_with(|| {
-                let n = types.len() as u32;
-                types.push(ty.clone());
-                n
-            });
-            type_maps[i].push(index);
+            type_maps[i].push(types.intern(ty)?);
         }
     }
-    let void_type = *type_ids.entry(vec![0x60, 0, 0]).or_insert_with(|| {
-        let n = types.len() as u32;
-        types.push(vec![0x60, 0, 0]);
-        n
-    });
+    let void_type = types.intern(&[0x60, 0, 0])?;
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     let mut values = HashMap::<Ref, u32>::new();
@@ -430,7 +413,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .map(|(i, f)| (*f, i as u32 + 1))
         .collect();
     let patch = |oi: usize, c: &Chunk| -> Result<Vec<u8>> {
-        let mut bytes = c.bytes.clone();
+        let mut bytes = c.bytes.to_vec();
         for r in &c.relocs {
             let mut value = if r.kind == 6 {
                 type_maps[oi][r.index]
@@ -466,8 +449,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     };
     let mut output = b"\0asm\x01\0\0\0".to_vec();
     let mut p = vec![];
-    uint(&mut p, types.len() as u32);
-    for ty in types {
+    uint(&mut p, types.values.len() as u32);
+    for ty in types.values {
         p.extend(ty);
     }
     section(&mut output, 1, &p);
