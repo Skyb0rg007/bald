@@ -440,6 +440,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     "function signature mismatch for {}",
                     s.name
                 );
+                if !o.is_called_directly(si) {
+                    continue;
+                }
                 diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
                     s.name, o.name, objects[target.0].name));
                 mismatched_declarations.push((i, si));

@@ -810,6 +810,41 @@ helper:
                 out=self.link([definition,bad],'--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),linker=linker)
                 self.assertEqual(self.shared_execute(out,'[a.value(41),b.value(41),... [a.bad,a.indirect,b.bad,b.indirect].map(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]',memory64=wide),[42,42,True,True,True,True])
 
+    def test_signature_mismatch_address_only(self):
+        definition=self.obj('address_def','int value(int x){return x+1;}')
+        caller=self.obj('address_user','''extern void value(void);
+void (*volatile p)(void)=value;
+int indirect(void){return ((int (*)(int))p)(41);}
+void (*address(void))(void){return value;}''','-g')
+        flags=['--export=indirect','--export=address']
+        expression='[e.indirect(),e.address()>0]'
+        for inputs in [[definition,caller],[caller,definition]]:
+            for linker in [BINARY,LLD]:
+                for extra in [[],['--strip-all','--compress-relocations']]:
+                    out=self.dir/'address.wasm'
+                    result=run(linker,'--no-entry','--fatal-warnings',*flags,*extra,*inputs,'-o',out)
+                    self.assertNotIn('signature mismatch',result.stderr)
+                    self.assertEqual(self.execute(out,expression),[42,True])
+                partial=self.dir/'address-partial.o'
+                run(linker,'-r','--fatal-warnings',*inputs,'-o',partial)
+                for final_linker in [BINARY,LLD]:
+                    out=self.link([partial],*flags,'--fatal-warnings',linker=final_linker)
+                    self.assertEqual(self.execute(out,expression),[42,True])
+
+    def test_signature_mismatch_address_only_shared_memory64(self):
+        for wide in [False,True]:
+            compile_flags=['-fPIC','-fvisibility=default',*(['--target=wasm64-unknown-unknown'] if wide else [])]
+            definition=self.obj('address_pic_def','int value(int x){return x+1;}',*compile_flags)
+            caller=self.obj('address_pic_user','''extern void value(void);
+void (*volatile p)(void)=value;
+int indirect(void){return ((int (*)(int))p)(41);}
+void (*address(void))(void){return value;}''',*compile_flags)
+            for linker in [BINARY,LLD]:
+                out=self.dir/'address-shared.wasm'
+                result=run(linker,'--no-entry','--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),caller,definition,'-o',out)
+                self.assertNotIn('signature mismatch',result.stderr)
+                self.assertEqual(self.shared_execute(out,'[a.indirect(),b.indirect(),a.address()>0,b.address()>0]',memory64=wide),[42,42,True,True])
+
     def test_signature_mismatch_imports_still_rejected(self):
         a=self.obj('import_sig_a','extern int host(void); int a(void){return host();}')
         b=self.obj('import_sig_b','extern int host(int); int b(void){return host(1);}')

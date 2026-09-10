@@ -170,16 +170,18 @@ fail the link before output publication; `--no-fatal-warnings` restores successf
 warning links. `--no-warnings` / `-w` suppresses both display and counting using
 bald's shared diagnostics policy.
 
-When a function declaration disagrees with the selected definition, the final
+When a directly called function declaration disagrees with the selected definition, the final
 link warns and gives calls through that declaration a stub with the declared
 type that traps. Correctly typed callers and the selected definition remain
 usable. The stub reuses the normal function, GC, relocation and compression
 pipeline. `--fatal-warnings` rejects this recovery before output publication;
 warning suppression changes diagnostics, not the resulting trap behavior.
+Address-only declarations resolve to the selected definition without a signature
+warning, allowing function-pointer casts in both final and partial links.
 
 Unresolved globals/tags without an import policy remain errors. Incompatible
-import-only signatures, mismatched competing definitions and mixed-signature
-partial links still fail. Separately produced partial objects can participate
+import-only signatures, mismatched competing definitions and directly called
+mixed-signature partial links still fail. Separately produced partial objects can participate
 in a final link that recovers mismatched declarations.
 
 ## Static WebAssembly feature set
