@@ -1463,104 +1463,198 @@ fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
     if !can_execute_macho() {
         return;
     }
+    for mixed in [false, true] {
+        let t = Md::new();
+        let run = |c: &mut Command| {
+            let out = c.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            out
+        };
+        let compile = |name: &str, code: &str| {
+            let src = t.path(&format!("{name}.c"));
+            let obj = t.path(&format!("{name}.o"));
+            std::fs::write(&src, code).unwrap();
+            run(Command::new("xcrun")
+                .args([
+                    "clang",
+                    if mixed && name == "changing" {
+                        "-flto"
+                    } else {
+                        "-flto=thin"
+                    },
+                    "-O2",
+                    "-g",
+                    "-c",
+                ])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj));
+            obj
+        };
+        let root = compile(
+            "root",
+            "int changing(void), stable(void); int main(void) { return changing() + stable(); }",
+        );
+        let changing = compile(
+            "changing",
+            "int from_thin(void); __attribute__((noinline)) int changing(void) { return from_thin() + 1; }",
+        );
+        let stable = compile(
+            "stable",
+            "int from_thin(void) { return 20; } __attribute__((noinline)) int stable(void) { return 20; }",
+        );
+        let clang = run(Command::new("xcrun").args(["-f", "clang"]));
+        let clang = String::from_utf8(clang.stdout).unwrap();
+        let library = Path::new(clang.trim())
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("lib/libLTO.dylib");
+        let sdk = run(Command::new("xcrun").arg("--show-sdk-path"));
+        let sdk = String::from_utf8(sdk.stdout).unwrap();
+        let cache = t.path("thin-cache");
+        let retained = t.path("native-objects");
+        let exe = t.path("app");
+        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+        c.args(["--no-fork", "-arch", "arm64", "-syslibroot"])
+            .arg(sdk.trim())
+            .arg("-lSystem")
+            .arg("-lto_library")
+            .arg(library)
+            .arg("-cache_path_lto")
+            .arg(&cache)
+            .arg("-object_path_lto")
+            .arg(&retained)
+            .arg("-o")
+            .arg(&exe)
+            .args([&root, &changing, &stable])
+            .env("BALD_CACHE", "0");
+        run(c.arg("--threads=1"));
+        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(41));
+        let cold = cache_snapshot(&cache);
+        assert_eq!(cold.len(), if mixed { 2 } else { 3 });
+        assert_eq!(std::fs::read_dir(&retained).unwrap().count(), 3);
+        let first = std::fs::read(&exe).unwrap();
+        std::fs::remove_dir_all(&retained).unwrap();
+        run(c.arg("--threads=4"));
+        assert_eq!(cache_snapshot(&cache), cold);
+        assert_eq!(std::fs::read(&exe).unwrap(), first);
+        assert_eq!(std::fs::read_dir(&retained).unwrap().count(), 3);
+        run(Command::new("dsymutil")
+            .arg(&exe)
+            .arg("-o")
+            .arg(t.path("app.dSYM")));
+        compile(
+            "changing",
+            "int from_thin(void); __attribute__((noinline)) int changing(void) { return from_thin() + 2; }",
+        );
+        run(&mut c);
+        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+        let edited = std::fs::read(&exe).unwrap();
+        let warm = cache_snapshot(&cache);
+        if mixed {
+            assert_eq!(
+                warm, cold,
+                "editing full-LTO code must reuse the ThinLTO objects"
+            );
+        } else {
+            assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
+        }
+        assert!(cold.iter().any(|(key, old)| warm.get(key) == Some(old)));
+        std::fs::remove_dir_all(&cache).unwrap();
+        run(&mut c);
+        assert_eq!(std::fs::read(&exe).unwrap(), edited);
+        // Every retained object participates in the output transaction.
+        for i in 0..3 {
+            std::fs::write(retained.join(format!("{i}.o")), b"previous object").unwrap();
+        }
+        let failed = c
+            .args(["-sectcreate", "__TEXT", "__probe"])
+            .arg(t.path("missing-section-data"))
+            .output()
+            .unwrap();
+        assert!(!failed.status.success(), "{failed:?}");
+        for i in 0..3 {
+            assert_eq!(
+                std::fs::read(retained.join(format!("{i}.o"))).unwrap(),
+                b"previous object"
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_lto_weak_definitions_follow_native_link_order() {
+    if !can_execute_macho() {
+        return;
+    }
     let t = Md::new();
+    let stage = t.path("linker");
+    std::fs::create_dir(&stage).unwrap();
+    for name in ["ld", "ld.lld"] {
+        make_file_link(env!("CARGO_BIN_EXE_bald"), stage.join(name)).unwrap();
+    }
     let run = |c: &mut Command| {
         let out = c.output().unwrap();
         assert!(out.status.success(), "{out:?}");
-        out
     };
-    let compile = |name: &str, code: &str| {
+    let compile = |name: &str, body: &str, mode: &str| {
         let src = t.path(&format!("{name}.c"));
         let obj = t.path(&format!("{name}.o"));
-        std::fs::write(&src, code).unwrap();
+        std::fs::write(&src, body).unwrap();
         run(Command::new("xcrun")
-            .args(["clang", "-flto=thin", "-O2", "-g", "-c"])
+            .args(["clang", mode, "-O2", "-c"])
             .arg(src)
             .arg("-o")
             .arg(&obj));
         obj
     };
-    let root = compile(
-        "root",
-        "int changing(void), stable(void); int main(void) { return changing() + stable(); }",
+    let main = compile(
+        "main",
+        "int a(void),b(void),c(void); int main(void){return a()+b()+c();}",
+        "-fno-lto",
     );
-    let changing = compile(
-        "changing",
-        "__attribute__((noinline)) int changing(void) { return 21; }",
-    );
-    let stable = compile(
-        "stable",
-        "__attribute__((noinline)) int stable(void) { return 20; }",
-    );
-    let clang = run(Command::new("xcrun").args(["-f", "clang"]));
-    let clang = String::from_utf8(clang.stdout).unwrap();
-    let library = Path::new(clang.trim())
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("lib/libLTO.dylib");
-    let sdk = run(Command::new("xcrun").arg("--show-sdk-path"));
-    let sdk = String::from_utf8(sdk.stdout).unwrap();
-    let cache = t.path("thin-cache");
-    let retained = t.path("native-objects");
-    let exe = t.path("app");
-    let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-    c.args(["--no-fork", "-arch", "arm64", "-syslibroot"])
-        .arg(sdk.trim())
-        .arg("-lSystem")
-        .arg("-lto_library")
-        .arg(library)
-        .arg("-cache_path_lto")
-        .arg(&cache)
-        .arg("-object_path_lto")
-        .arg(&retained)
-        .arg("-o")
-        .arg(&exe)
-        .args([&root, &changing, &stable])
-        .env("BALD_CACHE", "0");
-    run(c.arg("--threads=1"));
-    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(41));
-    let cold = cache_snapshot(&cache);
-    assert_eq!(cold.len(), 3);
-    assert_eq!(std::fs::read_dir(&retained).unwrap().count(), 3);
-    let first = std::fs::read(&exe).unwrap();
-    std::fs::remove_dir_all(&retained).unwrap();
-    run(c.arg("--threads=4"));
-    assert_eq!(cache_snapshot(&cache), cold);
-    assert_eq!(std::fs::read(&exe).unwrap(), first);
-    assert_eq!(std::fs::read_dir(&retained).unwrap().count(), 3);
-    run(Command::new("dsymutil")
-        .arg(&exe)
-        .arg("-o")
-        .arg(t.path("app.dSYM")));
-    compile(
-        "changing",
-        "__attribute__((noinline)) int changing(void) { return 22; }",
-    );
-    run(&mut c);
-    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
-    let edited = std::fs::read(&exe).unwrap();
-    let warm = cache_snapshot(&cache);
-    assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
-    assert!(cold.iter().any(|(key, old)| warm.get(key) == Some(old)));
-    std::fs::remove_dir_all(&cache).unwrap();
-    run(&mut c);
-    assert_eq!(std::fs::read(&exe).unwrap(), edited);
-    // Every retained object participates in the output transaction.
-    for i in 0..3 {
-        std::fs::write(retained.join(format!("{i}.o")), b"previous object").unwrap();
-    }
-    let failed = c
-        .args(["-sectcreate", "__TEXT", "__probe"])
-        .arg(t.path("missing-section-data"))
-        .output()
-        .unwrap();
-    assert!(!failed.status.success(), "{failed:?}");
-    for i in 0..3 {
-        assert_eq!(
-            std::fs::read(retained.join(format!("{i}.o"))).unwrap(),
-            b"previous object"
-        );
+    for strong in [false, true] {
+        let mut inputs = Vec::new();
+        let mut native = Vec::new();
+        for (name, mode, value) in [
+            ("a", "-flto=thin", 7),
+            ("b", "-flto", 11),
+            ("c", "-flto", 42),
+        ] {
+            let weak = if strong && name == "c" {
+                ""
+            } else {
+                "__attribute__((weak))"
+            };
+            let source = format!(
+                "{weak} int choose(void){{return {value};}} int {name}(void){{return choose();}}"
+            );
+            inputs.push(compile(name, &source, mode));
+            native.push(compile(&format!("{name}_native"), &source, "-fno-lto"));
+        }
+        for order in [[0, 1, 2], [1, 0, 2], [2, 0, 1]] {
+            let exe = t.path("mixed");
+            run(Command::new("xcrun")
+                .args(["clang", "-flto=thin"])
+                .arg(format!("-B{}", stage.display()))
+                .arg(&main)
+                .args(order.map(|i| &inputs[i]))
+                .arg("-o")
+                .arg(&exe));
+            let reference = t.path("reference");
+            run(Command::new("xcrun")
+                .arg("clang")
+                .arg(&main)
+                .args(order.map(|i| &native[i]))
+                .arg("-o")
+                .arg(&reference));
+            assert_eq!(
+                Command::new(&exe).status().unwrap().code(),
+                Command::new(&reference).status().unwrap().code(),
+                "strong={strong}, order={order:?}"
+            );
+        }
     }
 }

@@ -225,14 +225,14 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
     ] {
         let t = P::new();
         let target = "x86_64-pc-windows-msvc";
-        // The full-LTO fallback requires compatible module flags. Clang sets
-        // EnableSplitLTOUnit differently by default for full and thin inputs.
+        // Exercise ordinary compiler defaults, including the differing
+        // EnableSplitLTOUnit flags in mixed full/ThinLTO inputs.
         let compile = |stem: &str, source: &str, mode: &str| {
             t.cc_flags(
                 target,
                 &format!("{stem}.c"),
                 source,
-                &[mode, "-fsplit-lto-unit", "-O2", "-g", "-gcodeview"],
+                &[mode, "-O2", "-g", "-gcodeview"],
             )
         };
         let entry = compile(
@@ -318,51 +318,57 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
     let Some(_) = library() else {
         return;
     };
-    let t = P::new();
-    let target = "x86_64-pc-windows-msvc";
-    let weak = cc(
-        &t,
-        "weak",
-        "__attribute__((weak)) int choose(void){return 7;} __declspec(dllexport) int entry(void){return choose();}",
-        target,
-        "-flto",
-    );
-    let native = cc(
-        &t,
-        "native",
-        "int choose(void){return 42;}",
-        target,
-        "-fno-lto",
-    );
-    let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-    c.args([
-        "--no-fork",
-        "/machine:x64",
-        "/entry:entry",
-        "/nodefaultlib",
-        "/opt:ref",
-        "/incremental",
-        "--stats",
-    ])
-    .arg(format!("/out:{}", t.path("app.exe").display()))
-    .arg(weak)
-    .arg(native);
-    success(c.output().unwrap());
-    let asm = disassemble(&t.path("app.exe"));
-    let native = asm.lines().find(|line| line.contains("$0x2a")).unwrap();
-    let address = native.trim().split(':').next().unwrap();
-    let entry = asm.split("<entry>:").nth(1).unwrap();
-    assert!(
-        entry.contains(&format!("0x{address}")) || entry.contains("$0x2a"),
-        "entry does not use the native override: {asm}"
-    );
-    let warm = success(c.output().unwrap());
-    assert!(
-        String::from_utf8_lossy(&warm.stderr).contains("null-link"),
-        "{warm:?}"
-    );
-    if let Some(mut run) = pe_command(&t.path("app.exe")) {
-        assert_eq!(run.status().unwrap().code(), Some(42));
+    for (weak_mode, strong_mode) in [
+        ("-flto", "-fno-lto"),
+        ("-flto=thin", "-flto"),
+        ("-flto", "-flto=thin"),
+    ] {
+        let t = P::new();
+        let target = "x86_64-pc-windows-msvc";
+        let weak = cc(
+            &t,
+            "weak",
+            "__attribute__((weak)) int choose(void){return 7;} __declspec(dllexport) int entry(void){return choose();}",
+            target,
+            weak_mode,
+        );
+        let native = cc(
+            &t,
+            "native",
+            "int choose(void){return 42;}",
+            target,
+            strong_mode,
+        );
+        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+        c.args([
+            "--no-fork",
+            "/machine:x64",
+            "/entry:entry",
+            "/nodefaultlib",
+            "/opt:ref",
+            "/incremental",
+            "--stats",
+        ])
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .arg(weak)
+        .arg(native);
+        success(c.output().unwrap());
+        let asm = disassemble(&t.path("app.exe"));
+        let native = asm.lines().find(|line| line.contains("$0x2a")).unwrap();
+        let address = native.trim().split(':').next().unwrap();
+        let entry = asm.split("<entry>:").nth(1).unwrap();
+        assert!(
+            entry.contains(&format!("0x{address}")) || entry.contains("$0x2a"),
+            "entry does not use the native override: {asm}"
+        );
+        let warm = success(c.output().unwrap());
+        assert!(
+            String::from_utf8_lossy(&warm.stderr).contains("null-link"),
+            "{warm:?}"
+        );
+        if let Some(mut run) = pe_command(&t.path("app.exe")) {
+            assert_eq!(run.status().unwrap().code(), Some(42));
+        }
     }
 }
 
@@ -372,80 +378,147 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
     let Some(library) = library() else {
         return;
     };
+    for mixed in [false, true] {
+        let t = P::new();
+        let changing_mode = if mixed { "-flto" } else { "-flto=thin" };
+        let target = "x86_64-pc-windows-msvc";
+        let root = cc(
+            &t,
+            "root",
+            "int changing(void), stable(void); int entry(void) { return changing() + stable(); }",
+            target,
+            "-flto=thin",
+        );
+        let changing = cc(
+            &t,
+            "changing",
+            "int from_thin(void); __declspec(noinline) int changing(void) { return from_thin() + 1; }",
+            target,
+            changing_mode,
+        );
+        let stable = cc(
+            &t,
+            "stable",
+            "int from_thin(void) { return 20; } __declspec(noinline) int stable(void) { return 20; }",
+            target,
+            "-flto=thin",
+        );
+        let cache = t.path("thin-cache");
+        let mut c = command(&t, &library, "x64");
+        c.args([&root, &changing, &stable])
+            .arg("--lto-cache-dir")
+            .arg(&cache)
+            .env("BALD_CACHE", "0");
+        success(c.arg("--threads=1").output().unwrap());
+        let cold = cache_snapshot(&cache);
+        assert_eq!(
+            cold.len(),
+            if mixed { 2 } else { 3 },
+            "ThinLTO must cache separate module objects"
+        );
+        let first = std::fs::read(t.path("app.exe")).unwrap();
+        success(c.arg("--threads=4").output().unwrap());
+        assert_eq!(
+            cache_snapshot(&cache),
+            cold,
+            "warm link must reuse backend objects"
+        );
+        assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), first);
+        cc(
+            &t,
+            "changing",
+            "int from_thin(void); __declspec(noinline) int changing(void) { return from_thin() + 2; }",
+            target,
+            changing_mode,
+        );
+        success(c.output().unwrap());
+        let edited = std::fs::read(t.path("app.exe")).unwrap();
+        assert_ne!(edited, first);
+        let warm = cache_snapshot(&cache);
+        if mixed {
+            assert_eq!(
+                warm, cold,
+                "editing full-LTO code must reuse the ThinLTO objects"
+            );
+        } else {
+            assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
+        }
+        assert!(
+            cold.iter().any(|(key, old)| warm.get(key) == Some(old)),
+            "unaffected backend objects should survive an edit"
+        );
+        let pdb = std::fs::read(t.path("app.pdb")).unwrap();
+        std::fs::remove_dir_all(&cache).unwrap();
+        success(c.output().unwrap());
+        assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), edited);
+        assert_eq!(std::fs::read(t.path("app.pdb")).unwrap(), pdb);
+        if let Some(mut run) = pe_command(&t.path("app.exe")) {
+            assert_eq!(run.output().unwrap().status.code(), Some(42));
+        }
+        let invalid = t.path("cache-is-a-file");
+        std::fs::write(&invalid, b"keep me").unwrap();
+        let failed = c
+            .arg(format!("--lto-cache-dir={}", invalid.display()))
+            .output()
+            .unwrap();
+        assert!(!failed.status.success(), "{failed:?}");
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("ThinLTO cache"),
+            "{failed:?}"
+        );
+        assert_eq!(std::fs::read(invalid).unwrap(), b"keep me");
+    }
+}
+
+#[test]
+fn mixed_lto_comdat_order_and_duplicate_strong_definitions_are_preserved() {
+    let Some(library) = library() else {
+        return;
+    };
     let t = P::new();
     let target = "x86_64-pc-windows-msvc";
-    let root = cc(
+    let entry = cc(
         &t,
-        "root",
-        "int changing(void), stable(void); int entry(void) { return changing() + stable(); }",
+        "entry",
+        "extern int choose; int entry(void){return choose;}",
         target,
-        "-flto=thin",
+        "-fno-lto",
     );
-    let changing = cc(
-        &t,
-        "changing",
-        "__declspec(noinline) int changing(void) { return 21; }",
-        target,
-        "-flto=thin",
-    );
-    let stable = cc(
-        &t,
-        "stable",
-        "__declspec(noinline) int stable(void) { return 20; }",
-        target,
-        "-flto=thin",
-    );
-    let cache = t.path("thin-cache");
-    let mut c = command(&t, &library, "x64");
-    c.args([&root, &changing, &stable])
-        .arg("--lto-cache-dir")
-        .arg(&cache)
-        .env("BALD_CACHE", "0");
-    success(c.arg("--threads=1").output().unwrap());
-    let cold = cache_snapshot(&cache);
-    assert_eq!(cold.len(), 3, "ThinLTO must cache separate module objects");
-    let first = std::fs::read(t.path("app.exe")).unwrap();
-    success(c.arg("--threads=4").output().unwrap());
-    assert_eq!(
-        cache_snapshot(&cache),
-        cold,
-        "warm link must reuse backend objects"
-    );
-    assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), first);
-    cc(
-        &t,
-        "changing",
-        "__declspec(noinline) int changing(void) { return 22; }",
-        target,
-        "-flto=thin",
-    );
-    success(c.output().unwrap());
-    let edited = std::fs::read(t.path("app.exe")).unwrap();
-    assert_ne!(edited, first);
-    let warm = cache_snapshot(&cache);
-    assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
-    assert!(
-        cold.iter().any(|(key, old)| warm.get(key) == Some(old)),
-        "unaffected backend objects should survive an edit"
-    );
-    let pdb = std::fs::read(t.path("app.pdb")).unwrap();
-    std::fs::remove_dir_all(&cache).unwrap();
-    success(c.output().unwrap());
-    assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), edited);
-    assert_eq!(std::fs::read(t.path("app.pdb")).unwrap(), pdb);
-    if let Some(mut run) = pe_command(&t.path("app.exe")) {
-        assert_eq!(run.output().unwrap().status.code(), Some(42));
+    for weak in [true, false] {
+        let attribute = if weak { "__declspec(selectany)" } else { "" };
+        let a = cc(
+            &t,
+            "a",
+            &format!("{attribute} int choose = 7;"),
+            target,
+            "-flto=thin",
+        );
+        let b = cc(
+            &t,
+            "b",
+            &format!("{attribute} int choose = 11;"),
+            target,
+            "-flto",
+        );
+        for (first, second, expected) in [(&a, &b, 7), (&b, &a, 11)] {
+            let output = command(&t, &library, "x64")
+                .args([&entry, first, second])
+                .output()
+                .unwrap();
+            if !weak {
+                assert!(!output.status.success(), "{output:?}");
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains("duplicate symbol `choose`"),
+                    "{output:?}"
+                );
+                continue;
+            }
+            success(output);
+            let data = pe_section_bytes(&t.path("app.exe"), b".data");
+            assert_eq!(i32::from_le_bytes(data[..4].try_into().unwrap()), expected);
+            if let Some(mut run) = pe_command(&t.path("app.exe")) {
+                assert_eq!(run.output().unwrap().status.code(), Some(expected));
+            }
+        }
     }
-    let invalid = t.path("cache-is-a-file");
-    std::fs::write(&invalid, b"keep me").unwrap();
-    let failed = c
-        .arg(format!("--lto-cache-dir={}", invalid.display()))
-        .output()
-        .unwrap();
-    assert!(!failed.status.success(), "{failed:?}");
-    assert!(
-        String::from_utf8_lossy(&failed.stderr).contains("ThinLTO cache"),
-        "{failed:?}"
-    );
-    assert_eq!(std::fs::read(invalid).unwrap(), b"keep me");
 }

@@ -7,8 +7,9 @@
 //! bitcode module to a code generator, say which symbols must survive, and get
 //! back native objects to link normally.
 //!
-//! ThinLTO-only input sets use LLVM's parallel, cached ThinLTO pipeline.
-//! Mixed full/ThinLTO input sets retain full-LTO compilation.
+//! ThinLTO inputs use LLVM's parallel, cached ThinLTO pipeline. Mixed inputs
+//! compile through separate full/ThinLTO generators with native symbol resolution
+//! across that boundary; incompatible module flags are never merged.
 //!
 //! The library is loaded dynamically on Unix and Windows. The driver supplies
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
@@ -52,6 +53,7 @@ type CodegenCompile = unsafe extern "C" fn(LtoCodeGen, *mut usize) -> *const c_v
 type GetErrorMessage = unsafe extern "C" fn() -> *const c_char;
 
 mod library;
+mod mixed;
 mod thin;
 use library::DynamicLibrary;
 
@@ -350,19 +352,15 @@ impl Session {
         if !parsed.is_empty() && parsed.iter().all(Option::is_none) {
             return thin::compile(self, modules, preserve, &cross_references, model, options);
         }
-        let mut codegen = Codegen::new(&self.lib)?;
-        codegen.set_pic(model)?;
-        for (module, data) in parsed.into_iter().zip(modules) {
-            let module = match module {
-                Some(module) => module,
-                None => Module::parse(&self.lib, data)?,
-            };
-            codegen.add_module(module)?;
+        if parsed.iter().any(Option::is_none) {
+            return mixed::compile(self, modules, parsed, preserve, model, options);
         }
-        for name in preserve {
-            codegen.preserve(name);
-        }
-        Ok(vec![codegen.compile()?])
+        Ok(vec![compile_full(
+            &self.lib,
+            parsed.into_iter().flatten(),
+            preserve,
+            model,
+        )?])
     }
 
     /// Copy the metadata needed for format-specific symbol resolution.
@@ -433,4 +431,21 @@ pub struct ModuleMetadata {
 pub struct CompileOptions<'a> {
     pub threads: usize,
     pub cache_dir: Option<&'a Path>,
+}
+
+fn compile_full<'session, 'name>(
+    lib: &'session Lib,
+    modules: impl IntoIterator<Item = Module<'session>>,
+    preserve: impl IntoIterator<Item = &'name [u8]>,
+    model: u32,
+) -> Result<Vec<u8>> {
+    let mut codegen = Codegen::new(lib)?;
+    codegen.set_pic(model)?;
+    for module in modules {
+        codegen.add_module(module)?;
+    }
+    for name in preserve {
+        codegen.preserve(name);
+    }
+    codegen.compile()
 }

@@ -1185,7 +1185,7 @@ fn link_inner<'link>(
             }
             if let Some(generated) = lto.compile(&objects)? {
                 // A new extraction round can change the number of generated
-                // objects (including a ThinLTO-to-full-LTO transition).
+                // objects as full or ThinLTO archive members become needed.
                 let empty = directives::object(objects[0].header.machine, &[])?;
                 let empty = input_context.storage().retain(empty).as_slice();
                 for &slot in &generated_slots {
