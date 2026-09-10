@@ -16,7 +16,7 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | Shared memory | Passive output segments, atomic once-only startup, concurrent worker tests | Broader pthread application and SDK coverage; segment merging and BSS output-size optimization |
 | TLS | Static and per-thread TLS, allocation metadata, retained templates and __wasm_init_tls | Dynamic-library TLS relocations and broader runtime coverage |
 | Shared libraries | Not implemented | dylink.0, imported bases, dynamic relocations, dependencies and runtime loading |
-| Relocatable output | Not implemented | Re-emitted linking symbols, COMDATs, relocations and partial-link tests |
+| Relocatable output | Symbolic relocations, COMDAT/constructor/TLS metadata, native/LTO/archive input, mixed bald/LLD link chains and real toolchains | Partial-link GC, additional object forms and broader application coverage |
 | Modern reference types | Basic function/reference value types | GC/typed-reference types and related index spaces |
 | Metadata | DWARF, function names, producers and custom sections | Complete name subsections and advanced debug relocation coverage |
 
@@ -32,9 +32,10 @@ runtime behavior, with uncompressed LLD as the reference.
 
 Real-toolchain checks cover C WASI libc, two Rust targets and Emscripten C, EM_JS,
 C++ standard-library use, native exceptions and pthread TLS. Emscripten C, C++,
-exception and pthread cases also run with memory64/table64. These are acceptance workloads,
+exception and pthread cases also run with memory64/table64. The toolchain cases
+run directly and through an intermediate relocatable object. These are acceptance workloads,
 not proof that every project or compiler version is supported.
 
-Next dependency-heavy milestones are dynamic-library and relocatable-output
-support. Each must retain its own round-trip/runtime acceptance tests rather than
-rely on flag parsing.
+The next dependency-heavy milestone is dynamic-library support, including loader
+metadata and runtime relocation tests. Remaining object-model and partial-link
+gaps retain their own round-trip acceptance tests.

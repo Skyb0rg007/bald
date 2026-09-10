@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--relocatable', action='store_true')
     parser.add_argument('--memory64', action='store_true')
     parser.add_argument('--shared-memory', action='store_true')
     parser.add_argument('--compress-relocations', action='store_true')
@@ -35,6 +36,9 @@ def main():
     args = parser.parse_args()
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
+    if args.relocatable and (args.shared_memory or args.compress_relocations):
+        parser.error('partial links do not use final shared-memory/compression modes')
+    base_flags = ['-r', '--strip-debug'] if args.relocatable else ['--no-entry', '--export=f0', '--gc-sections', '--strip-all']
     bald = Path(args.bald).resolve()
     flags = ['--compress-relocations'] if args.compress_relocations else []
     if args.shared_memory:
@@ -50,7 +54,8 @@ def main():
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
         'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
         'memory64': args.memory64,
-        'link_flags': ['--no-entry', '--export=f0', '--gc-sections', '--strip-all', *flags],
+        'relocatable': args.relocatable,
+        'link_flags': [*base_flags, *flags],
         'shared_memory': args.shared_memory,
         'compress_relocations': args.compress_relocations,
         'kernel': platform.release(),
@@ -83,10 +88,14 @@ def main():
             results = {name: {'instructions': [], 'counter_running_percent': [], 'output_bytes': 0} for name in ['bald', 'lld']}
             for name, tool in [('bald',bald), ('lld',args.lld)]:
                 out = work / f'{name}.wasm'
-                cmd = [tool, '--no-entry','--export=f0','--gc-sections','--strip-all', *flags, '@'+str(response), '-o', out]
+                cmd = [tool, *base_flags, *flags, '@'+str(response), '-o', out]
                 run(cmd)
+                executable = out
+                if args.relocatable:
+                    executable = work / f'{name}.linked.wasm'
+                    run([args.lld, '--no-entry', '--export=f0', '--gc-sections', '--strip-all', *flags, out, '-o', executable])
                 js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(Number(e.f0(process.argv[3]==='64'?0n:0))!==Number(process.argv[2])) process.exit(1);"
-                run(['node',*node_flags,'-e',js,out,n,'64' if args.memory64 else '32'])
+                run(['node',*node_flags,'-e',js,executable,n,'64' if args.memory64 else '32'])
                 results[name]['output_bytes'] = out.stat().st_size
             for sample in range(args.samples):
                 order = [('bald',bald),('lld',args.lld)]
@@ -96,7 +105,7 @@ def main():
                     out = work / f'{name}.wasm'
                     out.unlink(missing_ok=True)
                     counters = work / f'{name}.perf.csv'
-                    cmd = [tool,'--no-entry','--export=f0','--gc-sections','--strip-all',*flags,'@'+str(response),'-o',out]
+                    cmd = [tool,*base_flags,*flags,'@'+str(response),'-o',out]
                     run(['perf','stat','--no-big-num','-x',',','-o',counters,'-e','instructions:u','--',*cmd])
                     rows = list(csv.reader(counters.read_text().splitlines()))
                     event = next(r for r in rows if len(r)>4 and r[2]=='instructions:u')

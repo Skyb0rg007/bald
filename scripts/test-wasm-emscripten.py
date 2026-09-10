@@ -13,8 +13,12 @@ import tempfile
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--sdk', required=True, type=Path, help='activated emsdk directory (tested: 4.0.14)')
 p.add_argument('--linker', required=True, type=Path)
+p.add_argument('--partial', action='store_true', help='insert a relocatable link before the final link')
 a = p.parse_args()
 sdk, linker = a.sdk.resolve(), a.linker.resolve()
+if a.partial:
+    os.environ['BALD_REAL_LINKER'] = str(linker)
+    linker = Path(__file__).with_name('wasm-partial-driver.py').resolve()
 with tempfile.TemporaryDirectory(prefix='bald-wasm-emcc-') as tmp:
     d = Path(tmp)
     tools = d/'llvm'

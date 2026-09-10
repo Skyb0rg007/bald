@@ -2,7 +2,7 @@ use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-type Ref = (usize, usize);
+pub(crate) type Ref = (usize, usize);
 
 fn select_comdats(objects: &mut [Object], active: &[bool]) {
     let mut selected = HashSet::new();
@@ -71,7 +71,7 @@ fn definitions(objects: &[Object], active: &[bool]) -> Result<HashMap<String, Re
     Ok(defs)
 }
 
-fn resolve(objects: &[Object], defs: &HashMap<String, Ref>, r: Ref) -> Ref {
+pub(crate) fn resolve(objects: &[Object], defs: &HashMap<String, Ref>, r: Ref) -> Ref {
     let s = &objects[r.0].symbols[r.1];
     if s.local() {
         r
@@ -86,7 +86,7 @@ fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref) ->
     Ok(())
 }
 
-fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a [u8]> {
+pub(crate) fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a [u8]> {
     let o = &objects[r.0];
     let s = &o.symbols[r.1];
     ensure!(s.kind == 0, "{} is not a function", s.name);
@@ -257,6 +257,9 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             break defs;
         }
     };
+    if opts.relocatable {
+        return crate::partial::link(opts, &objects, &active, &defs, &roots);
+    }
     let memory64 = opts.memory64.unwrap_or_else(|| {
         objects
             .iter()
@@ -1296,28 +1299,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     .context("local-relative memory relocation outside data")?;
                 value = value.wrapping_sub(data_addrs[&(oi, di)] + r.offset as u64);
             }
-            let width = r.width();
-            if width == 4 || width == 5 {
-                // Local-relative I32 values are two's-complement offsets.
-                if r.kind == 23 {
-                    value &= u64::from(u32::MAX);
-                }
-                ensure!(value <= u64::from(u32::MAX), "32-bit relocation overflow");
+            if r.kind == 23 {
+                value &= u64::from(u32::MAX);
             }
-            if width == 4 {
-                bytes[r.offset..r.offset + 4].copy_from_slice(&(value as u32).to_le_bytes());
-            } else if width == 8 {
-                bytes[r.offset..r.offset + 8].copy_from_slice(&value.to_le_bytes());
-            } else {
-                for j in 0..width {
-                    bytes[r.offset + j] =
-                        ((value >> (j * 7)) & 127) as u8 | if j + 1 < width { 128 } else { 0 };
-                }
-                let sign = if width == 5 { 1u64 << 31 } else { 1u64 << 63 };
-                if r.signed() && value & sign != 0 {
-                    bytes[r.offset + width - 1] |= if width == 5 { 0x70 } else { 0x7e };
-                }
-            }
+            r.write_value(&mut bytes[r.offset..r.offset + r.width()], value)?;
         }
         Ok(bytes)
     };
@@ -1782,41 +1767,6 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             section(&mut output, 0, &p);
         }
     }
-    if !opts.strip_all {
-        let mut producers = BTreeMap::<String, BTreeMap<String, String>>::new();
-        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-            for (field, tool, version) in &object.producers {
-                producers
-                    .entry(field.clone())
-                    .or_default()
-                    .entry(tool.clone())
-                    .or_insert_with(|| version.clone());
-            }
-        }
-        if !producers.is_empty() {
-            p.clear();
-            name(&mut p, "producers");
-            uint(&mut p, producers.len() as u32);
-            for (field, tools) in producers {
-                name(&mut p, &field);
-                uint(&mut p, tools.len() as u32);
-                for (tool, version) in tools {
-                    name(&mut p, &tool);
-                    name(&mut p, &version);
-                }
-            }
-            section(&mut output, 0, &p);
-        }
-    }
-    if !features.is_empty() {
-        p.clear();
-        name(&mut p, "target_features");
-        uint(&mut p, features.len() as u32);
-        for (feature, prefix) in features {
-            p.push(prefix);
-            name(&mut p, &feature);
-        }
-        section(&mut output, 0, &p);
-    }
+    crate::metadata::append(&mut output, &objects, &active, features, opts.strip_all);
     Ok(output)
 }

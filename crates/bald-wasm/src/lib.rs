@@ -5,7 +5,9 @@ mod binary;
 mod compress;
 mod link;
 mod lto;
+mod metadata;
 mod object;
+mod partial;
 mod runtime;
 mod types;
 
@@ -15,6 +17,7 @@ use std::path::PathBuf;
 #[derive(Debug)]
 pub struct Options {
     pub output: PathBuf,
+    pub relocatable: bool,
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
@@ -54,6 +57,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             output: "a.out.wasm".into(),
+            relocatable: false,
             lto_library: None,
             lto_cache: None,
             llvm_args: vec![],
@@ -114,6 +118,11 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--initial-heap" => {
                 opts.initial_heap = value()?.parse().context("invalid initial heap")?
             }
+            "-r" | "--relocatable" => {
+                opts.relocatable = true;
+                opts.entry = None;
+                opts.gc = false;
+            }
             "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
@@ -130,7 +139,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 static linker\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nDynamic linking and relocatable output are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 static linker\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nDynamic linking is unsupported."
                 );
                 return Ok(());
             }
@@ -263,10 +272,35 @@ pub fn run(args: &[&str]) -> Result<()> {
         !(opts.import_table && opts.export_table),
         "--import-table and --export-table may not be used together"
     );
+    ensure!(
+        !opts.relocatable
+            || (!opts.gc
+                && !opts.compress_relocations
+                && !opts.shared_memory
+                && !opts.import_dynamic
+                && opts.initial_memory.is_none()
+                && opts.max_memory.is_none()
+                && opts.global_base.is_none()
+                && !opts.stack_first
+                && !opts.import_table
+                && !opts.export_table
+                && opts.import_memory.is_none()
+                && opts.entry.is_none()
+                && opts.initial_heap == 0
+                && opts.stack_size == 65536
+                && !opts.no_growable_memory
+                && !opts.growable_table
+                && opts.table_base == 1),
+        "relocatable output does not support GC, compression or final memory/table layout options"
+    );
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
     let bytes = link::link(&opts)?;
     // Validation catches malformed instruction streams as well as linker mistakes.
     // Keep this enabled until the backend's object validation is comprehensive.
+    if opts.relocatable {
+        object::Object::parse("<relocatable output>".into(), &bytes)
+            .context("validating relocatable output metadata")?;
+    }
     wasmparser::Validator::new_with_features(
         wasmparser::WasmFeatures::default() | wasmparser::WasmFeatures::LEGACY_EXCEPTIONS,
     )

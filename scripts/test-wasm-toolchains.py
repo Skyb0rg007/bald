@@ -12,10 +12,14 @@ import tempfile
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--linker', required=True, type=Path)
+p.add_argument('--partial', action='store_true', help='insert a relocatable link before the final link')
 p.add_argument('--sysroot', required=True, type=Path)
 p.add_argument('--resource-dir', type=Path)
 a = p.parse_args()
 linker = a.linker.resolve()
+if a.partial:
+    os.environ['BALD_REAL_LINKER'] = str(linker)
+    linker = Path(__file__).with_name('wasm-partial-driver.py').resolve()
 clang = os.environ.get('CLANG', 'clang')
 node = os.environ.get('NODE', 'node')
 rustc = os.environ.get('RUSTC', 'rustc')

@@ -61,6 +61,8 @@ jobs:
           rustup target add wasm32-wasip1 wasm32-unknown-unknown
           python3 scripts/test-wasm-toolchains.py --linker target/ci-test/bald-wasm --sysroot /usr
           python3 scripts/test-wasm-toolchains.py --linker target/ci-test/bald --sysroot /usr
+          python3 scripts/test-wasm-toolchains.py --partial --linker target/ci-test/bald-wasm --sysroot /usr
+          python3 scripts/test-wasm-toolchains.py --partial --linker target/ci-test/bald --sysroot /usr
       - name: Emscripten C, C++ and exception runtime tests
         run: |
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/bald-emsdk
@@ -68,6 +70,8 @@ jobs:
           /tmp/bald-emsdk/emsdk activate 4.0.14
           python3 scripts/test-wasm-emscripten.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
           python3 scripts/test-wasm-emscripten.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-emscripten.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-emscripten.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
 
   linux-cross:
     # Cross compilers and QEMU turn the AArch64/RISC-V integration tests from

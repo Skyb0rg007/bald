@@ -674,7 +674,8 @@ are checked alongside explicit runtime results.
 **Experimental wasm32/wasm64 WebAssembly** support is available through
 `bald --wasm`, `bald -m wasm32`, `bald -m wasm64`, or the standalone `bald-wasm`
 binary. The backend supports static C/C++ and Rust links, full/ThinLTO, shared
-memory and per-thread TLS, with WASI and Emscripten acceptance programs.
+memory, per-thread TLS, and relocatable output, with WASI and Emscripten
+acceptance programs.
 See [the WebAssembly backend documentation](crates/bald-wasm/README.md) for
 commands, tests, and remaining parity gaps.
 

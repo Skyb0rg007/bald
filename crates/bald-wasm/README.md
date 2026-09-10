@@ -54,6 +54,26 @@ fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
 The pool is created only for archive inputs; Wasm resolution and layout remain
 serial. These flags control linker workers, not WebAssembly application threads.
 
+## Relocatable output
+
+`-r` / `--relocatable` combines objects into another LLVM object. It preserves
+undefined symbols, symbolic relocations, COMDAT groups, constructors, TLS and
+custom/debug metadata for the next link. Archives and LTO use the same selection
+and compilation stages as final links. bald and wasm-ld partial outputs can be
+mixed in successive link stages.
+
+```sh
+target/release/bald-wasm -r first.o second.o -o combined.o
+target/release/bald-wasm --no-entry --export=answer combined.o third.o -o app.wasm
+```
+
+Partial output keeps the linking symbol table even with `--strip-all`. Garbage
+collection, relocation compression, and final memory/table layout options are
+rejected in this mode; apply them at the final link. Undefined references remain
+undefined rather than becoming runtime imports simply because they passed
+through a partial link. Both object metadata and the emitted Wasm instruction
+stream are validated before atomic publication.
+
 ## Static WebAssembly feature set
 
 - Strong, weak, local, common and absolute symbols; common size/alignment
@@ -86,11 +106,12 @@ The acceptance scripts execute real C WASI libc allocation/stdio, Rust WASI
 standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
 C++ iostream/vector, native C++ exceptions, and pthread creation/join with TLS.
 The Emscripten C, C++, exception and pthread cases run in both wasm32 and wasm64
-modes. These establish tested workloads rather than compatibility with every application or SDK version.
+modes. The same workloads also pass through a partial link using the scripts’
+`--partial` option. These establish tested workloads rather than compatibility with every application or SDK version.
 
 ## Separate parity work
 
-Dynamic linking, relocatable output, multiple/custom tables, GC/reference-type objects,
+Dynamic linking, multiple/custom tables, GC/reference-type objects,
 and passive input data/element segments remain unsupported. Static modules can
 import unresolved PIC data, but producing or consuming shared libraries is not
 yet supported. Ordinary active object data segments are supported and become
@@ -102,7 +123,8 @@ options or input semantics fail explicitly.
 
 ## Shared implementation
 
-The backend reuses `bald-binary-read` for bounds checks and LEB decoding,
+Final and partial output share fixed-width relocation encoding and producer/feature
+metadata emission. The backend reuses `bald-binary-read` for bounds checks and LEB decoding,
 `bald-binary-write` for unsigned/signed LEB encoding, and `bald-arithmetic` for
 checked alignment. Index encodings retain their five-byte limit; 64-bit address
 encodings use the existing ten-byte codecs. The signed writer is also used by Mach-O dyld metadata.

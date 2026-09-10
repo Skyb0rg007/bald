@@ -28,7 +28,7 @@ def run(*args, ok=True):
     command = [str(a) for a in args]
     if command[0] == BINARY:
         command[1:1] = shlex.split(os.environ.get('BALD_WASM_ARGS', ''))
-    p = subprocess.run(command, capture_output=True, text=True)
+    p = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'LLVM_DISABLE_SYMBOLIZATION':'1'})
     if ok and p.returncode:
         raise AssertionError(f'{args}:\n{p.stdout}\n{p.stderr}')
     return p
@@ -208,6 +208,127 @@ helper:
             self.compare([obj], ['--shared-memory', '--export=get', '--export=__wasm_init_tls'],
                 '[e.get(), (e.__wasm_init_tls(80000), e.get())]', [42, 42])
 
+
+    def partial(self, objects, *flags, linker=BINARY):
+        index = getattr(self, '_partial_index', 0)
+        self._partial_index = index + 1
+        out = self.dir/f'partial{index}.o'
+        run(linker, '-r', *flags, *objects, '-o', out)
+        return out
+
+    def test_partial_link_chains_and_late_resolution(self):
+        caller = self.obj('caller', 'extern int helper(int); extern int data; int result(void) { return helper(data); }', '-g')
+        helper = self.obj('helper', 'int helper(int n) { return n*2; }', '-g')
+        data = self.obj('data', 'int data = 21;', '-g')
+        for first in [BINARY, LLD]:
+            one = self.partial([caller], linker=first)
+            missing = run(BINARY, '--no-entry', '--export=result', one, '-o', self.dir/'bad.wasm', ok=False)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn('undefined symbol', missing.stderr)
+            for second in [BINARY, LLD]:
+                two = self.partial([one, helper], linker=second)
+                self.compare([two, data], ['--export=result'], 'e.result()', 42)
+
+    def test_partial_comdat_constructors_and_function_pointers(self):
+        objects = []
+        for name, source in [('a', 'extern "C" int a(){return twice(10);}'),
+                             ('b', 'extern "C" int b(){return twice(11);}'),
+                             ('c', 'extern "C" int c(){return twice(21);}')]:
+            path = self.dir/(name+'.cc')
+            path.write_text('template<class T> __attribute__((noinline)) T twice(T x){return x*2;} '+source)
+            obj = path.with_suffix('.o')
+            run(CLANG, '--target=wasm32', '-O1', '-g', '-c', path, '-o', obj)
+            objects.append(obj)
+        entry = self.obj('entry', '''
+            extern int a(void), b(void), c(void);
+            int (*volatile ptr)(void) = a;
+            volatile int initialized;
+            __attribute__((constructor)) void init(void) { initialized=ptr()+b(); }
+            int result(void) { return initialized+c(); }
+        ''', '-g')
+        for producer in [BINARY, LLD]:
+            combined = self.partial([objects[0], objects[1], entry], linker=producer)
+            self.compare([combined, objects[2]], ['--export=result'], 'e.result()', 84)
+
+    def test_partial_pic_weak_and_strong_override(self):
+        weak = self.obj('weak', '__attribute__((weak)) int helper(void) { return 1; }')
+        caller = self.obj('caller', '''
+            extern int helper(void); extern int data;
+            extern int absent(void) __attribute__((weak));
+            int result(void) { return absent ? 0 : helper()+data; }
+        ''', '-fPIC')
+        strong = self.obj('strong', 'int helper(void) { return 21; } int data=21;')
+        for producer in [BINARY, LLD]:
+            combined = self.partial([caller, weak], linker=producer)
+            self.compare([combined, strong], ['--export=result'], 'e.result()', 42)
+
+    def test_partial_archive_selection_and_forced_symbol(self):
+        caller = self.obj('caller', 'extern int helper(void); int result(void){return helper();}')
+        helper = self.obj('helper', 'int helper(void){return 42;}')
+        unused = self.obj('unused', 'int force_me(void){return 9;} int should_stay_lazy(void){return 3;}')
+        archive = self.dir/'library.a'
+        run(AR, 'rcs', archive, helper, unused)
+        combined = self.partial([caller, archive])
+        # Adding a definition of the unused member's symbol must not conflict.
+        duplicate = self.obj('duplicate', 'int should_stay_lazy(void){return 4;}')
+        self.compare([combined, duplicate], ['--export=result'], 'e.result()', 42)
+        forced = self.partial([caller, archive], '-u', 'force_me', '--export=force_me')
+        self.compare([forced], ['--export=result'], '[e.result(),e.force_me()]', [42,9])
+
+    def test_partial_full_thin_lto(self):
+        for mode in ['-flto', '-flto=thin']:
+            caller = self.obj('caller', 'extern int helper(int); int result(void){return helper(21);}', mode)
+            helper = self.obj('helper', 'int helper(int n){return n*2;}', mode)
+            combined = self.partial([caller, helper])
+            self.compare([combined], ['--export=result'], 'e.result()', 42)
+
+    def test_partial_memory64_and_shared_tls(self):
+        for target in ['wasm32', 'wasm64']:
+            self.node_flags = MEMORY64_NODE_FLAGS if target == 'wasm64' else []
+            obj = self.obj('tls', '''
+                _Thread_local volatile long value = 42;
+                _Thread_local volatile long zero;
+                long result(void){return value+zero;}
+                void set(long n){value=n;zero=1;}
+                extern void __wasm_init_tls(void *);
+                void reset(void *p){__wasm_init_tls(p);}
+            ''', '--target='+target, '-matomics', '-mbulk-memory')
+            for producer in [BINARY, LLD]:
+                combined = self.partial([obj], '-m', target, linker=producer)
+                self.compare([combined], ['-m', target, '--shared-memory', '--max-memory=262144',
+                    '--export=result', '--export=set', '--export=reset'],
+                    'Number((e.set(9'+('n' if target == 'wasm64' else '')+'),e.reset(80000'+('n' if target == 'wasm64' else '')+'),e.result()))', 42)
+
+    def test_partial_export_names_and_strip_debug(self):
+        obj = self.obj('alias', '__attribute__((export_name("answer"))) int implementation(void){return 42;}', '-g')
+        for flags in [[], ['--strip-debug'], ['--strip-all']]:
+            combined = self.partial([obj], *flags)
+            self.compare([combined], [], 'e.answer()', 42)
+
+    def test_partial_rejects_final_layout_options(self):
+        obj = self.obj('a', 'int result(void){return 42;}')
+        out = self.dir/'preserved.o'
+        out.write_bytes(b'previous output')
+        for option in ['--gc-sections', '--shared-memory', '--initial-memory=131072', '--import-table']:
+            result = run(BINARY, '-r', option, obj, '-o', out, ok=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('relocatable output', result.stderr)
+            self.assertEqual(out.read_bytes(), b'previous output')
+
+    def test_partial_retained_data_segment(self):
+        def section(kind, payload):
+            assert len(payload) < 128
+            return bytes([kind, len(payload)]) + payload
+        obj = self.dir/'retained.o'
+        output = b'\0asm\1\0\0\0'
+        output += section(2, bytes([1, 3])+b'env'+bytes([15])+b'__linear_memory'+bytes([2, 0, 0]))
+        output += section(11, bytes([1, 0, 0x41, 0, 0x0b, 4, 0x78, 0x56, 0x34, 0x12]))
+        # Linking v2: no symbols; one aligned data segment with RETAIN (bit 2).
+        output += section(0, bytes([7])+b'linking'+bytes([2, 8, 1, 0, 5, 5, 1, 1])+b'x'+bytes([2, 4]))
+        obj.write_bytes(output)
+        for inputs in [[obj], [self.partial([obj])]]:
+            out = self.link(inputs, '--gc-sections', '--global-base=1024')
+            self.assertEqual(self.execute(out, 'new DataView(e.memory.buffer).getUint32(1024,true)'), 0x12345678)
 
     def test_cross_object_calls_data_and_bss(self):
         a = self.obj('a', 'extern int value; extern int twice(int); int zero; int result(void) { zero = twice(value); return zero; }')
@@ -487,13 +608,15 @@ counter:
         payload = c.read_bytes()
         header = f'{"large.o/":<16}{0:<12}{0:<6}{0:<6}{"644":<8}{len(payload):<10}`\n'.encode()
         archive.write_bytes(b'!<arch>\n'+header+payload+(b'\n' if len(payload)%2 else b''))
-        out = self.link([a,b,c], '--export=result', '--export=shared')
-        self.assertEqual(self.execute(out, '[e.result(),e.shared.value%64]'), [42,0])
+        for inputs in [[a,b,c], [self.partial([a,b,c])]]:
+            out = self.link(inputs, '--export=result', '--export=shared')
+            self.assertEqual(self.execute(out, '[e.result(),e.shared.value%64]'), [42,0])
         out = self.link([a,archive], '--export=result')
         self.assertEqual(self.execute(out, 'e.result()'), 42)
         d = symbol_object('absolute.o', 0x200, leb(0xffffffff)+leb(42)+bytes([0]))
         a = self.obj('address', 'extern char shared; int result(void) { return (unsigned long)&shared; }')
-        self.assertEqual(self.execute(self.link([a,d], '--export=result'), 'e.result()'), 42)
+        for inputs in [[a,d], [self.partial([a,d])]]:
+            self.assertEqual(self.execute(self.link(inputs, '--export=result'), 'e.result()'), 42)
 
     def test_named_section_boundaries(self):
         a = self.obj('a', '__attribute__((section("items"))) int first=21; extern int __start_items[],__stop_items[]; int result(void) { int n=0; for(int *p=__start_items;p<__stop_items;p++) n+=*p; return n; }')
@@ -530,8 +653,10 @@ counter:
             path=self.dir/(prefix+'.o')
             path.write_bytes(output)
             return path
-        out=self.link([obj('left'),obj('right')], '--export=left_read','--export=right_read','--allow-undefined')
-        self.assertEqual(self.execute(out,'[e.left_read(),e.right_read()]','{env:{left:7,right:42}}'),[7,42])
+        objects = [obj('left'), obj('right')]
+        for inputs in [objects, [self.partial(objects)]]:
+            out=self.link(inputs, '--export=left_read','--export=right_read','--allow-undefined')
+            self.assertEqual(self.execute(out,'[e.left_read(),e.right_read()]','{env:{left:7,right:42}}'),[7,42])
 
     def test_imported_table_with_custom_base(self):
         a = self.obj('table', 'int twice(int n) { return n*2; } int (*volatile ptr)(int)=twice; int result(void) { return ptr(21); }')

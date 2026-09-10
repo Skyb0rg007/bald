@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Acceptance-test driver: insert a bald partial link before the final link.
+
+BALD_REAL_LINKER selects the backend. This is a test harness for the compiler
+argument forms used by test-wasm-toolchains.py and test-wasm-emscripten.py.
+"""
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def expand(args):
+    for arg in args:
+        if arg.startswith('@'):
+            yield from expand(shlex.split(Path(arg[1:]).read_text()))
+        else:
+            yield arg
+
+
+real = os.environ['BALD_REAL_LINKER']
+args = list(expand(sys.argv[1:]))
+if any(arg in ('--version', '-v', '--help', '-h', '-r', '--relocatable') for arg in args):
+    raise SystemExit(subprocess.call([real, '--wasm', *args]))
+partial, final = [], []
+# Options with a separate value must be consumed before identifying input files.
+value_options = {'-o', '--output', '-L', '-l', '-u', '--undefined', '-m', '-mllvm', '-flavor',
+    '-z', '--export', '--export-if-defined', '--entry', '-e', '--initial-memory',
+    '--max-memory', '--initial-heap', '--global-base', '--table-base', '--threads',
+    '--lto-library', '--thinlto-cache-dir', '--allow-undefined-file', '--unresolved-symbols'}
+shared_options = {'-m', '-mllvm', '-flavor', '-u', '--undefined', '--export',
+    '--export-if-defined', '--export-all', '--export-dynamic', '--no-export-dynamic',
+    '--strip-debug', '-S', '--lto-library', '--thinlto-cache-dir', '--threads', '--no-threads'}
+library_options = {'-L', '-l', '--whole-archive', '--no-whole-archive'}
+i = 0
+while i < len(args):
+    arg = args[i]; key = arg.split('=', 1)[0]; group = [arg]; i += 1
+    if key in value_options and '=' not in arg:
+        group.append(args[i]); i += 1
+    library = key in library_options or arg.startswith(('-L', '-l')) and not arg.startswith('--')
+    if library:
+        partial.extend(group)
+    elif key in shared_options or arg.startswith(('-mwasm', '-u')) and not arg.startswith('--'):
+        partial.extend(group); final.extend(group)
+    elif not arg.startswith('-'):
+        partial.append(arg)
+        # JS stubs supply import policy as well as lazy archive dependencies.
+        with open(arg, 'rb') as source:
+            if source.read(5) == b'#STUB': final.append(arg)
+    else:
+        final.extend(group)
+with tempfile.TemporaryDirectory(prefix='bald-partial-driver-') as tmp:
+    combined = str(Path(tmp)/'combined.o')
+    subprocess.run([real, '--wasm', '-r', *partial, '-o', combined], check=True)
+    subprocess.run([real, '--wasm', *final, combined], check=True)
