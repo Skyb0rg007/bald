@@ -100,6 +100,64 @@ pub(crate) fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a
     };
     Ok(o.types[ty as usize])
 }
+
+// An unresolved function's direct calls determine its import signature.
+// Address-only declarations can use that signature too, without changing the
+// independent call_indirect types at their use sites. Normalize the input import
+// types so final and partial output share the existing import/resolution paths.
+fn normalize_import_signatures(
+    objects: &mut [Object<'_>],
+    active: &[bool],
+    defs: &HashMap<String, Ref>,
+) -> Result<()> {
+    let mut groups = HashMap::<&str, Vec<Ref>>::new();
+    for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (si, s) in object.symbols.iter().enumerate() {
+            if s.kind == 0 && s.undefined() && !s.local() && !defs.contains_key(&s.name) {
+                groups.entry(&s.name).or_default().push((oi, si));
+            }
+        }
+    }
+    let mut changes = Vec::new();
+    for refs in groups.values() {
+        let first = function_type(objects, refs[0])?;
+        if refs
+            .iter()
+            .all(|&r| function_type(objects, r).is_ok_and(|ty| ty == first))
+        {
+            continue;
+        }
+        let selected = refs
+            .iter()
+            .copied()
+            .find(|&(oi, si)| objects[oi].is_called_directly(si))
+            .unwrap_or(refs[0]);
+        for &r in refs {
+            if !objects[r.0].is_called_directly(r.1)
+                && function_type(objects, r)? != function_type(objects, selected)?
+            {
+                changes.push((r, selected));
+            }
+        }
+    }
+    drop(groups);
+    for ((oi, si), selected) in changes {
+        let source = &objects[selected.0];
+        let import = &source.imports[source.symbols[selected.1].index as usize];
+        let signature = source.types[import.ty as usize];
+        let object = &mut objects[oi];
+        let ty = object
+            .types
+            .iter()
+            .position(|&ty| ty == signature)
+            .unwrap_or_else(|| {
+                object.types.push(signature);
+                object.types.len() - 1
+            });
+        object.imports[object.symbols[si].index as usize].ty = ty as u32;
+    }
+    Ok(())
+}
 fn align(n: u64, power: u32) -> Result<u64> {
     let alignment = 1u64.checked_shl(power).context("alignment overflow")?;
     let aligned =
@@ -283,6 +341,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             break defs;
         }
     };
+    normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
         return crate::partial::link(opts, &objects, &active, &defs, &roots);
     }

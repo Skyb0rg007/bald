@@ -855,6 +855,64 @@ void (*address(void))(void){return value;}''',*compile_flags)
             self.assertIn('signature mismatch',result.stderr)
             self.assertEqual(out.read_bytes(),b'previous')
 
+    def test_signature_mismatch_address_only_import(self):
+        direct=self.obj('import_direct','extern int host(int); int direct(void){return host(41);}')
+        address=self.obj('import_address','''extern void host(void);
+void (*volatile p)(void)=host;
+int indirect(void){return ((int (*)(int))p)(41);}''')
+        same=self.obj('import_same','extern int host(int); int (*volatile q)(int)=host; int same(void){return q(41);}')
+        flags=['--allow-undefined','--export=direct','--export=indirect','--export=same','--fatal-warnings']
+        expression='[e.direct(),e.indirect(),e.same()]'
+        for inputs in [[address,same,direct],[direct,same,address],[same,direct,address]]:
+            for linker in [BINARY,LLD]:
+                out=self.link(inputs,*flags,linker=linker)
+                self.assertEqual(self.execute(out,expression,'{env:{host:x=>x+1}}'),[42,42,42])
+                partial=self.dir/'import-address-partial.o'
+                run(linker,'-r','--fatal-warnings',*inputs,'-o',partial)
+                for final_linker in [BINARY,LLD]:
+                    out=self.link([partial],*flags,linker=final_linker)
+                    self.assertEqual(self.execute(out,expression,'{env:{host:x=>x+1}}'),[42,42,42])
+
+    def test_signature_mismatch_import_without_direct_calls(self):
+        integer=self.obj('address_integer','extern int host(int); int (*volatile p)(int)=host; int integer(void){return p(41);}')
+        empty=self.obj('address_empty','extern void host(void); void (*volatile q)(void)=host; int empty(void){q();return 0;}')
+        expression='[e.integer,e.empty].map(f=>{try{return f()}catch(x){if(x instanceof WebAssembly.RuntimeError)return "trap";throw x}})'
+        for inputs,expected in [([integer,empty],[42,'trap']),([empty,integer],['trap',0])]:
+            for linker in [BINARY,LLD]:
+                partial=self.dir/'address-only-import.o'
+                run(linker,'-r','--fatal-warnings',*inputs,'-o',partial)
+                for objects in [inputs,[partial]]:
+                    out=self.link(objects,'--allow-undefined','--export=integer','--export=empty','--fatal-warnings',linker=linker)
+                    self.assertEqual(self.execute(out,expression,'{env:{host:()=>42}}'),expected)
+
+    def test_signature_mismatch_address_only_import_shared_memory64(self):
+        for wide in [False,True]:
+            flags=['-fPIC','-fvisibility=default',*(['--target=wasm64-unknown-unknown'] if wide else [])]
+            direct=self.obj('callback_direct','extern int callback(int); int direct(void){return callback(21);}',*flags)
+            address=self.obj('callback_address','''extern void callback(void);
+void (*volatile p)(void)=callback;
+int indirect(void){return ((int (*)(int))p)(21);}''',*flags)
+            for inputs in [[address,direct],[direct,address]]:
+                for linker in [BINARY,LLD]:
+                    partial=self.dir/'callback-partial.o'
+                    run(linker,'-r',*(['-mwasm64'] if wide else []),*inputs,'-o',partial)
+                    for objects in [inputs,[partial]]:
+                        out=self.link(objects,'--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),linker=linker)
+                        self.assertEqual(self.shared_execute(out,'[a.direct(),a.indirect(),b.direct(),b.indirect()]',memory64=wide),[42,42,42,42])
+
+    def test_signature_mismatch_address_only_import_keeps_direct_errors(self):
+        address=self.obj('conflict_address','extern int host(int); int (*volatile p)(int)=host; int address(void){return p(41);}')
+        direct=self.obj('conflict_direct','extern int host(int); int direct(void){return host(41);}')
+        bad=self.obj('conflict_bad','extern int host(void); int bad(void){return host();}')
+        for inputs in [[address,direct,bad],[bad,address,direct]]:
+            for linker in [BINARY,LLD]:
+                for flags in [['--no-entry','--allow-undefined','--export=address','--export=direct','--export=bad'],['-r']]:
+                    out=self.dir/'conflict.wasm';out.write_bytes(b'previous')
+                    result=run(linker,*flags,*inputs,'-o',out,ok=False)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('mismatch',result.stderr)
+                    self.assertEqual(out.read_bytes(),b'previous')
+
     def test_response_files_and_library_search(self):
         a = self.obj('input with spaces', 'extern int helper(void); int result(void) { return helper(); }')
         b = self.obj('b', 'int helper(void) { return 42; }')

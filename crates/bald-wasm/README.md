@@ -178,9 +178,12 @@ pipeline. `--fatal-warnings` rejects this recovery before output publication;
 warning suppression changes diagnostics, not the resulting trap behavior.
 Address-only declarations resolve to the selected definition without a signature
 warning, allowing function-pointer casts in both final and partial links.
+For unresolved functions, direct callers select the import signature; address-only
+declarations share it. If no declaration calls directly, the first declaration's
+signature is used. Indirect calls retain their own runtime type checks.
 
 Unresolved globals/tags without an import policy remain errors. Incompatible
-import-only signatures, mismatched competing definitions and directly called
+direct-call import signatures, mismatched competing definitions and directly called
 mixed-signature partial links still fail. Separately produced partial objects can participate
 in a final link that recovers mismatched declarations.
 
