@@ -94,6 +94,13 @@ GOT values at instantiation. The data fixup function recomputes stored pointers,
 so applying it again does not add the base twice. Full/ThinLTO and partial-link inputs reuse the existing pipeline with
 PIC code generation. Legacy memory64/table32 and newer table64 ABIs are supported.
 
+`-Bsymbolic` (also `--Bsymbolic`) binds a shared module's own definitions locally,
+including data and function pointers that would otherwise use the loader's GOT.
+Undefined symbols still import normally. The flag does not hide exports; live
+public weak definitions remain exported even with `--no-export-dynamic`, while
+hidden weak definitions stay hidden and garbage collection can remove unused
+ones. Symbolic binding reuses the local GOT and fixup path used by PIE.
+
 Shared and PIE links can consume other `dylink.0` libraries. Their public interfaces
 participate in symbol resolution and type checks; their code/data remain in the
 separate runtime-loaded module. `-lfoo` searches each `-L` directory for

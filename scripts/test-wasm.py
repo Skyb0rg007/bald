@@ -196,6 +196,61 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             out=self.link([obj],'--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}'),[20,20])
 
+    def test_shared_symbolic_binding(self):
+        source = '''
+            int value=30; int *p=&value;
+            int callback(int x){return x+1;} int (*f)(int)=callback;
+            extern int external;
+            int result(void){return *p+f(11)+external;}
+        '''
+        for lto in [[], ['-flto'], ['-flto=thin']]:
+            obj=self.obj('symbolic',source,'-fPIC','-fvisibility=default',*lto)
+            for inputs in [[obj],[self.partial([obj])]]:
+                for linker in [BINARY,LLD]:
+                    for flags,expected in [([],42),(['-Bsymbolic'],52),
+                            (['--Bsymbolic','--no-export-dynamic'],52),
+                            (['-Bsymbolic','--strip-all','--compress-relocations'],52)]:
+                        out=self.link(inputs,'--shared','--export=result','--export=__wasm_call_ctors',*flags,linker=linker)
+                        if flags:
+                            imports=json.loads(run(NODE,'-e',
+                                'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])))))',out).stdout)
+                            got=[i['name'] for i in imports if i['module'].startswith('GOT.')]
+                            self.assertIn('external',got)
+                            self.assertNotIn('value',got)
+                            self.assertNotIn('callback',got)
+                        self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}'),[expected,expected])
+
+    def test_shared_symbolic_weak_memory64(self):
+        obj=self.obj('weak_symbolic','''
+            __attribute__((weak)) int value=42;
+            int *p=&value; int result(void){return *p;}
+        ''','-fPIC','-fvisibility=default','--target=wasm64-unknown-unknown')
+        for linker in [BINARY,LLD]:
+            for flags,expected in [([],10),(['-Bsymbolic'],42),(['-Bsymbolic','--no-export-dynamic'],42)]:
+                out=self.link([obj],'--shared','-mwasm64','--export=result','--export=__wasm_call_ctors',*flags,linker=linker)
+                names=json.loads(run(NODE,*MEMORY64_NODE_FLAGS,'-e','console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name)))',out).stdout)
+                self.assertIn('value',names)
+                self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}',memory64=True),[expected,expected])
+
+    def test_shared_weak_export_liveness(self):
+        obj=self.obj('weak_exports','''
+            __attribute__((weak)) int value=42;
+            __attribute__((weak,noinline)) int visible(void){return 0;}
+            __attribute__((weak,noinline,visibility("hidden"))) int hidden(void){return 0;}
+            __attribute__((weak)) int unused(void){return 1;}
+            int result(void){return value+visible()+hidden();}
+        ''','-fPIC','-fvisibility=default')
+        for linker in [BINARY,LLD]:
+            for flags in [[],['--no-gc-sections']]:
+                out=self.link([obj],'--shared','-Bsymbolic','--no-export-dynamic','--export=result',
+                    '--export=__wasm_call_ctors',*flags,linker=linker)
+                names=json.loads(run(NODE,'-e','console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name)))',out).stdout)
+                self.assertIn('value',names)
+                self.assertIn('visible',names)
+                self.assertNotIn('hidden',names)
+                self.assertEqual('unused' in names,bool(flags))
+                self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+
     def test_shared_allocation_metadata_and_addends(self):
         obj=self.obj('aligned_side', 'int values[3] __attribute__((aligned(128)))={1,2,42}; int *p=&values[2]; int result(void){return *p;}',
             '-fPIC','-fvisibility=default')

@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
     parser.add_argument('--dependency', action='store_true', help='link against a shared-library dependency')
     parser.add_argument('--shared-library', action='store_true')
+    parser.add_argument('--symbolic', action='store_true')
     parser.add_argument('--pie', action='store_true')
     parser.add_argument('--rpath', action='append', default=[])
     parser.add_argument('--relocatable', action='store_true')
@@ -40,6 +41,8 @@ def main():
     args = parser.parse_args()
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
+    if args.symbolic and not args.shared_library:
+        parser.error('--symbolic requires --shared-library')
     pic = args.shared_library or args.pie
     if args.pie and args.shared_library:
         parser.error('--pie and --shared-library are mutually exclusive')
@@ -52,6 +55,8 @@ def main():
     base_flags = ['-r', '--strip-debug'] if args.relocatable else ['--no-entry', '--export=f0', '--gc-sections', '--strip-all']
     if pic:
         base_flags = [*(['--pie','--no-entry','--import-memory'] if args.pie else ['--shared']), '--export=f0', '--export=__wasm_call_ctors', '--strip-all']
+    if args.symbolic:
+        base_flags.extend(['-Bsymbolic', '--no-export-dynamic'])
     bald = Path(args.bald).resolve()
     flags = ['--compress-relocations'] if args.compress_relocations else []
     flags.extend('--rpath='+path for path in args.rpath)
@@ -64,7 +69,7 @@ def main():
     node_flags = ['--experimental-wasm-memory64'] if args.memory64 and '--experimental-wasm-memory64' in run(['node','--v8-options']).stdout else []
     compile_flags = ['-matomics', '-mbulk-memory'] if args.shared_memory else []
     if pic:
-        compile_flags.extend(['-fPIC', '-fvisibility=hidden'])
+        compile_flags.extend(['-fPIC', '-fvisibility=default' if args.symbolic else '-fvisibility=hidden'])
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
@@ -72,6 +77,7 @@ def main():
         'memory64': args.memory64,
         'relocatable': args.relocatable,
         'shared_library': args.shared_library,
+        'symbolic': args.symbolic,
         'pie': args.pie,
         'dependency': args.dependency,
         'link_flags': [*base_flags, *flags],

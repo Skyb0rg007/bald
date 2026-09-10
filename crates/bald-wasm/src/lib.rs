@@ -22,6 +22,7 @@ pub struct Options {
     pub relocatable: bool,
     pub shared: bool,
     pub pie: bool,
+    pub symbolic: bool,
     pub runtime_paths: Vec<String>,
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
@@ -70,6 +71,7 @@ impl Default for Options {
             relocatable: false,
             shared: false,
             pie: false,
+            symbolic: false,
             runtime_paths: vec![],
             lto_library: None,
             lto_cache: None,
@@ -142,6 +144,7 @@ pub fn run(args: &[&str]) -> Result<()> {
                 opts.export_dynamic = true;
             }
             "--pie" | "-pie" => opts.pie = true,
+            "--Bsymbolic" | "-Bsymbolic" => opts.symbolic = true,
             "--rpath" | "-rpath" => opts.runtime_paths.push(value()?.to_owned()),
             "--Bstatic" | "-Bstatic" | "--static" | "-static" | "--non_shared" | "-non_shared"
             | "--dn" | "-dn" => static_libraries = Some(true),
@@ -165,7 +168,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
                 );
                 return Ok(());
             }

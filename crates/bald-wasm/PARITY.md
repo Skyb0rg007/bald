@@ -9,7 +9,7 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | Static wasm32 | C/C++, Rust, WASI and Emscripten runtime cases pass | Broader application compatibility and diagnostics |
 | Tables | Table32/table64 import/export, table base, growable function tables | Multiple and arbitrary tables, full element-segment remapping |
 | Undefined symbols | Report, ignore/trap, explicit import and allow-list policies | Warning-mode parity and signature-mismatch stubs |
-| Runtime symbol imports | PIC data/function GOT imports, shared-library data fixups and weak-symbol metadata | Additional dynamic symbol policies and loader coverage |
+| Runtime symbol imports | PIC data/function GOT imports, symbolic binding, shared-library data fixups and weak-symbol metadata | Additional dynamic symbol policies and loader coverage |
 | Output compression | Code LEB padding removal, body lengths and custom function offsets remapped | Additional output-size optimizations |
 | LTO | Shared full/ThinLTO, cache and backend options | Additional wasm-ld tuning flags and SDK-version coverage |
 | Memory64 | 64-bit layout/relocations, memory/global ABI, LTO, shared TLS, table64 and real Emscripten programs | Broader application, compiler and engine coverage |
@@ -50,3 +50,8 @@ Runtime-path tests cover `$ORIGIN` lookup in a separate Emscripten filesystem
 directory, including failure without the path. The pinned loader uses this
 filesystem search after runtime initialization; startup preloading search
 behavior remains outside that coverage.
+
+Symbolic-binding tests compare native/full-LTO/ThinLTO and partial inputs against
+LLD, including function pointers, weak definitions, compression and memory64.
+Emscripten tests distinguish host preemption from local binding in both widths;
+live public weak exports also follow visibility and garbage-collection rules.

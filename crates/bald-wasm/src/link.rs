@@ -676,6 +676,41 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 .map(|rel| (r.0, rel.index)),
         );
     }
+    if opts.shared {
+        // Live public weak definitions must remain available to the loader,
+        // including when symbolic binding removes their GOT imports.
+        for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                let r = (oi, si);
+                if symbol.undefined()
+                    || !symbol.weak()
+                    || symbol.flags & 4 != 0
+                    || object.discarded(symbol)
+                    || resolve(&objects, &defs, r) != r
+                {
+                    continue;
+                }
+                let live = live_symbols.contains(&r)
+                    || match symbol.kind {
+                        0 => {
+                            live_code.contains(&(oi, symbol.index as usize - object.imports.len()))
+                        }
+                        1 if !symbol.common() && !symbol.absolute() => {
+                            live_data.contains(&(oi, symbol.index as usize))
+                        }
+                        2 => live_globals
+                            .contains(&(oi, symbol.index as usize - object.globals.len())),
+                        4 => live_tags
+                            .contains(&(oi, symbol.index as usize - object.tag_imports.len())),
+                        _ => false,
+                    };
+                if live {
+                    live_symbols.insert(r);
+                    add_export(&mut exports, symbol.name.clone(), r)?;
+                }
+            }
+        }
+    }
     let mut types = crate::types::Types::default();
     let mut type_maps = vec![Vec::new(); objects.len()];
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -981,7 +1016,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 let s = &objects[r.0].symbols[r.1];
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
-                    && (s.undefined() || (opts.shared && !s.local() && s.flags & 4 == 0))
+                    && (s.undefined()
+                        || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
                     && !dynamic_got.contains_key(&r)
                 {
                     imported_addresses.insert(r);

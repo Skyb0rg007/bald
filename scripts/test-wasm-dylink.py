@@ -60,6 +60,25 @@ int main(int argc,char **argv){
         result=subprocess.run([node,str(d/'main.js'),'side.wasm'],check=True,text=True,capture_output=True,timeout=60)
         assert result.stdout.strip()=='answer=42',result.stdout
         print('PASS: Emscripten dlopen/dlsym '+('memory64/table64' if wide else 'wasm32'),flush=True)
+        (d/'symbolic.c').write_text('''
+int value=20; int *p=&value;
+int callback(int x){return x+1;} int (*f)(int)=callback;
+extern int external;
+int result(void){return *p+f(11)+external;}
+''')
+        host=(d/'main.c').read_text().replace('#include <stdio.h>', '#include <stdio.h>\n#include <stdlib.h>')
+        host=host.replace('EMSCRIPTEN_KEEPALIVE int external=10;', 'EMSCRIPTEN_KEEPALIVE int external=10; EMSCRIPTEN_KEEPALIVE int value=100;')
+        host=host.replace('if(n!=42)', 'if(n!=atoi(argv[2]))')
+        (d/'symbolic-main.c').write_text(host)
+        subprocess.run([emcc,str(d/'symbolic-main.c'),'-sMAIN_MODULE=2','-sENVIRONMENT=node',*flags,'-o',str(d/'symbolic-main.js')],
+            env=dict(env,EM_LLVM_ROOT=str(tools if a.main_linker else sdk/'upstream/bin')),check=True)
+        for binding, expected in [([],121),(['-Wl,-Bsymbolic'],42)]:
+            subprocess.run([emcc,str(d/'symbolic.c'),'-sSIDE_MODULE=1','-O1',*flags,*binding,'-o',str(d/'symbolic.wasm')],
+                env=dict(env,EM_LLVM_ROOT=str(tools)),check=True)
+            result=subprocess.run([node,str(d/'symbolic-main.js'),'symbolic.wasm',str(expected)],text=True,capture_output=True,timeout=60)
+            assert result.returncode==0,(result.stdout,result.stderr)
+            assert result.stdout.strip()==f'answer={expected}',result.stdout
+        print('PASS: Emscripten symbolic binding '+('memory64/table64' if wide else 'wasm32'),flush=True)
         # The pinned loader loses its weak-import set during recursive loading
         # (also with SDK-linked modules). Keep weak imports in the direct case.
         (d/'dependent.c').write_text((d/'side.c').read_text().replace('if(&absent || absent_function)return -1;', ''))
