@@ -671,6 +671,13 @@ binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
 normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
 are checked alongside explicit runtime results.
 
+**Experimental wasm32 WebAssembly** support is available through `bald --wasm`,
+`bald -m wasm32`, or the standalone `bald-wasm` binary. It links freestanding C
+objects and directly imported WASI APIs, with cross-object calls, data and
+function-pointer relocations, lazy archive selection, and dead-code elimination.
+See [the WebAssembly backend documentation](crates/bald-wasm/README.md) for
+commands, tests, and the explicit initial limitations.
+
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
 

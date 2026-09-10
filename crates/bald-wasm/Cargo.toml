@@ -1,0 +1,11 @@
+[package]
+name = "bald-wasm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-ar = { path = "../bald-ar" }
+bald-response = { path = "../bald-response" }
+tempfile.workspace = true
+wasmparser = { version = "0.258.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }

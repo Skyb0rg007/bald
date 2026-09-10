@@ -86,6 +86,10 @@ fn run() -> std::result::Result<(), CliFailure> {
     let diagnostics = Diagnostics::default();
     let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
+    if argv.first() == Some(&"--wasm") || argv.windows(2).any(|pair| pair == ["-m", "wasm32"]) {
+        return bald_wasm::run(&argv)
+            .map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1));
+    }
     for arg in &argv {
         if matches!(*arg, "--color-diagnostics" | "--no-color-diagnostics") {
             COLOR_DIAGNOSTICS.store(

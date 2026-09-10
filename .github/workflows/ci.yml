@@ -39,6 +39,24 @@ jobs:
       - name: Validation suite
         run: scripts/test-all.sh
 
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install WebAssembly test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang lld llvm nodejs
+      - name: Build wasm32 linker
+        run: cargo build --profile ci-test --locked -p bald-wasm -p bald
+      - name: Parser contracts
+        run: cargo test --profile ci-test --locked -p bald-wasm
+      - name: Differential links and runtime tests
+        run: |
+          python3 scripts/test-wasm.py target/ci-test/bald-wasm
+          BALD_WASM_ARGS=--wasm python3 scripts/test-wasm.py target/ci-test/bald
+
   linux-cross:
     # Cross compilers and QEMU turn the AArch64/RISC-V integration tests from
     # green skip-passes into real links and executions. Keep this separate

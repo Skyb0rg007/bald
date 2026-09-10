@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Measure retired user instructions for matching bald/LLD wasm32 links.
+
+Build bald-wasm with --release first. Generates a deterministic live call chain
+and dead functions, checks runtime results, then alternates perf samples.
+No wall-clock performance claim is made. Requires Linux perf, clang and Node.
+"""
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import tempfile
+
+
+def run(args):
+    return subprocess.run(list(map(str, args)), check=True, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bald', default='target/release/bald-wasm')
+    parser.add_argument('--lld', default='wasm-ld')
+    parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--samples', type=int, default=5)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    if args.samples < 1 or any(n < 1 for n in args.objects):
+        parser.error('object and sample counts must be positive')
+    bald = Path(args.bald).resolve()
+    report = {
+        'metric': 'retired user-mode instructions (perf instructions:u)',
+        'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
+        'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
+        'kernel': platform.release(),
+        'cpu': next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
+        'clang': run(['clang','--version']).stdout.splitlines()[0],
+        'lld': run([args.lld,'--version']).stdout.strip(),
+        'bald_sha256': hashlib.sha256(bald.read_bytes()).hexdigest(),
+        'runs': [],
+    }
+    with tempfile.TemporaryDirectory(prefix='bald-wasm-perf-') as tmp:
+        root = Path(tmp)
+        for n in args.objects:
+            work = root / str(n)
+            work.mkdir()
+            objects = []
+            for i in range(n):
+                source = work / f'f{i}.c'
+                source.write_text(
+                    (f'extern int f{i+1}(int); int f{i}(int x) {{ return f{i+1}(x)+1; }}' if i+1 < n else f'int f{i}(int x) {{ return x+1; }}')
+                    + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
+                obj = source.with_suffix('.o')
+                run(['clang','--target=wasm32-unknown-unknown','-O2','-ffunction-sections','-c',source,'-o',obj])
+                objects.append(obj)
+            response = work / 'inputs.rsp'
+            response.write_text('\n'.join(f'"{o}"' for o in objects))
+            results = {name: {'instructions': [], 'counter_running_percent': [], 'output_bytes': 0} for name in ['bald', 'lld']}
+            for name, tool in [('bald',bald), ('lld',args.lld)]:
+                out = work / f'{name}.wasm'
+                cmd = [tool, '--no-entry','--export=f0','--gc-sections','--strip-all', '@'+str(response), '-o', out]
+                run(cmd)
+                js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(e.f0(0)!==Number(process.argv[2])) process.exit(1);"
+                run(['node','-e',js,out,n])
+                results[name]['output_bytes'] = out.stat().st_size
+            for sample in range(args.samples):
+                order = [('bald',bald),('lld',args.lld)]
+                if sample % 2:
+                    order.reverse()
+                for name, tool in order:
+                    out = work / f'{name}.wasm'
+                    out.unlink(missing_ok=True)
+                    counters = work / f'{name}.perf.csv'
+                    cmd = [tool,'--no-entry','--export=f0','--gc-sections','--strip-all','@'+str(response),'-o',out]
+                    run(['perf','stat','--no-big-num','-x',',','-o',counters,'-e','instructions:u','--',*cmd])
+                    rows = list(csv.reader(counters.read_text().splitlines()))
+                    event = next(r for r in rows if len(r)>4 and r[2]=='instructions:u')
+                    results[name]['instructions'].append(int(event[0]))
+                    results[name]['counter_running_percent'].append(float(event[4]))
+            for result in results.values():
+                result['median_instructions'] = statistics.median(result['instructions'])
+            record = {'objects': n, 'results': results, 'bald_over_lld': results['bald']['median_instructions']/results['lld']['median_instructions']}
+            report['runs'].append(record)
+            print(json.dumps(record), flush=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2)+'\n')
+
+
+if __name__ == '__main__':
+    main()

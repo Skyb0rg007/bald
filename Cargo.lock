@@ -58,6 +58,7 @@ dependencies = [
  "bald-test-support",
  "bald-timing",
  "bald-version-script",
+ "bald-wasm",
  "libc",
  "rayon",
  "tempfile",
@@ -1251,7 +1252,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bytemuck",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
@@ -1273,7 +1274,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bytemuck",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
 ]
 
@@ -1317,7 +1318,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bytemuck",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
 ]
@@ -2064,7 +2065,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-name-table",
  "cpp_demangle",
- "hashbrown",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -2219,7 +2220,7 @@ dependencies = [
 name = "bald-name-table"
 version = "0.1.0"
 dependencies = [
- "hashbrown",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
@@ -2706,7 +2707,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pool",
  "bald-timing",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
  "tempfile",
@@ -2751,7 +2752,7 @@ dependencies = [
  "bald-binary-read",
  "bald-cache-codec",
  "bald-parallel-write",
- "hashbrown",
+ "hashbrown 0.15.5",
  "memchr",
  "rayon",
  "rustc-hash",
@@ -2827,7 +2828,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-pe-import",
  "bald-pe-write-types",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
  "twox-hash",
@@ -2983,7 +2984,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
 ]
@@ -3003,7 +3004,7 @@ dependencies = [
  "bald-input-types",
  "bald-performance-policy",
  "bald-resolve-types",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
 ]
 
@@ -3022,7 +3023,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-resolve-types",
  "bytemuck",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
 ]
@@ -3035,7 +3036,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
- "hashbrown",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
@@ -3185,6 +3186,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-ar",
+ "bald-response",
+ "tempfile",
+ "wasmparser",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3285,6 +3297,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3303,7 +3321,26 @@ checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash",
+ "foldhash 0.1.5",
+]
+
+[[package]]
+name = "hashbrown"
+version = "0.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+dependencies = [
+ "foldhash 0.2.0",
+]
+
+[[package]]
+name = "indexmap"
+version = "2.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+dependencies = [
+ "equivalent",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -3453,6 +3490,17 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "wasmparser"
+version = "0.258.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9a61719f93a87b16d325921e251800c4833f8fab50fa21c7de73aed50086313"
+dependencies = [
+ "bitflags",
+ "hashbrown 0.17.1",
+ "indexmap",
+]
 
 [[package]]
 name = "windows-link"

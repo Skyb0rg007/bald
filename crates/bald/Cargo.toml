@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-wasm = { path = "../bald-wasm" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }

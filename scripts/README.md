@@ -220,3 +220,13 @@ macOS. The separate `Coverage-guided fuzzing` workflow runs cargo-fuzz
 in two shards, with 60 seconds per target and crash artifacts retained for 14
 days. A second wall-clock limit also covers corpus startup. The cargo-fuzz
 budget is configurable when starting a manual run.
+
+## WebAssembly
+
+- `test-wasm.py [binary]`: Clang/LLD differential links, Node/WASI execution,
+  malformed-input checks, and output preservation. Requires all test tools.
+- `bench-wasm-instructions.py --output FILE`: generated wasm32 workloads and
+  alternating `perf instructions:u` samples, including counter coverage and
+  runtime validation. Build `bald-wasm` with `--release` first.
+
+See [the backend documentation](../crates/bald-wasm/README.md) for scope.
