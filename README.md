@@ -73,7 +73,14 @@ or GNU/MinGW `.a`): bald handles both compact short-import records and
 traditional grouped `.idata$*` COFF members, building a terminated import
 directory, ILT/IAT and hint/name data, resolving `__imp_` references to IAT
 slots and bare imports to jump thunks; ordinal-only imports use the PE32+
-ordinal flag instead of a fabricated name entry. Multi-object links
+ordinal flag instead of a fabricated name entry. Opt-in `--enable-auto-import`
+resolves references to DLL data without `dllimport` and emits MinGW v2 runtime
+pseudo-relocations, including pointer addends and x86-64 relative references.
+Programs with live fixups must link and call the MinGW CRT's
+`_pei386_runtime_relocator`; `--disable-runtime-pseudo-reloc` rejects references
+that need it. ARM64 pointer fields are supported; split instruction relocations
+are diagnosed. Auto-import links reuse unchanged outputs but rebuild after input
+changes. Multi-object links
 resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
 `SAME_SIZE`, `EXACT_MATCH`, and `LARGEST` selection (inline functions /
 vtables / templates), with associative `.pdata`/`.xdata` following the
@@ -571,7 +578,7 @@ its IAT slot.
   already does, or refused *by name* with the reason: an MRI script, a
   big-endian output, `--split-by-reloc` (for targets whose relocation tables
   cannot address more, and none of bald's are), `-Ur` (an a.out-era feature),
-  the remaining PE auto-import and pseudo-relocation modes, the ARM and
+  the remaining PE export-renaming modes, the ARM and
   PowerPC options for architectures bald does not target. A test walks all
   three help texts and
   fails if any of them reaches an unknown flag, which is also what guards

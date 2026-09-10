@@ -1,5 +1,6 @@
 //! Windows PE/COFF option and debug-information tests.
 
+mod auto_import;
 mod lto;
 
 use bald_test_support::pe::*;

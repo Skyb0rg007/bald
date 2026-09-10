@@ -144,28 +144,28 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--large-address-aware" => pe.large_address_aware = true,
         "--disable-large-address-aware" => pe.large_address_aware = false,
+        "--enable-auto-import" => pe.auto_import = true,
+        "--disable-auto-import" => pe.auto_import = false,
+        "--enable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = true,
+        "--disable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = false,
         //
-        // Remaining MinGW compatibility behaviors: automatic imports,
-        // pseudo-relocations, export renaming/filtering, and other niche
+        // Remaining MinGW compatibility behaviors: export renaming/filtering
+        // and other niche
         // output controls. Each would change the file bald writes, so
         // each is refused by name rather than ignored.
         "--add-stdcall-alias"
         | "--base_file"
         | "--compat-implib"
         | "--disable-auto-image-base"
-        | "--disable-auto-import"
         | "--disable-long-section-names"
         | "--disable-reloc-section"
-        | "--disable-runtime-pseudo-reloc"
         | "--disable-stdcall-fixup"
         | "--dll-search-prefix"
         | "--enable-auto-image-base"
-        | "--enable-auto-import"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
         | "--enable-long-section-names"
         | "--enable-reloc-section"
-        | "--enable-runtime-pseudo-reloc"
         | "--enable-stdcall-fixup"
         | "--exclude-modules-for-implib"
         | "--exclude-symbols"

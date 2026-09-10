@@ -154,6 +154,9 @@ pub struct ValidationOptions {
 }
 
 pub struct PeOptions {
+    pub auto_import: bool,
+    pub runtime_pseudo_reloc: bool,
+    pub auto_import_symbols: Vec<String>,
     pub incremental: bool,
     pub incremental_record: bool,
     /// Real file inputs eligible for changed-object patches; archive members have no such path.
@@ -201,6 +204,9 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            auto_import: false,
+            runtime_pseudo_reloc: true,
+            auto_import_symbols: Vec::new(),
             incremental: false,
             incremental_record: false,
             incremental_inputs: None,

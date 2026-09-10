@@ -1,5 +1,6 @@
 //! PE/COFF linker-driver orchestration.
 
+mod auto_import;
 mod directives;
 mod lto;
 mod relink;
@@ -1082,6 +1083,7 @@ fn link_inner<'link>(
     // inputs: stage each path once and retain the same bytes for every round.
     let mut extraction_cache = ExtractionCache::default();
     let mut generated_slot = None;
+    let mut auto_imports = auto_import::Aliases::default();
     let mut default_libraries = DefaultLibraryCache::default();
     for (path, data) in paths.iter().zip(&datas) {
         if coff_archive::is_archive(data) {
@@ -1161,6 +1163,22 @@ fn link_inner<'link>(
             input_context.cache_recorder(),
         )?
         else {
+            if pe_args.auto_import
+                && let Some(directives) =
+                    auto_imports.discover(&objects, &imports, &extraction_cache)?
+            {
+                let machine = objects
+                    .first()
+                    .map(|o| o.header.machine)
+                    .or(pe_args.machine)
+                    .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+                let bytes = directives::object(machine, &directives)?;
+                paths.push("<auto-import>".into());
+                datas.push(input_context.storage().retain(bytes).as_slice());
+                extraction_cache = ExtractionCache::default();
+                eager_entry_definitions = None;
+                continue;
+            }
             if let Some(generated) = lto.compile(&objects)? {
                 if let Some(slot) = generated_slot {
                     datas[slot] = generated;
@@ -1310,8 +1328,11 @@ fn link_inner<'link>(
             }
         }
         let mut opts = PeOptions {
+            auto_import: pe_args.auto_import,
+            runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
+            auto_import_symbols: auto_imports.names,
             incremental,
-            incremental_record: input_context.cache_read().is_enabled(),
+            incremental_record: input_context.cache_read().is_enabled() && !pe_args.auto_import,
             incremental_inputs: (incremental && input_context.cache_read().is_enabled()).then(
                 || {
                     paths

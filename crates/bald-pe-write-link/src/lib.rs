@@ -4,6 +4,7 @@ mod image;
 pub mod incremental;
 mod layout;
 mod metadata;
+mod pseudo_reloc;
 mod relocations;
 mod section_attributes;
 mod security;
@@ -168,6 +169,7 @@ fn link_output<'a>(
     };
     phase("pe-sections");
     let mut security = security::reserve(objects, &mut prepared, opts)?;
+    let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts)?;
     phase("pe-security-reserve");
     let image_layout = layout::place_sections(&mut prepared)?;
     let mut symbols = symbols::resolve(objects, opts.allow_multiple_definition, &prepared)?;
@@ -200,6 +202,7 @@ fn link_output<'a>(
         opts.image_base,
     )?);
     security.write(&mut file, &prepared)?;
+    pseudo_relocs.write(&mut file, &prepared, &symbols, &import_addresses)?;
     let load_config = security::load_config(&file, &prepared, &symbols)?;
     let export_directory = metadata::write_exports(&mut file, &prepared, &symbols)?;
     let reloc_layout = layout::append_base_relocations(
