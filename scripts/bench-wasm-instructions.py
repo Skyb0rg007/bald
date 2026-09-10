@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure retired user instructions for matching bald/LLD wasm32 links.
+"""Measure retired user instructions for matching bald/LLD WebAssembly links.
 
 Build bald-wasm with --release first. Generates a deterministic live call chain
 and dead functions, checks runtime results, then alternates perf samples.
@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import statistics
 import subprocess
 import tempfile
@@ -26,6 +27,7 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--memory64', action='store_true')
     parser.add_argument('--shared-memory', action='store_true')
     parser.add_argument('--compress-relocations', action='store_true')
     parser.add_argument('--samples', type=int, default=5)
@@ -37,11 +39,18 @@ def main():
     flags = ['--compress-relocations'] if args.compress_relocations else []
     if args.shared_memory:
         flags.append('--shared-memory')
+    if args.memory64:
+        flags.append('-mwasm64')
+        if args.shared_memory:
+            flags.append('--max-memory=16777216')
+    node_flags = ['--experimental-wasm-memory64'] if args.memory64 and '--experimental-wasm-memory64' in run(['node','--v8-options']).stdout else []
     compile_flags = ['-matomics', '-mbulk-memory'] if args.shared_memory else []
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
         'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
+        'memory64': args.memory64,
+        'link_flags': ['--no-entry', '--export=f0', '--gc-sections', '--strip-all', *flags],
         'shared_memory': args.shared_memory,
         'compress_relocations': args.compress_relocations,
         'kernel': platform.release(),
@@ -64,8 +73,10 @@ def main():
                     + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
                 if args.shared_memory:
                     source.write_text(f'volatile int value{i} = 1;\n' + source.read_text().replace('return x+1;', f'return x+value{i};').replace('(x)+1;', f'(x)+value{i};'))
+                if args.memory64:
+                    source.write_text(re.sub(r'\bint\b', 'long', source.read_text()))
                 obj = source.with_suffix('.o')
-                run(['clang','--target=wasm32-unknown-unknown','-O2','-ffunction-sections',*compile_flags,'-c',source,'-o',obj])
+                run(['clang','--target='+('wasm64' if args.memory64 else 'wasm32')+'-unknown-unknown','-O2','-ffunction-sections',*compile_flags,'-c',source,'-o',obj])
                 objects.append(obj)
             response = work / 'inputs.rsp'
             response.write_text('\n'.join(f'"{o}"' for o in objects))
@@ -74,8 +85,8 @@ def main():
                 out = work / f'{name}.wasm'
                 cmd = [tool, '--no-entry','--export=f0','--gc-sections','--strip-all', *flags, '@'+str(response), '-o', out]
                 run(cmd)
-                js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(e.f0(0)!==Number(process.argv[2])) process.exit(1);"
-                run(['node','-e',js,out,n])
+                js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(Number(e.f0(process.argv[3]==='64'?0n:0))!==Number(process.argv[2])) process.exit(1);"
+                run(['node',*node_flags,'-e',js,out,n,'64' if args.memory64 else '32'])
                 results[name]['output_bytes'] = out.stat().st_size
             for sample in range(args.samples):
                 order = [('bald',bald),('lld',args.lld)]

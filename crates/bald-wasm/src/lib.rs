@@ -1,4 +1,4 @@
-//! wasm32 static linker. Unsupported semantics fail before publishing output.
+//! wasm32/wasm64 static linker. Unsupported semantics fail before publishing output.
 #![forbid(unsafe_code)]
 mod archive;
 mod binary;
@@ -18,8 +18,9 @@ pub struct Options {
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
+    pub memory64: Option<bool>,
     pub shared_memory: bool,
-    pub initial_heap: u32,
+    pub initial_heap: u64,
     pub no_growable_memory: bool,
     pub strip_debug: bool,
     pub compress_relocations: bool,
@@ -34,7 +35,7 @@ pub struct Options {
     pub export_memory: Option<String>,
     pub export_table: bool,
     pub import_table: bool,
-    pub table_base: u32,
+    pub table_base: u64,
     pub growable_table: bool,
     pub entry: Option<String>,
     pub allow_undefined: bool,
@@ -42,12 +43,12 @@ pub struct Options {
     pub import_dynamic: bool,
     pub allowed_undefined: std::collections::HashSet<String>,
     pub gc: bool,
-    pub stack_size: u32,
+    pub stack_size: u64,
     pub stack_first: bool,
-    pub global_base: Option<u32>,
+    pub global_base: Option<u64>,
     pub threads: Option<usize>,
-    pub initial_memory: Option<u32>,
-    pub max_memory: Option<u32>,
+    pub initial_memory: Option<u64>,
+    pub max_memory: Option<u64>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -56,6 +57,7 @@ impl Default for Options {
             lto_library: None,
             lto_cache: None,
             llvm_args: vec![],
+            memory64: None,
             shared_memory: false,
             initial_heap: 0,
             no_growable_memory: false,
@@ -128,7 +130,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nMemory64, dynamic linking and relocatable output are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 static linker\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nDynamic linking and relocatable output are unsupported."
                 );
                 return Ok(());
             }
@@ -136,10 +138,15 @@ pub fn run(args: &[&str]) -> Result<()> {
                 println!("bald-wasm {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
-            "-m" => ensure!(
-                value()? == "wasm32",
-                "only the wasm32 emulation is supported"
-            ),
+            "-m" => {
+                opts.memory64 = Some(match value()? {
+                    "wasm32" => false,
+                    "wasm64" => true,
+                    _ => bail!("unsupported WebAssembly emulation"),
+                })
+            }
+            "-mwasm32" => opts.memory64 = Some(false),
+            "-mwasm64" => opts.memory64 = Some(true),
             "-o" | "--output" => opts.output = value()?.into(),
             "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
             "--export-dynamic" => opts.export_dynamic = true,

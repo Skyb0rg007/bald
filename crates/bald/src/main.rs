@@ -97,8 +97,11 @@ fn run() -> std::result::Result<(), CliFailure> {
     if wasm_program_name
         || argv.first() == Some(&"--wasm")
         || argv
-            .windows(2)
-            .any(|pair| pair == ["-m", "wasm32"] || pair == ["-flavor", "wasm"])
+            .iter()
+            .any(|arg| matches!(*arg, "-mwasm32" | "-mwasm64"))
+        || argv.windows(2).any(|pair| {
+            (pair == ["-m", "wasm32"] || pair == ["-m", "wasm64"]) || pair == ["-flavor", "wasm"]
+        })
     {
         return bald_wasm::run(&argv)
             .map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1));

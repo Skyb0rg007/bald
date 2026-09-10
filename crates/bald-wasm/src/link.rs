@@ -100,11 +100,11 @@ fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a [u8]> {
     };
     Ok(o.types[ty as usize])
 }
-fn align(n: u32, power: u32) -> Result<u32> {
-    let alignment = 1u32.checked_shl(power).context("alignment overflow")?;
-    let aligned = bald_arithmetic::checked_align_up_pow2(u64::from(n), u64::from(alignment))
-        .context("linear memory overflow")?;
-    aligned.try_into().context("linear memory overflow")
+fn align(n: u64, power: u32) -> Result<u64> {
+    let alignment = 1u64.checked_shl(power).context("alignment overflow")?;
+    let aligned =
+        bald_arithmetic::checked_align_up_pow2(n, alignment).context("linear memory overflow")?;
+    Ok(aligned)
 }
 
 pub fn link(opts: &Options) -> Result<Vec<u8>> {
@@ -256,6 +256,34 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         } else {
             break defs;
         }
+    };
+    let memory64 = opts.memory64.unwrap_or_else(|| {
+        objects
+            .iter()
+            .enumerate()
+            .any(|(i, o)| active[i] && o.memory64)
+    });
+    for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        ensure!(
+            object.memory64 == memory64,
+            "memory width mismatch in {}",
+            object.name
+        );
+    }
+    // Data-only and hand-written LLVM objects may retain a table32
+    // placeholder even when the compiled code uses table64. A wide table is
+    // required if any input requests it; final instruction validation checks
+    // that live code agrees with the selected table type.
+    let table64 = objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| active[*i])
+        .any(|(_, object)| object.tables.iter().any(|table| table.ty == 4));
+    let pointer_type = if memory64 { 0x7e } else { 0x7f };
+    let address_limit = if memory64 {
+        u64::MAX
+    } else {
+        u64::from(u32::MAX)
     };
     let mut linker_names: BTreeSet<String> = [
         "__heap_base",
@@ -605,13 +633,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     }
     let void_type = types.intern(&[0x60, 0, 0])?;
     let tls_type = if opts.shared_memory {
-        types.intern(&[0x60, 1, 0x7f, 0])?
+        types.intern(&[0x60, 1, pointer_type, 0])?
     } else {
         void_type
     };
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
-    let mut values = HashMap::<Ref, u32>::new();
+    let mut values = HashMap::<Ref, u64>::new();
     let mut symbols: Vec<_> = live_symbols.iter().copied().collect();
     symbols.sort_unstable();
     let mut synthetic_globals = Vec::new();
@@ -633,7 +661,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             (0, "__wasm_call_ctors") => want_ctors = true,
             (0, "__wasm_init_tls") if opts.shared_memory => {
                 ensure!(
-                    function_type(&objects, *r)? == [0x60, 1, 0x7f, 0],
+                    function_type(&objects, *r)? == [0x60, 1, pointer_type, 0],
                     "invalid __wasm_init_tls signature"
                 );
             }
@@ -654,7 +682,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     );
                 }
                 ensure!(
-                    o.globals[s.index as usize].ty == if mutable { 0x17f } else { 0x7f },
+                    o.globals[s.index as usize].ty
+                        == u32::from(pointer_type) | (u32::from(mutable) << 8),
                     "invalid {name} type: {:#x}",
                     o.globals[s.index as usize].ty
                 );
@@ -703,7 +732,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     global_imports.push(Import {
                         module: "GOT.mem".into(),
                         name: s.name.clone(),
-                        ty: 0x17f,
+                        ty: 0x100 | u32::from(pointer_type),
                     });
                     index
                 });
@@ -747,7 +776,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     imports.push((import, ty));
                     index
                 };
-                values.insert(*r, index);
+                values.insert(*r, u64::from(index));
             }
             (2, _)
                 if opts.allow_undefined
@@ -770,7 +799,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     global_imports.push(import.clone());
                     index
                 };
-                values.insert(*r, index);
+                values.insert(*r, u64::from(index));
             }
             (4, _)
                 if opts.allow_undefined
@@ -794,7 +823,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     tag_imports.push((import.clone(), ty));
                     index
                 };
-                values.insert(*r, index);
+                values.insert(*r, u64::from(index));
             }
             _ => bail!("undefined symbol: {} (in {})", s.name, o.name),
         }
@@ -812,7 +841,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
     }
     for (r, index) in synthetic_refs {
-        values.insert(r, global_imports.len() as u32 + index);
+        values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
     let mut functions: Vec<_> = live_code.into_iter().collect();
     functions.sort_unstable();
@@ -880,6 +909,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 }
             }
         }
+        ensure!(
+            size <= u64::from(u32::MAX),
+            "common data exceeds section size limit"
+        );
         memory_end = align(memory_end, alignment)?;
         commons.insert(r, (memory_end, size));
         memory_end = memory_end
@@ -910,7 +943,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .checked_add(opts.stack_size)
         .context("stack size overflow")?;
     let heap_base = align(stack_top.max(data_end), 4)?;
-    let pages = (u64::from(heap_base) + u64::from(opts.initial_heap)).div_ceil(65536) as u32;
+    ensure!(heap_base <= address_limit, "linear memory overflow");
+    let memory_bytes = heap_base
+        .checked_add(opts.initial_heap)
+        .context("linear memory overflow")?;
+    let pages = memory_bytes.div_ceil(65536);
     let initial = opts.initial_memory.map(|n| n / 65536).unwrap_or(pages);
     ensure!(
         opts.initial_memory.is_none_or(|n| n.is_multiple_of(65536)) && initial >= pages,
@@ -921,16 +958,21 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             .is_none_or(|n| n.is_multiple_of(65536) && n / 65536 >= initial),
         "maximum memory must be page-aligned and at least initial memory"
     );
+    let max_pages = if memory64 { 1u64 << 48 } else { 65536 };
+    ensure!(
+        initial <= max_pages && opts.max_memory.is_none_or(|n| n / 65536 <= max_pages),
+        "memory limit exceeds address width"
+    );
     let maximum = if opts.no_growable_memory {
         Some(initial)
     } else {
         opts.max_memory
             .map(|n| n / 65536)
-            .or(opts.shared_memory.then_some(65536))
+            .or(opts.shared_memory.then_some(max_pages))
     };
     let weak_start = imports.len() as u32 + functions.len() as u32;
     for (i, (r, _)) in weak_functions.iter().enumerate() {
-        values.insert(*r, weak_start + i as u32);
+        values.insert(*r, u64::from(weak_start + i as u32));
     }
     let tls_id = weak_start + weak_functions.len() as u32;
     let ctors_id = tls_id + u32::from(opts.shared_memory);
@@ -945,7 +987,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     .map(|&(oi, di)| {
                         (
                             data_addrs[&(oi, di)],
-                            data_addrs[&(oi, di)] + objects[oi].data[di].bytes.len() as u32,
+                            data_addrs[&(oi, di)] + objects[oi].data[di].bytes.len() as u64,
                         )
                     });
                 if s.name.starts_with("__start_") {
@@ -956,7 +998,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             } else {
                 match s.name.as_str() {
                     "__heap_base" => heap_base,
-                    "__heap_end" => initial.wrapping_mul(65536),
+                    "__heap_end" => initial.wrapping_mul(65536) & address_limit,
                     "__data_end" => data_end,
                     "__global_base" | "__dso_handle" => data_start,
                     "__stack_low" => stack_bottom,
@@ -971,20 +1013,22 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             Some(s.offset)
         } else if s.undefined() {
             match (s.kind, s.name.as_str()) {
-                (0, "__wasm_call_ctors") => Some(ctors_id),
-                (0, "__wasm_init_tls") if opts.shared_memory => Some(tls_id),
+                (0, "__wasm_call_ctors") => Some(u64::from(ctors_id)),
+                (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
                 (1, "__heap_base") => Some(heap_base),
                 (1, "__data_end") => Some(data_end),
                 (1, "__global_base" | "__dso_handle") => Some(data_start),
                 (1, "__wasm_first_page_end") => Some(65536),
-                (1, "__heap_end") => Some(initial.wrapping_mul(65536)),
+                (1, "__heap_end") => Some(initial.wrapping_mul(65536) & address_limit),
                 (1, "__stack_low") => Some(stack_bottom),
                 (1, "__stack_high") => Some(stack_top),
                 _ => None,
             }
         } else {
             match s.kind {
-                0 => Some(function_ids[&(r.0, s.index as usize - o.imports.len())]),
+                0 => Some(u64::from(
+                    function_ids[&(r.0, s.index as usize - o.imports.len())],
+                )),
                 1 => Some(
                     data_addrs[&(r.0, s.index as usize)]
                         .checked_add(s.offset)
@@ -1012,7 +1056,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         if s.kind == 2 && !s.undefined() {
             values.insert(
                 r,
-                global_ids[&(r.0, s.index as usize - objects[r.0].globals.len())],
+                u64::from(global_ids[&(r.0, s.index as usize - objects[r.0].globals.len())]),
             );
         }
     }
@@ -1026,7 +1070,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         if s.kind == 4 && !s.undefined() {
             values.insert(
                 r,
-                tag_ids[&(r.0, s.index as usize - objects[r.0].tag_imports.len())],
+                u64::from(tag_ids[&(r.0, s.index as usize - objects[r.0].tag_imports.len())]),
             );
         }
     }
@@ -1043,11 +1087,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut table_functions = BTreeSet::new();
     for &(i, chunk) in &chunks {
         for r in &chunk.relocs {
-            if matches!(r.kind, 1 | 2 | 12)
+            if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index].kind == 0)
             {
                 let value = values[&resolve(&objects, &defs, (i, r.index))];
-                if !(weak_start..tls_id).contains(&value) {
+                if !(u64::from(weak_start)..u64::from(tls_id)).contains(&value) {
                     table_functions.insert(value);
                 }
             }
@@ -1065,10 +1109,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .table_base
         .checked_add(table_functions.len().try_into()?)
         .context("function table size overflow")?;
+    ensure!(
+        table64 || table_size <= u64::from(u32::MAX),
+        "32-bit function table size overflow"
+    );
     let table_ids: HashMap<_, _> = table_functions
         .iter()
         .enumerate()
-        .map(|(i, f)| (*f, i as u32 + opts.table_base))
+        .map(|(i, f)| (*f, i as u64 + opts.table_base))
         .collect();
     let mut got = dynamic_got.clone();
     let mut local_got_count = 0;
@@ -1112,10 +1160,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 uint(&mut body, p);
             }
             body.push(0x10);
-            uint(&mut body, values[&r]);
+            uint(&mut body, values[&r].try_into()?);
             if let Some(dtor) = dtors {
                 body.push(0x10);
-                uint(&mut body, values[&dtor]);
+                uint(&mut body, values[&dtor].try_into()?);
             }
             body.push(0x0b);
             wrapper_ids.insert(r, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
@@ -1169,8 +1217,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         for r in &c.relocs {
             let mut value = if r.kind == 6 {
-                type_maps[oi][r.index]
-            } else if r.kind == 8 {
+                u64::from(type_maps[oi][r.index])
+            } else if matches!(r.kind, 8 | 22) {
                 let target = resolve(&objects, &defs, (oi, r.index));
                 let obj = &objects[target.0];
                 let sym = &obj.symbols[target.1];
@@ -1181,9 +1229,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     .transpose()?
                     .unwrap_or(0)
             } else if r.kind == 9 {
-                *custom_offsets
-                    .get(&(oi, objects[oi].symbols[r.index].index as usize))
-                    .context("relocation to missing custom section")?
+                u64::from(
+                    *custom_offsets
+                        .get(&(oi, objects[oi].symbols[r.index].index as usize))
+                        .context("relocation to missing custom section")?,
+                )
             } else if debug {
                 values
                     .get(&resolve(&objects, &defs, (oi, r.index)))
@@ -1206,29 +1256,36 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 "dynamic data import requires a GOT relocation; compile input with -fPIC"
             );
             if matches!(r.kind, 7 | 13) && target.is_some_and(|r| got.contains_key(&r)) {
-                value = got[&target.unwrap()];
+                value = u64::from(got[&target.unwrap()]);
             }
-            if matches!(r.kind, 1 | 2 | 12) {
-                value = if (weak_start..tls_id).contains(&value) {
+            if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) {
+                value = if (u64::from(weak_start)..u64::from(tls_id)).contains(&value) {
                     0
                 } else {
-                    table_ids[&value] - if r.kind == 12 { opts.table_base } else { 0 }
+                    table_ids[&value]
+                        - if matches!(r.kind, 12 | 24) {
+                            opts.table_base
+                        } else {
+                            0
+                        }
                 };
             }
-            if matches!(r.kind, 3..=5 | 9 | 11 | 21 | 23)
+            if matches!(r.kind, 3..=5 | 9 | 11 | 14..=17 | 21 | 23 | 25)
                 && !target.is_some_and(|target| {
                     let symbol = &objects[target.0].symbols[target.1];
                     symbol.kind == 1 && symbol.undefined()
                 })
             {
-                let n = i64::from(value) + i64::from(r.addend);
+                let n = i128::from(value) + i128::from(r.addend);
                 ensure!(
-                    (0..=i64::from(u32::MAX)).contains(&n),
+                    (0..=i128::from(address_limit)).contains(&n),
                     "memory relocation overflow"
                 );
-                value = n as u32;
+                value = n as u64;
             }
-            if r.kind == 21 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
+            if matches!(r.kind, 21 | 25)
+                && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
+            {
                 value = value.wrapping_sub(tls_base);
             }
             if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
@@ -1237,17 +1294,28 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     .iter()
                     .position(|chunk| std::ptr::eq(chunk, c))
                     .context("local-relative memory relocation outside data")?;
-                value = value.wrapping_sub(data_addrs[&(oi, di)] + r.offset as u32);
+                value = value.wrapping_sub(data_addrs[&(oi, di)] + r.offset as u64);
             }
-            if matches!(r.kind, 2 | 5 | 8 | 9 | 13 | 23 | 26) {
-                bytes[r.offset..r.offset + 4].copy_from_slice(&value.to_le_bytes());
-            } else {
-                for j in 0..5 {
-                    bytes[r.offset + j] =
-                        ((value >> (j * 7)) & 127) as u8 | if j < 4 { 128 } else { 0 };
+            let width = r.width();
+            if width == 4 || width == 5 {
+                // Local-relative I32 values are two's-complement offsets.
+                if r.kind == 23 {
+                    value &= u64::from(u32::MAX);
                 }
-                if matches!(r.kind, 1 | 4 | 11 | 12 | 21) && value & 0x80000000 != 0 {
-                    bytes[r.offset + 4] |= 0x70;
+                ensure!(value <= u64::from(u32::MAX), "32-bit relocation overflow");
+            }
+            if width == 4 {
+                bytes[r.offset..r.offset + 4].copy_from_slice(&(value as u32).to_le_bytes());
+            } else if width == 8 {
+                bytes[r.offset..r.offset + 8].copy_from_slice(&value.to_le_bytes());
+            } else {
+                for j in 0..width {
+                    bytes[r.offset + j] =
+                        ((value >> (j * 7)) & 127) as u8 | if j + 1 < width { 128 } else { 0 };
+                }
+                let sign = if width == 5 { 1u64 << 31 } else { 1u64 << 63 };
+                if r.signed() && value & sign != 0 {
+                    bytes[r.offset + width - 1] |= if width == 5 { 0x70 } else { 0x7e };
                 }
             }
         }
@@ -1262,7 +1330,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(
-                !chunk.relocs.iter().any(|r| r.kind == 8),
+                !chunk.relocs.iter().any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
             let patched = patch(oi, chunk, false, &code_offsets)?;
@@ -1325,8 +1393,8 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         if opts.import_table {
             name(&mut p, "env");
             name(&mut p, "__indirect_function_table");
-            p.extend([1, 0x70, 0]);
-            uint(&mut p, table_size);
+            p.extend([1, 0x70, if table64 { 4 } else { 0 }]);
+            uint64(&mut p, table_size);
         }
         if let Some((module, field)) = &opts.import_memory {
             name(&mut p, module);
@@ -1334,11 +1402,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             p.push(2);
             uint(
                 &mut p,
-                u32::from(maximum.is_some()) | (u32::from(opts.shared_memory) << 1),
+                u32::from(maximum.is_some())
+                    | (u32::from(opts.shared_memory) << 1)
+                    | (u32::from(memory64) << 2),
             );
-            uint(&mut p, initial);
+            uint64(&mut p, initial);
             if let Some(max) = maximum {
-                uint(&mut p, max);
+                uint64(&mut p, max);
             }
         }
         section(&mut output, 2, &p);
@@ -1373,10 +1443,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         p.clear();
         uint(&mut p, 1);
         p.push(0x70);
-        p.push(u8::from(!opts.growable_table));
-        uint(&mut p, table_size);
+        p.push(u8::from(!opts.growable_table) | (u8::from(table64) << 2));
+        uint64(&mut p, table_size);
         if !opts.growable_table {
-            uint(&mut p, table_size);
+            uint64(&mut p, table_size);
         }
         section(&mut output, 4, &p);
     }
@@ -1384,11 +1454,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     uint(&mut p, 1);
     uint(
         &mut p,
-        u32::from(maximum.is_some()) | (u32::from(opts.shared_memory) << 1),
+        u32::from(maximum.is_some())
+            | (u32::from(opts.shared_memory) << 1)
+            | (u32::from(memory64) << 2),
     );
-    uint(&mut p, initial);
+    uint64(&mut p, initial);
     if let Some(max) = maximum {
-        uint(&mut p, max);
+        uint64(&mut p, max);
     }
     if opts.import_memory.is_none() {
         section(&mut output, 5, &p);
@@ -1422,14 +1494,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 if tls_size == 0 {
                     0
                 } else {
-                    1u32 << tls_alignment
+                    1u64 << tls_alignment
                 },
             ),
             _ => unreachable!(),
         };
         let mut init = Vec::new();
-        constant(&mut init, value);
-        globals.push((0x7f | (u32::from(mutable) << 8), init));
+        pointer(&mut init, value, memory64);
+        globals.push((u32::from(pointer_type) | (u32::from(mutable) << 8), init));
     }
     for &(oi, gi) in &live_globals {
         let chunk = &objects[oi].defined_globals[gi];
@@ -1442,7 +1514,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             }
             init.extend_from_slice(&patched[last..reference.start]);
             let si = objects[oi].initializer_symbol(reference)?;
-            uint(&mut init, values[&resolve(&objects, &defs, (oi, si))]);
+            uint(
+                &mut init,
+                values[&resolve(&objects, &defs, (oi, si))].try_into()?,
+            );
             last = reference.end;
         }
         init.extend_from_slice(&patched[last..]);
@@ -1456,30 +1531,34 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     for (&r, _) in got_rows {
         let mut value = values[&r];
         if objects[r.0].symbols[r.1].kind == 0 {
-            value = if (weak_start..tls_id).contains(&value) {
+            value = if (u64::from(weak_start)..u64::from(tls_id)).contains(&value) {
                 0
             } else {
                 table_ids[&value]
             };
         }
         let mut init = Vec::new();
-        constant(&mut init, value);
-        globals.push((0x7f, init));
+        pointer(&mut init, value, memory64);
+        globals.push((u32::from(pointer_type), init));
     }
     for (name, r) in exports {
         let s = &objects[r.0].symbols[r.1];
         let value = *values.get(&r).context("missing export value")?;
         match s.kind {
-            0 => export_rows.push((name, 0, wrapper_ids.get(&r).copied().unwrap_or(value))),
+            0 => export_rows.push((
+                name,
+                0,
+                wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?),
+            )),
             1 => {
                 let id = global_imports.len() as u32 + globals.len() as u32;
                 let mut init = Vec::new();
-                constant(&mut init, value);
-                globals.push((0x7f, init));
+                pointer(&mut init, value, memory64);
+                globals.push((u32::from(pointer_type), init));
                 export_rows.push((name, 3, id));
             }
-            2 => export_rows.push((name, 3, value)),
-            4 => export_rows.push((name, 4, value)),
+            2 => export_rows.push((name, 3, value.try_into()?)),
+            4 => export_rows.push((name, 4, value.try_into()?)),
             _ => bail!("unsupported export {name}"),
         }
     }
@@ -1521,10 +1600,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         p.clear();
         uint(&mut p, 1);
         uint(&mut p, 0);
-        constant(&mut p, opts.table_base);
+        pointer(&mut p, opts.table_base, table64);
         uint(&mut p, table_functions.len() as u32);
         for f in table_functions {
-            uint(&mut p, f);
+            uint(&mut p, f.try_into()?);
         }
         section(&mut output, 9, &p);
     }
@@ -1542,7 +1621,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 .filter(|_| opts.shared_memory)
                 .map(|&(address, size)| crate::runtime::Segment {
                     address,
-                    size,
+                    size: size.try_into().expect("checked output segment length"),
                     tls: false,
                 }),
         )
@@ -1575,6 +1654,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 tls_base,
                 tls_size,
                 global_imports.len() as u32 + synthetic_global_ids["__tls_base"],
+                memory64,
             ),
         );
     }
@@ -1583,7 +1663,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         constructors.sort_by_key(|(priority, _)| *priority);
         for (_, r) in constructors {
             body.push(0x10);
-            uint(&mut body, values[&r]);
+            uint(&mut body, values[&r].try_into()?);
         }
         body.push(0x0b);
         blob(&mut p, &body);
@@ -1599,6 +1679,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 init_flag,
                 tls_base,
                 global_imports.len() as u32 + synthetic_global_ids["__tls_base"],
+                memory64,
             ),
         );
     }
@@ -1609,7 +1690,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         for &(i, di) in &data {
             uint(&mut p, u32::from(opts.shared_memory));
             if !opts.shared_memory {
-                constant(&mut p, data_addrs[&(i, di)]);
+                pointer(&mut p, data_addrs[&(i, di)], memory64);
             }
             blob(
                 &mut p,
@@ -1619,9 +1700,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         for &(address, size) in commons.values() {
             uint(&mut p, u32::from(opts.shared_memory));
             if !opts.shared_memory {
-                constant(&mut p, address);
+                pointer(&mut p, address, memory64);
             }
-            uint(&mut p, size);
+            uint(
+                &mut p,
+                size.try_into()
+                    .context("data segment exceeds 32-bit section size")?,
+            );
             p.try_reserve(size as usize)
                 .context("allocating common data output")?;
             p.resize(

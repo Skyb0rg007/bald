@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differential wasm32 integration tests. Requires clang, llvm-ar, wasm-ld, Node.
+"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, wasm-ld, Node.
 
 Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
@@ -34,8 +34,12 @@ def run(*args, ok=True):
     return p
 
 
+MEMORY64_NODE_FLAGS = ['--experimental-wasm-memory64'] if '--experimental-wasm-memory64' in run(NODE, '--v8-options').stdout else []
+
+
 class WasmTests(unittest.TestCase):
     def setUp(self):
+        self.node_flags = []
         self.tmp = tempfile.TemporaryDirectory(prefix='bald-wasm-test-')
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
@@ -60,10 +64,10 @@ if (!WebAssembly.validate(bytes)) throw Error('invalid module');
 const m = new WebAssembly.Module(bytes);
 const e = new WebAssembly.Instance(m, IMPORTS).exports;
 console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace('EXPRESSION', expression)
-        return json.loads(run(NODE, '-e', js, path).stdout)
+        return json.loads(run(NODE, *self.node_flags, '-e', js, path).stdout)
 
-    def compare(self, objects, flags, expression, expected, imports='{}'):
-        for linker in (BINARY, LLD):
+    def compare(self, objects, flags, expression, expected, imports='{}', linkers=None):
+        for linker in (linkers if linkers is not None else (BINARY, LLD)):
             out = self.link(objects, *flags, linker=linker)
             self.assertEqual(self.execute(out, expression, imports), expected, linker)
 
@@ -657,21 +661,135 @@ counter:
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('conflicting export name', p.stderr)
 
-    def test_unsupported_features_fail_explicitly(self):
-        ctor = self.obj('ctor', 'volatile int x; __attribute__((constructor)) void init(void) { x+=42; } int result(void) { return x; }')
-        wide = self.obj('wide', 'int result(void) { return 42; }', '--target=wasm64-unknown-unknown')
-        cpp = self.dir/'template.cc'
-        cpp.write_text('template<typename T> __attribute__((noinline)) T twice(T x) { return x*2; } extern "C" int result(void) { return twice(21); }')
-        comdat = self.dir/'template.o'
-        run(CLANG, '--target=wasm32-unknown-unknown', '-O1', '-fno-exceptions', '-c', cpp, '-o', comdat)
-        for obj, expected in [(wide, 'wasm32')]:
-            p = run(BINARY, '--no-entry', '--export=result', obj, '-o', self.dir/'fail.wasm', ok=False)
-            self.assertNotEqual(p.returncode, 0, f"expected {expected}: {p.stderr}")
-            self.assertIn(expected, p.stderr)
+    def test_memory64_data_function_pointers_and_stack(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        a = self.obj('a', '''
+            extern long sum(long *); long value = 19, zero;
+            long *volatile pointer = &value;
+            long twice(long n) { return n*2; }
+            long (*volatile fn)(long) = twice;
+            __attribute__((constructor)) void init(void) { zero = 2; }
+            long result(void) { long x[2] = {*pointer, zero}; return fn(sum(x)); }
+        ''', '--target=wasm64')
+        b = self.obj('b', 'long sum(long *x) { return x[0] + x[1]; }', '--target=wasm64')
+        for extra in [[], ['--strip-all', '--compress-relocations'], ['--stack-first']]:
+            self.compare([a, b], ['-mwasm64', '--export=result', *extra], 'Number(e.result())', 42)
+        # Width is inferred when using the standalone backend without -m.
+        out = self.link([a, b], '--export=result')
+        self.assertEqual(self.execute(out, 'Number(e.result())'), 42)
+
+    def test_memory64_pic_got_and_weak_symbols(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        obj = self.obj('pic', '''
+            long data = 42;
+            extern long absent(void) __attribute__((weak));
+            extern long missing __attribute__((weak));
+            long *address(void) { return &data; }
+            long result(void) { return absent || &missing ? 0 : *address(); }
+        ''', '--target=wasm64', '-fPIC')
+        self.compare([obj], ['-mwasm64', '--export=result', '--export=address', '--export=data'],
+            '[Number(e.result()), e.address() === e.data.value]', [42, True])
+
+    def test_memory64_dynamic_got_preserves_high_bits(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        obj = self.obj('got64', 'extern long external; long *address(void) { return &external; }',
+            '--target=wasm64', '-fPIC')
+        self.compare([obj], ['-mwasm64', '--unresolved-symbols=import-dynamic', '--export=address'],
+            'Number(e.address())', 1099511627776,
+            '{"GOT.mem":{external:new WebAssembly.Global({value:"i64",mutable:true},1099511627776n)}}')
+
+    def test_memory64_full_thin_lto_and_archive(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        for mode in ['-flto', '-flto=thin']:
+            caller = self.obj('caller', 'extern long helper(void); long result(void) { return helper(); }',
+                '--target=wasm64', mode)
+            callee = self.obj('callee', 'long value = 42; long helper(void) { return value; }',
+                '--target=wasm64', mode)
+            archive = self.dir/'libhelper.a'
+            run(AR, 'rcs', archive, callee)
+            self.compare([caller, archive], ['-mwasm64', '--export=result'], 'Number(e.result())', 42)
+
+    def test_memory64_shared_tls(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        obj = self.obj('tls64', '''
+            _Thread_local volatile long value = 42;
+            _Thread_local volatile long zero __attribute__((aligned(64)));
+            long result(void) { return value + zero; }
+            void set(long n) { value = n; zero = 1; }
+            extern void __wasm_init_tls(void *);
+            void reset(void *p) { __wasm_init_tls(p); }
+        ''', '--target=wasm64', '-matomics', '-mbulk-memory')
+        # LLD 18 crashes on TLS SLEB64 compression; retain its uncompressed oracle.
+        for extra in [[], ['--strip-all', '--compress-relocations']]:
+            self.compare([obj], ['-mwasm64', '--shared-memory', '--max-memory=262144',
+                '--export=result', '--export=set', '--export=reset', '--export=__tls_size',
+                '--export=__tls_align', *extra], '''(() => {
+                    const first = e.result(); e.set(9n); e.reset(80000n);
+                    const fresh = e.result(); e.set(19n); e.reset(81024n);
+                    return [Number(first), Number(fresh), Number(e.result()),
+                        Number(e.__tls_align.value), e.__tls_size.value > 0n,
+                        e.memory.buffer instanceof SharedArrayBuffer];
+                })()''', [42, 42, 42, 64, True, True], linkers=[BINARY] if extra else None)
+
+    def test_memory64_imported_memory(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        obj = self.obj('import64', 'volatile long value = 42; long result(void) { return value; }', '--target=wasm64')
+        # The Node 20 JS Memory constructor cannot request memory64. Obtain the
+        # correctly typed memory from a tiny memory64 module without that API.
+        imports = '''{env: new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([
+            0,97,115,109,1,0,0,0,5,4,1,5,2,4,7,10,1,6,109,101,109,111,114,121,2,0
+        ]))).exports}'''
+        self.compare([obj], ['-mwasm64', '--import-memory', '--max-memory=262144', '--export=result'],
+            'Number(e.result())', 42, imports)
+
+    def test_memory64_addresses_above_four_gib(self):
+        self.node_flags = MEMORY64_NODE_FLAGS
+        obj = self.obj('high', 'long data = 42; long *ptr = &data; long *address(void) { return ptr; } long *direct(void) { return &data; }', '--target=wasm64')
+        def leb(data, pos, signed=False):
+            value = shift = 0
+            while True:
+                byte = data[pos]; pos += 1
+                value |= (byte & 127) << shift; shift += 7
+                if byte < 128:
+                    if signed and byte & 64: value -= 1 << shift
+                    return value, pos
+        for linker in [BINARY, LLD]:
+            out = self.link([obj], '-mwasm64', '--global-base=4294967552', '--export=address', '--export=direct', linker=linker)
+            # Validate without allocating a >4-GiB linear memory on the host.
+            js = "console.log(WebAssembly.validate(require('fs').readFileSync(process.argv[1])))"
+            self.assertEqual(run(NODE, *self.node_flags, '-e', js, out).stdout.strip(), 'true')
+            data = out.read_bytes(); pos = 8; found = False
+            while pos < len(data):
+                kind = data[pos]; size, start = leb(data, pos+1); pos = start+size
+                if kind != 11: continue
+                count, cursor = leb(data, start)
+                for _ in range(count):
+                    flags, cursor = leb(data, cursor); self.assertEqual(flags, 0)
+                    self.assertEqual(data[cursor], 0x42)
+                    address, cursor = leb(data, cursor+1, True)
+                    self.assertGreaterEqual(address, 4294967552)
+                    self.assertEqual(data[cursor], 0x0b)
+                    length, cursor = leb(data, cursor+1)
+                    payload = data[cursor:cursor+length]; cursor += length
+                    found |= (4294967552).to_bytes(8, 'little') in payload
+            self.assertTrue(found, '64-bit pointer relocation must retain high address bits')
+
+    def test_memory_width_mismatch_preserves_output(self):
+        narrow = self.obj('narrow', 'int narrow(void) { return 42; }')
+        wide = self.obj('wide', 'int wide(void) { return 42; }', '--target=wasm64')
+        output = self.dir/'preserved.wasm'
+        output.write_bytes(b'previous output')
+        narrow_bc = self.obj('narrow_bc', 'int a(void) { return 1; }', '-flto')
+        wide_bc = self.obj('wide_bc', 'int b(void) { return 2; }', '-flto', '--target=wasm64')
+        for args in [[narrow, wide], ['-mwasm32', wide], ['-m', 'wasm64', narrow], [narrow_bc, wide_bc]]:
+            p = run(BINARY, '--no-entry', *args, '-o', output, ok=False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('memory width mismatch', p.stderr)
+            self.assertEqual(output.read_bytes(), b'previous output')
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--shared', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536'):
+        for flag in ('--shared', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
             p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)

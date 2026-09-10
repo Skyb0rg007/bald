@@ -1,8 +1,9 @@
-# wasm32 linker
+# WebAssembly linker
 
-`bald-wasm` links LLVM wasm32 relocatable objects into core WebAssembly modules.
+`bald-wasm` links LLVM wasm32 and wasm64 relocatable objects into core WebAssembly modules.
 It implements linking itself; it does not invoke LLD. The same backend is
-available through `bald --wasm` and `bald -m wasm32`, on any host that builds bald.
+available through `bald --wasm`, `bald -m wasm32`, and `bald -m wasm64`, on any host
+that builds bald.
 The first release is experimental and intentionally has a narrower contract
 than `wasm-ld`.
 
@@ -21,6 +22,15 @@ clang --target=wasm32-unknown-unknown -nostdlib \
   -fuse-ld="$PWD/target/release/bald-wasm" \
   -Wl,--no-entry -Wl,--export=answer example.c -o example.wasm
 ```
+
+For memory64, compile with `--target=wasm64-unknown-unknown` and pass
+`-m wasm64` to the linker, or let the standalone backend infer the width from
+its objects. Explicit emulation checks input width; mixed wasm32/wasm64 native
+or LTO inputs are rejected. Address layout, globals, memory limits, TLS and
+relocations use 64-bit values. Both older table32 and newer table64 compiler
+ABIs are supported. Function and section indices remain 32-bit. Runtime support
+is required; the test scripts detect older Node's memory64 experiment flag and
+use the Emscripten SDK's bundled Node for its newer table64 output.
 
 The default entry is `_start`; it is exported, not installed as a Wasm start
 section. `--no-entry` builds a module without that entry requirement. The host
@@ -44,20 +54,21 @@ fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
 The pool is created only for archive inputs; Wasm resolution and layout remain
 serial. These flags control linker workers, not WebAssembly application threads.
 
-## Static wasm32 feature set
+## Static WebAssembly feature set
 
 - Strong, weak, local, common and absolute symbols; common size/alignment
   merging; function/global/tag type checks; lazy native and bitcode archives.
 - Function/data/global/tag COMDAT selection, garbage collection, retained
   sections, ordered constructors, command export wrappers and destructors.
 - Functions, globals and exception tags; function pointer tables; static linking
-  of PIC inputs, including GOT globals; static TLS and atomic instructions. Relocations 0–13, 20, 21, 23 and 26 are implemented.
-- Shared wasm32 memory with passive data segments, atomic once-only startup,
+  of PIC inputs, including GOT globals; static TLS and atomic instructions. LLVM relocation forms 0–26 are implemented, including their 64-bit variants.
+- Shared wasm32/wasm64 memory with passive data segments, atomic once-only startup,
   retained TLS templates, `__wasm_init_tls`, and TLS size/alignment/base globals.
   Compile with atomics and bulk-memory support; `--shared-memory`
   enables this output mode. Worker runtimes allocate aligned TLS storage and call
   `__wasm_init_tls` separately for each instance.
-- Memory imports/exports, imported or exported/growable function tables, configurable
+- Memory imports/exports, imported or exported/growable table32/table64 function
+  tables, configurable
   table bases, stack-first layout,
   explicit stack/data/heap bounds, linker-defined layout and named-section
   boundary symbols.
@@ -73,12 +84,13 @@ serial. These flags control linker workers, not WebAssembly application threads.
 
 The acceptance scripts execute real C WASI libc allocation/stdio, Rust WASI
 standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
-C++ iostream/vector, native C++ exceptions, and pthread creation/join with TLS. These establish tested
-workloads rather than compatibility with every application or SDK version.
+C++ iostream/vector, native C++ exceptions, and pthread creation/join with TLS.
+The Emscripten C, C++, exception and pthread cases run in both wasm32 and wasm64
+modes. These establish tested workloads rather than compatibility with every application or SDK version.
 
 ## Separate parity work
 
-Memory64, dynamic linking, relocatable output, multiple/custom tables, GC/reference-type objects,
+Dynamic linking, relocatable output, multiple/custom tables, GC/reference-type objects,
 and passive input data/element segments remain unsupported. Static modules can
 import unresolved PIC data, but producing or consuming shared libraries is not
 yet supported. Ordinary active object data segments are supported and become
@@ -92,8 +104,8 @@ options or input semantics fail explicitly.
 
 The backend reuses `bald-binary-read` for bounds checks and LEB decoding,
 `bald-binary-write` for unsigned/signed LEB encoding, and `bald-arithmetic` for
-checked alignment. Wasm's five-byte integer-width restriction remains in its
-format adapter. The signed writer is also used by Mach-O dyld metadata.
+checked alignment. Index encodings retain their five-byte limit; 64-bit address
+encodings use the existing ten-byte codecs. The signed writer is also used by Mach-O dyld metadata.
 
 `bald-name-table` interns function-type byte signatures, retaining full-byte
 collision checks and allocating storage only on an interning miss. Input loading
