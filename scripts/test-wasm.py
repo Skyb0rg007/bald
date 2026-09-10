@@ -468,6 +468,115 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             })()''', [42, 42, 42, 30, 20, 42, 196608, 131072, 64, True, 0, 0],
             '{env: {memory: globalThis.memory = new WebAssembly.Memory({initial:4, maximum:8, shared:true})}}')
 
+    def test_multiple_tables_and_partial_indices(self):
+        source=self.dir/'tables.s'
+        source.write_text('''
+.tabletype imported, externref, 2, 8
+.globl local_table
+local_table:
+.tabletype local_table, externref, 1, 4
+.globl write_local
+write_local:
+.functype write_local (externref) -> ()
+i32.const 0
+local.get 0
+table.set local_table
+end_function
+.globl read_local
+read_local:
+.functype read_local () -> (externref)
+i32.const 0
+table.get local_table
+end_function
+.globl read_imported
+read_imported:
+.functype read_imported () -> (externref)
+i32.const 1
+table.get imported
+end_function
+''')
+        table=source.with_suffix('.o')
+        run(CLANG,'--target=wasm32','-mreference-types','-c',source,'-o',table)
+        caller=self.obj('table_caller','int plus(int x){return x+1;} int (*volatile p)(int)=plus; int indirect(void){return p(41);}','-mreference-types')
+        imports='{env:{imported:(()=>{const t=new WebAssembly.Table({initial:2,maximum:8,element:"externref"});t.set(1,"import");return t})()}}'
+        expression='[e.indirect(),(e.write_local("local"),e.read_local()),e.read_imported(),e.local_table.length,e.local_table.grow(1),e.local_table.length]'
+        for producer in [BINARY,LLD]:
+            partial=self.dir/'tables-partial.o'
+            run(producer,'-r',table,caller,'-o',partial)
+            for consumer in [BINARY,LLD]:
+                for inputs in [[table,caller],[partial]]:
+                    out=self.link(inputs,'--allow-undefined','--export-dynamic','--export=indirect','--export-table',linker=consumer)
+                    self.assertEqual(self.execute(out,expression,imports),[42,'local','import',1,1,2])
+
+    def test_multiple_table_import_types(self):
+        source=self.dir/'table_imports.s'
+        source.write_text('''
+.tabletype t1, funcref
+.import_name t1, t
+.globl t1
+.tabletype t2, funcref
+.import_name t2, t
+.globl t2
+.tabletype t3, externref
+.import_name t3, t
+.globl t3
+.globl get
+get:
+.functype get () -> ()
+i32.const 0
+table.get t1
+drop
+i32.const 0
+table.get t2
+drop
+i32.const 0
+table.get t3
+drop
+end_function
+''')
+        obj=source.with_suffix('.o')
+        run(CLANG,'--target=wasm32','-mreference-types','-c',source,'-o',obj)
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--allow-undefined','--export=get',linker=linker)
+            # Differently typed imports with the same field remain separate.
+            result=run(NODE,'-e','const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));console.log(WebAssembly.Module.imports(m).filter(i=>i.kind==="table").length)',out)
+            self.assertEqual(result.stdout.strip(),'2')
+
+    def test_module_global_data_names_and_demangling(self):
+        obj=self.obj('names_cpp','int storage=42; int foo(int x){volatile int a[2]={x,storage}; return a[0]+a[1];}','--driver-mode=g++')
+        expression='''(()=>{
+            const b=new Uint8Array(WebAssembly.Module.customSections(m,'name')[0]);let p=0;
+            const u=()=>{let n=0,s=0,v;do{v=b[p++];n|=(v&127)<<s;s+=7}while(v&128);return n};
+            const str=()=>{const n=u(),v=new TextDecoder().decode(b.slice(p,p+n));p+=n;return v};
+            const names={};while(p<b.length){const kind=u(),size=u(),end=p+size;
+              if(kind===0)names[kind]=str();else{const n=u();names[kind]=[];for(let i=0;i<n;i++){u();names[kind].push(str())}}
+              p=end;
+            }
+            return [e._Z3fooi(0),names[0],names[1].includes(EXPECTED),names[7].includes('__stack_pointer'),names[9].some(n=>n.startsWith('.data'))];
+        })()'''
+        for linker in [BINARY,LLD]:
+            for inputs in [[obj],[self.partial([obj])]]:
+                for flags,expected in [([], 'foo(int)'),(['--no-demangle'],'_Z3fooi')]:
+                    out=self.link(inputs,'--export=_Z3fooi','--soname=example-module',*flags,linker=linker)
+                    self.assertEqual(self.execute(out,expression.replace('EXPECTED',json.dumps('foo(int)' if inputs != [obj] else expected))),[42,'example-module',True,True,True],(linker,inputs,flags))
+            for strip, count in [('--strip-debug',1),('--strip-all',0)]:
+                out=self.link([obj],'--export=_Z3fooi',strip,linker=linker)
+                self.assertEqual(self.execute(out,"WebAssembly.Module.customSections(m,'name').length"),count)
+
+    def test_exception_reference_function_type(self):
+        def section(kind,body):return bytes([kind,len(body)])+body
+        def string(s):return bytes([len(s)])+s.encode()
+        sym=bytes([1,0,4,0])+string('identity')
+        obj=self.dir/'exnref.o'
+        obj.write_bytes(b'\0asm\1\0\0\0'+section(1,bytes([1,0x60,1,0x69,1,0x69]))+
+            section(3,bytes([1,0]))+section(10,bytes([1,4,0,0x20,0,0x0b]))+
+            section(0,string('linking')+bytes([2,8,len(sym)])+sym))
+        # LLVM 22 accepts exnref; LLD 18/Node 20 do not implement this proposal.
+        # Bald's mandatory wasmparser output validation checks both final links.
+        for inputs in [[obj],[self.partial([obj])]]:
+            out=self.link(inputs,'--export=identity')
+            self.assertIn(bytes([0x60,1,0x69,1,0x69]),out.read_bytes())
+
     def test_dynamic_local_tls(self):
         for wide in [False,True]:
             self.node_flags=MEMORY64_NODE_FLAGS if wide else []
@@ -752,6 +861,24 @@ helper:
         b = self.obj('b', 'int sum(int *x) { return x[0]+x[1]+x[2]; }')
         self.compare([a, b], ['--export=result'], 'e.result()', 42)
 
+    def test_start_lib_lazy_native_and_bitcode(self):
+        for mode in [None,'full','thin']:
+            flags=['-flto='+mode] if mode else []
+            entry=self.obj('entry','extern int middle(void); int result(void){return middle();}',*flags)
+            middle=self.obj('middle','extern int last(void); int middle(void){return last();}',*flags)
+            last=self.obj('last','int last(void){return 42;}',*flags)
+            unused=self.obj('unused','extern int missing(void); int unused(void){return missing();}',*flags)
+            for linker in [BINARY,LLD]:
+                for partial in [False,True]:
+                    out=self.dir/'startlib.wasm'
+                    inputs=[entry,'--start-lib',unused,middle,last,'--end-lib']
+                    if partial:
+                        combined=self.dir/'startlib.o'
+                        run(linker,'-r',*inputs,'-o',combined)
+                        inputs=[combined]
+                    run(linker,'--no-entry','--export=result',*inputs,'-o',out)
+                    self.assertEqual(self.execute(out,'e.result()'),42)
+
     def test_lazy_archive_transitive_and_unused_member(self):
         a = self.obj('a', 'extern int middle(void); int result(void) { return middle(); }')
         b = self.obj('b', 'extern int last(void); int middle(void) { return last(); }')
@@ -819,6 +946,155 @@ helper:
         out = self.dir / 'entry.wasm'
         run(BINARY, a, '-o', out)
         self.assertEqual(self.execute(out, 'e._start()'), 42)
+
+    def test_allow_multiple_definitions(self):
+        a = self.obj('first', 'int value=12; int result(void){return value;}')
+        b = self.obj('second', 'int value=42; int result(void){return value+1;}')
+        for linker in [BINARY] + ([LLD] if "--allow-multiple-definition" in run(LLD,"--help").stdout else []):
+            for partial in [False, True]:
+                for inputs, expected in [([a,b],12),([b,a],43)]:
+                    if partial:
+                        inputs = [self.partial(inputs, '--allow-multiple-definition', linker=linker)]
+                    out = self.link(inputs, '--allow-multiple-definition', '--export=result', linker=linker)
+                    self.assertEqual(self.execute(out, 'e.result()'), expected)
+            out = self.dir/'duplicate.wasm'
+            failed = run(linker, '--no-entry', '--allow-multiple-definition',
+                         '--no-allow-multiple-definition', a,b,'-o',out,ok=False)
+            self.assertNotEqual(failed.returncode,0)
+
+    def test_keep_custom_section_when_stripping(self):
+        obj = self.obj('custom', 'int result(void){return 42;}')
+        payload = bytes([8])+b'buildtag'+b'hello'
+        obj.write_bytes(obj.read_bytes()+bytes([0,len(payload)])+payload)
+        for linker in [BINARY,LLD]:
+            for partial in [False,True]:
+                for keep in [False,True]:
+                    flags=['--strip-all']+(['--keep-section=buildtag'] if keep else [])
+                    inputs=[self.partial([obj],*flags,linker=linker)] if partial else [obj]
+                    out=self.link(inputs,'--export=result',*flags,linker=linker)
+                    self.assertEqual(self.execute(out,
+                        '[e.result(),WebAssembly.Module.customSections(m,"buildtag").map(b=>Buffer.from(b).toString())]'),
+                        [42,['hello']])
+
+    def test_custom_memory_page_size(self):
+        def memory_limits(path, imported):
+            b=path.read_bytes();p=8
+            def u():
+                nonlocal p
+                n=shift=0
+                while True:
+                    v=b[p];p+=1;n|=(v&127)<<shift
+                    if v<128:return n
+                    shift+=7
+            def string():
+                nonlocal p
+                n=u();v=b[p:p+n];p+=n;return v
+            while p<len(b):
+                section=b[p];p+=1;n=u();end=p+n
+                if section==(2 if imported else 5):
+                    count=u()
+                    if imported:
+                        for _ in range(count):
+                            string();string();kind=b[p];p+=1
+                            if kind==2:break
+                            if kind==0:u()
+                            elif kind==3:p+=2
+                            else:raise AssertionError(kind)
+                    flags=u();minimum=u();maximum=u() if flags&1 else None
+                    exponent=u() if flags&8 else 16
+                    return flags,minimum,maximum,exponent
+                p=end
+            raise AssertionError('missing memory')
+        for wide in [False,True]:
+            obj=self.obj('small_pages','int result(void){return 42;}',*(['--target=wasm64'] if wide else []))
+            for linker in [BINARY]+([LLD] if '--page-size' in run(LLD,'--help').stdout else []):
+                for imported in [False,True]:
+                    out=self.link([obj],'--export=result','--page-size=1','--initial-memory=70001',
+                        '--max-memory=80003',*(['-mwasm64'] if wide else []),
+                        *(['--import-memory'] if imported else []),linker=linker)
+                    self.assertEqual(memory_limits(out,imported),(9+(4 if wide else 0),70001,80003,0))
+
+    def test_build_ids(self):
+        import hashlib
+        obj=self.obj('build_id','int result(void){return 42;}')
+        for linker in [BINARY,LLD]:
+            for style,size in [('fast',16),('sha1',20),('uuid',16),('0x0102abcd',4),('none',0)]:
+                out=self.link([obj],'--export=result','--strip-all','--build-id='+style,linker=linker)
+                values=self.execute(out,'WebAssembly.Module.customSections(m,"build_id").map(b=>Array.from(new Uint8Array(b)))')
+                if not size:
+                    self.assertEqual(values,[])
+                    continue
+                self.assertEqual(values[0][0],size)
+                identifier=bytes(values[0][1:])
+                self.assertEqual(len(identifier),size)
+                if style.startswith('0x'):
+                    self.assertEqual(identifier,bytes.fromhex(style[2:]))
+                if style in ['fast','uuid']:
+                    self.assertEqual(identifier[6]>>4,5 if style=='fast' else 4)
+                    self.assertEqual(identifier[8]>>6,2)
+                if style=='sha1':
+                    contents=out.read_bytes()
+                    self.assertTrue(contents.endswith(identifier))
+                    contents=contents[:-size]+b' '*size
+                    hashes=b''.join(hashlib.sha1(contents[i:i+1024*1024]).digest() for i in range(0,len(contents),1024*1024))
+                    self.assertEqual(identifier,hashlib.sha1(hashes).digest())
+                again=self.link([obj],'--export=result','--strip-all','--build-id='+style,linker=linker)
+                second=self.execute(again,'Array.from(new Uint8Array(WebAssembly.Module.customSections(m,"build_id")[0])).slice(1)')
+                self.assertEqual(identifier==bytes(second),style!='uuid')
+
+    def test_target_feature_policy(self):
+        def object_with_features(name, entries):
+            def blob(b):
+                assert len(b)<128
+                return bytes([len(b)])+b
+            obj=self.dir/(name+'.o')
+            feature=blob(b'target_features')+bytes([len(entries)])
+            for prefix,feature_name in entries:
+                feature+=prefix.encode()+blob(feature_name.encode())
+            obj.write_bytes(b'\0asm\1\0\0\0'+bytes([0])+blob(blob(b'linking')+b'\2')+bytes([0])+blob(feature))
+            return obj
+        used=object_with_features('used',[('+','simd128')])
+        banned=object_with_features('banned',[('-','simd128')])
+        required=object_with_features('required',[('=','simd128')])
+        empty=object_with_features('empty',[])
+        for linker in [BINARY,LLD]:
+            for inputs,flags,success in [
+                ([used,banned],[],False),([used,banned],['--no-check-features'],True),
+                ([used],['--features='],False),([used],['--features=simd128'],True),
+                ([used],['--features=','--extra-features=simd128'],True),
+                ([used],['--features=','--no-check-features'],True),
+                ([required,empty],[],False),([required,used],[],True),
+                ([required,empty],['--no-check-features'],True),
+            ]:
+                out=self.dir/'features.wasm'
+                result=run(linker,'--no-entry',*flags,*inputs,'-o',out,ok=False)
+                # LLVM 22 removed the legacy required-feature prefix accepted by LLVM 18.
+                if linker == LLD and 'unknown feature policy prefix' in result.stderr:
+                    continue
+                self.assertEqual(result.returncode==0,success,(linker,inputs,flags,result.stderr))
+
+    def test_keep_synthesized_metadata_when_stripping(self):
+        obj=self.obj('metadata', 'int result(void){return 42;}')
+        for linker in [BINARY,LLD]:
+            for section in ['name','producers','target_features']:
+                for partial in [False,True]:
+                    flags=['--strip-all','--keep-section='+section]
+                    inputs=[self.partial([obj],*flags,linker=linker)] if partial else [obj]
+                    out=self.link(inputs,'--export=result',*flags,linker=linker)
+                    self.assertEqual(self.execute(out,
+                        'WebAssembly.Module.customSections(m,'+json.dumps(section)+').length'),1)
+
+    def test_data_merging_and_zero_fill(self):
+        obj = self.obj('segments', 'int a=20,b=22; int zeros[16384]; int result(void){return a+b+zeros[0]+zeros[16383];}')
+        for linker in [BINARY,LLD]:
+            sizes=[]
+            for merge in [False,True]:
+                out=self.link([obj],'--export=result',
+                    '--merge-data-segments' if merge else '--no-merge-data-segments',linker=linker)
+                self.assertEqual(self.execute(out,'e.result()'),42)
+                sizes.append(out.stat().st_size)
+            self.assertLess(sizes[1],sizes[0])
+            self.assertLess(max(sizes),2000)
 
     def test_duplicate_and_signature_errors_preserve_output(self):
         a = self.obj('a', 'int value(void) { return 42; }')
@@ -1117,6 +1393,25 @@ counter:
         run(CLANG, '--target=wasm32-unknown-unknown', '-mmutable-globals', '-c', source, '-o', obj)
         self.compare([obj], ['--export=result', '--export=counter', '--allow-undefined'],
                      '[e.result(21),e.counter.value]', [42,21], '{env:{external:21}}')
+
+    def test_lto_optimization_and_object_output(self):
+        for mode in ['full','thin']:
+            obj=self.obj('lto_controls','int result(int x){int y=0; for(int i=0;i<10;i++) y+=x; return y+2;}',
+                '-O0','-Xclang','-disable-O0-optnone','-flto='+mode)
+            for linker in [BINARY,LLD]:
+                sizes=[]
+                dump_object=linker==BINARY or 'LLD 18.' not in run(linker,'--version').stdout
+                for level in [0,3]:
+                    native=self.dir/(linker.split('/')[-1]+mode+str(level)+'.o')
+                    out=self.link([obj],'--export=result','--lto-O'+str(level),
+                        '--thinlto-jobs=1','--disable-verify',*(['--lto-obj-path='+str(native)] if dump_object else []),linker=linker)
+                    self.assertEqual(self.execute(out,'e.result(4)'),42)
+                    sizes.append(out.stat().st_size)
+                    if dump_object:
+                        self.assertTrue(native.read_bytes().startswith(b'\0asm'))
+                        again=self.link(sorted(self.dir.glob(native.name+'*')),'--export=result',linker=linker)
+                        self.assertEqual(self.execute(again,'e.result(4)'),42)
+                self.assertLess(sizes[1],sizes[0])
 
     def test_full_and_thin_lto_with_lazy_archives(self):
         for mode in ('full', 'thin'):

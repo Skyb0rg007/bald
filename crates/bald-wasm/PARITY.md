@@ -7,18 +7,18 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | Area | Current state | Remaining work |
 | --- | --- | --- |
 | Static wasm32 | C/C++, Rust, WASI and Emscripten runtime cases pass | Broader application compatibility and diagnostics |
-| Tables | Table32/table64 import/export, table base, growable function tables | Multiple and arbitrary tables, full element-segment remapping |
+| Tables | Table32/table64 import/export, arbitrary imported/defined funcref and externref tables, relocated table indices in final and partial output | Additional element-segment forms and object-model coverage |
 | Undefined symbols | Report, warn, ignore/trap, explicit import and allow-list policies; fatal/suppressed warnings; typed trap recovery in final and partial links for declarations mismatching a selected definition; address-only signature casts in final/partial links, including unresolved imports | Competing-definition variants and broader diagnostic/object-form parity |
 | Runtime symbol imports | PIC data/function GOT imports, symbolic binding, shared-library data fixups and weak-symbol metadata | Additional dynamic symbol policies and loader coverage |
-| Output compression | Code LEB padding removal, body lengths and custom function offsets remapped | Additional output-size optimizations |
-| LTO | Shared full/ThinLTO, cache and backend options | Additional wasm-ld tuning flags and SDK-version coverage |
+| Output compression | Code LEB padding removal, body lengths and custom function offsets remapped | Mergeable strings and imported-memory BSS initialization without stored zero bytes |
+| LTO | Shared full/ThinLTO, cache/backend options, optimization levels, worker counts and saved native objects | Separate code-generation levels, partitions, saved IR and distributed ThinLTO controls |
 | Memory64 | 64-bit layout/relocations, memory/global ABI, LTO, shared TLS, table64 and real Emscripten programs | Broader application, compiler and engine coverage |
-| Shared memory | Passive output segments, atomic once-only startup, concurrent worker tests | Broader pthread application and SDK coverage; segment merging and BSS output-size optimization |
+| Shared memory | Merged passive segments, omitted BSS payloads with once-only memory.fill, retained TLS templates and concurrent worker tests | Broader pthread application and SDK coverage; imported nonshared-memory BSS initialization |
 | TLS | Static and per-thread TLS; shared/PIE TLS exports and imports; local GOT updates; per-thread pointer fixups; allocation metadata, retained templates and __wasm_init_tls | Broader loader, application and object-form coverage |
 | Shared libraries | wasm32/wasm64 shared output, dylink.0 allocation/weak-import metadata, imported bases, GOT preemption, runtime data fixups, shared-library interfaces/dependencies, PIE main executables, runtime search paths, static/dynamic library selection and real dlopen tests | Broader dynamic symbol policies and loaders |
 | Relocatable output | Symbolic relocations, COMDAT/constructor/TLS metadata, native/LTO/archive input, mixed bald/LLD link chains and real toolchains | Additional object forms and broader application coverage |
-| Modern reference types | Basic function/reference value types | GC/typed-reference types and related index spaces |
-| Metadata | DWARF, function names, producers and custom sections | Complete name subsections and advanced debug relocation coverage |
+| Modern reference types | funcref, externref and exnref value types | GC/typed-reference objects are rejected by the pinned LLVM 22 reference too; not a current parity gap |
+| Metadata | DWARF; module/function/global/table/data names; preserved input debug names; C++ demangling; soname; custom-section stripping; build IDs | Advanced debug relocation coverage and remaining LLVM object forms |
 
 ## Current validation
 
@@ -66,5 +66,32 @@ same 16 GiB maximum used by LLD 18, rather than an engine-rejected spec maximum.
 
 The tested LLD 18 and pinned SDK LLVM 22 both reject `-r --gc-sections` and
 `--as-needed`. These are possible extensions, not outstanding parity requirements.
-Competing signature definitions, multiple/arbitrary tables, modern GC/reference
-objects, additional partial-object forms and advanced metadata remain open.
+LLVM 22 also rejects unmodeled GC/typed-reference objects before classifying a
+file as a relocatable object or shared library. Its name writer emits module,
+function, global and data names; full specification-level name subsections are
+not a parity requirement. See the pinned [input reader](https://github.com/llvm/llvm-project/blob/1cc84bcc08f723a6ba9d845c3fed1777547f45f9/lld/wasm/InputFiles.cpp)
+and [metadata writer](https://github.com/llvm/llvm-project/blob/1cc84bcc08f723a6ba9d845c3fed1777547f45f9/lld/wasm/SyntheticSections.cpp).
+
+## Concrete remaining audit
+
+The following LLVM features still require implementation or differential closure:
+
+- Competing function-signature definitions, including weak/strong input ordering.
+- Additional element/object forms and mergeable string sections; partial data merging.
+- Imported nonshared-memory BSS startup optimization.
+- `--wrap`, `--emit-relocs`, link maps, symbol tracing and archive extraction reports.
+- Remaining diagnostics controls and dynamic signature policy.
+- Separate LTO code-generation levels, partitions, saved IR, cache policies and
+  distributed ThinLTO controls supported by the pinned reference.
+- Broader debug relocation and loader/application acceptance cases.
+
+Completed option work includes `--allow-multiple-definition` (and its inverse),
+`--start-lib`/`--end-lib`, explicit/extra target features and feature-check controls,
+`--keep-section`, `--soname`, demangling switches, data merging switches,
+`--page-size=1`, build IDs, `--lto-O`, `--thinlto-jobs`, `--disable-verify` and
+`--lto-obj-path`. The SDK removed the legacy `=` required-feature prefix that
+LLVM 18 accepts; the linker supports the older object form as well.
+
+The latest integration suite has 119 tests per entry point. New SDK comparisons
+cover newer duplicate-definition, memory-page and LTO-object options. Instruction
+results are recorded in [the output-layout report](../../scripts/results/wasm-2026-09-10/output-layout.md).

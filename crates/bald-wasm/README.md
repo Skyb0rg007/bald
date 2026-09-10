@@ -301,3 +301,40 @@ claims or evidence of broad workload coverage.
 Format reference: [WebAssembly linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).
 
 The parity roadmap and tested gaps are tracked in [PARITY.md](PARITY.md).
+
+## Additional output and toolchain controls
+
+Arbitrary imported and defined funcref/externref tables participate in final and
+partial symbol resolution. Their table indices are relocated independently of
+LLVM's implicit function-pointer table; input table limits are preserved.
+
+Compatible data segments merge by default. `--no-merge-data-segments` retains
+individual section names. Defined static memory omits BSS payloads; shared-memory
+startup clears those ranges once with `memory.fill`, and each TLS allocation is
+cleared before copying its retained initialization template. Imported nonshared
+memory still includes zero initialization bytes. `--page-size=1` emits custom
+one-byte memory pages and permits byte-granular memory bounds; an engine with
+custom-page support is required.
+
+`--soname=NAME` sets the module debug name. Module, function, global, table and
+data names are emitted unless `--strip-all` is used. `--strip-debug` removes DWARF
+while retaining these names. C++ symbols are demangled by default;
+`--no-demangle` disables newly generated demangling while preserving explicit
+input names. Ordinary custom sections survive stripping. `--keep-section=name`,
+`--keep-section=producers` and `--keep-section=target_features` retain selected
+synthesized metadata under `--strip-all`.
+
+`--build-id[=fast|sha1|uuid|0xHEX|none]` uses LLVM-compatible build-ID encodings
+and hashing. `fast` is deterministic; `uuid` generates a fresh random UUID.
+
+`--start-lib`/`--end-lib` select native or bitcode files lazily using the archive
+resolver. `--allow-multiple-definition` selects the first equally strong
+same-type definition; its inverse restores duplicate errors. Target-feature
+policies support `--features=LIST`, `--extra-features=LIST`, and
+`--[no-]check-features` in final and partial links.
+
+`--lto-O0` through `--lto-O3` control LLVM optimization. `--thinlto-jobs=N` sets
+backend concurrency independently of linker workers. `--lto-obj-path=PATH`
+saves generated native objects for inspection and reuse; additional objects
+use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier,
+while linker output validation remains enabled.

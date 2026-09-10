@@ -2,15 +2,19 @@
 #![forbid(unsafe_code)]
 mod archive;
 mod binary;
+mod build_id;
 mod compress;
 mod dso;
+mod features;
 mod link;
 mod lto;
 mod metadata;
 mod object;
 mod partial;
 mod runtime;
+mod segments;
 mod shared;
+mod tables;
 mod types;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -19,22 +23,36 @@ use std::path::PathBuf;
 #[derive(Debug)]
 pub struct Options {
     pub output: PathBuf,
+    pub build_id: Option<build_id::BuildId>,
     pub relocatable: bool,
     pub shared: bool,
     pub pie: bool,
     pub symbolic: bool,
+    pub check_features: bool,
+    pub features: Option<std::collections::BTreeSet<String>>,
+    pub extra_features: std::collections::BTreeSet<String>,
+    pub merge_data_segments: bool,
+    pub allow_multiple_definition: bool,
+    pub keep_sections: std::collections::HashSet<String>,
+    pub soname: Option<String>,
+    pub demangle: bool,
     pub runtime_paths: Vec<String>,
     pub lto_library: Option<PathBuf>,
+    pub lto_optimization: Option<u8>,
+    pub lto_threads: Option<usize>,
+    pub lto_object: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
     pub memory64: Option<bool>,
     pub shared_memory: bool,
     pub initial_heap: u64,
+    pub page_size: u64,
     pub no_growable_memory: bool,
     pub strip_debug: bool,
     pub compress_relocations: bool,
     pub strip_all: bool,
     pub inputs: Vec<(PathBuf, bool)>,
+    pub lazy_inputs: std::collections::HashSet<usize>,
     pub exports: Vec<String>,
     pub undefined: Vec<String>,
     pub export_dynamic: bool,
@@ -63,6 +81,13 @@ pub struct Options {
     pub max_memory: Option<u64>,
 }
 impl Options {
+    pub(crate) fn keep_custom(&self, name: &str) -> bool {
+        !matches!(name, ".llvmbc" | ".llvmcmd")
+            && !((self.strip_all || self.strip_debug) && name.starts_with(".debug_"))
+    }
+    pub(crate) fn keep_metadata(&self, name: &str) -> bool {
+        !self.strip_all || self.keep_sections.contains(name)
+    }
     pub(crate) fn pic(&self) -> bool {
         self.shared || self.pie
     }
@@ -71,22 +96,36 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             output: "a.out.wasm".into(),
+            build_id: None,
             relocatable: false,
             shared: false,
             pie: false,
             symbolic: false,
+            check_features: true,
+            features: None,
+            extra_features: Default::default(),
+            merge_data_segments: true,
+            allow_multiple_definition: false,
+            keep_sections: Default::default(),
+            soname: None,
+            demangle: true,
             runtime_paths: vec![],
             lto_library: None,
+            lto_optimization: None,
+            lto_threads: None,
+            lto_object: None,
             lto_cache: None,
             llvm_args: vec![],
             memory64: None,
             shared_memory: false,
             initial_heap: 0,
+            page_size: 65536,
             no_growable_memory: false,
             strip_debug: false,
             compress_relocations: false,
             strip_all: false,
             inputs: vec![],
+            lazy_inputs: Default::default(),
             exports: vec![],
             undefined: vec![],
             export_dynamic: false,
@@ -122,6 +161,7 @@ pub fn run(args: &[&str]) -> Result<()> {
     let mut args = args.iter().copied();
     let mut search = Vec::<PathBuf>::new();
     let mut whole = false;
+    let mut start_lib = None;
     let mut allow_all_undefined = false;
     let mut static_libraries = None;
     let mut libraries = Vec::new();
@@ -135,9 +175,17 @@ pub fn run(args: &[&str]) -> Result<()> {
                 .with_context(|| format!("missing value for {key}"))
         };
         match key {
-            "--wasm" | "--no-demangle" | "--demangle" | "-O0" | "-O1" | "-O2" | "-O3" => {}
+            "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
+            "--wasm" | "-O0" | "-O1" | "-O2" | "-O3" => {}
             "-flavor" => ensure!(value()? == "wasm", "expected wasm linker flavor"),
             "-mllvm" => opts.llvm_args.push(value()?.to_owned()),
+            "--page-size" => {
+                opts.page_size = value()?.parse().context("invalid memory page size")?;
+                ensure!(
+                    matches!(opts.page_size, 1 | 65536),
+                    "memory page size must be 1 or 65536"
+                );
+            }
             "--initial-heap" => {
                 opts.initial_heap = value()?.parse().context("invalid initial heap")?
             }
@@ -152,6 +200,9 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--pie" | "-pie" => opts.pie = true,
             "--Bsymbolic" | "-Bsymbolic" => opts.symbolic = true,
+            "--soname" | "-soname" => opts.soname = Some(value()?.to_owned()),
+            "--demangle" => opts.demangle = true,
+            "--no-demangle" => opts.demangle = false,
             "--rpath" | "-rpath" => opts.runtime_paths.push(value()?.to_owned()),
             "--Bstatic" | "-Bstatic" | "--static" | "-static" | "--non_shared" | "-non_shared"
             | "--dn" | "-dn" => static_libraries = Some(true),
@@ -159,14 +210,54 @@ pub fn run(args: &[&str]) -> Result<()> {
                 static_libraries = Some(false)
             }
             "--experimental-pic" => {}
+            "--check-features" => opts.check_features = true,
+            "--no-check-features" => opts.check_features = false,
+            "--features" => {
+                opts.features = Some(
+                    value()?
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                )
+            }
+            "--extra-features" => {
+                opts.extra_features = value()?
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            }
+            "--merge-data-segments" => opts.merge_data_segments = true,
+            "--no-merge-data-segments" => opts.merge_data_segments = false,
             "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
             "--table-base" => opts.table_base = value()?.parse().context("invalid table base")?,
-            "--keep-section" => ensure!(
-                value()? == "target_features",
-                "unsupported retained section"
-            ),
+            "--keep-section" => {
+                opts.keep_sections.insert(value()?.to_owned());
+            }
+            "--allow-multiple-definition" => opts.allow_multiple_definition = true,
+            "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
+            "--lto-O" => {
+                let level = value()?
+                    .parse::<u8>()
+                    .context("invalid LTO optimization level")?;
+                ensure!(level <= 3, "LTO optimization level must be 0 through 3");
+                opts.lto_optimization = Some(level);
+            }
+            "--disable-verify" => opts.llvm_args.push("-disable-llvm-verifier".into()),
+            "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
+            "--thinlto-jobs" => {
+                let jobs = value()?;
+                opts.lto_threads = Some(if jobs == "all" {
+                    std::thread::available_parallelism()?.get()
+                } else {
+                    let n = jobs.parse().context("invalid ThinLTO job count")?;
+                    ensure!(n > 0, "ThinLTO job count must be positive");
+                    n
+                });
+            }
             "--lto-library" => opts.lto_library = Some(value()?.into()),
             "--thinlto-cache-dir" => opts.lto_cache = Some(value()?.into()),
             "--stack-first" => opts.stack_first = true,
@@ -175,7 +266,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
                 );
                 return Ok(());
             }
@@ -259,6 +350,14 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--gc-sections" => opts.gc = true,
             "--no-gc-sections" => opts.gc = false,
+            "--start-lib" => {
+                ensure!(start_lib.is_none(), "nested --start-lib");
+                start_lib = Some(opts.inputs.len());
+            }
+            "--end-lib" => {
+                let start = start_lib.take().context("--end-lib without --start-lib")?;
+                opts.lazy_inputs.extend(start..opts.inputs.len());
+            }
             "--whole-archive" => whole = true,
             "--no-whole-archive" => whole = false,
             "--strip-all" | "-s" => {
@@ -290,6 +389,13 @@ pub fn run(args: &[&str]) -> Result<()> {
                 opts.inputs.extend(args.map(|a| (a.into(), whole)));
                 break;
             }
+            _ if arg.starts_with("--lto-O") => {
+                let level = arg[7..]
+                    .parse::<u8>()
+                    .context("invalid LTO optimization level")?;
+                ensure!(level <= 3, "LTO optimization level must be 0 through 3");
+                opts.lto_optimization = Some(level);
+            }
             _ if arg.starts_with("-u") => opts.undefined.push(arg[2..].to_owned()),
             _ if arg.starts_with("-L") => search.push(arg[2..].into()),
             _ if arg.starts_with("-l") => {
@@ -300,6 +406,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             _ => opts.inputs.push((arg.into(), whole)),
         }
     }
+    ensure!(start_lib.is_none(), "missing --end-lib");
     // The legacy allow-all flag overrides the unresolved policy regardless
     // of argument order, matching wasm-ld.
     if allow_all_undefined {
@@ -376,6 +483,7 @@ pub fn run(args: &[&str]) -> Result<()> {
                 && opts.import_memory.is_none()
                 && opts.entry.is_none()
                 && opts.initial_heap == 0
+                && opts.page_size == 65536
                 && opts.stack_size == 65536
                 && !opts.no_growable_memory
                 && !opts.growable_table
@@ -387,7 +495,10 @@ pub fn run(args: &[&str]) -> Result<()> {
     if opts.no_warnings {
         diagnostics.silence();
     }
-    let bytes = link::link(&opts, &diagnostics)?;
+    let mut bytes = link::link(&opts, &diagnostics)?;
+    if let Some(build_id) = &opts.build_id {
+        build_id.append(&mut bytes)?;
+    }
     ensure!(
         !opts.fatal_warnings || diagnostics.warnings() == 0,
         "link failed because --fatal-warnings is enabled ({} warnings)",
@@ -400,7 +511,9 @@ pub fn run(args: &[&str]) -> Result<()> {
             .context("validating relocatable output metadata")?;
     }
     wasmparser::Validator::new_with_features(
-        wasmparser::WasmFeatures::default() | wasmparser::WasmFeatures::LEGACY_EXCEPTIONS,
+        wasmparser::WasmFeatures::default()
+            | wasmparser::WasmFeatures::LEGACY_EXCEPTIONS
+            | wasmparser::WasmFeatures::CUSTOM_PAGE_SIZES,
     )
     .validate_all(&bytes)
     .context("linked WebAssembly module failed validation")?;
