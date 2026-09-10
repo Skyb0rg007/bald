@@ -772,10 +772,53 @@ helper:
         out = self.dir/'output.wasm'
         out.write_bytes(b'keep me')
         for inputs, expected in [([a,b], 'duplicate symbol'), ([a,c], 'function signature mismatch')]:
-            p = run(BINARY, '--no-entry', *inputs, '-o', out, ok=False)
+            p = run(BINARY, '--no-entry', '--fatal-warnings', *inputs, '-o', out, ok=False)
             self.assertNotEqual(p.returncode, 0, f"expected {expected}: {p.stderr}")
             self.assertIn(expected, p.stderr)
             self.assertEqual(out.read_bytes(), b'keep me')
+
+    def test_signature_mismatch_stubs_keep_valid_callers(self):
+        definition=self.obj('signature_def','int value(int x){return x+1;}')
+        good=self.obj('signature_good','extern int value(int); int good(void){return value(41);}')
+        bad=self.obj('signature_bad','extern int value(void); int bad(void){return value();} int (*p)(void)=value; int indirect(void){return p();} int address(void){return p!=0;}','-g')
+        other=self.obj('signature_other','extern double value(double); double other(void){return value(1.0);}')
+        expression='[e.good(),e.value(41),e.address(),... [e.bad,e.indirect,e.other].map(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]'
+        for linker in [BINARY,LLD]:
+            for flags in [[],['--strip-all','--compress-relocations']]:
+                out=self.dir/'mismatch.wasm'
+                result=run(linker,'--no-entry','--export=good','--export=bad','--export=indirect','--export=address','--export=other','--export=value',*flags,definition,good,bad,other,'-o',out)
+                self.assertIn('function signature mismatch',result.stderr)
+                self.assertEqual(self.execute(out,expression),[42,42,0,True,True,True],(linker,flags))
+        result=run(BINARY,'--no-entry','--export=bad','--no-warnings',definition,bad,'-o',out)
+        self.assertNotIn('warning:',result.stderr)
+        self.assertEqual(self.execute(out,'(()=>{try{e.bad();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()'),True)
+
+    def test_signature_mismatch_lto_and_partial_inputs(self):
+        bad=self.obj('bad_partial','extern int value(void); int bad(void){return value();}')
+        for lto in [[],['-flto'],['-flto=thin']]:
+            definition=self.obj('definition_lto','int value(int x){return x+1;}',*lto)
+            for caller in [bad,self.partial([bad])]:
+                out=self.link([definition,caller],'--export=value','--export=bad')
+                self.assertEqual(self.execute(out,'[e.value(41),(()=>{try{e.bad();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()]'),[42,True])
+
+    def test_signature_mismatch_shared_memory64(self):
+        for wide in [False,True]:
+            compile_flags=['-fPIC','-fvisibility=default',*(['--target=wasm64-unknown-unknown'] if wide else [])]
+            definition=self.obj('definition_pic','int value(int x){return x+1;}',*compile_flags)
+            bad=self.obj('bad_pic','extern int value(void); int bad(void){return value();} int (*p)(void)=value; int indirect(void){return p();}',*compile_flags)
+            for linker in [BINARY,LLD]:
+                out=self.link([definition,bad],'--shared','--export=__wasm_call_ctors',*(['-mwasm64'] if wide else []),linker=linker)
+                self.assertEqual(self.shared_execute(out,'[a.value(41),b.value(41),... [a.bad,a.indirect,b.bad,b.indirect].map(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]',memory64=wide),[42,42,True,True,True,True])
+
+    def test_signature_mismatch_imports_still_rejected(self):
+        a=self.obj('import_sig_a','extern int host(void); int a(void){return host();}')
+        b=self.obj('import_sig_b','extern int host(int); int b(void){return host(1);}')
+        for linker in [BINARY,LLD]:
+            out=self.dir/'imports.wasm';out.write_bytes(b'previous')
+            result=run(linker,'--no-entry','--export=a','--export=b','--allow-undefined',a,b,'-o',out,ok=False)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('signature mismatch',result.stderr)
+            self.assertEqual(out.read_bytes(),b'previous')
 
     def test_response_files_and_library_search(self):
         a = self.obj('input with spaces', 'extern int helper(void); int result(void) { return helper(); }')

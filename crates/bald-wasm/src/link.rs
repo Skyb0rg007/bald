@@ -392,6 +392,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             defs.insert(symbol.name.clone(), (synthetic_object, si));
         }
     }
+    let mut mismatched_declarations = Vec::new();
     let mut features = BTreeMap::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (prefix, name) in &o.features {
@@ -432,14 +433,40 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     s.name
                 );
             }
-            if s.kind == 0 {
+            if s.kind == 0 && function_type(&objects, (i, si))? != function_type(&objects, target)?
+            {
                 ensure!(
-                    function_type(&objects, (i, si))? == function_type(&objects, target)?,
+                    s.undefined() && !other.undefined(),
                     "function signature mismatch for {}",
                     s.name
                 );
+                diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
+                    s.name, o.name, objects[target.0].name));
+                mismatched_declarations.push((i, si));
             }
         }
+    }
+    // Keep each declaration's type and symbol index, replacing its resolution
+    // with a local function. Existing GC, tables, GOT, compression and relocation
+    // handling then treat the stub like any other defined function.
+    let signature_stubs: HashSet<_> = mismatched_declarations.iter().copied().collect();
+    for (oi, si) in mismatched_declarations {
+        let object = &mut objects[oi];
+        let symbol = &mut object.symbols[si];
+        let ty = object.imports[symbol.index as usize].ty;
+        symbol.index = (object.imports.len() + object.code.len()).try_into()?;
+        symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
+        symbol.name = format!("signature_mismatch:{}", symbol.name);
+        object.functions.push(ty);
+        object.code.push(Chunk {
+            bytes: TRAP_BODY,
+            start: 0,
+            align: 0,
+            retain: false,
+            relocs: vec![],
+            discarded: false,
+            tls: false,
+        });
     }
     if opts.shared_memory {
         ensure!(
@@ -1318,6 +1345,14 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 .map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])),
         )
         .collect();
+    let signature_stub_ids: HashSet<_> = signature_stubs
+        .iter()
+        .filter_map(|r| values.get(r).copied())
+        .collect();
+    let is_stub = |value: u64| {
+        (u64::from(weak_start)..u64::from(tls_id)).contains(&value)
+            || signature_stub_ids.contains(&value)
+    };
     let mut table_functions = BTreeSet::new();
     for &(i, chunk) in &chunks {
         for r in &chunk.relocs {
@@ -1325,7 +1360,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index].kind == 0)
             {
                 let value = values[&resolve(&objects, &defs, (i, r.index))];
-                if !(u64::from(weak_start)..u64::from(tls_id)).contains(&value) {
+                if !is_stub(value) {
                     table_functions.insert(value);
                 }
             }
@@ -1504,7 +1539,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 value = u64::from(got[&target.unwrap()]);
             }
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) {
-                value = if (u64::from(weak_start)..u64::from(tls_id)).contains(&value) {
+                value = if is_stub(value) {
                     0
                 } else {
                     table_ids[&value]
@@ -1750,6 +1785,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     }
     section(&mut output, 3, &p);
     let need_table = opts.export_table
+        || functions
+            .iter()
+            .any(|&(oi, _)| !objects[oi].tables.is_empty())
         || !table_functions.is_empty()
         || symbols.iter().any(|r| objects[r.0].symbols[r.1].kind == 5);
     if need_table && !import_table {
@@ -1844,11 +1882,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     for (&r, _) in got_rows {
         let mut value = values[&r];
         if objects[r.0].symbols[r.1].kind == 0 {
-            value = if (u64::from(weak_start)..u64::from(tls_id)).contains(&value) {
-                0
-            } else {
-                table_ids[&value]
-            };
+            value = if is_stub(value) { 0 } else { table_ids[&value] };
         }
         let mut init = Vec::new();
         pointer(&mut init, value, memory64);
@@ -1970,7 +2004,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
     }
     for _ in &weak_functions {
-        blob(&mut p, &[0, 0, 0x0b]);
+        blob(&mut p, TRAP_BODY);
     }
     if opts.shared_memory {
         blob(
@@ -2015,7 +2049,14 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             let (global, value) = if let Some(&global) = dynamic_got.get(&r) {
                 (Some(global), 0)
             } else if symbol.kind == 0 {
-                (Some(1), table_ids[&values[&r]])
+                (
+                    Some(1),
+                    if is_stub(values[&r]) {
+                        0
+                    } else {
+                        table_ids[&values[&r]]
+                    },
+                )
             } else {
                 (
                     (!symbol.absolute() || r.0 == synthetic_object).then_some(0),

@@ -66,3 +66,21 @@ int main(void) {
         result = subprocess.run([node, *node_flags, str(out)], text=True, capture_output=True, check=True, timeout=60)
         assert result.stdout.strip() == 'answer=42', result.stdout
         print(f'PASS: Emscripten {name}')
+    # Signature recovery happens in the final link. Mixed-signature partial
+    # objects remain a separate object-format parity case.
+    if not a.partial:
+        provider=d/'signature-provider.c'
+        provider.write_text('__attribute__((noinline)) int mismatched(int x){return x+1;} int good(void){return mismatched(41);}')
+        caller=d/'signature-caller.c'
+        caller.write_text('#include <stdio.h>\nextern int mismatched(void); extern int good(void); int main(int argc,char **argv){if(argc>1)return mismatched();printf("answer=%d\\n",good());return 0;}')
+        for wide in [False,True]:
+            flags=['-sMEMORY64=1'] if wide else []
+            out=d/'signature.js'
+            linked=subprocess.run([str(sdk/'upstream/emscripten/emcc'),str(provider),str(caller),'-sENVIRONMENT=node',*flags,'-o',str(out)],env=env,text=True,capture_output=True,check=True)
+            assert 'function signature mismatch' in linked.stderr,linked.stderr
+            node=os.environ.get('NODE') or (str(next((sdk/'node').glob('*/bin/node'))) if wide else 'node')
+            good=subprocess.run([node,str(out)],text=True,capture_output=True,check=True,timeout=60)
+            assert good.stdout.strip()=='answer=42',good.stdout
+            trapped=subprocess.run([node,str(out),'bad'],text=True,capture_output=True,timeout=60)
+            assert trapped.returncode!=0 and 'unreachable' in trapped.stderr,(trapped.stdout,trapped.stderr)
+            print('PASS: Emscripten signature recovery '+('memory64' if wide else 'wasm32'),flush=True)
